@@ -214,7 +214,7 @@ func TestNewPlayStopsPreviousSessionOfSameProfile(t *testing.T) {
 	devTok, sesTok, _ := e.tvSession()
 	item, _ := e.movie("Alpha", probeH264, "")
 	first := e.play(sesTok, item, 0)
-	other := e.selectProfile(devTok, e.profile("Bob", false))
+	other := e.selectProfile(devTok, e.profile("Bob"))
 	bob := e.play(other, item, 0)
 
 	second := e.play(sesTok, item, 600)

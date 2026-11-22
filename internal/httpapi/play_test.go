@@ -124,11 +124,11 @@ func TestStreamNeedsOwnSessionToken(t *testing.T) {
 	// Device token in the URL: no profile → 401.
 	wantStatus(t, e.do(e.tv, "GET", "/api/v1/stream/"+devTok+tail, nil), http.StatusUnauthorized)
 	// Another profile on the same device → not its session.
-	other := e.selectProfile(devTok, e.profile("Bob", false))
+	other := e.selectProfile(devTok, e.profile("Bob"))
 	wantStatus(t, e.do(e.tv, "GET", "/api/v1/stream/"+other+tail, nil), http.StatusNotFound)
 	// Another device → not its session.
 	dev2 := e.pair("Bedroom")
-	ses2 := e.selectProfile(dev2, e.profile("Cas", false))
+	ses2 := e.selectProfile(dev2, e.profile("Cas"))
 	wantStatus(t, e.do(e.tv, "GET", "/api/v1/stream/"+ses2+tail, nil), http.StatusNotFound)
 	wantStatus(t, e.do(e.tv, "DELETE", "/api/v1/play/"+p.SessionID, nil, withBearer(ses2)), http.StatusNotFound)
 	// The owner may.

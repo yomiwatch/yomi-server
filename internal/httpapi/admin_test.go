@@ -58,7 +58,7 @@ func TestSetupWorksOnlyOnce(t *testing.T) {
 func TestTVTokensGiveNoAdminAccess(t *testing.T) {
 	e := newEnv(t)
 	devTok := e.pair("Tv")
-	adminProfile := e.profile("Admin", true)
+	adminProfile := e.profile("Admin")
 	sesTok := e.selectProfile(devTok, adminProfile)
 
 	for _, tok := range []string{devTok, sesTok} {
@@ -246,13 +246,11 @@ func TestProfilesCRUD(t *testing.T) {
 	w := e.adminDo("POST", "/profiles", map[string]any{"name": " Anna ", "color": "#F2B544"})
 	wantStatus(t, w, http.StatusCreated)
 	p := decodeBody[profileJSON](t, w)
-	if p.Name != "Anna" || !p.IsAdmin {
-		t.Fatalf("first profile = %+v (must be admin)", p)
+	if p.Name != "Anna" {
+		t.Fatalf("first profile = %+v", p)
 	}
 	w = e.adminDo("POST", "/profiles", map[string]any{"name": "Bob"})
-	if decodeBody[profileJSON](t, w).IsAdmin {
-		t.Fatal("second profile is not an admin")
-	}
+	wantStatus(t, w, http.StatusCreated)
 	for _, c := range []struct {
 		body map[string]any
 		code string

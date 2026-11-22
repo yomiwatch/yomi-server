@@ -64,7 +64,7 @@ func TestWithoutTokenIs401(t *testing.T) {
 func TestFullFlowLocalCodeClaimExchangeSelectHome(t *testing.T) {
 	e := newEnv(t)
 	e.movie("Alpha", probeH264, "")
-	pid := e.profile("Anna", false)
+	pid := e.profile("Anna")
 
 	w := e.do(e.tv, "POST", "/api/v1/devices/request", map[string]string{"deviceName": "Living room"})
 	wantStatus(t, w, 200)
@@ -125,7 +125,7 @@ func TestFullFlowLocalCodeClaimExchangeSelectHome(t *testing.T) {
 func TestSelectProfileWithPIN(t *testing.T) {
 	e := newEnv(t)
 	devTok := e.pair("Tv")
-	pid := e.profile("Child", false)
+	pid := e.profile("Child")
 	wantStatus(t, e.adminDo("PUT", "/profiles/"+itoa(pid)+"/pin", map[string]string{"pin": "1234"}), http.StatusNoContent)
 	w := e.do(e.tv, "POST", "/api/v1/profiles/"+itoa(pid)+"/select", map[string]string{"pin": "0000"}, withBearer(devTok))
 	wantStatus(t, w, http.StatusForbidden)

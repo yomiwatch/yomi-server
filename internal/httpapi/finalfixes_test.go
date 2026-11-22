@@ -161,7 +161,7 @@ func TestKeepaliveRefreshesSession(t *testing.T) {
 		t.Fatal("keepalive did not touch the session")
 	}
 	// Another profile: not its session.
-	other := e.selectProfile(devTok, e.profile("Bob", false))
+	other := e.selectProfile(devTok, e.profile("Bob"))
 	wantStatus(t, e.do(e.tv, "POST", "/api/v1/play/"+p.SessionID+"/keepalive", nil, withBearer(other)), http.StatusNotFound)
 
 	// Progress with sessionId touches the session too.

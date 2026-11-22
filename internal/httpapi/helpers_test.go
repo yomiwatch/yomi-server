@@ -414,9 +414,9 @@ func (e *env) pair(name string) string {
 	return decodeBody[map[string]string](e.t, w)["deviceToken"]
 }
 
-func (e *env) profile(name string, admin bool) int64 {
+func (e *env) profile(name string) int64 {
 	e.t.Helper()
-	r, err := e.db.Exec(`INSERT INTO profiles(name, is_admin) VALUES(?, ?)`, name, admin)
+	r, err := e.db.Exec(`INSERT INTO profiles(name) VALUES(?)`, name)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -435,7 +435,7 @@ func (e *env) selectProfile(deviceTok string, profileID int64) string {
 func (e *env) tvSession() (deviceTok, sessionTok string, profileID int64) {
 	e.t.Helper()
 	deviceTok = e.pair("Living room")
-	profileID = e.profile("Anna", false)
+	profileID = e.profile("Anna")
 	return deviceTok, e.selectProfile(deviceTok, profileID), profileID
 }
 

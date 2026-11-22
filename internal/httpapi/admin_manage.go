@@ -37,10 +37,9 @@ func (a *API) listProfiles(w http.ResponseWriter, r *http.Request) {
 }
 
 type profileBody struct {
-	Name    *string `json:"name"`
-	Color   *string `json:"color"`
-	IsAdmin *bool   `json:"isAdmin"`
-	Pin     string  `json:"pin"` // only when creating; empty = no PIN
+	Name  *string `json:"name"`
+	Color *string `json:"color"`
+	Pin   string  `json:"pin"` // only when creating; empty = no PIN
 }
 
 // checkProfile validates b and writes a 400 if it is invalid; ok is false
@@ -77,15 +76,7 @@ func (a *API) createProfile(w http.ResponseWriter, r *http.Request) {
 	if b.Color != nil {
 		color = *b.Color
 	}
-	// The first profile is the administrator (only a label for the TV; it
-	// never gives access to the admin API).
-	var count int
-	a.db.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM profiles`).Scan(&count)
-	isAdmin := count == 0
-	if b.IsAdmin != nil {
-		isAdmin = *b.IsAdmin
-	}
-	res, err := a.db.ExecContext(r.Context(), `INSERT INTO profiles(name, color, is_admin) VALUES(?, ?, ?)`, *b.Name, color, isAdmin)
+	res, err := a.db.ExecContext(r.Context(), `INSERT INTO profiles(name, color) VALUES(?, ?)`, *b.Name, color)
 	if err != nil {
 		a.internal(w, err)
 		return
@@ -98,7 +89,7 @@ func (a *API) createProfile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	writeJSON(w, http.StatusCreated, profileJSON{ID: id, Name: *b.Name, Color: color, HasPin: b.Pin != "", IsAdmin: isAdmin})
+	writeJSON(w, http.StatusCreated, profileJSON{ID: id, Name: *b.Name, Color: color, HasPin: b.Pin != ""})
 }
 
 func (a *API) updateProfile(w http.ResponseWriter, r *http.Request) {
@@ -113,8 +104,8 @@ func (a *API) updateProfile(w http.ResponseWriter, r *http.Request) {
 	if !checkProfile(w, b) {
 		return
 	}
-	res, err := a.db.ExecContext(r.Context(), `UPDATE profiles SET name = COALESCE(?, name), color = COALESCE(?, color),
-		is_admin = COALESCE(?, is_admin) WHERE id = ?`, b.Name, b.Color, b.IsAdmin, id)
+	res, err := a.db.ExecContext(r.Context(), `UPDATE profiles SET name = COALESCE(?, name), color = COALESCE(?, color)
+		WHERE id = ?`, b.Name, b.Color, id)
 	if err != nil {
 		a.internal(w, err)
 		return

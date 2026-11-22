@@ -31,9 +31,15 @@ var schemaV3 string
 //go:embed schema_v4.sql
 var schemaV4 string
 
+// schemaV5: admin accounts and sessions, households, age ratings, event log
+// and last-scan info; the old admin password becomes the account "admin".
+//
+//go:embed schema_v5.sql
+var schemaV5 string
+
 // migrations[i] takes the schema from version i to version i+1.
 // Append new migrations at the end; never change existing ones.
-var migrations = []string{schemaV1, schemaV2, schemaV3, schemaV4}
+var migrations = []string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5}
 
 // Open opens (and migrates) the database at path. ":memory:" gives an
 // in-memory database.

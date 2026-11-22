@@ -187,8 +187,8 @@ func TestMigrationV4EnglishValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	if n, _ := version(t, d); n != 4 {
-		t.Fatalf("version = %d, want 4", n)
+	if n, _ := version(t, d); n != len(migrations) {
+		t.Fatalf("version = %d, want %d", n, len(migrations))
 	}
 	var libs string
 	d.QueryRow(`SELECT group_concat(kind, ',') FROM (SELECT kind FROM libraries ORDER BY id)`).Scan(&libs)
@@ -332,5 +332,139 @@ func TestMigrationForeignKeyCheckNamesRow(t *testing.T) {
 	d.QueryRow(`SELECT COUNT(*) FROM files`).Scan(&n)
 	if v, _ := version(t, d); v != len(saved) || n != 0 {
 		t.Fatalf("version %d, %d files: the broken migration was not rolled back", v, n)
+	}
+}
+
+func TestMigrationV5FromV4(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "yomi.db")
+	old := openAt(t, path, 4)
+	const hash = "pbkdf2-sha256$1$c2FsdA$a2V5"
+	stmts := []string{
+		`INSERT INTO settings(key,value) VALUES('admin_password','` + hash + `')`,
+		`INSERT INTO profiles(id,name,color,is_admin) VALUES(1,'Anna','#F2B544',1),(2,'Bram','#8fb3f0',0)`,
+		`INSERT INTO devices(id,name,token_hash) VALUES(1,'tv','h1')`,
+		`INSERT INTO session_tokens(id,token_hash,device_id,profile_id,created_at,last_seen) VALUES(1,'s1',1,1,1,1)`,
+		`INSERT INTO libraries(id,kind,path) VALUES(1,'movies','/media/f')`,
+		`INSERT INTO items(id,kind,library_id,title) VALUES(1,'movie',1,'Dune')`,
+		`INSERT INTO favorites(profile_id,item_id,added_at) VALUES(1,1,3)`,
+		`INSERT INTO progress(profile_id,item_id,position_s,duration_s,updated_at) VALUES(2,1,10,100,3)`,
+		`INSERT INTO pairing_codes(code,source,expires_at) VALUES('ABCDEF','local',4102444800)`,
+	}
+	for _, s := range stmts {
+		if _, err := old.Exec(s); err != nil {
+			t.Fatalf("%s: %v", s, err)
+		}
+	}
+	old.Close()
+
+	d, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if n, _ := version(t, d); n != 5 {
+		t.Fatalf("version = %d, want 5", n)
+	}
+	var nAdmins int
+	d.QueryRow(`SELECT COUNT(*) FROM admins`).Scan(&nAdmins)
+	var user, gotHash string
+	var mustChange int
+	if err := d.QueryRow(`SELECT username, password_hash, must_change_password FROM admins`).Scan(&user, &gotHash, &mustChange); err != nil ||
+		nAdmins != 1 || user != "admin" || gotHash != hash || mustChange != 0 {
+		t.Errorf("admins: n=%d %q %q %d %v", nAdmins, user, gotHash, mustChange, err)
+	}
+	var n int
+	d.QueryRow(`SELECT COUNT(*) FROM settings WHERE key = 'admin_password'`).Scan(&n)
+	if n != 0 {
+		t.Error("admin_password setting still present")
+	}
+	var onboarding string
+	if err := d.QueryRow(`SELECT value FROM settings WHERE key = 'onboarding_done'`).Scan(&onboarding); err != nil || onboarding != "true" {
+		t.Errorf("onboarding_done = %q, %v", onboarding, err)
+	}
+	var hhID int
+	var hhName string
+	d.QueryRow(`SELECT COUNT(*) FROM households`).Scan(&n)
+	if err := d.QueryRow(`SELECT id, name FROM households`).Scan(&hhID, &hhName); err != nil || n != 1 || hhID != 1 || hhName != "Home" {
+		t.Errorf("households: n=%d %d %q %v", n, hhID, hhName, err)
+	}
+	var colors string
+	d.QueryRow(`SELECT group_concat(household_id || ':' || color, ',') FROM (SELECT household_id, color FROM profiles ORDER BY id)`).Scan(&colors)
+	if colors != "1:amber,1:blue" {
+		t.Errorf("profiles = %q", colors)
+	}
+	var devHH int
+	if err := d.QueryRow(`SELECT household_id FROM devices WHERE id = 1`).Scan(&devHH); err != nil || devHH != 1 {
+		t.Errorf("device household = %d, %v", devHH, err)
+	}
+	for tbl, want := range map[string]int{"session_tokens": 1, "favorites": 1, "progress": 1, "pairing_codes": 1} {
+		d.QueryRow(`SELECT COUNT(*) FROM ` + tbl).Scan(&n)
+		if n != want {
+			t.Errorf("%s: %d rows, want %d", tbl, n, want)
+		}
+	}
+	rows, err := d.Query(`PRAGMA table_info(profiles)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid, notNull, pk int
+		var name, typ string
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &typ, &notNull, &dflt, &pk); err != nil {
+			t.Fatal(err)
+		}
+		if name == "is_admin" {
+			t.Error("profiles.is_admin still exists")
+		}
+	}
+}
+
+func TestMigrationV5FreshInstall(t *testing.T) {
+	d, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	var n int
+	d.QueryRow(`SELECT COUNT(*) FROM admins`).Scan(&n)
+	if n != 0 {
+		t.Errorf("%d admins on a fresh install", n)
+	}
+	d.QueryRow(`SELECT COUNT(*) FROM settings WHERE key = 'onboarding_done'`).Scan(&n)
+	if n != 0 {
+		t.Error("onboarding_done set on a fresh install")
+	}
+	var name string
+	if err := d.QueryRow(`SELECT name FROM households WHERE id = 1`).Scan(&name); err != nil || name != "Home" {
+		t.Errorf("household 1 = %q, %v", name, err)
+	}
+}
+
+func TestMigrationV5Checks(t *testing.T) {
+	d, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	for _, s := range []string{
+		`INSERT INTO libraries(id,kind,path) VALUES(1,'movies','/m')`,
+		`INSERT INTO items(id,kind,library_id,title,rating,rating_override) VALUES(1,'movie',1,'A',12,0)`,
+		`INSERT INTO profiles(id,name,max_age) VALUES(1,'p',16)`,
+	} {
+		if _, err := d.Exec(s); err != nil {
+			t.Fatalf("%s: %v", s, err)
+		}
+	}
+	for _, s := range []string{
+		`INSERT INTO items(kind,library_id,title,rating) VALUES('movie',1,'B',7)`,
+		`INSERT INTO items(kind,library_id,title,rating_override) VALUES('movie',1,'B',7)`,
+		`INSERT INTO profiles(name,max_age) VALUES('q',18)`,
+		`DELETE FROM households WHERE id = 1`,
+	} {
+		if _, err := d.Exec(s); err == nil {
+			t.Errorf("accepted: %s", s)
+		}
 	}
 }

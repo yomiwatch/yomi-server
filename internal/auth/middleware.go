@@ -19,10 +19,9 @@ type Device struct {
 
 // Profile is the profile chosen for a session.
 type Profile struct {
-	ID      int64
-	Name    string
-	Color   string
-	IsAdmin bool
+	ID    int64
+	Name  string
+	Color string
 }
 
 // Identity is the result of AuthenticateToken. ProfileID is 0 for a device
@@ -131,12 +130,12 @@ func (s *Service) lookupSession(ctx context.Context, raw string) (Device, Profil
 	var p Profile
 	var sid, devSeen, sessSeen int64
 	err := s.db.QueryRowContext(ctx,
-		`SELECT st.id, st.last_seen, d.id, d.name, d.last_seen, p.id, p.name, p.color, p.is_admin
+		`SELECT st.id, st.last_seen, d.id, d.name, d.last_seen, p.id, p.name, p.color
 		 FROM session_tokens st
 		 JOIN devices d ON d.id = st.device_id
 		 JOIN profiles p ON p.id = st.profile_id
 		 WHERE st.token_hash = ?`, hashToken(raw)).
-		Scan(&sid, &sessSeen, &d.ID, &d.Name, &devSeen, &p.ID, &p.Name, &p.Color, &p.IsAdmin)
+		Scan(&sid, &sessSeen, &d.ID, &d.Name, &devSeen, &p.ID, &p.Name, &p.Color)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Device{}, Profile{}, ErrInvalidToken
 	}

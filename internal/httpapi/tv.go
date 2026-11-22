@@ -109,15 +109,14 @@ func (a *API) deviceExchange(w http.ResponseWriter, r *http.Request) {
 }
 
 type profileJSON struct {
-	ID      int64  `json:"id"`
-	Name    string `json:"name"`
-	Color   string `json:"color"`
-	HasPin  bool   `json:"hasPin"`
-	IsAdmin bool   `json:"isAdmin"`
+	ID     int64  `json:"id"`
+	Name   string `json:"name"`
+	Color  string `json:"color"`
+	HasPin bool   `json:"hasPin"`
 }
 
 func (a *API) profiles(ctx context.Context) ([]profileJSON, error) {
-	rows, err := a.db.QueryContext(ctx, `SELECT id, name, color, pin_hash IS NOT NULL, is_admin FROM profiles ORDER BY id`)
+	rows, err := a.db.QueryContext(ctx, `SELECT id, name, color, pin_hash IS NOT NULL FROM profiles ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -125,7 +124,7 @@ func (a *API) profiles(ctx context.Context) ([]profileJSON, error) {
 	out := []profileJSON{}
 	for rows.Next() {
 		var p profileJSON
-		if err := rows.Scan(&p.ID, &p.Name, &p.Color, &p.HasPin, &p.IsAdmin); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Color, &p.HasPin); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
