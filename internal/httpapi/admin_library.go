@@ -481,7 +481,7 @@ func (a *API) searchTMDB(w http.ResponseWriter, r *http.Request) {
 		return
 	case err != nil:
 		a.log.Warn("TMDB search failed", "err", err)
-		writeError(w, http.StatusBadGateway, apierr.CodeTMDBUnavailable, "TMDB search failed; TMDB may be unreachable")
+		writeError(w, http.StatusBadGateway, apierr.CodeTMDBFailed, "TMDB search failed; TMDB may be unreachable")
 		return
 	}
 	out := make([]searchResultJSON, 0, min(len(res), maxSearchResults))

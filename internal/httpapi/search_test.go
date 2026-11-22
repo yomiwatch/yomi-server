@@ -109,7 +109,7 @@ func TestSearchErrors(t *testing.T) {
 	e := newEnv(t, withSearch(fs))
 	w := e.adminDo("GET", "/tmdb/search?kind=movie&q=x", nil)
 	wantStatus(t, w, http.StatusBadGateway)
-	wantError(t, w, "tmdb_unavailable")
+	wantError(t, w, "tmdb_failed")
 	fs.err = tmdb.ErrNoKey
 	w = e.adminDo("GET", "/tmdb/search?kind=movie&q=x", nil)
 	wantStatus(t, w, http.StatusServiceUnavailable)
