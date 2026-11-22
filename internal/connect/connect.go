@@ -12,10 +12,10 @@ import (
 	"time"
 
 	"github.com/caddyserver/certmagic"
-	"github.com/flowan/yomi-connect/client"
-	"github.com/flowan/yomi-connect/protocol"
-	"github.com/flowan/yomi-server/internal/auth"
-	"github.com/flowan/yomi-server/internal/config"
+	"github.com/yomiwatch/yomi-connect/client"
+	"github.com/yomiwatch/yomi-connect/protocol"
+	"github.com/yomiwatch/yomi-server/internal/auth"
+	"github.com/yomiwatch/yomi-server/internal/config"
 )
 
 // Zone is the DNS zone under which Yomi Connect publishes servers.

@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowan/yomi-connect/protocol"
-	"github.com/flowan/yomi-server/internal/auth"
-	"github.com/flowan/yomi-server/internal/config"
-	"github.com/flowan/yomi-server/internal/db"
+	"github.com/yomiwatch/yomi-connect/protocol"
+	"github.com/yomiwatch/yomi-server/internal/auth"
+	"github.com/yomiwatch/yomi-server/internal/config"
+	"github.com/yomiwatch/yomi-server/internal/db"
 )
 
 // fakeConnect mimics the Yomi Connect routes the server uses.

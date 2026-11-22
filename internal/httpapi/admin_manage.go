@@ -11,11 +11,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/flowan/yomi-connect/protocol"
-	"github.com/flowan/yomi-server/internal/apierr"
-	"github.com/flowan/yomi-server/internal/auth"
-	"github.com/flowan/yomi-server/internal/connect"
-	"github.com/flowan/yomi-server/internal/hw"
+	"github.com/yomiwatch/yomi-connect/protocol"
+	"github.com/yomiwatch/yomi-server/internal/apierr"
+	"github.com/yomiwatch/yomi-server/internal/auth"
+	"github.com/yomiwatch/yomi-server/internal/connect"
+	"github.com/yomiwatch/yomi-server/internal/hw"
 )
 
 const maxNameRunes = 64

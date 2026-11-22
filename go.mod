@@ -1,10 +1,10 @@
-module github.com/flowan/yomi-server
+module github.com/yomiwatch/yomi-server
 
 go 1.27.4
 
 require (
 	github.com/caddyserver/certmagic v0.25.6
-	github.com/flowan/yomi-connect v0.0.0
+	github.com/yomiwatch/yomi-connect v0.0.0
 	github.com/libdns/libdns v1.1.1
 	modernc.org/sqlite v1.63.0
 )
@@ -32,4 +32,4 @@ require (
 	modernc.org/memory v1.12.1 // indirect
 )
 
-replace github.com/flowan/yomi-connect => ../yomi-connect
+replace github.com/yomiwatch/yomi-connect => ../yomi-connect

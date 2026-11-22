@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/flowan/yomi-server/internal/hw"
+	"github.com/yomiwatch/yomi-server/internal/hw"
 )
 
 const (

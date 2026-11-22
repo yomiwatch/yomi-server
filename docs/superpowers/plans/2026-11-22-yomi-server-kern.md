@@ -8,13 +8,13 @@
 
 **Architecture:** One Go program in Docker. SQLite for all data. ffprobe/ffmpeg as external programs. Two listeners: **https :8443** for the TV app (certificate via CertMagic + DNS-01 via Yomi Connect, or off with "own address") and **http :8096** on the LAN for the admin screen and the admin API. Packages per responsibility under `internal/`.
 
-**Tech Stack:** Go ≥ 1.27; `modernc.org/sqlite`; `github.com/flowan/yomi-connect` (`protocol`, `client`); `github.com/caddyserver/certmagic` + `github.com/libdns/libdns`; ffmpeg/ffprobe ≥ 6 as binaries.
+**Tech Stack:** Go ≥ 1.27; `modernc.org/sqlite`; `github.com/yomiwatch/yomi-connect` (`protocol`, `client`); `github.com/caddyserver/certmagic` + `github.com/libdns/libdns`; ffmpeg/ffprobe ≥ 6 as binaries.
 
 **Spec:** `/Users/jesse/dev/yomi/yomi-server/docs/superpowers/specs/2026-11-21-yomi-design.md` (sections "1. Server", "Public product", "TV trial results", "3. Pairing service"). Yomi Connect API: `/Users/jesse/dev/yomi/yomi-connect/README.md`.
 
 ## Global Constraints
 
-- Module `github.com/flowan/yomi-server`; Go ≥ 1.27. External dependencies only: `modernc.org/sqlite`, `github.com/flowan/yomi-connect`, `github.com/caddyserver/certmagic`, `github.com/libdns/libdns` (and their transitive ones).
+- Module `github.com/yomiwatch/yomi-server`; Go ≥ 1.27. External dependencies only: `modernc.org/sqlite`, `github.com/yomiwatch/yomi-connect`, `github.com/caddyserver/certmagic`, `github.com/libdns/libdns` (and their transitive ones).
 - Paths in the container: `/config` (database `yomi.db`, keys, certificates, images), `/media` (libraries, read-only), `/transcode` (temporary HLS sessions).
 - Ports: https `8443` (TV API, `/api/v1/...`), http `8096` (admin, `/admin/api/v1/...` and later the UI).
 - JSON in camelCase; errors as `{"error": "<English text>", "code": "<machine code>"}`. The text is a fallback for logs and debugging; clients translate user-facing errors via `code` (the TV app localizes, Dutch first).
@@ -37,8 +37,8 @@
 
 ### Task 0: Module and basics
 
-- [ ] **Step 1:** `go mod init github.com/flowan/yomi-server`; `.gitignore` (`/yomi-server`, `*.db`, `.superpowers/`).
-- [ ] **Step 2:** `go get modernc.org/sqlite github.com/flowan/yomi-connect@main github.com/caddyserver/certmagic github.com/libdns/libdns`.
+- [ ] **Step 1:** `go mod init github.com/yomiwatch/yomi-server`; `.gitignore` (`/yomi-server`, `*.db`, `.superpowers/`).
+- [ ] **Step 2:** `go get modernc.org/sqlite github.com/yomiwatch/yomi-connect@main github.com/caddyserver/certmagic github.com/libdns/libdns`.
 - [ ] **Step 3:** Commit `Go module`.
 
 ### Task 1: Configuration
@@ -153,7 +153,7 @@ Order: `/dev/dri/renderD128` + trial encode `h264_vaapi` (and `hevc_vaapi`) of 2
 
 **Files:** Create `internal/connect/identity.go`, `internal/connect/connect.go`, `internal/connect/acme.go`, `internal/connect/lanip.go`; Test `internal/connect/*_test.go`
 
-**Interfaces — Consumes:** `github.com/flowan/yomi-connect/client` and `protocol`. **Produces:**
+**Interfaces — Consumes:** `github.com/yomiwatch/yomi-connect/client` and `protocol`. **Produces:**
 - `func LoadOrCreateIdentity(dir string) (ed25519.PrivateKey, string /*id*/, error)` — key in `/config/identity.key` (0600), id in `/config/identity.json`.
 - `type Service struct{...}`; `func (s *Service) Start(ctx) error` — registers if needed, sets the address (`AdvertiseIP` or `DetectLANIP()`) with `HTTPSPort` or `CustomURL`, fetches the TMDB key (every 24 h), and repeats address updates only on change.
 - `func (s *Service) Claim(ctx, code string) error` — `client.ClaimPairing` + `auth.RecordConnectClaim`.

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/flowan/yomi-server/internal/db"
+	"github.com/yomiwatch/yomi-server/internal/db"
 )
 
 type fake struct {

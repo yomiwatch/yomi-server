@@ -19,7 +19,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/flowan/yomi-server/internal/apierr"
+	"github.com/yomiwatch/yomi-server/internal/apierr"
 )
 
 const (

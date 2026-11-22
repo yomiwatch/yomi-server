@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/flowan/yomi-connect/protocol"
+	"github.com/yomiwatch/yomi-connect/protocol"
 )
 
 var dockerBridge = netip.MustParsePrefix("172.17.0.0/16")

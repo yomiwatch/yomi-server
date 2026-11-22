@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowan/yomi-server/internal/hw"
-	"github.com/flowan/yomi-server/internal/play"
+	"github.com/yomiwatch/yomi-server/internal/hw"
+	"github.com/yomiwatch/yomi-server/internal/play"
 )
 
 func withHardware(h hw.Hardware) func(*Config) { return func(c *Config) { c.Hardware = h } }

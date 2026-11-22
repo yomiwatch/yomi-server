@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/flowan/yomi-server/internal/apierr"
-	"github.com/flowan/yomi-server/internal/tmdb"
+	"github.com/yomiwatch/yomi-server/internal/apierr"
+	"github.com/yomiwatch/yomi-server/internal/tmdb"
 )
 
 type libraryJSON struct {

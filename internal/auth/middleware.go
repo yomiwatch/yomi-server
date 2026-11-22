@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/flowan/yomi-server/internal/apierr"
+	"github.com/yomiwatch/yomi-server/internal/apierr"
 )
 
 // Device is the authenticated device.

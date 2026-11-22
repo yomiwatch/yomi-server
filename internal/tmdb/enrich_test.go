@@ -7,8 +7,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/flowan/yomi-server/internal/db"
-	"github.com/flowan/yomi-server/internal/images"
+	"github.com/yomiwatch/yomi-server/internal/db"
+	"github.com/yomiwatch/yomi-server/internal/images"
 )
 
 type menv struct {

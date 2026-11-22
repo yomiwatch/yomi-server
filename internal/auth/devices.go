@@ -17,7 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/flowan/yomi-connect/protocol"
+	"github.com/yomiwatch/yomi-connect/protocol"
 )
 
 const (

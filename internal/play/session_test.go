@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowan/yomi-server/internal/hw"
+	"github.com/yomiwatch/yomi-server/internal/hw"
 )
 
 // TestMain lets the test binary also act as a fake ffmpeg: with

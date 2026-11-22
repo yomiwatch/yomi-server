@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"sync"
 
-	"github.com/flowan/yomi-server/internal/images"
+	"github.com/yomiwatch/yomi-server/internal/images"
 )
 
 // Image sizes as they are stored.

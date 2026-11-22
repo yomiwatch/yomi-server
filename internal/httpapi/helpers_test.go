@@ -18,12 +18,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowan/yomi-server/internal/auth"
-	"github.com/flowan/yomi-server/internal/db"
-	"github.com/flowan/yomi-server/internal/hw"
-	"github.com/flowan/yomi-server/internal/play"
-	"github.com/flowan/yomi-server/internal/scan"
-	"github.com/flowan/yomi-server/internal/tmdb"
+	"github.com/yomiwatch/yomi-server/internal/auth"
+	"github.com/yomiwatch/yomi-server/internal/db"
+	"github.com/yomiwatch/yomi-server/internal/hw"
+	"github.com/yomiwatch/yomi-server/internal/play"
+	"github.com/yomiwatch/yomi-server/internal/scan"
+	"github.com/yomiwatch/yomi-server/internal/tmdb"
 )
 
 func TestMain(m *testing.M) {

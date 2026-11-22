@@ -15,10 +15,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/flowan/yomi-connect/protocol"
-	"github.com/flowan/yomi-server/internal/connect"
-	"github.com/flowan/yomi-server/internal/scan"
-	"github.com/flowan/yomi-server/internal/tmdb"
+	"github.com/yomiwatch/yomi-connect/protocol"
+	"github.com/yomiwatch/yomi-server/internal/connect"
+	"github.com/yomiwatch/yomi-server/internal/scan"
+	"github.com/yomiwatch/yomi-server/internal/tmdb"
 )
 
 // secretPathRe finds paths with a token in them: streams and subtitles.

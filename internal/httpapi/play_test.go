@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/flowan/yomi-server/internal/play"
+	"github.com/yomiwatch/yomi-server/internal/play"
 )
 
 type playResp struct {

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowan/yomi-server/internal/db"
+	"github.com/yomiwatch/yomi-server/internal/db"
 )
 
 const probeH264 = `{"format":{"format_name":"matroska,webm","duration":"6000.0","bit_rate":"5000000"},

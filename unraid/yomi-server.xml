@@ -1,14 +1,14 @@
 <?xml version="1.0"?>
 <Container version="2">
   <Name>yomi-server</Name>
-  <Repository>ghcr.io/flowan/yomi-server:latest</Repository>
-  <Registry>https://github.com/flowan/yomi-server/pkgs/container/yomi-server</Registry>
+  <Repository>ghcr.io/yomiwatch/yomi-server:latest</Repository>
+  <Registry>https://github.com/yomiwatch/yomi-server/pkgs/container/yomi-server</Registry>
   <Network>host</Network>
   <MyIP/>
   <Shell>bash</Shell>
   <Privileged>false</Privileged>
-  <Support>https://github.com/flowan/yomi-server/issues</Support>
-  <Project>https://github.com/flowan/yomi-server</Project>
+  <Support>https://github.com/yomiwatch/yomi-server/issues</Support>
+  <Project>https://github.com/yomiwatch/yomi-server</Project>
   <Overview>Yomi Server is a media server for the Yomi TV app (Titan OS). Movies and series from your own folders, with metadata from TMDB, pairing via Yomi Connect and hardware acceleration via Intel/AMD (/dev/dri) or NVIDIA.&#xD;
 &#xD;
 Network type: choose Host (the default). In a bridge network the server hands out an internal Docker address (172.x) that the TV cannot reach; then set YOMI_ADVERTISE_IP to the IP address of your Unraid server.&#xD;
@@ -20,7 +20,7 @@ The server runs as PUID:PGID (default 99:100, nobody:users) and fixes the owner 
 On the first start a certificate is requested; the TV can only connect after a few minutes.</Overview>
   <Category>MediaServer:Video</Category>
   <WebUI/>
-  <TemplateURL>https://raw.githubusercontent.com/flowan/yomi-server/main/unraid/yomi-server.xml</TemplateURL>
+  <TemplateURL>https://raw.githubusercontent.com/yomiwatch/yomi-server/main/unraid/yomi-server.xml</TemplateURL>
   <Icon/>
   <ExtraParams/>
   <PostArgs/>

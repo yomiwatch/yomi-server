@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowan/yomi-server/internal/db"
-	"github.com/flowan/yomi-server/internal/scan"
-	"github.com/flowan/yomi-server/internal/tmdb"
+	"github.com/yomiwatch/yomi-server/internal/db"
+	"github.com/yomiwatch/yomi-server/internal/scan"
+	"github.com/yomiwatch/yomi-server/internal/tmdb"
 )
 
 func testDB(t *testing.T) *sql.DB {

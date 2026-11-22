@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/flowan/yomi-server/internal/probe"
+	"github.com/yomiwatch/yomi-server/internal/probe"
 )
 
 // Capabilities describes what the TV can play.

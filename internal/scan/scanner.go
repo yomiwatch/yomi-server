@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/flowan/yomi-server/internal/probe"
+	"github.com/yomiwatch/yomi-server/internal/probe"
 )
 
 // Prober probes a file; in production a wrapper around probe.Run.

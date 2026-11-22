@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/flowan/yomi-server/internal/apierr"
-	"github.com/flowan/yomi-server/internal/auth"
-	"github.com/flowan/yomi-server/internal/play"
+	"github.com/yomiwatch/yomi-server/internal/apierr"
+	"github.com/yomiwatch/yomi-server/internal/auth"
+	"github.com/yomiwatch/yomi-server/internal/play"
 )
 
 const (

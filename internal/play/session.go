@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/flowan/yomi-server/internal/hw"
+	"github.com/yomiwatch/yomi-server/internal/hw"
 )
 
 // ErrClosed means the Manager has been closed.

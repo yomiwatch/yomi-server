@@ -18,17 +18,17 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/flowan/yomi-server/internal/auth"
-	"github.com/flowan/yomi-server/internal/config"
-	"github.com/flowan/yomi-server/internal/connect"
-	"github.com/flowan/yomi-server/internal/db"
-	"github.com/flowan/yomi-server/internal/httpapi"
-	"github.com/flowan/yomi-server/internal/hw"
-	"github.com/flowan/yomi-server/internal/images"
-	"github.com/flowan/yomi-server/internal/play"
-	"github.com/flowan/yomi-server/internal/probe"
-	"github.com/flowan/yomi-server/internal/scan"
-	"github.com/flowan/yomi-server/internal/tmdb"
+	"github.com/yomiwatch/yomi-server/internal/auth"
+	"github.com/yomiwatch/yomi-server/internal/config"
+	"github.com/yomiwatch/yomi-server/internal/connect"
+	"github.com/yomiwatch/yomi-server/internal/db"
+	"github.com/yomiwatch/yomi-server/internal/httpapi"
+	"github.com/yomiwatch/yomi-server/internal/hw"
+	"github.com/yomiwatch/yomi-server/internal/images"
+	"github.com/yomiwatch/yomi-server/internal/play"
+	"github.com/yomiwatch/yomi-server/internal/probe"
+	"github.com/yomiwatch/yomi-server/internal/scan"
+	"github.com/yomiwatch/yomi-server/internal/tmdb"
 )
 
 // Set at build time with -ldflags "-X main.version=... -X main.builtinTMDBKey=...".

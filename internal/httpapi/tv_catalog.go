@@ -8,9 +8,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/flowan/yomi-server/internal/apierr"
-	"github.com/flowan/yomi-server/internal/auth"
-	"github.com/flowan/yomi-server/internal/catalog"
+	"github.com/yomiwatch/yomi-server/internal/apierr"
+	"github.com/yomiwatch/yomi-server/internal/auth"
+	"github.com/yomiwatch/yomi-server/internal/catalog"
 )
 
 func profileID(r *http.Request) int64 {

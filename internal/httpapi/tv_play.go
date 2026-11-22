@@ -12,12 +12,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/flowan/yomi-server/internal/apierr"
-	"github.com/flowan/yomi-server/internal/auth"
-	"github.com/flowan/yomi-server/internal/catalog"
-	"github.com/flowan/yomi-server/internal/hw"
-	"github.com/flowan/yomi-server/internal/play"
-	"github.com/flowan/yomi-server/internal/probe"
+	"github.com/yomiwatch/yomi-server/internal/apierr"
+	"github.com/yomiwatch/yomi-server/internal/auth"
+	"github.com/yomiwatch/yomi-server/internal/catalog"
+	"github.com/yomiwatch/yomi-server/internal/hw"
+	"github.com/yomiwatch/yomi-server/internal/play"
+	"github.com/yomiwatch/yomi-server/internal/probe"
 )
 
 const (

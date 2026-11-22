@@ -21,13 +21,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/flowan/yomi-server/internal/apierr"
-	"github.com/flowan/yomi-server/internal/auth"
-	"github.com/flowan/yomi-server/internal/catalog"
-	"github.com/flowan/yomi-server/internal/hw"
-	"github.com/flowan/yomi-server/internal/play"
-	"github.com/flowan/yomi-server/internal/scan"
-	"github.com/flowan/yomi-server/internal/tmdb"
+	"github.com/yomiwatch/yomi-server/internal/apierr"
+	"github.com/yomiwatch/yomi-server/internal/auth"
+	"github.com/yomiwatch/yomi-server/internal/catalog"
+	"github.com/yomiwatch/yomi-server/internal/hw"
+	"github.com/yomiwatch/yomi-server/internal/play"
+	"github.com/yomiwatch/yomi-server/internal/scan"
+	"github.com/yomiwatch/yomi-server/internal/tmdb"
 )
 
 // Player starts and manages HLS sessions; NewManagerPlayer in production.

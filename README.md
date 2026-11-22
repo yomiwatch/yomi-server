@@ -1,8 +1,8 @@
 # yomi-server
 
 Yomi's media server (Go, runs as a Docker container, for example on Unraid).
-The TV app ([yomi-app](https://github.com/flowan/yomi-app)) plays movies and series from it;
-the pairing service ([yomi-connect](https://github.com/flowan/yomi-connect)) gives the server
+The TV app ([yomi-app](https://github.com/yomiwatch/yomi-app)) plays movies and series from it;
+the pairing service ([yomi-connect](https://github.com/yomiwatch/yomi-connect)) gives the server
 its own https address with a certificate and pairs TV and server with a code.
 
 - Design: [docs/superpowers/specs/2026-11-21-yomi-design.md](docs/superpowers/specs/2026-11-21-yomi-design.md)
@@ -42,7 +42,7 @@ its own https address with a certificate and pairs TV and server with a code.
 
 ### Building it yourself
 
-`go.mod` uses `replace github.com/flowan/yomi-connect => ../yomi-connect`. So build from the
+`go.mod` uses `replace github.com/yomiwatch/yomi-connect => ../yomi-connect`. So build from the
 folder in which `yomi-server` and `yomi-connect` sit side by side:
 
 ```sh

@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/flowan/yomi-server/internal/probe"
+	"github.com/yomiwatch/yomi-server/internal/probe"
 )
 
 func TestDecide(t *testing.T) {

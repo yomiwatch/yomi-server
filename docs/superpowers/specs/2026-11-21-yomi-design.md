@@ -60,9 +60,9 @@ Version 2 adds: inviting friends, deciding per friend which libraries are visibl
 
 ### Components
 
-1. **Server** (Go, Docker on Unraid) — repo `yomi-server` (github.com/flowan/yomi-server)
-2. **TV app** (TypeScript web app, hosted by the owner) — repo `yomi-app` (github.com/flowan/yomi-app)
-3. **Pairing service "Yomi Connect"** (small online service in Go, hosted by the owner) — repo `yomi-connect` (github.com/flowan/yomi-connect). It also contains a small Go client package with the API contracts, which `yomi-server` uses as a library so that the contracts live in one place.
+1. **Server** (Go, Docker on Unraid) — repo `yomi-server` (github.com/yomiwatch/yomi-server)
+2. **TV app** (TypeScript web app, hosted by the owner) — repo `yomi-app` (github.com/yomiwatch/yomi-app)
+3. **Pairing service "Yomi Connect"** (small online service in Go, hosted by the owner) — repo `yomi-connect` (github.com/yomiwatch/yomi-connect). It also contains a small Go client package with the API contracts, which `yomi-server` uses as a library so that the contracts live in one place.
 
 ## 1. Server
 
