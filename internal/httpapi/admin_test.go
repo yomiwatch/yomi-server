@@ -151,8 +151,8 @@ func TestScanRunsInBackgroundThenEnriches(t *testing.T) {
 		t.Fatalf("status = %q", s)
 	}
 	e.api.Wait()
-	if len(e.scanner.scanned) != 1 || e.scanner.scanned[0] != e.lib || e.matcher.enriched != 1 {
-		t.Fatalf("scanned %v, enriched %d", e.scanner.scanned, e.matcher.enriched)
+	if len(e.scanner.scanned) != 1 || e.scanner.scanned[0] != e.lib || e.matcher.enriched != 1 || e.matcher.backfilled != 1 {
+		t.Fatalf("scanned %v, enriched %d, backfilled %d", e.scanner.scanned, e.matcher.enriched, e.matcher.backfilled)
 	}
 	w = e.adminDo("POST", "/libraries/999/scan", map[string]string{})
 	wantStatus(t, w, http.StatusNotFound)

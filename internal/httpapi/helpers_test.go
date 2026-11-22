@@ -171,10 +171,11 @@ func (s *fakeScanner) ScanLibrary(ctx context.Context, id int64) (scan.Result, e
 func (s *fakeScanner) Progress() map[int64]float64 { return map[int64]float64{} }
 
 type fakeMatcher struct {
-	mu       sync.Mutex
-	enriched int
-	assigned [][2]int64
-	err      error
+	mu         sync.Mutex
+	enriched   int
+	backfilled int
+	assigned   [][2]int64
+	err        error
 }
 
 func (m *fakeMatcher) EnrichPending(ctx context.Context, force bool) (tmdb.EnrichResult, error) {
@@ -182,6 +183,12 @@ func (m *fakeMatcher) EnrichPending(ctx context.Context, force bool) (tmdb.Enric
 	m.enriched++
 	m.mu.Unlock()
 	return tmdb.EnrichResult{}, nil
+}
+func (m *fakeMatcher) BackfillRatings(ctx context.Context, limit int) (int, error) {
+	m.mu.Lock()
+	m.backfilled++
+	m.mu.Unlock()
+	return 0, nil
 }
 func (m *fakeMatcher) Assign(ctx context.Context, itemID, tmdbID int64) error {
 	m.assigned = append(m.assigned, [2]int64{itemID, tmdbID})

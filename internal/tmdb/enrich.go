@@ -33,6 +33,8 @@ type Matcher struct {
 	c   *Client
 	img *images.Store
 	mu  sync.Mutex
+
+	backfillAfter int64 // BackfillRatings: highest item id tried in the current pass (under mu)
 }
 
 // NewMatcher creates a Matcher.
@@ -183,8 +185,9 @@ func (m *Matcher) matchItem(ctx context.Context, it pending) error {
 	return m.applyDetails(ctx, it.id, kind, best.ID)
 }
 
-// applyDetails fetches details and images of a movie or series and stores
-// them on item id.
+// applyDetails fetches details, images and the age rating of a movie or
+// series and stores them on item id. The rating goes into items.rating; a
+// manual rating_override is left alone.
 func (m *Matcher) applyDetails(ctx context.Context, id int64, kind string, tmdbID int64) error {
 	var d Details
 	var err error
@@ -200,8 +203,13 @@ func (m *Matcher) applyDetails(ctx context.Context, id int64, kind string, tmdbI
 	if err != nil && !IsNotFound(err) {
 		return err
 	}
+	rating, err := m.fetchRating(ctx, kind, tmdbID)
+	if err != nil {
+		return err
+	}
 	return m.save(ctx, id, meta{
 		title: d.Title, overview: d.Overview, year: d.Year, tmdbID: d.ID,
+		rating: rating, setRating: true,
 		images: map[string]string{
 			"poster":   m.c.ImageURL(sizePoster, d.PosterPath),
 			"backdrop": m.c.ImageURL(sizeBackdrop, d.BackdropPath),
@@ -385,6 +393,9 @@ type meta struct {
 	year     int // 0 = keep
 	tmdbID   int64
 	images   map[string]string
+
+	rating    *int // TMDB age rating (nil = unknown); stored only with setRating
+	setRating bool // movies and series; seasons and episodes keep NULL (they inherit)
 }
 
 var imageColumns = map[string]bool{"poster": true, "backdrop": true, "logo": true, "still": true}
@@ -426,6 +437,10 @@ func (m *Matcher) save(ctx context.Context, id int64, md meta) (err error) {
 	q := `UPDATE items SET title = ?, sort_title = ?, overview = ?, tmdb_id = ?,
 		year = COALESCE(?, year), status = CASE WHEN status = 'problem' THEN 'problem' ELSE 'ok' END`
 	args := []any{md.title, SortTitle(md.title), md.overview, md.tmdbID, nullInt(md.year)}
+	if md.setRating {
+		q += ", rating = ?"
+		args = append(args, nullRating(md.rating))
+	}
 	for _, col := range []string{"poster", "backdrop", "logo", "still"} {
 		if k, ok := keys[col]; ok {
 			q += ", " + col + " = ?"

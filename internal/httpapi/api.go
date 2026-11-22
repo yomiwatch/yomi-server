@@ -66,6 +66,7 @@ type Scanner interface {
 type Matcher interface {
 	EnrichPending(ctx context.Context, force bool) (tmdb.EnrichResult, error)
 	Assign(ctx context.Context, itemID, tmdbID int64) error
+	BackfillRatings(ctx context.Context, limit int) (int, error)
 }
 
 // ImageStore serves stored images (images.Store).

@@ -3,6 +3,8 @@ package tmdb
 import (
 	"context"
 	"database/sql"
+	"fmt"
+	"net/http"
 	"os"
 	"slices"
 	"testing"
@@ -388,5 +390,178 @@ func TestImageSizesRequested(t *testing.T) {
 		if !slices.Contains(got, want) {
 			t.Errorf("%s not requested: %v", want, got)
 		}
+	}
+}
+
+// rating returns items.rating and items.rating_override of id (-1 = NULL).
+func (e *menv) rating(id int64) (rating, override int) {
+	e.t.Helper()
+	var r, o sql.NullInt64
+	if err := e.db.QueryRow(`SELECT rating, rating_override FROM items WHERE id = ?`, id).Scan(&r, &o); err != nil {
+		e.t.Fatal(err)
+	}
+	rating, override = -1, -1
+	if r.Valid {
+		rating = int(r.Int64)
+	}
+	if o.Valid {
+		override = int(o.Int64)
+	}
+	return rating, override
+}
+
+func (e *menv) setMovieRating(id int64, cert string) {
+	e.fake.set(fmt.Sprintf("/movie/%d/release_dates", id), "", map[string]any{"results": []any{
+		map[string]any{"iso_3166_1": "NL", "release_dates": []any{map[string]any{"certification": cert, "type": 3}}},
+	}})
+}
+
+func TestEnrichStoresRating(t *testing.T) {
+	e := newMenv(t)
+	e.setInception()
+	e.setMovieRating(27205, "12")
+	e.setSeries()
+	e.fake.set("/tv/1399/content_ratings", "", map[string]any{"results": []any{
+		map[string]any{"iso_3166_1": "US", "rating": "TV-MA"},
+	}})
+	movie := e.insert("movie", nil, "Inception", 2010, nil, nil, "ok")
+	series := e.insert("series", nil, "Game of Thrones", 2011, nil, nil, "ok")
+	season := e.insert("season", series, "Season 1", nil, 1, nil, "ok")
+	ep := e.insert("episode", season, "Episode 1", nil, 1, 1, "ok")
+	if r := e.enrich(false); r.Matched != 2 || r.Failed != 0 {
+		t.Fatalf("result %+v", r)
+	}
+	if r, _ := e.rating(movie); r != 12 {
+		t.Fatalf("movie rating = %d, want 12", r)
+	}
+	if r, _ := e.rating(series); r != 16 {
+		t.Fatalf("series rating = %d, want 16", r)
+	}
+	if r, _ := e.rating(season); r != -1 {
+		t.Fatalf("season rating = %d, want NULL", r)
+	}
+	if r, _ := e.rating(ep); r != -1 {
+		t.Fatalf("episode rating = %d, want NULL", r)
+	}
+	if n := e.fake.count("/movie/27205/release_dates"); n != 1 {
+		t.Fatalf("%d rating requests for the movie", n)
+	}
+}
+
+func TestEnrichRatingFailureKeepsItem(t *testing.T) {
+	e := newMenv(t)
+	e.setInception()
+	e.setMovieRating(27205, "12")
+	e.fake.status["/movie/27205/release_dates"] = []int{http.StatusInternalServerError}
+	movie := e.insert("movie", nil, "Inception", 2010, nil, nil, "ok")
+	if r := e.enrich(false); r.Matched != 1 || r.Failed != 0 {
+		t.Fatalf("result %+v", r)
+	}
+	if it := e.item(movie); it.tmdbID.Int64 != 27205 {
+		t.Fatalf("item %+v", it)
+	}
+	if r, _ := e.rating(movie); r != -1 {
+		t.Fatalf("rating = %d, want NULL after a failed rating request", r)
+	}
+	// The backfill picks it up later.
+	n, err := e.m.BackfillRatings(context.Background(), 50)
+	if err != nil || n != 1 {
+		t.Fatalf("BackfillRatings = %d, %v", n, err)
+	}
+	if r, _ := e.rating(movie); r != 12 {
+		t.Fatalf("rating after backfill = %d, want 12", r)
+	}
+}
+
+func TestBackfillRatings(t *testing.T) {
+	e := newMenv(t)
+	ctx := context.Background()
+	a := e.insert("movie", nil, "A", nil, nil, nil, "ok")
+	b := e.insert("movie", nil, "B", nil, nil, nil, "ok")
+	s := e.insert("series", nil, "S", nil, nil, nil, "ok")
+	unmatched := e.insert("movie", nil, "U", nil, nil, nil, "unrecognized")
+	rated := e.insert("movie", nil, "R", nil, nil, nil, "ok")
+	e.db.Exec(`UPDATE items SET tmdb_id = 100 + id WHERE id IN (?, ?, ?, ?)`, a, b, s, rated)
+	e.db.Exec(`UPDATE items SET rating = 18 WHERE id = ?`, rated)
+	e.setMovieRating(100+a, "6")
+	e.setMovieRating(100+b, "AL")
+	e.fake.set(fmt.Sprintf("/tv/%d/content_ratings", 100+s), "", map[string]any{"results": []any{
+		map[string]any{"iso_3166_1": "NL", "rating": "14"},
+	}})
+
+	n, err := e.m.BackfillRatings(ctx, 2)
+	if err != nil || n != 2 {
+		t.Fatalf("first run = %d, %v; want 2", n, err)
+	}
+	if ra, _ := e.rating(a); ra != 6 {
+		t.Fatalf("A = %d", ra)
+	}
+	if rb, _ := e.rating(b); rb != 0 {
+		t.Fatalf("B = %d", rb)
+	}
+	if rs, _ := e.rating(s); rs != -1 {
+		t.Fatalf("S filled beyond the limit: %d", rs)
+	}
+	n, err = e.m.BackfillRatings(ctx, 2)
+	if err != nil || n != 1 {
+		t.Fatalf("second run = %d, %v; want 1", n, err)
+	}
+	if rs, _ := e.rating(s); rs != 14 {
+		t.Fatalf("S = %d", rs)
+	}
+	if ru, _ := e.rating(unmatched); ru != -1 {
+		t.Fatalf("unmatched item got a rating: %d", ru)
+	}
+	if rr, _ := e.rating(rated); rr != 18 {
+		t.Fatalf("rated item changed: %d", rr)
+	}
+	if n := e.fake.count(fmt.Sprintf("/movie/%d/release_dates", 100+rated)); n != 0 {
+		t.Fatalf("an item with a rating was looked up %d times", n)
+	}
+	if n, err := e.m.BackfillRatings(ctx, 2); err != nil || n != 0 {
+		t.Fatalf("third run = %d, %v; want 0", n, err)
+	}
+}
+
+func TestBackfillDoesNotRetryInOneRun(t *testing.T) {
+	e := newMenv(t)
+	ctx := context.Background()
+	a := e.insert("movie", nil, "A", nil, nil, nil, "ok")
+	b := e.insert("movie", nil, "B", nil, nil, nil, "ok")
+	e.db.Exec(`UPDATE items SET tmdb_id = 100 + id WHERE id IN (?, ?)`, a, b)
+	// A has no certification at TMDB; B has one.
+	e.setMovieRating(100+a, "")
+	e.setMovieRating(100+b, "16")
+	if n, err := e.m.BackfillRatings(ctx, 1); err != nil || n != 1 {
+		t.Fatalf("first run = %d, %v", n, err)
+	}
+	if n, err := e.m.BackfillRatings(ctx, 1); err != nil || n != 1 {
+		t.Fatalf("second run = %d, %v", n, err)
+	}
+	if rb, _ := e.rating(b); rb != 16 {
+		t.Fatalf("B = %d: the second run retried A instead of moving on", rb)
+	}
+	if n := e.fake.count(fmt.Sprintf("/movie/%d/release_dates", 100+a)); n != 1 {
+		t.Fatalf("A looked up %d times", n)
+	}
+}
+
+func TestOverrideSurvivesReEnrich(t *testing.T) {
+	e := newMenv(t)
+	e.setInception()
+	e.setMovieRating(27205, "16")
+	movie := e.insert("movie", nil, "Inception", 2010, nil, nil, "ok")
+	e.db.Exec(`UPDATE items SET rating_override = 6 WHERE id = ?`, movie)
+	if err := e.m.Assign(context.Background(), movie, 27205); err != nil {
+		t.Fatalf("Assign: %v", err)
+	}
+	r, o := e.rating(movie)
+	if r != 16 || o != 6 {
+		t.Fatalf("rating %d, override %d; want 16 and 6", r, o)
+	}
+	var eff int
+	e.db.QueryRow(`SELECT COALESCE(rating_override, rating) FROM items WHERE id = ?`, movie).Scan(&eff)
+	if eff != 6 {
+		t.Fatalf("effective rating = %d, want 6", eff)
 	}
 }

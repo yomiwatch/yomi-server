@@ -32,7 +32,7 @@ const (
 
 	// CodeItemNotFound (404): the item does not exist (or has no playable file).
 	CodeItemNotFound = "item_not_found"
-	// CodeInvalidQuery (400): invalid kind, filter or sort.
+	// CodeInvalidQuery (400): invalid kind, filter or sort (admin item list: unrated=true missing).
 	CodeInvalidQuery = "invalid_query"
 	// CodeInvalidPaging (400): offset or limit is not a non-negative number.
 	CodeInvalidPaging = "invalid_paging"
@@ -148,6 +148,10 @@ const (
 	CodeTMDBIDNotFound = "tmdb_id_not_found"
 	// CodeTMDBFailed (502): matching failed; TMDB may be unreachable.
 	CodeTMDBFailed = "tmdb_failed"
+	// CodeInvalidRating (400): rating must be 0, 6, 9, 12, 14, 16, 18 or null.
+	CodeInvalidRating = "invalid_rating"
+	// CodeNotRateable (400): only movies and series have a rating (seasons and episodes inherit it).
+	CodeNotRateable = "not_rateable"
 
 	// --- admin API: profiles ---
 
@@ -157,6 +161,8 @@ const (
 	CodeInvalidProfileName = "invalid_profile_name"
 	// CodeInvalidColor (400): colour must be one of the eight colour keys.
 	CodeInvalidColor = "invalid_color"
+	// CodeInvalidMaxAge (400): maxAge must be 6, 9, 12, 14, 16 or null.
+	CodeInvalidMaxAge = "invalid_max_age"
 	// CodeInvalidPIN (400): a PIN must be exactly 4 digits.
 	CodeInvalidPIN = "invalid_pin"
 

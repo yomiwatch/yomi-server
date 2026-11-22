@@ -235,6 +235,12 @@ The server uses the own key from the settings (`tmdbKey` via `PUT /admin/api/v1/
 If there is none, the key from Yomi Connect, and otherwise the built-in one. Without a key
 files are still scanned and can be watched, but without titles, overviews and images from
 TMDB. Metadata is fetched in Dutch (`nl-NL`), with English overviews as fallback.
+Movies and series also get a Kijkwijzer age rating (AL, 6, 9, 12, 14, 16, 18): the Dutch
+certification at TMDB, otherwise the US one mapped to the nearest age (G and TV-Y/TV-G → AL,
+PG and TV-Y7 → 6, TV-PG → 9, PG-13 → 12, TV-14 → 14, R and TV-MA → 16, NC-17 → 18).
+Ratings that are missing are looked up again after each scan (50 at a time). An
+administrator can set a rating by hand (`PUT /admin/api/v1/items/{id}/rating`); that
+one always wins over TMDB's. Seasons and episodes use the rating of their series.
 This product uses the TMDB API but is not endorsed or certified by TMDB.
 
 ### Log
@@ -343,11 +349,14 @@ still have to change a temporary password, every request except `GET /me`,
 | `POST /admins/{id}/reset-password` → `{temporaryPassword}` | new temporary password for another administrator; ends that administrator's sessions (your own: `PUT /me/password`) |
 | `GET/POST /libraries`, `PUT/DELETE /libraries/{id}` | libraries `{kind: movies\|series, path}` |
 | `POST /libraries/{id}/scan` | scan and TMDB enrichment in the background → `202 {status: "started"}` |
-| `GET /unmatched`, `POST /items/{id}/assign` `{tmdbId}` | match unrecognised items by hand |
+| `GET /unmatched`, `POST /items/{id}/assign` `{tmdbId}` | match unrecognised items by hand; `/unmatched` gives `[{id, kind, title, year, libraryId, path, tmdbId, rating, ratingSource, status}]` |
+| `GET /items?unrated=true&offset=&limit=` | movies and series without an age rating, by title → `{items, total}` (items as in `/unmatched`; `path` is the first file or the series folder; `limit` default 50, max 200) |
+| `GET /items/{id}` | one movie or series, as in `/unmatched` |
+| `PUT /items/{id}/rating` `{rating}` | set the age rating of a movie or series by hand (`0` = AL, `6`, `9`, `12`, `14`, `16`, `18`; `null` clears it so TMDB's applies again) → the item; seasons and episodes inherit the series' rating |
 | `GET /households` | `[{id, name, profileCount, deviceCount}]` |
 | `POST /households` `{name}` → `201`, `PUT /households/{id}` `{name}` | add / rename a household (name 1–40 characters) |
 | `DELETE /households/{id}` | remove an empty household (no profiles or devices; never the last); its pending pairing codes are dropped |
-| `GET/POST /profiles`, `PUT/DELETE /profiles/{id}` | profiles `{id, name, color, hasPin, householdId, maxAge}`; `color` is a colour key (default `amber`); `householdId` is required on `POST` when there is more than one household; changing it on `PUT` signs the profile out on TVs of other households |
+| `GET/POST /profiles`, `PUT/DELETE /profiles/{id}` | profiles `{id, name, color, hasPin, householdId, maxAge}`; `color` is a colour key (default `amber`); `householdId` is required on `POST` when there is more than one household; changing it on `PUT` signs the profile out on TVs of other households; `maxAge` (`6`, `9`, `12`, `14`, `16` or `null` = no limit) is the highest Kijkwijzer age the profile may watch |
 | `PUT/DELETE /profiles/{id}/pin` | set / clear the PIN |
 | `GET /devices`, `POST /devices/claim` `{code, householdId?}` → `{source: "local"\|"connect"}`, `DELETE /devices/{id}` | devices (with `householdId`); the paired TV joins the chosen household (`householdId` is required when there is more than one) |
 | `PUT /devices/{id}` `{name?, householdId?}` | rename a TV (1–60 characters) or move it to another household; sessions of profiles of the old household end at once |
@@ -433,15 +442,20 @@ Admin API:
 | `library_not_found` | 404 | the library does not exist |
 | `library_scanning` | 409 | the library is being scanned (delete, or a second scan) |
 | `scan_unavailable` | 503 | scanning is not available |
-| `item_not_found` | 404 | `assign`: no movie or series with this id |
+| `item_not_found` | 404 | `assign`, `GET /items/{id}`, `PUT /items/{id}/rating`: no movie or series with this id |
 | `invalid_tmdb_id` | 400 | `tmdbId` is not a positive number |
 | `tmdb_unavailable` | 503 | TMDB matching is not available |
 | `tmdb_no_key` | 503 | no TMDB key configured |
 | `tmdb_id_not_found` | 404 | this id does not exist at TMDB |
 | `tmdb_failed` | 502 | matching failed; TMDB may be unreachable |
+| `invalid_query` | 400 | `GET /items` without `unrated=true` (the only filter so far) |
+| `invalid_paging` | 400 | `GET /items`: `offset` or `limit` is not a non-negative number |
+| `invalid_rating` | 400 | `rating` must be `0`, `6`, `9`, `12`, `14`, `16`, `18` or `null` |
+| `not_rateable` | 400 | only movies and series have a rating; seasons and episodes use the rating of their series |
 | `profile_name_required` | 400 | `name` missing when creating a profile |
 | `invalid_profile_name` | 400 | the name must have 1 to 64 characters |
 | `invalid_color` | 400 | the colour must be one of `amber`, `green`, `blue`, `purple`, `pink`, `coral`, `lime`, `sand` |
+| `invalid_max_age` | 400 | `maxAge` must be `6`, `9`, `12`, `14`, `16` or `null` (no limit) |
 | `invalid_pin` | 400 | a PIN must be exactly 4 digits |
 | `profile_not_found` | 404 | the profile does not exist |
 | `pairing_code_unknown` | 404 | the code is unknown here and at Yomi Connect (or has expired locally) |

@@ -3,11 +3,14 @@ package httpapi
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/yomiwatch/yomi-server/internal/apierr"
@@ -216,6 +219,10 @@ func (a *API) deleteLibrary(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// ratingBackfillLimit is how many age ratings are looked up after each
+// enrichment run.
+const ratingBackfillLimit = 50
+
 // scanLibrary starts a scan in the background, followed by TMDB enrichment.
 func (a *API) scanLibrary(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r, "id")
@@ -259,40 +266,244 @@ func (a *API) scanLibrary(w http.ResponseWriter, r *http.Request) {
 		if a.cfg.Matcher != nil {
 			if _, err := a.cfg.Matcher.EnrichPending(ctx, false); err != nil {
 				a.log.Warn("TMDB enrichment failed", "err", err)
+				return
+			}
+			if _, err := a.cfg.Matcher.BackfillRatings(ctx, ratingBackfillLimit); err != nil {
+				a.log.Warn("looking up age ratings failed", "err", err)
 			}
 		}
 	})
 	writeJSON(w, http.StatusAccepted, map[string]string{"status": "started"})
 }
 
-type unmatchedJSON struct {
-	ID        int64  `json:"id"`
-	Kind      string `json:"kind"`
-	Title     string `json:"title"`
-	Year      int    `json:"year,omitempty"`
-	LibraryID int64  `json:"libraryId"`
-	Path      string `json:"path"`
+// adminItemJSON is a movie or series as the admin API shows it.
+type adminItemJSON struct {
+	ID           int64   `json:"id"`
+	Kind         string  `json:"kind"`
+	Title        string  `json:"title"`
+	Year         int     `json:"year,omitempty"`
+	LibraryID    int64   `json:"libraryId"`
+	Path         string  `json:"path"` // first file of a movie, folder of a series
+	TMDBID       *int64  `json:"tmdbId"`
+	Rating       *int    `json:"rating"`       // effective Kijkwijzer age: the manual rating, else TMDB's
+	RatingSource *string `json:"ratingSource"` // "manual", "tmdb" or null
+	Status       string  `json:"status"`
+}
+
+// adminItemSelect selects the columns scanAdminItem reads, from items i
+// joined with its library l.
+const adminItemSelect = `SELECT i.id, i.kind, i.title, COALESCE(i.year, 0), i.library_id, i.tmdb_id,
+	i.rating, i.rating_override, i.status, l.path,
+	COALESCE(CASE i.kind
+		WHEN 'movie' THEN (SELECT f.path FROM files f WHERE f.item_id = i.id ORDER BY f.id LIMIT 1)
+		WHEN 'series' THEN (SELECT f.path FROM files f JOIN items ep ON ep.id = f.item_id
+			JOIN items z ON z.id = ep.parent_id WHERE z.parent_id = i.id ORDER BY f.id LIMIT 1)
+	END, '')
+	FROM items i JOIN libraries l ON l.id = i.library_id`
+
+func scanAdminItem(rows interface{ Scan(...any) error }) (adminItemJSON, error) {
+	var it adminItemJSON
+	var tmdbID, rating, override sql.NullInt64
+	var libPath, file string
+	if err := rows.Scan(&it.ID, &it.Kind, &it.Title, &it.Year, &it.LibraryID, &tmdbID,
+		&rating, &override, &it.Status, &libPath, &file); err != nil {
+		return it, err
+	}
+	if tmdbID.Valid {
+		it.TMDBID = &tmdbID.Int64
+	}
+	src := ""
+	switch {
+	case override.Valid:
+		v := int(override.Int64)
+		it.Rating, src = &v, "manual"
+	case rating.Valid:
+		v := int(rating.Int64)
+		it.Rating, src = &v, "tmdb"
+	}
+	if src != "" {
+		it.RatingSource = &src
+	}
+	it.Path = file
+	if it.Kind == "series" {
+		it.Path = seriesFolder(libPath, file)
+	}
+	return it, nil
+}
+
+// seriesFolder derives the folder of a series from the library path and
+// one of its episode files: the first folder below the library ("" without
+// files; the library itself for files directly in it).
+func seriesFolder(libPath, file string) string {
+	if file == "" {
+		return ""
+	}
+	rel, err := filepath.Rel(libPath, file)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return filepath.Dir(file)
+	}
+	if i := strings.IndexByte(rel, filepath.Separator); i > 0 {
+		return filepath.Join(libPath, rel[:i])
+	}
+	return libPath
+}
+
+func (a *API) queryAdminItems(ctx context.Context, where string, args ...any) ([]adminItemJSON, error) {
+	rows, err := a.db.QueryContext(ctx, adminItemSelect+" "+where, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []adminItemJSON{}
+	for rows.Next() {
+		it, err := scanAdminItem(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
 }
 
 func (a *API) listUnmatched(w http.ResponseWriter, r *http.Request) {
-	rows, err := a.db.QueryContext(r.Context(), `SELECT i.id, i.kind, i.title, COALESCE(i.year, 0), i.library_id,
-		COALESCE((SELECT f.path FROM files f WHERE f.item_id = i.id ORDER BY f.id LIMIT 1), '')
-		FROM items i WHERE i.status = 'unrecognized' AND i.kind IN ('movie', 'series') ORDER BY i.sort_title, i.id`)
+	out, err := a.queryAdminItems(r.Context(),
+		`WHERE i.status = 'unrecognized' AND i.kind IN ('movie', 'series') ORDER BY i.sort_title, i.id`)
 	if err != nil {
 		a.internal(w, err)
 		return
 	}
-	defer rows.Close()
-	out := []unmatchedJSON{}
-	for rows.Next() {
-		var u unmatchedJSON
-		if err := rows.Scan(&u.ID, &u.Kind, &u.Title, &u.Year, &u.LibraryID, &u.Path); err != nil {
-			a.internal(w, err)
-			return
-		}
-		out = append(out, u)
-	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+const (
+	defaultAdminLimit = 50
+	maxAdminLimit     = 200
+)
+
+// listAdminItems: GET /admin/api/v1/items?unrated=true&offset=&limit= lists
+// movies and series without an (effective) age rating, by title. unrated
+// is the only filter so far and is required.
+func (a *API) listAdminItems(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	if q.Get("unrated") != "true" {
+		writeError(w, http.StatusBadRequest, apierr.CodeInvalidQuery, "give unrated=true")
+		return
+	}
+	num := func(k string) (int, bool) {
+		s := q.Get(k)
+		if s == "" {
+			return 0, true
+		}
+		n, err := strconv.Atoi(s)
+		return n, err == nil && n >= 0
+	}
+	off, ok1 := num("offset")
+	lim, ok2 := num("limit")
+	if !ok1 || !ok2 {
+		writeError(w, http.StatusBadRequest, apierr.CodeInvalidPaging, "offset and limit must be non-negative numbers")
+		return
+	}
+	if lim == 0 {
+		lim = defaultAdminLimit
+	}
+	lim = min(lim, maxAdminLimit)
+	const where = `WHERE i.kind IN ('movie', 'series') AND i.rating_override IS NULL AND i.rating IS NULL`
+	var total int
+	if err := a.db.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM items i `+where).Scan(&total); err != nil {
+		a.internal(w, err)
+		return
+	}
+	items, err := a.queryAdminItems(r.Context(), where+` ORDER BY i.sort_title, i.id LIMIT ? OFFSET ?`, lim, off)
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total})
+}
+
+// adminItem looks up movie or series id and writes a 404 if there is no
+// such movie or series; ok is false then.
+func (a *API) adminItem(w http.ResponseWriter, ctx context.Context, id int64) (adminItemJSON, bool) {
+	it, err := scanAdminItem(a.db.QueryRowContext(ctx, adminItemSelect+` WHERE i.id = ? AND i.kind IN ('movie', 'series')`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, apierr.CodeItemNotFound, "movie or series not found")
+		return it, false
+	}
+	if err != nil {
+		a.internal(w, err)
+		return it, false
+	}
+	return it, true
+}
+
+// getAdminItem: GET /admin/api/v1/items/{id} shows a movie or series.
+func (a *API) getAdminItem(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	if it, ok := a.adminItem(w, r.Context(), id); ok {
+		writeJSON(w, http.StatusOK, it)
+	}
+}
+
+// kijkwijzerAges are the valid item ratings (0 = AL).
+var kijkwijzerAges = []int{0, 6, 9, 12, 14, 16, 18}
+
+// setItemRating: PUT /admin/api/v1/items/{id}/rating {rating} sets the
+// manual age rating of a movie or series (null: clear it, so TMDB's
+// applies again). Seasons and episodes inherit the rating of their series.
+func (a *API) setItemRating(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	var b struct {
+		Rating json.RawMessage `json:"rating"`
+	}
+	if !decode(w, r, &b) {
+		return
+	}
+	var kind string
+	err := a.db.QueryRowContext(r.Context(), `SELECT kind FROM items WHERE id = ?`, id).Scan(&kind)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, apierr.CodeItemNotFound, "movie or series not found")
+		return
+	}
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	if kind != "movie" && kind != "series" {
+		writeError(w, http.StatusBadRequest, apierr.CodeNotRateable,
+			"only movies and series have a rating; seasons and episodes use the rating of their series")
+		return
+	}
+	rating, ok := parseAge(b.Rating, kijkwijzerAges)
+	if !ok || b.Rating == nil {
+		writeError(w, http.StatusBadRequest, apierr.CodeInvalidRating, "rating must be 0, 6, 9, 12, 14, 16, 18 or null")
+		return
+	}
+	if _, err := a.db.ExecContext(r.Context(), `UPDATE items SET rating_override = ? WHERE id = ?`, rating, id); err != nil {
+		a.internal(w, err)
+		return
+	}
+	if it, ok := a.adminItem(w, r.Context(), id); ok {
+		writeJSON(w, http.StatusOK, it)
+	}
+}
+
+// parseAge reads an age from raw JSON: null (or absent) gives nil, a
+// number from allowed gives that number; ok is false for anything else.
+func parseAge(raw json.RawMessage, allowed []int) (*int, bool) {
+	if raw == nil || string(raw) == "null" {
+		return nil, true
+	}
+	var n int
+	if err := json.Unmarshal(raw, &n); err != nil || !slices.Contains(allowed, n) {
+		return nil, false
+	}
+	return &n, true
 }
 
 // assignItem: POST /admin/api/v1/items/{id}/assign {tmdbId} manually

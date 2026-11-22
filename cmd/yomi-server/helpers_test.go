@@ -180,8 +180,16 @@ func (f *fakeScanner) n() int {
 }
 
 type fakeMatcher struct {
-	mu sync.Mutex
-	n  int
+	mu         sync.Mutex
+	n          int
+	backfilled int
+}
+
+func (f *fakeMatcher) BackfillRatings(ctx context.Context, limit int) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.backfilled++
+	return 0, nil
 }
 
 func (f *fakeMatcher) EnrichPending(ctx context.Context, force bool) (tmdb.EnrichResult, error) {
@@ -223,6 +231,11 @@ func TestScanAll(t *testing.T) {
 	}
 	if m.count() != 1 {
 		t.Fatalf("enrichments = %d, want 1", m.count())
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.backfilled != 1 {
+		t.Fatalf("rating backfills = %d, want 1 after the enrichment", m.backfilled)
 	}
 }
 

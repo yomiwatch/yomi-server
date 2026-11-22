@@ -80,11 +80,19 @@ type profileBody struct {
 	Color       *string `json:"color"`
 	HouseholdID *int64  `json:"householdId"`
 	Pin         string  `json:"pin"` // only when creating; empty = no PIN
+	// MaxAge is the age limit: absent = unchanged (no limit when creating),
+	// null = no limit. checkProfile parses it into maxAge.
+	MaxAge json.RawMessage `json:"maxAge"`
+
+	maxAge *int
 }
 
-// checkProfile validates b and writes a 400 if it is invalid; ok is false
-// then.
-func checkProfile(w http.ResponseWriter, b profileBody) bool {
+// profileMaxAges are the valid profile age limits.
+var profileMaxAges = []int{6, 9, 12, 14, 16}
+
+// checkProfile validates b (and fills in b.maxAge) and writes a 400 if it
+// is invalid; ok is false then.
+func checkProfile(w http.ResponseWriter, b *profileBody) bool {
 	if b.Name != nil {
 		n := strings.TrimSpace(*b.Name)
 		if n == "" || utf8.RuneCountInString(n) > maxNameRunes {
@@ -98,6 +106,12 @@ func checkProfile(w http.ResponseWriter, b profileBody) bool {
 			"colour must be one of "+strings.Join(profileColors, ", "))
 		return false
 	}
+	age, ok := parseAge(b.MaxAge, profileMaxAges)
+	if !ok {
+		writeError(w, http.StatusBadRequest, apierr.CodeInvalidMaxAge, "maxAge must be 6, 9, 12, 14, 16 or null (no limit)")
+		return false
+	}
+	b.maxAge = age
 	return true
 }
 
@@ -110,7 +124,7 @@ func (a *API) createProfile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, apierr.CodeProfileNameRequired, "name is missing")
 		return
 	}
-	if !checkProfile(w, b) {
+	if !checkProfile(w, &b) {
 		return
 	}
 	household, ok := a.resolveHousehold(w, r.Context(), b.HouseholdID)
@@ -121,8 +135,8 @@ func (a *API) createProfile(w http.ResponseWriter, r *http.Request) {
 	if b.Color != nil {
 		color = *b.Color
 	}
-	res, err := a.db.ExecContext(r.Context(), `INSERT INTO profiles(name, color, household_id) VALUES(?, ?, ?)`,
-		*b.Name, color, household)
+	res, err := a.db.ExecContext(r.Context(), `INSERT INTO profiles(name, color, household_id, max_age) VALUES(?, ?, ?, ?)`,
+		*b.Name, color, household, b.maxAge)
 	if err != nil {
 		a.internal(w, err)
 		return
@@ -136,7 +150,7 @@ func (a *API) createProfile(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusCreated, adminProfileJSON{ID: id, Name: *b.Name, Color: color,
-		HasPin: b.Pin != "", HouseholdID: household})
+		HasPin: b.Pin != "", HouseholdID: household, MaxAge: b.maxAge})
 }
 
 // updateProfile changes the fields that are sent. A new householdId signs
@@ -150,7 +164,7 @@ func (a *API) updateProfile(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &b) {
 		return
 	}
-	if !checkProfile(w, b) {
+	if !checkProfile(w, &b) {
 		return
 	}
 	if b.HouseholdID != nil {
@@ -158,8 +172,9 @@ func (a *API) updateProfile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	res, err := a.db.ExecContext(r.Context(), `UPDATE profiles SET name = COALESCE(?, name), color = COALESCE(?, color)
-		WHERE id = ?`, b.Name, b.Color, id)
+	res, err := a.db.ExecContext(r.Context(), `UPDATE profiles SET name = COALESCE(?, name), color = COALESCE(?, color),
+		max_age = CASE WHEN ? THEN ? ELSE max_age END
+		WHERE id = ?`, b.Name, b.Color, b.MaxAge != nil, b.maxAge, id)
 	if err != nil {
 		a.internal(w, err)
 		return
