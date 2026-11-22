@@ -13,9 +13,14 @@ import (
 //go:embed schema.sql
 var schemaV1 string
 
+// schemaV2: goedkeuring en eenmalig gebruik van koppelcodes, sessietokens.
+//
+//go:embed schema_v2.sql
+var schemaV2 string
+
 // migrations[i] brengt het schema van versie i naar versie i+1.
 // Voeg nieuwe migraties onderaan toe; pas bestaande nooit aan.
-var migrations = []string{schemaV1}
+var migrations = []string{schemaV1, schemaV2}
 
 // Open opent (en migreert) de database op path. ":memory:" geeft een
 // database in het geheugen.

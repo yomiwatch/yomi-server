@@ -55,8 +55,8 @@ func TestReopenDoesNotMigrateAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	if n, rows := version(t, d); n != 1 || rows != 1 {
-		t.Fatalf("versie=%d rijen=%d, verwacht 1/1", n, rows)
+	if n, rows := version(t, d); n != len(migrations) || rows != 1 {
+		t.Fatalf("versie=%d rijen=%d, verwacht %d/1", n, rows, len(migrations))
 	}
 	var v string
 	if err := d.QueryRow(`SELECT value FROM settings WHERE key='a'`).Scan(&v); err != nil || v != "b" {
@@ -94,5 +94,39 @@ func TestDeleteSeriesCascades(t *testing.T) {
 		if n != 0 {
 			t.Errorf("%s: %d rijen over", tbl, n)
 		}
+	}
+}
+
+func TestMigrationV2PairingAndSessions(t *testing.T) {
+	d, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	stmts := []string{
+		`INSERT INTO devices(id,name,token_hash) VALUES(1,'tv','h1')`,
+		`INSERT INTO profiles(id,name) VALUES(1,'p')`,
+		`INSERT INTO pairing_codes(code,source,expires_at) VALUES('ABCDEF','lokaal',1)`,
+		`INSERT INTO session_tokens(token_hash,device_id,profile_id,created_at,last_seen) VALUES('s1',1,1,1,1)`,
+	}
+	for _, s := range stmts {
+		if _, err := d.Exec(s); err != nil {
+			t.Fatalf("%s: %v", s, err)
+		}
+	}
+	var approved, used int
+	if err := d.QueryRow(`SELECT approved, used FROM pairing_codes WHERE code='ABCDEF'`).Scan(&approved, &used); err != nil || approved != 0 || used != 0 {
+		t.Fatalf("approved=%d used=%d err=%v", approved, used, err)
+	}
+	if _, err := d.Exec(`INSERT INTO session_tokens(token_hash,device_id,profile_id) VALUES('s1',1,1)`); err == nil {
+		t.Fatal("dubbele token_hash toegestaan")
+	}
+	if _, err := d.Exec(`DELETE FROM devices WHERE id=1`); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	d.QueryRow(`SELECT COUNT(*) FROM session_tokens`).Scan(&n)
+	if n != 0 {
+		t.Fatalf("sessietokens niet verwijderd met apparaat: %d", n)
 	}
 }
