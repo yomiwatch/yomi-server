@@ -421,6 +421,35 @@ func TestMigrationV5FromV4(t *testing.T) {
 	}
 }
 
+// An empty admin_password (the old "no password set yet") is not migrated:
+// no "admin" with an empty hash, and setup is still pending.
+func TestMigrationV5EmptyPassword(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "yomi.db")
+	old := openAt(t, path, 4)
+	if _, err := old.Exec(`INSERT INTO settings(key,value) VALUES('admin_password','')`); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	d, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	var n int
+	d.QueryRow(`SELECT COUNT(*) FROM admins`).Scan(&n)
+	if n != 0 {
+		t.Errorf("%d admins from an empty password", n)
+	}
+	d.QueryRow(`SELECT COUNT(*) FROM settings WHERE key = 'onboarding_done'`).Scan(&n)
+	if n != 0 {
+		t.Error("onboarding_done set from an empty password")
+	}
+	d.QueryRow(`SELECT COUNT(*) FROM settings WHERE key = 'admin_password'`).Scan(&n)
+	if n != 0 {
+		t.Error("admin_password setting still present")
+	}
+}
+
 func TestMigrationV5FreshInstall(t *testing.T) {
 	d, err := Open(":memory:")
 	if err != nil {

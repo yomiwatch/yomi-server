@@ -77,11 +77,12 @@ CREATE TABLE events (
 CREATE INDEX events_at ON events(at);
 
 -- The old single admin password becomes the account "admin"; an install
--- that already had a password has finished onboarding.
+-- that already had a password has finished onboarding. An empty value
+-- (no password set yet) is not migrated: setup is then still pending.
 INSERT INTO admins(username, password_hash, must_change_password, created_at)
     SELECT 'admin', value, 0, CAST(strftime('%s', 'now') AS INTEGER)
-    FROM settings WHERE key = 'admin_password';
+    FROM settings WHERE key = 'admin_password' AND value != '';
 INSERT INTO settings(key, value)
-    SELECT 'onboarding_done', 'true' FROM settings WHERE key = 'admin_password'
+    SELECT 'onboarding_done', 'true' FROM settings WHERE key = 'admin_password' AND value != ''
     ON CONFLICT(key) DO UPDATE SET value = 'true';
 DELETE FROM settings WHERE key = 'admin_password';
