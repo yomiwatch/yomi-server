@@ -119,10 +119,6 @@ type enricher interface {
 	BackfillRatings(ctx context.Context, limit int) (int, error)
 }
 
-// ratingBackfillLimit is how many age ratings are looked up after each
-// enrichment run.
-const ratingBackfillLimit = 50
-
 // scanAll scans all libraries one after the other and then enriches with
 // TMDB. scan.Scanner runs only one scan at a time, so a scan from the admin
 // API waits for this round (and vice versa). Each scan's outcome goes to
@@ -211,7 +207,7 @@ func enrich(ctx context.Context, m enricher, l *slog.Logger) {
 	}
 	l.Info("TMDB enrichment done", "matched", res.Matched, "notFound", res.NotFound,
 		"failed", res.Failed, "episodes", res.Episodes)
-	n, err := m.BackfillRatings(ctx, ratingBackfillLimit)
+	n, err := m.BackfillRatings(ctx, tmdb.BackfillLimit)
 	if err != nil {
 		if ctx.Err() == nil {
 			l.Warn("looking up age ratings failed", "err", err)

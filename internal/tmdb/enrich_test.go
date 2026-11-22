@@ -524,6 +524,46 @@ func TestBackfillRatings(t *testing.T) {
 	}
 }
 
+// After an upgrade many items have no rating yet: one call goes through
+// all of them in batches instead of stopping after the first batch.
+func TestBackfillRatingsAllBatchesInOneCall(t *testing.T) {
+	e := newMenv(t)
+	var ids []int64
+	for i := range 120 {
+		id := e.insert("movie", nil, fmt.Sprint("M", i), nil, nil, nil, "ok")
+		e.db.Exec(`UPDATE items SET tmdb_id = 1000 + id WHERE id = ?`, id)
+		e.setMovieRating(1000+id, "12")
+		ids = append(ids, id)
+	}
+	n, err := e.m.BackfillRatings(context.Background(), BackfillLimit)
+	if err != nil || n != 120 {
+		t.Fatalf("BackfillRatings = %d, %v; want 120", n, err)
+	}
+	for _, id := range ids {
+		if r, _ := e.rating(id); r != 12 {
+			t.Fatalf("item %d rating = %d, want 12", id, r)
+		}
+	}
+}
+
+// A cap that ends inside a batch: the next call continues after the last
+// item looked up.
+func TestBackfillRatingsCapAcrossBatches(t *testing.T) {
+	e := newMenv(t)
+	ctx := context.Background()
+	for i := range 60 {
+		id := e.insert("movie", nil, fmt.Sprint("M", i), nil, nil, nil, "ok")
+		e.db.Exec(`UPDATE items SET tmdb_id = 1000 + id WHERE id = ?`, id)
+		e.setMovieRating(1000+id, "") // no usable rating: stays unrated
+	}
+	if n, err := e.m.BackfillRatings(ctx, 55); err != nil || n != 55 {
+		t.Fatalf("first call = %d, %v; want 55", n, err)
+	}
+	if n, err := e.m.BackfillRatings(ctx, BackfillLimit); err != nil || n != 5 {
+		t.Fatalf("second call = %d, %v; want the remaining 5", n, err)
+	}
+}
+
 func TestBackfillDoesNotRetryInOneRun(t *testing.T) {
 	e := newMenv(t)
 	ctx := context.Background()

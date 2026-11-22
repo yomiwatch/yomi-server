@@ -127,49 +127,74 @@ func (m *Matcher) fetchRating(ctx context.Context, kind string, tmdbID int64) (*
 	return r, nil
 }
 
+// BackfillLimit is the most age ratings one BackfillRatings call should
+// look up (what the callers pass): enough to fill in a whole library after
+// an upgrade in one enrichment run, at TMDB's rate limit within minutes.
+const BackfillLimit = 2000
+
+// backfillBatchSize is how many unrated items BackfillRatings reads at a time;
+// the Matcher's lock is released between batches, so a manual match does
+// not wait for the whole backfill.
+const backfillBatchSize = 50
+
+type unrated struct {
+	id, tmdbID int64
+	kind       string
+}
+
 // BackfillRatings looks up the age rating of matched movies and series
-// that have none yet, at most limit per call, in order of id. It remembers
-// (in memory) the highest id it tried, so consecutive calls move on through
-// the items instead of retrying the same ones; after a call that reaches
-// the end it starts from the beginning again. Returns how many items it
-// looked up.
+// that have none yet, at most limit per call, in order of id, in batches
+// of 50 while items remain. It remembers (in memory) the highest id it
+// tried, so consecutive calls move on through the items instead of
+// retrying the same ones; after a call that reaches the end it starts from
+// the beginning again. Returns how many items it looked up.
 func (m *Matcher) BackfillRatings(ctx context.Context, limit int) (int, error) {
+	done := 0
+	for done < limit {
+		n, more, err := m.backfillBatch(ctx, min(backfillBatchSize, limit-done))
+		done += n
+		if err != nil || !more {
+			return done, err
+		}
+		if err := ctx.Err(); err != nil {
+			return done, err
+		}
+	}
+	return done, nil
+}
+
+// backfillBatch looks up at most size unrated items after backfillAfter.
+// more is false once the end has been reached (backfillAfter is then reset).
+func (m *Matcher) backfillBatch(ctx context.Context, size int) (done int, more bool, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if !m.c.HasKey() {
-		return 0, ErrNoKey
-	}
-	if limit <= 0 {
-		return 0, nil
+		return 0, false, ErrNoKey
 	}
 	rows, err := m.db.QueryContext(ctx, `SELECT id, kind, tmdb_id FROM items
 		WHERE kind IN ('movie', 'series') AND tmdb_id IS NOT NULL AND rating IS NULL AND id > ?
-		ORDER BY id LIMIT ?`, m.backfillAfter, limit)
+		ORDER BY id LIMIT ?`, m.backfillAfter, size)
 	if err != nil {
-		return 0, fmt.Errorf("look up unrated items: %w", err)
-	}
-	type unrated struct {
-		id, tmdbID int64
-		kind       string
+		return 0, false, fmt.Errorf("look up unrated items: %w", err)
 	}
 	var items []unrated
 	for rows.Next() {
 		var u unrated
 		if err := rows.Scan(&u.id, &u.kind, &u.tmdbID); err != nil {
 			rows.Close()
-			return 0, err
+			return 0, false, err
 		}
 		items = append(items, u)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return 0, err
+		return 0, false, err
 	}
-	if len(items) < limit {
+	full := len(items) == size
+	if !full {
 		m.backfillAfter = 0 // reached the end: the next call starts over
 	}
 
-	done := 0
 	for _, it := range items {
 		kind := "movie"
 		if it.kind == "series" {
@@ -177,10 +202,10 @@ func (m *Matcher) BackfillRatings(ctx context.Context, limit int) (int, error) {
 		}
 		r, err := m.fetchRating(ctx, kind, it.tmdbID)
 		if err != nil {
-			return done, err
+			return done, false, err
 		}
 		done++
-		if len(items) == limit {
+		if full {
 			m.backfillAfter = it.id
 		}
 		if r == nil {
@@ -189,10 +214,10 @@ func (m *Matcher) BackfillRatings(ctx context.Context, limit int) (int, error) {
 		// Only if the item still has this match and no rating.
 		if _, err := m.db.ExecContext(ctx, `UPDATE items SET rating = ? WHERE id = ? AND tmdb_id = ? AND rating IS NULL`,
 			*r, it.id, it.tmdbID); err != nil {
-			return done, fmt.Errorf("store rating: %w", err)
+			return done, false, fmt.Errorf("store rating: %w", err)
 		}
 	}
-	return done, nil
+	return done, full, nil
 }
 
 // nullRating turns a rating into a database value.
