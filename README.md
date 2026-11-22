@@ -368,7 +368,7 @@ still have to change a temporary password, every request except `GET /me`,
 | `POST /admins/{id}/reset-password` → `{temporaryPassword}` | new temporary password for another administrator; ends that administrator's sessions (your own: `PUT /me/password`) |
 | `GET/POST /libraries`, `PUT/DELETE /libraries/{id}` | libraries `{kind: movies\|series, path}`; `GET` gives `[{id, kind, path, itemCount, scanning, progress, lastScanAt, lastScanResult}]` (see below) |
 | `POST /libraries/{id}/scan` | scan and TMDB enrichment in the background → `202 {status: "started"}` |
-| `POST /libraries/{id}/scan/stop` | stop the running scan of this library (from the admin API or the scan loop; an admin scan also skips the TMDB matching after it) → `204`; the scan records `lastScanResult {error: "scan_stopped"}`; not running → `409 scan_not_running` |
+| `POST /libraries/{id}/scan/stop` | stop the running scan of this library (from the admin API or the scan loop) → `204`; the scan records `lastScanResult {error: "scan_stopped"}`. After the folder walk of an admin scan, a stop only stops the TMDB matching that follows (nothing new is recorded); a scan still waiting for another library's scan stops when it gets its turn. Not running → `409 scan_not_running` |
 | `GET /unmatched`, `POST /items/{id}/assign` `{tmdbId}` | match unrecognised items by hand; `/unmatched` gives `[{id, kind, title, year, libraryId, path, tmdbId, rating, ratingSource, status, suggestedQuery, suggestedYear}]` (the suggestions come from the file name, or the series folder, to pre-fill the search) |
 | `GET /tmdb/search?kind=movie\|series&q=&year=` | search TMDB by title for manual matching → at most 20 `[{tmdbId, title, year, overview, posterUrl}]` (`year` and `posterUrl` may be `null`); `q` is 1–200 characters, `year` (optional) 1870–2100, else `invalid_query`; no TMDB key → `503 tmdb_no_key`, TMDB failing → `502 tmdb_failed` |
 | `GET /items?unrated=true&offset=&limit=` | movies and series without an age rating, by title → `{items, total}` (items as in `/unmatched`; `path` is the first file or the series folder; `limit` default 50, max 200) |
@@ -392,15 +392,16 @@ still have to change a temporary password, every request except `GET /me`,
 
 `itemCount` counts movies and series. `scanning` is true while a scan (from the admin API
 or the scan loop that runs every 15 minutes) is running, including the TMDB matching after
-an admin scan; `progress` (0..1) is only present while the files are being walked.
+an admin scan; `progress` (0..1) is set while the files are being walked, else `null`.
 `lastScanAt` (RFC 3339) and `lastScanResult` describe the last finished scan and are
-`null` before the first one. `lastScanResult` is `{added, updated, removed, problems}`
+`null` before the first one. A scan cut off because the server stops is not recorded (the
+previous result stays). `lastScanResult` is `{added, updated, removed, problems}`
 (numbers of files; `problems` are files probed in that scan that turned out unplayable) or
 `{error: code}`:
 
 | `error` | Meaning |
 |---------|---------|
-| `scan_stopped` | the scan was stopped (`POST /libraries/{id}/scan/stop`, or the server stopped) |
+| `scan_stopped` | the scan was stopped with `POST /libraries/{id}/scan/stop` |
 | `scan_failed` | the scan failed, for example the folder could not be read or was empty while it had files before (details only in the server log) |
 
 #### Status
@@ -411,23 +412,35 @@ an admin scan; `progress` (0..1) is only present while the files are being walke
 {ok, problems: [code], version,
  counts: {movies, series, episodes},
  watching: [{deviceId, deviceName, profileName, itemId, title, method}],
- hardware: {kind, h264, hevc, speed4k, mode},
- connect: {registered, address, certificateExpiresAt, lastError} | null,
+ hardware: {kind, h264, hevc, speed4K, mode},
+ connect: {registered, address, hostname, certificateExpiresAt, lastError, lastErrorDetail} | null,
  scans: [{libraryId, progress}],
  enrichment: {running, done, total}}
 ```
 
 - `ok` is true when `problems` is empty.
 - `counts` are playable titles for the whole server (no age limits): movies with a usable
-  file, series with at least one such episode, and such episodes.
+  file, series with at least one such episode, and such episodes (refreshed at most every
+  5 seconds).
 - `watching` lists the running playback sessions; `title` is the movie's or episode's own
   title and `method` is as in the TV API (`remux`, `audio` or `video`).
 - `hardware` is the last hardware test (`kind` `vaapi`, `qsv`, `nvenc` or `cpu`;
-  `speed4k` × realtime, `0` = unknown) with `mode` from the settings (`auto` or `cpu`).
+  `speed4K` × realtime, `0` = unknown) with `mode` from the settings (`auto` or `cpu`).
 - `connect` is `null` without Yomi Connect. `address` is the address last set at Yomi
-  Connect (`<ip>:<port>` or the custom URL), `certificateExpiresAt` (RFC 3339) the expiry
-  of the TV API certificate (`null` when there is none yet, and always with a custom URL),
-  `lastError` the error of the last failed call to Yomi Connect (`""` after a success).
+  Connect (`<ip>:<port>` or the custom URL), `hostname` the server's name
+  (`<id>.s.yomi.watch`, `""` while not registered), `certificateExpiresAt` (RFC 3339) the
+  expiry of the TV API certificate (`null` when there is none yet, and always with a custom
+  URL). `lastError` is the code of the last failed call to Yomi Connect (`""` when none);
+  it is cleared by the next successful call of the same kind and by any fully successful
+  sync. `lastErrorDetail` is Yomi Connect's own machine code for that failure (e.g.
+  `internal_error`), or `null` when it sent none or was not reached:
+
+  | `lastError` | Meaning |
+  |-------------|---------|
+  | `register_failed` | registering with Yomi Connect failed |
+  | `lan_address_failed` | no LAN address could be found to hand to Yomi Connect (set `YOMI_ADVERTISE_IP`) |
+  | `address_failed` | setting the address at Yomi Connect failed |
+  | `config_failed` | fetching the configuration (TMDB key) from Yomi Connect failed |
 - `scans` are the libraries whose files are being walked, with their progress (0..1).
 - `enrichment` is the current or last TMDB matching round: `done` of `total` movies, series
   and series with new episodes.
@@ -439,9 +452,9 @@ Problem codes, in this order:
 | `no_libraries` | no library has been added yet |
 | `no_tmdb_key` | no TMDB key (own, from Yomi Connect or built in): titles are not recognised |
 | `connect_not_registered` | the server is not registered with Yomi Connect (yet) |
-| `certificate_missing` | there is no certificate for the TV API yet (not with a custom URL) |
+| `certificate_missing` | the server is registered but has no certificate for the TV API yet (not with a custom URL) |
 | `certificate_expiring` | the certificate expires within 14 days (or has expired) |
-| `transcode_dir_full` | the transcode folder has less free space than playback needs (2 GiB) |
+| `transcode_dir_full` | the free space in the transcode folder is below the minimum playback needs |
 
 #### Events
 

@@ -202,6 +202,8 @@ type fakeMatcher struct {
 
 	progDone, progTotal int
 	progRunning         bool
+	// enrichHook, when set, runs inside EnrichPending.
+	enrichHook func(ctx context.Context)
 }
 
 func (m *fakeMatcher) setProgress(done, total int, running bool) {
@@ -219,7 +221,12 @@ func (m *fakeMatcher) Progress() (int, int, bool) {
 func (m *fakeMatcher) EnrichPending(ctx context.Context, force bool) (tmdb.EnrichResult, error) {
 	m.mu.Lock()
 	m.enriched++
+	hook := m.enrichHook
 	m.mu.Unlock()
+	if hook != nil {
+		hook(ctx)
+		return tmdb.EnrichResult{}, ctx.Err()
+	}
 	return tmdb.EnrichResult{}, nil
 }
 func (m *fakeMatcher) BackfillRatings(ctx context.Context, limit int) (int, error) {

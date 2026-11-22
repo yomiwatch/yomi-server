@@ -26,7 +26,7 @@ type libraryJSON struct {
 	Path      string   `json:"path"`
 	ItemCount int      `json:"itemCount"`
 	Scanning  bool     `json:"scanning"`
-	Progress  *float64 `json:"progress,omitempty"`
+	Progress  *float64 `json:"progress"` // 0..1 while the files are walked, else null
 	// LastScanAt and LastScanResult describe the last finished scan (null
 	// before the first one).
 	LastScanAt     *time.Time      `json:"lastScanAt"`
@@ -239,7 +239,7 @@ const ratingBackfillLimit = 50
 
 // Codes in lastScanResult.error.
 const (
-	scanResultStopped = "scan_stopped" // stopped (POST .../scan/stop, or the server stopped)
+	scanResultStopped = "scan_stopped" // stopped via POST .../scan/stop
 	scanResultFailed  = "scan_failed"  // any other error; details only in the log
 )
 
@@ -281,7 +281,7 @@ func (a *API) isScanning(id int64) bool {
 // the library's last scan.
 func (a *API) runScan(ctx context.Context, id int64) (scan.Result, error) {
 	res, err := a.cfg.Scanner.ScanLibrary(ctx, id)
-	if rerr := recordScan(context.WithoutCancel(ctx), a.db, id, res, err, a.now()); rerr != nil {
+	if rerr := recordScan(context.WithoutCancel(ctx), a.db, id, res, err, context.Cause(ctx), a.now()); rerr != nil {
 		a.log.Warn("storing the last scan failed", "library", id, "err", rerr)
 	}
 	return res, err
@@ -289,14 +289,20 @@ func (a *API) runScan(ctx context.Context, id int64) (scan.Result, error) {
 
 // recordScan stores the outcome of a scan in libraries.last_scan_at and
 // last_scan_result: {added, updated, removed, problems}, or {error: code}
-// with scan_stopped for a cancelled scan and scan_failed for any other
-// error (never the error text, which may name paths; that is logged).
-func recordScan(ctx context.Context, db *sql.DB, libraryID int64, res scan.Result, err error, at time.Time) error {
+// with scan_stopped when the scan was stopped via the admin API (cause is
+// errScanStopped) and scan_failed for any other error (never the error
+// text, which may name paths; that is logged). cause is the cancel cause
+// of the scan's context (nil while it is not done): a scan cut off because
+// the server stops is not recorded at all, so the previous one stays.
+func recordScan(ctx context.Context, db *sql.DB, libraryID int64, res scan.Result, err, cause error, at time.Time) error {
 	var v any = map[string]int{"added": res.Added, "updated": res.Updated, "removed": res.Removed, "problems": res.Problems}
 	switch {
-	case errors.Is(err, context.Canceled):
+	case err == nil:
+	case errors.Is(cause, errScanStopped):
 		v = map[string]string{"error": scanResultStopped}
-	case err != nil:
+	case cause != nil:
+		return nil // the server is stopping
+	default:
 		v = map[string]string{"error": scanResultFailed}
 	}
 	b, jerr := json.Marshal(v)
@@ -352,9 +358,11 @@ func (a *API) scanLibrary(w http.ResponseWriter, r *http.Request) {
 			a.log.Warn("writing scan events failed", "library", id, "err", evErr)
 		}
 		if err != nil {
-			if errors.Is(context.Cause(ctx), errScanStopped) {
+			switch cause := context.Cause(ctx); {
+			case errors.Is(cause, errScanStopped):
 				a.log.Info("scan stopped", "library", id)
-			} else {
+			case cause != nil: // the server is stopping
+			default:
 				a.log.Warn("scan failed", "library", id, "err", err)
 			}
 			return
@@ -373,7 +381,9 @@ func (a *API) scanLibrary(w http.ResponseWriter, r *http.Request) {
 }
 
 // stopScan: POST /libraries/{id}/scan/stop stops the running scan of a
-// library (an admin scan also skips the TMDB matching after it).
+// library. After the folder walk of an admin scan it only stops the TMDB
+// matching (the scan's result stays). A scan still waiting for another
+// library's scan stops as soon as it gets its turn.
 func (a *API) stopScan(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r, "id")
 	if !ok {

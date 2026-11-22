@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -29,17 +30,19 @@ type statusResp struct {
 		Method      string `json:"method"`
 	} `json:"watching"`
 	Hardware struct {
-		Kind    string  `json:"kind"`
-		H264    bool    `json:"h264"`
-		HEVC    bool    `json:"hevc"`
-		Speed4K float64 `json:"speed4k"`
-		Mode    string  `json:"mode"`
+		Kind    string   `json:"kind"`
+		H264    bool     `json:"h264"`
+		HEVC    bool     `json:"hevc"`
+		Speed4K *float64 `json:"speed4K"`
+		Mode    string   `json:"mode"`
 	} `json:"hardware"`
 	Connect *struct {
 		Registered           bool       `json:"registered"`
 		Address              string     `json:"address"`
+		Hostname             string     `json:"hostname"`
 		CertificateExpiresAt *time.Time `json:"certificateExpiresAt"`
 		LastError            string     `json:"lastError"`
+		LastErrorDetail      *string    `json:"lastErrorDetail"`
 	} `json:"connect"`
 	Scans []struct {
 		LibraryID int64   `json:"libraryId"`
@@ -71,11 +74,12 @@ func TestStatusOKWhenAllFine(t *testing.T) {
 	if s.Counts.Movies != 1 || s.Counts.Series != 1 || s.Counts.Episodes != 1 {
 		t.Fatalf("counts %+v", s.Counts)
 	}
-	if s.Hardware.Kind != "cpu" || !s.Hardware.H264 || s.Hardware.Mode != "auto" {
+	if s.Hardware.Kind != "cpu" || !s.Hardware.H264 || s.Hardware.Mode != "auto" || s.Hardware.Speed4K == nil {
 		t.Fatalf("hardware %+v", s.Hardware)
 	}
 	if s.Connect == nil || !s.Connect.Registered || s.Connect.Address != "192.168.1.10:8443" ||
-		s.Connect.CertificateExpiresAt == nil {
+		s.Connect.Hostname != "abc.s.yomi.watch" || s.Connect.CertificateExpiresAt == nil ||
+		s.Connect.LastError != "" || s.Connect.LastErrorDetail != nil {
 		t.Fatalf("connect %+v", s.Connect)
 	}
 	if s.Watching == nil || s.Scans == nil || len(s.Watching) != 0 {
@@ -84,6 +88,31 @@ func TestStatusOKWhenAllFine(t *testing.T) {
 	e.adminDo("PUT", "/settings", map[string]any{"hardwareMode": "cpu"})
 	if m := e.status().Hardware.Mode; m != "cpu" {
 		t.Fatalf("mode %q", m)
+	}
+
+	// Field names are case-sensitive for the admin UI (encoding/json is not).
+	if w := e.adminDo("GET", "/status", nil); !strings.Contains(w.Body.String(), `"speed4K":`) ||
+		!strings.Contains(w.Body.String(), `"lastErrorDetail":null`) {
+		t.Fatalf("status = %s", w.Body)
+	}
+
+	// Counts are cached for 5 s.
+	e.movie("Beta", probeH264, "")
+	if n := e.status().Counts.Movies; n != 1 {
+		t.Fatalf("movies within 5 s = %d, want the cached 1", n)
+	}
+	e.clock.add(6 * time.Second)
+	if n := e.status().Counts.Movies; n != 2 {
+		t.Fatalf("movies after 6 s = %d, want 2", n)
+	}
+}
+
+func TestStatusConnectError(t *testing.T) {
+	e := newEnv(t)
+	e.connect.status.LastError, e.connect.status.LastErrorDetail = connect.ErrCodeConfig, "internal_error"
+	s := e.status()
+	if s.Connect.LastError != "config_failed" || s.Connect.LastErrorDetail == nil || *s.Connect.LastErrorDetail != "internal_error" {
+		t.Fatalf("connect %+v", s.Connect)
 	}
 }
 
@@ -102,7 +131,7 @@ func TestStatusProblems(t *testing.T) {
 		want []string
 	}{
 		{"not registered", func(time.Time) connect.ConnectStatus { return connect.ConnectStatus{} },
-			[]string{"connect_not_registered", "certificate_missing"}},
+			[]string{"connect_not_registered"}},
 		{"no certificate", func(time.Time) connect.ConnectStatus { return connect.ConnectStatus{Registered: true} },
 			[]string{"certificate_missing"}},
 		{"expiring", func(now time.Time) connect.ConnectStatus {
@@ -171,6 +200,7 @@ func TestStatusEnrichment(t *testing.T) {
 
 type libraryResp struct {
 	ID             int64          `json:"id"`
+	Progress       *float64       `json:"progress"`
 	ItemCount      int            `json:"itemCount"`
 	LastScanAt     *time.Time     `json:"lastScanAt"`
 	LastScanResult map[string]any `json:"lastScanResult"`
@@ -194,6 +224,12 @@ func TestLibraryLastScan(t *testing.T) {
 	e := newEnv(t)
 	if l := e.library(e.lib); l.LastScanAt != nil || l.LastScanResult != nil {
 		t.Fatalf("before a scan: %+v", l)
+	}
+	w := e.adminDo("GET", "/libraries", nil)
+	for _, f := range []string{`"progress":null`, `"lastScanAt":null`, `"lastScanResult":null`} {
+		if !strings.Contains(w.Body.String(), f) {
+			t.Fatalf("libraries lack %s: %s", f, w.Body)
+		}
 	}
 	e.scanner.scan = func(ctx context.Context, id int64) (scan.Result, error) {
 		return scan.Result{Added: 2, Updated: 1, Removed: 3, Problems: 1}, nil
@@ -278,5 +314,59 @@ func TestScanStop(t *testing.T) {
 	}
 	if r := e.library(e.lib).LastScanResult; r["error"] != "scan_stopped" {
 		t.Fatalf("loop scan result %v", r)
+	}
+}
+
+// Stopping a scan when the server stops is no "stopped by the user": the
+// last scan stays as it was, for admin and loop scans.
+func TestScanCancelledByShutdownNotRecorded(t *testing.T) {
+	srvCtx, stopServer := context.WithCancel(context.Background())
+	e := newEnv(t, func(c *Config) { c.Context = srvCtx })
+	started := make(chan struct{}, 2)
+	e.scanner.scan = func(ctx context.Context, id int64) (scan.Result, error) {
+		started <- struct{}{}
+		<-ctx.Done()
+		return scan.Result{}, ctx.Err()
+	}
+	wantStatus(t, e.adminDo("POST", "/libraries/"+itoa(e.lib)+"/scan", map[string]string{}), http.StatusAccepted)
+	<-started
+	stopServer()
+	e.api.Wait()
+	if l := e.library(e.lib); l.LastScanAt != nil || l.LastScanResult != nil || l.Scanning {
+		t.Fatalf("admin scan cut off by shutdown: %+v", l)
+	}
+
+	loopCtx, stopLoop := context.WithCancel(context.Background())
+	done := make(chan error)
+	go func() {
+		_, err := e.api.ScanLibrary(loopCtx, e.lib)
+		done <- err
+	}()
+	<-started
+	stopLoop()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("loop scan err %v", err)
+	}
+	if l := e.library(e.lib); l.LastScanAt != nil || l.LastScanResult != nil {
+		t.Fatalf("loop scan cut off by shutdown: %+v", l)
+	}
+}
+
+// A stop after the folder walk only stops the TMDB matching: 204, and the
+// scan's own result stays.
+func TestScanStopDuringMatching(t *testing.T) {
+	e := newEnv(t)
+	matching := make(chan struct{})
+	e.matcher.enrichHook = func(ctx context.Context) {
+		close(matching)
+		<-ctx.Done()
+	}
+	wantStatus(t, e.adminDo("POST", "/libraries/"+itoa(e.lib)+"/scan", map[string]string{}), http.StatusAccepted)
+	<-matching
+	wantStatus(t, e.adminDo("POST", "/libraries/"+itoa(e.lib)+"/scan/stop", map[string]string{}), http.StatusNoContent)
+	e.api.Wait()
+	l := e.library(e.lib)
+	if l.Scanning || l.LastScanResult["added"] != 1.0 || l.LastScanResult["error"] != nil {
+		t.Fatalf("after stopping the matching: %+v", l)
 	}
 }

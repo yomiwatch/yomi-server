@@ -169,9 +169,12 @@ func scanAll(ctx context.Context, d *sql.DB, sc libraryScanner, m enricher, ev *
 			follow = append(follow, f)
 		}
 		if err != nil {
-			if errors.Is(err, context.Canceled) && ctx.Err() == nil {
+			switch {
+			case ctx.Err() != nil: // the server is stopping
+				return
+			case errors.Is(err, context.Canceled): // stopped via the admin API
 				l.Info("scan stopped", "library", id)
-			} else {
+			default:
 				l.Warn("scan failed", "library", id, "err", err)
 			}
 			continue

@@ -151,9 +151,7 @@ func (m *Manager) Start(ctx context.Context, filePath string, d Decision, startS
 		return nil, err
 	}
 	isVideo := d.Method == "video"
-	if free, err := m.cfg.FreeSpace(m.cfg.Dir); err != nil {
-		slog.Warn("free space in the transcode folder unknown", "err", err)
-	} else if free < m.cfg.MinFree {
+	if !m.FreeSpaceOK() {
 		return nil, ErrNoSpace
 	}
 
@@ -225,7 +223,11 @@ func (m *Manager) SetMaxTranscodes(n int) {
 // determined it reports true, as Start does not block then either.
 func (m *Manager) FreeSpaceOK() bool {
 	free, err := m.cfg.FreeSpace(m.cfg.Dir)
-	return err != nil || free >= m.cfg.MinFree
+	if err != nil {
+		slog.Warn("free space in the transcode folder unknown", "err", err)
+		return true
+	}
+	return free >= m.cfg.MinFree
 }
 
 // MaxTranscodes returns the current maximum of concurrent video transcodes.

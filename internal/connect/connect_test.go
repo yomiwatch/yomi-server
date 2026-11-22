@@ -413,12 +413,53 @@ func TestConnectStatus(t *testing.T) {
 		t.Fatalf("certificate expiry %v, want %v", st.CertificateExpiresAt, notAfter)
 	}
 
-	// A failing sync shows up as lastError until the next success.
+	// A failure gives a code (and Yomi Connect's own code), never text.
 	e.fake.set(func(f *fakeConnect) { f.down = true })
 	if err := s.refreshConfig(t.Context()); err == nil {
 		t.Fatal("expected an error")
 	}
-	if st := s.Status(); st.LastError == "" {
-		t.Fatal("no lastError after a failure")
+	if st := s.Status(); st.LastError != ErrCodeConfig || st.LastErrorDetail != protocol.CodeInternal {
+		t.Fatalf("after a failure: %q / %q", st.LastError, st.LastErrorDetail)
+	}
+	// A success of another kind does not clear it; one of the same kind does.
+	s.track(kindAddress, "", nil)
+	if st := s.Status(); st.LastError != ErrCodeConfig {
+		t.Fatalf("cleared by another kind: %q", st.LastError)
+	}
+	e.fake.set(func(f *fakeConnect) { f.down = false })
+	if err := s.refreshConfig(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if st := s.Status(); st.LastError != "" || st.LastErrorDetail != "" {
+		t.Fatalf("after a success: %q / %q", st.LastError, st.LastErrorDetail)
+	}
+	// A full sync clears any error.
+	e.fake.set(func(f *fakeConnect) { f.down = true })
+	s.refreshConfig(t.Context())
+	e.fake.set(func(f *fakeConnect) { f.down = false })
+	if err := s.sync(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if st := s.Status(); st.LastError != "" {
+		t.Fatalf("after a sync: %q", st.LastError)
+	}
+}
+
+func TestConnectStatusRegisterFailure(t *testing.T) {
+	e := newEnv(t)
+	e.fake.set(func(f *fakeConnect) { f.down = true })
+	s := e.service(Options{RetryMin: time.Hour})
+	if err := s.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if st := s.Status(); st.Registered || st.LastError != ErrCodeRegister || st.LastErrorDetail != protocol.CodeInternal {
+		t.Fatalf("status %+v", st)
+	}
+	e.fake.set(func(f *fakeConnect) { f.down = false })
+	if err := s.ensureRegistered(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if st := s.Status(); !st.Registered || st.LastError != "" {
+		t.Fatalf("after registering: %+v", st)
 	}
 }

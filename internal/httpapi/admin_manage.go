@@ -733,15 +733,17 @@ type statusHardwareJSON struct {
 	Kind    string  `json:"kind"`
 	H264    bool    `json:"h264"`
 	HEVC    bool    `json:"hevc"`
-	Speed4K float64 `json:"speed4k"`
+	Speed4K float64 `json:"speed4K"`
 	Mode    string  `json:"mode"` // "auto" or "cpu", as in the settings
 }
 
 type statusConnectJSON struct {
 	Registered           bool       `json:"registered"`
 	Address              string     `json:"address"`
+	Hostname             string     `json:"hostname"`
 	CertificateExpiresAt *time.Time `json:"certificateExpiresAt"`
-	LastError            string     `json:"lastError"`
+	LastError            string     `json:"lastError"`       // connect.ErrCode*, "" when none
+	LastErrorDetail      *string    `json:"lastErrorDetail"` // Yomi Connect's machine code, or null
 }
 
 type statusScanJSON struct {
@@ -767,6 +769,29 @@ type statusJSON struct {
 	Enrichment statusEnrichmentJSON `json:"enrichment"`
 }
 
+// countsTTL is how long GET /status reuses the title counts.
+const countsTTL = 5 * time.Second
+
+// cachedCounts returns the catalog counts, at most countsTTL old.
+func (a *API) cachedCounts(ctx context.Context) (catalog.Counts, error) {
+	now := a.now()
+	a.mu.Lock()
+	if !a.countsAt.IsZero() && now.Sub(a.countsAt) < countsTTL {
+		c := a.counts
+		a.mu.Unlock()
+		return c, nil
+	}
+	a.mu.Unlock()
+	c, err := a.catalog.Counts(ctx)
+	if err != nil {
+		return c, err
+	}
+	a.mu.Lock()
+	a.counts, a.countsAt = c, now
+	a.mu.Unlock()
+	return c, nil
+}
+
 // status: GET /status is everything the admin overview shows in one call.
 func (a *API) status(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
@@ -777,7 +802,7 @@ func (a *API) status(w http.ResponseWriter, r *http.Request) {
 		a.internal(w, err)
 		return
 	}
-	counts, err := a.catalog.Counts(ctx)
+	counts, err := a.cachedCounts(ctx)
 	if err != nil {
 		a.internal(w, err)
 		return
@@ -830,12 +855,18 @@ func (a *API) status(w http.ResponseWriter, r *http.Request) {
 	}
 	if a.cfg.Connect != nil {
 		st := a.cfg.Connect.Status()
-		out.Connect = &statusConnectJSON{Registered: st.Registered, Address: st.Address, LastError: st.LastError}
+		out.Connect = &statusConnectJSON{Registered: st.Registered, Address: st.Address,
+			Hostname: a.cfg.Connect.Hostname(), LastError: st.LastError}
+		if st.LastErrorDetail != "" {
+			d := st.LastErrorDetail
+			out.Connect.LastErrorDetail = &d
+		}
 		if !st.Registered {
 			out.Problems = append(out.Problems, problemConnectNotRegistered)
 		}
-		// With a custom URL the user's own proxy has the certificate.
-		if a.cfg.CustomURL == "" {
+		// With a custom URL the user's own proxy has the certificate; before
+		// registering there can be none.
+		if a.cfg.CustomURL == "" && st.Registered {
 			if exp := st.CertificateExpiresAt; exp != nil {
 				t := exp.UTC()
 				out.Connect.CertificateExpiresAt = &t

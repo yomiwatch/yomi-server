@@ -74,9 +74,9 @@ type Service struct {
 	id       string
 	cl       *client.Client // nil while not registered
 	tmdbKey  string
-	lastAddr string // last address set successfully
-	cfgOK    bool   // TMDB key fetched at least once
-	lastErr  string // last failed call to Yomi Connect; "" after a success
+	lastAddr string        // last address set successfully
+	cfgOK    bool          // TMDB key fetched at least once
+	lastErr  *connectError // last failed call to Yomi Connect; nil after a success
 
 	acmeMu      sync.Mutex
 	certCfg     *certmagic.Config
@@ -184,15 +184,42 @@ type ConnectStatus struct {
 	// server's name in certmagic's cache; nil when there is none (yet), and
 	// always with a custom URL (no ACME then).
 	CertificateExpiresAt *time.Time
-	// LastError is the error of the last failed call to Yomi Connect; ""
-	// after a successful one.
+	// LastError is the code of the last failed call to Yomi Connect (see
+	// the Err* codes); "" when there is none or it has been resolved.
 	LastError string
+	// LastErrorDetail is Yomi Connect's machine code for that failure
+	// (client.Error.Code), "" when it sent none or was not reached.
+	LastErrorDetail string
 }
+
+// Codes in ConnectStatus.LastError.
+const (
+	ErrCodeRegister   = "register_failed"    // registering with Yomi Connect failed
+	ErrCodeAddress    = "address_failed"     // setting the address at Yomi Connect failed
+	ErrCodeLANAddress = "lan_address_failed" // no LAN address could be found to hand over
+	ErrCodeConfig     = "config_failed"      // fetching the configuration (TMDB key) failed
+)
+
+// connectError is a tracked failure: its code and kind (the call it came
+// from), and Yomi Connect's own code if any.
+type connectError struct {
+	kind, code, detail string
+}
+
+// Kinds of tracked calls; a success of a kind clears a failure of that kind.
+const (
+	kindRegister = "register"
+	kindAddress  = "address"
+	kindConfig   = "config"
+)
 
 // Status returns the current Yomi Connect state.
 func (s *Service) Status() ConnectStatus {
 	s.mu.RLock()
-	st := ConnectStatus{Registered: s.id != "", Address: s.lastAddr, LastError: s.lastErr}
+	st := ConnectStatus{Registered: s.id != "", Address: s.lastAddr}
+	if e := s.lastErr; e != nil {
+		st.LastError, st.LastErrorDetail = e.code, e.detail
+	}
 	s.mu.RUnlock()
 	st.CertificateExpiresAt = s.certificateExpiry()
 	return st
@@ -225,17 +252,31 @@ func (s *Service) certificateExpiry() *time.Time {
 	return latest
 }
 
-// track records err (nil: success) as the last Yomi Connect error and
-// returns it.
-func (s *Service) track(err error) error {
+// track records the outcome of a call of kind: a failure (err != nil)
+// becomes the last error with code; a success clears a last error of the
+// same kind. It returns err.
+func (s *Service) track(kind, code string, err error) error {
 	s.mu.Lock()
-	if err != nil {
-		s.lastErr = err.Error()
-	} else {
-		s.lastErr = ""
+	defer s.mu.Unlock()
+	switch {
+	case err != nil:
+		e := &connectError{kind: kind, code: code}
+		var ce *client.Error
+		if errors.As(err, &ce) {
+			e.detail = ce.Code
+		}
+		s.lastErr = e
+	case s.lastErr != nil && s.lastErr.kind == kind:
+		s.lastErr = nil
 	}
-	s.mu.Unlock()
 	return err
+}
+
+// clearError clears the last error (after a fully successful sync).
+func (s *Service) clearError() {
+	s.mu.Lock()
+	s.lastErr = nil
+	s.mu.Unlock()
 }
 
 // TMDBKey returns the TMDB key last fetched from Yomi Connect (also from a
@@ -323,7 +364,11 @@ func (s *Service) sync(ctx context.Context) error {
 	if !ok {
 		cfgErr = s.refreshConfig(ctx)
 	}
-	return errors.Join(cfgErr, s.updateAddress(ctx))
+	err := errors.Join(cfgErr, s.updateAddress(ctx))
+	if err == nil {
+		s.clearError()
+	}
+	return err
 }
 
 func (s *Service) ensureRegistered(ctx context.Context) error {
@@ -337,12 +382,12 @@ func (s *Service) ensureRegistered(ctx context.Context) error {
 	reg.Now = s.now
 	res, err := reg.Register(ctx)
 	if err != nil {
-		return s.track(fmt.Errorf("register: %w", err))
+		return s.track(kindRegister, ErrCodeRegister, fmt.Errorf("register: %w", err))
 	}
 	if res.ID == "" {
-		return s.track(errors.New("register: Yomi Connect returned no id"))
+		return s.track(kindRegister, ErrCodeRegister, errors.New("register: Yomi Connect returned no id"))
 	}
-	s.track(nil)
+	s.track(kindRegister, "", nil)
 	if err := saveIdentityID(s.cfg.ConfigDir, res.ID); err != nil {
 		return err
 	}
@@ -371,7 +416,7 @@ func (s *Service) updateAddress(ctx context.Context) error {
 		if ip == "" {
 			var err error
 			if ip, err = s.opt.DetectLANIP(); err != nil {
-				return s.track(fmt.Errorf("LAN address: %w", err))
+				return s.track(kindAddress, ErrCodeLANAddress, fmt.Errorf("LAN address: %w", err))
 			}
 		}
 		addr = fmt.Sprintf("%s:%d", ip, s.cfg.HTTPSPort)
@@ -384,9 +429,9 @@ func (s *Service) updateAddress(ctx context.Context) error {
 		return nil
 	}
 	if err := set(); err != nil {
-		return s.track(fmt.Errorf("set address: %w", err))
+		return s.track(kindAddress, ErrCodeAddress, fmt.Errorf("set address: %w", err))
 	}
-	s.track(nil)
+	s.track(kindAddress, "", nil)
 	s.mu.Lock()
 	s.lastAddr = addr
 	s.mu.Unlock()
@@ -401,9 +446,9 @@ func (s *Service) refreshConfig(ctx context.Context) error {
 	}
 	res, err := cl.Config(ctx)
 	if err != nil {
-		return s.track(fmt.Errorf("fetch configuration: %w", err))
+		return s.track(kindConfig, ErrCodeConfig, fmt.Errorf("fetch configuration: %w", err))
 	}
-	s.track(nil)
+	s.track(kindConfig, "", nil)
 	if _, err := s.db.ExecContext(ctx,
 		`INSERT INTO settings(key, value) VALUES(?, ?)
 		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`, tmdbSetting, res.TMDBKey); err != nil && ctx.Err() == nil {

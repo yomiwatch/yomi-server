@@ -151,6 +151,9 @@ type API struct {
 	// scans holds the stop function of every library being scanned now
 	// (admin scans and loop scans); see claimScan.
 	scans map[int64]context.CancelCauseFunc
+	// counts and countsAt cache the title counts for GET /status.
+	counts   catalog.Counts
+	countsAt time.Time
 
 	bg sync.WaitGroup
 }

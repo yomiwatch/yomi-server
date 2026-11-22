@@ -164,6 +164,7 @@ type fakeScanner struct {
 	calls  []int64
 	fail   int64
 	err    error          // the error for library fail (default "folder unreadable")
+	before func()         // runs at the start of every scan
 	onScan func(id int64) // runs during a successful scan
 }
 
@@ -171,6 +172,9 @@ func (f *fakeScanner) ScanLibrary(ctx context.Context, id int64) (scan.Result, e
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, id)
+	if f.before != nil {
+		f.before()
+	}
 	if id == f.fail {
 		if f.err != nil {
 			return scan.Result{}, f.err
@@ -318,6 +322,27 @@ func TestScanAllSkipsRunningAndStopped(t *testing.T) {
 		if sc.n() != 2 || m.count() != 1 {
 			t.Fatalf("%v: %d scans, %d enrichments", err, sc.n(), m.count())
 		}
+	}
+}
+
+// The server stopping during a scan ends the round: no further scans, no
+// enrichment and no events.
+func TestScanAllShutdownDuringScan(t *testing.T) {
+	d := testDB(t)
+	addLibraries(t, d)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	sc, m := &fakeScanner{fail: 1, err: context.Canceled, onScan: func(int64) {}}, &fakeMatcher{}
+	sc.before = cancel
+	ev := events.New(d, time.Now)
+	var logs bytes.Buffer
+	scanAll(ctx, d, sc, m, ev, slog.New(slog.NewTextHandler(&logs, nil)))
+	list, err := ev.List(context.Background(), 10)
+	if err != nil || len(list) != 0 || sc.n() != 1 || m.count() != 0 {
+		t.Fatalf("events %+v (%v), %d scans, %d enrichments", list, err, sc.n(), m.count())
+	}
+	if strings.Contains(logs.String(), "scan failed") || strings.Contains(logs.String(), "scan stopped") {
+		t.Fatalf("a shutdown is logged as a scan outcome: %s", logs.String())
 	}
 }
 
