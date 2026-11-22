@@ -396,7 +396,7 @@ not apply or the item, library or device is gone.
 | `kind` | `data` | ids |
 |--------|--------|-----|
 | `items_added` | `{count, title?}`: files a scan added; `title` only when that is one movie or episodes of one series | `libraryId` |
-| `unrecognized` | `{path}`: a newly added file whose name was not understood (at most 5 per scan) | `itemId`, `libraryId` |
+| `unrecognized` | `{path, reason}`: a newly added movie, episode or series that is not recognised, written after the TMDB matching that follows the scan (at most 5 per scan). `reason` is `name` when the file name could not be understood (the item was already unrecognised right after the scan) or `no_match` when TMDB found nothing for the title. `path` is the first file (of a series: of its episodes) | `itemId`, `libraryId` |
 | `unrecognized` | `{count}`: summary when a scan added more than 5 of those (total count) | `libraryId` |
 | `scan_failed` | `{code: "scan_failed"}` | `libraryId` |
 | `device_paired` / `device_removed` | `{name}` | `deviceId` (paired only) |

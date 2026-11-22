@@ -260,7 +260,8 @@ func (a *API) scanLibrary(w http.ResponseWriter, r *http.Request) {
 		}()
 		start := a.now()
 		res, err := a.cfg.Scanner.ScanLibrary(ctx, id)
-		if evErr := a.events.RecordScan(ctx, id, start, res, err); evErr != nil {
+		follow, evErr := a.events.RecordScan(ctx, id, start, res, err)
+		if evErr != nil {
 			a.log.Warn("writing scan events failed", "library", id, "err", evErr)
 		}
 		if err != nil {
@@ -269,17 +270,29 @@ func (a *API) scanLibrary(w http.ResponseWriter, r *http.Request) {
 		}
 		a.log.Info("scan done", "library", id, "added", res.Added, "updated", res.Updated,
 			"removed", res.Removed, "problems", res.Problems)
-		if a.cfg.Matcher != nil {
-			if _, err := a.cfg.Matcher.EnrichPending(ctx, false); err != nil {
-				a.log.Warn("TMDB enrichment failed", "err", err)
-				return
-			}
-			if _, err := a.cfg.Matcher.BackfillRatings(ctx, ratingBackfillLimit); err != nil {
-				a.log.Warn("looking up age ratings failed", "err", err)
+		a.enrichAfterScan(ctx)
+		// After the enrichment, so titles TMDB could not match count too.
+		if ctx.Err() == nil {
+			if err := a.events.RecordUnrecognized(ctx, follow); err != nil {
+				a.log.Warn("writing unrecognized events failed", "library", id, "err", err)
 			}
 		}
 	})
 	writeJSON(w, http.StatusAccepted, map[string]string{"status": "started"})
+}
+
+// enrichAfterScan matches new items with TMDB and looks up age ratings.
+func (a *API) enrichAfterScan(ctx context.Context) {
+	if a.cfg.Matcher == nil {
+		return
+	}
+	if _, err := a.cfg.Matcher.EnrichPending(ctx, false); err != nil {
+		a.log.Warn("TMDB enrichment failed", "err", err)
+		return
+	}
+	if _, err := a.cfg.Matcher.BackfillRatings(ctx, ratingBackfillLimit); err != nil {
+		a.log.Warn("looking up age ratings failed", "err", err)
+	}
 }
 
 // adminItemJSON is a movie or series as the admin API shows it.

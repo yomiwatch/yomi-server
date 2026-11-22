@@ -148,6 +148,7 @@ func scanAll(ctx context.Context, d *sql.DB, sc libraryScanner, m enricher, ev *
 	if len(ids) == 0 {
 		return
 	}
+	var follow []*events.ScanFollowUp
 	for _, id := range ids {
 		if ctx.Err() != nil {
 			return
@@ -155,9 +156,11 @@ func scanAll(ctx context.Context, d *sql.DB, sc libraryScanner, m enricher, ev *
 		start := time.Now()
 		res, err := sc.ScanLibrary(ctx, id)
 		if ev != nil {
-			if evErr := ev.RecordScan(ctx, id, start, res, err); evErr != nil {
+			f, evErr := ev.RecordScan(ctx, id, start, res, err)
+			if evErr != nil {
 				l.Warn("writing scan events failed", "library", id, "err", evErr)
 			}
+			follow = append(follow, f)
 		}
 		if err != nil {
 			l.Warn("scan failed", "library", id, "err", err)
@@ -169,6 +172,20 @@ func scanAll(ctx context.Context, d *sql.DB, sc libraryScanner, m enricher, ev *
 	if ctx.Err() != nil {
 		return
 	}
+	enrich(ctx, m, l)
+	// After the enrichment, so titles TMDB could not match count too.
+	if ctx.Err() != nil {
+		return
+	}
+	for _, f := range follow {
+		if err := ev.RecordUnrecognized(ctx, f); err != nil {
+			l.Warn("writing unrecognized events failed", "err", err)
+		}
+	}
+}
+
+// enrich matches new items with TMDB and then looks up age ratings.
+func enrich(ctx context.Context, m enricher, l *slog.Logger) {
 	res, err := m.EnrichPending(ctx, false)
 	if err != nil {
 		switch {

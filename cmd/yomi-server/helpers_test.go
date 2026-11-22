@@ -159,9 +159,10 @@ func TestTranscodeDirError(t *testing.T) {
 }
 
 type fakeScanner struct {
-	mu    sync.Mutex
-	calls []int64
-	fail  int64
+	mu     sync.Mutex
+	calls  []int64
+	fail   int64
+	onScan func(id int64) // runs during a successful scan
 }
 
 func (f *fakeScanner) ScanLibrary(ctx context.Context, id int64) (scan.Result, error) {
@@ -170,6 +171,9 @@ func (f *fakeScanner) ScanLibrary(ctx context.Context, id int64) (scan.Result, e
 	f.calls = append(f.calls, id)
 	if id == f.fail {
 		return scan.Result{}, errors.New("folder unreadable")
+	}
+	if f.onScan != nil {
+		f.onScan(id)
 	}
 	return scan.Result{Added: 1}, nil
 }
@@ -184,6 +188,7 @@ type fakeMatcher struct {
 	mu         sync.Mutex
 	n          int
 	backfilled int
+	onEnrich   func()
 }
 
 func (f *fakeMatcher) BackfillRatings(ctx context.Context, limit int) (int, error) {
@@ -197,6 +202,9 @@ func (f *fakeMatcher) EnrichPending(ctx context.Context, force bool) (tmdb.Enric
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.n++
+	if f.onEnrich != nil {
+		f.onEnrich()
+	}
 	return tmdb.EnrichResult{}, nil
 }
 
@@ -247,6 +255,44 @@ func TestScanAll(t *testing.T) {
 	defer m.mu.Unlock()
 	if m.backfilled != 1 {
 		t.Fatalf("rating backfills = %d, want 1 after the enrichment", m.backfilled)
+	}
+}
+
+// The loop writes unrecognized events after the TMDB enrichment, so a
+// title TMDB could not match is included (reason no_match).
+func TestScanAllUnrecognizedAfterEnrichment(t *testing.T) {
+	d := testDB(t)
+	addLibraries(t, d)
+	sc := &fakeScanner{onScan: func(id int64) {
+		if id != 1 {
+			return
+		}
+		r, err := d.Exec(`INSERT INTO items(kind, library_id, title, sort_title, status, added_at)
+			VALUES('movie', 1, 'film', 'film', 'ok', ?)`, time.Now().Unix())
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		item, _ := r.LastInsertId()
+		d.Exec(`INSERT INTO files(item_id, path) VALUES(?, '/media/Movies/film_2019_final.mkv')`, item)
+	}}
+	m := &fakeMatcher{onEnrich: func() {
+		d.Exec(`UPDATE items SET status = 'unrecognized' WHERE title = 'film'`)
+	}}
+	ev := events.New(d, time.Now)
+	scanAll(context.Background(), d, sc, m, ev, slog.New(slog.DiscardHandler))
+	list, err := ev.List(context.Background(), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var unrec []events.Event
+	for _, e := range list {
+		if e.Kind == "unrecognized" {
+			unrec = append(unrec, e)
+		}
+	}
+	if len(unrec) != 1 || unrec[0].Data["reason"] != "no_match" || unrec[0].Data["path"] != "/media/Movies/film_2019_final.mkv" {
+		t.Fatalf("unrecognized events = %+v, want one no_match", unrec)
 	}
 }
 

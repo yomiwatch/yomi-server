@@ -133,7 +133,7 @@ func TestRecordScanTitle(t *testing.T) {
 
 	// One new movie: its title.
 	addItem(t, d, "movie", nil, lib, "Alien", "ok", at, "/media/alien.mkv")
-	if err := l.RecordScan(ctx, lib, start, scan.Result{Added: 1}, nil); err != nil {
+	if _, err := l.RecordScan(ctx, lib, start, scan.Result{Added: 1}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if e := latest(); e.Kind != "items_added" || e.Data["count"] != float64(1) || e.Data["title"] != "Alien" || *e.LibraryID != lib {
@@ -148,7 +148,7 @@ func TestRecordScanTitle(t *testing.T) {
 	season := addItem(t, d, "season", series, lib, "Season 1", "ok", at, "")
 	addItem(t, d, "episode", season, lib, "Episode 1", "ok", at, "/media/dark/1.mkv")
 	addItem(t, d, "episode", season, lib, "Episode 2", "ok", at, "/media/dark/2.mkv")
-	if err := l.RecordScan(ctx, lib, start, scan.Result{Added: 2}, nil); err != nil {
+	if _, err := l.RecordScan(ctx, lib, start, scan.Result{Added: 2}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if e := latest(); e.Data["count"] != float64(2) || e.Data["title"] != "Dark" {
@@ -163,7 +163,7 @@ func TestRecordScanTitle(t *testing.T) {
 	other := addItem(t, d, "series", nil, lib, "Lost", "ok", at, "")
 	sn := addItem(t, d, "season", other, lib, "Season 1", "ok", at, "")
 	addItem(t, d, "episode", sn, lib, "Episode 1", "ok", at, "/media/lost/1.mkv")
-	if err := l.RecordScan(ctx, lib, start, scan.Result{Added: 2}, nil); err != nil {
+	if _, err := l.RecordScan(ctx, lib, start, scan.Result{Added: 2}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if e := latest(); e.Data["count"] != float64(2) || e.Data["title"] != nil {
@@ -172,13 +172,13 @@ func TestRecordScanTitle(t *testing.T) {
 
 	// Nothing added: no event; a failed scan: scan_failed.
 	*now = now.Add(time.Hour)
-	if err := l.RecordScan(ctx, lib, *now, scan.Result{Updated: 4}, nil); err != nil {
+	if _, err := l.RecordScan(ctx, lib, *now, scan.Result{Updated: 4}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if e := latest(); e.Data["count"] != float64(2) {
 		t.Fatalf("nothing added gave an event: %+v", e)
 	}
-	if err := l.RecordScan(ctx, lib, *now, scan.Result{}, errors.New("folder is empty")); err != nil {
+	if _, err := l.RecordScan(ctx, lib, *now, scan.Result{}, errors.New("folder is empty")); err != nil {
 		t.Fatal(err)
 	}
 	if e := latest(); e.Kind != "scan_failed" || e.Data["code"] != "scan_failed" || *e.LibraryID != lib {
@@ -187,7 +187,7 @@ func TestRecordScanTitle(t *testing.T) {
 	// A cancelled scan (shutting down) is not a failure.
 	cctx, cancel := context.WithCancel(ctx)
 	cancel()
-	if err := l.RecordScan(cctx, lib, *now, scan.Result{}, context.Canceled); err != nil {
+	if _, err := l.RecordScan(cctx, lib, *now, scan.Result{}, context.Canceled); err != nil {
 		t.Fatal(err)
 	}
 	var n int
@@ -211,11 +211,67 @@ func TestRecordScanSkipsEarlierScan(t *testing.T) {
 	addItem(t, d, "movie", nil, lib, "x2", "unrecognized", at, "/media/x2.mkv")
 	// Added by this scan.
 	addItem(t, d, "movie", nil, lib, "Alien", "ok", at, "/media/alien.mkv")
-	if err := l.RecordScan(ctx, lib, start, scan.Result{Added: 1}, nil); err != nil {
+	s, err := l.RecordScan(ctx, lib, start, scan.Result{Added: 1}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.RecordUnrecognized(ctx, s); err != nil {
 		t.Fatal(err)
 	}
 	list, err := l.List(ctx, 10)
 	if err != nil || len(list) != 1 || list[0].Data["title"] != "Alien" {
 		t.Fatalf("events = %+v, err %v; want only items_added Alien", list, err)
+	}
+}
+
+// Unrecognized items are written by RecordUnrecognized (after TMDB
+// enrichment), once per item, with the reason: the scanner could not parse
+// the name, or TMDB found no match.
+func TestUnrecognizedReasons(t *testing.T) {
+	l, d, now := testLog(t)
+	ctx := context.Background()
+	r, _ := d.Exec(`INSERT INTO libraries(kind, path) VALUES('movies', '/media/movies')`)
+	lib, _ := r.LastInsertId()
+	at := now.Unix()
+	byName := addItem(t, d, "movie", nil, lib, "xq_77", "unrecognized", at, "/media/movies/xq_77.mkv")
+	noMatch := addItem(t, d, "movie", nil, lib, "film", "ok", at, "/media/movies/film_2019_final.mkv")
+	ok := addItem(t, d, "movie", nil, lib, "Alien", "ok", at, "/media/movies/Alien (1979).mkv")
+	s, err := l.RecordScan(ctx, lib, *now, scan.Result{Added: 3}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if list, _ := l.List(ctx, 10); len(list) != 1 || list[0].Kind != "items_added" {
+		t.Fatalf("after the scan: %+v, want only items_added", list)
+	}
+	// TMDB enrichment finds nothing for "film".
+	d.Exec(`UPDATE items SET status = 'unrecognized' WHERE id = ?`, noMatch)
+	if err := l.RecordUnrecognized(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.RecordUnrecognized(ctx, nil); err != nil { // nothing to do
+		t.Fatal(err)
+	}
+	list, err := l.List(ctx, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[int64]map[string]any{}
+	for _, e := range list {
+		if e.Kind != "unrecognized" {
+			continue
+		}
+		if _, dup := got[*e.ItemID]; dup {
+			t.Fatalf("two events for item %d: %+v", *e.ItemID, list)
+		}
+		got[*e.ItemID] = e.Data
+	}
+	if len(got) != 2 || got[ok] != nil {
+		t.Fatalf("unrecognized events = %v", got)
+	}
+	if got[byName]["reason"] != "name" || got[byName]["path"] != "/media/movies/xq_77.mkv" {
+		t.Errorf("by name = %v", got[byName])
+	}
+	if got[noMatch]["reason"] != "no_match" || got[noMatch]["path"] != "/media/movies/film_2019_final.mkv" {
+		t.Errorf("no match = %v", got[noMatch])
 	}
 }

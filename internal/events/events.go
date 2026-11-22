@@ -5,7 +5,8 @@
 // Kinds and their data:
 //
 //	items_added         {count, title?}  libraryId; title when the new items are one movie or all of one series
-//	unrecognized        {path}           itemId, libraryId; at most MaxUnrecognized per scan,
+//	unrecognized        {path, reason}   itemId, libraryId; reason "name" or "no_match"; at most
+//	                                     MaxUnrecognized per scan (written after TMDB enrichment),
 //	unrecognized        {count}          libraryId; the summary when a scan added more
 //	scan_failed         {code}           libraryId
 //	device_paired       {name}           deviceId
@@ -143,52 +144,125 @@ func ptr(n sql.NullInt64) *int64 {
 	return &v
 }
 
+// ScanFollowUp is what RecordScan remembers of a scan for
+// RecordUnrecognized.
+type ScanFollowUp struct {
+	libraryID int64
+	items     []int64        // added movies and episodes and the new series of added episodes
+	byName    map[int64]bool // already unrecognized right after the scan: the name was not understood
+}
+
 // RecordScan writes the events of one scan of libraryID that started at
 // start: scan_failed when scanErr is set (nothing when ctx was cancelled:
-// the server is stopping), otherwise items_added when files were added and
-// an unrecognized event per newly added unrecognised movie or episode (at
-// most MaxUnrecognized, then one summary with the total count).
+// the server is stopping), otherwise items_added when files were added.
+// Call RecordUnrecognized with the result after TMDB enrichment; the result
+// is nil when there is nothing to follow up.
 //
 // The scanner does not report which items it added, so these are the
 // newest res.Added movies and episodes of the library with added_at >=
 // start (each added file makes at most one; the cap keeps out items of an
-// earlier scan this one waited for).
-func (l *Log) RecordScan(ctx context.Context, libraryID int64, start time.Time, res scan.Result, scanErr error) error {
+// earlier scan this one waited for), plus the series those episodes
+// created.
+func (l *Log) RecordScan(ctx context.Context, libraryID int64, start time.Time, res scan.Result, scanErr error) (*ScanFollowUp, error) {
 	if scanErr != nil {
 		if ctx.Err() != nil || errors.Is(scanErr, context.Canceled) {
-			return nil
+			return nil, nil
 		}
-		return l.Add(ctx, Event{Kind: KindScanFailed, LibraryID: &libraryID,
+		return nil, l.Add(ctx, Event{Kind: KindScanFailed, LibraryID: &libraryID,
 			Data: map[string]any{"code": "scan_failed"}})
 	}
 	if res.Added <= 0 {
-		return nil
+		return nil, nil
 	}
-	added, err := l.addedItems(ctx, libraryID, start.Unix(), res.Added)
+	since := start.Unix()
+	added, err := l.addedItems(ctx, libraryID, since, res.Added)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	data := map[string]any{"count": res.Added}
 	if title := addedTitle(added, res.Added); title != "" {
 		data["title"] = title
 	}
 	if err := l.Add(ctx, Event{Kind: KindItemsAdded, LibraryID: &libraryID, Data: data}); err != nil {
-		return err
+		return nil, err
 	}
-	var unrec []addedItem
+	f := &ScanFollowUp{libraryID: libraryID, byName: map[int64]bool{}}
+	seen := map[int64]bool{}
 	for _, it := range added {
+		// A series this scan created and that is still recognised may get
+		// no TMDB match. (An unrecognised one is the placeholder for
+		// unparseable names; its episodes are reported instead.)
+		if it.seriesID != 0 && it.seriesAddedAt >= since && it.seriesStatus != "unrecognized" && !seen[it.seriesID] {
+			seen[it.seriesID] = true
+			f.items = append(f.items, it.seriesID)
+		}
+		f.items = append(f.items, it.id)
 		if it.status == "unrecognized" {
-			unrec = append(unrec, it)
+			f.byName[it.id] = true
 		}
 	}
-	for _, it := range unrec[:min(len(unrec), MaxUnrecognized)] {
-		if err := l.Add(ctx, Event{Kind: KindUnrecognized, ItemID: &it.id, LibraryID: &libraryID,
-			Data: map[string]any{"path": it.path}}); err != nil {
+	return f, nil
+}
+
+// RecordUnrecognized writes, after TMDB enrichment, an unrecognized event
+// {path, reason} for each item of the scan f that is now 'unrecognized':
+// reason "name" when it already was right after the scan (the scanner
+// could not parse the file name), "no_match" when the enrichment marked it
+// (TMDB found nothing). At most MaxUnrecognized, then one summary with the
+// total count. path is the item's first file (of a series: of its
+// episodes). f may be nil.
+func (l *Log) RecordUnrecognized(ctx context.Context, f *ScanFollowUp) error {
+	if f == nil || len(f.items) == 0 {
+		return nil
+	}
+	ids, err := json.Marshal(f.items)
+	if err != nil {
+		return err
+	}
+	rows, err := l.db.QueryContext(ctx, `SELECT i.id, COALESCE(CASE i.kind
+			WHEN 'series' THEN (SELECT fl.path FROM files fl JOIN items ep ON ep.id = fl.item_id
+				JOIN items z ON z.id = ep.parent_id WHERE z.parent_id = i.id ORDER BY fl.id LIMIT 1)
+			ELSE (SELECT fl.path FROM files fl WHERE fl.item_id = i.id ORDER BY fl.id LIMIT 1)
+		END, '')
+		FROM items i WHERE i.status = 'unrecognized' AND i.id IN (SELECT value FROM json_each(?))`, string(ids))
+	if err != nil {
+		return fmt.Errorf("read unrecognized items: %w", err)
+	}
+	paths := map[int64]string{}
+	for rows.Next() {
+		var id int64
+		var path string
+		if err := rows.Scan(&id, &path); err != nil {
+			rows.Close()
+			return err
+		}
+		paths[id] = path
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	n := 0
+	for _, id := range f.items {
+		path, ok := paths[id]
+		if !ok {
+			continue
+		}
+		n++
+		if n > MaxUnrecognized {
+			continue
+		}
+		reason := "no_match"
+		if f.byName[id] {
+			reason = "name"
+		}
+		if err := l.Add(ctx, Event{Kind: KindUnrecognized, ItemID: &id, LibraryID: &f.libraryID,
+			Data: map[string]any{"path": path, "reason": reason}}); err != nil {
 			return err
 		}
 	}
-	if len(unrec) > MaxUnrecognized {
-		return l.Add(ctx, Event{Kind: KindUnrecognized, LibraryID: &libraryID, Data: map[string]any{"count": len(unrec)}})
+	if n > MaxUnrecognized {
+		return l.Add(ctx, Event{Kind: KindUnrecognized, LibraryID: &f.libraryID, Data: map[string]any{"count": n}})
 	}
 	return nil
 }
@@ -197,18 +271,17 @@ func (l *Log) RecordScan(ctx context.Context, libraryID int64, start time.Time, 
 type addedItem struct {
 	id                  int64
 	kind, title, status string
-	path                string // first file
-	seriesID            int64  // episodes: their series (0 if none)
+	seriesID            int64 // episodes: their series (0 if none)
 	seriesTitle         string
 	seriesStatus        string
+	seriesAddedAt       int64
 }
 
 // addedItems returns the newest n movies and episodes of lib with
 // added_at >= since, oldest first.
 func (l *Log) addedItems(ctx context.Context, lib, since int64, n int) ([]addedItem, error) {
 	rows, err := l.db.QueryContext(ctx, `SELECT i.id, i.kind, i.title, i.status,
-		COALESCE((SELECT f.path FROM files f WHERE f.item_id = i.id ORDER BY f.id LIMIT 1), ''),
-		COALESCE(s.id, 0), COALESCE(s.title, ''), COALESCE(s.status, '')
+		COALESCE(s.id, 0), COALESCE(s.title, ''), COALESCE(s.status, ''), COALESCE(s.added_at, 0)
 		FROM items i
 		LEFT JOIN items z ON i.kind = 'episode' AND z.id = i.parent_id
 		LEFT JOIN items s ON s.id = z.parent_id
@@ -221,8 +294,8 @@ func (l *Log) addedItems(ctx context.Context, lib, since int64, n int) ([]addedI
 	var out []addedItem
 	for rows.Next() {
 		var it addedItem
-		if err := rows.Scan(&it.id, &it.kind, &it.title, &it.status, &it.path,
-			&it.seriesID, &it.seriesTitle, &it.seriesStatus); err != nil {
+		if err := rows.Scan(&it.id, &it.kind, &it.title, &it.status,
+			&it.seriesID, &it.seriesTitle, &it.seriesStatus, &it.seriesAddedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, it)

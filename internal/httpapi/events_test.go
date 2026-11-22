@@ -5,10 +5,18 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/yomiwatch/yomi-server/internal/events"
+	"github.com/yomiwatch/yomi-server/internal/images"
+	"github.com/yomiwatch/yomi-server/internal/probe"
 	"github.com/yomiwatch/yomi-server/internal/scan"
+	"github.com/yomiwatch/yomi-server/internal/tmdb"
 )
 
 // eventList returns GET /events (newest first).
@@ -113,7 +121,7 @@ func TestUnrecognizedEventsCapped(t *testing.T) {
 			continue
 		}
 		single++
-		if ev.ItemID == nil || *ev.ItemID == old || ev.Data["path"] == "" || ev.Data["path"] == nil {
+		if ev.ItemID == nil || *ev.ItemID == old || ev.Data["path"] == "" || ev.Data["path"] == nil || ev.Data["reason"] != "name" {
 			t.Errorf("single = %+v", ev)
 		}
 	}
@@ -171,5 +179,100 @@ func TestEventOnAdminAddRemove(t *testing.T) {
 	e.adminDo("DELETE", "/admins/"+itoa(int64(me["id"].(float64))), nil)
 	if n := len(e.eventsOf("admin_removed")); n != 1 {
 		t.Fatalf("admin_removed events = %d, want 1", n)
+	}
+}
+
+// With the real scanner and TMDB matcher (TMDB finds nothing): a title
+// TMDB cannot match gives unrecognized {reason: "no_match"} after the
+// enrichment, an unparseable episode name {reason: "name"}; one event per
+// item.
+func TestUnrecognizedAfterEnrichment(t *testing.T) {
+	var mu sync.Mutex
+	var searches []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/search/") {
+			mu.Lock()
+			searches = append(searches, r.URL.Path+"?"+r.URL.Query().Get("query"))
+			mu.Unlock()
+			w.Write([]byte(`{"page":1,"results":[],"total_results":0,"total_pages":0}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	e := newEnv(t, func(c *Config) {
+		c.Scanner = scan.New(c.DB, func(ctx context.Context, path string) (probe.Info, []byte, error) {
+			return probe.Info{Video: probe.Video{Codec: "h264"}}, []byte(`{}`), nil
+		}, c.Now)
+		c.Matcher = tmdb.NewMatcher(c.DB, tmdb.New(func() string { return "key" }, srv.URL, srv.URL), images.New(t.TempDir()))
+	})
+	write := func(rel string) {
+		p := filepath.Join(e.media, rel)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte("video"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("movies/film_2019_final.mkv")
+	write("series/Dark/S01E01.mkv")
+	write("series/Show/random clip.mkv")
+	r, err := e.db.Exec(`INSERT INTO libraries(kind, path) VALUES('series', ?)`, filepath.Join(e.media, "series"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seriesLib, _ := r.LastInsertId()
+
+	e.runScan()
+	wantStatus(t, e.adminDo("POST", "/libraries/"+itoa(seriesLib)+"/scan", map[string]string{}), http.StatusAccepted)
+	e.api.Wait()
+	mu.Lock()
+	searched := len(searches)
+	mu.Unlock()
+	if searched == 0 {
+		t.Fatal("TMDB was not searched")
+	}
+
+	itemOf := func(where string, args ...any) int64 {
+		t.Helper()
+		var id int64
+		if err := e.db.QueryRow(`SELECT id FROM items WHERE `+where, args...).Scan(&id); err != nil {
+			t.Fatalf("%s: %v", where, err)
+		}
+		return id
+	}
+	movie := itemOf(`kind = 'movie' AND status = 'unrecognized'`)
+	dark := itemOf(`kind = 'series' AND title = 'Dark' AND status = 'unrecognized'`)
+	clip := itemOf(`kind = 'episode' AND title = 'random clip' AND status = 'unrecognized'`)
+
+	got := map[int64]events.Event{}
+	for _, ev := range e.eventsOf("unrecognized") {
+		if ev.ItemID == nil {
+			t.Fatalf("unexpected summary %+v", ev)
+		}
+		if _, dup := got[*ev.ItemID]; dup {
+			t.Fatalf("two unrecognized events for item %d", *ev.ItemID)
+		}
+		got[*ev.ItemID] = ev
+	}
+	if len(got) != 3 {
+		t.Fatalf("unrecognized events = %+v, want movie, Dark and the clip", got)
+	}
+	if d := got[movie].Data; d["reason"] != "no_match" || d["path"] != filepath.Join(e.media, "movies/film_2019_final.mkv") {
+		t.Errorf("movie = %v", d)
+	}
+	if d := got[dark].Data; d["reason"] != "no_match" || d["path"] != filepath.Join(e.media, "series/Dark/S01E01.mkv") {
+		t.Errorf("series = %v", d)
+	}
+	if d := got[clip].Data; d["reason"] != "name" || d["path"] != filepath.Join(e.media, "series/Show/random clip.mkv") {
+		t.Errorf("clip = %v", d)
+	}
+	if ev := got[movie]; ev.LibraryID == nil || *ev.LibraryID != e.lib {
+		t.Errorf("movie libraryId = %v", ev.LibraryID)
+	}
+
+	// A second scan adds nothing and writes no new unrecognized events.
+	e.runScan()
+	if n := len(e.eventsOf("unrecognized")); n != 3 {
+		t.Fatalf("after a rescan: %d unrecognized events, want 3", n)
 	}
 }
