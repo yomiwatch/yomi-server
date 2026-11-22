@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -48,7 +49,13 @@ func TestResetPasswordPrintsNewPassword(t *testing.T) {
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
 	const prefix = "New temporary password for jesse: "
-	if len(lines) < 3 || !strings.HasPrefix(lines[0], prefix) {
+	if errOut.Len() != 0 {
+		t.Errorf("stderr = %q", errOut.String())
+	}
+	if n := strings.Count(out.String(), pwWord(lines[0])); n != 1 {
+		t.Errorf("password appears on %d lines", n)
+	}
+	if len(lines) != 3 || !strings.HasPrefix(lines[0], prefix) {
 		t.Fatalf("stdout = %q", out.String())
 	}
 	if lines[1] != "Sign in and choose your own password." {
@@ -89,6 +96,7 @@ func TestResetPasswordUnknownUser(t *testing.T) {
 
 func TestResetPasswordNoAdmins(t *testing.T) {
 	dir := t.TempDir()
+	seedAdmins(t, dir)
 	var out, errOut bytes.Buffer
 	code := runResetPassword(context.Background(), []string{"jesse"}, resetEnv(dir, nil), &out, &errOut)
 	want := "No administrator exists yet. Open http://<server-ip>:8096/admin to set up the server."
@@ -104,8 +112,40 @@ func TestResetPasswordNoAdmins(t *testing.T) {
 
 func TestResetPasswordUsage(t *testing.T) {
 	var out, errOut bytes.Buffer
-	code := runResetPassword(context.Background(), nil, resetEnv(t.TempDir(), nil), &out, &errOut)
-	if code != 2 || strings.TrimSpace(errOut.String()) != "Usage: yomi-server reset-password <username>" {
+	for _, args := range [][]string{nil, {"a", "b"}} {
+		out.Reset()
+		errOut.Reset()
+		code := runResetPassword(context.Background(), args, resetEnv(t.TempDir(), nil), &out, &errOut)
+		if code != 2 || strings.TrimSpace(errOut.String()) != "Usage: yomi-server reset-password <username>" {
+			t.Errorf("%v: code %d, stderr %q", args, code, errOut.String())
+		}
+	}
+}
+
+func TestResetPasswordMissingDatabase(t *testing.T) {
+	dir := t.TempDir()
+	var out, errOut bytes.Buffer
+	code := runResetPassword(context.Background(), []string{"jesse"}, resetEnv(dir, nil), &out, &errOut)
+	want := "No database at " + filepath.Join(dir, "yomi.db") + ". Is YOMI_CONFIG_DIR right?"
+	if code != 1 || strings.TrimSpace(errOut.String()) != want {
 		t.Errorf("code %d, stderr %q", code, errOut.String())
 	}
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 0 {
+		t.Errorf("files created: %v", entries)
+	}
+}
+
+func TestDropToFileOwnerNonRootIsNoop(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("only the non-root path is tested")
+	}
+	if err := dropToFileOwner(filepath.Join(t.TempDir(), "missing")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// pwWord returns the password from the first output line.
+func pwWord(line string) string {
+	return line[strings.LastIndex(line, " ")+1:]
 }

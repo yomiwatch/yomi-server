@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -27,7 +28,17 @@ func runResetPassword(ctx context.Context, args []string, getenv func(string) st
 		fmt.Fprintln(stderr, "Invalid configuration:", err)
 		return 1
 	}
-	database, err := db.Open(filepath.Join(cfg.ConfigDir, "yomi.db"))
+	dbPath := filepath.Join(cfg.ConfigDir, "yomi.db")
+	if _, err := os.Stat(dbPath); err != nil {
+		fmt.Fprintf(stderr, "No database at %s. Is YOMI_CONFIG_DIR right?\n", dbPath)
+		return 1
+	}
+	// The container console runs as root; the server does not.
+	if err := dropToFileOwner(dbPath); err != nil {
+		fmt.Fprintln(stderr, "Cannot switch to the owner of the database:", err)
+		return 1
+	}
+	database, err := db.Open(dbPath)
 	if err != nil {
 		fmt.Fprintln(stderr, "Cannot open the database:", err)
 		return 1

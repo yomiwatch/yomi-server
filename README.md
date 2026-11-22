@@ -98,7 +98,8 @@ First ask another administrator: they can reset your password in the admin API, 
 then choose a new one at your next sign-in.
 
 If you are the only administrator (or none of them can sign in), open the console of the
-container in Unraid (Docker tab, click the container, **Console**) and run:
+container in Unraid (Docker tab, click the container icon, **Console**) and run it there.
+It needs no extra flags or variables:
 
 ```sh
 yomi-server reset-password <username>
