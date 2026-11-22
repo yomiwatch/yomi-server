@@ -1,10 +1,10 @@
-# Bouwen vanuit de map boven yomi-server en yomi-connect (go.mod gebruikt
+# Build from the folder above yomi-server and yomi-connect (go.mod uses
 # replace => ../yomi-connect):
 #
 #   cd .. && docker build -f yomi-server/Dockerfile -t yomi-server \
 #     --build-arg VERSION=0.1.0 --build-arg YOMI_TMDB_KEY=... .
 #
-# Wat niet mee hoeft, staat in yomi-server/Dockerfile.dockerignore.
+# What does not need to be included is listed in yomi-server/Dockerfile.dockerignore.
 
 FROM golang:1.27-bookworm AS build
 ARG VERSION=dev
@@ -20,15 +20,15 @@ RUN CGO_ENABLED=0 go build -trimpath \
       -o /out/yomi-server ./cmd/yomi-server
 
 FROM debian:bookworm-slim
-# ffmpeg: jellyfin-ffmpeg 7 uit de officiële Jellyfin-repository (amd64 en
-# arm64). Debian bookworm heeft ffmpeg 5.1; Yomi heeft ≥ 6.1 nodig
+# ffmpeg: jellyfin-ffmpeg 7 from the official Jellyfin repository (amd64
+# and arm64). Debian bookworm has ffmpeg 5.1; Yomi needs >= 6.1
 # (-readrate_initial_burst, tonemap in vpp_qsv, FLAC/DTS in fMP4).
-# jellyfin-ffmpeg7 heeft zscale, VAAPI, QSV (oneVPL), NVENC en een eigen
-# Intel-mediadriver. mesa-va-drivers (AMD) en, op amd64,
-# intel-media-va-driver-non-free blijven erbij omdat niet zeker is dat de
-# afhankelijkheden van jellyfin-ffmpeg7 die dekken (op de Unraid-server te
-# controleren, zie README). De sleutel wordt als .asc bewaard, zodat gnupg
-# niet nodig is. setpriv (util-linux) zit al in het basisimage.
+# jellyfin-ffmpeg7 has zscale, VAAPI, QSV (oneVPL), NVENC and its own
+# Intel media driver. mesa-va-drivers (AMD) and, on amd64,
+# intel-media-va-driver-non-free stay because it is not certain that
+# jellyfin-ffmpeg7's dependencies cover them (to be checked on the Unraid
+# server, see README). The key is stored as .asc, so gnupg is not needed.
+# setpriv (util-linux) is already in the base image.
 RUN set -eu; \
     arch="$(dpkg --print-architecture)"; \
     extra=""; \
@@ -54,9 +54,9 @@ RUN set -eu; \
 COPY --from=build /out/yomi-server /usr/local/bin/yomi-server
 COPY --chmod=0755 yomi-server/docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 
-# De container start als root; entrypoint.sh regelt de eigenaar van /config
-# en /transcode en start de server als PUID:PGID (standaard 99:100,
-# nobody:users op Unraid) met de groepen van /dev/dri.
+# The container starts as root; entrypoint.sh fixes the owner of /config
+# and /transcode and starts the server as PUID:PGID (default 99:100,
+# nobody:users on Unraid) with the groups of /dev/dri.
 ENV YOMI_CONFIG_DIR=/config \
     YOMI_MEDIA_DIR=/media \
     YOMI_TRANSCODE_DIR=/transcode \

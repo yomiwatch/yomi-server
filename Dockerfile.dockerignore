@@ -1,4 +1,4 @@
-# Paden ten opzichte van de bouwcontext (de map boven yomi-server).
+# Paths relative to the build context (the folder above yomi-server).
 *
 !yomi-connect/
 !yomi-server/

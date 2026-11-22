@@ -1,8 +1,8 @@
 #!/bin/sh
-# Start yomi-server als PUID:PGID (standaard 99:100, nobody:users op Unraid).
-# De container start als root zodat bind mounts die Docker als root:root
-# aanmaakte (bijv. een nieuwe map onder /mnt/user/appdata) eerst de juiste
-# eigenaar krijgen. Groepen van /dev/dri gaan mee voor hardwareversnelling.
+# Starts yomi-server as PUID:PGID (default 99:100, nobody:users on Unraid).
+# The container starts as root so bind mounts that Docker created as
+# root:root (e.g. a new folder under /mnt/user/appdata) first get the right
+# owner. The groups of /dev/dri are passed on for hardware acceleration.
 set -eu
 
 PUID="${PUID:-99}"
@@ -10,13 +10,13 @@ PGID="${PGID:-100}"
 
 case "$PUID$PGID" in
 	*[!0-9]*)
-		echo "PUID en PGID moeten getallen zijn (kreeg PUID=$PUID PGID=$PGID)" >&2
+		echo "PUID and PGID must be numbers (got PUID=$PUID PGID=$PGID)" >&2
 		exit 1
 		;;
 esac
 
 if [ "$(id -u)" != "0" ]; then
-	# Al als gewone gebruiker gestart (bijv. --user): niets te regelen.
+	# Already started as an ordinary user (e.g. --user): nothing to fix.
 	exec /usr/local/bin/yomi-server "$@"
 fi
 
@@ -24,10 +24,10 @@ for dir in /config /transcode; do
 	mkdir -p "$dir"
 	owner="$(stat -c %u "$dir")"
 	if [ "$dir" = /config ] && [ "$owner" != "$PUID" ]; then
-		# Nieuwe of overgenomen configuratiemap: alles overdragen.
+		# New or inherited config folder: hand everything over.
 		chown -R "$PUID:$PGID" "$dir"
 	else
-		# /transcode wordt bij het starten toch leeggemaakt.
+		# /transcode is emptied at startup anyway; only its top level matters.
 		chown "$PUID:$PGID" "$dir"
 	fi
 done
