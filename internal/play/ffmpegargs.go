@@ -35,12 +35,20 @@ func BuildArgs(path string, d Decision, startS float64, hwInfo hw.Hardware, outD
 	}
 	a = append(a, "-i", path)
 
-	// Video-invoer en filters.
+	// Video-invoer en filters. Bij inbranden wordt eerst geschaald/getonemapt
+	// en daarna pas de ondertitel erop gelegd, zodat die niet als PQ behandeld wordt.
 	burnIn := transcode && d.Subtitle == "inbranden" && d.SubtitleIndex >= 0
+	var pre, post string
+	if transcode {
+		pre, post = videoFilter(d, hwInfo, burnIn)
+	}
 	if burnIn {
 		fc := "[0:V:0][0:" + strconv.Itoa(d.SubtitleIndex) + "]overlay"
-		if chain := videoFilter(d, hwInfo); chain != "" {
-			fc += "," + chain
+		if pre != "" {
+			fc = "[0:V:0]" + pre + "[b];[b][0:" + strconv.Itoa(d.SubtitleIndex) + "]overlay"
+		}
+		if post != "" {
+			fc += "," + post
 		}
 		a = append(a, "-filter_complex", fc+"[v]", "-map", "[v]")
 	} else {
@@ -52,7 +60,7 @@ func BuildArgs(path string, d Decision, startS float64, hwInfo hw.Hardware, outD
 		a = append(a, "-an")
 	}
 	if transcode && !burnIn {
-		if chain := videoFilter(d, hwInfo); chain != "" {
+		if chain := joinFilters(pre, post); chain != "" {
 			a = append(a, "-vf", chain)
 		}
 	}
@@ -75,13 +83,16 @@ func BuildArgs(path string, d Decision, startS float64, hwInfo hw.Hardware, outD
 				enc = "hevc_" + hwInfo.Kind
 			}
 			a = append(a, "-c:v", enc, "-b:v", bitrate)
+			if hwInfo.Kind == "qsv" {
+				a = append(a, "-forced_idr", "1")
+			}
 			hevcOut = hevc
 		case "nvenc":
 			enc := "h264_nvenc"
 			if hevc {
 				enc = "hevc_nvenc"
 			}
-			a = append(a, "-c:v", enc, "-preset", "p4", "-b:v", bitrate)
+			a = append(a, "-c:v", enc, "-preset", "p4", "-b:v", bitrate, "-forced-idr", "1")
 			hevcOut = hevc
 		default:
 			// Software: altijd H.264 (HEVC in software is te traag).
@@ -97,11 +108,10 @@ func BuildArgs(path string, d Decision, startS float64, hwInfo hw.Hardware, outD
 	if d.AudioIndex >= 0 {
 		switch d.AudioCodec {
 		case "eac3":
-			ch := d.AudioChannels
-			if ch <= 0 || ch > 6 {
-				ch = 6
+			a = append(a, "-c:a", "eac3", "-b:a", "640k")
+			if d.AudioChannels > 0 {
+				a = append(a, "-ac", strconv.Itoa(min(d.AudioChannels, 6)))
 			}
-			a = append(a, "-c:a", "eac3", "-b:a", "640k", "-ac", strconv.Itoa(ch))
 		case "aac":
 			a = append(a, "-c:a", "aac", "-b:a", "192k", "-ac", "2")
 		default:
@@ -116,35 +126,48 @@ func BuildArgs(path string, d Decision, startS float64, hwInfo hw.Hardware, outD
 		filepath.Join(outDir, "index.m3u8"))
 }
 
-// videoFilter geeft de filterketen voor een video-omzetting: schalen (alleen
-// software), tonemapping bij een HDR-bron en het uploaden naar de hardware.
-func videoFilter(d Decision, hwInfo hw.Hardware) string {
-	var f []string
+// videoFilter geeft de filterketen voor een video-omzetting in twee delen:
+// pre (schalen in software, tonemapping in software) en post (pixelformaat,
+// upload naar de hardware en eventueel tonemapping op de hardware). Een
+// ondertitel wordt tussen beide ingebrand.
+func videoFilter(d Decision, hwInfo hw.Hardware, burnIn bool) (pre, post string) {
+	var p, q []string
 	hdr := d.SourceHDR != ""
 	hwKind := hwInfo.Kind == "vaapi" || hwInfo.Kind == "qsv"
-	hwTonemap := hdr && hwKind && hwInfo.Tonemap
+	// tonemap_vaapi/vpp_qsv zijn op PQ gericht; HLG en inbranden gaan via de CPU.
+	hwTonemap := hdr && hwKind && hwInfo.Tonemap && !burnIn && d.SourceHDR != "hlg"
 	if !hwKind && hwInfo.Kind != "nvenc" && d.SourceWidth > 1920 {
-		f = append(f, "scale=1920:-2")
+		p = append(p, "scale=1920:-2")
 	}
 	if hdr && !hwTonemap {
-		f = append(f, tonemapCPUChain)
+		p = append(p, tonemapCPUChain)
 	}
 	switch hwInfo.Kind {
 	case "vaapi":
 		if hwTonemap {
-			f = append(f, "format=p010,hwupload", tonemapVAAPI)
+			q = append(q, "format=p010,hwupload", tonemapVAAPI)
 		} else {
-			f = append(f, "format=nv12,hwupload")
+			q = append(q, "format=nv12,hwupload")
 		}
 	case "qsv":
 		if hwTonemap {
-			f = append(f, "format=p010,hwupload=extra_hw_frames=64", tonemapQSV)
+			q = append(q, "format=p010,hwupload=extra_hw_frames=64", tonemapQSV)
 		} else {
-			f = append(f, "format=nv12,hwupload=extra_hw_frames=64")
+			q = append(q, "format=nv12,hwupload=extra_hw_frames=64")
 		}
 	default:
 		if !hdr { // de tonemap-keten eindigt al op yuv420p
-			f = append(f, "format=yuv420p")
+			q = append(q, "format=yuv420p")
+		}
+	}
+	return strings.Join(p, ","), strings.Join(q, ",")
+}
+
+func joinFilters(parts ...string) string {
+	var f []string
+	for _, p := range parts {
+		if p != "" {
+			f = append(f, p)
 		}
 	}
 	return strings.Join(f, ",")

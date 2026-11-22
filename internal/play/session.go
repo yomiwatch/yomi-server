@@ -11,12 +11,20 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/flowan/yomi-server/internal/hw"
 )
+
+// ErrClosed betekent dat de Manager gesloten is.
+var ErrClosed = errors.New("sessiebeheer is gestopt")
+
+// markerFile markeert een map als transcodemap van Yomi; alleen dan wordt
+// de inhoud bij het opstarten opgeruimd.
+const markerFile = ".yomi-transcode"
 
 // ErrBusy betekent dat het maximum aantal gelijktijdige video-omzettingen bereikt is.
 var ErrBusy = errors.New("te veel gelijktijdige video-omzettingen, probeer het later opnieuw")
@@ -43,6 +51,7 @@ type Manager struct {
 
 	mu       sync.Mutex
 	sessions map[string]*Session
+	closed   bool
 }
 
 // Session is één lopende (of klaar zijnde) HLS-omzetting.
@@ -61,7 +70,9 @@ type Session struct {
 
 // NewManager maakt een Manager en maakt Dir leeg (de map zelf blijft, het kan
 // een mount zijn), zodat sessies van een vorige run niet blijven slingeren.
-func NewManager(cfg ManagerConfig) *Manager {
+// Dir moet absoluut zijn, niet "/", en leeg of al gemarkeerd met markerFile;
+// een map met andere bestanden wordt nooit leeggemaakt.
+func NewManager(cfg ManagerConfig) (*Manager, error) {
 	if cfg.FFmpeg == "" {
 		cfg.FFmpeg = "ffmpeg"
 	}
@@ -74,17 +85,42 @@ func NewManager(cfg ManagerConfig) *Manager {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	if err := os.MkdirAll(cfg.Dir, 0o755); err != nil {
-		slog.Error("transcodemap aanmaken mislukt", "dir", cfg.Dir, "err", err)
+	if err := prepareDir(cfg.Dir); err != nil {
+		return nil, err
 	}
-	if entries, err := os.ReadDir(cfg.Dir); err == nil {
-		for _, e := range entries {
-			if err := os.RemoveAll(filepath.Join(cfg.Dir, e.Name())); err != nil {
-				slog.Warn("oude sessie opruimen mislukt", "pad", e.Name(), "err", err)
-			}
+	return &Manager{cfg: cfg, ctx: context.Background(), sessions: map[string]*Session{}}, nil
+}
+
+func prepareDir(dir string) error {
+	if dir == "" || !filepath.IsAbs(dir) || filepath.Clean(dir) == "/" {
+		return fmt.Errorf("transcodemap %q is ongeldig; kies een absoluut pad dat niet / is", dir)
+	}
+	dir = filepath.Clean(dir)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("transcodemap aanmaken: %w", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fmt.Errorf("transcodemap lezen: %w", err)
+	}
+	marked := slices.ContainsFunc(entries, func(e os.DirEntry) bool { return e.Name() == markerFile })
+	if !marked && len(entries) > 0 {
+		return fmt.Errorf("transcodemap %s bevat andere bestanden; kies een lege map", dir)
+	}
+	for _, e := range entries {
+		if e.Name() == markerFile {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
+			slog.Warn("oude sessie opruimen mislukt", "pad", e.Name(), "err", err)
 		}
 	}
-	return &Manager{cfg: cfg, ctx: context.Background(), sessions: map[string]*Session{}}
+	if !marked {
+		if err := os.WriteFile(filepath.Join(dir, markerFile), nil, 0o644); err != nil {
+			return fmt.Errorf("transcodemap markeren: %w", err)
+		}
+	}
+	return nil
 }
 
 // Start begint een nieuwe sessie. ctx wordt alleen gecontroleerd vóór het
@@ -97,6 +133,9 @@ func (m *Manager) Start(ctx context.Context, filePath string, d Decision, startS
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.closed {
+		return nil, ErrClosed
+	}
 	if isVideo {
 		n := 0
 		for _, s := range m.sessions {
@@ -167,17 +206,20 @@ func (m *Manager) Stop(id string) {
 
 // Reap stopt sessies die langer dan IdleTimeout niet gebruikt zijn.
 func (m *Manager) Reap() {
-	now := m.cfg.Now()
-	var idle []string
+	var idle []*Session
 	m.mu.Lock()
+	// Binnen de lock beslissen en verwijderen, zodat een gelijktijdige Get
+	// geen sessie teruggeeft die daarna alsnog gestopt wordt.
+	now := m.cfg.Now()
 	for id, s := range m.sessions {
 		if now.Sub(s.lastUsed) > m.cfg.IdleTimeout {
-			idle = append(idle, id)
+			idle = append(idle, s)
+			delete(m.sessions, id)
 		}
 	}
 	m.mu.Unlock()
-	for _, id := range idle {
-		m.Stop(id)
+	for _, s := range idle {
+		s.stop()
 	}
 }
 
@@ -196,9 +238,10 @@ func (m *Manager) Run(ctx context.Context) {
 	}
 }
 
-// Close stopt alle sessies.
+// Close stopt alle sessies; daarna geeft Start ErrClosed.
 func (m *Manager) Close() {
 	m.mu.Lock()
+	m.closed = true
 	all := m.sessions
 	m.sessions = map[string]*Session{}
 	m.mu.Unlock()

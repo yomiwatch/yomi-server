@@ -45,7 +45,15 @@ func fakeManager(t *testing.T, clock *fakeClock) *Manager {
 	if clock != nil {
 		cfg.Now = clock.Now
 	}
-	m := NewManager(cfg)
+	return mustManager(t, cfg)
+}
+
+func mustManager(t *testing.T, cfg ManagerConfig) *Manager {
+	t.Helper()
+	m, err := NewManager(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(m.Close)
 	return m
 }
@@ -112,22 +120,74 @@ func TestBusy(t *testing.T) {
 
 func TestStartupClearsDir(t *testing.T) {
 	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, markerFile), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.MkdirAll(filepath.Join(dir, "oud", "sub"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "los.m4s"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	NewManager(ManagerConfig{Dir: dir}).Close()
+	mustManager(t, ManagerConfig{Dir: dir})
 	entries, err := os.ReadDir(dir)
-	if err != nil || len(entries) != 0 {
+	if err != nil || len(entries) != 1 || entries[0].Name() != markerFile {
 		t.Fatalf("entries = %v, err = %v", entries, err)
 	}
 
+	// Lege map: marker wordt geschreven.
+	empty := t.TempDir()
+	mustManager(t, ManagerConfig{Dir: empty})
+	if _, err := os.Stat(filepath.Join(empty, markerFile)); err != nil {
+		t.Fatalf("marker niet geschreven: %v", err)
+	}
+
 	missing := filepath.Join(t.TempDir(), "nieuw")
-	NewManager(ManagerConfig{Dir: missing}).Close()
-	if fi, err := os.Stat(missing); err != nil || !fi.IsDir() {
-		t.Fatalf("map niet aangemaakt: %v", err)
+	mustManager(t, ManagerConfig{Dir: missing})
+	if _, err := os.Stat(filepath.Join(missing, markerFile)); err != nil {
+		t.Fatalf("map/marker niet aangemaakt: %v", err)
+	}
+}
+
+func TestNewManagerRejectsUnsafeDir(t *testing.T) {
+	foreign := t.TempDir()
+	keep := filepath.Join(foreign, "belangrijk.txt")
+	if err := os.WriteFile(keep, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{"", "/", "//", "relatief/pad", foreign} {
+		if m, err := NewManager(ManagerConfig{Dir: dir}); err == nil {
+			m.Close()
+			t.Errorf("Dir %q geaccepteerd", dir)
+		}
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Fatalf("bestand verwijderd: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(foreign, markerFile)); !os.IsNotExist(err) {
+		t.Fatal("marker geschreven in vreemde map")
+	}
+}
+
+func TestStartAfterClose(t *testing.T) {
+	m := fakeManager(t, nil)
+	m.Close()
+	if _, err := m.Start(context.Background(), "/m/a.mkv", remuxDecision, 0, hw.Hardware{Kind: "cpu"}); !errors.Is(err, ErrClosed) {
+		t.Fatalf("err = %v, wil ErrClosed", err)
+	}
+}
+
+func TestExitedVideoFreesSlot(t *testing.T) {
+	m := mustManager(t, ManagerConfig{Dir: t.TempDir(), FFmpeg: "true", MaxTranscodes: 2})
+	for range 2 {
+		s, err := m.Start(context.Background(), "/m/a.mkv", videoDecision, 0, hw.Hardware{Kind: "cpu"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		<-s.done
+	}
+	if _, err := m.Start(context.Background(), "/m/a.mkv", videoDecision, 0, hw.Hardware{Kind: "cpu"}); err != nil {
+		t.Fatalf("slot niet vrijgegeven: %v", err)
 	}
 }
 
@@ -146,8 +206,7 @@ func TestSessionPath(t *testing.T) {
 }
 
 func TestWaitReadyReportsFailure(t *testing.T) {
-	m := NewManager(ManagerConfig{Dir: t.TempDir(), FFmpeg: "sh"})
-	t.Cleanup(m.Close)
+	m := mustManager(t, ManagerConfig{Dir: t.TempDir(), FFmpeg: "sh"})
 	// BuildArgs begint met -nostdin; sh faalt daarop met een foutmelding op stderr.
 	s, err := m.Start(context.Background(), "/m/a.mkv", remuxDecision, 0, hw.Hardware{Kind: "cpu"})
 	if err != nil {
@@ -177,8 +236,7 @@ func TestIntegrationRemux(t *testing.T) {
 		t.Fatalf("testbestand maken: %v\n%s", err, out)
 	}
 
-	m := NewManager(ManagerConfig{Dir: t.TempDir(), FFmpeg: ffmpeg})
-	t.Cleanup(m.Close)
+	m := mustManager(t, ManagerConfig{Dir: t.TempDir(), FFmpeg: ffmpeg})
 	s, err := m.Start(context.Background(), src, remuxDecision, 0, hw.Hardware{Kind: "cpu"})
 	if err != nil {
 		t.Fatal(err)
