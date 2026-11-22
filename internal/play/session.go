@@ -169,7 +169,7 @@ func (m *Manager) Start(ctx context.Context, filePath string, d Decision, startS
 				n++
 			}
 		}
-		if n >= m.cfg.MaxTranscodes {
+		if n >= m.cfg.MaxTranscodes { // read under m.mu, see SetMaxTranscodes
 			return nil, ErrBusy
 		}
 	}
@@ -206,6 +206,25 @@ func (m *Manager) Start(ctx context.Context, filePath string, d Decision, startS
 	}()
 	m.sessions[id] = s
 	return s, nil
+}
+
+// SetMaxTranscodes changes the maximum number of concurrent video
+// transcodes. It applies to sessions started from now on; lowering it never
+// stops running sessions. n < 1 is ignored (callers validate the range).
+func (m *Manager) SetMaxTranscodes(n int) {
+	if n < 1 {
+		return
+	}
+	m.mu.Lock()
+	m.cfg.MaxTranscodes = n
+	m.mu.Unlock()
+}
+
+// MaxTranscodes returns the current maximum of concurrent video transcodes.
+func (m *Manager) MaxTranscodes() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.cfg.MaxTranscodes
 }
 
 // Get looks up a session and marks it as used.

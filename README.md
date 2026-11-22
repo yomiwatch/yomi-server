@@ -176,9 +176,21 @@ curl -b jar -H 'Content-Type: application/json' -X POST $S/hardware/test
   docker exec yomi-server ls /usr/lib/jellyfin-ffmpeg/lib/dri    # bundled VA drivers (iHD)
   ```
 
-At most 2 video transcodes run at the same time (`YOMI_MAX_TRANSCODES`). Remuxing and
+At most 2 video transcodes run at the same time by default. Remuxing and
 transcoding only the audio do not count. HEVC is only chosen as target if the hardware test
 found a working HEVC encoder; otherwise H.264.
+
+Two transcoding settings can be changed in the admin UI (`PUT /admin/api/v1/settings`) and
+take effect immediately, without a restart:
+
+- `hardwareMode`: `auto` (default, use the detected hardware) or `cpu` (always transcode on the
+  CPU, whatever the hardware test found).
+- `maxTranscodes`: 1 to 8 concurrent video transcodes. Precedence: the setting, then the
+  `YOMI_MAX_TRANSCODES` environment variable, then the default 2. `null` removes the setting.
+  Lowering the limit never stops running sessions. `maxTranscodesSource` tells which one applies.
+
+The transcode folder is shown read-only; change it in the Unraid container settings
+(`YOMI_TRANSCODE_DIR` and the path mapping), then restart the container.
 
 ### To check on the Unraid server
 
@@ -222,7 +234,7 @@ be checked on the real server:
 | `YOMI_CUSTOM_URL` | empty | your own https address behind your own proxy |
 | `YOMI_ADMIN_HOSTS` | empty | extra hostnames for the admin API, separated by commas |
 | `YOMI_HTTPS_PORT` / `YOMI_HTTP_PORT` | `8443` / `8096` | ports |
-| `YOMI_MAX_TRANSCODES` | `2` | concurrent video transcodes |
+| `YOMI_MAX_TRANSCODES` | `2` | concurrent video transcodes (a value set in the admin UI wins) |
 | `YOMI_TMDB_KEY` | empty | fallback TMDB key (normally built in at build time) |
 | `YOMI_CONFIG_DIR` / `YOMI_MEDIA_DIR` / `YOMI_TRANSCODE_DIR` | `/config` / `/media` / `/transcode` | paths |
 | `YOMI_FFMPEG` / `YOMI_FFPROBE` | `ffmpeg` / `ffprobe` | programs |
@@ -370,7 +382,7 @@ still have to change a temporary password, every request except `GET /me`,
 | `PUT /devices/{id}` `{name?, householdId?}` | rename a TV (1–60 characters) or move it to another household; sessions of profiles of the old household end at once |
 | `GET /devices/{id}/failures` | playback failures `[{signature, count, lastFailedAt, active}]` |
 | `DELETE /devices/{id}/failures` | clear a device's failures |
-| `GET/PUT /settings` | `{serverName, language, hasOwnTmdbKey, tmdbKeySource, customUrl}`; `tmdbKeySource` is `own`, `connect`, `builtin` or `""` |
+| `GET/PUT /settings` | `{serverName, language, hasOwnTmdbKey, tmdbKeySource, customUrl, hardwareMode, maxTranscodes, maxTranscodesSource, transcodeDir}`; `tmdbKeySource` is `own`, `connect`, `builtin` or `""`; `hardwareMode` is `auto` or `cpu`; `maxTranscodes` is 1 to 8 (PUT `null` clears it); `maxTranscodesSource` is `setting`, `env` or `default`; `transcodeDir` is read-only |
 | `POST /hardware/test` | test the hardware again (max. 2 min; on timeout `504` and the previous result stays) |
 | `GET /status` | running scans and playback sessions (`method` as in the TV API) |
 
@@ -484,5 +496,7 @@ Admin API:
 | `invalid_language` | 400 | the language must look like `nl-NL` |
 | `invalid_tmdb_key` | 400 | the TMDB key is too long or contains whitespace |
 | `invalid_custom_url` | 400 | the custom URL is not acceptable (the message says why) |
+| `invalid_hardware_mode` | 400 | `hardwareMode` must be `auto` or `cpu` |
+| `invalid_max_transcodes` | 400 | `maxTranscodes` must be a whole number from 1 to 8, or `null` |
 | `hardware_test_unavailable` | 503 | hardware testing is not available |
 | `hardware_test_timeout` | 504 | the hardware test took longer than 2 minutes; the previous result stays |

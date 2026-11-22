@@ -68,6 +68,7 @@ type fakePlayer struct {
 	gets      []string
 	// startHook runs at the start of every Start (before the lock).
 	startHook func()
+	max       int
 }
 
 type fakeStream struct {
@@ -526,4 +527,16 @@ func eventually(t *testing.T, what string, cond func() bool) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
+}
+
+func (p *fakePlayer) SetMaxTranscodes(n int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.max = n
+}
+
+func (p *fakePlayer) maxSet() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.max
 }

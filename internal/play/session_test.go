@@ -357,3 +357,38 @@ func TestDefaultFreeSpace(t *testing.T) {
 		t.Fatalf("freeSpace = %d, %v", n, err)
 	}
 }
+
+func TestSetMaxTranscodesAtRuntime(t *testing.T) {
+	m := fakeManager(t, nil)
+	start := func() (*Session, error) {
+		return m.Start(context.Background(), "/m/a.mkv", videoDecision, 0, hw.Hardware{Kind: "cpu"})
+	}
+	var running []*Session
+	for range 2 {
+		s, err := start()
+		if err != nil {
+			t.Fatal(err)
+		}
+		running = append(running, s)
+	}
+	m.SetMaxTranscodes(1)
+	if m.MaxTranscodes() != 1 {
+		t.Fatalf("MaxTranscodes = %d", m.MaxTranscodes())
+	}
+	for _, s := range running {
+		if !s.running() {
+			t.Fatal("lowering the limit stopped a running session")
+		}
+	}
+	if _, err := start(); !errors.Is(err, ErrBusy) {
+		t.Fatalf("err = %v, want ErrBusy", err)
+	}
+	m.SetMaxTranscodes(0) // ignored
+	if m.MaxTranscodes() != 1 {
+		t.Fatalf("n<1 changed the limit to %d", m.MaxTranscodes())
+	}
+	m.SetMaxTranscodes(3)
+	if _, err := start(); err != nil {
+		t.Fatalf("third session after raising: %v", err)
+	}
+}

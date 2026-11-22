@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -443,6 +444,28 @@ type settingsJSON struct {
 	HasOwnTMDBKey bool   `json:"hasOwnTmdbKey"`
 	TMDBKeySource string `json:"tmdbKeySource"` // "own", "connect", "builtin" or ""
 	CustomURL     string `json:"customUrl"`
+
+	HardwareMode        string `json:"hardwareMode"`        // "auto" or "cpu"
+	MaxTranscodes       int    `json:"maxTranscodes"`       // effective limit
+	MaxTranscodesSource string `json:"maxTranscodesSource"` // "setting", "env" or "default"
+	TranscodeDir        string `json:"transcodeDir"`        // read-only
+}
+
+const (
+	settingHardwareMode  = "hardware_mode"
+	settingMaxTranscodes = "max_transcodes"
+	defaultMaxTranscodes = 2
+)
+
+// effectiveMaxTranscodes applies the precedence setting > env > default.
+func (a *API) effectiveMaxTranscodes(ctx context.Context) (int, string) {
+	if n, err := strconv.Atoi(a.setting(ctx, settingMaxTranscodes)); err == nil && n >= 1 && n <= 8 {
+		return n, "setting"
+	}
+	if a.cfg.MaxTranscodesEnv > 0 {
+		return a.cfg.MaxTranscodesEnv, "env"
+	}
+	return defaultMaxTranscodes, "default"
 }
 
 func (a *API) currentSettings(r *http.Request) settingsJSON {
@@ -452,6 +475,12 @@ func (a *API) currentSettings(r *http.Request) settingsJSON {
 	if s.Language == "" {
 		s.Language = "nl-NL"
 	}
+	s.HardwareMode = "auto"
+	if a.setting(ctx, settingHardwareMode) == "cpu" {
+		s.HardwareMode = "cpu"
+	}
+	s.MaxTranscodes, s.MaxTranscodesSource = a.effectiveMaxTranscodes(ctx)
+	s.TranscodeDir = a.cfg.TranscodeDir
 	switch {
 	case a.setting(ctx, "tmdb_key") != "":
 		s.HasOwnTMDBKey, s.TMDBKeySource = true, "own"
@@ -477,6 +506,9 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 		Language   *string `json:"language"`
 		TMDBKey    *string `json:"tmdbKey"`
 		CustomURL  *string `json:"customUrl"`
+
+		HardwareMode  *string         `json:"hardwareMode"`
+		MaxTranscodes json.RawMessage `json:"maxTranscodes"` // absent: unchanged; null: clear
 	}
 	if !decode(w, r, &b) {
 		return
@@ -515,11 +547,41 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		set["custom_url"] = u
 	}
+	if b.HardwareMode != nil {
+		if *b.HardwareMode != "auto" && *b.HardwareMode != "cpu" {
+			writeError(w, http.StatusBadRequest, apierr.CodeInvalidHardwareMode, "hardwareMode must be auto or cpu")
+			return
+		}
+		set[settingHardwareMode] = *b.HardwareMode
+	}
+	clearMax := false
+	if b.MaxTranscodes != nil {
+		if string(b.MaxTranscodes) == "null" {
+			clearMax = true
+		} else {
+			var n int
+			if err := json.Unmarshal(b.MaxTranscodes, &n); err != nil || n < 1 || n > 8 {
+				writeError(w, http.StatusBadRequest, apierr.CodeInvalidMaxTranscodes, "maxTranscodes must be a whole number from 1 to 8, or null")
+				return
+			}
+			set[settingMaxTranscodes] = strconv.Itoa(n)
+		}
+	}
 	for k, v := range set {
 		if err := a.setSetting(r.Context(), k, v); err != nil {
 			a.internal(w, err)
 			return
 		}
+	}
+	if clearMax {
+		if _, err := a.db.ExecContext(r.Context(), `DELETE FROM settings WHERE key = ?`, settingMaxTranscodes); err != nil {
+			a.internal(w, err)
+			return
+		}
+	}
+	if b.MaxTranscodes != nil {
+		n, _ := a.effectiveMaxTranscodes(r.Context())
+		a.cfg.Player.SetMaxTranscodes(n)
 	}
 	writeJSON(w, http.StatusOK, a.currentSettings(r))
 }

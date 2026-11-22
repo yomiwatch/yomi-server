@@ -210,6 +210,10 @@ const (
 	CodeInvalidTMDBKey = "invalid_tmdb_key"
 	// CodeInvalidCustomURL (400): the custom URL is not acceptable (the message says why).
 	CodeInvalidCustomURL = "invalid_custom_url"
+	// CodeInvalidHardwareMode (400): hardwareMode must be auto or cpu.
+	CodeInvalidHardwareMode = "invalid_hardware_mode"
+	// CodeInvalidMaxTranscodes (400): maxTranscodes must be a whole number from 1 to 8 (or null).
+	CodeInvalidMaxTranscodes = "invalid_max_transcodes"
 	// CodeHardwareTestUnavailable (503): hardware testing is not available.
 	CodeHardwareTestUnavailable = "hardware_test_unavailable"
 	// CodeHardwareTestTimeout (504): the hardware test took too long; the previous result stays.

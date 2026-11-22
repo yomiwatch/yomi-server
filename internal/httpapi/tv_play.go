@@ -162,6 +162,9 @@ func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 		req.SubtitleIndex = *body.SubtitleIndex
 	}
 	hwInfo := a.currentHardware()
+	if a.setting(ctx, settingHardwareMode) == "cpu" {
+		hwInfo = hw.Hardware{Kind: "cpu", H264: true}
+	}
 	hwVideo := hwInfo.Kind != "" && hwInfo.Kind != "cpu" && hwInfo.H264
 	req.HWVideo, req.HWHEVC = hwVideo, hwVideo && hwInfo.HEVC
 	if !hwVideo {

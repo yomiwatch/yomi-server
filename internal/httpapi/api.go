@@ -36,6 +36,8 @@ type Player interface {
 	Start(ctx context.Context, path string, d play.Decision, startS float64, h hw.Hardware) (Stream, error)
 	Get(id string) (Stream, bool)
 	Stop(id string)
+	// SetMaxTranscodes changes the concurrent video transcode limit at runtime.
+	SetMaxTranscodes(n int)
 }
 
 // Stream is one HLS session of a Player.
@@ -102,14 +104,16 @@ type Config struct {
 	SubtitleDir    string                                // cache for WebVTT, e.g. <TranscodeDir>/subs
 	AdminHosts     []string                              // extra allowed Host names for the admin API
 
-	MediaDir       string // libraries must be inside this folder
-	CustomURL      string // custom URL at startup: TV API behind the user's own proxy
-	BuiltinTMDBKey string
-	FFmpeg         string
-	Version        string
-	Now            func() time.Time
-	Logger         *slog.Logger
-	Context        context.Context // for background tasks (scans); default Background
+	MaxTranscodesEnv int    // YOMI_MAX_TRANSCODES when set in the environment, else 0
+	TranscodeDir     string // shown read-only in the settings
+	MediaDir         string // libraries must be inside this folder
+	CustomURL        string // custom URL at startup: TV API behind the user's own proxy
+	BuiltinTMDBKey   string
+	FFmpeg           string
+	Version          string
+	Now              func() time.Time
+	Logger           *slog.Logger
+	Context          context.Context // for background tasks (scans); default Background
 }
 
 // API serves the TV and admin APIs.
@@ -385,3 +389,5 @@ func (p managerPlayer) Get(id string) (Stream, bool) {
 }
 
 func (p managerPlayer) Stop(id string) { p.m.Stop(id) }
+
+func (p managerPlayer) SetMaxTranscodes(n int) { p.m.SetMaxTranscodes(n) }

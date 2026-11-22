@@ -100,6 +100,13 @@ func run(cfg config.Config, log *slog.Logger) error {
 	if err != nil {
 		return transcodeDirError(err)
 	}
+	// Precedence for the limit: stored setting > YOMI_MAX_TRANSCODES > 2.
+	var storedMax string
+	if err := database.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = 'max_transcodes'`).Scan(&storedMax); err == nil {
+		if n, err := strconv.Atoi(storedMax); err == nil && n >= 1 && n <= 8 {
+			mgr.SetMaxTranscodes(n)
+		}
+	}
 	var bg sync.WaitGroup
 	bg.Go(func() { mgr.Run(ctx) })
 
@@ -139,7 +146,8 @@ func run(cfg config.Config, log *slog.Logger) error {
 	api = httpapi.New(httpapi.Config{
 		DB: database, Auth: authSvc, Player: httpapi.NewManagerPlayer(mgr), Connect: connSvc,
 		Scanner: scanner, Matcher: matcher, Search: tmdbClient, Images: imgStore,
-		Hardware: hardware,
+		Hardware: hardware, TranscodeDir: cfg.TranscodeDir,
+		MaxTranscodesEnv: envMaxTranscodes(cfg.MaxTranscodes),
 		RetestHardware: func(ctx context.Context) hw.Hardware {
 			return hw.Detect(ctx, cfg.FFmpeg, hw.DefaultRunner)
 		},
@@ -215,4 +223,13 @@ func newServer(ctx context.Context, port int, h http.Handler, tlsCfg *tls.Config
 		ErrorLog:          serverErrorLog(log, name),
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}
+}
+
+// envMaxTranscodes returns n only when YOMI_MAX_TRANSCODES is set, so the
+// settings can tell the environment from the default.
+func envMaxTranscodes(n int) int {
+	if os.Getenv("YOMI_MAX_TRANSCODES") == "" {
+		return 0
+	}
+	return n
 }
