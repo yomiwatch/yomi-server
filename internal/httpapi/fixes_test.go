@@ -238,7 +238,10 @@ func TestAdminHostCheck(t *testing.T) {
 		"nas.local:8096":        200,
 		"media.example.nl":      200,
 		"abc.s.yomi.watch:8096": 200,
+		"tower:8096":            200,
+		"Tower":                 200,
 		"evil.example:8096":     http.StatusForbidden,
+		"evil.example.com":      http.StatusForbidden,
 		"192.168.1.10.nip.io":   http.StatusForbidden,
 		"":                      http.StatusForbidden,
 	} {

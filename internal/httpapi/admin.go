@@ -161,9 +161,11 @@ func (a *API) AdminHandler() http.Handler {
 	return a.checkHost(requireJSONForChanges(mux))
 }
 
-// allowedAdminHost: een IP-adres, localhost, een naam op .local, de host
+// allowedAdminHost: een IP-adres, een naam zonder punt (localhost, of een
+// lokale hostnaam zoals "tower" van Unraid), een naam op .local, de host
 // van het eigen adres, de Yomi Connect-naam of een naam uit AdminHosts.
-// Een andere naam betekent dat een site (via DNS-rebinding) de browser van
+// DNS-rebinding vereist een publieke naam van de aanvaller, en die heeft
+// altijd een punt; zo'n onbekende naam betekent dat een site de browser van
 // de gebruiker naar deze poort stuurt.
 func (a *API) allowedAdminHost(hostport string) bool {
 	host := hostport
@@ -174,7 +176,7 @@ func (a *API) allowedAdminHost(hostport string) bool {
 	switch {
 	case host == "":
 		return false
-	case net.ParseIP(host) != nil, host == "localhost", strings.HasSuffix(host, ".local"):
+	case net.ParseIP(host) != nil, !strings.Contains(host, "."), strings.HasSuffix(host, ".local"):
 		return true
 	}
 	if u, err := url.Parse(a.cfg.CustomURL); err == nil && a.cfg.CustomURL != "" && strings.EqualFold(u.Hostname(), host) {
