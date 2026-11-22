@@ -29,7 +29,8 @@ func DefaultCapabilities() Capabilities {
 // Request is het verzoek van de app. -1 = automatisch / geen.
 type Request struct {
 	AudioIndex, SubtitleIndex int
-	HWVideo                   bool // hardware beschikbaar
+	HWVideo                   bool // hardware-encoder voor H.264 beschikbaar
+	HWHEVC                    bool // die hardware kan ook HEVC maken
 }
 
 // Decision is de uitkomst van Decide.
@@ -180,7 +181,7 @@ func Decide(info probe.Info, caps Capabilities, req Request, failures []string) 
 		}
 	} else {
 		d.VideoCodec = "h264"
-		if slices.Contains(caps.Video, "hevc") && req.HWVideo && !slices.Contains(failures, "video-hevc") {
+		if slices.Contains(caps.Video, "hevc") && req.HWVideo && req.HWHEVC && !slices.Contains(failures, "video-hevc") {
 			d.VideoCodec = "hevc"
 		}
 	}

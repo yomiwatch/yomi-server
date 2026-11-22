@@ -33,7 +33,9 @@ func BuildArgs(path string, d Decision, startS float64, hwInfo hw.Hardware, outD
 	if startS > 0 {
 		a = append(a, "-ss", strconv.FormatFloat(math.Round(startS*1000)/1000, 'f', -1, 64))
 	}
-	a = append(a, "-i", path)
+	// Niet sneller dan 2x realtime lezen (na een eerste minuut in één keer):
+	// zo groeit de sessiemap niet in minuten tot de hele film. Vereist ffmpeg ≥ 6.1.
+	a = append(a, "-readrate", "2", "-readrate_initial_burst", "60", "-i", path)
 
 	// Video-invoer en filters. Bij inbranden wordt eerst geschaald/getonemapt
 	// en daarna pas de ondertitel erop gelegd, zodat die niet als PQ behandeld wordt.
@@ -121,6 +123,7 @@ func BuildArgs(path string, d Decision, startS float64, hwInfo hw.Hardware, outD
 
 	return append(a,
 		"-f", "hls", "-hls_time", "4", "-hls_segment_type", "fmp4", "-hls_playlist_type", "event",
+		"-hls_flags", "temp_file", // playlist atomair schrijven
 		"-hls_fmp4_init_filename", "init.mp4",
 		"-hls_segment_filename", filepath.Join(outDir, "seg%d.m4s"),
 		filepath.Join(outDir, "index.m3u8"))

@@ -17,11 +17,14 @@ import (
 // YOMI_FAKE_FFMPEG=1 schrijft het index.m3u8 in de uitvoermap (laatste argument)
 // en slaapt daarna lang, zodat sessietests niet van ffmpeg afhangen.
 func TestMain(m *testing.M) {
-	if os.Getenv("YOMI_FAKE_FFMPEG") == "1" {
+	switch os.Getenv("YOMI_FAKE_FFMPEG") {
+	case "1", "exit":
 		if len(os.Args) > 1 {
 			_ = os.WriteFile(os.Args[len(os.Args)-1], []byte("#EXTM3U\n"), 0o644)
 		}
-		time.Sleep(time.Hour)
+		if os.Getenv("YOMI_FAKE_FFMPEG") == "1" {
+			time.Sleep(time.Hour)
+		}
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
@@ -50,6 +53,9 @@ func fakeManager(t *testing.T, clock *fakeClock) *Manager {
 
 func mustManager(t *testing.T, cfg ManagerConfig) *Manager {
 	t.Helper()
+	if cfg.FreeSpace == nil { // tests hangen niet af van de vrije ruimte op deze machine
+		cfg.FreeSpace = func(string) (uint64, error) { return 1 << 40, nil }
+	}
 	m, err := NewManager(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -258,5 +264,95 @@ func TestIntegrationRemux(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(s.Dir, "init.mp4")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// has kijkt of een sessie nog bestaat zonder haar als gebruikt te markeren.
+func has(m *Manager, id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, ok := m.sessions[id]
+	return ok
+}
+
+// Een klaar ompakken (ENDLIST) krijgt geen verzoeken meer zolang de speler
+// pauzeert; zo'n sessie blijft 30 minuten staan, een lopende maar 60 s.
+func TestFinishedSessionLongerIdleTimeout(t *testing.T) {
+	clock := &fakeClock{t: time.Unix(1_000_000, 0)}
+	t.Setenv("YOMI_FAKE_FFMPEG", "exit")
+	m := mustManager(t, ManagerConfig{Dir: t.TempDir(), FFmpeg: os.Args[0], Now: clock.Now})
+	s, err := m.Start(context.Background(), "/m/a.mkv", remuxDecision, 0, hw.Hardware{Kind: "cpu"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-s.done
+	if s.Err() != nil {
+		t.Fatalf("nep-ffmpeg faalde: %v", s.Err())
+	}
+	clock.Add(61 * time.Second)
+	m.Reap()
+	if !has(m, s.ID) {
+		t.Fatal("klare sessie na 61 s opgeruimd")
+	}
+	clock.Add(28 * time.Minute)
+	m.Reap()
+	if !has(m, s.ID) {
+		t.Fatal("klare sessie na 29 min opgeruimd")
+	}
+	clock.Add(time.Minute)
+	m.Reap()
+	if has(m, s.ID) {
+		t.Fatal("klare sessie na 30 min niet opgeruimd")
+	}
+}
+
+// Een mislukte ffmpeg houdt de korte time-out.
+func TestFailedSessionShortIdleTimeout(t *testing.T) {
+	clock := &fakeClock{t: time.Unix(1_000_000, 0)}
+	m := mustManager(t, ManagerConfig{Dir: t.TempDir(), FFmpeg: "false", Now: clock.Now})
+	s, err := m.Start(context.Background(), "/m/a.mkv", remuxDecision, 0, hw.Hardware{Kind: "cpu"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-s.done
+	clock.Add(61 * time.Second)
+	m.Reap()
+	if has(m, s.ID) {
+		t.Fatal("mislukte sessie niet na 61 s opgeruimd")
+	}
+}
+
+func TestStartRefusesWhenTranscodeDirFull(t *testing.T) {
+	var free uint64 = 1 << 30 // 1 GiB
+	var freeErr error
+	t.Setenv("YOMI_FAKE_FFMPEG", "1")
+	dir := t.TempDir()
+	var asked string
+	m := mustManager(t, ManagerConfig{Dir: dir, FFmpeg: os.Args[0],
+		FreeSpace: func(d string) (uint64, error) { asked = d; return free, freeErr }})
+	if _, err := m.Start(context.Background(), "/m/a.mkv", remuxDecision, 0, hw.Hardware{Kind: "cpu"}); !errors.Is(err, ErrNoSpace) {
+		t.Fatalf("err = %v, wil ErrNoSpace", err)
+	}
+	if asked != dir {
+		t.Fatalf("vrije ruimte gevraagd voor %q, wil %q", asked, dir)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 { // alleen de marker
+		t.Fatalf("sessiemap aangemaakt: %v", entries)
+	}
+	free = 3 << 30
+	if _, err := m.Start(context.Background(), "/m/a.mkv", remuxDecision, 0, hw.Hardware{Kind: "cpu"}); err != nil {
+		t.Fatalf("met 3 GiB vrij: %v", err)
+	}
+	// Kan de ruimte niet bepaald worden, dan niet blokkeren.
+	free, freeErr = 0, errors.New("statfs mislukt")
+	if _, err := m.Start(context.Background(), "/m/a.mkv", remuxDecision, 0, hw.Hardware{Kind: "cpu"}); err != nil {
+		t.Fatalf("bij fout van FreeSpace: %v", err)
+	}
+}
+
+func TestDefaultFreeSpace(t *testing.T) {
+	n, err := freeSpace(t.TempDir())
+	if err != nil || n == 0 {
+		t.Fatalf("freeSpace = %d, %v", n, err)
 	}
 }

@@ -77,7 +77,8 @@ var candidates = []candidate{
 		func(f string) bool { return strings.Contains(f, "tonemap_vaapi") }},
 	{"qsv", "h264_qsv", "hevc_qsv", true,
 		[]string{"-init_hw_device", "qsv=hw", "-filter_hw_device", "hw", "-vf", "format=nv12,hwupload=extra_hw_frames=64"},
-		func(f string) bool { return strings.Contains(f, "tonemap_vaapi") }},
+		// vpp_qsv kan tonemappen sinds ffmpeg 6 (jellyfin-ffmpeg 7 in de container).
+		func(f string) bool { return strings.Contains(f, "vpp_qsv") }},
 	{"nvenc", "h264_nvenc", "hevc_nvenc", false, nil,
 		func(f string) bool { return strings.Contains(f, "tonemap_cuda") || strings.Contains(f, "libplacebo") }},
 }

@@ -26,6 +26,12 @@ var ErrClosed = errors.New("sessiebeheer is gestopt")
 // de inhoud bij het opstarten opgeruimd.
 const markerFile = ".yomi-transcode"
 
+// ErrNoSpace betekent dat de transcodemap (bijna) vol is.
+var ErrNoSpace = errors.New("te weinig ruimte in de transcodemap; maak ruimte vrij of kies een grotere map")
+
+// DefaultMinFree is de vrije ruimte die er minimaal moet zijn om een sessie te starten.
+const DefaultMinFree = 2 << 30 // 2 GiB
+
 // ErrBusy betekent dat het maximum aantal gelijktijdige video-omzettingen bereikt is.
 var ErrBusy = errors.New("te veel gelijktijdige video-omzettingen, probeer het later opnieuw")
 
@@ -40,8 +46,14 @@ type ManagerConfig struct {
 	Dir           string        // map voor sessies, bijv. /transcode
 	FFmpeg        string        // standaard "ffmpeg"
 	MaxTranscodes int           // standaard 2
-	IdleTimeout   time.Duration // standaard 60 s
-	Now           func() time.Time
+	IdleTimeout   time.Duration // standaard 60 s, voor sessies waarvan ffmpeg nog loopt
+	// FinishedIdleTimeout geldt voor sessies waarvan ffmpeg netjes klaar is
+	// (playlist met ENDLIST): de speler haalt dan niets meer op zolang hij
+	// pauzeert. Standaard 30 minuten.
+	FinishedIdleTimeout time.Duration
+	MinFree             uint64                           // standaard DefaultMinFree
+	FreeSpace           func(dir string) (uint64, error) // standaard statfs
+	Now                 func() time.Time
 }
 
 // Manager beheert HLS-sessies: één ffmpeg-proces per sessie.
@@ -81,6 +93,15 @@ func NewManager(cfg ManagerConfig) (*Manager, error) {
 	}
 	if cfg.IdleTimeout <= 0 {
 		cfg.IdleTimeout = 60 * time.Second
+	}
+	if cfg.FinishedIdleTimeout <= 0 {
+		cfg.FinishedIdleTimeout = 30 * time.Minute
+	}
+	if cfg.MinFree == 0 {
+		cfg.MinFree = DefaultMinFree
+	}
+	if cfg.FreeSpace == nil {
+		cfg.FreeSpace = freeSpace
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
@@ -130,6 +151,11 @@ func (m *Manager) Start(ctx context.Context, filePath string, d Decision, startS
 		return nil, err
 	}
 	isVideo := d.Method == "video"
+	if free, err := m.cfg.FreeSpace(m.cfg.Dir); err != nil {
+		slog.Warn("vrije ruimte in de transcodemap onbekend", "err", err)
+	} else if free < m.cfg.MinFree {
+		return nil, ErrNoSpace
+	}
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -204,7 +230,8 @@ func (m *Manager) Stop(id string) {
 	}
 }
 
-// Reap stopt sessies die langer dan IdleTimeout niet gebruikt zijn.
+// Reap stopt sessies die langer dan IdleTimeout (of FinishedIdleTimeout als
+// ffmpeg netjes klaar is) niet gebruikt zijn.
 func (m *Manager) Reap() {
 	var idle []*Session
 	m.mu.Lock()
@@ -212,7 +239,11 @@ func (m *Manager) Reap() {
 	// geen sessie teruggeeft die daarna alsnog gestopt wordt.
 	now := m.cfg.Now()
 	for id, s := range m.sessions {
-		if now.Sub(s.lastUsed) > m.cfg.IdleTimeout {
+		limit := m.cfg.IdleTimeout
+		if s.finishedOK() {
+			limit = m.cfg.FinishedIdleTimeout
+		}
+		if now.Sub(s.lastUsed) > limit {
 			idle = append(idle, s)
 			delete(m.sessions, id)
 		}
@@ -258,6 +289,16 @@ func (s *Session) stop() {
 			slog.Warn("sessiemap opruimen mislukt", "sessie", s.ID, "err", err)
 		}
 	})
+}
+
+// finishedOK meldt of ffmpeg zonder fout klaar is.
+func (s *Session) finishedOK() bool {
+	select {
+	case <-s.done:
+		return s.err == nil
+	default:
+		return false
+	}
 }
 
 func (s *Session) running() bool {

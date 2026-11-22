@@ -90,7 +90,7 @@ func TestDecide(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			tc.req.HWVideo = tc.hw
+			tc.req.HWVideo, tc.req.HWHEVC = tc.hw, tc.hw
 			got := Decide(tc.info, DefaultCapabilities(), tc.req, tc.failures)
 			if (len(got.Warnings) > 0) != tc.warn {
 				t.Errorf("warnings = %v, wil waarschuwing: %v", got.Warnings, tc.warn)
@@ -125,5 +125,21 @@ func TestDecideSourceFields(t *testing.T) {
 	d := Decide(info, DefaultCapabilities(), Request{AudioIndex: -1, SubtitleIndex: -1}, nil)
 	if d.SourceHDR != "hdr10" || d.SourceWidth != 3840 || d.SourceVideoCodec != "hevc" {
 		t.Fatalf("got %+v", d)
+	}
+}
+
+// Hardware met alleen een H.264-encoder mag nooit HEVC als doel krijgen.
+func TestDecideHEVCNeedsHWHEVC(t *testing.T) {
+	info := probe.Info{Video: probe.Video{Codec: "av1", Width: 1920, BitDepth: 8}, Audio: []probe.Audio{{Index: 1, Codec: "aac", Channels: 2}}}
+	caps := DefaultCapabilities()
+	if d := Decide(info, caps, Request{AudioIndex: -1, SubtitleIndex: -1, HWVideo: true}, nil); d.VideoCodec != "h264" {
+		t.Fatalf("zonder HWHEVC: VideoCodec = %q, wil h264", d.VideoCodec)
+	}
+	if d := Decide(info, caps, Request{AudioIndex: -1, SubtitleIndex: -1, HWVideo: true, HWHEVC: true}, nil); d.VideoCodec != "hevc" {
+		t.Fatalf("met HWHEVC: VideoCodec = %q, wil hevc", d.VideoCodec)
+	}
+	// HWHEVC zonder HWVideo telt niet.
+	if d := Decide(info, caps, Request{AudioIndex: -1, SubtitleIndex: -1, HWHEVC: true}, nil); d.VideoCodec != "h264" {
+		t.Fatalf("alleen HWHEVC: VideoCodec = %q, wil h264", d.VideoCodec)
 	}
 }
