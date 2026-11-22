@@ -132,6 +132,8 @@ const (
 	CodePathNotFolder = "path_not_folder"
 	// CodeFolderNotFound (404): the folder to browse does not exist.
 	CodeFolderNotFound = "folder_not_found"
+	// CodeFolderNotReadable (403): the folder to browse cannot be read.
+	CodeFolderNotReadable = "folder_not_readable"
 	// CodePathOverlaps (400): the library path is inside or around another library.
 	CodePathOverlaps = "path_overlaps_library"
 	// CodeLibraryExists (409): this folder already is a library.
