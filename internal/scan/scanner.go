@@ -74,6 +74,7 @@ type foundFile struct {
 type knownFile struct {
 	id, itemID  int64
 	size, mtime int64
+	problem     bool
 }
 
 // ScanLibrary scant één bibliotheek. Als de map niet (volledig) leesbaar is,
@@ -103,6 +104,9 @@ func (s *Scanner) ScanLibrary(ctx context.Context, libraryID int64) (Result, err
 	if err != nil {
 		return res, err
 	}
+	if len(found) == 0 && len(known) > 0 {
+		return res, fmt.Errorf("bibliotheekmap %s is leeg — niet gekoppeld?", root)
+	}
 
 	for i, f := range found {
 		if err := ctx.Err(); err != nil {
@@ -110,7 +114,7 @@ func (s *Scanner) ScanLibrary(ctx context.Context, libraryID int64) (Result, err
 		}
 		k, exists := known[f.path]
 		delete(known, f.path)
-		if exists && k.size == f.size && k.mtime == f.mtime {
+		if exists && !k.problem && k.size == f.size && k.mtime == f.mtime {
 			s.setProgress(libraryID, float64(i+1)/float64(len(found)))
 			continue
 		}
@@ -144,14 +148,24 @@ func (s *Scanner) ScanLibrary(ctx context.Context, libraryID int64) (Result, err
 }
 
 // walk verzamelt alle videobestanden onder root, zonder verborgen bestanden
-// en mappen (ook macOS "._"-bestanden).
+// en mappen (ook macOS "._"-bestanden). Een root die een symlink is wordt
+// gevolgd; de teruggegeven paden blijven onder de geconfigureerde root.
 func walk(root string) ([]foundFile, error) {
+	resolved, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, fmt.Errorf("map %s kon niet worden gelezen: %w", root, err)
+	}
+	if fi, err := os.Stat(resolved); err != nil {
+		return nil, fmt.Errorf("map %s kon niet worden gelezen: %w", root, err)
+	} else if !fi.IsDir() {
+		return nil, fmt.Errorf("%s is geen map", root)
+	}
 	var out []foundFile
-	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+	err = filepath.WalkDir(resolved, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if p != root && strings.HasPrefix(d.Name(), ".") {
+		if p != resolved && strings.HasPrefix(d.Name(), ".") {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -174,11 +188,11 @@ func walk(root string) ([]foundFile, error) {
 				return nil
 			}
 		}
-		rel, err := filepath.Rel(root, p)
+		rel, err := filepath.Rel(resolved, p)
 		if err != nil {
 			return err
 		}
-		out = append(out, foundFile{path: p, rel: filepath.ToSlash(rel), size: info.Size(), mtime: info.ModTime().Unix()})
+		out = append(out, foundFile{path: filepath.Join(root, rel), rel: filepath.ToSlash(rel), size: info.Size(), mtime: info.ModTime().Unix()})
 		return nil
 	})
 	if err != nil {
@@ -188,7 +202,7 @@ func walk(root string) ([]foundFile, error) {
 }
 
 func (s *Scanner) knownFiles(ctx context.Context, lib int64) (map[string]knownFile, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT f.id, f.item_id, f.path, f.size, f.mtime FROM files f JOIN items i ON i.id = f.item_id WHERE i.library_id = ?`, lib)
+	rows, err := s.db.QueryContext(ctx, `SELECT f.id, f.item_id, f.path, f.size, f.mtime, f.problem != '' FROM files f JOIN items i ON i.id = f.item_id WHERE i.library_id = ?`, lib)
 	if err != nil {
 		return nil, fmt.Errorf("bestanden lezen: %w", err)
 	}
@@ -197,7 +211,7 @@ func (s *Scanner) knownFiles(ctx context.Context, lib int64) (map[string]knownFi
 	for rows.Next() {
 		var k knownFile
 		var p string
-		if err := rows.Scan(&k.id, &k.itemID, &p, &k.size, &k.mtime); err != nil {
+		if err := rows.Scan(&k.id, &k.itemID, &p, &k.size, &k.mtime, &k.problem); err != nil {
 			return nil, err
 		}
 		out[p] = k

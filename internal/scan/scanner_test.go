@@ -246,6 +246,8 @@ func TestRemovedFilesAndEmptyItems(t *testing.T) {
 	f := e.write("films/Dune (2021).mkv", "a")
 	e1 := e.write("series/Show/Season 1/Show.S01E01.mkv", "a")
 	e2 := e.write("series/Show/Season 2/Show.S02E01.mkv", "a")
+	e.write("films/Alien (1979).mkv", "a")
+	e.write("series/Ander/Ander.S01E01.mkv", "a")
 	e.scan(films)
 	e.scan(series)
 
@@ -253,7 +255,7 @@ func TestRemovedFilesAndEmptyItems(t *testing.T) {
 	if r := e.scan(films); r != (Result{Removed: 1}) {
 		t.Fatalf("films: %+v", r)
 	}
-	if c := e.count(`SELECT COUNT(*) FROM items WHERE kind='film'`); c != 0 {
+	if c := e.count(`SELECT COUNT(*) FROM items WHERE kind='film'`); c != 1 {
 		t.Errorf("film niet verwijderd")
 	}
 
@@ -261,19 +263,22 @@ func TestRemovedFilesAndEmptyItems(t *testing.T) {
 	if r := e.scan(series); r != (Result{Removed: 1}) {
 		t.Fatalf("series: %+v", r)
 	}
-	if c := e.count(`SELECT COUNT(*) FROM items WHERE kind='seizoen'`); c != 1 {
+	if c := e.count(`SELECT COUNT(*) FROM items WHERE kind='seizoen' AND parent_id = (SELECT id FROM items WHERE title='Show')`); c != 1 {
 		t.Errorf("seizoenen = %d, want 1", c)
 	}
-	if c := e.count(`SELECT COUNT(*) FROM items WHERE kind='serie'`); c != 1 {
+	if c := e.count(`SELECT COUNT(*) FROM items WHERE kind='serie' AND title='Show'`); c != 1 {
 		t.Errorf("serie verdwenen")
 	}
 
 	os.Remove(e1)
 	e.scan(series)
-	if c := e.count(`SELECT COUNT(*) FROM items`); c != 0 {
-		t.Errorf("items over: %+v", e.items())
+	if c := e.count(`SELECT COUNT(*) FROM items WHERE library_id = ?`, series); c != 3 {
+		t.Errorf("items over (alleen Ander verwacht): %+v", e.items())
 	}
-	if c := e.count(`SELECT COUNT(*) FROM files`); c != 0 {
+	if c := e.count(`SELECT COUNT(*) FROM items WHERE title = 'Show'`); c != 0 {
+		t.Errorf("serie Show niet opgeruimd")
+	}
+	if c := e.count(`SELECT COUNT(*) FROM files`); c != 2 {
 		t.Errorf("bestanden over")
 	}
 }
@@ -432,5 +437,103 @@ func TestProgress(t *testing.T) {
 	}
 	if _, ok := s.Progress()[lib]; ok {
 		t.Error("voortgang niet verwijderd na scan")
+	}
+}
+
+func TestSymlinkedLibraryRoot(t *testing.T) {
+	e := newEnv(t)
+	e.write("echt/Dune (2021).mkv", "a")
+	e.write("echt/Alien (1979).mkv", "a")
+	link := filepath.Join(e.root, "films")
+	if err := os.Symlink(filepath.Join(e.root, "echt"), link); err != nil {
+		t.Fatal(err)
+	}
+	res, err := e.db.Exec(`INSERT INTO libraries(kind, path) VALUES('films', ?)`, link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib, _ := res.LastInsertId()
+	if r := e.scan(lib); r != (Result{Added: 2}) {
+		t.Fatalf("eerste scan: %+v", r)
+	}
+	if c := e.count(`SELECT COUNT(*) FROM files WHERE path LIKE ?`, link+string(filepath.Separator)+"%"); c != 2 {
+		t.Errorf("paden niet onder geconfigureerde map: %d", c)
+	}
+	if r := e.scan(lib); r != (Result{}) {
+		t.Fatalf("tweede scan: %+v", r)
+	}
+	// Ander doel met dezelfde bestanden: geen verwijderen + toevoegen.
+	e.write("kopie/Dune (2021).mkv", "a")
+	e.write("kopie/Alien (1979).mkv", "a")
+	for _, n := range []string{"Dune (2021).mkv", "Alien (1979).mkv"} {
+		fi, _ := os.Stat(filepath.Join(e.root, "echt", n))
+		os.Chtimes(filepath.Join(e.root, "kopie", n), fi.ModTime(), fi.ModTime())
+	}
+	os.Remove(link)
+	if err := os.Symlink(filepath.Join(e.root, "kopie"), link); err != nil {
+		t.Fatal(err)
+	}
+	if r := e.scan(lib); r != (Result{}) {
+		t.Fatalf("na nieuw doel: %+v", r)
+	}
+}
+
+func TestRootIsNotADirectory(t *testing.T) {
+	e := newEnv(t)
+	p := e.write("bestand.mkv", "a")
+	res, _ := e.db.Exec(`INSERT INTO libraries(kind, path) VALUES('films', ?)`, p)
+	lib, _ := res.LastInsertId()
+	if _, err := e.s.ScanLibrary(context.Background(), lib); err == nil {
+		t.Fatal("verwacht fout als map een bestand is")
+	}
+}
+
+func TestEmptyRootWithKnownFilesKeepsFiles(t *testing.T) {
+	e := newEnv(t)
+	films := e.library("films", "films")
+	f := e.write("films/Dune (2021).mkv", "a")
+	e.scan(films)
+	os.Remove(f)
+	_, err := e.s.ScanLibrary(context.Background(), films)
+	if err == nil || !strings.Contains(err.Error(), "leeg") {
+		t.Fatalf("verwacht fout over lege map, kreeg %v", err)
+	}
+	if c := e.count(`SELECT COUNT(*) FROM files`); c != 1 {
+		t.Errorf("bestanden verwijderd bij lege map")
+	}
+	// Een nieuwe, lege bibliotheek is geen fout.
+	leeg := e.library("films", "leeg")
+	if r := e.scan(leeg); r != (Result{}) {
+		t.Errorf("lege bibliotheek: %+v", r)
+	}
+}
+
+func TestProblemFileIsReprobed(t *testing.T) {
+	e := newEnv(t)
+	films := e.library("films", "films")
+	e.write("films/Dune (2021).mkv", "a")
+	fail := true
+	e.s = New(e.db, func(ctx context.Context, path string) (probe.Info, []byte, error) {
+		if fail {
+			return probe.Info{}, nil, errors.New("schijf start op")
+		}
+		return probe.Info{Video: probe.Video{Codec: "h264"}}, []byte(`{}`), nil
+	}, func() time.Time { return fixedNow })
+	if r := e.scan(films); r != (Result{Added: 1, Problems: 1}) {
+		t.Fatalf("eerste scan: %+v", r)
+	}
+	fail = false
+	if r := e.scan(films); r != (Result{Updated: 1}) {
+		t.Fatalf("tweede scan: %+v", r)
+	}
+	var status, problem string
+	if err := e.db.QueryRow(`SELECT i.status, f.problem FROM files f JOIN items i ON i.id=f.item_id`).Scan(&status, &problem); err != nil {
+		t.Fatal(err)
+	}
+	if status != "ok" || problem != "" {
+		t.Errorf("status=%q problem=%q", status, problem)
+	}
+	if r := e.scan(films); r != (Result{}) {
+		t.Fatalf("derde scan: %+v", r)
 	}
 }
