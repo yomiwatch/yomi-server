@@ -1,0 +1,60 @@
+package config
+
+import (
+	"strings"
+	"testing"
+)
+
+func env(m map[string]string) func(string) string {
+	return func(k string) string { return m[k] }
+}
+
+func TestStandaarden(t *testing.T) {
+	c, err := Load(env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Config{
+		ConfigDir: "/config", MediaDir: "/media", TranscodeDir: "/transcode",
+		HTTPSPort: 8443, HTTPPort: 8096, ConnectURL: "https://connect.yomi.watch",
+		FFmpeg: "ffmpeg", FFprobe: "ffprobe", MaxTranscodes: 2,
+	}
+	if c != want {
+		t.Fatalf("got %+v want %+v", c, want)
+	}
+}
+
+func TestEigenWaarden(t *testing.T) {
+	c, err := Load(env(map[string]string{
+		"YOMI_CONFIG_DIR": "/c", "YOMI_HTTPS_PORT": "9443", "YOMI_ADVERTISE_IP": "192.168.1.5",
+		"YOMI_MAX_TRANSCODES": "4", "YOMI_TMDB_KEY": "abc", "YOMI_CUSTOM_URL": "https://tv.example.com",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.ConfigDir != "/c" || c.HTTPSPort != 9443 || c.AdvertiseIP != "192.168.1.5" || c.MaxTranscodes != 4 || c.BuiltinTMDBKey != "abc" {
+		t.Fatalf("%+v", c)
+	}
+}
+
+func TestFouten(t *testing.T) {
+	cases := map[string]map[string]string{
+		"YOMI_HTTPS_PORT":     {"YOMI_HTTPS_PORT": "0"},
+		"YOMI_HTTP_PORT":      {"YOMI_HTTP_PORT": "abc"},
+		"YOMI_HTTPS_PORT ":    {"YOMI_HTTPS_PORT": "70000"},
+		"verschillend":        {"YOMI_HTTPS_PORT": "8096"},
+		"YOMI_ADVERTISE_IP":   {"YOMI_ADVERTISE_IP": "8.8.8.8"},
+		"YOMI_CUSTOM_URL":     {"YOMI_CUSTOM_URL": "http://tv.example.com"},
+		"YOMI_MAX_TRANSCODES": {"YOMI_MAX_TRANSCODES": "0"},
+	}
+	for naam, m := range cases {
+		_, err := Load(env(m))
+		if err == nil {
+			t.Errorf("%s: verwachtte fout", naam)
+			continue
+		}
+		if k := strings.TrimSpace(naam); strings.HasPrefix(k, "YOMI_") && !strings.Contains(err.Error(), k) {
+			t.Errorf("%s: fout noemt variabele niet: %v", naam, err)
+		}
+	}
+}
