@@ -231,7 +231,7 @@ func (a *API) setupStatus(w http.ResponseWriter, r *http.Request) {
 		a.internal(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"setUp": n > 0})
+	writeJSON(w, http.StatusOK, map[string]bool{"setUp": n > 0, "onboardingDone": a.onboardingDone(r.Context())})
 }
 
 // setup creates the first administrator and the server name, once; after

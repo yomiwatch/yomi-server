@@ -463,13 +463,23 @@ type settingsJSON struct {
 	MaxTranscodes       int    `json:"maxTranscodes"`       // effective limit
 	MaxTranscodesSource string `json:"maxTranscodesSource"` // "setting", "env" or "default"
 	TranscodeDir        string `json:"transcodeDir"`        // read-only
+
+	OnboardingDone bool `json:"onboardingDone"` // the web UI's first-run onboarding is finished
 }
 
 const (
 	settingHardwareMode  = "hardware_mode"
 	settingMaxTranscodes = "max_transcodes"
-	defaultMaxTranscodes = 2
+	// settingOnboardingDone is "true" once the web UI's onboarding is
+	// finished; migration v5 sets it for installs from before accounts.
+	settingOnboardingDone = "onboarding_done"
+	defaultMaxTranscodes  = 2
 )
+
+// onboardingDone reports whether the web UI's onboarding is finished.
+func (a *API) onboardingDone(ctx context.Context) bool {
+	return a.setting(ctx, settingOnboardingDone) == "true"
+}
 
 // effectiveMaxTranscodes applies the precedence setting > env > default.
 func (a *API) effectiveMaxTranscodes(ctx context.Context) (int, string) {
@@ -495,6 +505,7 @@ func (a *API) currentSettings(r *http.Request) settingsJSON {
 	}
 	s.MaxTranscodes, s.MaxTranscodesSource = a.effectiveMaxTranscodes(ctx)
 	s.TranscodeDir = a.cfg.TranscodeDir
+	s.OnboardingDone = a.onboardingDone(ctx)
 	switch {
 	case a.setting(ctx, "tmdb_key") != "":
 		s.HasOwnTMDBKey, s.TMDBKeySource = true, "own"
@@ -523,6 +534,8 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 
 		HardwareMode  *string         `json:"hardwareMode"`
 		MaxTranscodes json.RawMessage `json:"maxTranscodes"` // absent: unchanged; null: clear
+
+		OnboardingDone *bool `json:"onboardingDone"`
 	}
 	if !decode(w, r, &b) {
 		return
@@ -567,6 +580,9 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		set[settingHardwareMode] = *b.HardwareMode
+	}
+	if b.OnboardingDone != nil {
+		set[settingOnboardingDone] = strconv.FormatBool(*b.OnboardingDone)
 	}
 	clearMax := false
 	if b.MaxTranscodes != nil {
@@ -792,6 +808,62 @@ func (a *API) cachedCounts(ctx context.Context) (catalog.Counts, error) {
 	return c, nil
 }
 
+// watching lists the playback sessions that are still alive, oldest first.
+// Records whose session the player has already stopped (reaped after the
+// TV went silent) or would stop at its next reap (idle beyond its timeout)
+// are dropped and forgotten, and such a session is stopped. Alive does not
+// mark sessions as used, so polling the status keeps nothing alive.
+func (a *API) watching(ctx context.Context) ([]watchingJSON, error) {
+	a.mu.Lock()
+	recs := make([]*playRecord, 0, len(a.plays))
+	for _, rec := range a.plays {
+		recs = append(recs, rec)
+	}
+	a.mu.Unlock()
+
+	alive := recs[:0:0]
+	var dead []*playRecord
+	for _, rec := range recs {
+		if a.cfg.Player.Alive(rec.sessionID) {
+			alive = append(alive, rec)
+		} else {
+			dead = append(dead, rec)
+		}
+	}
+	if len(dead) > 0 {
+		var forgotten []string
+		a.mu.Lock()
+		for _, rec := range dead {
+			if a.plays[rec.sessionID] == rec { // not replaced in the meantime
+				delete(a.plays, rec.sessionID)
+				forgotten = append(forgotten, rec.sessionID)
+			}
+		}
+		a.mu.Unlock()
+		// An idle session the player has not reaped yet is stopped now:
+		// without its record the TV could not fetch from it anyway.
+		for _, sid := range forgotten {
+			a.cfg.Player.Stop(sid)
+		}
+	}
+
+	slices.SortFunc(alive, func(x, y *playRecord) int {
+		return cmp.Or(x.started.Compare(y.started), strings.Compare(x.sessionID, y.sessionID))
+	})
+	out := []watchingJSON{}
+	for _, rec := range alive {
+		wj := watchingJSON{DeviceID: rec.deviceID, ItemID: rec.itemID, Method: rec.decision.Method}
+		err := a.db.QueryRowContext(ctx, `SELECT COALESCE((SELECT name FROM devices WHERE id = ?), ''),
+			COALESCE((SELECT name FROM profiles WHERE id = ?), ''), COALESCE((SELECT title FROM items WHERE id = ?), '')`,
+			rec.deviceID, rec.profileID, rec.itemID).Scan(&wj.DeviceName, &wj.ProfileName, &wj.Title)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		out = append(out, wj)
+	}
+	return out, nil
+}
+
 // status: GET /status is everything the admin overview shows in one call.
 func (a *API) status(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
@@ -809,25 +881,10 @@ func (a *API) status(w http.ResponseWriter, r *http.Request) {
 	}
 	out.Counts = counts
 
-	a.mu.Lock()
-	recs := make([]playRecord, 0, len(a.plays))
-	for _, rec := range a.plays {
-		recs = append(recs, *rec)
-	}
-	a.mu.Unlock()
-	slices.SortFunc(recs, func(x, y playRecord) int {
-		return cmp.Or(x.started.Compare(y.started), strings.Compare(x.sessionID, y.sessionID))
-	})
-	for _, rec := range recs {
-		wj := watchingJSON{DeviceID: rec.deviceID, ItemID: rec.itemID, Method: rec.decision.Method}
-		err := a.db.QueryRowContext(ctx, `SELECT COALESCE((SELECT name FROM devices WHERE id = ?), ''),
-			COALESCE((SELECT name FROM profiles WHERE id = ?), ''), COALESCE((SELECT title FROM items WHERE id = ?), '')`,
-			rec.deviceID, rec.profileID, rec.itemID).Scan(&wj.DeviceName, &wj.ProfileName, &wj.Title)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			a.internal(w, err)
-			return
-		}
-		out.Watching = append(out.Watching, wj)
+	out.Watching, err = a.watching(ctx)
+	if err != nil {
+		a.internal(w, err)
+		return
 	}
 
 	h := a.currentHardware()

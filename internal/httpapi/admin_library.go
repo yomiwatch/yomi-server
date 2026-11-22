@@ -233,10 +233,6 @@ func (a *API) deleteLibrary(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// ratingBackfillLimit is how many age ratings are looked up after each
-// enrichment run.
-const ratingBackfillLimit = 50
-
 // Codes in lastScanResult.error.
 const (
 	scanResultStopped = "scan_stopped" // stopped via POST .../scan/stop
@@ -427,7 +423,7 @@ func (a *API) enrichAfterScan(ctx context.Context) {
 		a.log.Warn("TMDB enrichment failed", "err", err)
 		return
 	}
-	if _, err := a.cfg.Matcher.BackfillRatings(ctx, ratingBackfillLimit); err != nil {
+	if _, err := a.cfg.Matcher.BackfillRatings(ctx, tmdb.BackfillLimit); err != nil {
 		a.log.Warn("looking up age ratings failed", "err", err)
 	}
 }
@@ -437,7 +433,7 @@ type adminItemJSON struct {
 	ID           int64   `json:"id"`
 	Kind         string  `json:"kind"`
 	Title        string  `json:"title"`
-	Year         int     `json:"year,omitempty"`
+	Year         *int    `json:"year"` // null when unknown
 	LibraryID    int64   `json:"libraryId"`
 	Path         string  `json:"path"` // first file of a movie, folder of a series
 	TMDBID       *int64  `json:"tmdbId"`
@@ -445,6 +441,7 @@ type adminItemJSON struct {
 	RatingSource *string `json:"ratingSource"` // "manual", "tmdb" or null
 	Status       string  `json:"status"`
 
+	year          int    // 0 when unknown; for suggestions
 	libPath, file string // for suggestions; not shown
 }
 
@@ -463,9 +460,13 @@ func scanAdminItem(rows interface{ Scan(...any) error }) (adminItemJSON, error) 
 	var it adminItemJSON
 	var tmdbID, rating, override sql.NullInt64
 	var libPath, file string
-	if err := rows.Scan(&it.ID, &it.Kind, &it.Title, &it.Year, &it.LibraryID, &tmdbID,
+	if err := rows.Scan(&it.ID, &it.Kind, &it.Title, &it.year, &it.LibraryID, &tmdbID,
 		&rating, &override, &it.Status, &libPath, &file); err != nil {
 		return it, err
+	}
+	if it.year > 0 {
+		y := it.year
+		it.Year = &y
 	}
 	if tmdbID.Valid {
 		it.TMDBID = &tmdbID.Int64
@@ -545,7 +546,7 @@ func suggestSearch(it adminItemJSON) (string, *int) {
 	rel = filepath.ToSlash(rel)
 	switch {
 	case it.file == "":
-		p = scan.Parsed{Title: it.Title, Year: it.Year}
+		p = scan.Parsed{Title: it.Title, Year: it.year}
 	case it.Kind == "series":
 		if i := strings.IndexByte(rel, '/'); i > 0 {
 			// ".mkv" keeps ParseMoviePath from cutting a year off as an extension.

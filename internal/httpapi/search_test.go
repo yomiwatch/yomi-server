@@ -161,3 +161,50 @@ func TestUnmatchedSuggestions(t *testing.T) {
 		t.Fatalf("plain = %+v", g)
 	}
 }
+
+// year is null when unknown (as in /tmdb/search), never left out.
+func TestAdminItemYearNullable(t *testing.T) {
+	e := newEnv(t)
+	known, _ := e.movie("Known", probeH264, "")
+	unknown, _ := e.movie("Unknown", probeH264, "")
+	e.db.Exec(`UPDATE items SET year = 2019 WHERE id = ?`, known)
+	e.db.Exec(`UPDATE items SET year = NULL WHERE id = ?`, unknown)
+	e.db.Exec(`UPDATE items SET status = 'unrecognized' WHERE id IN (?, ?)`, known, unknown)
+
+	check := func(what string, items []map[string]any) {
+		t.Helper()
+		seen := 0
+		for _, it := range items {
+			year, ok := it["year"]
+			if !ok {
+				t.Fatalf("%s: year left out: %v", what, it)
+			}
+			switch int64(it["id"].(float64)) {
+			case known:
+				seen++
+				if year != float64(2019) {
+					t.Fatalf("%s: known year = %v", what, year)
+				}
+			case unknown:
+				seen++
+				if year != nil {
+					t.Fatalf("%s: unknown year = %v, want null", what, year)
+				}
+			}
+		}
+		if seen != 2 {
+			t.Fatalf("%s: %d of 2 items: %v", what, seen, items)
+		}
+	}
+	w := e.adminDo("GET", "/unmatched", nil)
+	wantStatus(t, w, http.StatusOK)
+	check("/unmatched", decodeBody[[]map[string]any](t, w))
+	w = e.adminDo("GET", "/items?unrated=true", nil)
+	wantStatus(t, w, http.StatusOK)
+	check("/items", decodeBody[struct {
+		Items []map[string]any `json:"items"`
+	}](t, w).Items)
+	w = e.adminDo("GET", "/items/"+itoa(unknown), nil)
+	wantStatus(t, w, http.StatusOK)
+	check("/items/{id}", []map[string]any{decodeBody[map[string]any](t, w), {"id": float64(known), "year": float64(2019)}})
+}

@@ -154,6 +154,9 @@ func TestScanRunsInBackgroundThenEnriches(t *testing.T) {
 	if len(e.scanner.scanned) != 1 || e.scanner.scanned[0] != e.lib || e.matcher.enriched != 1 || e.matcher.backfilled != 1 {
 		t.Fatalf("scanned %v, enriched %d, backfilled %d", e.scanner.scanned, e.matcher.enriched, e.matcher.backfilled)
 	}
+	if e.matcher.backfillLimit != tmdb.BackfillLimit {
+		t.Fatalf("backfill limit %d, want %d", e.matcher.backfillLimit, tmdb.BackfillLimit)
+	}
 	w = e.adminDo("POST", "/libraries/999/scan", map[string]string{})
 	wantStatus(t, w, http.StatusNotFound)
 	wantError(t, w, "library_not_found")

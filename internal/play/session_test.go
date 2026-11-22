@@ -410,3 +410,53 @@ func TestSetMaxTranscodesAtRuntime(t *testing.T) {
 		t.Fatalf("third session after raising: %v", err)
 	}
 }
+
+// Alive tells whether a session is still there without marking it as used:
+// status pages call it, and that must not keep an abandoned session alive.
+func TestAliveDoesNotTouch(t *testing.T) {
+	clock := &fakeClock{t: time.Unix(1_000_000, 0)}
+	m := fakeManager(t, clock)
+	s, err := m.Start(context.Background(), "/m/a.mkv", videoDecision, 0, hw.Hardware{Kind: "cpu"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !m.Alive(s.ID) {
+		t.Fatal("new session not alive")
+	}
+	clock.Add(40 * time.Second)
+	if !m.Alive(s.ID) {
+		t.Fatal("session not alive after 40 s")
+	}
+	// 61 s after the start: idle, even though Alive was called at 40 s.
+	clock.Add(21 * time.Second)
+	if m.Alive(s.ID) {
+		t.Fatal("idle session (not reaped yet) still alive")
+	}
+	m.Reap()
+	if has(m, s.ID) {
+		t.Fatal("Alive extended the session's life: not reaped")
+	}
+	if m.Alive(s.ID) || m.Alive("unknown") {
+		t.Fatal("reaped or unknown session alive")
+	}
+}
+
+// A finished session (ENDLIST) is alive for as long as Reap keeps it.
+func TestAliveFinishedSession(t *testing.T) {
+	clock := &fakeClock{t: time.Unix(1_000_000, 0)}
+	t.Setenv("YOMI_FAKE_FFMPEG", "exit")
+	m := mustManager(t, ManagerConfig{Dir: t.TempDir(), FFmpeg: os.Args[0], Now: clock.Now})
+	s, err := m.Start(context.Background(), "/m/a.mkv", remuxDecision, 0, hw.Hardware{Kind: "cpu"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-s.done
+	clock.Add(29 * time.Minute)
+	if !m.Alive(s.ID) {
+		t.Fatal("finished session not alive after 29 min")
+	}
+	clock.Add(2 * time.Minute)
+	if m.Alive(s.ID) {
+		t.Fatal("finished session alive past the finished idle timeout")
+	}
+}

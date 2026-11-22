@@ -94,7 +94,17 @@ File names, inside the library folder: movies as `Title (2020).mkv` or
 `Title (2020)/Title (2020).mkv`, series as `Series/Season 1/Series S01E01.mkv` (Dutch
 folder names such as `Seizoen 1` are recognised too).
 
+### Upgrading from an earlier version
+
+Earlier versions had one admin password and no usernames. After the upgrade that password
+still works: sign in with the username `admin` and your old password. You can then add
+your own account under Administrators (`POST /admins`), sign in with it and delete `admin`
+afterwards (`DELETE /admins/{id}`).
+
 ## Forgot your password?
+
+Upgraded from an earlier version with a single admin password? Your username is `admin`
+(see [Upgrading from an earlier version](#upgrading-from-an-earlier-version)).
 
 First ask another administrator: they can reset your password in the admin API, and you
 then choose a new one at your next sign-in.
@@ -272,7 +282,8 @@ TMDB. Metadata is fetched in Dutch (`nl-NL`), with English overviews as fallback
 Movies and series also get a Kijkwijzer age rating (AL, 6, 9, 12, 14, 16, 18): the Dutch
 certification at TMDB, otherwise the US one mapped to the nearest age (G and TV-Y/TV-G → AL,
 PG and TV-Y7 → 6, TV-PG → 9, PG-13 → 12, TV-14 → 14, R and TV-MA → 16, NC-17 → 18).
-Ratings that are missing are looked up again after each scan (50 at a time). An
+Ratings that are missing are looked up again after each scan (up to 2000 per scan, so a
+library upgraded from an earlier version fills in after the first scan). An
 administrator can set a rating by hand (`PUT /admin/api/v1/items/{id}/rating`); that
 one always wins over TMDB's. Seasons and episodes use the rating of their series.
 A profile with an age limit (`maxAge`) only sees titles whose rating is known and at most
@@ -391,7 +402,7 @@ internal_error`.
 
 | Request | Body | Response | Purpose |
 |---------|------|----------|---------|
-| `GET /setup` | | `200 {setUp}` | has the first administrator been created |
+| `GET /setup` | | `200 {setUp, onboardingDone}` | has the first administrator been created; `onboardingDone` is whether the web UI's first-run onboarding is finished (`false` after a fresh setup, `true` on an install upgraded from an earlier version) |
 | `POST /setup` | `{serverName, username, password}` | `201 {admin}` | create the first administrator and the server name, once; signs in (stay signed in) **Errors:** `409 already_set_up`, `400 invalid_server_name`, `400 invalid_username`, `400 password_too_short`, `400 password_too_long`, `429 rate_limited` |
 | `POST /login` | `{username, password, staySignedIn}` | `200 {admin, mustChangePassword}` | sign in; with `staySignedIn` the cookie lasts 30 days, otherwise it is a browser-session cookie that the server forgets after 12 h without use **Errors:** `409 not_set_up`, `401 invalid_credentials` (also for an unknown username), `429 rate_limited` |
 | `POST /logout` (gated) | | `204` | end this session |
@@ -411,7 +422,7 @@ internal_error`.
 | `POST /libraries/{id}/scan` | | `202 {status: "started"}` | scan and TMDB enrichment in the background **Errors:** `404 library_not_found`, `409 library_scanning`, `503 scan_unavailable` |
 | `POST /libraries/{id}/scan/stop` | | `204` | stop the running scan of this library (from the admin API or the scan loop); the scan records `lastScanResult {error: "scan_stopped"}`. After the folder walk of an admin scan, a stop only stops the TMDB matching that follows (nothing new is recorded); a scan still waiting for another library's scan stops when it gets its turn **Errors:** `404 library_not_found`, `409 scan_not_running` |
 | `GET /folders?path=` | | `200 {path, parent, folders: [{name, path, videoFiles, videoFilesCapped, subfolders, inUse, unreadable}], truncated}` | folder browser for choosing a library path; `path` defaults to the media folder; `parent` is `null` at the media folder; hidden folders are left out; `inUse` = inside or around a library; at most 500 folders (`truncated`) **Errors:** `400 path_outside_media`, `400 path_not_folder`, `404 folder_not_found`, `403 folder_not_readable` |
-| `GET /unmatched` | | `200 [{id, kind, title, year, libraryId, path, tmdbId, rating, ratingSource, status, suggestedQuery, suggestedYear}]` | unrecognised items (the suggestions come from the file name, or the series folder, to pre-fill the search) |
+| `GET /unmatched` | | `200 [{id, kind, title, year, libraryId, path, tmdbId, rating, ratingSource, status, suggestedQuery, suggestedYear}]` | unrecognised items (`year` is `null` when unknown; the suggestions come from the file name, or the series folder, to pre-fill the search) |
 | `POST /items/{id}/assign` | `{tmdbId}` | `204` | match an item by hand; `404 item_not_found`, `404 tmdb_id_not_found` **Errors:** `400 invalid_tmdb_id`, `404 item_not_found` (also for seasons and episodes), `404 tmdb_id_not_found`, `503 tmdb_no_key`, `503 tmdb_unavailable`, `502 tmdb_failed` |
 | `GET /tmdb/search?kind=movie\|series&q=&year=` | | `200 [{tmdbId, title, year, overview, posterUrl}]` | search TMDB by title for manual matching, at most 20 (`year` and `posterUrl` may be `null`); `q` is 1-200 characters, `year` (optional) 1870-2100 **Errors:** `400 invalid_query` (bad `kind`, `q` or `year`), `503 tmdb_no_key`, `502 tmdb_failed` |
 | `GET /items?unrated=true&offset=&limit=` | | `200 {items, total}` | movies and series without an age rating, by title (items as in `/unmatched`; `path` is the first file or the series folder; `limit` default 50, max 200) **Errors:** `400 invalid_query` (without `unrated=true`), `400 invalid_paging` |
@@ -433,8 +444,8 @@ internal_error`.
 | `DELETE /devices/{id}` | | `204` | remove a TV |
 | `GET /devices/{id}/failures` | | `200 [{signature, count, lastFailedAt, active}]` | playback failures **Errors:** `404 device_not_found` |
 | `DELETE /devices/{id}/failures` | | `204` | clear a device's failures **Errors:** `404 device_not_found` |
-| `GET /settings` | | `200 {serverName, language, hasOwnTmdbKey, tmdbKeySource, customUrl, hardwareMode, maxTranscodes, maxTranscodesSource, transcodeDir}` | settings; `tmdbKeySource` is `own`, `connect`, `builtin` or `""`; `hardwareMode` is `auto` or `cpu`; `maxTranscodesSource` is `setting`, `env` or `default`; `transcodeDir` is read-only |
-| `PUT /settings` | any of `{serverName, language, tmdbKey, customUrl, hardwareMode, maxTranscodes}` | `200` (as `GET /settings`) | change settings; absent fields stay; `maxTranscodes` is 1 to 8 (`null` clears it) **Errors:** `400 invalid_server_name`, `400 invalid_language`, `400 invalid_tmdb_key`, `400 invalid_custom_url`, `400 invalid_hardware_mode`, `400 invalid_max_transcodes` |
+| `GET /settings` | | `200 {serverName, language, hasOwnTmdbKey, tmdbKeySource, customUrl, hardwareMode, maxTranscodes, maxTranscodesSource, transcodeDir, onboardingDone}` | settings; `onboardingDone` as in `GET /setup`; `tmdbKeySource` is `own`, `connect`, `builtin` or `""`; `hardwareMode` is `auto` or `cpu`; `maxTranscodesSource` is `setting`, `env` or `default`; `transcodeDir` is read-only |
+| `PUT /settings` | any of `{serverName, language, tmdbKey, customUrl, hardwareMode, maxTranscodes, onboardingDone}` | `200` (as `GET /settings`) | change settings; absent fields stay; `maxTranscodes` is 1 to 8 (`null` clears it); `onboardingDone` is `true` or `false` **Errors:** `400 invalid_server_name`, `400 invalid_language`, `400 invalid_tmdb_key`, `400 invalid_custom_url`, `400 invalid_hardware_mode`, `400 invalid_max_transcodes` |
 | `POST /hardware/test` | | `200` (the hardware result) | test the hardware again (max. 2 min; on timeout the previous result stays) **Errors:** `503 hardware_test_unavailable`, `504 hardware_test_timeout` |
 | `GET /status` | | `200` (see below) | everything the overview shows in one call |
 | `GET /events?limit=` | | `200 [{id, at, kind, itemId, libraryId, deviceId, data}]` | the "Recent" list: newest events first (`limit` default 50, max 200; see below) **Errors:** `400 invalid_paging` |
@@ -473,7 +484,8 @@ previous result stays). `lastScanResult` is `{added, updated, removed, problems}
 - `counts` are playable titles for the whole server (no age limits): movies with a usable
   file, series with at least one such episode, and such episodes (refreshed at most every
   5 seconds).
-- `watching` lists the running playback sessions; `title` is the movie's or episode's own
+- `watching` lists the running playback sessions (a session the TV stopped using is left
+  out once it is idle beyond its timeout, and is then stopped); `title` is the movie's or episode's own
   title and `method` is as in the TV API (`remux`, `audio` or `video`).
 - `hardware` is the last hardware test (`kind` `vaapi`, `qsv`, `nvenc` or `cpu`;
   `speed4K` × realtime, `0` = unknown) with `mode` from the settings (`auto` or `cpu`).

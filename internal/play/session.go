@@ -248,6 +248,26 @@ func (m *Manager) Get(id string) (*Session, bool) {
 	return s, ok
 }
 
+// Alive reports whether a session exists and is not idle beyond its
+// timeout (so Reap would not stop it now). Unlike Get it does not mark the
+// session as used, so status pages do not keep abandoned sessions alive.
+func (m *Manager) Alive(id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, ok := m.sessions[id]
+	return ok && !m.idle(s, m.cfg.Now())
+}
+
+// idle reports whether s has not been used for longer than its timeout:
+// IdleTimeout, or FinishedIdleTimeout if ffmpeg finished cleanly. Under m.mu.
+func (m *Manager) idle(s *Session, now time.Time) bool {
+	limit := m.cfg.IdleTimeout
+	if s.finishedOK() {
+		limit = m.cfg.FinishedIdleTimeout
+	}
+	return now.Sub(s.lastUsed) > limit
+}
+
 // Stop ends a session and removes its folder. Calling it more than once is fine.
 func (m *Manager) Stop(id string) {
 	m.mu.Lock()
@@ -268,11 +288,7 @@ func (m *Manager) Reap() {
 	// a session that is stopped right after.
 	now := m.cfg.Now()
 	for id, s := range m.sessions {
-		limit := m.cfg.IdleTimeout
-		if s.finishedOK() {
-			limit = m.cfg.FinishedIdleTimeout
-		}
-		if now.Sub(s.lastUsed) > limit {
+		if m.idle(s, now) {
 			idle = append(idle, s)
 			delete(m.sessions, id)
 		}

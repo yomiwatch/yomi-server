@@ -37,6 +37,9 @@ import (
 type Player interface {
 	Start(ctx context.Context, path string, d play.Decision, startS float64, h hw.Hardware) (Stream, error)
 	Get(id string) (Stream, bool)
+	// Alive reports whether a session still exists and is not idle beyond
+	// its timeout, without marking it as used (unlike Get).
+	Alive(id string) bool
 	Stop(id string)
 	// SetMaxTranscodes changes the concurrent video transcode limit at runtime.
 	SetMaxTranscodes(n int)
@@ -409,6 +412,8 @@ func (p managerPlayer) Get(id string) (Stream, bool) {
 	}
 	return managedStream{s}, true
 }
+
+func (p managerPlayer) Alive(id string) bool { return p.m.Alive(id) }
 
 func (p managerPlayer) Stop(id string) { p.m.Stop(id) }
 

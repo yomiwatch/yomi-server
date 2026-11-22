@@ -186,6 +186,67 @@ func TestStatusWatching(t *testing.T) {
 	}
 }
 
+// A session the player has reaped (the TV stopped fetching) disappears
+// from "watching", and its record is forgotten; building the status does
+// not mark sessions as used.
+func TestStatusWatchingDropsReapedSessions(t *testing.T) {
+	e := newEnv(t)
+	_, sesTok, _ := e.tvSession()
+	item, _ := e.movie("Alpha", probeH264, "")
+	e.play(sesTok, item, 0)
+	e.player.mu.Lock()
+	var sid string
+	for id := range e.player.sessions {
+		sid = id
+	}
+	gets := len(e.player.gets)
+	e.player.mu.Unlock()
+	if s := e.status(); len(s.Watching) != 1 {
+		t.Fatalf("watching %+v", s.Watching)
+	}
+	e.player.mu.Lock()
+	touched := len(e.player.gets) != gets
+	delete(e.player.sessions, sid) // reaped by the player, no DELETE from the TV
+	e.player.mu.Unlock()
+	if touched {
+		t.Fatal("GET /status marked the session as used")
+	}
+	if s := e.status(); len(s.Watching) != 0 {
+		t.Fatalf("reaped session still watching: %+v", s.Watching)
+	}
+	e.api.mu.Lock()
+	_, still := e.api.plays[sid]
+	e.api.mu.Unlock()
+	if still {
+		t.Fatal("record of the reaped session not forgotten")
+	}
+}
+
+// A session that is idle beyond its timeout but not reaped yet is dropped
+// too, and stopped: without its record the TV could not use it anyway.
+func TestStatusWatchingStopsIdleSessions(t *testing.T) {
+	e := newEnv(t)
+	_, sesTok, _ := e.tvSession()
+	item, _ := e.movie("Alpha", probeH264, "")
+	e.play(sesTok, item, 0)
+	e.player.mu.Lock()
+	var sid string
+	for id := range e.player.sessions {
+		sid = id
+	}
+	e.player.idle = map[string]bool{sid: true}
+	e.player.mu.Unlock()
+	if s := e.status(); len(s.Watching) != 0 {
+		t.Fatalf("idle session still watching: %+v", s.Watching)
+	}
+	e.player.mu.Lock()
+	stopped := slices.Contains(e.player.stopped, sid)
+	e.player.mu.Unlock()
+	if !stopped {
+		t.Fatal("idle session not stopped")
+	}
+}
+
 func TestStatusEnrichment(t *testing.T) {
 	e := newEnv(t)
 	if s := e.status(); s.Enrichment.Running || s.Enrichment.Total != 0 {

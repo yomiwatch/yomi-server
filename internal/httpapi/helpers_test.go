@@ -71,6 +71,9 @@ type fakePlayer struct {
 	startHook func()
 	max       int
 	diskFull  bool // FreeSpaceOK reports false
+	// idle marks sessions as idle beyond their timeout but not reaped yet:
+	// they exist, but Alive reports false.
+	idle map[string]bool
 }
 
 func (p *fakePlayer) FreeSpaceOK() bool {
@@ -131,6 +134,13 @@ func (p *fakePlayer) Get(id string) (Stream, bool) {
 		return nil, false
 	}
 	return s, true
+}
+
+func (p *fakePlayer) Alive(id string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	_, ok := p.sessions[id]
+	return ok && !p.idle[id]
 }
 
 func (p *fakePlayer) Stop(id string) {
@@ -194,11 +204,12 @@ func (s *fakeScanner) ScanLibrary(ctx context.Context, id int64) (scan.Result, e
 func (s *fakeScanner) Progress() map[int64]float64 { return map[int64]float64{} }
 
 type fakeMatcher struct {
-	mu         sync.Mutex
-	enriched   int
-	backfilled int
-	assigned   [][2]int64
-	err        error
+	mu            sync.Mutex
+	enriched      int
+	backfilled    int
+	backfillLimit int
+	assigned      [][2]int64
+	err           error
 
 	progDone, progTotal int
 	progRunning         bool
@@ -232,6 +243,7 @@ func (m *fakeMatcher) EnrichPending(ctx context.Context, force bool) (tmdb.Enric
 func (m *fakeMatcher) BackfillRatings(ctx context.Context, limit int) (int, error) {
 	m.mu.Lock()
 	m.backfilled++
+	m.backfillLimit = limit
 	m.mu.Unlock()
 	return 0, nil
 }

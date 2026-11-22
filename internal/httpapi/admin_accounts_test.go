@@ -499,3 +499,55 @@ func TestDeletedAdminSessionRejected(t *testing.T) {
 	wantStatus(t, w, http.StatusUnauthorized)
 	wantError(t, w, "admin_unauthorized")
 }
+
+// onboardingDone is false after a fresh setup (the web UI then shows the
+// onboarding), true on a migrated install, and settable in PUT /settings.
+func TestOnboardingDone(t *testing.T) {
+	e := newEnv(t)
+	setup := func() map[string]bool {
+		t.Helper()
+		w := e.do(e.admin, "GET", "/admin/api/v1/setup", nil)
+		wantStatus(t, w, 200)
+		m := decodeBody[map[string]bool](t, w)
+		if _, ok := m["onboardingDone"]; !ok {
+			t.Fatalf("GET /setup without onboardingDone: %s", w.Body)
+		}
+		return m
+	}
+	if s := setup(); s["setUp"] || s["onboardingDone"] {
+		t.Fatalf("before setup: %v", s)
+	}
+	if s := decodeBody[settingsJSON](t, e.adminDo("GET", "/settings", nil)); s.OnboardingDone {
+		t.Fatal("onboardingDone true after a fresh setup")
+	}
+	if s := setup(); !s["setUp"] || s["onboardingDone"] {
+		t.Fatalf("after setup: %v", s)
+	}
+
+	w := e.adminDo("PUT", "/settings", map[string]any{"onboardingDone": true})
+	wantStatus(t, w, 200)
+	if !decodeBody[settingsJSON](t, w).OnboardingDone {
+		t.Fatalf("PUT response = %s", w.Body)
+	}
+	if s := setup(); !s["onboardingDone"] {
+		t.Fatalf("after PUT true: %v", s)
+	}
+	// Other fields leave it alone.
+	wantStatus(t, e.adminDo("PUT", "/settings", map[string]any{"language": "en-US"}), 200)
+	if !decodeBody[settingsJSON](t, e.adminDo("GET", "/settings", nil)).OnboardingDone {
+		t.Fatal("onboardingDone changed by another field")
+	}
+	wantStatus(t, e.adminDo("PUT", "/settings", map[string]any{"onboardingDone": false}), 200)
+	if decodeBody[settingsJSON](t, e.adminDo("GET", "/settings", nil)).OnboardingDone || setup()["onboardingDone"] {
+		t.Fatal("onboardingDone still true after PUT false")
+	}
+	w = e.adminDo("PUT", "/settings", map[string]any{"onboardingDone": "yes"})
+	wantStatus(t, w, http.StatusBadRequest)
+
+	// A migrated install (v5 writes onboarding_done = 'true').
+	e.db.Exec(`INSERT INTO settings(key, value) VALUES('onboarding_done', 'true')
+		ON CONFLICT(key) DO UPDATE SET value = 'true'`)
+	if !setup()["onboardingDone"] {
+		t.Fatal("migrated install: onboardingDone false")
+	}
+}
