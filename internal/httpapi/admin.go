@@ -65,6 +65,7 @@ func (a *API) AdminHandler() http.Handler {
 	mux.Handle("DELETE "+p+"/libraries/{id}", auth(a.deleteLibrary))
 	mux.Handle("POST "+p+"/libraries/{id}/scan", auth(a.scanLibrary))
 	mux.Handle("POST "+p+"/libraries/{id}/scan/stop", auth(a.stopScan))
+	mux.Handle("GET "+p+"/folders", auth(a.browseFolders))
 	mux.Handle("GET "+p+"/unmatched", auth(a.listUnmatched))
 	mux.Handle("POST "+p+"/items/{id}/assign", auth(a.assignItem))
 	mux.Handle("GET "+p+"/tmdb/search", auth(a.searchTMDB))
