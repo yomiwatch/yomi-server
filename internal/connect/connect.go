@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"sync"
 	"time"
 
@@ -175,7 +176,8 @@ func (s *Service) TMDBKey() string {
 
 // Claim links a code shown on the TV to this server and records the claim
 // so the TV can exchange the code. Errors from Yomi Connect are mapped by
-// their machine code (client.Error.Code), not by message text.
+// their machine code (client.Error.Code), not by message text; an error
+// without a code (an older Yomi Connect) is mapped by its HTTP status.
 func (s *Service) Claim(ctx context.Context, code string) error {
 	c, ok := protocol.NormalizeCode(code)
 	if !ok {
@@ -191,7 +193,11 @@ func (s *Service) Claim(ctx context.Context, code string) error {
 			s.log.Warn("claim pairing code: Yomi Connect not reached", "err", err)
 			return ErrUnavailable
 		}
-		switch ce.Code {
+		code := ce.Code
+		if code == "" {
+			code = codeForStatus(ce.Status)
+		}
+		switch code {
 		case protocol.CodeNoAddress:
 			return ErrNoAddress
 		case protocol.CodePairingCodeUnknown:
@@ -376,4 +382,23 @@ func (s *Service) run(ctx context.Context, synced bool) {
 			}
 		}
 	}
+}
+
+// codeForStatus maps the HTTP status of an error without a machine code
+// (an older Yomi Connect) to the code a newer one would have sent for the
+// claim endpoint.
+func codeForStatus(status int) string {
+	switch status {
+	case http.StatusNotFound:
+		return protocol.CodePairingCodeUnknown
+	case http.StatusGone:
+		return protocol.CodePairingCodeExpired
+	case http.StatusConflict:
+		return protocol.CodePairingCodeClaimed
+	case http.StatusPreconditionFailed:
+		return protocol.CodeNoAddress
+	case http.StatusTooManyRequests:
+		return protocol.CodeRateLimited
+	}
+	return ""
 }

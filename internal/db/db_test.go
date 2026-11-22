@@ -265,3 +265,72 @@ func TestMigrationV4EnglishValues(t *testing.T) {
 		t.Error("pairing_codes.device_id not set to NULL with the device")
 	}
 }
+
+// The rebuild in migration 4 must keep the AUTOINCREMENT high-water mark,
+// so ids of deleted rows are never handed out again.
+func TestMigrationV4KeepsAutoincrement(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "yomi.db")
+	old := openAt(t, path, 3)
+	for _, s := range []string{
+		`INSERT INTO libraries(id,kind,path) VALUES(1,'films','/a'),(2,'series','/b'),(3,'films','/c')`,
+		`INSERT INTO items(id,kind,library_id,title) VALUES(1,'film',1,'A'),(2,'film',1,'B'),(3,'film',1,'C')`,
+		`DELETE FROM items WHERE id = 3`,
+		`DELETE FROM libraries WHERE id = 3`,
+	} {
+		if _, err := old.Exec(s); err != nil {
+			t.Fatalf("%s: %v", s, err)
+		}
+	}
+	old.Close()
+	d, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	for _, c := range []struct{ table, insert string }{
+		{"libraries", `INSERT INTO libraries(kind,path) VALUES('movies','/d')`},
+		{"items", `INSERT INTO items(kind,library_id,title) VALUES('movie',1,'D')`},
+	} {
+		res, err := d.Exec(c.insert)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if id, _ := res.LastInsertId(); id != 4 {
+			t.Errorf("%s: new id = %d, want 4 (deleted id reused)", c.table, id)
+		}
+		var n int
+		d.QueryRow(`SELECT COUNT(*) FROM sqlite_sequence WHERE name = ?`, c.table).Scan(&n)
+		if n != 1 {
+			t.Errorf("%s: %d sqlite_sequence rows, want 1", c.table, n)
+		}
+	}
+	var stray int
+	d.QueryRow(`SELECT COUNT(*) FROM sqlite_sequence WHERE name LIKE 'new_%'`).Scan(&stray)
+	if stray != 0 {
+		t.Errorf("%d sqlite_sequence rows left under new_ names", stray)
+	}
+}
+
+// A migration that leaves a dangling foreign key is rolled back, and the
+// error names the first offending table and rowid.
+func TestMigrationForeignKeyCheckNamesRow(t *testing.T) {
+	saved := migrations
+	t.Cleanup(func() { migrations = saved })
+	migrations = append(append([]string(nil), saved...), `INSERT INTO files(id, item_id, path) VALUES(77, 999, '/x')`)
+	path := filepath.Join(t.TempDir(), "yomi.db")
+	_, err := Open(path)
+	if err == nil || !strings.Contains(err.Error(), "files") || !strings.Contains(err.Error(), "rowid 77") || !strings.Contains(err.Error(), "items") {
+		t.Fatalf("err = %v, want it to name files rowid 77 -> items", err)
+	}
+	migrations = saved
+	d, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	var n int
+	d.QueryRow(`SELECT COUNT(*) FROM files`).Scan(&n)
+	if v, _ := version(t, d); v != len(saved) || n != 0 {
+		t.Fatalf("version %d, %d files: the broken migration was not rolled back", v, n)
+	}
+}

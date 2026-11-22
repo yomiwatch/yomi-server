@@ -20,6 +20,15 @@ CREATE TABLE new_libraries (
 );
 INSERT INTO new_libraries(id, kind, path)
     SELECT id, CASE kind WHEN 'films' THEN 'movies' ELSE kind END, path FROM libraries;
+-- Keep the AUTOINCREMENT high-water mark: ids of deleted rows must not
+-- come back. ALTER TABLE ... RENAME renames the sqlite_sequence row too.
+DELETE FROM sqlite_sequence WHERE name = 'new_libraries';
+INSERT INTO sqlite_sequence(name, seq)
+    SELECT 'new_libraries', MAX(seq) FROM (
+        SELECT seq FROM sqlite_sequence WHERE name = 'libraries'
+        UNION ALL SELECT MAX(id) FROM new_libraries)
+    HAVING MAX(seq) IS NOT NULL;
+DELETE FROM sqlite_sequence WHERE name = 'libraries';
 DROP TABLE libraries;
 ALTER TABLE new_libraries RENAME TO libraries;
 
@@ -52,6 +61,15 @@ INSERT INTO new_items(id, kind, parent_id, library_id, title, sort_title, year, 
            CASE status WHEN 'niet_herkend' THEN 'unrecognized' WHEN 'probleem' THEN 'problem' ELSE status END,
            added_at, poster, backdrop, logo, still
     FROM items;
+-- Keep the AUTOINCREMENT high-water mark: ids of deleted rows must not
+-- come back. ALTER TABLE ... RENAME renames the sqlite_sequence row too.
+DELETE FROM sqlite_sequence WHERE name = 'new_items';
+INSERT INTO sqlite_sequence(name, seq)
+    SELECT 'new_items', MAX(seq) FROM (
+        SELECT seq FROM sqlite_sequence WHERE name = 'items'
+        UNION ALL SELECT MAX(id) FROM new_items)
+    HAVING MAX(seq) IS NOT NULL;
+DELETE FROM sqlite_sequence WHERE name = 'items';
 DROP TABLE items;
 ALTER TABLE new_items RENAME TO items;
 CREATE INDEX items_parent_id ON items(parent_id);

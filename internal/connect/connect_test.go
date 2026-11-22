@@ -99,6 +99,11 @@ func (f *fakeConnect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// Mapping goes by code, not by status or message.
 			f.fail(w, 400, protocol.CodePairingCodeClaimed, "pairing code unknown")
 			return
+		case "NCA234", "NCB234", "NCC234", "NCD234", "NCE234":
+			// An older Connect: error body without a code.
+			st := map[string]int{"NCA234": 404, "NCB234": 410, "NCC234": 409, "NCD234": 412, "NCE234": 429}[req.Code]
+			f.fail(w, st, "", "old error")
+			return
 		case "SGN234":
 			f.fail(w, 401, protocol.CodeInvalidSignature, "invalid signature")
 			return
@@ -333,6 +338,12 @@ func TestClaim(t *testing.T) {
 		"RTE234": ErrTooMany,
 		"MSG234": ErrCodeUsed,
 		"SGN234": ErrUnavailable,
+		// Without a code (older Connect) the HTTP status decides.
+		"NCA234": ErrCodeUnknown,
+		"NCB234": ErrCodeExpired,
+		"NCC234": ErrCodeUsed,
+		"NCD234": ErrNoAddress,
+		"NCE234": ErrTooMany,
 	} {
 		if err := s.Claim(t.Context(), code); !errors.Is(err, want) {
 			t.Errorf("%s: %v, want %v", code, err, want)

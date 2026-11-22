@@ -21,11 +21,13 @@ its own https address with a certificate and pairs TV and server with a code.
    - `/mnt/user/appdata/yomi-server` → `/config`
    - your media folder (e.g. `/mnt/user/media`) → `/media`, **read-only**
    - `/mnt/user/appdata/yomi-transcode` → `/transcode` (on the cache or the array).
-     This is a **sibling** of the config folder, not a folder inside it: backups of
-     `/mnt/user/appdata/yomi-server` (for example with the *Appdata Backup* plugin, which
-     copies the whole folder) and owner changes on the config folder (the container's own
-     fix at startup, or a manual `chown -R`) should never have to walk through gigabytes
-     of live HLS segments. Do not use `/tmp`: on Unraid that is in RAM, and an HLS session
+     This is a **sibling** of the config folder, not a folder inside it, so that a backup
+     of `/mnt/user/appdata/yomi-server` and owner changes on the config folder (the
+     container's own fix at startup, or a manual `chown -R`) never have to walk through
+     gigabytes of live HLS segments. A backup tool that copies all of
+     `/mnt/user/appdata` (such as the *Appdata Backup* plugin) still sees this folder:
+     **exclude `/mnt/user/appdata/yomi-transcode` from your backups**; it only holds
+     temporary files. Do not use `/tmp`: on Unraid that is in RAM, and an HLS session
      keeps all its segments until it stops; when remuxing the folder grows to the size of
      the whole film (tens of GB for a 4K remux). ffmpeg reads at most 2× realtime, and with
      less than 2 GiB free no new session starts (`507`). This folder is emptied at every
