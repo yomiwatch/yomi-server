@@ -90,6 +90,8 @@ const (
 	CodePasswordTooShort = "password_too_short"
 	// CodePasswordTooLong (400): a password is longer than 1024 bytes.
 	CodePasswordTooLong = "password_too_long"
+	// CodePasswordUnchanged (400): the new password is the same as the current one.
+	CodePasswordUnchanged = "password_unchanged"
 	// CodeAlreadySetUp (409): the first administrator has already been created.
 	CodeAlreadySetUp = "already_set_up"
 	// CodeNotSetUp (409): sign-in before the first administrator has been created.
@@ -109,6 +111,8 @@ const (
 	CodeAdminNotFound = "admin_not_found"
 	// CodeCannotDeleteSelf (409): an administrator cannot delete their own account.
 	CodeCannotDeleteSelf = "cannot_delete_self"
+	// CodeCannotResetSelf (409): reset your own password with PUT /me/password instead.
+	CodeCannotResetSelf = "cannot_reset_self"
 	// CodeLastAdmin (409): the last administrator cannot be deleted.
 	CodeLastAdmin = "last_admin"
 	// CodeAdminSessionNotFound (404): the sign-in session does not exist (or is not yours).

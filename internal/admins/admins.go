@@ -28,6 +28,7 @@ var (
 	ErrNotFound           = errors.New("admins: not found")
 	ErrNoSession          = errors.New("admins: no valid session")
 	ErrTooManyAttempts    = errors.New("admins: too many failed sign-in attempts")
+	ErrPasswordUnchanged  = errors.New("admins: the new password is the current one")
 )
 
 // Admin is an administrator account.
@@ -289,7 +290,9 @@ func (s *Store) Delete(ctx context.Context, actorID, id int64) error {
 }
 
 // ChangePassword sets a new password after checking the current one, and
-// clears must_change_password.
+// clears must_change_password. The new password must differ from the
+// current one (ErrPasswordUnchanged), so a forced change cannot keep a
+// temporary password.
 func (s *Store) ChangePassword(ctx context.Context, id int64, current, next string) error {
 	var hash string
 	err := s.db.QueryRowContext(ctx, `SELECT password_hash FROM admins WHERE id = ?`, id).Scan(&hash)
@@ -304,6 +307,9 @@ func (s *Store) ChangePassword(ctx context.Context, id int64, current, next stri
 	}
 	if err := checkPasswordLen(next); err != nil {
 		return err
+	}
+	if next == current {
+		return ErrPasswordUnchanged
 	}
 	h, err := HashPassword(next)
 	if err != nil {

@@ -313,13 +313,13 @@ still have to change a temporary password, every request except `GET /me`,
 | `POST /login` `{username, password, staySignedIn}` → `{admin, mustChangePassword}` | sign in; with `staySignedIn` the cookie lasts 30 days, otherwise it is a browser-session cookie that the server forgets after 12 h without use |
 | `POST /logout` | sign out (ends this session) |
 | `GET /me` | `{id, username, mustChangePassword, createdAt, lastLoginAt}` |
-| `PUT /me/password` `{currentPassword, newPassword}` | change your password (204); ends your other sessions; at most 5 wrong current passwords per 15 minutes |
+| `PUT /me/password` `{currentPassword, newPassword}` | change your password (204; the new one must differ); ends your other sessions; at most 5 wrong current passwords per 15 minutes |
 | `GET /me/sessions` | your sessions `[{id, createdAt, lastSeenAt, userAgent, staySignedIn, current}]` |
 | `DELETE /me/sessions/{id}`, `DELETE /me/sessions?others=true` | end one of your sessions / all except this one |
 | `GET /admins` | `[{id, username, createdAt, lastLoginAt, mustChangePassword, you}]` |
 | `POST /admins` `{username}` → `201 {admin, temporaryPassword}` | add an administrator; the temporary password is shown only here and must be changed at the first sign-in |
 | `DELETE /admins/{id}` | remove another administrator (not yourself, never the last) |
-| `POST /admins/{id}/reset-password` → `{temporaryPassword}` | new temporary password; ends that administrator's sessions |
+| `POST /admins/{id}/reset-password` → `{temporaryPassword}` | new temporary password for another administrator; ends that administrator's sessions (your own: `PUT /me/password`) |
 | `GET/POST /libraries`, `PUT/DELETE /libraries/{id}` | libraries `{kind: movies\|series, path}` |
 | `POST /libraries/{id}/scan` | scan and TMDB enrichment in the background → `202 {status: "started"}` |
 | `GET /unmatched`, `POST /items/{id}/assign` `{tmdbId}` | match unrecognised items by hand |
@@ -387,6 +387,7 @@ Admin API:
 | `admin_unauthorized` | 401 | not signed in as administrator |
 | `password_too_short` | 400 | the password has fewer than 8 characters |
 | `password_too_long` | 400 | the password is longer than 1024 bytes |
+| `password_unchanged` | 400 | the new password is the same as the current one |
 | `already_set_up` | 409 | the first administrator has already been created |
 | `not_set_up` | 409 | sign-in before the first administrator has been created |
 | `invalid_credentials` | 401 | incorrect username or password (the same for an unknown username); for `PUT /me/password`: the current password is incorrect |
@@ -395,6 +396,7 @@ Admin API:
 | `username_taken` | 409 | another administrator already has this username |
 | `admin_not_found` | 404 | the administrator does not exist |
 | `cannot_delete_self` | 409 | you cannot delete your own account |
+| `cannot_reset_self` | 409 | you cannot reset your own password; change it with `PUT /me/password` |
 | `last_admin` | 409 | the last administrator cannot be deleted |
 | `admin_session_not_found` | 404 | the sign-in session does not exist, or is not yours |
 | `invalid_library_kind` | 400 | `kind` is not `movies` or `series` |

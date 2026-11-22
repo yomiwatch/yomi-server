@@ -301,13 +301,15 @@ func newWindowLimiter(window time.Duration) *limiter {
 	return &limiter{m: map[string]limitWindow{}, window: window}
 }
 
-// blocked reports whether key already has limit attempts in its current
-// window, without counting an attempt.
-func (l *limiter) blocked(key string, limit int, now time.Time) bool {
+// refund takes back one attempt counted by hit in key's current window
+// (for an attempt that turned out not to count, such as a right password).
+func (l *limiter) refund(key string, now time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	w, ok := l.m[key]
-	return ok && now.Sub(w.start) < l.window && w.n >= limit
+	if w, ok := l.m[key]; ok && now.Sub(w.start) < l.window && w.n > 0 {
+		w.n--
+		l.m[key] = w
+	}
 }
 
 func (l *limiter) hit(key string, limit int, now time.Time) bool {

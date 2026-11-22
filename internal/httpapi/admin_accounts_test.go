@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -414,4 +415,87 @@ func TestSessionSurvivesRestart(t *testing.T) {
 	if decodeBody[adminJSONTest](t, w).Username != "admin" {
 		t.Fatalf("me = %s", w.Body)
 	}
+}
+
+func TestChangePasswordRateLimitConcurrent(t *testing.T) {
+	e := newEnv(t)
+	e.setupAdmin()
+	var wg sync.WaitGroup
+	codes := make([]int, 15)
+	for i := range codes {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			codes[i] = e.adminDo("PUT", "/me/password",
+				map[string]string{"currentPassword": "wrong-password", "newPassword": "brand-new-password"}).Code
+		}()
+	}
+	wg.Wait()
+	wrong, limited := 0, 0
+	for _, c := range codes {
+		switch c {
+		case http.StatusUnauthorized:
+			wrong++
+		case http.StatusTooManyRequests:
+			limited++
+		default:
+			t.Fatalf("unexpected status %d", c)
+		}
+	}
+	if wrong > 5 || wrong+limited != 15 {
+		t.Fatalf("%d wrong-password answers, %d limited; at most 5 checks allowed", wrong, limited)
+	}
+}
+
+func TestChangePasswordRightAttemptsAreNotCounted(t *testing.T) {
+	e := newEnv(t)
+	e.setupAdmin()
+	// Right current password but a rejected new one: not a wrong attempt.
+	for range 6 {
+		w := e.adminDo("PUT", "/me/password", map[string]string{"currentPassword": "secret-password", "newPassword": "short"})
+		wantStatus(t, w, http.StatusBadRequest)
+	}
+	for range 4 {
+		wantStatus(t, e.adminDo("PUT", "/me/password",
+			map[string]string{"currentPassword": "wrong-password", "newPassword": "brand-new-password"}), http.StatusUnauthorized)
+	}
+	wantStatus(t, e.adminDo("PUT", "/me/password",
+		map[string]string{"currentPassword": "secret-password", "newPassword": "brand-new-password"}), http.StatusNoContent)
+}
+
+func TestNewPasswordMustDiffer(t *testing.T) {
+	e := newEnv(t)
+	temp := decodeBody[map[string]any](t, e.adminDo("POST", "/admins", map[string]string{"username": "bob"}))["temporaryPassword"].(string)
+	bob := e.loginCookie("bob", temp, false)
+	w := e.as(bob, "PUT", "/me/password", map[string]string{"currentPassword": temp, "newPassword": temp})
+	wantStatus(t, w, http.StatusBadRequest)
+	wantError(t, w, "password_unchanged")
+	w = e.as(bob, "GET", "/libraries", nil)
+	wantStatus(t, w, http.StatusForbidden)
+	wantError(t, w, "password_change_required")
+}
+
+func TestCannotResetOwnPassword(t *testing.T) {
+	e := newEnv(t)
+	e.setupAdmin()
+	me := decodeBody[adminJSONTest](t, e.adminDo("GET", "/me", nil))
+	w := e.adminDo("POST", "/admins/"+itoa(me.ID)+"/reset-password", nil)
+	wantStatus(t, w, http.StatusConflict)
+	if msg := wantError(t, w, "cannot_reset_self"); !strings.Contains(msg, "PUT /me/password") {
+		t.Fatalf("message %q does not point to PUT /me/password", msg)
+	}
+	// Nothing changed: still signed in with the old password.
+	wantStatus(t, e.adminDo("GET", "/me", nil), 200)
+	wantStatus(t, e.login("admin", "secret-password", false), 200)
+}
+
+func TestDeletedAdminSessionRejected(t *testing.T) {
+	e := newEnv(t)
+	temp := decodeBody[map[string]any](t, e.adminDo("POST", "/admins", map[string]string{"username": "bob"}))["temporaryPassword"].(string)
+	bob := e.loginCookie("bob", temp, true)
+	bobID := decodeBody[adminJSONTest](t, e.as(bob, "GET", "/me", nil)).ID
+	wantStatus(t, e.adminDo("DELETE", "/admins/"+itoa(bobID), nil), http.StatusNoContent)
+	w := e.as(bob, "GET", "/me", nil)
+	wantStatus(t, w, http.StatusUnauthorized)
+	wantError(t, w, "admin_unauthorized")
 }

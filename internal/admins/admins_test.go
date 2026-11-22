@@ -341,6 +341,10 @@ func TestChangePassword(t *testing.T) {
 	if err := s.ChangePassword(ctx, a.ID, "secret-password", strings.Repeat("x", 1025)); !errors.Is(err, ErrPasswordTooLong) {
 		t.Fatalf("long: err = %v", err)
 	}
+	// A forced change cannot keep the (temporary) password.
+	if err := s.ChangePassword(ctx, a.ID, "secret-password", "secret-password"); !errors.Is(err, ErrPasswordUnchanged) {
+		t.Fatalf("unchanged: err = %v", err)
+	}
 	if got, _ := s.Get(ctx, a.ID); !got.MustChangePassword {
 		t.Fatal("failed change cleared must-change")
 	}

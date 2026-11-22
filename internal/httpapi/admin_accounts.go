@@ -84,6 +84,8 @@ func (a *API) adminError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, apierr.CodeInvalidUsername, "a username has 2 to 32 characters: a-z, 0-9, dot, dash or underscore")
 	case errors.Is(err, admins.ErrPasswordTooShort):
 		writeError(w, http.StatusBadRequest, apierr.CodePasswordTooShort, "a password must have at least 8 characters")
+	case errors.Is(err, admins.ErrPasswordUnchanged):
+		writeError(w, http.StatusBadRequest, apierr.CodePasswordUnchanged, "the new password must differ from the current one")
 	case errors.Is(err, admins.ErrPasswordTooLong):
 		writeError(w, http.StatusBadRequest, apierr.CodePasswordTooLong, "a password can have at most 1024 bytes")
 	case errors.Is(err, admins.ErrCannotDeleteSelf):
@@ -120,16 +122,19 @@ func (a *API) changeMyPassword(w http.ResponseWriter, r *http.Request) {
 	}
 	ac := currentAdmin(r)
 	key := strconv.FormatInt(ac.admin.ID, 10)
-	if a.passwordLimit.blocked(key, passwordLimit, a.now()) {
+	// The attempt is counted before the (slow) password check, so
+	// concurrent wrong attempts cannot get past the limit; it is refunded
+	// when the current password turns out to be right.
+	if !a.passwordLimit.hit(key, passwordLimit, a.now()) {
 		writeError(w, http.StatusTooManyRequests, apierr.CodeRateLimited, "too many wrong passwords, try again later")
 		return
 	}
 	err := a.admins.ChangePassword(r.Context(), ac.admin.ID, body.CurrentPassword, body.NewPassword)
 	if errors.Is(err, admins.ErrInvalidCredentials) {
-		a.passwordLimit.hit(key, passwordLimit, a.now())
 		writeError(w, http.StatusUnauthorized, apierr.CodeInvalidCredentials, "the current password is incorrect")
 		return
 	}
+	a.passwordLimit.refund(key, a.now())
 	if err != nil {
 		a.adminError(w, err)
 		return
@@ -249,20 +254,23 @@ func (a *API) deleteAdmin(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// resetAdminPassword gives an administrator a new temporary password and
-// ends all its sessions.
+// resetAdminPassword gives another administrator a new temporary password
+// and ends all its sessions; your own password you change with
+// PUT /me/password.
 func (a *API) resetAdminPassword(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r, "id")
 	if !ok {
+		return
+	}
+	if id == adminFromContext(r).ID {
+		// A reset would skip the current-password check of a change.
+		writeError(w, http.StatusConflict, apierr.CodeCannotResetSelf, "you cannot reset your own password; change it with PUT /me/password")
 		return
 	}
 	temp, err := a.admins.ResetPassword(r.Context(), id)
 	if err != nil {
 		a.adminError(w, err)
 		return
-	}
-	if id == adminFromContext(r).ID {
-		clearAdminCookie(w) // the own sessions have just ended
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"temporaryPassword": temp})
 }
