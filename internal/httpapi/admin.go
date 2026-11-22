@@ -2,10 +2,8 @@ package httpapi
 
 import (
 	"context"
-	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
@@ -13,32 +11,26 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
+	"github.com/yomiwatch/yomi-server/internal/admins"
 	"github.com/yomiwatch/yomi-server/internal/apierr"
 )
 
 const (
-	defaultPasswordIterations = 600000
-	passwordSaltLen           = 16
-	passwordKeyLen            = 32
-	minPasswordLen            = 8
-	maxPasswordLen            = 1024
-	loginLimit                = 5 // attempts per IP per minute
-	setupLimit                = 5 // attempts per IP per minute
+	minPasswordLen = admins.MinPasswordLen
+	maxPasswordLen = admins.MaxPasswordLen
+	loginLimit     = 5 // attempts per IP per minute
+	setupLimit     = 5 // attempts per IP per minute
 
 	adminCookie     = "yomi_admin"
 	adminCookiePath = "/admin"
 	adminSessionTTL = 30 * 24 * time.Hour
 	passwordKey     = "admin_password" // in settings
 )
-
-// passwordIterations is the number of PBKDF2 iterations; only tests lower it.
-var passwordIterations = defaultPasswordIterations
 
 // adminSessions keeps the admin sessions, by sha256 of the cookie.
 type adminSessions struct {
@@ -79,39 +71,6 @@ func (s *adminSessions) remove(tok string) {
 	s.mu.Lock()
 	delete(s.m, hashSecret(tok))
 	s.mu.Unlock()
-}
-
-// hashPassword returns "pbkdf2-sha256$<iterations>$<salt>$<key>" (base64).
-func hashPassword(pw string) (string, error) {
-	salt := make([]byte, passwordSaltLen)
-	if _, err := rand.Read(salt); err != nil {
-		return "", err
-	}
-	key, err := pbkdf2.Key(sha256.New, pw, salt, passwordIterations, passwordKeyLen)
-	if err != nil {
-		return "", err
-	}
-	enc := base64.RawStdEncoding
-	return fmt.Sprintf("pbkdf2-sha256$%d$%s$%s", passwordIterations, enc.EncodeToString(salt), enc.EncodeToString(key)), nil
-}
-
-func checkPassword(stored, pw string) bool {
-	parts := strings.Split(stored, "$")
-	if len(parts) != 4 || parts[0] != "pbkdf2-sha256" {
-		return false
-	}
-	iter, err := strconv.Atoi(parts[1])
-	if err != nil || iter < 1 {
-		return false
-	}
-	enc := base64.RawStdEncoding
-	salt, err1 := enc.DecodeString(parts[2])
-	want, err2 := enc.DecodeString(parts[3])
-	if err1 != nil || err2 != nil {
-		return false
-	}
-	got, err := pbkdf2.Key(sha256.New, pw, salt, iter, len(want))
-	return err == nil && subtle.ConstantTimeCompare(got, want) == 1
 }
 
 // AdminHandler returns the handler of the admin API (/admin/api/v1/...).
@@ -266,7 +225,7 @@ func (a *API) setup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, apierr.CodeAlreadySetUp, "the administrator has already been set up")
 		return
 	}
-	h, err := hashPassword(body.Password)
+	h, err := admins.HashPassword(body.Password)
 	if err != nil {
 		a.internal(w, err)
 		return
@@ -306,7 +265,7 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, apierr.CodeNotSetUp, "set an administrator password first")
 		return
 	}
-	if len(body.Password) > maxPasswordLen || !checkPassword(stored, body.Password) {
+	if len(body.Password) > maxPasswordLen || !admins.CheckPassword(stored, body.Password) {
 		writeError(w, http.StatusUnauthorized, apierr.CodeWrongPassword, "incorrect password")
 		return
 	}

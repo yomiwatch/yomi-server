@@ -11,22 +11,6 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/tmdb"
 )
 
-func TestPasswordIterationsDefault(t *testing.T) {
-	if defaultPasswordIterations != 600000 {
-		t.Fatalf("PBKDF2 iterations = %d, want 600000", defaultPasswordIterations)
-	}
-	h, err := hashPassword("secret-password")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !checkPassword(h, "secret-password") || checkPassword(h, "other-password") {
-		t.Fatal("password check is wrong")
-	}
-	if strings.Contains(h, "secret") {
-		t.Fatal("password stored readably")
-	}
-}
-
 func TestSetupWorksOnlyOnce(t *testing.T) {
 	e := newEnv(t)
 	w := e.do(e.admin, "GET", "/admin/api/v1/setup", nil)
