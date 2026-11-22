@@ -133,6 +133,29 @@ Voordat er echt gebouwd wordt, eerst een korte test op de Titan OS-tv:
 
 Als een van deze tests faalt, verandert het plan wezenlijk, dus deze test komt voor alles.
 
+## Resultaten tv-proef (2026-11-22, ronde 1: tv-browser, pagina via GitHub Pages)
+
+Rapport: `yomi-app/proef/resultaten/2026-11-22-1415-61b1db5f.json`.
+
+- **Browser:** Chromium 112 (Opera TV/OMI-basis, `armv7l`), user-agent bevat `TitanOS/3.0`, `Philips, OLED760`. Viewport 1920×1080, pixelratio 1 — het ontwerp op 1920×1080 klopt 1-op-1.
+- **Publiek https → LAN https werkt.** Vanaf `https://flowan.github.io` haalde de tv `https://192-168-2-6.local-ip.sh:8443/ping` op (HTTP 200) en speelde video's van de Mac af. De router (gateway `192.168.2.254`) blokkeerde de DNS naar een privé-IP niet. **De koppelaanpak van Yomi Connect (eigen subdomein dat naar het LAN-IP wijst + geldig certificaat) is daarmee bevestigd.**
+- **PNA-preflight:** de tv stuurt vóór *elk* verzoek naar het LAN (ook elk HLS-segment) een `OPTIONS` met `Access-Control-Request-Private-Network: true`. Gevolg voor de server: op alle routes (API, playlists, segmenten, afbeeldingen) een preflight beantwoorden met `Access-Control-Allow-Private-Network: true` en een ruime `Access-Control-Max-Age` (bijv. 600 s), anders kost elk segment een extra round-trip.
+- **Http naar het LAN is geblokkeerd** (mixed content), zoals verwacht — https is verplicht.
+- **Codecs via MSE:** H.264 (tot 4K), H.265 Main en Main10 tot 4K (hvc1 én hev1), VP9 profiel 2, AAC, AC-3, E-AC-3, Opus, FLAC en DTS (core) ✓. **Niet:** AV1, TrueHD. `decodingInfo` meldt H.265 4K60 SDR en 4K24 HDR10 als supported/smooth/zuinig, en leest de HDR-velden echt (controle "gerespecteerd").
+- **Afspelen (HLS, fMP4):** alle zes testvideo's spelen, zowel via **hls.js/MSE** als native: H.264 1080p (AAC, AC-3), H.265 1080p, H.265 4K SDR, H.265 4K HDR10 (AAC en E-AC-3). Video's speelden gedempt; dat het geluid (AC-3/E-AC-3) hoorbaar is, is nog niet bevestigd.
+- **HDR:** de media-queries `dynamic-range: high` en `video-dynamic-range: high` geven `false` (de browser-UI draait in SDR). Of de video-laag HDR10 echt in HDR toont, moet nog visueel bevestigd worden.
+- **Toetsen (gemeten):** Rood `ColorF0Red`/403, Groen `ColorF1Green`/404, Geel `ColorF2Yellow`/405, Blauw `ColorF3Blue`/406, Terug = `Backspace`/8 (dus **niet** 461). Pijltjes, OK, Play/Pauze en Info kwamen niet in het rapport — nog na te gaan of de browser ze zelf afvangt (ruimtelijke navigatie).
+- **`navigator.permissions` kent `local-network-access` niet** (Chromium 112) — geen toestemmingsprompt nodig.
+
+### Gevolgen voor het ontwerp
+
+- **Ompakken volstaat voor vrijwel alle bestanden:** H.264/H.265 (ook 4K, 10-bit, HDR10) gaan ongewijzigd door; AAC, AC-3, E-AC-3, FLAC, Opus en DTS-core ook. **Geluid omzetten alleen voor TrueHD** (en vermoedelijk DTS-HD MA/DTS:X, nog niet gemeten). **Video omzetten alleen voor AV1** en voor ingebrande beeld-ondertitels.
+- **Tv-app speelt af via hls.js (MSE)** — werkt voor alle varianten en geeft de app controle over audio- en ondertitelsporen.
+- **Doelplatform voor de tv-app:** Chromium 112 op armv7l. Build-target ES2020; geen API's nieuwer dan Chromium 112; prestaties op een trage ARM-cpu bewaken (anti-doel "traag navigeren").
+- **Toetsenlaag (Titan):** Terug = keyCode 8, kleurtoetsen 403–406; pijltjes/OK/mediatoetsen nog bevestigen.
+- **Server:** PNA-preflight op alle routes met caching (`Access-Control-Max-Age`).
+- **Nog open uit de proef:** HDR visueel, geluid AC-3/E-AC-3 hoorbaar, pijltjes/OK/Play-Pauze/Info, en een controleronde in DevView (de app-omgeving) zodra die toegang er is.
+
 ## Hosting
 
 - Tv-app: statische hosting (test- en productie-URL, zoals Titan vraagt).
