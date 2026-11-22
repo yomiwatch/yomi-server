@@ -13,10 +13,13 @@ import (
 )
 
 const (
-	pinIterations = 600000
-	pinSaltLen    = 16
-	pinKeyLen     = 32
+	defaultPINIterations = 600000
+	pinSaltLen           = 16
+	pinKeyLen            = 32
 )
+
+// pinIterations is het aantal PBKDF2-iteraties; alleen tests verlagen dit.
+var pinIterations = defaultPINIterations
 
 var (
 	// ErrWrongPIN: pincode ontbreekt of klopt niet.
@@ -47,7 +50,8 @@ func derivePIN(pin string, salt []byte) ([]byte, error) {
 	return pbkdf2.Key(sha256.New, pin, salt, pinIterations, pinKeyLen)
 }
 
-// SetPIN stelt de pincode (4 cijfers) van een profiel in.
+// SetPIN stelt de pincode (4 cijfers) van een profiel in en trekt de
+// bestaande sessies van dat profiel in.
 func (s *Service) SetPIN(ctx context.Context, profileID int64, pin string) error {
 	if !validPIN(pin) {
 		return ErrInvalidPIN
@@ -60,28 +64,13 @@ func (s *Service) SetPIN(ctx context.Context, profileID int64, pin string) error
 	if err != nil {
 		return err
 	}
-	res, err := s.db.ExecContext(ctx,
-		`UPDATE profiles SET pin_hash = ?, pin_salt = ? WHERE id = ?`, hash, salt, profileID)
-	if err != nil {
-		return fmt.Errorf("pincode opslaan: %w", err)
-	}
-	if n, _ := res.RowsAffected(); n != 1 {
-		return ErrUnknownProfile
-	}
-	return nil
+	return s.setPINColumns(ctx, profileID, hash, salt)
 }
 
-// ClearPIN verwijdert de pincode van een profiel.
+// ClearPIN verwijdert de pincode van een profiel en trekt de bestaande
+// sessies van dat profiel in.
 func (s *Service) ClearPIN(ctx context.Context, profileID int64) error {
-	res, err := s.db.ExecContext(ctx,
-		`UPDATE profiles SET pin_hash = NULL, pin_salt = NULL WHERE id = ?`, profileID)
-	if err != nil {
-		return fmt.Errorf("pincode wissen: %w", err)
-	}
-	if n, _ := res.RowsAffected(); n != 1 {
-		return ErrUnknownProfile
-	}
-	return nil
+	return s.setPINColumns(ctx, profileID, nil, nil)
 }
 
 // SelectProfile kiest een profiel op een apparaat en geeft een sessietoken.
@@ -89,11 +78,15 @@ func (s *Service) ClearPIN(ctx context.Context, profileID int64) error {
 // binnen een minuut weigert het apparaat elke poging (ook de juiste) tot
 // het venster voorbij is.
 func (s *Service) SelectProfile(ctx context.Context, deviceID, profileID int64, pin string) (string, error) {
-	now := s.now()
 	key := strconv.FormatInt(deviceID, 10)
-	if s.pinFailures.blocked(key, pinLimit, now) {
+	// Reserveer de poging vóór de (trage) afleiding, zodat gelijktijdige
+	// pogingen de limiet niet kunnen omzeilen.
+	if !s.pinFailures.reserve(key, pinLimit, s.now()) {
 		return "", ErrTooManyAttempts
 	}
+	failed := false
+	defer func() { s.pinFailures.finish(key, failed, s.now()) }()
+
 	var hash, salt []byte
 	err := s.db.QueryRowContext(ctx,
 		`SELECT pin_hash, pin_salt FROM profiles WHERE id = ?`, profileID).Scan(&hash, &salt)
@@ -113,10 +106,11 @@ func (s *Service) SelectProfile(ctx context.Context, deviceID, profileID int64, 
 			ok = constantTimeEqual(got, hash) == 1
 		}
 		if !ok {
-			s.pinFailures.hit(key, pinLimit, now)
+			failed = true
 			return "", ErrWrongPIN
 		}
 	}
+	now := s.now()
 	token, th, err := newToken(sessionPrefix)
 	if err != nil {
 		return "", err
@@ -127,4 +121,26 @@ func (s *Service) SelectProfile(ctx context.Context, deviceID, profileID int64, 
 		return "", fmt.Errorf("sessie opslaan: %w", err)
 	}
 	return token, nil
+}
+
+// setPINColumns zet hash en salt (nil wist de pincode) en trekt alle
+// bestaande sessies van het profiel in.
+func (s *Service) setPINColumns(ctx context.Context, profileID int64, hash, salt []byte) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx,
+		`UPDATE profiles SET pin_hash = ?, pin_salt = ? WHERE id = ?`, hash, salt, profileID)
+	if err != nil {
+		return fmt.Errorf("pincode opslaan: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return ErrUnknownProfile
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM session_tokens WHERE profile_id = ?`, profileID); err != nil {
+		return fmt.Errorf("sessies intrekken: %w", err)
+	}
+	return tx.Commit()
 }

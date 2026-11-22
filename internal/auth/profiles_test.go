@@ -2,6 +2,7 @@ package auth
 
 import (
 	"errors"
+	"sync"
 	"testing"
 	"time"
 )
@@ -108,5 +109,87 @@ func TestSelectUnknownProfile(t *testing.T) {
 	_, dev := pairDevice(t, s, "tv")
 	if _, err := s.SelectProfile(t.Context(), dev, 999, ""); !errors.Is(err, ErrUnknownProfile) {
 		t.Fatalf("onbekend profiel: %v", err)
+	}
+}
+
+func TestPINIterationsDefault(t *testing.T) {
+	if defaultPINIterations != 600000 {
+		t.Fatalf("standaard iteraties %d, verwacht 600000", defaultPINIterations)
+	}
+}
+
+func TestConcurrentWrongPINsLimited(t *testing.T) {
+	s, d, _ := newTest(t)
+	ctx := t.Context()
+	_, dev := pairDevice(t, s, "tv")
+	p := addProfile(t, d, "A")
+	if err := s.SetPIN(ctx, p, "1234"); err != nil {
+		t.Fatal(err)
+	}
+	// Elke afleiding duurt even, zodat de pogingen echt overlappen.
+	orig := pinIterations
+	pinIterations = 200000
+	t.Cleanup(func() { pinIterations = orig })
+	if err := s.SetPIN(ctx, p, "1234"); err != nil {
+		t.Fatal(err)
+	}
+	const n = 40
+	errs := make(chan error, n)
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, err := s.SelectProfile(ctx, dev, p, "0000")
+			errs <- err
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+	wrong, many := 0, 0
+	for err := range errs {
+		switch {
+		case errors.Is(err, ErrWrongPIN):
+			wrong++
+		case errors.Is(err, ErrTooManyAttempts):
+			many++
+		default:
+			t.Errorf("onverwachte fout: %v", err)
+		}
+	}
+	if wrong > 5 || wrong+many != n {
+		t.Fatalf("%d keer ErrWrongPIN, %d keer ErrTooManyAttempts; verwacht hooguit 5 gecontroleerd", wrong, many)
+	}
+}
+
+func TestSetAndClearPINRevokeSessions(t *testing.T) {
+	s, d, _ := newTest(t)
+	ctx := t.Context()
+	_, dev := pairDevice(t, s, "tv")
+	p := addProfile(t, d, "A")
+	other := addProfile(t, d, "B")
+	sess, _ := s.SelectProfile(ctx, dev, p, "")
+	otherSess, _ := s.SelectProfile(ctx, dev, other, "")
+	if err := s.SetPIN(ctx, p, "1234"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AuthenticateToken(ctx, sess); !errors.Is(err, ErrInvalidToken) {
+		t.Fatalf("sessie na SetPIN: %v", err)
+	}
+	if _, err := s.AuthenticateToken(ctx, otherSess); err != nil {
+		t.Fatalf("sessie van ander profiel ingetrokken: %v", err)
+	}
+	sess, err := s.SelectProfile(ctx, dev, p, "1234")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ClearPIN(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AuthenticateToken(ctx, sess); !errors.Is(err, ErrInvalidToken) {
+		t.Fatalf("sessie na ClearPIN: %v", err)
 	}
 }

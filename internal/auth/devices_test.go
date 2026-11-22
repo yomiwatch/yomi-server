@@ -223,3 +223,26 @@ func TestLastSeenThrottled(t *testing.T) {
 		t.Fatalf("last_seen niet bijgewerkt: %d", seen())
 	}
 }
+
+func TestUsedLongExpiredCodeCanBeClaimedAgain(t *testing.T) {
+	s, _, c := newTest(t)
+	ctx := t.Context()
+	if err := s.RecordConnectClaim(ctx, "K7P4QX", c.now().Add(5*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Exchange(ctx, "K7P4QX", "tv", "10.0.0.1"); err != nil {
+		t.Fatal(err)
+	}
+	// Kort na verlopen blijft een gebruikte code bewaard (en blokkeert).
+	c.add(10 * time.Minute)
+	if err := s.RecordConnectClaim(ctx, "K7P4QX", c.now().Add(5*time.Minute)); err == nil {
+		t.Fatal("gebruikte code direct opnieuw geclaimd")
+	}
+	c.add(time.Hour)
+	if err := s.RecordConnectClaim(ctx, "K7P4QX", c.now().Add(5*time.Minute)); err != nil {
+		t.Fatalf("lang verlopen gebruikte code blokkeert nieuwe claim: %v", err)
+	}
+	if _, err := s.Exchange(ctx, "K7P4QX", "tv2", "10.0.0.1"); err != nil {
+		t.Fatalf("nieuwe claim inruilen: %v", err)
+	}
+}

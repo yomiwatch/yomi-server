@@ -29,6 +29,8 @@ const (
 	pinLimit      = 5  // foute pincodes per apparaat per venster
 	limitWindow   = time.Minute
 
+	usedCodeKeep = time.Hour // gebruikte codes bewaren na verlopen
+
 	lastSeenEvery = time.Minute
 	maxNameRunes  = 64
 
@@ -218,10 +220,12 @@ func (s *Service) RemoveDevice(ctx context.Context, id int64) error {
 	return nil
 }
 
-// purgeExpired ruimt verlopen, ongebruikte codes op.
+// purgeExpired ruimt verlopen, ongebruikte codes op, en gebruikte codes
+// een uur na verlopen (zodat Connect een code opnieuw kan uitgeven).
 func (s *Service) purgeExpired(ctx context.Context, now time.Time) error {
 	if _, err := s.db.ExecContext(ctx,
-		`DELETE FROM pairing_codes WHERE expires_at <= ? AND used = 0`, now.Unix()); err != nil {
+		`DELETE FROM pairing_codes WHERE (used = 0 AND expires_at <= ?) OR expires_at <= ?`,
+		now.Unix(), now.Add(-usedCodeKeep).Unix()); err != nil {
 		return fmt.Errorf("koppelcodes opruimen: %w", err)
 	}
 	return nil
@@ -278,8 +282,9 @@ type limiter struct {
 }
 
 type window struct {
-	start time.Time
-	n     int
+	start    time.Time
+	n        int
+	inflight int // gereserveerde, nog lopende pogingen (zie reserve)
 }
 
 func newLimiter() *limiter { return &limiter{m: map[string]window{}} }
@@ -298,12 +303,41 @@ func (l *limiter) hit(key string, limit int, now time.Time) bool {
 	return w.n <= limit
 }
 
-// blocked meldt of key de limiet al heeft bereikt, zonder te tellen.
-func (l *limiter) blocked(key string, limit int, now time.Time) bool {
+// reserve reserveert atomair een poging voor key: geweigerd als de
+// getelde pogingen plus de nog lopende al op limit staan. Elke geslaagde
+// reserve moet met finish worden afgesloten.
+func (l *limiter) reserve(key string, limit int, now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	w, ok := l.m[key]
-	return ok && now.Sub(w.start) < limitWindow && w.n >= limit
+	l.prune(now)
+	w := l.m[key]
+	if now.Sub(w.start) >= limitWindow {
+		w = window{start: now, inflight: w.inflight}
+	}
+	if w.n+w.inflight >= limit {
+		l.m[key] = w
+		return false
+	}
+	w.inflight++
+	l.m[key] = w
+	return true
+}
+
+// finish sluit een reservering af; count telt de poging mee (mislukt).
+func (l *limiter) finish(key string, count bool, now time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	w := l.m[key]
+	if w.inflight > 0 {
+		w.inflight--
+	}
+	if now.Sub(w.start) >= limitWindow {
+		w = window{start: now, inflight: w.inflight}
+	}
+	if count {
+		w.n++
+	}
+	l.m[key] = w
 }
 
 // prune houdt de kaart klein; alleen bij veel sleutels.
@@ -312,7 +346,7 @@ func (l *limiter) prune(now time.Time) {
 		return
 	}
 	for k, w := range l.m {
-		if now.Sub(w.start) >= limitWindow {
+		if now.Sub(w.start) >= limitWindow && w.inflight == 0 {
 			delete(l.m, k)
 		}
 	}
