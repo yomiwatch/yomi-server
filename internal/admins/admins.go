@@ -45,7 +45,8 @@ type Store struct {
 	now  func() time.Time
 	lock lockout
 
-	dummyOnce sync.Once
+	// dummyHash is checked for unknown usernames, so a sign-in for a name
+	// that does not exist costs as much as one that does.
 	dummyHash string
 }
 
@@ -54,8 +55,18 @@ func New(db *sql.DB, now func() time.Time) *Store {
 	if now == nil {
 		now = time.Now
 	}
-	return &Store{db: db, now: now, lock: lockout{m: map[string]*attempts{}}}
+	dummy, err := HashPassword("not-a-real-password")
+	if err != nil {
+		dummy = fallbackDummyHash
+	}
+	return &Store{db: db, now: now, dummyHash: dummy,
+		lock: lockout{m: map[string]*attempts{}, cap: maxLockoutKeys}}
 }
+
+// fallbackDummyHash is a fixed hash (600 000 iterations) of a password
+// nobody uses; Authenticate checks against it for unknown usernames when
+// New could not build its own dummy hash, so the cost stays the same.
+const fallbackDummyHash = "pbkdf2-sha256$600000$a/bWgkv5YhrKcCUj9DK/CQ$EwY48xLGSI9LwVjX99K9xDoSo5nj9xIobdQhPGGxfho"
 
 var usernameRE = regexp.MustCompile(`^[a-z0-9._-]{2,32}$`)
 
@@ -196,15 +207,6 @@ func (s *Store) List(ctx context.Context) ([]Admin, error) {
 	return list, rows.Err()
 }
 
-// dummy returns a hash to check against for unknown usernames, so a
-// sign-in for a name that does not exist takes as long as one that does.
-func (s *Store) dummy() string {
-	s.dummyOnce.Do(func() {
-		s.dummyHash, _ = HashPassword("not-a-real-password")
-	})
-	return s.dummyHash
-}
-
 // Authenticate checks a username and password and records the sign-in
 // time. Wrong password, unknown and invalid usernames all give
 // ErrInvalidCredentials. After lockoutMax failures for one username within
@@ -218,25 +220,37 @@ func (s *Store) Authenticate(ctx context.Context, username, password string) (Ad
 		return Admin{}, ErrInvalidCredentials
 	}
 	now := s.now()
-	if s.lock.locked(u, now) {
+	// The attempt is reserved before the (slow) password check, so
+	// concurrent attempts cannot all pass the lockout check.
+	r := s.lock.reserve(u, now)
+	if r == reserveRefused {
 		return Admin{}, ErrTooManyAttempts
+	}
+	outcome := attemptFailed
+	defer func() { s.lock.finish(u, r, outcome) }()
+	// Over-long passwords are refused before the database lookup, for
+	// existing and unknown usernames alike: checking only after the
+	// lookup would skip the PBKDF2 for existing users but not for unknown
+	// ones (dummy hash), and the timing difference would reveal which
+	// usernames exist.
+	if len(password) > MaxPasswordLen {
+		return Admin{}, ErrInvalidCredentials
 	}
 	var id int64
 	var hash string
 	err = s.db.QueryRowContext(ctx, `SELECT id, password_hash FROM admins WHERE username = ?`, u).Scan(&id, &hash)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		CheckPassword(s.dummy(), password)
-		s.lock.fail(u, now)
+		CheckPassword(s.dummyHash, password)
 		return Admin{}, ErrInvalidCredentials
 	case err != nil:
+		outcome = attemptAborted // a database error is not a failed attempt
 		return Admin{}, err
 	}
-	if len(password) > MaxPasswordLen || !CheckPassword(hash, password) {
-		s.lock.fail(u, now)
+	if !CheckPassword(hash, password) {
 		return Admin{}, ErrInvalidCredentials
 	}
-	s.lock.reset(u)
+	outcome = attemptSucceeded
 	if _, err := s.db.ExecContext(ctx, `UPDATE admins SET last_login_at = ? WHERE id = ?`, now.Unix(), id); err != nil {
 		return Admin{}, err
 	}
@@ -365,68 +379,132 @@ const (
 	maxLockoutKeys = 10000            // bound on the number of tracked usernames
 )
 
+// attempts is the lockout state of one username.
 type attempts struct {
-	start time.Time // first failure of the window
-	n     int
+	start    time.Time // start of the window (first attempt)
+	failures int       // failed attempts in the window
+	inflight int       // attempts reserved but not finished
 }
 
-// lockout counts failed sign-ins per normalized username, in memory.
+func (a *attempts) expired(now time.Time) bool { return !now.Before(a.start.Add(lockoutWindow)) }
+
+// evictable: not locked and no attempt in progress.
+func (a *attempts) evictable(now time.Time) bool {
+	return a.inflight == 0 && (a.failures < lockoutMax || a.expired(now))
+}
+
+type reservation int
+
+const (
+	reserveRefused   reservation = iota // locked: ErrTooManyAttempts
+	reserveTracked                      // counted as in flight
+	reserveUntracked                    // allowed, but the map is full of locked entries
+)
+
+// lockout counts failed sign-ins per normalized username, in memory. An
+// attempt is reserved (in flight) before the password is checked and
+// turned into a failure or a reset when it finishes, so failures plus
+// attempts in flight never exceed lockoutMax.
 type lockout struct {
 	mu        sync.Mutex
 	m         map[string]*attempts
+	cap       int
 	lastPrune time.Time
 }
 
-func (l *lockout) locked(u string, now time.Time) bool {
+func (l *lockout) reserve(u string, now time.Time) reservation {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	a, ok := l.m[u]
+	if ok && a.expired(now) {
+		a.start, a.failures = now, 0
+	}
+	if !ok {
+		if !l.makeRoom(now) {
+			// Every entry is locked or in use. Rather than unlock one of
+			// them, this name goes untracked; the per-IP limit upstream
+			// still applies.
+			return reserveUntracked
+		}
+		a = &attempts{start: now}
+		l.m[u] = a
+	}
+	if a.failures+a.inflight >= lockoutMax {
+		return reserveRefused
+	}
+	a.inflight++
+	return reserveTracked
+}
+
+type outcome int
+
+const (
+	attemptFailed    outcome = iota // counted as a failure
+	attemptSucceeded                // resets the username's counter
+	attemptAborted                  // not counted (e.g. database error)
+)
+
+// finish ends a tracked attempt.
+func (l *lockout) finish(u string, r reservation, o outcome) {
+	if r != reserveTracked {
+		return
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	a, ok := l.m[u]
 	if !ok {
-		return false
-	}
-	if !now.Before(a.start.Add(lockoutWindow)) {
-		delete(l.m, u)
-		return false
-	}
-	return a.n >= lockoutMax
-}
-
-func (l *lockout) fail(u string, now time.Time) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if a, ok := l.m[u]; ok && now.Before(a.start.Add(lockoutWindow)) {
-		a.n++
 		return
 	}
-	if len(l.m) >= maxLockoutKeys || now.Sub(l.lastPrune) >= time.Minute {
-		l.prune(now)
+	a.inflight--
+	switch o {
+	case attemptSucceeded:
+		a.failures = 0
+	case attemptFailed:
+		a.failures++
 	}
-	if len(l.m) >= maxLockoutKeys {
-		// Still full: drop the oldest window to make room.
-		var oldest string
-		var t time.Time
-		for k, a := range l.m {
-			if oldest == "" || a.start.Before(t) {
-				oldest, t = k, a.start
-			}
-		}
-		delete(l.m, oldest)
+	if a.failures == 0 && a.inflight == 0 {
+		delete(l.m, u)
 	}
-	l.m[u] = &attempts{start: now, n: 1}
 }
 
-func (l *lockout) prune(now time.Time) {
+// makeRoom makes sure a new key fits: it prunes expired entries (at most
+// once a minute unless full), then evicts the oldest evictable entry.
+// False when every entry is locked or in use.
+func (l *lockout) makeRoom(now time.Time) bool {
+	if len(l.m) >= l.cap || now.Sub(l.lastPrune) >= time.Minute {
+		for k, a := range l.m {
+			if a.inflight == 0 && a.expired(now) {
+				delete(l.m, k)
+			}
+		}
+		l.lastPrune = now
+	}
+	if len(l.m) < l.cap {
+		return true
+	}
+	var oldest string
+	var t time.Time
 	for k, a := range l.m {
-		if !now.Before(a.start.Add(lockoutWindow)) {
-			delete(l.m, k)
+		if a.evictable(now) && (oldest == "" || a.start.Before(t)) {
+			oldest, t = k, a.start
 		}
 	}
-	l.lastPrune = now
+	if oldest == "" {
+		return false
+	}
+	delete(l.m, oldest)
+	return true
 }
 
 func (l *lockout) reset(u string) {
 	l.mu.Lock()
-	delete(l.m, u)
+	if a, ok := l.m[u]; ok {
+		if a.inflight == 0 {
+			delete(l.m, u)
+		} else {
+			a.failures = 0
+		}
+	}
 	l.mu.Unlock()
 }
 

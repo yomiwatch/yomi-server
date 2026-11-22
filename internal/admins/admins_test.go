@@ -400,15 +400,116 @@ func TestLockout(t *testing.T) {
 func TestLockoutMapBounded(t *testing.T) {
 	ctx := context.Background()
 	s, c := newStore(t)
-	for i := range maxLockoutKeys + 50 {
-		s.lock.fail(fmt.Sprintf("user%d", i), c.now())
+	if s.lock.cap != maxLockoutKeys || maxLockoutKeys != 10000 {
+		t.Fatalf("cap = %d, want 10000", s.lock.cap)
 	}
-	if n := s.lock.len(); n > maxLockoutKeys {
-		t.Fatalf("lockout map has %d keys, cap %d", n, maxLockoutKeys)
+	s.lock.cap = 100
+	for i := range 150 {
+		s.Authenticate(ctx, fmt.Sprintf("user%d", i), "wrong-password")
+	}
+	if n := s.lock.len(); n > 100 {
+		t.Fatalf("lockout map has %d keys, cap 100", n)
 	}
 	c.advance(lockoutWindow)
 	s.Authenticate(ctx, "someone", "wrong-password")
 	if n := s.lock.len(); n != 1 {
 		t.Fatalf("expired entries not pruned: %d keys", n)
+	}
+}
+
+func TestLockoutConcurrent(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newStore(t)
+	// A slower hash widens the window between the lockout check and the
+	// recorded failure.
+	old := PasswordIterations
+	PasswordIterations = 100000
+	mustCreate(t, s, "jesse")
+	PasswordIterations = old
+
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	invalid, tooMany := 0, 0
+	for range 30 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := s.Authenticate(ctx, "jesse", "wrong-password")
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case errors.Is(err, ErrInvalidCredentials):
+				invalid++
+			case errors.Is(err, ErrTooManyAttempts):
+				tooMany++
+			default:
+				t.Errorf("Authenticate: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+	if invalid > lockoutMax || invalid+tooMany != 30 {
+		t.Fatalf("%d ErrInvalidCredentials, %d ErrTooManyAttempts; want at most %d invalid", invalid, tooMany, lockoutMax)
+	}
+	if _, err := s.Authenticate(ctx, "jesse", "secret-password"); !errors.Is(err, ErrTooManyAttempts) {
+		t.Fatalf("after concurrent failures: err = %v, want ErrTooManyAttempts", err)
+	}
+}
+
+func TestOverlongPassword(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newStore(t)
+	mustCreate(t, s, "jesse")
+	long := strings.Repeat("x", MaxPasswordLen+1)
+	for _, u := range []string{"jesse", "nobody"} {
+		if _, err := s.Authenticate(ctx, u, long); !errors.Is(err, ErrInvalidCredentials) {
+			t.Fatalf("%s: err = %v, want ErrInvalidCredentials", u, err)
+		}
+	}
+}
+
+func TestLockoutEvictionKeepsLocked(t *testing.T) {
+	ctx := context.Background()
+	s, c := newStore(t)
+	s.lock.cap = 3
+	lockUser := func(u string) {
+		for range lockoutMax {
+			s.Authenticate(ctx, u, "wrong-password")
+		}
+	}
+	lockUser("locked1")
+	lockUser("locked2")
+	s.Authenticate(ctx, "unlocked", "wrong-password")
+	c.advance(time.Minute)
+
+	// Full: the unlocked entry is evicted, not a locked one.
+	s.Authenticate(ctx, "newcomer", "wrong-password")
+	lockUser("newcomer")
+	for _, u := range []string{"locked1", "locked2", "newcomer"} {
+		if _, err := s.Authenticate(ctx, u, "wrong-password"); !errors.Is(err, ErrTooManyAttempts) {
+			t.Fatalf("%s: err = %v, want ErrTooManyAttempts", u, err)
+		}
+	}
+	// All entries locked: a new name is allowed but not tracked.
+	for range lockoutMax + 2 {
+		if _, err := s.Authenticate(ctx, "extra", "wrong-password"); !errors.Is(err, ErrInvalidCredentials) {
+			t.Fatalf("extra: err = %v, want ErrInvalidCredentials", err)
+		}
+	}
+	if n := s.lock.len(); n != 3 {
+		t.Fatalf("lockout map has %d keys, want 3", n)
+	}
+	if _, err := s.Authenticate(ctx, "locked1", "wrong-password"); !errors.Is(err, ErrTooManyAttempts) {
+		t.Fatalf("locked1 evicted: err = %v", err)
+	}
+}
+
+func TestDummyHashEager(t *testing.T) {
+	s, _ := newStore(t)
+	if !strings.HasPrefix(s.dummyHash, "pbkdf2-sha256$") {
+		t.Fatalf("dummy hash not built in New: %q", s.dummyHash)
+	}
+	if !strings.HasPrefix(fallbackDummyHash, "pbkdf2-sha256$600000$") {
+		t.Fatalf("fallback dummy hash = %q", fallbackDummyHash)
 	}
 }
