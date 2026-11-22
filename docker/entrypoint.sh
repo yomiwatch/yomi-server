@@ -1,7 +1,7 @@
 #!/bin/sh
 # Start yomi-server als PUID:PGID (standaard 99:100, nobody:users op Unraid).
 # De container start als root zodat bind mounts die Docker als root:root
-# aanmaakte (bijv. /tmp/yomi na elke herstart van Unraid) eerst de juiste
+# aanmaakte (bijv. een nieuwe map onder /mnt/user/appdata) eerst de juiste
 # eigenaar krijgen. Groepen van /dev/dri gaan mee voor hardwareversnelling.
 set -eu
 

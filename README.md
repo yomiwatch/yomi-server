@@ -20,15 +20,18 @@ eigen https-adres met certificaat en koppelt tv en server met een code.
 3. Paden:
    - `/mnt/user/appdata/yomi-server` → `/config`
    - je mediamap (bijv. `/mnt/user/media`) → `/media`, **alleen-lezen**
-   - `/tmp/yomi` → `/transcode` (in het geheugen). Deze map wordt bij elke start
+   - `/mnt/user/appdata/yomi-server/transcode` → `/transcode` (op de cache of de array).
+     **Niet `/tmp`:** dat staat op Unraid in het geheugen, en een HLS-sessie bewaart alle
+     segmenten tot ze stopt: bij ompakken groeit de map tot de grootte van de hele film
+     (tientallen GB bij een 4K-remux). ffmpeg leest hooguit 2× realtime, en bij minder dan
+     2 GiB vrij start er geen nieuwe sessie (`507`). Deze map wordt bij elke start
      leeggemaakt, dus gebruik een map die alleen voor Yomi is.
 4. Hardwareversnelling: laat het apparaat *GPU (/dev/dri)* staan voor Intel of AMD (zonder
    GPU kun je het verwijderen); zie [Hardwareversnelling](#hardwareversnelling).
 5. Start de container. De container start als root, zet de eigenaar van `/config` en
    `/transcode` op `PUID:PGID` (standaard `99:100`, nobody:users, zoals gebruikelijk op
    Unraid) en start de server daarna als die gebruiker. Dat is nodig omdat Docker een
-   ontbrekende hostmap als root aanmaakt, en `/tmp/yomi` verdwijnt bij elke herstart van
-   Unraid. `/config` krijgt alleen de eerste keer (of na een andere `PUID`) recursief
+   ontbrekende hostmap als root aanmaakt. `/config` krijgt alleen de eerste keer (of na een andere `PUID`) recursief
    een nieuwe eigenaar.
 
 ### Zelf bouwen
@@ -47,7 +50,8 @@ In `Dockerfile.dockerignore` staat welke bestanden niet in de bouwcontext komen 
 leest dat bestand naast de Dockerfile).
 
 Zonder Docker: `go build ./cmd/yomi-server` en draaien met de omgevingsvariabelen hieronder.
-ffmpeg en ffprobe moeten dan in het `PATH` staan.
+ffmpeg en ffprobe (versie ≥ 6.1) moeten dan in het `PATH` staan of met `YOMI_FFMPEG` en
+`YOMI_FFPROBE` worden aangewezen.
 
 ## Eerste start
 
@@ -111,7 +115,12 @@ werken altijd.
 
 Bij elke start test de server welke encoder werkt (VAAPI, QSV, NVENC of de processor).
 Het resultaat staat in het logboek (`"msg":"hardware"`). Opnieuw testen kan met
-`POST /admin/api/v1/hardware/test`.
+`POST /admin/api/v1/hardware/test` (met `Content-Type: application/json`, zoals elk
+wijzigend beheerverzoek):
+
+```sh
+curl -b jar -H 'Content-Type: application/json' -X POST $S/hardware/test
+```
 
 - **Intel / AMD:** geef `/dev/dri` door (het apparaat *GPU (/dev/dri)* in de template, of
   `--device=/dev/dri`). Het image bevat `mesa-va-drivers` (AMD) en, op amd64,
@@ -122,16 +131,45 @@ Het resultaat staat in het logboek (`"msg":"hardware"`). Opnieuw testen kan met
 - **NVIDIA:** installeer de plugin *Nvidia-Driver*, zet `--runtime=nvidia` bij
   *Extra Parameters* en voeg de variabelen `NVIDIA_VISIBLE_DEVICES=all` en
   `NVIDIA_DRIVER_CAPABILITIES=all` toe.
-- HDR naar SDR (tonemapping) gebruikt het ffmpeg-filter `zscale`. ffmpeg komt uit Debian
-  bookworm en heeft zscale, VAAPI, QSV en NVENC. Controleren:
+- ffmpeg is **jellyfin-ffmpeg 7** uit de officiële Jellyfin-repository
+  (`/usr/lib/jellyfin-ffmpeg/ffmpeg`, ook als `ffmpeg` in het `PATH`; `YOMI_FFMPEG` en
+  `YOMI_FFPROBE` wijzen ernaar). Het ffmpeg van Debian bookworm (5.1) is te oud: Yomi
+  gebruikt `-readrate_initial_burst` (≥ 6.1), tonemapping in `vpp_qsv` (≥ 6) en FLAC/DTS in
+  fMP4. jellyfin-ffmpeg heeft zscale, VAAPI, QSV (oneVPL), NVENC en een eigen
+  Intel-mediadriver.
+- HDR naar SDR (tonemapping): op de processor met `zscale` + `tonemap`, op VAAPI met
+  `tonemap_vaapi`, op QSV met `vpp_qsv`. Controleren:
 
   ```sh
-  docker exec yomi-server ffmpeg -hide_banner -filters | grep zscale
+  docker exec yomi-server ffmpeg -hide_banner -version | head -n 1   # 7.x-Jellyfin
+  docker exec yomi-server ffmpeg -hide_banner -filters | grep -E 'zscale|tonemap_vaapi|vpp_qsv'
   docker exec yomi-server ffmpeg -hide_banner -encoders | grep -E 'vaapi|qsv|nvenc'
+  docker exec yomi-server ls /usr/lib/jellyfin-ffmpeg/lib/dri    # meegeleverde VA-drivers (iHD)
   ```
 
 Er lopen maximaal 2 video-omzettingen tegelijk (`YOMI_MAX_TRANSCODES`). Ompakken en alleen
-audio omzetten tellen niet mee.
+audio omzetten tellen niet mee. HEVC wordt alleen als doel gekozen als de hardwaretest een
+werkende HEVC-encoder vond; anders H.264.
+
+### Te controleren op de Unraid-server
+
+Deze punten zijn niet op de ontwikkelmachine te testen (geen Docker, geen GPU) en moeten op
+de echte server worden nagelopen:
+
+- [ ] Het image bouwt; `ffmpeg -version` in de container toont jellyfin-ffmpeg 7.
+- [ ] De hardwaretest (`"msg":"hardware"` in het logboek) vindt VAAPI of QSV met
+      `h264: true`, en `hevc`/`tonemap` kloppen met de GPU.
+- [ ] AMD: VAAPI werkt met de drivers in het image (mesa of de meegeleverde drivers van
+      jellyfin-ffmpeg). Intel: QSV en VAAPI werken; `intel-media-va-driver-non-free` is
+      eventueel overbodig naast de meegeleverde iHD-driver.
+- [ ] 4K HEVC Main10 HDR10 → H.264 en → HEVC op de hardware haalt minstens realtime
+      (`speed=` ≥ 1x). Let op: decoderen gebeurt nu in software; alleen encoderen en
+      tonemappen op de GPU.
+- [ ] Tonemapping op de hardware (VAAPI `tonemap_vaapi`, QSV `vpp_qsv`) geeft correcte
+      kleuren en haalt realtime.
+- [ ] PGS-ondertitels inbranden op 4K haalt realtime.
+- [ ] Ompakken met FLAC- en DTS-audio in fMP4 werkt en speelt af op de tv.
+- [ ] Een lange remux in de transcodemap groeit niet sneller dan ~2× realtime.
 
 ## Poorten en paden
 
@@ -199,21 +237,35 @@ nooit met cookies.
 | `GET /items/{id}` | sessie | detail (film, serie, seizoen, aflevering) |
 | `GET /search?q=` | sessie | zoeken op titel |
 | `GET /favorites`, `PUT/DELETE /favorites/{id}` | sessie | favorieten |
-| `PUT /progress/{itemId}` `{positionS, durationS}` | sessie | voortgang (vanaf 90 % gezien) |
+| `PUT /progress/{itemId}` `{positionS, durationS, sessionId?}` | sessie | voortgang (vanaf 90 % gezien); met `sessionId` ook keepalive voor die sessie |
 | `POST /play` `{itemId, startSeconds, audioIndex, subtitleIndex}` | sessie | start een HLS-sessie → `playlistUrl`, beslissing, ondertitels |
-| `POST /play/{session}/failed` | sessie | afspelen mislukt: de volgende keer omzetten |
+| `POST /play/{session}/failed` `{stage: "video"\|"audio"}` | sessie | afspelen mislukt (`stage` weglaten = beide); 204, of 409 als er geen zwaardere stap is |
+| `POST /play/{session}/keepalive` | sessie | sessie in leven houden (204, 404 als ze al gestopt is) |
 | `DELETE /play/{session}` | sessie | sessie stoppen |
 | `GET /stream/{token}/{session}/{file}` | in het pad | playlist en fMP4-segmenten (4 s) |
 | `GET /subtitles/{fileId}/{name}` | in het pad | ondertitel als WebVTT |
 | `GET /images/{key}` | – | poster, achtergrond, logo, still |
 
-Een sessie zonder verzoeken wordt na 60 s gestopt. Spoelen buiten het al gemaakte stuk gaat
-met een nieuwe `POST /play` met `startSeconds`.
+Een sessie zonder verzoeken wordt na 60 s gestopt, of na 30 minuten als ffmpeg al klaar is
+(de playlist heeft dan `#EXT-X-ENDLIST` en de speler haalt niets meer op). **De app stuurt
+elke 30 s `POST /play/{session}/keepalive` zolang de speler pauzeert** (of
+`PUT /progress` met `sessionId`). Spoelen buiten het al gemaakte stuk gaat met een nieuwe
+`POST /play` met `startSeconds`.
+
+`POST /play` geeft `503` bij te veel video-omzettingen, `507` als de transcodemap minder
+dan 2 GiB vrij heeft en `502` als ffmpeg niet kon starten. Faalt ffmpeg op de server, dan
+probeert de server het meteen één keer met de volgende zwaardere stap (ompakken → audio
+omzetten → video omzetten); werkt dat, dan onthoudt hij die stap voor dit apparaat.
+
+Meldingen via `/failed` tellen per apparaat en per signatuur (bijv. `hevc-main10-hdr10`,
+`audio-dts`, `video-hevc`); pas vanaf **twee** meldingen (uit verschillende sessies) kiest
+de server een zwaardere stap. Wissen kan in het beheer (`DELETE /devices/{id}/failures`).
 
 ### Beheer-API (`/admin/api/v1`, poort 8096)
 
-Alleen toegankelijk met de sessiecookie die je krijgt na `login`. Wijzigende verzoeken moeten
-`Content-Type: application/json` hebben.
+Alleen toegankelijk met de sessiecookie die je krijgt na `login`. **Elk** verzoek behalve
+`GET` (dus ook `POST /hardware/test`, `POST /logout` en `DELETE`) moet
+`Content-Type: application/json` hebben, ook zonder body; anders `415`.
 
 | Verzoek | Doel |
 |---------|------|
@@ -225,6 +277,8 @@ Alleen toegankelijk met de sessiecookie die je krijgt na `login`. Wijzigende ver
 | `GET/POST /profiles`, `PUT/DELETE /profiles/{id}` | profielen |
 | `PUT/DELETE /profiles/{id}/pin` | pincode instellen / wissen |
 | `GET /devices`, `POST /devices/claim` `{code}`, `DELETE /devices/{id}` | apparaten |
+| `GET /devices/{id}/failures` | afspeelstoringen `[{signature, count, lastFailedAt, active}]` |
+| `DELETE /devices/{id}/failures` | storingen van een apparaat wissen |
 | `GET/PUT /settings` | servernaam, taal, eigen TMDB-sleutel, eigen adres |
-| `POST /hardware/test` | hardware opnieuw testen |
+| `POST /hardware/test` | hardware opnieuw testen (max. 2 min; bij time-out `504` en blijft de vorige) |
 | `GET /status` | lopende scans en afspeelsessies |
