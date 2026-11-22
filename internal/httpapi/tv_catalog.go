@@ -122,8 +122,10 @@ func (a *API) removeFavorite(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// putProgress: PUT /api/v1/progress/{itemId} {positionS, durationS}; vanaf
-// 90 % is het item gezien en verdwijnt het uit verder kijken.
+// putProgress: PUT /api/v1/progress/{itemId} {positionS, durationS,
+// sessionId?}; vanaf 90 % is het item gezien en verdwijnt het uit verder
+// kijken. Met sessionId (van dit apparaat en profiel) telt het ook als
+// keepalive voor die afspeelsessie.
 func (a *API) putProgress(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r, "itemId")
 	if !ok {
@@ -132,6 +134,7 @@ func (a *API) putProgress(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		PositionS float64 `json:"positionS"`
 		DurationS float64 `json:"durationS"`
+		SessionID string  `json:"sessionId"`
 	}
 	if !decode(w, r, &body) {
 		return
@@ -139,6 +142,12 @@ func (a *API) putProgress(w http.ResponseWriter, r *http.Request) {
 	if err := a.catalog.SaveProgress(r.Context(), profileID(r), id, body.PositionS, body.DurationS); err != nil {
 		a.catalogError(w, err)
 		return
+	}
+	if body.SessionID != "" {
+		dev, _ := auth.DeviceFromContext(r.Context())
+		if a.record(body.SessionID, dev.ID, profileID(r)) != nil {
+			a.touchSession(body.SessionID)
+		}
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

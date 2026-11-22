@@ -149,6 +149,8 @@ func (a *API) AdminHandler() http.Handler {
 	mux.Handle("GET "+p+"/devices", auth(a.listDevices))
 	mux.Handle("POST "+p+"/devices/claim", auth(a.claimDevice))
 	mux.Handle("DELETE "+p+"/devices/{id}", auth(a.deleteDevice))
+	mux.Handle("GET "+p+"/devices/{id}/failures", auth(a.listFailures))
+	mux.Handle("DELETE "+p+"/devices/{id}/failures", auth(a.clearFailures))
 
 	mux.Handle("GET "+p+"/settings", auth(a.getSettings))
 	mux.Handle("PUT "+p+"/settings", auth(a.putSettings))

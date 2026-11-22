@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -372,13 +373,25 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, a.currentSettings(r))
 }
 
+// hardwareRetestTimeout begrenst "Hardware opnieuw testen"; een variabele voor tests.
+var hardwareRetestTimeout = 2 * time.Minute
+
+// retestHardware: POST /admin/api/v1/hardware/test. De test loopt los van
+// het verzoek (een gesloten browsertab breekt hem niet af) met een limiet
+// van twee minuten; is die verstreken, dan blijft de vorige hardware.
 func (a *API) retestHardware(w http.ResponseWriter, r *http.Request) {
 	if a.cfg.RetestHardware == nil {
 		writeError(w, http.StatusServiceUnavailable, "hardware testen is niet beschikbaar")
 		return
 	}
-	h := a.cfg.RetestHardware(r.Context())
-	if err := hw.Save(r.Context(), a.db, h); err != nil {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), hardwareRetestTimeout)
+	defer cancel()
+	h := a.cfg.RetestHardware(ctx)
+	if ctx.Err() != nil { // half afgemaakte test: zou ten onrechte "cpu" geven
+		writeError(w, http.StatusGatewayTimeout, "de hardwaretest duurde te lang; de vorige instelling blijft in gebruik")
+		return
+	}
+	if err := hw.Save(ctx, a.db, h); err != nil {
 		a.internal(w, err)
 		return
 	}
@@ -386,6 +399,82 @@ func (a *API) retestHardware(w http.ResponseWriter, r *http.Request) {
 	a.hardware = h
 	a.mu.Unlock()
 	writeJSON(w, http.StatusOK, h)
+}
+
+// --- afspeelstoringen ---
+
+type failureJSON struct {
+	Signature    string     `json:"signature"`
+	Count        int        `json:"count"`
+	LastFailedAt *time.Time `json:"lastFailedAt"` // null: van vóór deze versie
+	Active       bool       `json:"active"`       // telt mee bij de afspeelbeslissing
+}
+
+func (a *API) deviceExists(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return 0, false
+	}
+	var one int
+	err := a.db.QueryRowContext(r.Context(), `SELECT 1 FROM devices WHERE id = ?`, id).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "apparaat niet gevonden")
+		return 0, false
+	}
+	if err != nil {
+		a.internal(w, err)
+		return 0, false
+	}
+	return id, true
+}
+
+// listFailures: GET /admin/api/v1/devices/{id}/failures.
+func (a *API) listFailures(w http.ResponseWriter, r *http.Request) {
+	id, ok := a.deviceExists(w, r)
+	if !ok {
+		return
+	}
+	rows, err := a.db.QueryContext(r.Context(), `SELECT signature, count, last_failed FROM play_failures
+		WHERE device_id = ? ORDER BY signature`, id)
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	defer rows.Close()
+	out := []failureJSON{}
+	for rows.Next() {
+		var f failureJSON
+		var last int64
+		if err := rows.Scan(&f.Signature, &f.Count, &last); err != nil {
+			a.internal(w, err)
+			return
+		}
+		if last > 0 {
+			t := time.Unix(last, 0).UTC()
+			f.LastFailedAt = &t
+		}
+		f.Active = f.Count >= failureThreshold
+		out = append(out, f)
+	}
+	if err := rows.Err(); err != nil {
+		a.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// clearFailures: DELETE /admin/api/v1/devices/{id}/failures wist alle
+// storingen van een apparaat; daarna wordt weer zo licht mogelijk afgespeeld.
+func (a *API) clearFailures(w http.ResponseWriter, r *http.Request) {
+	id, ok := a.deviceExists(w, r)
+	if !ok {
+		return
+	}
+	if _, err := a.db.ExecContext(r.Context(), `DELETE FROM play_failures WHERE device_id = ?`, id); err != nil {
+		a.internal(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // --- status ---

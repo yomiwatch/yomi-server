@@ -18,9 +18,14 @@ var schemaV1 string
 //go:embed schema_v2.sql
 var schemaV2 string
 
+// schemaV3: tijdstip van de laatste afspeelstoring (unix-seconden).
+//
+//go:embed schema_v3.sql
+var schemaV3 string
+
 // migrations[i] brengt het schema van versie i naar versie i+1.
 // Voeg nieuwe migraties onderaan toe; pas bestaande nooit aan.
-var migrations = []string{schemaV1, schemaV2}
+var migrations = []string{schemaV1, schemaV2, schemaV3}
 
 // Open opent (en migreert) de database op path. ":memory:" geeft een
 // database in het geheugen.

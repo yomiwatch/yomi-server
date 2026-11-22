@@ -103,8 +103,10 @@ func TestPlayBusyAndNotReady(t *testing.T) {
 	e.player.readyErr = errors.New("ffmpeg stopte")
 	w = e.do(e.tv, "POST", "/api/v1/play", map[string]any{"itemId": item}, withBearer(sesTok))
 	wantStatus(t, w, http.StatusBadGateway)
-	if len(e.player.stopped) != 1 {
-		t.Fatal("sessie die niet klaar kwam is niet gestopt")
+	wantFout(t, w)
+	// Eén nieuwe poging met een zwaardere stap; beide sessies gestopt.
+	if e.player.startCount() != 2 || len(e.player.stopped) != 2 {
+		t.Fatalf("starts = %d, gestopt = %v", e.player.startCount(), e.player.stopped)
 	}
 }
 
@@ -145,20 +147,41 @@ func TestPlayFailedRecordsSignature(t *testing.T) {
 	e := newEnv(t)
 	_, sesTok, _ := e.tvSession()
 	item, _ := e.film("Alpha", probeH264, "")
-	p := e.play(sesTok, item, 0)
-	wantStatus(t, e.do(e.tv, "POST", "/api/v1/play/"+p.SessionID+"/failed", map[string]string{"stage": "video"}, withBearer(sesTok)), http.StatusNoContent)
-	var sig string
-	var n int
-	if err := e.db.QueryRow(`SELECT signature, count FROM play_failures`).Scan(&sig, &n); err != nil {
-		t.Fatal(err)
+	fail := func(session string) {
+		t.Helper()
+		wantStatus(t, e.do(e.tv, "POST", "/api/v1/play/"+session+"/failed", map[string]string{"stage": "video"}, withBearer(sesTok)), http.StatusNoContent)
 	}
-	if sig != "h264" || n != 1 {
-		t.Fatalf("signatuur = %q × %d", sig, n)
+	count := func() int {
+		t.Helper()
+		var sig string
+		var n int
+		if err := e.db.QueryRow(`SELECT signature, count FROM play_failures`).Scan(&sig, &n); err != nil {
+			t.Fatal(err)
+		}
+		if sig != "h264" {
+			t.Fatalf("signatuur = %q", sig)
+		}
+		return n
+	}
+	p := e.play(sesTok, item, 0)
+	fail(p.SessionID)
+	fail(p.SessionID) // dezelfde sessie telt één keer
+	if n := count(); n != 1 {
+		t.Fatalf("count = %d, wil 1", n)
+	}
+	// Eén melding is nog geen bewijs: weer ompakken.
+	p = e.play(sesTok, item, 0)
+	if d := e.player.lastCall(t).d; d.Method != "ompakken" {
+		t.Fatalf("na één melding methode = %q", d.Method)
+	}
+	fail(p.SessionID)
+	if n := count(); n != 2 {
+		t.Fatalf("count = %d, wil 2", n)
 	}
 	// Volgende poging: video omzetten.
 	p = e.play(sesTok, item, 0) // stopt de vorige sessie
 	if d := e.player.lastCall(t).d; d.Method != "video" {
-		t.Fatalf("na melding methode = %q", d.Method)
+		t.Fatalf("na twee meldingen methode = %q", d.Method)
 	}
 	wantStatus(t, e.do(e.tv, "POST", "/api/v1/play/"+p.SessionID+"/failed", map[string]string{"stage": "x"}, withBearer(sesTok)), http.StatusBadRequest)
 	wantStatus(t, e.do(e.tv, "POST", "/api/v1/play/onbekend/failed", map[string]string{}, withBearer(sesTok)), http.StatusNotFound)

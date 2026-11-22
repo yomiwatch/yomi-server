@@ -14,6 +14,7 @@ import (
 
 	"github.com/flowan/yomi-server/internal/auth"
 	"github.com/flowan/yomi-server/internal/catalog"
+	"github.com/flowan/yomi-server/internal/hw"
 	"github.com/flowan/yomi-server/internal/play"
 	"github.com/flowan/yomi-server/internal/probe"
 )
@@ -34,6 +35,29 @@ type playRecord struct {
 	decision  play.Decision
 	info      probe.Info
 	started   time.Time
+	reported  map[string]bool // signaturen die deze sessie al meldde (onder API.mu)
+}
+
+// notReadyError: de sessie startte maar ffmpeg leverde geen playlist.
+type notReadyError struct{ err error }
+
+func (e notReadyError) Error() string { return "sessie niet klaar: " + e.err.Error() }
+
+// startReady start een sessie en wacht op de playlist; lukt dat niet, dan
+// wordt de sessie gestopt en is de fout een notReadyError.
+func (a *API) startReady(ctx context.Context, path string, d play.Decision, startS float64, h hw.Hardware) (Stream, error) {
+	s, err := a.cfg.Player.Start(ctx, path, d, startS, h)
+	if err != nil {
+		return nil, err
+	}
+	wctx, cancel := context.WithTimeout(ctx, readyTimeout)
+	err = s.WaitReady(wctx)
+	cancel()
+	if err != nil {
+		a.cfg.Player.Stop(s.SessionID())
+		return nil, notReadyError{err}
+	}
+	return s, nil
 }
 
 func bearerToken(r *http.Request) string {
@@ -117,31 +141,55 @@ func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 		req.SubtitleIndex = *body.SubtitleIndex
 	}
 	hwInfo := a.currentHardware()
-	req.HWVideo = hwInfo.Kind != "" && hwInfo.Kind != "cpu"
+	hwVideo := hwInfo.Kind != "" && hwInfo.Kind != "cpu" && hwInfo.H264
+	req.HWVideo, req.HWHEVC = hwVideo, hwVideo && hwInfo.HEVC
+	if !hwVideo {
+		hwInfo = hw.Hardware{Kind: "cpu"}
+	}
 	failures, err := a.deviceFailures(ctx, dev.ID)
 	if err != nil {
 		a.internal(w, err)
 		return
 	}
-	d := play.Decide(file.Info, a.deviceCapabilities(ctx, dev.ID), req, failures)
+	caps := a.deviceCapabilities(ctx, dev.ID)
+	d := play.Decide(file.Info, caps, req, failures)
 	a.stopSessionsOf(dev.ID, prof.ID)
 
-	s, err := a.cfg.Player.Start(ctx, file.Path, d, body.StartSeconds, hwInfo)
-	if errors.Is(err, play.ErrBusy) {
+	s, err := a.startReady(ctx, file.Path, d, body.StartSeconds, hwInfo)
+	var nr notReadyError
+	if errors.As(err, &nr) {
+		a.log.Warn("afspelen starten mislukt", "item", body.ItemID, "methode", d.Method, "err", nr.err)
+		// ffmpeg faalde op de server: één nieuwe poging met de volgende
+		// zwaardere stap. Werkt die, dan is dat zeker en wordt de stap voor
+		// dit apparaat onthouden (count 2). Faalt ook die, dan ligt het aan
+		// het bestand en wordt niets onthouden.
+		if sig := serverFailureSignature(d, file.Info); sig != "" {
+			d2 := play.Decide(file.Info, caps, req, append(slices.Clone(failures), sig))
+			if d2.Method != d.Method || d2.VideoCodec != d.VideoCodec || d2.AudioCodec != d.AudioCodec {
+				s, err = a.startReady(ctx, file.Path, d2, body.StartSeconds, hwInfo)
+				if err == nil {
+					d = d2
+					if rerr := a.recordFailure(ctx, dev.ID, sig, true); rerr != nil {
+						a.log.Warn("afspeelstoring opslaan mislukt", "err", rerr)
+					}
+				} else if errors.As(err, &nr) {
+					a.log.Warn("ook zwaardere afspeelstap mislukt", "item", body.ItemID, "methode", d2.Method, "err", nr.err)
+				}
+			}
+		}
+	}
+	switch {
+	case errors.Is(err, play.ErrBusy):
 		writeError(w, http.StatusServiceUnavailable, err.Error())
 		return
-	}
-	if err != nil {
-		a.internal(w, fmt.Errorf("sessie starten: %w", err))
+	case errors.Is(err, play.ErrNoSpace):
+		writeError(w, http.StatusInsufficientStorage, err.Error())
 		return
-	}
-	wctx, cancel := context.WithTimeout(ctx, readyTimeout)
-	err = s.WaitReady(wctx)
-	cancel()
-	if err != nil {
-		a.cfg.Player.Stop(s.SessionID())
-		a.log.Warn("afspelen starten mislukt", "item", body.ItemID, "methode", d.Method, "err", err)
-		writeError(w, http.StatusBadGateway, "afspelen kon niet worden gestart")
+	case errors.As(err, &nr):
+		writeError(w, http.StatusBadGateway, "afspelen kon niet worden gestart: ffmpeg gaf een fout bij dit bestand")
+		return
+	case err != nil:
+		a.internal(w, fmt.Errorf("sessie starten: %w", err))
 		return
 	}
 
@@ -201,8 +249,13 @@ func (a *API) stopSessionsOf(deviceID, profileID int64) {
 	}
 }
 
+// failureThreshold: zoveel meldingen van de app zijn nodig voordat een
+// signatuur telt; één melding kan toeval zijn (netwerk, app). Storingen
+// die de server zelf ziet, krijgen meteen deze waarde.
+const failureThreshold = 2
+
 func (a *API) deviceFailures(ctx context.Context, deviceID int64) ([]string, error) {
-	rows, err := a.db.QueryContext(ctx, `SELECT signature FROM play_failures WHERE device_id = ? AND count > 0`, deviceID)
+	rows, err := a.db.QueryContext(ctx, `SELECT signature FROM play_failures WHERE device_id = ? AND count >= ?`, deviceID, failureThreshold)
 	if err != nil {
 		return nil, err
 	}
@@ -247,22 +300,21 @@ func (a *API) ownRecord(w http.ResponseWriter, r *http.Request) *playRecord {
 
 // failureSignatures geeft de signaturen van wat de tv ongewijzigd (of als
 // zware omzetting) kreeg en dus kan falen. stage "" = video en audio.
-func failureSignatures(rec *playRecord, stage string) []string {
+func failureSignatures(d play.Decision, info probe.Info, stage string) []string {
 	var out []string
-	d := rec.decision
 	if stage == "" || stage == "video" {
 		switch {
 		case d.VideoCopy:
-			out = append(out, play.VideoSignature(rec.info.Video))
+			out = append(out, play.VideoSignature(info.Video))
 		case d.VideoCodec == "hevc":
 			out = append(out, "video-hevc")
 		}
 	}
 	if stage == "" || stage == "audio" {
-		i := slices.IndexFunc(rec.info.Audio, func(x probe.Audio) bool { return x.Index == d.AudioIndex })
+		i := slices.IndexFunc(info.Audio, func(x probe.Audio) bool { return x.Index == d.AudioIndex })
 		switch {
 		case d.AudioCodec == "copy" && i >= 0:
-			out = append(out, play.AudioSignature(rec.info.Audio[i]))
+			out = append(out, play.AudioSignature(info.Audio[i]))
 		case d.AudioCodec == "eac3":
 			out = append(out, "audio-eac3")
 		}
@@ -270,9 +322,45 @@ func failureSignatures(rec *playRecord, stage string) []string {
 	return out
 }
 
+// serverFailureSignature kiest bij een ffmpeg-fout op de server één
+// signatuur: de lichtste volgende stap (eerst de HEVC-encoder, dan audio,
+// dan video), zodat één fout niet meteen alles zwaarder maakt. "" = er is
+// geen zwaardere stap.
+func serverFailureSignature(d play.Decision, info probe.Info) string {
+	if d.VideoCodec == "hevc" {
+		return "video-hevc"
+	}
+	if s := failureSignatures(d, info, "audio"); len(s) > 0 {
+		return s[0]
+	}
+	if s := failureSignatures(d, info, "video"); len(s) > 0 {
+		return s[0]
+	}
+	return ""
+}
+
+// recordFailure telt een storing voor een apparaat. Een melding van de app
+// telt één op; een storing die de server zelf zag, is zeker en krijgt
+// meteen failureThreshold.
+func (a *API) recordFailure(ctx context.Context, deviceID int64, sig string, server bool) error {
+	q := `INSERT INTO play_failures(device_id, signature, count, last_failed) VALUES(?, ?, 1, ?)
+		ON CONFLICT(device_id, signature) DO UPDATE SET count = count + 1, last_failed = excluded.last_failed`
+	args := []any{deviceID, sig, a.now().Unix()}
+	if server {
+		q = `INSERT INTO play_failures(device_id, signature, count, last_failed) VALUES(?, ?, ?, ?)
+			ON CONFLICT(device_id, signature) DO UPDATE SET count = max(count, excluded.count), last_failed = excluded.last_failed`
+		args = []any{deviceID, sig, failureThreshold, a.now().Unix()}
+	}
+	_, err := a.db.ExecContext(ctx, q, args...)
+	return err
+}
+
 // playFailed: POST /api/v1/play/{session}/failed {stage: "video"|"audio"}
-// onthoudt voor dit apparaat wat niet werkte, zodat het volgende verzoek
-// een zwaardere stap kiest.
+// (stage weglaten = beide) onthoudt voor dit apparaat wat niet werkte. Een
+// signatuur telt pas vanaf twee meldingen (uit verschillende sessies; een
+// sessie telt één keer), daarna kiest het volgende verzoek een zwaardere
+// stap. Is er geen zwaardere stap meer (video al H.264, audio al omgezet),
+// dan 409.
 func (a *API) playFailed(w http.ResponseWriter, r *http.Request) {
 	rec := a.ownRecord(w, r)
 	if rec == nil {
@@ -288,14 +376,56 @@ func (a *API) playFailed(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, `stage moet "video" of "audio" zijn`)
 		return
 	}
-	for _, sig := range failureSignatures(rec, body.Stage) {
-		if _, err := a.db.ExecContext(r.Context(), `INSERT INTO play_failures(device_id, signature, count) VALUES(?, ?, 1)
-			ON CONFLICT(device_id, signature) DO UPDATE SET count = count + 1`, rec.deviceID, sig); err != nil {
+	sigs := failureSignatures(rec.decision, rec.info, body.Stage)
+	if len(sigs) == 0 {
+		writeError(w, http.StatusConflict, "geen zwaardere afspeelstap beschikbaar")
+		return
+	}
+	var todo []string
+	a.mu.Lock()
+	if rec.reported == nil {
+		rec.reported = map[string]bool{}
+	}
+	for _, sig := range sigs {
+		if !rec.reported[sig] {
+			rec.reported[sig] = true
+			todo = append(todo, sig)
+		}
+	}
+	a.mu.Unlock()
+	for _, sig := range todo {
+		if err := a.recordFailure(r.Context(), rec.deviceID, sig, false); err != nil {
 			a.internal(w, err)
 			return
 		}
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// keepalive: POST /api/v1/play/{session}/keepalive houdt een sessie in
+// leven. De app stuurt dit elke 30 s zolang de speler pauzeert: een klare
+// playlist (ENDLIST) wordt dan niet meer opgehaald, en een sessie zonder
+// verzoeken wordt na 60 s (lopend) of 30 minuten (klaar) opgeruimd.
+func (a *API) keepalive(w http.ResponseWriter, r *http.Request) {
+	rec := a.ownRecord(w, r)
+	if rec == nil {
+		return
+	}
+	if !a.touchSession(rec.sessionID) {
+		writeError(w, http.StatusNotFound, "afspeelsessie is gestopt")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// touchSession markeert een sessie als gebruikt; false als de speler haar
+// al heeft opgeruimd.
+func (a *API) touchSession(sessionID string) bool {
+	if _, ok := a.cfg.Player.Get(sessionID); !ok {
+		a.forget(sessionID)
+		return false
+	}
+	return true
 }
 
 func (a *API) stopPlay(w http.ResponseWriter, r *http.Request) {

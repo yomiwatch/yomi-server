@@ -1,0 +1,1 @@
+ALTER TABLE play_failures ADD COLUMN last_failed INTEGER NOT NULL DEFAULT 0;

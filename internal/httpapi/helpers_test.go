@@ -50,6 +50,7 @@ type startCall struct {
 	path   string
 	d      play.Decision
 	startS float64
+	hw     hw.Hardware
 }
 
 type fakePlayer struct {
@@ -61,6 +62,9 @@ type fakePlayer struct {
 	sessions map[string]*fakeStream
 	startErr error
 	readyErr error
+	// readyErrs geeft per Start (op volgorde) de fout van WaitReady; daarna geldt readyErr.
+	readyErrs []error
+	gets      []string
 }
 
 type fakeStream struct {
@@ -88,13 +92,17 @@ func (p *fakePlayer) Start(ctx context.Context, path string, d play.Decision, st
 		return nil, p.startErr
 	}
 	p.n++
-	p.calls = append(p.calls, startCall{path, d, startS})
+	p.calls = append(p.calls, startCall{path, d, startS, h})
 	id := "sess" + string(rune('a'+p.n))
 	dir := filepath.Join(p.dir, id)
 	os.MkdirAll(dir, 0o755)
 	os.WriteFile(filepath.Join(dir, "index.m3u8"), []byte("#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\nseg0.m4s\n"), 0o644)
 	os.WriteFile(filepath.Join(dir, "seg0.m4s"), []byte("segment"), 0o644)
-	s := &fakeStream{id: id, dir: dir, readyErr: p.readyErr}
+	readyErr := p.readyErr
+	if len(p.readyErrs) > 0 {
+		readyErr, p.readyErrs = p.readyErrs[0], p.readyErrs[1:]
+	}
+	s := &fakeStream{id: id, dir: dir, readyErr: readyErr}
 	p.sessions[id] = s
 	return s, nil
 }
@@ -102,6 +110,7 @@ func (p *fakePlayer) Start(ctx context.Context, path string, d play.Decision, st
 func (p *fakePlayer) Get(id string) (Stream, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.gets = append(p.gets, id)
 	s, ok := p.sessions[id]
 	if !ok {
 		return nil, false
@@ -284,6 +293,27 @@ func withBearer(tok string) reqOpt {
 func withCookie(c *http.Cookie) reqOpt { return func(r *http.Request) { r.AddCookie(c) } }
 func withRemote(addr string) reqOpt    { return func(r *http.Request) { r.RemoteAddr = addr } }
 func withHeader(k, v string) reqOpt    { return func(r *http.Request) { r.Header.Set(k, v) } }
+func withContext(ctx context.Context) reqOpt {
+	return func(r *http.Request) { *r = *r.WithContext(ctx) }
+}
+
+func (p *fakePlayer) getCount(id string) int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	n := 0
+	for _, g := range p.gets {
+		if g == id {
+			n++
+		}
+	}
+	return n
+}
+
+func (p *fakePlayer) startCount() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.calls)
+}
 
 func (e *env) do(h http.Handler, method, path string, body any, opts ...reqOpt) *httptest.ResponseRecorder {
 	e.t.Helper()

@@ -44,6 +44,7 @@ func (a *API) TVHandler() http.Handler {
 
 	mux.Handle("POST /api/v1/play", ses(a.startPlay))
 	mux.Handle("POST /api/v1/play/{session}/failed", ses(a.playFailed))
+	mux.Handle("POST /api/v1/play/{session}/keepalive", ses(a.keepalive))
 	mux.Handle("DELETE /api/v1/play/{session}", ses(a.stopPlay))
 	// Token in de URL: HLS-spelers en <track> sturen geen headers mee.
 	mux.HandleFunc("GET /api/v1/stream/{token}/{session}/{file}", a.stream)
@@ -216,13 +217,30 @@ func normalizeCodecs(in []string) []string {
 	return out
 }
 
+// capsOrDefault normaliseert de codeclijsten; een lege lijst betekent de
+// standaard uit de tv-proef voor dat deel (een tv zonder video of audio
+// bestaat niet).
+func capsOrDefault(video, audio []string) ([]string, []string) {
+	video, audio = normalizeCodecs(video), normalizeCodecs(audio)
+	def := play.DefaultCapabilities()
+	if len(video) == 0 {
+		video = def.Video
+	}
+	if len(audio) == 0 {
+		audio = def.Audio
+	}
+	return video, audio
+}
+
+// putCapabilities: PUT /api/v1/capabilities {video, audio, hdr10, hlg,
+// dolbyVision, maxWidth}. Een lege video- of audiolijst = standaard.
 func (a *API) putCapabilities(w http.ResponseWriter, r *http.Request) {
 	d, _ := auth.DeviceFromContext(r.Context())
 	var c capsJSON
 	if !decode(w, r, &c) {
 		return
 	}
-	c.Video, c.Audio = normalizeCodecs(c.Video), normalizeCodecs(c.Audio)
+	c.Video, c.Audio = capsOrDefault(c.Video, c.Audio)
 	c.MaxWidth = max(c.MaxWidth, 0)
 	b, _ := json.Marshal(c)
 	if _, err := a.db.ExecContext(r.Context(), `UPDATE devices SET capabilities_json = ? WHERE id = ?`, string(b), d.ID); err != nil {
@@ -241,6 +259,7 @@ func (a *API) deviceCapabilities(ctx context.Context, deviceID int64) play.Capab
 	if s == "" || json.Unmarshal([]byte(s), &c) != nil {
 		return play.DefaultCapabilities()
 	}
-	return play.Capabilities{Video: normalizeCodecs(c.Video), Audio: normalizeCodecs(c.Audio),
+	video, audio := capsOrDefault(c.Video, c.Audio)
+	return play.Capabilities{Video: video, Audio: audio,
 		HDR10: c.HDR10, HLG: c.HLG, DolbyVision: c.DolbyVision, MaxWidth: c.MaxWidth}
 }
