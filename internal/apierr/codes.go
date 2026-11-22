@@ -49,6 +49,8 @@ const (
 
 	// CodeInvalidStartPosition (400): startSeconds is negative or not a number.
 	CodeInvalidStartPosition = "invalid_start_position"
+	// CodeAgeRestricted (403): the title is above the profile's age limit (or has no rating).
+	CodeAgeRestricted = "age_restricted"
 	// CodeFileUnreadable (409): the item's file could not be read properly by ffprobe.
 	CodeFileUnreadable = "file_unreadable"
 	// CodeTranscoderBusy (503): too many concurrent video transcodes.

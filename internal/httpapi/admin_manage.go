@@ -188,7 +188,9 @@ func (a *API) updateProfile(w http.ResponseWriter, r *http.Request) {
 			a.pinError(w, err) // maps ErrUnknownProfile to 404
 			return
 		}
-		a.stopForeignPlays(r.Context())
+	}
+	if b.HouseholdID != nil || b.MaxAge != nil {
+		a.stopDisallowedPlays(r.Context())
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -343,7 +345,7 @@ func (a *API) updateDevice(w http.ResponseWriter, r *http.Request) {
 			a.internal(w, err)
 			return
 		}
-		a.stopForeignPlays(ctx)
+		a.stopDisallowedPlays(ctx)
 	}
 	ds, err := a.adminDevices(ctx, "WHERE id = ?", id)
 	if err != nil {

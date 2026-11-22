@@ -241,6 +241,13 @@ PG and TV-Y7 → 6, TV-PG → 9, PG-13 → 12, TV-14 → 14, R and TV-MA → 16,
 Ratings that are missing are looked up again after each scan (50 at a time). An
 administrator can set a rating by hand (`PUT /admin/api/v1/items/{id}/rating`); that
 one always wins over TMDB's. Seasons and episodes use the rating of their series.
+A profile with an age limit (`maxAge`) only sees titles whose rating is known and at most
+that limit, on every TV route: home, overviews, search, favourites, detail and up next
+leave other titles out (a direct id answers `404 item_not_found`, also for favourites and
+progress), `POST /play` answers `403 age_restricted` and their subtitles `404
+subtitle_not_found`. Favourites and progress from before the limit stay stored but hidden.
+Changing a profile's limit or a title's rating stops running playback that is no longer
+allowed. Profiles without a limit see everything.
 This product uses the TMDB API but is not endorsed or certified by TMDB.
 
 ### Log
@@ -397,6 +404,7 @@ TV API:
 | `not_favoritable` | 400 | only movies and series can be favourites |
 | `image_not_found` | 404 | unknown image key |
 | `invalid_start_position` | 400 | `startSeconds` negative or not a number |
+| `age_restricted` | 403 | the title is above the profile's age limit, or has no age rating while the profile has a limit |
 | `file_unreadable` | 409 | the file could not be read properly (ffprobe failed, or no video stream) |
 | `transcoder_busy` | 503 | too many concurrent video transcodes |
 | `transcode_dir_full` | 507 | less than 2 GiB free in the transcode folder |

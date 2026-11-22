@@ -488,6 +488,7 @@ func (a *API) setItemRating(w http.ResponseWriter, r *http.Request) {
 		a.internal(w, err)
 		return
 	}
+	a.stopDisallowedPlays(r.Context())
 	if it, ok := a.adminItem(w, r.Context(), id); ok {
 		writeJSON(w, http.StatusOK, it)
 	}

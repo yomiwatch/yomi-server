@@ -142,6 +142,13 @@ func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 		a.internal(w, err)
 		return
 	}
+	if ok, err := a.catalog.Allowed(ctx, prof.ID, body.ItemID); err != nil {
+		a.internal(w, err)
+		return
+	} else if !ok {
+		writeError(w, http.StatusForbidden, apierr.CodeAgeRestricted, "this title is not available for this profile")
+		return
+	}
 	if file.Problem != "" || file.Info.Video.Codec == "" {
 		writeError(w, http.StatusConflict, apierr.CodeFileUnreadable, "this file cannot be played: it could not be read properly")
 		return

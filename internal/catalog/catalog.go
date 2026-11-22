@@ -162,26 +162,45 @@ type File struct {
 // matches what PlayableFile considers usable.
 const goodFile = `fl.problem = '' AND fl.probe_json != ''`
 
-// playableCond: movie or episode i with at least one usable file.
-const playableCond = `EXISTS (SELECT 1 FROM files fl WHERE fl.item_id = i.id AND ` + goodFile + `)`
+// profileMaxAge: the age limit of profile @pid (NULL: no limit).
+const profileMaxAge = `(SELECT pa.max_age FROM profiles pa WHERE pa.id = @pid)`
 
-// playableEp: episode e with at least one usable file.
-const playableEp = `EXISTS (SELECT 1 FROM files fl WHERE fl.item_id = e.id AND ` + goodFile + `)`
+// ageOK returns the age condition for item alias x and profile @pid: true
+// if the profile has no age limit, or if the effective rating (manual
+// override, else TMDB) of the item's root is known and at most the limit.
+// The root is the item itself for a movie or series and its series for a
+// season or episode, so a series is visible or hidden as a whole.
+func ageOK(x string) string {
+	root := `CASE ` + x + `.kind WHEN 'season' THEN ` + x + `.parent_id
+		WHEN 'episode' THEN COALESCE((SELECT rs.parent_id FROM items rs WHERE rs.id = ` + x + `.parent_id AND rs.kind = 'season'), ` + x + `.parent_id)
+		ELSE ` + x + `.id END`
+	return `(` + profileMaxAge + ` IS NULL OR COALESCE((SELECT COALESCE(r.rating_override, r.rating) FROM items r
+		WHERE r.id = ` + root + `) <= ` + profileMaxAge + `, 0))`
+}
 
-// visibleCond: what the TV shows: movies and episodes with a usable file,
-// series and seasons with at least one such episode.
-const visibleCond = `(CASE WHEN i.kind IN ('series', 'season') THEN EXISTS (SELECT 1 ` + episodesOf + `) ELSE ` + playableCond + ` END)`
+// playableCond: movie or episode i with at least one usable file, allowed
+// for profile @pid.
+var playableCond = ageOK("i") + ` AND EXISTS (SELECT 1 FROM files fl WHERE fl.item_id = i.id AND ` + goodFile + `)`
+
+// playableEp: episode e with at least one usable file, allowed for
+// profile @pid.
+var playableEp = ageOK("e") + ` AND EXISTS (SELECT 1 FROM files fl WHERE fl.item_id = e.id AND ` + goodFile + `)`
+
+// visibleCond: what the TV shows profile @pid: movies and episodes with a
+// usable file, series and seasons with at least one such episode, all
+// within the profile's age limit.
+var visibleCond = `(` + ageOK("i") + ` AND (CASE WHEN i.kind IN ('series', 'season') THEN EXISTS (SELECT 1 ` + episodesOf + `) ELSE ` + playableCond + ` END))`
 
 // sortAdded: for a series the newest episode counts.
 const sortAdded = `(CASE WHEN i.kind = 'series' THEN COALESCE((SELECT MAX(e.added_at) FROM items e
 	JOIN items s2 ON e.parent_id = s2.id WHERE s2.parent_id = i.id), i.added_at) ELSE i.added_at END)`
 
-// episodesOf: playable episodes of series or season i.
-const episodesOf = `FROM items e WHERE e.kind = 'episode' AND (e.parent_id = i.id
+// episodesOf: playable episodes of series or season i (for profile @pid).
+var episodesOf = `FROM items e WHERE e.kind = 'episode' AND (e.parent_id = i.id
 	OR e.parent_id IN (SELECT s3.id FROM items s3 WHERE s3.parent_id = i.id AND s3.kind = 'season'))
 	AND ` + playableEp
 
-const baseSelect = `SELECT i.id, i.kind, i.title, COALESCE(i.year, 0), i.overview, i.season, i.episode,
+var baseSelect = `SELECT i.id, i.kind, i.title, COALESCE(i.year, 0), i.overview, i.season, i.episode,
 	COALESCE(i.parent_id, 0), i.added_at, i.poster, i.backdrop, i.logo, i.still,
 	COALESCE(sr.id, 0), COALESCE(sr.title, ''), COALESCE(sr.poster, ''), COALESCE(sr.backdrop, ''), COALESCE(sr.logo, ''),
 	p.position_s, p.duration_s, p.watched, COALESCE(p.updated_at, 0), fav.item_id IS NOT NULL,
@@ -346,7 +365,7 @@ func (c *Catalog) Search(ctx context.Context, profileID int64, q string) ([]Item
 // the file that is played), a series with seasons and the next episode, a
 // season with episodes.
 func (c *Catalog) Detail(ctx context.Context, profileID, id int64) (Detail, error) {
-	items, err := c.query(ctx, profileID, `WHERE i.id = ?`, id)
+	items, err := c.query(ctx, profileID, `WHERE i.id = ? AND `+ageOK("i"), id)
 	if err != nil {
 		return Detail{}, err
 	}
@@ -531,13 +550,9 @@ func (c *Catalog) SaveProgress(ctx context.Context, profileID, itemID int64, pos
 		return ErrInvalidProgress
 	}
 	positionS = min(positionS, durationS)
-	var kind string
-	err := c.db.QueryRowContext(ctx, `SELECT kind FROM items WHERE id = ?`, itemID).Scan(&kind)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNotFound
-	}
+	kind, err := c.allowedKind(ctx, profileID, itemID)
 	if err != nil {
-		return fmt.Errorf("look up item: %w", err)
+		return err
 	}
 	if kind != "movie" && kind != "episode" {
 		return ErrNotPlayable
@@ -561,13 +576,9 @@ func finite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
 
 // AddFavorite adds a movie or series to the favourites (idempotent).
 func (c *Catalog) AddFavorite(ctx context.Context, profileID, itemID int64) error {
-	var kind string
-	err := c.db.QueryRowContext(ctx, `SELECT kind FROM items WHERE id = ?`, itemID).Scan(&kind)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNotFound
-	}
+	kind, err := c.allowedKind(ctx, profileID, itemID)
 	if err != nil {
-		return fmt.Errorf("look up item: %w", err)
+		return err
 	}
 	if kind != "movie" && kind != "series" {
 		return ErrNotFavoritable
@@ -577,6 +588,33 @@ func (c *Catalog) AddFavorite(ctx context.Context, profileID, itemID int64) erro
 		return fmt.Errorf("store favourite: %w", err)
 	}
 	return nil
+}
+
+// allowedKind returns the kind of an item the profile may see; a hidden
+// item is ErrNotFound, so a limited profile cannot probe ids.
+func (c *Catalog) allowedKind(ctx context.Context, profileID, itemID int64) (string, error) {
+	var kind string
+	var ok bool
+	err := c.db.QueryRowContext(ctx, `SELECT i.kind, `+ageOK("i")+` FROM items i WHERE i.id = @id`,
+		sql.Named("pid", profileID), sql.Named("id", itemID)).Scan(&kind, &ok)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && !ok) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("look up item: %w", err)
+	}
+	return kind, nil
+}
+
+// Allowed reports whether the profile's age limit allows the item (false
+// for an unknown item). For play and subtitles, which address items and
+// files directly.
+func (c *Catalog) Allowed(ctx context.Context, profileID, itemID int64) (bool, error) {
+	_, err := c.allowedKind(ctx, profileID, itemID)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // RemoveFavorite removes an item from the favourites (idempotent).

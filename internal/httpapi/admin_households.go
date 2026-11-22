@@ -198,10 +198,12 @@ func (a *API) householdExists(w http.ResponseWriter, ctx context.Context, id int
 	return id, true
 }
 
-// stopForeignPlays stops playback sessions whose device and profile are no
-// longer in the same household (after moving a device or a profile).
-// Their tokens already stopped working; this ends ffmpeg right away.
-func (a *API) stopForeignPlays(ctx context.Context) {
+// stopDisallowedPlays stops playback sessions whose device and profile are
+// no longer in the same household (after moving a device or a profile),
+// and sessions whose title the profile's age limit no longer allows (after
+// changing a limit or a rating). Moved tokens already stopped working;
+// this ends ffmpeg right away.
+func (a *API) stopDisallowedPlays(ctx context.Context) {
 	a.mu.Lock()
 	recs := make([]playRecord, 0, len(a.plays))
 	for _, rec := range a.plays {
@@ -217,7 +219,14 @@ func (a *API) stopForeignPlays(ctx context.Context) {
 			continue
 		}
 		if same {
-			continue
+			allowed, err := a.catalog.Allowed(ctx, rec.profileID, rec.itemID)
+			if err != nil {
+				a.log.Warn("checking playback age limit failed", "err", err)
+				continue
+			}
+			if allowed {
+				continue
+			}
 		}
 		a.mu.Lock()
 		_, still := a.plays[rec.sessionID]

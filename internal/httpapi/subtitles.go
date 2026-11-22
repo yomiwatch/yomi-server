@@ -148,7 +148,8 @@ func (l *limitWriter) Write(p []byte) (int, error) {
 // the stream starts at startSeconds (stream time 0 = startSeconds). The app
 // subtracts startSeconds from the cue times (or shifts the track).
 func (a *API) subtitles(w http.ResponseWriter, r *http.Request) {
-	if _, ok := a.urlIdentity(w, r, r.URL.Query().Get("t")); !ok {
+	id, ok := a.urlIdentity(w, r, r.URL.Query().Get("t"))
+	if !ok {
 		return
 	}
 	fileID, err := strconv.ParseInt(r.PathValue("fileId"), 10, 64)
@@ -165,6 +166,14 @@ func (a *API) subtitles(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		a.internal(w, err)
+		return
+	}
+	// A file of a title above the profile's age limit does not exist for it.
+	if allowed, err := a.catalog.Allowed(r.Context(), id.ProfileID, f.ItemID); err != nil {
+		a.internal(w, err)
+		return
+	} else if !allowed {
+		writeError(w, http.StatusNotFound, apierr.CodeSubtitleNotFound, "subtitle not found")
 		return
 	}
 	i := slices.IndexFunc(f.Info.Subtitles, func(s probe.Subtitle) bool { return s.Index == index })
