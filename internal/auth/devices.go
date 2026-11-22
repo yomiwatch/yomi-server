@@ -52,6 +52,8 @@ var (
 	ErrCodeExpired = errors.New("pairing code has already expired")
 	// ErrCodeInUse: RecordConnectClaim with a code that is already in use.
 	ErrCodeInUse = errors.New("pairing code is already in use")
+	// ErrUnknownDevice: MoveDevice on a device that does not exist.
+	ErrUnknownDevice = errors.New("unknown device")
 )
 
 // Service manages devices, pairing codes, profile sessions and PINs.
@@ -103,16 +105,17 @@ func (s *Service) RequestLocalCode(ctx context.Context, deviceName string) (stri
 	return "", time.Time{}, errors.New("no free pairing code found")
 }
 
-// Approve approves a local pairing code that is still valid.
-func (s *Service) Approve(ctx context.Context, code string) error {
+// Approve approves a local pairing code that is still valid; the TV that
+// exchanges it joins householdID.
+func (s *Service) Approve(ctx context.Context, code string, householdID int64) error {
 	c, ok := protocol.NormalizeCode(code)
 	if !ok {
 		return ErrCodeNotApprovable
 	}
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE pairing_codes SET approved = 1
+		`UPDATE pairing_codes SET approved = 1, household_id = ?
 		 WHERE code = ? AND source = 'local' AND used = 0 AND expires_at > ?`,
-		c, s.now().Unix())
+		householdID, c, s.now().Unix())
 	if err != nil {
 		return fmt.Errorf("approve pairing code: %w", err)
 	}
@@ -124,8 +127,8 @@ func (s *Service) Approve(ctx context.Context, code string) error {
 
 // RecordConnectClaim records that the server has claimed code at Yomi
 // Connect. The code is thereby approved; valid until expires, at most 10
-// minutes.
-func (s *Service) RecordConnectClaim(ctx context.Context, code string, expires time.Time) error {
+// minutes. The TV that exchanges it joins householdID.
+func (s *Service) RecordConnectClaim(ctx context.Context, code string, expires time.Time, householdID int64) error {
 	c, ok := protocol.NormalizeCode(code)
 	if !ok {
 		return ErrInvalidCode
@@ -141,10 +144,10 @@ func (s *Service) RecordConnectClaim(ctx context.Context, code string, expires t
 		return err
 	}
 	res, err := s.db.ExecContext(ctx,
-		`INSERT INTO pairing_codes(code, source, expires_at, approved) VALUES(?, 'connect', ?, 1)
-		 ON CONFLICT(code) DO UPDATE SET expires_at = excluded.expires_at
+		`INSERT INTO pairing_codes(code, source, expires_at, approved, household_id) VALUES(?, 'connect', ?, 1, ?)
+		 ON CONFLICT(code) DO UPDATE SET expires_at = excluded.expires_at, household_id = excluded.household_id
 		 WHERE pairing_codes.source = 'connect' AND pairing_codes.used = 0`,
-		c, expires.Unix())
+		c, expires.Unix(), householdID)
 	if err != nil {
 		return fmt.Errorf("store pairing code: %w", err)
 	}
@@ -156,7 +159,9 @@ func (s *Service) RecordConnectClaim(ctx context.Context, code string, expires t
 
 // Exchange exchanges an approved, valid and unused pairing code for a
 // device token. 10 attempts per minute are allowed per IP. deviceName may
-// be empty; the code's name is used then.
+// be empty; the code's name is used then. The device joins the code's
+// household; a code without one (from before households) joins the
+// household with the lowest id.
 func (s *Service) Exchange(ctx context.Context, code, deviceName, clientIP string) (string, error) {
 	now := s.now()
 	if !s.exchangeTries.hit(clientIP, exchangeLimit, now) {
@@ -177,23 +182,27 @@ func (s *Service) Exchange(ctx context.Context, code, deviceName, clientIP strin
 	defer tx.Rollback()
 
 	var codeName string
+	var household sql.NullInt64
 	err = tx.QueryRowContext(ctx,
-		`SELECT device_name FROM pairing_codes
+		`SELECT device_name, COALESCE(household_id, (SELECT MIN(id) FROM households)) FROM pairing_codes
 		 WHERE code = ? AND approved = 1 AND used = 0 AND device_id IS NULL AND expires_at > ?`,
-		c, now.Unix()).Scan(&codeName)
+		c, now.Unix()).Scan(&codeName, &household)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrInvalidCode
 	}
 	if err != nil {
 		return "", fmt.Errorf("look up pairing code: %w", err)
 	}
+	if !household.Valid {
+		return "", errors.New("no household to pair into")
+	}
 	name := cleanName(deviceName)
 	if name == "" {
 		name = codeName
 	}
 	res, err := tx.ExecContext(ctx,
-		`INSERT INTO devices(name, token_hash, created_at, last_seen) VALUES(?, ?, ?, ?)`,
-		name, hash, now.Unix(), now.Unix())
+		`INSERT INTO devices(name, token_hash, created_at, last_seen, household_id) VALUES(?, ?, ?, ?, ?)`,
+		name, hash, now.Unix(), now.Unix(), household.Int64)
 	if err != nil {
 		return "", fmt.Errorf("store device: %w", err)
 	}
@@ -222,6 +231,30 @@ func (s *Service) RemoveDevice(ctx context.Context, id int64) error {
 		return fmt.Errorf("remove device: %w", err)
 	}
 	return nil
+}
+
+// MoveDevice moves a device to householdID. Session tokens on the device
+// for profiles outside that household are revoked at once; the TV keeps
+// its device token and can choose a profile of its new household.
+func (s *Service) MoveDevice(ctx context.Context, deviceID, householdID int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, `UPDATE devices SET household_id = ? WHERE id = ?`, householdID, deviceID)
+	if err != nil {
+		return fmt.Errorf("move device: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return ErrUnknownDevice
+	}
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM session_tokens WHERE device_id = ?
+		 AND profile_id IN (SELECT id FROM profiles WHERE household_id != ?)`, deviceID, householdID); err != nil {
+		return fmt.Errorf("revoke sessions: %w", err)
+	}
+	return tx.Commit()
 }
 
 // purgeExpired removes expired unused codes, and used codes one hour after

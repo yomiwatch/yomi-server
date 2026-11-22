@@ -227,7 +227,7 @@ func TestDevicesListAndRemove(t *testing.T) {
 
 func TestProfilesCRUD(t *testing.T) {
 	e := newEnv(t)
-	w := e.adminDo("POST", "/profiles", map[string]any{"name": " Anna ", "color": "#F2B544"})
+	w := e.adminDo("POST", "/profiles", map[string]any{"name": " Anna ", "color": "amber"})
 	wantStatus(t, w, http.StatusCreated)
 	p := decodeBody[profileJSON](t, w)
 	if p.Name != "Anna" {
@@ -240,7 +240,7 @@ func TestProfilesCRUD(t *testing.T) {
 		code string
 	}{
 		{map[string]any{"name": ""}, "invalid_profile_name"},
-		{map[string]any{"color": "#FFFFFF"}, "profile_name_required"},
+		{map[string]any{"color": "green"}, "profile_name_required"},
 		{map[string]any{"name": "X", "color": "red"}, "invalid_color"},
 		{map[string]any{"name": "X", "pin": "12"}, "invalid_pin"},
 	} {

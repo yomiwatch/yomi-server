@@ -13,8 +13,9 @@ import (
 
 // Device is the authenticated device.
 type Device struct {
-	ID   int64
-	Name string
+	ID          int64
+	Name        string
+	HouseholdID int64
 }
 
 // Profile is the profile chosen for a session.
@@ -113,8 +114,8 @@ func (s *Service) lookupDevice(ctx context.Context, raw string) (Device, error) 
 	var d Device
 	var seen int64
 	err := s.db.QueryRowContext(ctx,
-		`SELECT id, name, last_seen FROM devices WHERE token_hash = ?`, hashToken(raw)).
-		Scan(&d.ID, &d.Name, &seen)
+		`SELECT id, name, household_id, last_seen FROM devices WHERE token_hash = ?`, hashToken(raw)).
+		Scan(&d.ID, &d.Name, &d.HouseholdID, &seen)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Device{}, ErrInvalidToken
 	}
@@ -130,12 +131,12 @@ func (s *Service) lookupSession(ctx context.Context, raw string) (Device, Profil
 	var p Profile
 	var sid, devSeen, sessSeen int64
 	err := s.db.QueryRowContext(ctx,
-		`SELECT st.id, st.last_seen, d.id, d.name, d.last_seen, p.id, p.name, p.color
+		`SELECT st.id, st.last_seen, d.id, d.name, d.household_id, d.last_seen, p.id, p.name, p.color
 		 FROM session_tokens st
 		 JOIN devices d ON d.id = st.device_id
 		 JOIN profiles p ON p.id = st.profile_id
-		 WHERE st.token_hash = ?`, hashToken(raw)).
-		Scan(&sid, &sessSeen, &d.ID, &d.Name, &devSeen, &p.ID, &p.Name, &p.Color)
+		 WHERE st.token_hash = ? AND p.household_id = d.household_id`, hashToken(raw)).
+		Scan(&sid, &sessSeen, &d.ID, &d.Name, &d.HouseholdID, &devSeen, &p.ID, &p.Name, &p.Color)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Device{}, Profile{}, ErrInvalidToken
 	}

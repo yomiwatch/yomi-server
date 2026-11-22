@@ -24,7 +24,8 @@ var pinIterations = defaultPINIterations
 var (
 	// ErrWrongPIN: PIN missing or incorrect.
 	ErrWrongPIN = errors.New("incorrect PIN")
-	// ErrUnknownProfile: profile does not exist.
+	// ErrUnknownProfile: profile does not exist (or, for SelectProfile,
+	// belongs to another household than the device).
 	ErrUnknownProfile = errors.New("unknown profile")
 	// ErrInvalidPIN: a PIN consists of exactly 4 digits.
 	ErrInvalidPIN = errors.New("PIN must be 4 digits")
@@ -76,7 +77,8 @@ func (s *Service) ClearPIN(ctx context.Context, profileID int64) error {
 // SelectProfile selects a profile on a device and returns a session token.
 // If the profile has a PIN, pin must match. After 5 wrong attempts within a
 // minute the device refuses every attempt (including the correct one) until
-// the window has passed.
+// the window has passed. A profile of another household than the device is
+// treated as unknown.
 func (s *Service) SelectProfile(ctx context.Context, deviceID, profileID int64, pin string) (string, error) {
 	key := strconv.FormatInt(deviceID, 10)
 	// Reserve the attempt before the (slow) derivation, so concurrent
@@ -89,7 +91,8 @@ func (s *Service) SelectProfile(ctx context.Context, deviceID, profileID int64, 
 
 	var hash, salt []byte
 	err := s.db.QueryRowContext(ctx,
-		`SELECT pin_hash, pin_salt FROM profiles WHERE id = ?`, profileID).Scan(&hash, &salt)
+		`SELECT p.pin_hash, p.pin_salt FROM profiles p JOIN devices d ON d.household_id = p.household_id
+		 WHERE p.id = ? AND d.id = ?`, profileID, deviceID).Scan(&hash, &salt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrUnknownProfile
 	}
@@ -121,6 +124,29 @@ func (s *Service) SelectProfile(ctx context.Context, deviceID, profileID int64, 
 		return "", fmt.Errorf("store session: %w", err)
 	}
 	return token, nil
+}
+
+// MoveProfile moves a profile to householdID and revokes its session tokens
+// on devices outside that household at once.
+func (s *Service) MoveProfile(ctx context.Context, profileID, householdID int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, `UPDATE profiles SET household_id = ? WHERE id = ?`, householdID, profileID)
+	if err != nil {
+		return fmt.Errorf("move profile: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return ErrUnknownProfile
+	}
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM session_tokens WHERE profile_id = ?
+		 AND device_id IN (SELECT id FROM devices WHERE household_id != ?)`, profileID, householdID); err != nil {
+		return fmt.Errorf("revoke sessions: %w", err)
+	}
+	return tx.Commit()
 }
 
 // setPINColumns sets hash and salt (nil clears the PIN) and revokes all

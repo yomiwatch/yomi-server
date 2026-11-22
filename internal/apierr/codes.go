@@ -155,7 +155,7 @@ const (
 	CodeProfileNameRequired = "profile_name_required"
 	// CodeInvalidProfileName (400): name must be 1 to 64 characters.
 	CodeInvalidProfileName = "invalid_profile_name"
-	// CodeInvalidColor (400): colour must look like #RRGGBB.
+	// CodeInvalidColor (400): colour must be one of the eight colour keys.
 	CodeInvalidColor = "invalid_color"
 	// CodeInvalidPIN (400): a PIN must be exactly 4 digits.
 	CodeInvalidPIN = "invalid_pin"
@@ -176,6 +176,21 @@ const (
 	CodeConnectUnreachable = "connect_unreachable"
 	// CodeDeviceNotFound (404): the device does not exist.
 	CodeDeviceNotFound = "device_not_found"
+	// CodeInvalidDeviceName (400): a device name must be 1 to 60 characters.
+	CodeInvalidDeviceName = "invalid_device_name"
+
+	// --- admin API: households ---
+
+	// CodeHouseholdNotFound (404): the household does not exist.
+	CodeHouseholdNotFound = "household_not_found"
+	// CodeHouseholdNotEmpty (409): the household still has profiles or devices.
+	CodeHouseholdNotEmpty = "household_not_empty"
+	// CodeLastHousehold (409): the last household cannot be deleted.
+	CodeLastHousehold = "last_household"
+	// CodeHouseholdRequired (400): householdId is required when there is more than one household.
+	CodeHouseholdRequired = "household_required"
+	// CodeInvalidHouseholdName (400): a household name must be 1 to 40 characters.
+	CodeInvalidHouseholdName = "invalid_household_name"
 
 	// --- admin API: settings and hardware ---
 

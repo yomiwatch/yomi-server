@@ -67,6 +67,11 @@ func (a *API) AdminHandler() http.Handler {
 	mux.Handle("GET "+p+"/unmatched", auth(a.listUnmatched))
 	mux.Handle("POST "+p+"/items/{id}/assign", auth(a.assignItem))
 
+	mux.Handle("GET "+p+"/households", auth(a.listHouseholds))
+	mux.Handle("POST "+p+"/households", auth(a.createHousehold))
+	mux.Handle("PUT "+p+"/households/{id}", auth(a.updateHousehold))
+	mux.Handle("DELETE "+p+"/households/{id}", auth(a.deleteHousehold))
+
 	mux.Handle("GET "+p+"/profiles", auth(a.listProfiles))
 	mux.Handle("POST "+p+"/profiles", auth(a.createProfile))
 	mux.Handle("PUT "+p+"/profiles/{id}", auth(a.updateProfile))
@@ -76,6 +81,7 @@ func (a *API) AdminHandler() http.Handler {
 
 	mux.Handle("GET "+p+"/devices", auth(a.listDevices))
 	mux.Handle("POST "+p+"/devices/claim", auth(a.claimDevice))
+	mux.Handle("PUT "+p+"/devices/{id}", auth(a.updateDevice))
 	mux.Handle("DELETE "+p+"/devices/{id}", auth(a.deleteDevice))
 	mux.Handle("GET "+p+"/devices/{id}/failures", auth(a.listFailures))
 	mux.Handle("DELETE "+p+"/devices/{id}/failures", auth(a.clearFailures))

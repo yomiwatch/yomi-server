@@ -40,7 +40,7 @@ func pairDevice(t *testing.T, s *Service, name string) (string, int64) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Approve(ctx, code); err != nil {
+	if err := s.Approve(ctx, code, 1); err != nil {
 		t.Fatal(err)
 	}
 	tok, err := s.Exchange(ctx, code, name, "10.0.0.1")

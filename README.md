@@ -81,7 +81,7 @@ below. ffmpeg and ffprobe (version ≥ 6.1) must then be in the `PATH` or be poi
    curl -b jar -H "$J" -d '{"kind":"movies","path":"/media/Movies"}' $S/libraries
    curl -b jar -H "$J" -d '{"kind":"series","path":"/media/Series"}' $S/libraries
    curl -b jar -H "$J" -X POST $S/libraries/1/scan
-   curl -b jar -H "$J" -d '{"name":"Jesse","color":"#ffb020"}' $S/profiles
+   curl -b jar -H "$J" -d '{"name":"Jesse","color":"amber"}' $S/profiles
    ```
 
    The first profile is the administrator.
@@ -115,8 +115,10 @@ container.
 
 1. The TV app shows a 6-character code.
 2. Enter that code in the admin API: `POST /admin/api/v1/devices/claim` with
-   `{"code":"ABC123"}`. The server first checks whether it is a local code (then the TV
-   talked to the server directly). Otherwise the server claims the code at Yomi Connect.
+   `{"code":"ABC123"}` (add `"householdId"` when you have more than one household; the
+   TV joins that household and only sees its profiles). The server first checks whether
+   it is a local code (then the TV talked to the server directly). Otherwise the server
+   claims the code at Yomi Connect.
 3. The TV gets the server address, fetches a device token and shows the profiles.
 
 You remove a paired device with `DELETE /admin/api/v1/devices/{id}`.
@@ -263,7 +265,7 @@ never with cookies.
 |---------|-------|---------|
 | `POST /devices/request` `{deviceName}` | – | local pairing code `{code, expiresAt}` |
 | `POST /devices/exchange` `{code, deviceName}` | – | approved code → `{deviceToken}` (`yd_…`) |
-| `GET /server` | device | server name, version, profiles |
+| `GET /server` | device | server name, version, the profiles of the TV's household |
 | `POST /profiles/{id}/select` `{pin}` | device | → `{sessionToken}` (`ys_…`); at most 5 PIN attempts per minute |
 | `PUT /capabilities` | device | what the TV can play |
 | `GET /home` | session | rows `{continueWatching, recentlyAdded}` |
@@ -342,9 +344,13 @@ still have to change a temporary password, every request except `GET /me`,
 | `GET/POST /libraries`, `PUT/DELETE /libraries/{id}` | libraries `{kind: movies\|series, path}` |
 | `POST /libraries/{id}/scan` | scan and TMDB enrichment in the background → `202 {status: "started"}` |
 | `GET /unmatched`, `POST /items/{id}/assign` `{tmdbId}` | match unrecognised items by hand |
-| `GET/POST /profiles`, `PUT/DELETE /profiles/{id}` | profiles |
+| `GET /households` | `[{id, name, profileCount, deviceCount}]` |
+| `POST /households` `{name}` → `201`, `PUT /households/{id}` `{name}` | add / rename a household (name 1–40 characters) |
+| `DELETE /households/{id}` | remove an empty household (no profiles or devices; never the last); its pending pairing codes are dropped |
+| `GET/POST /profiles`, `PUT/DELETE /profiles/{id}` | profiles `{id, name, color, hasPin, householdId, maxAge}`; `color` is a colour key (default `amber`); `householdId` is required on `POST` when there is more than one household; changing it on `PUT` signs the profile out on TVs of other households |
 | `PUT/DELETE /profiles/{id}/pin` | set / clear the PIN |
-| `GET /devices`, `POST /devices/claim` `{code}` → `{source: "local"\|"connect"}`, `DELETE /devices/{id}` | devices |
+| `GET /devices`, `POST /devices/claim` `{code, householdId?}` → `{source: "local"\|"connect"}`, `DELETE /devices/{id}` | devices (with `householdId`); the paired TV joins the chosen household (`householdId` is required when there is more than one) |
+| `PUT /devices/{id}` `{name?, householdId?}` | rename a TV (1–60 characters) or move it to another household; sessions of profiles of the old household end at once |
 | `GET /devices/{id}/failures` | playback failures `[{signature, count, lastFailedAt, active}]` |
 | `DELETE /devices/{id}/failures` | clear a device's failures |
 | `GET/PUT /settings` | `{serverName, language, hasOwnTmdbKey, tmdbKeySource, customUrl}`; `tmdbKeySource` is `own`, `connect`, `builtin` or `""` |
@@ -435,7 +441,7 @@ Admin API:
 | `tmdb_failed` | 502 | matching failed; TMDB may be unreachable |
 | `profile_name_required` | 400 | `name` missing when creating a profile |
 | `invalid_profile_name` | 400 | the name must have 1 to 64 characters |
-| `invalid_color` | 400 | the colour must look like `#RRGGBB` |
+| `invalid_color` | 400 | the colour must be one of `amber`, `green`, `blue`, `purple`, `pink`, `coral`, `lime`, `sand` |
 | `invalid_pin` | 400 | a PIN must be exactly 4 digits |
 | `profile_not_found` | 404 | the profile does not exist |
 | `pairing_code_unknown` | 404 | the code is unknown here and at Yomi Connect (or has expired locally) |
@@ -445,6 +451,12 @@ Admin API:
 | `connect_no_address` | 503 | the server has no address at Yomi Connect yet |
 | `connect_unreachable` | 502 | Yomi Connect is unreachable or returned an unexpected error |
 | `device_not_found` | 404 | the device does not exist |
+| `invalid_device_name` | 400 | a device name must have 1 to 60 characters |
+| `household_not_found` | 404 | the household does not exist |
+| `household_not_empty` | 409 | the household still has profiles or devices; move or remove them first |
+| `last_household` | 409 | the last household cannot be deleted |
+| `household_required` | 400 | `householdId` is required when there is more than one household |
+| `invalid_household_name` | 400 | a household name must have 1 to 40 characters |
 | `invalid_server_name` | 400 | the server name must have 1 to 64 characters |
 | `invalid_language` | 400 | the language must look like `nl-NL` |
 | `invalid_tmdb_key` | 400 | the TMDB key is too long or contains whitespace |

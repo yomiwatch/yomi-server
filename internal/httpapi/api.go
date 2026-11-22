@@ -50,7 +50,7 @@ type Stream interface {
 
 // Connect is the part of connect.Service the API uses. May be nil.
 type Connect interface {
-	Claim(ctx context.Context, code string) error
+	Claim(ctx context.Context, code string, householdID int64) error
 	TMDBKey() string
 	Hostname() string
 	ID() string

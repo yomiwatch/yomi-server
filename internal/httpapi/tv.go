@@ -115,8 +115,10 @@ type profileJSON struct {
 	HasPin bool   `json:"hasPin"`
 }
 
-func (a *API) profiles(ctx context.Context) ([]profileJSON, error) {
-	rows, err := a.db.QueryContext(ctx, `SELECT id, name, color, pin_hash IS NOT NULL FROM profiles ORDER BY id`)
+// profiles returns the profiles of a household, as the TV sees them.
+func (a *API) profiles(ctx context.Context, householdID int64) ([]profileJSON, error) {
+	rows, err := a.db.QueryContext(ctx, `SELECT id, name, color, pin_hash IS NOT NULL FROM profiles
+		WHERE household_id = ? ORDER BY id`, householdID)
 	if err != nil {
 		return nil, err
 	}
@@ -139,8 +141,11 @@ func (a *API) serverName(ctx context.Context) string {
 	return defaultServerName
 }
 
+// serverInfo: GET /api/v1/server lists only the profiles of the TV's
+// household.
 func (a *API) serverInfo(w http.ResponseWriter, r *http.Request) {
-	ps, err := a.profiles(r.Context())
+	d, _ := auth.DeviceFromContext(r.Context())
+	ps, err := a.profiles(r.Context(), d.HouseholdID)
 	if err != nil {
 		a.internal(w, err)
 		return

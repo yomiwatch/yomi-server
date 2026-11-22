@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -18,17 +19,55 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/hw"
 )
 
-const maxNameRunes = 64
-
-var (
-	colorRe    = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
-	languageRe = regexp.MustCompile(`^[a-z]{2}(-[A-Z]{2})?$`)
+const (
+	maxNameRunes       = 64
+	maxDeviceNameRunes = 60
+	defaultColor       = "amber"
 )
+
+var languageRe = regexp.MustCompile(`^[a-z]{2}(-[A-Z]{2})?$`)
+
+// profileColors are the eight colour keys a profile can have; the apps map
+// them to their own palette.
+var profileColors = []string{"amber", "green", "blue", "purple", "pink", "coral", "lime", "sand"}
 
 // --- profiles ---
 
+// adminProfileJSON is a profile as the admin API shows it.
+type adminProfileJSON struct {
+	ID          int64  `json:"id"`
+	Name        string `json:"name"`
+	Color       string `json:"color"`
+	HasPin      bool   `json:"hasPin"`
+	HouseholdID int64  `json:"householdId"`
+	MaxAge      *int   `json:"maxAge"` // null: no limit
+}
+
+func (a *API) adminProfiles(ctx context.Context) ([]adminProfileJSON, error) {
+	rows, err := a.db.QueryContext(ctx, `SELECT id, name, color, pin_hash IS NOT NULL, household_id, max_age
+		FROM profiles ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []adminProfileJSON{}
+	for rows.Next() {
+		var p adminProfileJSON
+		var maxAge sql.NullInt64
+		if err := rows.Scan(&p.ID, &p.Name, &p.Color, &p.HasPin, &p.HouseholdID, &maxAge); err != nil {
+			return nil, err
+		}
+		if maxAge.Valid {
+			v := int(maxAge.Int64)
+			p.MaxAge = &v
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
 func (a *API) listProfiles(w http.ResponseWriter, r *http.Request) {
-	ps, err := a.profiles(r.Context())
+	ps, err := a.adminProfiles(r.Context())
 	if err != nil {
 		a.internal(w, err)
 		return
@@ -37,9 +76,10 @@ func (a *API) listProfiles(w http.ResponseWriter, r *http.Request) {
 }
 
 type profileBody struct {
-	Name  *string `json:"name"`
-	Color *string `json:"color"`
-	Pin   string  `json:"pin"` // only when creating; empty = no PIN
+	Name        *string `json:"name"`
+	Color       *string `json:"color"`
+	HouseholdID *int64  `json:"householdId"`
+	Pin         string  `json:"pin"` // only when creating; empty = no PIN
 }
 
 // checkProfile validates b and writes a 400 if it is invalid; ok is false
@@ -53,8 +93,9 @@ func checkProfile(w http.ResponseWriter, b profileBody) bool {
 		}
 		*b.Name = n
 	}
-	if b.Color != nil && *b.Color != "" && !colorRe.MatchString(*b.Color) {
-		writeError(w, http.StatusBadRequest, apierr.CodeInvalidColor, "colour must look like #RRGGBB")
+	if b.Color != nil && !slices.Contains(profileColors, *b.Color) {
+		writeError(w, http.StatusBadRequest, apierr.CodeInvalidColor,
+			"colour must be one of "+strings.Join(profileColors, ", "))
 		return false
 	}
 	return true
@@ -72,11 +113,16 @@ func (a *API) createProfile(w http.ResponseWriter, r *http.Request) {
 	if !checkProfile(w, b) {
 		return
 	}
-	color := ""
+	household, ok := a.resolveHousehold(w, r.Context(), b.HouseholdID)
+	if !ok {
+		return
+	}
+	color := defaultColor
 	if b.Color != nil {
 		color = *b.Color
 	}
-	res, err := a.db.ExecContext(r.Context(), `INSERT INTO profiles(name, color) VALUES(?, ?)`, *b.Name, color)
+	res, err := a.db.ExecContext(r.Context(), `INSERT INTO profiles(name, color, household_id) VALUES(?, ?, ?)`,
+		*b.Name, color, household)
 	if err != nil {
 		a.internal(w, err)
 		return
@@ -89,9 +135,12 @@ func (a *API) createProfile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	writeJSON(w, http.StatusCreated, profileJSON{ID: id, Name: *b.Name, Color: color, HasPin: b.Pin != ""})
+	writeJSON(w, http.StatusCreated, adminProfileJSON{ID: id, Name: *b.Name, Color: color,
+		HasPin: b.Pin != "", HouseholdID: household})
 }
 
+// updateProfile changes the fields that are sent. A new householdId signs
+// the profile out on TVs outside that household at once.
 func (a *API) updateProfile(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r, "id")
 	if !ok {
@@ -104,6 +153,11 @@ func (a *API) updateProfile(w http.ResponseWriter, r *http.Request) {
 	if !checkProfile(w, b) {
 		return
 	}
+	if b.HouseholdID != nil {
+		if _, ok := a.householdExists(w, r.Context(), *b.HouseholdID); !ok {
+			return
+		}
+	}
 	res, err := a.db.ExecContext(r.Context(), `UPDATE profiles SET name = COALESCE(?, name), color = COALESCE(?, color)
 		WHERE id = ?`, b.Name, b.Color, id)
 	if err != nil {
@@ -113,6 +167,13 @@ func (a *API) updateProfile(w http.ResponseWriter, r *http.Request) {
 	if n, _ := res.RowsAffected(); n == 0 {
 		writeError(w, http.StatusNotFound, apierr.CodeProfileNotFound, "profile not found")
 		return
+	}
+	if b.HouseholdID != nil {
+		if err := a.auth.MoveProfile(r.Context(), id, *b.HouseholdID); err != nil {
+			a.pinError(w, err) // maps ErrUnknownProfile to 404
+			return
+		}
+		a.stopForeignPlays(r.Context())
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -180,16 +241,17 @@ func (a *API) clearPIN(w http.ResponseWriter, r *http.Request) {
 type deviceJSON struct {
 	ID           int64     `json:"id"`
 	Name         string    `json:"name"`
+	HouseholdID  int64     `json:"householdId"`
 	CreatedAt    time.Time `json:"createdAt"`
 	LastSeen     time.Time `json:"lastSeen"`
 	Capabilities *capsJSON `json:"capabilities"`
 }
 
-func (a *API) listDevices(w http.ResponseWriter, r *http.Request) {
-	rows, err := a.db.QueryContext(r.Context(), `SELECT id, name, created_at, last_seen, capabilities_json FROM devices ORDER BY id`)
+func (a *API) adminDevices(ctx context.Context, where string, args ...any) ([]deviceJSON, error) {
+	rows, err := a.db.QueryContext(ctx, `SELECT id, name, household_id, created_at, last_seen, capabilities_json
+		FROM devices `+where+` ORDER BY id`, args...)
 	if err != nil {
-		a.internal(w, err)
-		return
+		return nil, err
 	}
 	defer rows.Close()
 	out := []deviceJSON{}
@@ -197,9 +259,8 @@ func (a *API) listDevices(w http.ResponseWriter, r *http.Request) {
 		var d deviceJSON
 		var created, seen int64
 		var caps string
-		if err := rows.Scan(&d.ID, &d.Name, &created, &seen, &caps); err != nil {
-			a.internal(w, err)
-			return
+		if err := rows.Scan(&d.ID, &d.Name, &d.HouseholdID, &created, &seen, &caps); err != nil {
+			return nil, err
 		}
 		d.CreatedAt, d.LastSeen = time.Unix(created, 0).UTC(), time.Unix(seen, 0).UTC()
 		if caps != "" {
@@ -210,19 +271,93 @@ func (a *API) listDevices(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, d)
 	}
-	writeJSON(w, http.StatusOK, out)
+	return out, rows.Err()
 }
 
-// claimDevice: POST /admin/api/v1/devices/claim {code}. First approve it as
-// a local code; if that is unknown, claim it at Yomi Connect.
-func (a *API) claimDevice(w http.ResponseWriter, r *http.Request) {
+func (a *API) listDevices(w http.ResponseWriter, r *http.Request) {
+	ds, err := a.adminDevices(r.Context(), "")
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, ds)
+}
+
+// updateDevice: PUT /admin/api/v1/devices/{id} {name?, householdId?}.
+// Moving a TV to another household ends its sessions of profiles of the old
+// household at once; it keeps its device token.
+func (a *API) updateDevice(w http.ResponseWriter, r *http.Request) {
+	id, ok := a.deviceExists(w, r)
+	if !ok {
+		return
+	}
 	var b struct {
-		Code string `json:"code"`
+		Name        *string `json:"name"`
+		HouseholdID *int64  `json:"householdId"`
 	}
 	if !decode(w, r, &b) {
 		return
 	}
-	err := a.auth.Approve(r.Context(), b.Code)
+	ctx := r.Context()
+	if b.Name != nil {
+		n := strings.TrimSpace(*b.Name)
+		if n == "" || utf8.RuneCountInString(n) > maxDeviceNameRunes {
+			writeError(w, http.StatusBadRequest, apierr.CodeInvalidDeviceName, "device name must have 1 to 60 characters")
+			return
+		}
+		b.Name = &n
+	}
+	if b.HouseholdID != nil {
+		if _, ok := a.householdExists(w, ctx, *b.HouseholdID); !ok {
+			return
+		}
+	}
+	if b.Name != nil {
+		if _, err := a.db.ExecContext(ctx, `UPDATE devices SET name = ? WHERE id = ?`, *b.Name, id); err != nil {
+			a.internal(w, err)
+			return
+		}
+	}
+	if b.HouseholdID != nil {
+		err := a.auth.MoveDevice(ctx, id, *b.HouseholdID)
+		if errors.Is(err, auth.ErrUnknownDevice) {
+			writeError(w, http.StatusNotFound, apierr.CodeDeviceNotFound, "device not found")
+			return
+		}
+		if err != nil {
+			a.internal(w, err)
+			return
+		}
+		a.stopForeignPlays(ctx)
+	}
+	ds, err := a.adminDevices(ctx, "WHERE id = ?", id)
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	if len(ds) == 0 {
+		writeError(w, http.StatusNotFound, apierr.CodeDeviceNotFound, "device not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, ds[0])
+}
+
+// claimDevice: POST /admin/api/v1/devices/claim {code, householdId?}.
+// First approve it as a local code; if that is unknown, claim it at Yomi
+// Connect. The TV joins the household (required when there are several).
+func (a *API) claimDevice(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		Code        string `json:"code"`
+		HouseholdID *int64 `json:"householdId"`
+	}
+	if !decode(w, r, &b) {
+		return
+	}
+	household, ok := a.resolveHousehold(w, r.Context(), b.HouseholdID)
+	if !ok {
+		return
+	}
+	err := a.auth.Approve(r.Context(), b.Code, household)
 	if err == nil {
 		writeJSON(w, http.StatusOK, map[string]string{"source": "local"})
 		return
@@ -235,7 +370,7 @@ func (a *API) claimDevice(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, apierr.CodePairingCodeUnknown, "unknown or expired pairing code")
 		return
 	}
-	err = a.cfg.Connect.Claim(r.Context(), b.Code)
+	err = a.cfg.Connect.Claim(r.Context(), b.Code, household)
 	switch {
 	case err == nil:
 		writeJSON(w, http.StatusOK, map[string]string{"source": "connect"})

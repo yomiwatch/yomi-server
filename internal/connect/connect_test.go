@@ -311,7 +311,7 @@ func TestClaim(t *testing.T) {
 	e := newEnv(t)
 	e.cfg.AdvertiseIP = "10.0.0.2"
 	s := e.service(Options{})
-	if err := s.Claim(t.Context(), "abc 234"); !errors.Is(err, ErrNotRegistered) {
+	if err := s.Claim(t.Context(), "abc 234", 1); !errors.Is(err, ErrNotRegistered) {
 		t.Fatalf("before Start: %v", err)
 	}
 	// Refuse the address so Connect returns 412.
@@ -322,14 +322,14 @@ func TestClaim(t *testing.T) {
 	e.fake.set(func(f *fakeConnect) { f.down = false })
 	waitFor(t, "registration", func() bool { return len(e.fake.snapshot().addresses) == 1 })
 	e.fake.set(func(f *fakeConnect) { f.addresses = nil })
-	if err := s.Claim(t.Context(), "abc 234"); !errors.Is(err, ErrNoAddress) {
+	if err := s.Claim(t.Context(), "abc 234", 1); !errors.Is(err, ErrNoAddress) {
 		t.Fatalf("412: %v", err)
 	}
 	e.fake.set(func(f *fakeConnect) { f.addresses = []protocol.AddressRequest{{LANIP: "10.0.0.2", Port: 8443}} })
-	if err := s.Claim(t.Context(), "ZZZ999"); !errors.Is(err, ErrCodeUnknown) {
+	if err := s.Claim(t.Context(), "ZZZ999", 1); !errors.Is(err, ErrCodeUnknown) {
 		t.Fatalf("404: %v", err)
 	}
-	if err := s.Claim(t.Context(), "!!"); !errors.Is(err, ErrCodeUnknown) {
+	if err := s.Claim(t.Context(), "!!", 1); !errors.Is(err, ErrCodeUnknown) {
 		t.Fatalf("invalid code: %v", err)
 	}
 	for code, want := range map[string]error{
@@ -345,19 +345,23 @@ func TestClaim(t *testing.T) {
 		"NCD234": ErrNoAddress,
 		"NCE234": ErrTooMany,
 	} {
-		if err := s.Claim(t.Context(), code); !errors.Is(err, want) {
+		if err := s.Claim(t.Context(), code, 1); !errors.Is(err, want) {
 			t.Errorf("%s: %v, want %v", code, err, want)
 		}
 	}
-	if err := s.Claim(t.Context(), "abc 234"); err != nil {
+	// The claim is recorded for the household chosen by the administrator.
+	if _, err := e.db.Exec(`INSERT INTO households(id, name, created_at) VALUES(2, 'Grandparents', 0)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Claim(t.Context(), "abc 234", 2); err != nil {
 		t.Fatal(err)
 	}
 	if c := e.fake.snapshot().claims; len(c) != 1 || c[0] != "ABC234" {
 		t.Fatalf("claims %v", c)
 	}
 	var src string
-	var approved int
-	if err := e.db.QueryRow(`SELECT source, approved FROM pairing_codes WHERE code = 'ABC234'`).Scan(&src, &approved); err != nil || src != "connect" || approved != 1 {
-		t.Fatalf("pairing code %q %d %v", src, approved, err)
+	var approved, household int
+	if err := e.db.QueryRow(`SELECT source, approved, household_id FROM pairing_codes WHERE code = 'ABC234'`).Scan(&src, &approved, &household); err != nil || src != "connect" || approved != 1 || household != 2 {
+		t.Fatalf("pairing code %q %d household %d %v", src, approved, household, err)
 	}
 }
