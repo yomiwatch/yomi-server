@@ -380,57 +380,64 @@ still have to change a temporary password, every request except `GET /me`,
 `Content-Type: application/json`, even without a body; otherwise `415`.
 
 Every route is listed once. Routes need the cookie session, except `GET /setup`, `POST /setup` and `POST /login`.
-Routes marked (gated) also work while a temporary password must still be changed. Ids are numbers. Errors are `{error, code}` (see [Error codes](#error-codes)).
+Routes marked (gated) also work while a temporary password must still be changed. Ids are numbers. Errors are `{error, code}`; the codes, with their status and meaning, are in
+[Error codes](#error-codes). Each row lists the errors specific to that route. These apply
+to every route and are not repeated: `403 host_not_allowed`, `415 json_required` (a
+changing request without `Content-Type: application/json`), `401 admin_unauthorized` (no
+session; not for `GET /setup`, `POST /setup` and `POST /login`), `403
+password_change_required` (except gated routes), `400 invalid_json` (a body that is not
+valid JSON), `404 not_found` (a malformed id in the path, or an unknown route) and `500
+internal_error`.
 
 | Request | Body | Response | Purpose |
 |---------|------|----------|---------|
 | `GET /setup` | | `200 {setUp}` | has the first administrator been created |
-| `POST /setup` | `{serverName, username, password}` | `201 {admin}` | create the first administrator and the server name, once; signs in (stay signed in); `409 already_set_up` |
-| `POST /login` | `{username, password, staySignedIn}` | `200 {admin, mustChangePassword}` | sign in; with `staySignedIn` the cookie lasts 30 days, otherwise it is a browser-session cookie that the server forgets after 12 h without use; `401 invalid_credentials` |
+| `POST /setup` | `{serverName, username, password}` | `201 {admin}` | create the first administrator and the server name, once; signs in (stay signed in) **Errors:** `409 already_set_up`, `400 invalid_server_name`, `400 invalid_username`, `400 password_too_short`, `400 password_too_long`, `429 rate_limited` |
+| `POST /login` | `{username, password, staySignedIn}` | `200 {admin, mustChangePassword}` | sign in; with `staySignedIn` the cookie lasts 30 days, otherwise it is a browser-session cookie that the server forgets after 12 h without use **Errors:** `409 not_set_up`, `401 invalid_credentials` (also for an unknown username), `429 rate_limited` |
 | `POST /logout` (gated) | | `204` | end this session |
 | `GET /me` (gated) | | `200 {id, username, mustChangePassword, createdAt, lastLoginAt}` | who am I |
-| `PUT /me/password` (gated) | `{currentPassword, newPassword}` | `204` | change your password (the new one must differ); ends your other sessions; at most 5 wrong current passwords per 15 minutes (`429`) |
+| `PUT /me/password` (gated) | `{currentPassword, newPassword}` | `204` | change your password (the new one must differ); ends your other sessions; at most 5 wrong current passwords per 15 minutes **Errors:** `401 invalid_credentials` (the current password is wrong), `400 password_unchanged`, `400 password_too_short`, `400 password_too_long`, `429 rate_limited` |
 | `GET /me/sessions` | | `200 [{id, createdAt, lastSeenAt, userAgent, staySignedIn, current}]` | your sessions |
-| `DELETE /me/sessions/{id}` | | `204` | end one of your sessions; `404 admin_session_not_found` |
-| `DELETE /me/sessions?others=true` | | `204` | end all sessions except this one |
+| `DELETE /me/sessions/{id}` | | `204` | end one of your sessions **Errors:** `404 admin_session_not_found` (unknown or not yours) |
+| `DELETE /me/sessions?others=true` | | `204` | end all sessions except this one **Errors:** `404 not_found` without `others=true` |
 | `GET /admins` | | `200 [{id, username, createdAt, lastLoginAt, mustChangePassword, you}]` | administrators |
-| `POST /admins` | `{username}` | `201 {admin, temporaryPassword}` | add an administrator; the temporary password is shown only here and must be changed at the first sign-in; `409 username_taken` |
-| `DELETE /admins/{id}` | | `204` | remove another administrator (`409 cannot_delete_self`, `409 last_admin`) |
-| `POST /admins/{id}/reset-password` | | `200 {temporaryPassword}` | new temporary password for another administrator; ends that administrator's sessions (`409 cannot_reset_self`: use `PUT /me/password`) |
+| `POST /admins` | `{username}` | `201 {admin, temporaryPassword}` | add an administrator; the temporary password is shown only here and must be changed at the first sign-in **Errors:** `400 invalid_username`, `409 username_taken` |
+| `DELETE /admins/{id}` | | `204` | remove another administrator **Errors:** `404 admin_not_found`, `409 cannot_delete_self`, `409 last_admin` |
+| `POST /admins/{id}/reset-password` | | `200 {temporaryPassword}` | new temporary password for another administrator; ends that administrator's sessions **Errors:** `404 admin_not_found`, `409 cannot_reset_self` (use `PUT /me/password`) |
 | `GET /libraries` | | `200 [{id, kind, path, itemCount, scanning, progress, lastScanAt, lastScanResult}]` | libraries (see below) |
-| `POST /libraries` | `{kind: "movies"\|"series", path}` | `201` (a library as in `GET /libraries`) | add a library; the path must be inside the media folder |
-| `PUT /libraries/{id}` | `{kind?, path?}` | `200` (a library; scan fields only reliable in `GET /libraries`) | change a library |
-| `DELETE /libraries/{id}` | | `204` | remove a library (`409 library_scanning` while scanning) |
-| `POST /libraries/{id}/scan` | | `202 {status: "started"}` | scan and TMDB enrichment in the background; `409 library_scanning` if one is running |
-| `POST /libraries/{id}/scan/stop` | | `204` | stop the running scan of this library (from the admin API or the scan loop); the scan records `lastScanResult {error: "scan_stopped"}`. After the folder walk of an admin scan, a stop only stops the TMDB matching that follows (nothing new is recorded); a scan still waiting for another library's scan stops when it gets its turn. Not running: `409 scan_not_running` |
-| `GET /folders?path=` | | `200 {path, parent, folders: [{name, path, videoFiles, videoFilesCapped, subfolders, inUse, unreadable}], truncated}` | folder browser for choosing a library path; `path` defaults to the media folder; `parent` is `null` at the media folder; hidden folders are left out; `inUse` = inside or around a library; at most 500 folders (`truncated`); `400 path_outside_media`, `404 folder_not_found`, `403 folder_not_readable` |
+| `POST /libraries` | `{kind: "movies"\|"series", path}` | `201` (a library as in `GET /libraries`) | add a library; the path must be inside the media folder **Errors:** `400 invalid_library_kind`, `400 path_not_absolute`, `400 path_outside_media`, `400 path_not_folder`, `400 path_overlaps_library`, `409 library_exists` |
+| `PUT /libraries/{id}` | `{kind?, path?}` | `200` (a library; scan fields only reliable in `GET /libraries`) | change a library **Errors:** `404 library_not_found`, `400 invalid_library_kind`, the path errors of `POST /libraries`, `409 library_exists` |
+| `DELETE /libraries/{id}` | | `204` | remove a library **Errors:** `404 library_not_found`, `409 library_scanning` |
+| `POST /libraries/{id}/scan` | | `202 {status: "started"}` | scan and TMDB enrichment in the background **Errors:** `404 library_not_found`, `409 library_scanning`, `503 scan_unavailable` |
+| `POST /libraries/{id}/scan/stop` | | `204` | stop the running scan of this library (from the admin API or the scan loop); the scan records `lastScanResult {error: "scan_stopped"}`. After the folder walk of an admin scan, a stop only stops the TMDB matching that follows (nothing new is recorded); a scan still waiting for another library's scan stops when it gets its turn **Errors:** `404 library_not_found`, `409 scan_not_running` |
+| `GET /folders?path=` | | `200 {path, parent, folders: [{name, path, videoFiles, videoFilesCapped, subfolders, inUse, unreadable}], truncated}` | folder browser for choosing a library path; `path` defaults to the media folder; `parent` is `null` at the media folder; hidden folders are left out; `inUse` = inside or around a library; at most 500 folders (`truncated`) **Errors:** `400 path_outside_media`, `400 path_not_folder`, `404 folder_not_found`, `403 folder_not_readable` |
 | `GET /unmatched` | | `200 [{id, kind, title, year, libraryId, path, tmdbId, rating, ratingSource, status, suggestedQuery, suggestedYear}]` | unrecognised items (the suggestions come from the file name, or the series folder, to pre-fill the search) |
-| `POST /items/{id}/assign` | `{tmdbId}` | `200` (the item) | match an item by hand; `404 item_not_found`, `404 tmdb_id_not_found` |
-| `GET /tmdb/search?kind=movie\|series&q=&year=` | | `200 [{tmdbId, title, year, overview, posterUrl}]` | search TMDB by title for manual matching, at most 20 (`year` and `posterUrl` may be `null`); `q` is 1-200 characters, `year` (optional) 1870-2100, else `400 invalid_query`; no TMDB key: `503 tmdb_no_key`; TMDB failing: `502 tmdb_failed` |
-| `GET /items?unrated=true&offset=&limit=` | | `200 {items, total}` | movies and series without an age rating, by title (items as in `/unmatched`; `path` is the first file or the series folder; `limit` default 50, max 200) |
-| `GET /items/{id}` | | `200` (item as in `/unmatched`) | one movie or series; `404 item_not_found` |
-| `PUT /items/{id}/rating` | `{rating}` | `200` (the item) | set the age rating by hand (`0` = AL, `6`, `9`, `12`, `14`, `16`, `18`; `null` clears it so TMDB's applies again); seasons and episodes inherit the series' rating |
+| `POST /items/{id}/assign` | `{tmdbId}` | `204` | match an item by hand; `404 item_not_found`, `404 tmdb_id_not_found` **Errors:** `400 invalid_tmdb_id`, `404 item_not_found` (also for seasons and episodes), `404 tmdb_id_not_found`, `503 tmdb_no_key`, `503 tmdb_unavailable`, `502 tmdb_failed` |
+| `GET /tmdb/search?kind=movie\|series&q=&year=` | | `200 [{tmdbId, title, year, overview, posterUrl}]` | search TMDB by title for manual matching, at most 20 (`year` and `posterUrl` may be `null`); `q` is 1-200 characters, `year` (optional) 1870-2100 **Errors:** `400 invalid_query` (bad `kind`, `q` or `year`), `503 tmdb_no_key`, `502 tmdb_failed` |
+| `GET /items?unrated=true&offset=&limit=` | | `200 {items, total}` | movies and series without an age rating, by title (items as in `/unmatched`; `path` is the first file or the series folder; `limit` default 50, max 200) **Errors:** `400 invalid_query` (without `unrated=true`), `400 invalid_paging` |
+| `GET /items/{id}` | | `200` (item as in `/unmatched`) | one movie or series; `404 item_not_found` **Errors:** `404 item_not_found` |
+| `PUT /items/{id}/rating` | `{rating}` (required; `null` clears) | `200` (the item) | set the age rating by hand (`0` = AL, `6`, `9`, `12`, `14`, `16`, `18`; `null` clears it so TMDB's applies again); seasons and episodes inherit the series' rating **Errors:** `404 item_not_found`, `400 not_rateable` (season or episode), `400 invalid_rating` (also when `rating` is missing) |
 | `GET /households` | | `200 [{id, name, profileCount, deviceCount}]` | households |
-| `POST /households` | `{name}` | `201 {id, name}` | add a household (name 1-40 characters) |
-| `PUT /households/{id}` | `{name}` | `200 {id, name, profileCount, deviceCount}` | rename a household |
-| `DELETE /households/{id}` | | `204` | remove an empty household (`409 household_not_empty`, `409 last_household`); its pending pairing codes are dropped |
+| `POST /households` | `{name}` | `201 {id, name}` | add a household (name 1-40 characters) **Errors:** `400 invalid_household_name` |
+| `PUT /households/{id}` | `{name}` | `200 {id, name, profileCount, deviceCount}` | rename a household **Errors:** `404 household_not_found`, `400 invalid_household_name` |
+| `DELETE /households/{id}` | | `204` | remove an empty household; its pending pairing codes are dropped **Errors:** `404 household_not_found`, `409 household_not_empty`, `409 last_household` |
 | `GET /profiles` | | `200 [{id, name, color, hasPin, householdId, maxAge}]` | profiles |
-| `POST /profiles` | `{name, color?, householdId?, maxAge?}` | `201 {id, name, color, hasPin, householdId, maxAge}` | add a profile; `color` is a colour key (default `amber`); `householdId` is required when there is more than one household (`400 household_required`); `maxAge` is `6`, `9`, `12`, `14`, `16` or `null` (no limit) |
-| `PUT /profiles/{id}` | `{name?, color?, householdId?, maxAge?}` | `204` | change a profile; absent fields stay; `maxAge: null` removes the limit; changing `householdId` signs the profile out on TVs of other households; playback that is no longer allowed stops |
-| `DELETE /profiles/{id}` | | `204` | remove a profile |
-| `PUT /profiles/{id}/pin` | `{pin}` | `204` | set the PIN (exactly 4 digits) |
-| `DELETE /profiles/{id}/pin` | | `204` | clear the PIN |
+| `POST /profiles` | `{name, color?, householdId?, maxAge?, pin?}` | `201 {id, name, color, hasPin, householdId, maxAge}` | add a profile (optional `pin`: 4 digits); `color` is a colour key (default `amber`); `householdId` is required when there is more than one household (`400 household_required`); `maxAge` is `6`, `9`, `12`, `14`, `16` or `null` (no limit) **Errors:** `400 profile_name_required`, `400 invalid_profile_name`, `400 invalid_color`, `400 invalid_max_age`, `400 invalid_pin`, `400 household_required`, `404 household_not_found` |
+| `PUT /profiles/{id}` | `{name?, color?, householdId?, maxAge?}` | `204` | change a profile; absent fields stay; `maxAge: null` removes the limit; changing `householdId` signs the profile out on TVs of other households; playback that is no longer allowed stops **Errors:** `404 profile_not_found`, `400 invalid_profile_name`, `400 invalid_color`, `400 invalid_max_age`, `404 household_not_found` |
+| `DELETE /profiles/{id}` | | `204` | remove a profile **Errors:** `404 profile_not_found` |
+| `PUT /profiles/{id}/pin` | `{pin}` | `204` | set the PIN (exactly 4 digits) **Errors:** `404 profile_not_found`, `400 invalid_pin` |
+| `DELETE /profiles/{id}/pin` | | `204` | clear the PIN **Errors:** `404 profile_not_found` |
 | `GET /devices` | | `200 [{id, name, householdId, createdAt, lastSeen, capabilities}]` | paired TVs |
-| `POST /devices/claim` | `{code, householdId?}` | `200 {source: "local"\|"connect"}` | pair a TV by its code; it joins the chosen household (`householdId` is required when there is more than one) |
-| `PUT /devices/{id}` | `{name?, householdId?}` | `200` (the device) | rename a TV (1-60 characters) or move it to another household; sessions of profiles of the old household end at once |
+| `POST /devices/claim` | `{code, householdId?}` | `200 {source: "local"\|"connect"}` | pair a TV by its code; it joins the chosen household (`householdId` is required when there is more than one); a local code is approved here, otherwise the code is claimed at Yomi Connect **Errors:** `400 household_required`, `404 household_not_found`, `404 pairing_code_unknown`, `404 pairing_code_expired`, `409 pairing_code_used`, `503 connect_not_registered`, `503 connect_no_address`, `502 connect_unreachable`, `429 rate_limited` |
+| `PUT /devices/{id}` | `{name?, householdId?}` | `200` (the device) | rename a TV (1-60 characters) or move it to another household; sessions of profiles of the old household end at once **Errors:** `404 device_not_found`, `400 invalid_device_name`, `404 household_not_found` |
 | `DELETE /devices/{id}` | | `204` | remove a TV |
-| `GET /devices/{id}/failures` | | `200 [{signature, count, lastFailedAt, active}]` | playback failures |
-| `DELETE /devices/{id}/failures` | | `204` | clear a device's failures |
+| `GET /devices/{id}/failures` | | `200 [{signature, count, lastFailedAt, active}]` | playback failures **Errors:** `404 device_not_found` |
+| `DELETE /devices/{id}/failures` | | `204` | clear a device's failures **Errors:** `404 device_not_found` |
 | `GET /settings` | | `200 {serverName, language, hasOwnTmdbKey, tmdbKeySource, customUrl, hardwareMode, maxTranscodes, maxTranscodesSource, transcodeDir}` | settings; `tmdbKeySource` is `own`, `connect`, `builtin` or `""`; `hardwareMode` is `auto` or `cpu`; `maxTranscodesSource` is `setting`, `env` or `default`; `transcodeDir` is read-only |
-| `PUT /settings` | any of `{serverName, language, tmdbKey, customUrl, hardwareMode, maxTranscodes}` | `200` (as `GET /settings`) | change settings; absent fields stay; `maxTranscodes` is 1 to 8 (`null` clears it) |
-| `POST /hardware/test` | | `200` (the hardware result) | test the hardware again (max. 2 min; on timeout `504 hardware_test_timeout` and the previous result stays) |
+| `PUT /settings` | any of `{serverName, language, tmdbKey, customUrl, hardwareMode, maxTranscodes}` | `200` (as `GET /settings`) | change settings; absent fields stay; `maxTranscodes` is 1 to 8 (`null` clears it) **Errors:** `400 invalid_server_name`, `400 invalid_language`, `400 invalid_tmdb_key`, `400 invalid_custom_url`, `400 invalid_hardware_mode`, `400 invalid_max_transcodes` |
+| `POST /hardware/test` | | `200` (the hardware result) | test the hardware again (max. 2 min; on timeout the previous result stays) **Errors:** `503 hardware_test_unavailable`, `504 hardware_test_timeout` |
 | `GET /status` | | `200` (see below) | everything the overview shows in one call |
-| `GET /events?limit=` | | `200 [{id, at, kind, itemId, libraryId, deviceId, data}]` | the "Recent" list: newest events first (`limit` default 50, max 200; see below) |
+| `GET /events?limit=` | | `200 [{id, at, kind, itemId, libraryId, deviceId, data}]` | the "Recent" list: newest events first (`limit` default 50, max 200; see below) **Errors:** `400 invalid_paging` |
 
 #### Libraries
 
