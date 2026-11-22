@@ -21,6 +21,7 @@ type Config struct {
 	FFmpeg, FFprobe                   string
 	MaxTranscodes                     int
 	BuiltinTMDBKey                    string
+	ACMEStaging                       bool // YOMI_ACME_STAGING=1: Let's Encrypt staging
 }
 
 // Load leest de configuratie via getenv en valideert die.
@@ -39,6 +40,7 @@ func Load(getenv func(string) string) (Config, error) {
 	c.FFmpeg = str("YOMI_FFMPEG", "ffmpeg")
 	c.FFprobe = str("YOMI_FFPROBE", "ffprobe")
 	c.BuiltinTMDBKey = str("YOMI_TMDB_KEY", "")
+	c.ACMEStaging = str("YOMI_ACME_STAGING", "") == "1"
 
 	num := func(k string, def, min, max int) (int, error) {
 		s := str(k, "")

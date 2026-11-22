@@ -27,12 +27,12 @@ func TestStandaarden(t *testing.T) {
 func TestEigenWaarden(t *testing.T) {
 	c, err := Load(env(map[string]string{
 		"YOMI_CONFIG_DIR": "/c", "YOMI_HTTPS_PORT": "9443", "YOMI_ADVERTISE_IP": "192.168.1.5",
-		"YOMI_MAX_TRANSCODES": "4", "YOMI_TMDB_KEY": "abc", "YOMI_CUSTOM_URL": "https://tv.example.com",
+		"YOMI_MAX_TRANSCODES": "4", "YOMI_TMDB_KEY": "abc", "YOMI_CUSTOM_URL": "https://tv.example.com", "YOMI_ACME_STAGING": "1",
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.ConfigDir != "/c" || c.HTTPSPort != 9443 || c.AdvertiseIP != "192.168.1.5" || c.MaxTranscodes != 4 || c.BuiltinTMDBKey != "abc" {
+	if c.ConfigDir != "/c" || c.HTTPSPort != 9443 || c.AdvertiseIP != "192.168.1.5" || c.MaxTranscodes != 4 || c.BuiltinTMDBKey != "abc" || !c.ACMEStaging {
 		t.Fatalf("%+v", c)
 	}
 }
@@ -55,6 +55,15 @@ func TestFouten(t *testing.T) {
 		}
 		if k := strings.TrimSpace(naam); strings.HasPrefix(k, "YOMI_") && !strings.Contains(err.Error(), k) {
 			t.Errorf("%s: fout noemt variabele niet: %v", naam, err)
+		}
+	}
+}
+
+func TestACMEStagingAlleenMet1(t *testing.T) {
+	for v, want := range map[string]bool{"": false, "0": false, "ja": false, "1": true, " 1 ": true} {
+		c, err := Load(env(map[string]string{"YOMI_ACME_STAGING": v}))
+		if err != nil || c.ACMEStaging != want {
+			t.Errorf("%q: %v, %v", v, c.ACMEStaging, err)
 		}
 	}
 }
