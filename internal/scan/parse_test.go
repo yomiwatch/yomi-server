@@ -19,6 +19,16 @@ func TestParseMoviePath(t *testing.T) {
 		{"Some.Movie.1080p.BluRay.x264-GRP.mkv", "Some Movie", 0},
 		{"1917.mkv", "1917", 0},
 		{"  Spaced   Out  (1999) .mkv", "Spaced Out", 1999},
+		{"Dune.2021.1080p.AMZN.WEB-DL.DDP5.1.H.264-GRP.mkv", "Dune", 2021},
+		{"Dune.2021.1080p.BluRay.DTS-HD.MA.5.1.x264-GRP.mkv", "Dune", 2021},
+		{"Dune.2021.EXTENDED.2160p.BluRay.mkv", "Dune", 2021},
+		{"Movie.2019.MULTI.1080p.mkv", "Movie", 2019},
+		{"1917 (2019).mkv", "1917", 2019},
+		{"Blade Runner 2049 (2017).mkv", "Blade Runner 2049", 2017},
+		{"The Web.mkv", "The Web", 0},
+		{"The Proper Man.mkv", "The Proper Man", 0},
+		{"Some.Movie.1080p.WEB-DL.mkv", "Some Movie", 0},
+		{"", "", 0},
 	}
 	for _, tt := range tests {
 		got := ParseMoviePath(tt.rel)
@@ -47,11 +57,24 @@ func TestParseEpisodePath(t *testing.T) {
 		{"Show\\Season 1\\Show.S01E02.mkv", "Show", 1, 2, true},
 		{"Show/Show.1920x1080.mkv", "Show", 0, 0, false},
 		{"losbestand.mkv", "losbestand", 0, 0, false},
+		{"Show.S01.1080p.BluRay/Show.S01E02.mkv", "Show", 1, 2, true},
+		{"Season 1/02.mkv", "", 0, 0, false},
+		{"S01E04.mkv", "", 0, 0, false},
+		{"Doctor Who (2005)/Season 1/Doctor.Who.S01E01.mkv", "Doctor Who", 1, 1, true},
+		{"Show/S01E100.mkv", "Show", 1, 100, true},
+		{"", "", 0, 0, false},
 	}
 	for _, tt := range tests {
 		got := ParseEpisodePath(tt.rel)
 		if got.Title != tt.title || got.Season != tt.season || got.Episode != tt.episode || got.IsEpisode != tt.isEp {
 			t.Errorf("ParseEpisodePath(%q) = %+v, want %q S%d E%d ep=%v", tt.rel, got, tt.title, tt.season, tt.episode, tt.isEp)
 		}
+	}
+}
+
+func TestParseEpisodeYear(t *testing.T) {
+	got := ParseEpisodePath("Doctor Who (2005)/Season 1/Doctor.Who.S01E01.mkv")
+	if got.Year != 2005 {
+		t.Errorf("year = %d, want 2005", got.Year)
 	}
 }

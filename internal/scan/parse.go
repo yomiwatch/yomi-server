@@ -20,11 +20,17 @@ type Parsed struct {
 
 var (
 	strongRe = regexp.MustCompile(`(?i)^(\d{3,4}p|\d{3,4}x\d{3,4}|4k|uhd|bluray|bdrip|brrip|web-?dl|webrip|web|hdtv|remux|x26[45]|h|hevc|avc|10bit|hdr10?|dv|dts(-?hd)?|truehd|atmos|ddp?\d*|aac\d*|ac3|flac|proper|repack)(-\w+)?$`)
-	weakRe   = regexp.MustCompile(`^\d+(-\w+)?$`)
-	seRe     = regexp.MustCompile(`(?i)s(\d{1,2})[ ._-]?e(\d{1,3})`)
-	xRe      = regexp.MustCompile(`(?i)(?:^|[^\da-z])(\d{1,2})x(\d{1,3})(?:[^\da-z]|$)`)
-	seasonRe = regexp.MustCompile(`(?i)^(?:season|seizoen|s)[ ._-]?(\d{1,2})$`)
-	epOnlyRe = regexp.MustCompile(`(?i)^(?:e|ep|episode|aflevering)?[ ._-]?(\d{1,3})(?:[ ._-]|$)`)
+	// cutRe: tokens waarbij een titel zonder jaar mag worden afgekapt.
+	cutRe = regexp.MustCompile(`(?i)^(480p|576p|720p|1080p|2160p|\d{3,4}x\d{3,4}|4k|bluray|bdrip|brrip|web-dl|webrip|hdtv|remux)(-\w+)?$`)
+	// yearTailRe: sterke releasetokens in de staart na een jaartal.
+	yearTailRe = regexp.MustCompile(`(?i)^(\d{3,4}p|\d{3,4}x\d{3,4}|4k|uhd|bluray|bdrip|brrip|web-?dl|webrip|hdtv|remux|x26[45]|hevc|avc|10bit|hdr10?|dts(-?hd)?|truehd|atmos|ddp\d*)(-\w+)?$`)
+	// seasonStripRe haalt seizoensaanduidingen uit mapnamen.
+	seasonStripRe = regexp.MustCompile(`(?i)(?:^|[ ._-])(?:(?:season|seizoen)[ ._-]?\d{1,2}|s\d{1,2})(?:$|[ ._-])`)
+	weakRe        = regexp.MustCompile(`^\d+(-\w+)?$`)
+	seRe          = regexp.MustCompile(`(?i)s(\d{1,2})[ ._-]?e(\d{1,3})`)
+	xRe           = regexp.MustCompile(`(?i)(?:^|[^\da-z])(\d{1,2})x(\d{1,3})(?:[^\da-z]|$)`)
+	seasonRe      = regexp.MustCompile(`(?i)^(?:season|seizoen|s)[ ._-]?(\d{1,2})$`)
+	epOnlyRe      = regexp.MustCompile(`(?i)^(?:e|ep|episode|aflevering)?[ ._-]?(\d{1,3})(?:[ ._-]|$)`)
 )
 
 func isStrong(tok string) bool { return strongRe.MatchString(tok) }
@@ -72,13 +78,16 @@ func cleanTitle(name string) (string, int) {
 			continue
 		}
 		junk := true
+		strong := false
 		for _, t := range toks[i+1:] {
+			if yearTailRe.MatchString(t) {
+				strong = true
+			}
 			if !isJunk(t) {
 				junk = false
-				break
 			}
 		}
-		if junk {
+		if junk || strong {
 			year, yi = y, i
 			break
 		}
@@ -88,7 +97,7 @@ func cleanTitle(name string) (string, int) {
 		cut = yi
 	} else {
 		for i := 1; i < len(toks); i++ {
-			if isStrong(toks[i]) {
+			if cutRe.MatchString(toks[i]) {
 				cut = i
 				break
 			}
@@ -133,7 +142,7 @@ func looksRelease(base string) bool {
 		return true
 	}
 	for _, t := range toks {
-		if isStrong(t) {
+		if cutRe.MatchString(t) {
 			return true
 		}
 	}
@@ -168,16 +177,17 @@ func ParseEpisodePath(rel string) Parsed {
 			break
 		}
 	}
-	if !found || season == 0 && episode == 0 {
-		p := ParseMoviePath(rel)
-		return p
+	if !found {
+		return ParseMoviePath(rel)
 	}
-	title, year := "", 0
-	if len(dirs) > 0 && !seasonRe.MatchString(dirs[0]) {
-		title, year = cleanTitle(dirs[0])
+	cands := make([]string, 0, len(dirs)+1)
+	cands = append(cands, dirs...)
+	cands = append(cands, prefix)
+	for _, c := range cands {
+		c = seasonStripRe.ReplaceAllString(" "+c+" ", " ")
+		if title, year := cleanTitle(c); title != "" {
+			return Parsed{Title: title, Year: year, Season: season, Episode: episode, IsEpisode: true}
+		}
 	}
-	if title == "" {
-		title, year = cleanTitle(prefix)
-	}
-	return Parsed{Title: title, Year: year, Season: season, Episode: episode, IsEpisode: true}
+	return Parsed{}
 }
