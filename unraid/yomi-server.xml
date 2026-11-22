@@ -13,22 +13,29 @@
 &#xD;
 Netwerktype: kies Host (standaard). In een bridge-netwerk geeft de server een intern Docker-adres (172.x) door dat de tv niet kan bereiken; zet dan YOMI_ADVERTISE_IP op het IP-adres van je Unraid-server.&#xD;
 &#xD;
+Hardwareversnelling (Intel/AMD): laat het apparaat /dev/dri staan; de container geeft de server automatisch toegang tot de render-groep. Zonder GPU kun je het apparaat verwijderen.&#xD;
+&#xD;
+De server draait als PUID:PGID (standaard 99:100, nobody:users) en zet bij het starten zelf de eigenaar van /config en /transcode goed.&#xD;
+&#xD;
 Bij de eerste start wordt een certificaat aangevraagd; de tv kan pas na enkele minuten verbinden.</Overview>
   <Category>MediaServer:Video</Category>
   <WebUI/>
   <TemplateURL>https://raw.githubusercontent.com/flowan/yomi-server/main/unraid/yomi-server.xml</TemplateURL>
   <Icon/>
-  <ExtraParams>--device=/dev/dri</ExtraParams>
+  <ExtraParams/>
   <PostArgs/>
   <CPUset/>
   <DonateText/>
   <DonateLink/>
-  <Requires>Zonder Intel- of AMD-GPU: haal --device=/dev/dri weg bij Extra Parameters. NVIDIA: installeer de Nvidia-Driver-plugin en zet --runtime=nvidia bij Extra Parameters.</Requires>
+  <Requires>Intel/AMD: het apparaat /dev/dri; de render-groep wordt automatisch toegevoegd. Zonder GPU: verwijder het apparaat. NVIDIA: installeer de Nvidia-Driver-plugin en zet --runtime=nvidia bij Extra Parameters.</Requires>
   <Config Name="Tv-API (https)" Target="8443" Default="8443" Mode="tcp" Description="Poort voor de tv-app (https). Alleen gebruikt in een bridge-netwerk; bij Host verander je de poort met YOMI_HTTPS_PORT." Type="Port" Display="always" Required="true" Mask="false">8443</Config>
   <Config Name="Beheer (http)" Target="8096" Default="8096" Mode="tcp" Description="Poort voor het beheer (http). Alleen gebruikt in een bridge-netwerk; bij Host verander je de poort met YOMI_HTTP_PORT." Type="Port" Display="always" Required="true" Mask="false">8096</Config>
   <Config Name="Configuratie" Target="/config" Default="/mnt/user/appdata/yomi-server" Mode="rw" Description="Database, sleutels, certificaten en afbeeldingen." Type="Path" Display="advanced" Required="true" Mask="false">/mnt/user/appdata/yomi-server</Config>
   <Config Name="Media" Target="/media" Default="/mnt/user/media" Mode="ro" Description="Je films en series (alleen-lezen). Bibliotheken kies je later in het beheer, binnen /media." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/media</Config>
   <Config Name="Transcode" Target="/transcode" Default="/tmp/yomi" Mode="rw" Description="Tijdelijke HLS-bestanden. /tmp staat op Unraid in het geheugen. Gebruik een lege map die alleen voor Yomi is: de inhoud wordt bij elke start gewist." Type="Path" Display="advanced" Required="true" Mask="false">/tmp/yomi</Config>
+  <Config Name="GPU (/dev/dri)" Target="" Default="/dev/dri" Mode="" Description="Intel- of AMD-GPU voor hardwareversnelling. Verwijder dit als je geen GPU hebt." Type="Device" Display="always" Required="false" Mask="false">/dev/dri</Config>
+  <Config Name="PUID" Target="PUID" Default="99" Mode="" Description="Gebruiker waarmee de server draait (99 = nobody)." Type="Variable" Display="advanced" Required="false" Mask="false">99</Config>
+  <Config Name="PGID" Target="PGID" Default="100" Mode="" Description="Groep waarmee de server draait (100 = users)." Type="Variable" Display="advanced" Required="false" Mask="false">100</Config>
   <Config Name="YOMI_ADVERTISE_IP" Target="YOMI_ADVERTISE_IP" Default="" Mode="" Description="IP-adres van je Unraid-server in het thuisnetwerk (bijv. 192.168.1.10). Leeg = automatisch; nodig in een bridge-netwerk." Type="Variable" Display="always" Required="false" Mask="false"/>
   <Config Name="YOMI_CUSTOM_URL" Target="YOMI_CUSTOM_URL" Default="" Mode="" Description="Eigen https-adres achter je eigen reverse proxy (bijv. https://yomi.example.com). Leeg = automatisch adres en certificaat via Yomi Connect." Type="Variable" Display="advanced" Required="false" Mask="false"/>
   <Config Name="YOMI_ADMIN_HOSTS" Target="YOMI_ADMIN_HOSTS" Default="" Mode="" Description="Extra hostnamen voor het beheer, gescheiden door komma's (bijv. yomi.thuis.lan). IP-adressen, namen zonder punt (tower) en .local werken altijd." Type="Variable" Display="advanced" Required="false" Mask="false"/>

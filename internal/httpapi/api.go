@@ -206,8 +206,9 @@ func privatePeer(s string) bool {
 // eigen adres (CustomURL) is ingesteld, de tv-API dan achter de eigen proxy
 // draait, en de verbinding uit het lokale netwerk komt (die proxy), telt
 // X-Forwarded-For, en dan alleen het laatste element: dat zette onze proxy;
-// eerdere elementen kan de client verzinnen. De instelling custom_url uit
-// de database telt hier niet (die wordt pas na een herstart actief).
+// eerdere elementen kan de client verzinnen. CustomURL is het eigen adres
+// zoals main het bij het opstarten bepaalde (YOMI_CUSTOM_URL, anders de
+// instelling custom_url); een latere wijziging telt pas na een herstart.
 func (a *API) tvClientIP(r *http.Request) string {
 	peer := remoteIP(r)
 	if a.cfg.CustomURL == "" || !privatePeer(peer) {

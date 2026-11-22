@@ -16,16 +16,20 @@ eigen https-adres met certificaat en koppelt tv en server met een code.
    alleen een intern Docker-adres (172.x) en geeft dat door aan de koppeldienst, en dat
    adres kan de tv niet bereiken. Wil je toch bridge gebruiken, zet dan `YOMI_ADVERTISE_IP`
    op het IP-adres van je Unraid-server (bijv. `192.168.1.10`). De server waarschuwt in het
-   logboek als hij een bridge-adres zou doorgeven.
+   logboek als hij een bridge-adres zou doorgeven of geen bruikbaar adres vindt.
 3. Paden:
    - `/mnt/user/appdata/yomi-server` → `/config`
    - je mediamap (bijv. `/mnt/user/media`) → `/media`, **alleen-lezen**
    - `/tmp/yomi` → `/transcode` (in het geheugen). Deze map wordt bij elke start
      leeggemaakt, dus gebruik een map die alleen voor Yomi is.
-4. Hardwareversnelling: laat `--device=/dev/dri` bij *Extra Parameters* staan voor Intel of
-   AMD; zie [Hardwareversnelling](#hardwareversnelling).
-5. Start de container. De container draait als `99:100` (nobody:users), zoals gebruikelijk
-   op Unraid.
+4. Hardwareversnelling: laat het apparaat *GPU (/dev/dri)* staan voor Intel of AMD (zonder
+   GPU kun je het verwijderen); zie [Hardwareversnelling](#hardwareversnelling).
+5. Start de container. De container start als root, zet de eigenaar van `/config` en
+   `/transcode` op `PUID:PGID` (standaard `99:100`, nobody:users, zoals gebruikelijk op
+   Unraid) en start de server daarna als die gebruiker. Dat is nodig omdat Docker een
+   ontbrekende hostmap als root aanmaakt, en `/tmp/yomi` verdwijnt bij elke herstart van
+   Unraid. `/config` krijgt alleen de eerste keer (of na een andere `PUID`) recursief
+   een nieuwe eigenaar.
 
 ### Zelf bouwen
 
@@ -109,11 +113,12 @@ Bij elke start test de server welke encoder werkt (VAAPI, QSV, NVENC of de proce
 Het resultaat staat in het logboek (`"msg":"hardware"`). Opnieuw testen kan met
 `POST /admin/api/v1/hardware/test`.
 
-- **Intel / AMD:** `--device=/dev/dri` (standaard in de template). Het image bevat
-  `intel-media-va-driver-non-free` (Intel, nieuwere chips) en `mesa-va-drivers` (AMD).
-  Meldt de test toch `cpu`, dan heeft gebruiker 99 waarschijnlijk geen toegang tot
-  `/dev/dri/renderD128`. Voeg dan `--group-add=<gid>` toe; de gid vind je op Unraid met
-  `stat -c %g /dev/dri/renderD128`.
+- **Intel / AMD:** geef `/dev/dri` door (het apparaat *GPU (/dev/dri)* in de template, of
+  `--device=/dev/dri`). Het image bevat `mesa-va-drivers` (AMD) en, op amd64,
+  `intel-media-va-driver-non-free` (Intel, nieuwere chips). Het opstartscript voegt de
+  groepen van `/dev/dri/renderD*` en `/dev/dri/card*` automatisch toe aan de server.
+  Is zo'n apparaat van groep `root`, dan wordt die groep bewust niet toegevoegd; zet dan
+  op Unraid de rechten van het apparaat ruimer (bijv. met de plugin *Intel GPU TOP*).
 - **NVIDIA:** installeer de plugin *Nvidia-Driver*, zet `--runtime=nvidia` bij
   *Extra Parameters* en voeg de variabelen `NVIDIA_VISIBLE_DEVICES=all` en
   `NVIDIA_DRIVER_CAPABILITIES=all` toe.
@@ -145,6 +150,7 @@ audio omzetten tellen niet mee.
 
 | Variabele | Standaard | Betekenis |
 |-----------|-----------|-----------|
+| `PUID` / `PGID` | `99` / `100` | gebruiker en groep waarmee de server draait |
 | `YOMI_ADVERTISE_IP` | automatisch | LAN-adres dat aan Yomi Connect wordt doorgegeven (nodig bij bridge) |
 | `YOMI_CUSTOM_URL` | leeg | eigen https-adres achter je eigen proxy |
 | `YOMI_ADMIN_HOSTS` | leeg | extra hostnamen voor het beheer, gescheiden door komma's |

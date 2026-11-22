@@ -21,23 +21,32 @@ RUN CGO_ENABLED=0 go build -trimpath \
 
 FROM debian:bookworm-slim
 # ffmpeg uit Debian bookworm heeft zscale (libzimg), VAAPI, QSV (libmfx) en
-# NVENC. intel-media-va-driver-non-free staat in de component non-free.
-RUN sed -i 's/^Components: main$/Components: main non-free non-free-firmware/' /etc/apt/sources.list.d/debian.sources \
- && apt-get update \
- && apt-get install -y --no-install-recommends \
-      ffmpeg intel-media-va-driver-non-free mesa-va-drivers ca-certificates \
- && rm -rf /var/lib/apt/lists/* \
- && mkdir -p /config /transcode /media \
- && chown 99:100 /config /transcode
+# NVENC. intel-media-va-driver-non-free (component non-free) bestaat alleen
+# voor amd64. setpriv (util-linux) zit al in het basisimage.
+RUN set -eu; \
+    extra=""; \
+    if [ "$(dpkg --print-architecture)" = amd64 ]; then \
+      sed -i 's/^Components: main$/Components: main non-free non-free-firmware/' /etc/apt/sources.list.d/debian.sources; \
+      extra="intel-media-va-driver-non-free"; \
+    fi; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends ffmpeg mesa-va-drivers ca-certificates $extra; \
+    rm -rf /var/lib/apt/lists/*; \
+    mkdir -p /config /transcode /media; \
+    chown 99:100 /config /transcode
 COPY --from=build /out/yomi-server /usr/local/bin/yomi-server
+COPY --chmod=0755 yomi-server/docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 
+# De container start als root; entrypoint.sh regelt de eigenaar van /config
+# en /transcode en start de server als PUID:PGID (standaard 99:100,
+# nobody:users op Unraid) met de groepen van /dev/dri.
 ENV YOMI_CONFIG_DIR=/config \
     YOMI_MEDIA_DIR=/media \
-    YOMI_TRANSCODE_DIR=/transcode
-# Unraid: nobody:users
-USER 99:100
+    YOMI_TRANSCODE_DIR=/transcode \
+    PUID=99 \
+    PGID=100
 VOLUME ["/config", "/transcode"]
 EXPOSE 8443 8096
 HEALTHCHECK --interval=1m --timeout=10s --start-period=2m \
   CMD ["/usr/local/bin/yomi-server", "-healthcheck"]
-ENTRYPOINT ["/usr/local/bin/yomi-server"]
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

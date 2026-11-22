@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"log/slog"
 	"net/http"
@@ -41,8 +42,24 @@ type errorLogWriter struct {
 }
 
 func (w errorLogWriter) Write(p []byte) (int, error) {
-	w.l.Warn("http-server", "server", w.server, "melding", redactPath(strings.TrimSpace(string(p))))
+	msg := redactPath(strings.TrimSpace(string(p)))
+	level := slog.LevelWarn
+	// Afgebroken handshakes (scanners, tv's die opnieuw verbinden) zijn ruis.
+	if strings.HasPrefix(msg, "http: TLS handshake error") {
+		level = slog.LevelDebug
+	}
+	w.l.Log(context.Background(), level, "http-server", "server", w.server, "melding", msg)
 	return len(p), nil
+}
+
+// transcodeDirError maakt de fout van play.NewManager duidelijker. play
+// noemt de map al zelf (en zegt "kies een lege map" bij een vreemde map);
+// bij ontbrekende schrijfrechten wijzen we op PUID/PGID.
+func transcodeDirError(err error) error {
+	if errors.Is(err, fs.ErrPermission) {
+		return fmt.Errorf("%w (geen schrijfrechten; controleer PUID/PGID en de eigenaar van de map)", err)
+	}
+	return err
 }
 
 // effectiveCustomURL geeft het eigen adres: YOMI_CUSTOM_URL (al gecontroleerd
@@ -74,10 +91,14 @@ var dockerBridgeNet = netip.MustParsePrefix("172.16.0.0/12")
 
 // dockerBridgeWarning meldt of de server waarschijnlijk een onbereikbaar
 // Docker-bridge-adres (172.16.0.0/12) aan Yomi Connect doorgeeft: in Docker,
-// zonder YOMI_ADVERTISE_IP en zonder eigen adres.
-func dockerBridgeWarning(inDocker bool, advertiseIP, customURL, detectedIP string) bool {
+// zonder YOMI_ADVERTISE_IP en zonder eigen adres. Vond DetectLANIP geen
+// adres (detectErr), dan is er ook niets bruikbaars om door te geven.
+func dockerBridgeWarning(inDocker bool, advertiseIP, customURL, detectedIP string, detectErr error) bool {
 	if !inDocker || advertiseIP != "" || customURL != "" {
 		return false
+	}
+	if detectErr != nil {
+		return true
 	}
 	ip, err := netip.ParseAddr(detectedIP)
 	return err == nil && dockerBridgeNet.Contains(ip)

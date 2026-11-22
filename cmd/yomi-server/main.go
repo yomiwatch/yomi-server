@@ -92,7 +92,7 @@ func run(cfg config.Config, log *slog.Logger) error {
 	// Maakt de transcodemap leeg; weigert een map die niet van ons is.
 	mgr, err := play.NewManager(play.ManagerConfig{Dir: cfg.TranscodeDir, FFmpeg: cfg.FFmpeg, MaxTranscodes: cfg.MaxTranscodes})
 	if err != nil {
-		return fmt.Errorf("transcodemap %s: %w (kies een lege map voor /transcode)", cfg.TranscodeDir, err)
+		return transcodeDirError(err)
 	}
 	var bg sync.WaitGroup
 	bg.Go(func() { mgr.Run(ctx) })
@@ -116,10 +116,10 @@ func run(cfg config.Config, log *slog.Logger) error {
 		return fmt.Errorf("yomi connect starten: %w", err)
 	}
 	_, statErr := os.Stat("/.dockerenv")
-	if ip, err := connect.DetectLANIP(); err == nil && dockerBridgeWarning(statErr == nil, cfg.AdvertiseIP, cfg.CustomURL, ip) {
-		log.Warn("de server draait in een Docker-bridge-netwerk en geeft het adres "+ip+
-			" door, dat de tv niet kan bereiken; kies netwerktype Host of zet YOMI_ADVERTISE_IP op het IP-adres van de Unraid-server",
-			"adres", ip)
+	if ip, err := connect.DetectLANIP(); dockerBridgeWarning(statErr == nil, cfg.AdvertiseIP, cfg.CustomURL, ip, err) {
+		log.Warn("de server draait waarschijnlijk in een Docker-bridge-netwerk en vindt geen adres dat de tv kan bereiken; "+
+			"kies netwerktype Host of zet YOMI_ADVERTISE_IP op het IP-adres van de Unraid-server",
+			"gevondenAdres", ip, "err", err)
 	}
 
 	imgStore := images.New(filepath.Join(cfg.ConfigDir, "images"))
