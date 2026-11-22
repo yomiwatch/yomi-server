@@ -4,5 +4,5 @@ package play
 
 import "math"
 
-// freeSpace kan op dit platform niet bepaald worden; nooit blokkeren.
+// freeSpace cannot be determined on this platform; never block.
 func freeSpace(string) (uint64, error) { return math.MaxUint64, nil }

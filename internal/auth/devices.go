@@ -1,6 +1,6 @@
-// Package auth regelt het koppelen van tv's (apparaattokens), het kiezen
-// van een profiel (sessietokens, optionele pincode) en de middleware die
-// verzoeken op de tv-API authenticeert.
+// Package auth handles pairing TVs (device tokens), choosing a profile
+// (session tokens, optional PIN) and the middleware that authenticates
+// requests on the TV API.
 package auth
 
 import (
@@ -25,11 +25,11 @@ const (
 	codeLen      = 6
 	codeTTL      = 10 * time.Minute
 
-	exchangeLimit = 10 // pogingen per IP per venster
-	pinLimit      = 5  // foute pincodes per apparaat per venster
+	exchangeLimit = 10 // attempts per IP per window
+	pinLimit      = 5  // wrong PINs per device per window
 	limitWindow   = time.Minute
 
-	usedCodeKeep = time.Hour // gebruikte codes bewaren na verlopen
+	usedCodeKeep = time.Hour // keep used codes this long after expiry
 
 	lastSeenEvery = time.Minute
 	maxNameRunes  = 64
@@ -39,27 +39,31 @@ const (
 )
 
 var (
-	// ErrInvalidCode is de enige fout voor een onbekende, niet-goedgekeurde,
-	// verlopen of al gebruikte koppelcode; de oorzaak wordt niet verraden.
-	ErrInvalidCode = errors.New("ongeldige of verlopen koppelcode")
-	// ErrTooManyAttempts: te veel pogingen binnen een minuut.
-	ErrTooManyAttempts = errors.New("te veel pogingen, probeer het over een minuut opnieuw")
-	// ErrInvalidToken: token onbekend, van het verkeerde soort of ingetrokken.
-	ErrInvalidToken = errors.New("ongeldig token")
-	// ErrCodeNotApprovable: Approve op een code die niet (meer) goed te keuren is.
-	ErrCodeNotApprovable = errors.New("onbekende of verlopen koppelcode")
+	// ErrInvalidCode is the only error for an unknown, unapproved, expired
+	// or already used pairing code; the cause is not revealed.
+	ErrInvalidCode = errors.New("invalid or expired pairing code")
+	// ErrTooManyAttempts: too many attempts within a minute.
+	ErrTooManyAttempts = errors.New("too many attempts, try again in a minute")
+	// ErrInvalidToken: token unknown, of the wrong kind or revoked.
+	ErrInvalidToken = errors.New("invalid token")
+	// ErrCodeNotApprovable: Approve on a code that cannot be approved (any more).
+	ErrCodeNotApprovable = errors.New("unknown or expired pairing code")
+	// ErrCodeExpired: RecordConnectClaim with a code that has already expired.
+	ErrCodeExpired = errors.New("pairing code has already expired")
+	// ErrCodeInUse: RecordConnectClaim with a code that is already in use.
+	ErrCodeInUse = errors.New("pairing code is already in use")
 )
 
-// Service beheert apparaten, koppelcodes, profielsessies en pincodes.
+// Service manages devices, pairing codes, profile sessions and PINs.
 type Service struct {
 	db  *sql.DB
 	now func() time.Time
 
 	exchangeTries *limiter // per IP
-	pinFailures   *limiter // per apparaat
+	pinFailures   *limiter // per device
 }
 
-// New maakt een Service. now is de klok (time.Now in productie).
+// New creates a Service. now is the clock (time.Now in production).
 func New(db *sql.DB, now func() time.Time) *Service {
 	if now == nil {
 		now = time.Now
@@ -72,8 +76,8 @@ func New(db *sql.DB, now func() time.Time) *Service {
 	}
 }
 
-// RequestLocalCode maakt een lokale koppelcode (10 minuten geldig) die de
-// beheerder moet goedkeuren voordat de tv hem kan inruilen.
+// RequestLocalCode creates a local pairing code (valid for 10 minutes) that
+// the administrator must approve before the TV can exchange it.
 func (s *Service) RequestLocalCode(ctx context.Context, deviceName string) (string, time.Time, error) {
 	now := s.now()
 	exp := now.Add(codeTTL)
@@ -86,20 +90,20 @@ func (s *Service) RequestLocalCode(ctx context.Context, deviceName string) (stri
 			return "", time.Time{}, err
 		}
 		res, err := s.db.ExecContext(ctx,
-			`INSERT INTO pairing_codes(code, source, device_name, expires_at) VALUES(?, 'lokaal', ?, ?)
+			`INSERT INTO pairing_codes(code, source, device_name, expires_at) VALUES(?, 'local', ?, ?)
 			 ON CONFLICT(code) DO NOTHING`,
 			code, cleanName(deviceName), exp.Unix())
 		if err != nil {
-			return "", time.Time{}, fmt.Errorf("koppelcode opslaan: %w", err)
+			return "", time.Time{}, fmt.Errorf("store pairing code: %w", err)
 		}
 		if n, _ := res.RowsAffected(); n == 1 {
 			return code, exp, nil
 		}
 	}
-	return "", time.Time{}, errors.New("geen vrije koppelcode gevonden")
+	return "", time.Time{}, errors.New("no free pairing code found")
 }
 
-// Approve keurt een lokale, nog geldige koppelcode goed.
+// Approve approves a local pairing code that is still valid.
 func (s *Service) Approve(ctx context.Context, code string) error {
 	c, ok := protocol.NormalizeCode(code)
 	if !ok {
@@ -107,10 +111,10 @@ func (s *Service) Approve(ctx context.Context, code string) error {
 	}
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE pairing_codes SET approved = 1
-		 WHERE code = ? AND source = 'lokaal' AND used = 0 AND expires_at > ?`,
+		 WHERE code = ? AND source = 'local' AND used = 0 AND expires_at > ?`,
 		c, s.now().Unix())
 	if err != nil {
-		return fmt.Errorf("koppelcode goedkeuren: %w", err)
+		return fmt.Errorf("approve pairing code: %w", err)
 	}
 	if n, _ := res.RowsAffected(); n != 1 {
 		return ErrCodeNotApprovable
@@ -118,20 +122,20 @@ func (s *Service) Approve(ctx context.Context, code string) error {
 	return nil
 }
 
-// RecordConnectClaim legt vast dat de server code bij Yomi Connect heeft
-// geclaimd. De code is daarmee goedgekeurd; geldig tot expires, maximaal
-// 10 minuten.
+// RecordConnectClaim records that the server has claimed code at Yomi
+// Connect. The code is thereby approved; valid until expires, at most 10
+// minutes.
 func (s *Service) RecordConnectClaim(ctx context.Context, code string, expires time.Time) error {
 	c, ok := protocol.NormalizeCode(code)
 	if !ok {
-		return errors.New("ongeldige koppelcode")
+		return ErrInvalidCode
 	}
 	now := s.now()
 	if limit := now.Add(codeTTL); expires.After(limit) {
 		expires = limit
 	}
 	if !expires.After(now) {
-		return errors.New("koppelcode is al verlopen")
+		return ErrCodeExpired
 	}
 	if err := s.purgeExpired(ctx, now); err != nil {
 		return err
@@ -142,17 +146,17 @@ func (s *Service) RecordConnectClaim(ctx context.Context, code string, expires t
 		 WHERE pairing_codes.source = 'connect' AND pairing_codes.used = 0`,
 		c, expires.Unix())
 	if err != nil {
-		return fmt.Errorf("koppelcode opslaan: %w", err)
+		return fmt.Errorf("store pairing code: %w", err)
 	}
 	if n, _ := res.RowsAffected(); n != 1 {
-		return errors.New("koppelcode is al in gebruik")
+		return ErrCodeInUse
 	}
 	return nil
 }
 
-// Exchange ruilt een goedgekeurde, geldige en ongebruikte koppelcode in
-// voor een apparaattoken. Per IP zijn 10 pogingen per minuut toegestaan.
-// deviceName mag leeg zijn; dan geldt de naam van de code.
+// Exchange exchanges an approved, valid and unused pairing code for a
+// device token. 10 attempts per minute are allowed per IP. deviceName may
+// be empty; the code's name is used then.
 func (s *Service) Exchange(ctx context.Context, code, deviceName, clientIP string) (string, error) {
 	now := s.now()
 	if !s.exchangeTries.hit(clientIP, exchangeLimit, now) {
@@ -181,7 +185,7 @@ func (s *Service) Exchange(ctx context.Context, code, deviceName, clientIP strin
 		return "", ErrInvalidCode
 	}
 	if err != nil {
-		return "", fmt.Errorf("koppelcode opzoeken: %w", err)
+		return "", fmt.Errorf("look up pairing code: %w", err)
 	}
 	name := cleanName(deviceName)
 	if name == "" {
@@ -191,7 +195,7 @@ func (s *Service) Exchange(ctx context.Context, code, deviceName, clientIP strin
 		`INSERT INTO devices(name, token_hash, created_at, last_seen) VALUES(?, ?, ?, ?)`,
 		name, hash, now.Unix(), now.Unix())
 	if err != nil {
-		return "", fmt.Errorf("apparaat opslaan: %w", err)
+		return "", fmt.Errorf("store device: %w", err)
 	}
 	devID, err := res.LastInsertId()
 	if err != nil {
@@ -200,7 +204,7 @@ func (s *Service) Exchange(ctx context.Context, code, deviceName, clientIP strin
 	res, err = tx.ExecContext(ctx,
 		`UPDATE pairing_codes SET used = 1, device_id = ? WHERE code = ? AND used = 0`, devID, c)
 	if err != nil {
-		return "", fmt.Errorf("koppelcode afboeken: %w", err)
+		return "", fmt.Errorf("mark pairing code used: %w", err)
 	}
 	if n, _ := res.RowsAffected(); n != 1 {
 		return "", ErrInvalidCode
@@ -211,22 +215,22 @@ func (s *Service) Exchange(ctx context.Context, code, deviceName, clientIP strin
 	return token, nil
 }
 
-// RemoveDevice verwijdert een apparaat; zijn apparaat- en sessietokens
-// werken direct niet meer.
+// RemoveDevice removes a device; its device and session tokens stop
+// working immediately.
 func (s *Service) RemoveDevice(ctx context.Context, id int64) error {
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM devices WHERE id = ?`, id); err != nil {
-		return fmt.Errorf("apparaat verwijderen: %w", err)
+		return fmt.Errorf("remove device: %w", err)
 	}
 	return nil
 }
 
-// purgeExpired ruimt verlopen, ongebruikte codes op, en gebruikte codes
-// een uur na verlopen (zodat Connect een code opnieuw kan uitgeven).
+// purgeExpired removes expired unused codes, and used codes one hour after
+// expiry (so Connect can hand out a code again).
 func (s *Service) purgeExpired(ctx context.Context, now time.Time) error {
 	if _, err := s.db.ExecContext(ctx,
 		`DELETE FROM pairing_codes WHERE (used = 0 AND expires_at <= ?) OR expires_at <= ?`,
 		now.Unix(), now.Add(-usedCodeKeep).Unix()); err != nil {
-		return fmt.Errorf("koppelcodes opruimen: %w", err)
+		return fmt.Errorf("purge pairing codes: %w", err)
 	}
 	return nil
 }
@@ -234,7 +238,7 @@ func (s *Service) purgeExpired(ctx context.Context, now time.Time) error {
 func newCode() (string, error) {
 	var b [codeLen]byte
 	out := make([]byte, codeLen)
-	// Afwijzingsbemonstering: geen modulo-scheefheid.
+	// Rejection sampling: no modulo bias.
 	max := byte(256 - 256%len(codeAlphabet))
 	for i := 0; i < codeLen; {
 		if _, err := rand.Read(b[:]); err != nil {
@@ -251,8 +255,8 @@ func newCode() (string, error) {
 	return string(out), nil
 }
 
-// newToken geeft prefix + 32 random bytes (base64url zonder opvulling) en
-// de sha256-hex die in de database komt.
+// newToken returns prefix + 32 random bytes (base64url without padding) and
+// the sha256 hex that goes into the database.
 func newToken(prefix string) (token, hash string, err error) {
 	var b [32]byte
 	if _, err := rand.Read(b[:]); err != nil {
@@ -275,7 +279,7 @@ func cleanName(s string) string {
 	return s
 }
 
-// limiter telt gebeurtenissen per sleutel in vaste vensters van een minuut.
+// limiter counts events per key in fixed one-minute windows.
 type limiter struct {
 	mu sync.Mutex
 	m  map[string]window
@@ -284,12 +288,12 @@ type limiter struct {
 type window struct {
 	start    time.Time
 	n        int
-	inflight int // gereserveerde, nog lopende pogingen (zie reserve)
+	inflight int // reserved attempts still in progress (see reserve)
 }
 
 func newLimiter() *limiter { return &limiter{m: map[string]window{}} }
 
-// hit telt een poging en meldt of die binnen limit valt.
+// hit counts an attempt and reports whether it is within limit.
 func (l *limiter) hit(key string, limit int, now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -303,9 +307,9 @@ func (l *limiter) hit(key string, limit int, now time.Time) bool {
 	return w.n <= limit
 }
 
-// reserve reserveert atomair een poging voor key: geweigerd als de
-// getelde pogingen plus de nog lopende al op limit staan. Elke geslaagde
-// reserve moet met finish worden afgesloten.
+// reserve atomically reserves an attempt for key: refused if the counted
+// attempts plus the ones in progress already reach limit. Every successful
+// reserve must be closed with finish.
 func (l *limiter) reserve(key string, limit int, now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -323,7 +327,7 @@ func (l *limiter) reserve(key string, limit int, now time.Time) bool {
 	return true
 }
 
-// finish sluit een reservering af; count telt de poging mee (mislukt).
+// finish closes a reservation; count counts the attempt (failed).
 func (l *limiter) finish(key string, count bool, now time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -340,7 +344,7 @@ func (l *limiter) finish(key string, count bool, now time.Time) {
 	l.m[key] = w
 }
 
-// prune houdt de kaart klein; alleen bij veel sleutels.
+// prune keeps the map small; only when there are many keys.
 func (l *limiter) prune(now time.Time) {
 	if len(l.m) < 1024 {
 		return

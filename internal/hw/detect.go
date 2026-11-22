@@ -1,4 +1,4 @@
-// Package hw detecteert welke hardware-videoencoder ffmpeg kan gebruiken.
+// Package hw detects which hardware video encoder ffmpeg can use.
 package hw
 
 import (
@@ -20,26 +20,26 @@ const (
 	settingsKey  = "hardware"
 )
 
-// Hardware beschrijft de gekozen encoder en zijn mogelijkheden.
+// Hardware describes the chosen encoder and its capabilities.
 type Hardware struct {
-	Kind    string  `json:"kind"` // "vaapi", "qsv", "nvenc" of "cpu"
+	Kind    string  `json:"kind"` // "vaapi", "qsv", "nvenc" or "cpu"
 	Device  string  `json:"device"`
 	H264    bool    `json:"h264"`
 	HEVC    bool    `json:"hevc"`
 	Tonemap bool    `json:"tonemap"`
-	Speed4K float64 `json:"speed4K"` // x realtime, 0 = onbekend
+	Speed4K float64 `json:"speed4K"` // x realtime, 0 = unknown
 }
 
-// Runner voert een commando uit en geeft gecombineerde stdout/stderr terug.
+// Runner runs a command and returns combined stdout/stderr.
 type Runner func(ctx context.Context, name string, args ...string) ([]byte, error)
 
-// Options maakt Detect testbaar.
+// Options make Detect testable.
 type Options struct {
-	// DeviceExists vervangt de controle op bestaan van een device-pad.
+	// DeviceExists replaces the check whether a device path exists.
 	DeviceExists func(path string) bool
 }
 
-// DefaultRunner voert het commando echt uit (ffmpeg schrijft voortgang naar stderr).
+// DefaultRunner really runs the command (ffmpeg writes progress to stderr).
 func DefaultRunner(ctx context.Context, name string, args ...string) ([]byte, error) {
 	return exec.CommandContext(ctx, name, args...).CombinedOutput()
 }
@@ -51,7 +51,7 @@ func fileExists(p string) bool {
 
 var speedRe = regexp.MustCompile(`speed=\s*(\S+)`)
 
-// parseSpeed geeft de laatste speed=-waarde, of 0 bij N/A of ontbreken.
+// parseSpeed returns the last speed= value, or 0 for N/A or when missing.
 func parseSpeed(out string) float64 {
 	m := speedRe.FindAllStringSubmatch(out, -1)
 	if len(m) == 0 {
@@ -77,13 +77,13 @@ var candidates = []candidate{
 		func(f string) bool { return strings.Contains(f, "tonemap_vaapi") }},
 	{"qsv", "h264_qsv", "hevc_qsv", true,
 		[]string{"-init_hw_device", "qsv=hw", "-filter_hw_device", "hw", "-vf", "format=nv12,hwupload=extra_hw_frames=64"},
-		// vpp_qsv kan tonemappen sinds ffmpeg 6 (jellyfin-ffmpeg 7 in de container).
+		// vpp_qsv can tone map since ffmpeg 6 (jellyfin-ffmpeg 7 in the container).
 		func(f string) bool { return strings.Contains(f, "vpp_qsv") }},
 	{"nvenc", "h264_nvenc", "hevc_nvenc", false, nil,
 		func(f string) bool { return strings.Contains(f, "tonemap_cuda") || strings.Contains(f, "libplacebo") }},
 }
 
-// Detect bepaalt de beste encoder. Valt altijd terug op cpu; geeft nooit een fout.
+// Detect determines the best encoder. Always falls back to cpu; never returns an error.
 func Detect(ctx context.Context, ffmpeg string, run Runner, opts ...Options) Hardware {
 	exists := fileExists
 	if len(opts) > 0 && opts[0].DeviceExists != nil {
@@ -139,7 +139,7 @@ func Detect(ctx context.Context, ffmpeg string, run Runner, opts ...Options) Har
 	return h
 }
 
-// Save bewaart h als JSON in settings onder "hardware".
+// Save stores h as JSON in settings under "hardware".
 func Save(ctx context.Context, d *sql.DB, h Hardware) error {
 	b, err := json.Marshal(h)
 	if err != nil {
@@ -150,7 +150,7 @@ func Save(ctx context.Context, d *sql.DB, h Hardware) error {
 	return err
 }
 
-// Load leest de opgeslagen hardware; ok=false als er niets is opgeslagen.
+// Load reads the stored hardware; ok=false if nothing is stored.
 func Load(ctx context.Context, d *sql.DB) (Hardware, bool, error) {
 	var v string
 	err := d.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, settingsKey).Scan(&v)

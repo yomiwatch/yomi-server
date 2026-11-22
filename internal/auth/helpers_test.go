@@ -32,7 +32,7 @@ func newTest(t *testing.T) (*Service, *sql.DB, *clock) {
 	return New(d, c.now), d, c
 }
 
-// pairDevice koppelt een apparaat via een lokale code en geeft het token.
+// pairDevice pairs a device via a local code and returns the token.
 func pairDevice(t *testing.T, s *Service, name string) (string, int64) {
 	t.Helper()
 	ctx := t.Context()

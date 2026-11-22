@@ -1,284 +1,411 @@
 # yomi-server
 
-De mediaserver van Yomi (Go, draait als Docker-container, bijvoorbeeld op Unraid).
-De tv-app ([yomi-app](https://github.com/flowan/yomi-app)) speelt er films en series mee af;
-de koppeldienst ([yomi-connect](https://github.com/flowan/yomi-connect)) geeft de server een
-eigen https-adres met certificaat en koppelt tv en server met een code.
+Yomi's media server (Go, runs as a Docker container, for example on Unraid).
+The TV app ([yomi-app](https://github.com/flowan/yomi-app)) plays movies and series from it;
+the pairing service ([yomi-connect](https://github.com/flowan/yomi-connect)) gives the server
+its own https address with a certificate and pairs TV and server with a code.
 
-- Ontwerp: [docs/superpowers/specs/2026-11-21-yomi-design.md](docs/superpowers/specs/2026-11-21-yomi-design.md)
+- Design: [docs/superpowers/specs/2026-11-21-yomi-design.md](docs/superpowers/specs/2026-11-21-yomi-design.md)
 
-## Installatie op Unraid
+## Installing on Unraid
 
-1. Zet `unraid/yomi-server.xml` in `/boot/config/plugins/dockerMan/templates-user/` op je
-   Unraid-server (of voeg de template-URL toe in Community Applications) en kies
+1. Put `unraid/yomi-server.xml` in `/boot/config/plugins/dockerMan/templates-user/` on your
+   Unraid server (or add the template URL in Community Applications) and choose
    *Docker → Add Container → yomi-server*.
-2. **Netwerktype: Host** (standaard in de template). In een bridge-netwerk ziet de server
-   alleen een intern Docker-adres (172.x) en geeft dat door aan de koppeldienst, en dat
-   adres kan de tv niet bereiken. Wil je toch bridge gebruiken, zet dan `YOMI_ADVERTISE_IP`
-   op het IP-adres van je Unraid-server (bijv. `192.168.1.10`). De server waarschuwt in het
-   logboek als hij een bridge-adres zou doorgeven of geen bruikbaar adres vindt.
-3. Paden:
+2. **Network type: Host** (the template's default). In a bridge network the server only
+   sees an internal Docker address (172.x) and hands that to the pairing service, and the
+   TV cannot reach that address. If you want bridge anyway, set `YOMI_ADVERTISE_IP` to the
+   IP address of your Unraid server (e.g. `192.168.1.10`). The server warns in the log if
+   it would hand out a bridge address or finds no usable address.
+3. Paths:
    - `/mnt/user/appdata/yomi-server` → `/config`
-   - je mediamap (bijv. `/mnt/user/media`) → `/media`, **alleen-lezen**
-   - `/mnt/user/appdata/yomi-server/transcode` → `/transcode` (op de cache of de array).
-     **Niet `/tmp`:** dat staat op Unraid in het geheugen, en een HLS-sessie bewaart alle
-     segmenten tot ze stopt: bij ompakken groeit de map tot de grootte van de hele film
-     (tientallen GB bij een 4K-remux). ffmpeg leest hooguit 2× realtime, en bij minder dan
-     2 GiB vrij start er geen nieuwe sessie (`507`). Deze map wordt bij elke start
-     leeggemaakt, dus gebruik een map die alleen voor Yomi is.
-4. Hardwareversnelling: laat het apparaat *GPU (/dev/dri)* staan voor Intel of AMD (zonder
-   GPU kun je het verwijderen); zie [Hardwareversnelling](#hardwareversnelling).
-5. Start de container. De container start als root, zet de eigenaar van `/config` en
-   `/transcode` op `PUID:PGID` (standaard `99:100`, nobody:users, zoals gebruikelijk op
-   Unraid) en start de server daarna als die gebruiker. Dat is nodig omdat Docker een
-   ontbrekende hostmap als root aanmaakt. `/config` krijgt alleen de eerste keer (of na een andere `PUID`) recursief
-   een nieuwe eigenaar.
+   - your media folder (e.g. `/mnt/user/media`) → `/media`, **read-only**
+   - `/mnt/user/appdata/yomi-transcode` → `/transcode` (on the cache or the array).
+     This is a **sibling** of the config folder, not a folder inside it: backups of
+     `/mnt/user/appdata/yomi-server` (for example with the *Appdata Backup* plugin, which
+     copies the whole folder) and owner changes on the config folder (the container's own
+     fix at startup, or a manual `chown -R`) should never have to walk through gigabytes
+     of live HLS segments. Do not use `/tmp`: on Unraid that is in RAM, and an HLS session
+     keeps all its segments until it stops; when remuxing the folder grows to the size of
+     the whole film (tens of GB for a 4K remux). ffmpeg reads at most 2× realtime, and with
+     less than 2 GiB free no new session starts (`507`). This folder is emptied at every
+     start, so use a folder that is only for Yomi.
+4. Hardware acceleration: keep the *GPU (/dev/dri)* device for Intel or AMD (without a GPU
+   you can remove it); see [Hardware acceleration](#hardware-acceleration).
+5. Start the container. The container starts as root, sets the owner of `/config` and
+   `/transcode` to `PUID:PGID` (default `99:100`, nobody:users, as usual on Unraid) and
+   then starts the server as that user. That is needed because Docker creates a missing
+   host folder as root. `/config` is only re-owned recursively the first time (or after a
+   different `PUID`); `/transcode` only at its top level.
 
-### Zelf bouwen
+### Building it yourself
 
-`go.mod` gebruikt `replace github.com/flowan/yomi-connect => ../yomi-connect`. Bouw daarom
-vanuit de map waarin `yomi-server` en `yomi-connect` naast elkaar staan:
+`go.mod` uses `replace github.com/flowan/yomi-connect => ../yomi-connect`. So build from the
+folder in which `yomi-server` and `yomi-connect` sit side by side:
 
 ```sh
-cd ..   # de map met yomi-server/ en yomi-connect/
+cd ..   # the folder with yomi-server/ and yomi-connect/
 docker build -f yomi-server/Dockerfile -t yomi-server \
-  --build-arg VERSION=0.1.0 --build-arg YOMI_TMDB_KEY=<ingebouwde sleutel> .
+  --build-arg VERSION=0.1.0 --build-arg YOMI_TMDB_KEY=<built-in key> .
 ```
 
-`YOMI_TMDB_KEY` is optioneel: dat is de ingebouwde reservesleutel (zie [TMDB](#tmdb)).
-In `Dockerfile.dockerignore` staat welke bestanden niet in de bouwcontext komen (BuildKit
-leest dat bestand naast de Dockerfile).
+`YOMI_TMDB_KEY` is optional: it is the built-in fallback key (see [TMDB](#tmdb)).
+`Dockerfile.dockerignore` lists the files that stay out of the build context (BuildKit
+reads that file next to the Dockerfile).
 
-Zonder Docker: `go build ./cmd/yomi-server` en draaien met de omgevingsvariabelen hieronder.
-ffmpeg en ffprobe (versie ≥ 6.1) moeten dan in het `PATH` staan of met `YOMI_FFMPEG` en
-`YOMI_FFPROBE` worden aangewezen.
+Without Docker: `go build ./cmd/yomi-server` and run it with the environment variables
+below. ffmpeg and ffprobe (version ≥ 6.1) must then be in the `PATH` or be pointed to with
+`YOMI_FFMPEG` and `YOMI_FFPROBE`.
 
-## Eerste start
+## First start
 
-1. De server test de hardware (enkele seconden), maakt `/transcode` leeg en meldt zich aan
-   bij Yomi Connect.
-2. **Certificaat:** zonder eigen adres vraagt de server via Yomi Connect een certificaat
-   aan voor `<id>.s.yomi.watch`. In het logboek staat dan *"certificaat wordt aangevraagd…"*.
-   De tv kan pas verbinden als het certificaat er is, en bij de eerste start kan dat enkele
-   minuten duren. Daarna wordt het certificaat in `/config` bewaard en automatisch verlengd.
-   De certificaatbibliotheek (CertMagic) schrijft ook eigen regels naar het logboek.
-3. Het beheer draait op `http://<server-ip>:8096`. Er is nog geen beheerscherm in de
-   browser. Tot dat er is, gebruik je de beheer-API (zie [API-overzicht](#api-overzicht)).
-   Stel eerst eenmalig een wachtwoord in:
+1. The server tests the hardware (a few seconds), empties `/transcode` and registers with
+   Yomi Connect.
+2. **Certificate:** without a custom URL the server requests a certificate for
+   `<id>.s.yomi.watch` through Yomi Connect. The log then says *"requesting a
+   certificate…"*. The TV can only connect once the certificate is there, and on the first
+   start that can take a few minutes. After that the certificate is kept in `/config` and
+   renewed automatically. The certificate library (CertMagic) also writes its own lines to
+   the log.
+3. The admin API runs on `http://<server-ip>:8096`. There is no admin screen in the
+   browser yet. Until there is, you use the admin API (see [API overview](#api-overview)).
+   First set a password, once:
 
    ```sh
    S=http://192.168.1.10:8096/admin/api/v1
    J='Content-Type: application/json'
-   curl -c jar -H "$J" -d '{"password":"een-lang-wachtwoord"}' $S/setup
-   curl -c jar -b jar -H "$J" -d '{"password":"een-lang-wachtwoord"}' $S/login
-   curl -b jar -H "$J" -d '{"kind":"films","path":"/media/Films"}' $S/libraries
+   curl -c jar -H "$J" -d '{"password":"a-long-password"}' $S/setup
+   curl -c jar -b jar -H "$J" -d '{"password":"a-long-password"}' $S/login
+   curl -b jar -H "$J" -d '{"kind":"movies","path":"/media/Movies"}' $S/libraries
    curl -b jar -H "$J" -d '{"kind":"series","path":"/media/Series"}' $S/libraries
    curl -b jar -H "$J" -X POST $S/libraries/1/scan
    curl -b jar -H "$J" -d '{"name":"Jesse","color":"#ffb020"}' $S/profiles
    ```
 
-   Het eerste profiel is de beheerder.
-4. De server scant bij het opstarten, daarna elke 15 minuten, en wanneer je in het beheer
-   een scan start. Na elke scan worden nieuwe films en series bij TMDB opgezocht.
+   The first profile is the administrator.
+4. The server scans at startup, then every 15 minutes, and whenever you start a scan in
+   the admin API. After every scan new movies and series are looked up at TMDB.
 
-Bestandsnamen, binnen de bibliotheekmap: films als `Titel (2020).mkv` of
-`Titel (2020)/Titel (2020).mkv`, series als `Serie/Seizoen 1/Serie S01E01.mkv`.
+File names, inside the library folder: movies as `Title (2020).mkv` or
+`Title (2020)/Title (2020).mkv`, series as `Series/Season 1/Series S01E01.mkv` (Dutch
+folder names such as `Seizoen 1` are recognised too).
 
-## Koppelen
+## Pairing
 
-1. De tv-app toont een code van 6 tekens.
-2. Vul die code in bij het beheer: `POST /admin/api/v1/devices/claim` met `{"code":"ABC123"}`.
-   De server kijkt eerst of het een lokale code is (dan sprak de tv de server rechtstreeks
-   aan). Anders claimt de server de code bij Yomi Connect.
-3. De tv krijgt het serveradres, haalt een apparaattoken op en toont de profielen.
+1. The TV app shows a 6-character code.
+2. Enter that code in the admin API: `POST /admin/api/v1/devices/claim` with
+   `{"code":"ABC123"}`. The server first checks whether it is a local code (then the TV
+   talked to the server directly). Otherwise the server claims the code at Yomi Connect.
+3. The TV gets the server address, fetches a device token and shows the profiles.
 
-Een gekoppeld apparaat verwijder je met `DELETE /admin/api/v1/devices/{id}`.
+You remove a paired device with `DELETE /admin/api/v1/devices/{id}`.
 
-## Eigen adres
+## Custom URL
 
-Heb je zelf een domein met reverse proxy en certificaat (Nginx Proxy Manager, SWAG, Caddy)?
-Dan kan de koppeldienst dat eigen adres doorgeven in plaats van een `s.yomi.watch`-adres:
+Do you have your own domain with a reverse proxy and certificate (Nginx Proxy Manager,
+SWAG, Caddy)? Then the pairing service can hand out that address instead of an
+`s.yomi.watch` address:
 
-- Zet `YOMI_CUSTOM_URL=https://yomi.example.com`, of stel `customUrl` in via
-  `PUT /admin/api/v1/settings`. Als beide zijn ingesteld, wint de omgevingsvariabele.
-  **Een wijziging in de instellingen werkt pas na een herstart van de container.**
-- De tv-API draait dan op gewone **http** op poort 8443. Je proxy verzorgt https en stuurt
-  door naar `http://<server-ip>:8443`. Laat de proxy `X-Forwarded-For` meesturen: de server
-  vertrouwt het laatste element alleen als het verzoek uit het lokale netwerk (je proxy) komt.
-- Er wordt dan geen certificaat aangevraagd. Koppelen met een code blijft werken.
+- Set `YOMI_CUSTOM_URL=https://yomi.example.com`, or set `customUrl` via
+  `PUT /admin/api/v1/settings`. If both are set, the environment variable wins.
+  **A change in the settings only takes effect after a restart of the container.**
+- The TV API then runs on plain **http** on port 8443. Your proxy provides https and
+  forwards to `http://<server-ip>:8443`. Let the proxy send `X-Forwarded-For`: the server
+  trusts its last element only if the request comes from the local network (your proxy).
+- No certificate is requested then. Pairing with a code keeps working.
 
-Wil je het beheer onder een eigen naam bereiken, zet die naam dan in `YOMI_ADMIN_HOSTS`
-(namen gescheiden door komma's). IP-adressen, namen zonder punt (`tower`) en `.local`-namen
-werken altijd.
+If you want to reach the admin API under your own name, put that name in
+`YOMI_ADMIN_HOSTS` (names separated by commas). IP addresses, names without a dot
+(`tower`) and `.local` names always work.
 
-## Hardwareversnelling
+## Hardware acceleration
 
-Bij elke start test de server welke encoder werkt (VAAPI, QSV, NVENC of de processor).
-Het resultaat staat in het logboek (`"msg":"hardware"`). Opnieuw testen kan met
-`POST /admin/api/v1/hardware/test` (met `Content-Type: application/json`, zoals elk
-wijzigend beheerverzoek):
+At every start the server tests which encoder works (VAAPI, QSV, NVENC or the CPU). The
+result is in the log (`"msg":"hardware"`). Testing again is done with
+`POST /admin/api/v1/hardware/test` (with `Content-Type: application/json`, like every
+changing admin request):
 
 ```sh
 curl -b jar -H 'Content-Type: application/json' -X POST $S/hardware/test
 ```
 
-- **Intel / AMD:** geef `/dev/dri` door (het apparaat *GPU (/dev/dri)* in de template, of
-  `--device=/dev/dri`). Het image bevat `mesa-va-drivers` (AMD) en, op amd64,
-  `intel-media-va-driver-non-free` (Intel, nieuwere chips). Het opstartscript voegt de
-  groepen van `/dev/dri/renderD*` en `/dev/dri/card*` automatisch toe aan de server.
-  Is zo'n apparaat van groep `root`, dan wordt die groep bewust niet toegevoegd; zet dan
-  op Unraid de rechten van het apparaat ruimer (bijv. met de plugin *Intel GPU TOP*).
-- **NVIDIA:** installeer de plugin *Nvidia-Driver*, zet `--runtime=nvidia` bij
-  *Extra Parameters* en voeg de variabelen `NVIDIA_VISIBLE_DEVICES=all` en
-  `NVIDIA_DRIVER_CAPABILITIES=all` toe.
-- ffmpeg is **jellyfin-ffmpeg 7** uit de officiële Jellyfin-repository
-  (`/usr/lib/jellyfin-ffmpeg/ffmpeg`, ook als `ffmpeg` in het `PATH`; `YOMI_FFMPEG` en
-  `YOMI_FFPROBE` wijzen ernaar). Het ffmpeg van Debian bookworm (5.1) is te oud: Yomi
-  gebruikt `-readrate_initial_burst` (≥ 6.1), tonemapping in `vpp_qsv` (≥ 6) en FLAC/DTS in
-  fMP4. jellyfin-ffmpeg heeft zscale, VAAPI, QSV (oneVPL), NVENC en een eigen
-  Intel-mediadriver.
-- HDR naar SDR (tonemapping): op de processor met `zscale` + `tonemap`, op VAAPI met
-  `tonemap_vaapi`, op QSV met `vpp_qsv`. Controleren:
+- **Intel / AMD:** pass `/dev/dri` (the *GPU (/dev/dri)* device in the template, or
+  `--device=/dev/dri`). The image contains `mesa-va-drivers` (AMD) and, on amd64,
+  `intel-media-va-driver-non-free` (Intel, newer chips). The startup script adds the
+  groups of `/dev/dri/renderD*` and `/dev/dri/card*` to the server automatically. If such
+  a device belongs to group `root`, that group is deliberately not added; then loosen the
+  device's permissions on Unraid (e.g. with the *Intel GPU TOP* plugin).
+- **NVIDIA:** install the *Nvidia-Driver* plugin, add `--runtime=nvidia` to
+  *Extra Parameters* and add the variables `NVIDIA_VISIBLE_DEVICES=all` and
+  `NVIDIA_DRIVER_CAPABILITIES=all`.
+- ffmpeg is **jellyfin-ffmpeg 7** from the official Jellyfin repository
+  (`/usr/lib/jellyfin-ffmpeg/ffmpeg`, also as `ffmpeg` in the `PATH`; `YOMI_FFMPEG` and
+  `YOMI_FFPROBE` point to it). Debian bookworm's ffmpeg (5.1) is too old: Yomi uses
+  `-readrate_initial_burst` (≥ 6.1), tone mapping in `vpp_qsv` (≥ 6) and FLAC/DTS in fMP4.
+  jellyfin-ffmpeg has zscale, VAAPI, QSV (oneVPL), NVENC and its own Intel media driver.
+- HDR to SDR (tone mapping): on the CPU with `zscale` + `tonemap`, on VAAPI with
+  `tonemap_vaapi`, on QSV with `vpp_qsv`. To check:
 
   ```sh
   docker exec yomi-server ffmpeg -hide_banner -version | head -n 1   # 7.x-Jellyfin
   docker exec yomi-server ffmpeg -hide_banner -filters | grep -E 'zscale|tonemap_vaapi|vpp_qsv'
   docker exec yomi-server ffmpeg -hide_banner -encoders | grep -E 'vaapi|qsv|nvenc'
-  docker exec yomi-server ls /usr/lib/jellyfin-ffmpeg/lib/dri    # meegeleverde VA-drivers (iHD)
+  docker exec yomi-server ls /usr/lib/jellyfin-ffmpeg/lib/dri    # bundled VA drivers (iHD)
   ```
 
-Er lopen maximaal 2 video-omzettingen tegelijk (`YOMI_MAX_TRANSCODES`). Ompakken en alleen
-audio omzetten tellen niet mee. HEVC wordt alleen als doel gekozen als de hardwaretest een
-werkende HEVC-encoder vond; anders H.264.
+At most 2 video transcodes run at the same time (`YOMI_MAX_TRANSCODES`). Remuxing and
+transcoding only the audio do not count. HEVC is only chosen as target if the hardware test
+found a working HEVC encoder; otherwise H.264.
 
-### Te controleren op de Unraid-server
+### To check on the Unraid server
 
-Deze punten zijn niet op de ontwikkelmachine te testen (geen Docker, geen GPU) en moeten op
-de echte server worden nagelopen:
+These points cannot be tested on the development machine (no Docker, no GPU) and have to
+be checked on the real server:
 
-- [ ] Het image bouwt; `ffmpeg -version` in de container toont jellyfin-ffmpeg 7.
-- [ ] De hardwaretest (`"msg":"hardware"` in het logboek) vindt VAAPI of QSV met
-      `h264: true`, en `hevc`/`tonemap` kloppen met de GPU.
-- [ ] AMD: VAAPI werkt met de drivers in het image (mesa of de meegeleverde drivers van
-      jellyfin-ffmpeg). Intel: QSV en VAAPI werken; `intel-media-va-driver-non-free` is
-      eventueel overbodig naast de meegeleverde iHD-driver.
-- [ ] 4K HEVC Main10 HDR10 → H.264 en → HEVC op de hardware haalt minstens realtime
-      (`speed=` ≥ 1x). Let op: decoderen gebeurt nu in software; alleen encoderen en
-      tonemappen op de GPU.
-- [ ] Tonemapping op de hardware (VAAPI `tonemap_vaapi`, QSV `vpp_qsv`) geeft correcte
-      kleuren en haalt realtime.
-- [ ] PGS-ondertitels inbranden op 4K haalt realtime.
-- [ ] Ompakken met FLAC- en DTS-audio in fMP4 werkt en speelt af op de tv.
-- [ ] Een lange remux in de transcodemap groeit niet sneller dan ~2× realtime.
+- [ ] The image builds; `ffmpeg -version` in the container shows jellyfin-ffmpeg 7.
+- [ ] The hardware test (`"msg":"hardware"` in the log) finds VAAPI or QSV with
+      `h264: true`, and `hevc`/`tonemap` match the GPU.
+- [ ] AMD: VAAPI works with the drivers in the image (mesa or jellyfin-ffmpeg's bundled
+      drivers). Intel: QSV and VAAPI work; `intel-media-va-driver-non-free` may be
+      redundant next to the bundled iHD driver.
+- [ ] 4K HEVC Main10 HDR10 → H.264 and → HEVC on the hardware reaches at least realtime
+      (`speed=` ≥ 1x). Note: decoding happens in software for now; only encoding and tone
+      mapping run on the GPU.
+- [ ] Tone mapping on the hardware (VAAPI `tonemap_vaapi`, QSV `vpp_qsv`) gives correct
+      colours and reaches realtime.
+- [ ] Burning in PGS subtitles on 4K reaches realtime.
+- [ ] Remuxing with FLAC and DTS audio in fMP4 works and plays on the TV.
+- [ ] A long remux in the transcode folder grows no faster than ~2× realtime.
 
-## Poorten en paden
+## Ports and paths
 
-| Poort | Protocol | Gebruik |
-|-------|----------|---------|
-| 8443  | https (http bij een eigen adres) | tv-API `/api/v1/...` |
-| 8096  | http | beheer-API `/admin/api/v1/...` (alleen in het thuisnetwerk gebruiken) |
+| Port | Protocol | Use |
+|------|----------|-----|
+| 8443 | https (http with a custom URL) | TV API `/api/v1/...` |
+| 8096 | http | admin API `/admin/api/v1/...` (only use it on your home network) |
 
-| Pad in de container | Inhoud |
-|---------------------|--------|
-| `/config`    | database `yomi.db`, serversleutel, certificaten, afbeeldingen |
-| `/media`     | bibliotheken (alleen-lezen); bibliotheekmappen moeten hierbinnen liggen |
-| `/transcode` | tijdelijke HLS-sessies en ondertitels; wordt bij elke start leeggemaakt |
+| Path in the container | Content |
+|-----------------------|---------|
+| `/config`    | database `yomi.db`, server key, certificates, images |
+| `/media`     | libraries (read-only); library folders must be inside it |
+| `/transcode` | temporary HLS sessions and subtitles; emptied at every start |
 
-### Omgevingsvariabelen
+### Environment variables
 
-| Variabele | Standaard | Betekenis |
-|-----------|-----------|-----------|
-| `PUID` / `PGID` | `99` / `100` | gebruiker en groep waarmee de server draait |
-| `YOMI_ADVERTISE_IP` | automatisch | LAN-adres dat aan Yomi Connect wordt doorgegeven (nodig bij bridge) |
-| `YOMI_CUSTOM_URL` | leeg | eigen https-adres achter je eigen proxy |
-| `YOMI_ADMIN_HOSTS` | leeg | extra hostnamen voor het beheer, gescheiden door komma's |
-| `YOMI_HTTPS_PORT` / `YOMI_HTTP_PORT` | `8443` / `8096` | poorten |
-| `YOMI_MAX_TRANSCODES` | `2` | gelijktijdige video-omzettingen |
-| `YOMI_TMDB_KEY` | leeg | reserve-TMDB-sleutel (normaal ingebouwd bij het bouwen) |
-| `YOMI_CONFIG_DIR` / `YOMI_MEDIA_DIR` / `YOMI_TRANSCODE_DIR` | `/config` / `/media` / `/transcode` | paden |
-| `YOMI_FFMPEG` / `YOMI_FFPROBE` | `ffmpeg` / `ffprobe` | programma's |
-| `YOMI_CONNECT_URL` | `https://connect.yomi.watch` | adres van de koppeldienst |
-| `YOMI_ACME_STAGING` | leeg | `1` = testcertificaten van Let's Encrypt (staging) |
+| Variable | Default | Meaning |
+|----------|---------|---------|
+| `PUID` / `PGID` | `99` / `100` | user and group the server runs as |
+| `YOMI_ADVERTISE_IP` | automatic | LAN address handed to Yomi Connect (needed with bridge) |
+| `YOMI_CUSTOM_URL` | empty | your own https address behind your own proxy |
+| `YOMI_ADMIN_HOSTS` | empty | extra hostnames for the admin API, separated by commas |
+| `YOMI_HTTPS_PORT` / `YOMI_HTTP_PORT` | `8443` / `8096` | ports |
+| `YOMI_MAX_TRANSCODES` | `2` | concurrent video transcodes |
+| `YOMI_TMDB_KEY` | empty | fallback TMDB key (normally built in at build time) |
+| `YOMI_CONFIG_DIR` / `YOMI_MEDIA_DIR` / `YOMI_TRANSCODE_DIR` | `/config` / `/media` / `/transcode` | paths |
+| `YOMI_FFMPEG` / `YOMI_FFPROBE` | `ffmpeg` / `ffprobe` | programs |
+| `YOMI_CONNECT_URL` | `https://connect.yomi.watch` | address of the pairing service |
+| `YOMI_ACME_STAGING` | empty | `1` = test certificates from Let's Encrypt (staging) |
 
 ### TMDB
 
-De server gebruikt de eigen sleutel uit de instellingen (`tmdbKey` via
-`PUT /admin/api/v1/settings`). Is die er niet, dan de sleutel van Yomi Connect, en anders de
-ingebouwde. Zonder sleutel worden bestanden wel gescand en zijn ze te bekijken, maar zonder
-titels, beschrijvingen en afbeeldingen van TMDB.
-Deze dienst gebruikt de TMDB API maar wordt niet door TMDB onderschreven of gecertificeerd.
+The server uses the own key from the settings (`tmdbKey` via `PUT /admin/api/v1/settings`).
+If there is none, the key from Yomi Connect, and otherwise the built-in one. Without a key
+files are still scanned and can be watched, but without titles, overviews and images from
+TMDB. Metadata is fetched in Dutch (`nl-NL`), with English overviews as fallback.
+This product uses the TMDB API but is not endorsed or certified by TMDB.
 
-### Logboek
+### Log
 
-Het logboek bestaat uit JSON-regels (`log/slog`) op stderr: `docker logs yomi-server`.
-Tokens, sleutels, pincodes en wachtwoorden worden nooit gelogd. Paden onder
-`/api/v1/stream/` en `/api/v1/subtitles/` bevatten een token en worden verborgen.
-De container heeft een healthcheck (`yomi-server -healthcheck`) op de beheerpoort.
+The log consists of JSON lines (`log/slog`) on stderr: `docker logs yomi-server`. Tokens,
+keys, PINs and passwords are never logged. Paths under `/api/v1/stream/` and
+`/api/v1/subtitles/` contain a token and are redacted. The container has a health check
+(`yomi-server -healthcheck`) on the admin port.
 
-## API-overzicht
+## API overview
 
-Alle JSON is in camelCase; fouten zien eruit als `{"fout": "<Nederlandse tekst>"}`.
+All JSON is camelCase. Every error has the same shape:
 
-### Tv-API (`/api/v1`, poort 8443)
+```json
+{"error": "playback session not found", "code": "session_not_found"}
+```
 
-CORS staat open (`Access-Control-Allow-Origin: *`), met Private Network Access. Elk
-`OPTIONS`-verzoek krijgt 204. Authenticatie gaat met `Authorization: Bearer <token>`,
-nooit met cookies.
+`error` is an English message for logs and developers; the TV app and the admin UI
+translate `code`. The codes are stable (see [Error codes](#error-codes)).
 
-| Verzoek | Token | Doel |
-|---------|-------|------|
-| `POST /devices/request` `{deviceName}` | – | lokale koppelcode `{code, expiresAt}` |
-| `POST /devices/exchange` `{code, deviceName}` | – | goedgekeurde code → `{deviceToken}` (`yd_…`) |
-| `GET /server` | apparaat | servernaam, versie, profielen |
-| `POST /profiles/{id}/select` `{pin}` | apparaat | → `{sessionToken}` (`ys_…`); max. 5 pincodepogingen per minuut |
-| `PUT /capabilities` | apparaat | wat de tv kan afspelen |
-| `GET /home` | sessie | rijen *Verder kijken* en *Recent toegevoegd* |
-| `GET /items?kind=film\|serie&filter=alle\|nietGezien&sort=recent\|titel&offset=&limit=` | sessie | overzicht |
-| `GET /items/{id}` | sessie | detail (film, serie, seizoen, aflevering) |
-| `GET /search?q=` | sessie | zoeken op titel |
-| `GET /favorites`, `PUT/DELETE /favorites/{id}` | sessie | favorieten |
-| `PUT /progress/{itemId}` `{positionS, durationS, sessionId?}` | sessie | voortgang (vanaf 90 % gezien); met `sessionId` ook keepalive voor die sessie |
-| `POST /play` `{itemId, startSeconds, audioIndex, subtitleIndex}` | sessie | start een HLS-sessie → `playlistUrl`, beslissing, ondertitels |
-| `POST /play/{session}/failed` `{stage: "video"\|"audio"}` | sessie | afspelen mislukt (`stage` weglaten = beide); 204, of 409 als er geen zwaardere stap is |
-| `POST /play/{session}/keepalive` | sessie | sessie in leven houden (204, 404 als ze al gestopt is) |
-| `DELETE /play/{session}` | sessie | sessie stoppen |
-| `GET /stream/{token}/{session}/{file}` | in het pad | playlist en fMP4-segmenten (4 s) |
-| `GET /subtitles/{fileId}/{name}` | in het pad | ondertitel als WebVTT |
-| `GET /images/{key}` | – | poster, achtergrond, logo, still |
+### TV API (`/api/v1`, port 8443)
 
-Een sessie zonder verzoeken wordt na 60 s gestopt, of na 30 minuten als ffmpeg al klaar is
-(de playlist heeft dan `#EXT-X-ENDLIST` en de speler haalt niets meer op). **De app stuurt
-elke 30 s `POST /play/{session}/keepalive` zolang de speler pauzeert** (of
-`PUT /progress` met `sessionId`). Spoelen buiten het al gemaakte stuk gaat met een nieuwe
-`POST /play` met `startSeconds`.
+CORS is open (`Access-Control-Allow-Origin: *`), with Private Network Access. Every
+`OPTIONS` request gets 204. Authentication is done with `Authorization: Bearer <token>`,
+never with cookies.
 
-`POST /play` geeft `503` bij te veel video-omzettingen, `507` als de transcodemap minder
-dan 2 GiB vrij heeft en `502` als ffmpeg niet kon starten. Faalt ffmpeg op de server, dan
-probeert de server het meteen één keer met de volgende zwaardere stap (ompakken → audio
-omzetten → video omzetten); werkt dat, dan onthoudt hij die stap voor dit apparaat.
+| Request | Token | Purpose |
+|---------|-------|---------|
+| `POST /devices/request` `{deviceName}` | – | local pairing code `{code, expiresAt}` |
+| `POST /devices/exchange` `{code, deviceName}` | – | approved code → `{deviceToken}` (`yd_…`) |
+| `GET /server` | device | server name, version, profiles |
+| `POST /profiles/{id}/select` `{pin}` | device | → `{sessionToken}` (`ys_…`); at most 5 PIN attempts per minute |
+| `PUT /capabilities` | device | what the TV can play |
+| `GET /home` | session | rows `{continueWatching, recentlyAdded}` |
+| `GET /items?kind=movie\|series&filter=all\|unwatched&sort=recent\|title&offset=&limit=` | session | overview `{total, items}` |
+| `GET /items/{id}` | session | detail (movie, series, season, episode) |
+| `GET /search?q=` | session | search by title `{items}` |
+| `GET /favorites`, `PUT/DELETE /favorites/{id}` | session | favourites (movies and series) |
+| `PUT /progress/{itemId}` `{positionS, durationS, sessionId?}` | session | progress (watched from 90 %); with `sessionId` also a keepalive for that session |
+| `POST /play` `{itemId, startSeconds, audioIndex, subtitleIndex}` | session | starts an HLS session → `playlistUrl`, decision, subtitles |
+| `POST /play/{session}/failed` `{stage: "video"\|"audio"}` | session | playback failed (omit `stage` = both); 204, or 409 if there is no heavier step |
+| `POST /play/{session}/keepalive` | session | keep the session alive (204, 404 if it has already stopped) |
+| `DELETE /play/{session}` | session | stop the session |
+| `GET /stream/{token}/{session}/{file}` | in the path | playlist and fMP4 segments (4 s) |
+| `GET /subtitles/{fileId}/{name}` | in the path | subtitle as WebVTT |
+| `GET /images/{key}` | – | poster, backdrop, logo, still |
 
-Meldingen via `/failed` tellen per apparaat en per signatuur (bijv. `hevc-main10-hdr10`,
-`audio-dts`, `video-hevc`); pas vanaf **twee** meldingen (uit verschillende sessies) kiest
-de server een zwaardere stap. Wissen kan in het beheer (`DELETE /devices/{id}/failures`).
+Values the TV app works with:
 
-### Beheer-API (`/admin/api/v1`, poort 8096)
+- Item `kind`: `movie`, `series`, `season`, `episode`. Seasons and episodes the scanner
+  could not name get the English placeholders `Season N` and `Episode N`; episode files
+  directly in the library folder land in the series `Unknown` (TMDB titles replace these
+  when an item is matched).
+- `POST /play` → `decision`:
+  `{method, videoCodec, audioCodec, audioIndex, audioChannels, subtitle, subtitleIndex, warnings}`,
+  with `method` `remux` (copy video and audio), `audio` (transcode audio only) or `video`
+  (transcode video); `videoCodec` `copy`, `h264` or `hevc`; `audioCodec` `copy`, `eac3` or
+  `aac`; `subtitle` `""`, `vtt` (separate WebVTT track) or `burnIn` (burned into the
+  video). `warnings` is a list of `{code, message}`; the codes are
+  `subtitle_track_missing` (the requested subtitle track does not exist, playing without
+  subtitles) and `dolby_vision_without_hdr10` (Dolby Vision without an HDR10 base layer
+  on a TV without Dolby Vision: colours may be off).
 
-Alleen toegankelijk met de sessiecookie die je krijgt na `login`. **Elk** verzoek behalve
-`GET` (dus ook `POST /hardware/test`, `POST /logout` en `DELETE`) moet
-`Content-Type: application/json` hebben, ook zonder body; anders `415`.
+A session without requests is stopped after 60 s, or after 30 minutes if ffmpeg has
+already finished (the playlist then has `#EXT-X-ENDLIST` and the player fetches nothing
+more). **The app sends `POST /play/{session}/keepalive` every 30 s while the player is
+paused** (or `PUT /progress` with `sessionId`). Seeking outside the part already made is
+done with a new `POST /play` with `startSeconds`.
 
-| Verzoek | Doel |
-|---------|------|
-| `GET /setup`, `POST /setup` `{password}` | eenmalig wachtwoord instellen |
-| `POST /login` `{password}`, `POST /logout` | aanmelden / afmelden |
-| `GET/POST /libraries`, `PUT/DELETE /libraries/{id}` | bibliotheken `{kind: films\|series, path}` |
-| `POST /libraries/{id}/scan` | scan en TMDB-verrijking op de achtergrond |
-| `GET /unmatched`, `POST /items/{id}/assign` `{tmdbId}` | niet herkende items zelf koppelen |
-| `GET/POST /profiles`, `PUT/DELETE /profiles/{id}` | profielen |
-| `PUT/DELETE /profiles/{id}/pin` | pincode instellen / wissen |
-| `GET /devices`, `POST /devices/claim` `{code}`, `DELETE /devices/{id}` | apparaten |
-| `GET /devices/{id}/failures` | afspeelstoringen `[{signature, count, lastFailedAt, active}]` |
-| `DELETE /devices/{id}/failures` | storingen van een apparaat wissen |
-| `GET/PUT /settings` | servernaam, taal, eigen TMDB-sleutel, eigen adres |
-| `POST /hardware/test` | hardware opnieuw testen (max. 2 min; bij time-out `504` en blijft de vorige) |
-| `GET /status` | lopende scans en afspeelsessies |
+`POST /play` returns `503` (`transcoder_busy`) with too many video transcodes, `507`
+(`transcode_dir_full`) if the transcode folder has less than 2 GiB free, `502`
+(`ffmpeg_failed`) if ffmpeg exited with an error, and `502` (`stream_not_ready`) if ffmpeg
+did not deliver a playlist within 15 s; the app may simply try again then. Only when
+ffmpeg actually **exited with an error** does the server retry once right away with the
+next heavier step, taking the lightest one available in this order: first the encoder (a
+video being encoded to HEVC is encoded to H.264 instead), then the audio (copied audio
+is transcoded to E-AC-3 or stereo AAC, E-AC-3 output becomes stereo AAC), then the video
+(copied video is transcoded). If the retry works, the server remembers that step for this device. A plain
+timeout is not a definite failure: no retry and nothing is remembered.
+
+Reports via `/failed` count per device and per signature (e.g. `hevc-main10-hdr10`,
+`audio-dts`, `video-hevc`); only from **two** reports (from different sessions) on does
+the server choose a heavier step. They can be cleared in the admin API
+(`DELETE /devices/{id}/failures`).
+
+### Admin API (`/admin/api/v1`, port 8096)
+
+Only accessible with the session cookie you get after `login`. **Every** request except
+`GET` (so also `POST /hardware/test`, `POST /logout` and `DELETE`) must have
+`Content-Type: application/json`, even without a body; otherwise `415`.
+
+| Request | Purpose |
+|---------|---------|
+| `GET /setup`, `POST /setup` `{password}` | set the password, once |
+| `POST /login` `{password}`, `POST /logout` | sign in / sign out |
+| `GET/POST /libraries`, `PUT/DELETE /libraries/{id}` | libraries `{kind: movies\|series, path}` |
+| `POST /libraries/{id}/scan` | scan and TMDB enrichment in the background → `202 {status: "started"}` |
+| `GET /unmatched`, `POST /items/{id}/assign` `{tmdbId}` | match unrecognised items by hand |
+| `GET/POST /profiles`, `PUT/DELETE /profiles/{id}` | profiles |
+| `PUT/DELETE /profiles/{id}/pin` | set / clear the PIN |
+| `GET /devices`, `POST /devices/claim` `{code}` → `{source: "local"\|"connect"}`, `DELETE /devices/{id}` | devices |
+| `GET /devices/{id}/failures` | playback failures `[{signature, count, lastFailedAt, active}]` |
+| `DELETE /devices/{id}/failures` | clear a device's failures |
+| `GET/PUT /settings` | `{serverName, language, hasOwnTmdbKey, tmdbKeySource, customUrl}`; `tmdbKeySource` is `own`, `connect`, `builtin` or `""` |
+| `POST /hardware/test` | test the hardware again (max. 2 min; on timeout `504` and the previous result stays) |
+| `GET /status` | running scans and playback sessions (`method` as in the TV API) |
+
+### Error codes
+
+The `code` of an error, with its HTTP status. The constants are in
+[`internal/apierr/codes.go`](internal/apierr/codes.go).
+
+Both APIs:
+
+| Code | Status | Meaning |
+|------|--------|---------|
+| `not_found` | 404 | unknown route, or malformed id in the path |
+| `internal_error` | 500 | unexpected server error (details in the log) |
+| `invalid_json` | 400 | the request body is not valid JSON |
+| `rate_limited` | 429 | too many attempts (pairing request or exchange per address, admin setup or login per address, claims at Yomi Connect); try again in a minute |
+
+TV API:
+
+| Code | Status | Meaning |
+|------|--------|---------|
+| `unauthorized` | 401 | no, or an invalid, device/session token (also for a token in a stream or subtitle URL) |
+| `invalid_pairing_code` | 400 | pairing code unknown, not approved yet, expired or already used |
+| `profile_not_found` | 404 | the profile does not exist |
+| `wrong_pin` | 403 | PIN missing or incorrect |
+| `too_many_pin_attempts` | 429 | 5 wrong PINs on this device within a minute |
+| `item_not_found` | 404 | the item does not exist (for `POST /play`: or has no playable file) |
+| `invalid_query` | 400 | invalid `kind`, `filter` or `sort` |
+| `invalid_paging` | 400 | `offset` or `limit` is not a non-negative number |
+| `invalid_progress` | 400 | position or duration invalid |
+| `not_playable` | 400 | progress for an item that is not a movie or episode |
+| `not_favoritable` | 400 | only movies and series can be favourites |
+| `image_not_found` | 404 | unknown image key |
+| `invalid_start_position` | 400 | `startSeconds` negative or not a number |
+| `file_unreadable` | 409 | the file could not be read properly (ffprobe failed, or no video stream) |
+| `transcoder_busy` | 503 | too many concurrent video transcodes |
+| `transcode_dir_full` | 507 | less than 2 GiB free in the transcode folder |
+| `ffmpeg_failed` | 502 | ffmpeg exited with an error for this file (also after the retry) |
+| `stream_not_ready` | 502 | ffmpeg did not deliver a playlist in time; try again |
+| `session_not_found` | 404 | unknown playback session, or not of this device and profile |
+| `session_stopped` | 404 | the playback session has stopped (or was reaped) |
+| `invalid_stage` | 400 | `stage` is not `video` or `audio` |
+| `no_heavier_step` | 409 | `/failed`: there is nothing heavier left to fall back to |
+| `stream_file_not_found` | 404 | not a playlist or segment name of this session |
+| `stream_file_not_ready` | 404 | the segment does not exist (yet) |
+| `subtitle_not_found` | 404 | unknown file or subtitle track |
+| `subtitle_is_image` | 404 | the track is an image subtitle (PGS, VobSub): burn-in only, no WebVTT |
+| `subtitle_conversion_failed` | 502 | converting the track to WebVTT failed |
+
+Admin API:
+
+| Code | Status | Meaning |
+|------|--------|---------|
+| `host_not_allowed` | 403 | unknown `Host` (DNS rebinding protection); use the server's IP address or `YOMI_ADMIN_HOSTS` |
+| `json_required` | 415 | a changing request without `Content-Type: application/json` |
+| `admin_unauthorized` | 401 | not signed in as administrator |
+| `password_too_short` | 400 | the password has fewer than 8 characters (or is longer than 1024 bytes) |
+| `already_set_up` | 409 | the administrator password has already been set |
+| `not_set_up` | 409 | login before the password has been set |
+| `wrong_password` | 401 | incorrect password |
+| `invalid_library_kind` | 400 | `kind` is not `movies` or `series` |
+| `path_not_absolute` | 400 | the library path is empty or not absolute |
+| `path_outside_media` | 400 | the library path is not inside the media folder (also after following symlinks) |
+| `path_not_folder` | 400 | the library path does not exist or is not a folder |
+| `path_overlaps_library` | 400 | the library path is inside or around another library |
+| `library_exists` | 409 | this folder already is a library |
+| `library_not_found` | 404 | the library does not exist |
+| `library_scanning` | 409 | the library is being scanned (delete, or a second scan) |
+| `scan_unavailable` | 503 | scanning is not available |
+| `item_not_found` | 404 | `assign`: no movie or series with this id |
+| `invalid_tmdb_id` | 400 | `tmdbId` is not a positive number |
+| `tmdb_unavailable` | 503 | TMDB matching is not available |
+| `tmdb_no_key` | 503 | no TMDB key configured |
+| `tmdb_id_not_found` | 404 | this id does not exist at TMDB |
+| `tmdb_failed` | 502 | matching failed; TMDB may be unreachable |
+| `profile_name_required` | 400 | `name` missing when creating a profile |
+| `invalid_profile_name` | 400 | the name must have 1 to 64 characters |
+| `invalid_color` | 400 | the colour must look like `#RRGGBB` |
+| `invalid_pin` | 400 | a PIN must be exactly 4 digits |
+| `profile_not_found` | 404 | the profile does not exist |
+| `pairing_code_unknown` | 404 | the code is unknown here and at Yomi Connect (or has expired locally) |
+| `pairing_code_expired` | 404 | the code has expired at Yomi Connect |
+| `pairing_code_used` | 409 | the code has already been used |
+| `connect_not_registered` | 503 | the server is not registered with Yomi Connect yet |
+| `connect_no_address` | 503 | the server has no address at Yomi Connect yet |
+| `connect_unreachable` | 502 | Yomi Connect is unreachable or returned an unexpected error |
+| `device_not_found` | 404 | the device does not exist |
+| `invalid_server_name` | 400 | the server name must have 1 to 64 characters |
+| `invalid_language` | 400 | the language must look like `nl-NL` |
+| `invalid_tmdb_key` | 400 | the TMDB key is too long or contains whitespace |
+| `invalid_custom_url` | 400 | the custom URL is not acceptable (the message says why) |
+| `hardware_test_unavailable` | 503 | hardware testing is not available |
+| `hardware_test_timeout` | 504 | the hardware test took longer than 2 minutes; the previous result stays |

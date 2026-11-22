@@ -1,5 +1,5 @@
-// Package probe zet ffprobe-uitvoer om in een getypte beschrijving van de
-// video-, audio- en ondertitelsporen van een bestand.
+// Package probe turns ffprobe output into a typed description of a file's
+// video, audio and subtitle tracks.
 package probe
 
 import (
@@ -72,11 +72,11 @@ type rawOutput struct {
 
 var imageSubs = map[string]bool{"hdmv_pgs_subtitle": true, "dvd_subtitle": true, "dvb_subtitle": true, "xsub": true}
 
-// Parse leest de JSON van `ffprobe -print_format json -show_format -show_streams`.
+// Parse reads the JSON of `ffprobe -print_format json -show_format -show_streams`.
 func Parse(ffprobeJSON []byte) (Info, error) {
 	var raw rawOutput
 	if err := json.Unmarshal(ffprobeJSON, &raw); err != nil {
-		return Info{}, fmt.Errorf("ffprobe-uitvoer ongeldig: %w", err)
+		return Info{}, fmt.Errorf("invalid ffprobe output: %w", err)
 	}
 	info := Info{Container: raw.Format.FormatName}
 	info.DurationS, _ = strconv.ParseFloat(raw.Format.Duration, 64)
@@ -158,8 +158,8 @@ func parseRate(r string) float64 {
 	return n / d
 }
 
-// depthFromPixFmt leidt de bitdiepte af uit bv. "yuv420p10le" (10); zonder
-// diepte-achtervoegsel is het 8 bit.
+// depthFromPixFmt derives the bit depth from e.g. "yuv420p10le" (10); without
+// a depth suffix it is 8 bit.
 func depthFromPixFmt(p string) int {
 	if p == "" {
 		return 0
@@ -179,7 +179,7 @@ func depthFromPixFmt(p string) int {
 
 var timeout = 30 * time.Second
 
-// Run voert ffprobe uit (time-out 30 s) en geeft de ontleedde info plus de ruwe JSON terug.
+// Run runs ffprobe (30 s timeout) and returns the parsed info plus the raw JSON.
 func Run(ctx context.Context, ffprobe, path string) (Info, []byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -189,9 +189,9 @@ func Run(ctx context.Context, ffprobe, path string) (Info, []byte, error) {
 	cmd.WaitDelay = time.Second
 	if err := cmd.Run(); err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return Info{}, nil, fmt.Errorf("ffprobe: time-out na %s: %w", timeout, ctx.Err())
+			return Info{}, nil, fmt.Errorf("ffprobe: timed out after %s: %w", timeout, ctx.Err())
 		}
-		return Info{}, nil, fmt.Errorf("ffprobe mislukt: %w: %s", err, strings.TrimSpace(stderr.String()))
+		return Info{}, nil, fmt.Errorf("ffprobe failed: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
 	info, err := Parse(stdout.Bytes())
 	if err != nil {

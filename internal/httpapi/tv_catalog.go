@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/flowan/yomi-server/internal/apierr"
 	"github.com/flowan/yomi-server/internal/auth"
 	"github.com/flowan/yomi-server/internal/catalog"
 )
@@ -20,10 +21,15 @@ func profileID(r *http.Request) int64 {
 func (a *API) catalogError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, catalog.ErrNotFound):
-		writeError(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, catalog.ErrInvalidQuery), errors.Is(err, catalog.ErrInvalidProgress),
-		errors.Is(err, catalog.ErrNotPlayable):
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeError(w, http.StatusNotFound, apierr.CodeItemNotFound, err.Error())
+	case errors.Is(err, catalog.ErrInvalidQuery):
+		writeError(w, http.StatusBadRequest, apierr.CodeInvalidQuery, err.Error())
+	case errors.Is(err, catalog.ErrInvalidProgress):
+		writeError(w, http.StatusBadRequest, apierr.CodeInvalidProgress, err.Error())
+	case errors.Is(err, catalog.ErrNotPlayable):
+		writeError(w, http.StatusBadRequest, apierr.CodeNotPlayable, err.Error())
+	case errors.Is(err, catalog.ErrNotFavoritable):
+		writeError(w, http.StatusBadRequest, apierr.CodeNotFavoritable, err.Error())
 	default:
 		a.internal(w, err)
 	}
@@ -38,8 +44,8 @@ func (a *API) home(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, h)
 }
 
-// listItems: GET /api/v1/items?kind=film|serie&filter=alle|nietGezien&genre=&sort=recent|titel&offset=&limit=
-// genre wordt geaccepteerd maar heeft nog geen werking (genres worden niet opgeslagen).
+// listItems: GET /api/v1/items?kind=movie|series&filter=all|unwatched&genre=&sort=recent|title&offset=&limit=
+// genre is accepted but has no effect yet (genres are not stored).
 func (a *API) listItems(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	num := func(k string) (int, bool) {
@@ -53,7 +59,7 @@ func (a *API) listItems(w http.ResponseWriter, r *http.Request) {
 	off, ok1 := num("offset")
 	lim, ok2 := num("limit")
 	if !ok1 || !ok2 {
-		writeError(w, http.StatusBadRequest, "offset en limit moeten getallen zijn")
+		writeError(w, http.StatusBadRequest, apierr.CodeInvalidPaging, "offset and limit must be non-negative numbers")
 		return
 	}
 	res, err := a.catalog.List(r.Context(), profileID(r), catalog.ListQuery{
@@ -123,9 +129,9 @@ func (a *API) removeFavorite(w http.ResponseWriter, r *http.Request) {
 }
 
 // putProgress: PUT /api/v1/progress/{itemId} {positionS, durationS,
-// sessionId?}; vanaf 90 % is het item gezien en verdwijnt het uit verder
-// kijken. Met sessionId (van dit apparaat en profiel) telt het ook als
-// keepalive voor die afspeelsessie.
+// sessionId?}; from 90 % on the item is watched and leaves continue
+// watching. With sessionId (of this device and profile) it also counts as a
+// keepalive for that playback session.
 func (a *API) putProgress(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r, "itemId")
 	if !ok {
@@ -159,24 +165,24 @@ var imageTypes = map[string]string{
 	".svg":  "image/svg+xml",
 }
 
-// image: GET /api/v1/images/{key}?size= zonder authenticatie (sleutels zijn
-// 128 bits willekeur). size wordt (nog) genegeerd: er is één formaat.
-// nosniff en CSP sandbox zorgen dat ook een SVG met script nooit als
-// pagina van dit adres kan draaien.
+// image: GET /api/v1/images/{key}?size= without authentication (keys are
+// 128 random bits). size is ignored (for now): there is one size. nosniff
+// and CSP sandbox make sure even an SVG with a script can never run as a
+// page of this origin.
 func (a *API) image(w http.ResponseWriter, r *http.Request) {
 	p, ok := a.cfg.Images.Path(r.PathValue("key"))
 	if !ok {
-		writeError(w, http.StatusNotFound, "afbeelding niet gevonden")
+		writeError(w, http.StatusNotFound, apierr.CodeImageNotFound, "image not found")
 		return
 	}
 	ct, ok := imageTypes[strings.ToLower(filepath.Ext(p))]
 	if !ok {
-		writeError(w, http.StatusNotFound, "afbeelding niet gevonden")
+		writeError(w, http.StatusNotFound, apierr.CodeImageNotFound, "image not found")
 		return
 	}
 	f, err := os.Open(p)
 	if err != nil {
-		writeError(w, http.StatusNotFound, "afbeelding niet gevonden")
+		writeError(w, http.StatusNotFound, apierr.CodeImageNotFound, "image not found")
 		return
 	}
 	defer f.Close()

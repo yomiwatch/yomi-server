@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/flowan/yomi-server/internal/apierr"
 	"github.com/flowan/yomi-server/internal/tmdb"
 )
 
@@ -24,7 +25,7 @@ type libraryJSON struct {
 
 func (a *API) listLibraries(w http.ResponseWriter, r *http.Request) {
 	rows, err := a.db.QueryContext(r.Context(), `SELECT l.id, l.kind, l.path,
-		(SELECT COUNT(*) FROM items i WHERE i.library_id = l.id AND i.kind IN ('film', 'serie'))
+		(SELECT COUNT(*) FROM items i WHERE i.library_id = l.id AND i.kind IN ('movie', 'series'))
 		FROM libraries l ORDER BY l.id`)
 	if err != nil {
 		a.internal(w, err)
@@ -57,7 +58,7 @@ func (a *API) listLibraries(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// within meldt of child gelijk is aan parent of erbinnen ligt.
+// within reports whether child equals parent or lies inside it.
 func within(parent, child string) bool {
 	rel, err := filepath.Rel(parent, child)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
@@ -70,39 +71,58 @@ func resolve(p string) string {
 	return p
 }
 
-// checkLibraryPath controleert een bibliotheekmap: absoluut, een bestaande
-// map binnen MediaDir (ook na het volgen van symlinks) en niet in of rond
-// een andere bibliotheek (dan zou een bestand twee keer gescand worden).
-func (a *API) checkLibraryPath(ctx context.Context, raw string, exceptID int64) (string, string) {
+// pathError is a rejected library path: an error code and an English message.
+type pathError struct{ code, msg string }
+
+// checkLibraryPath checks a library folder: absolute, an existing folder
+// inside MediaDir (also after following symlinks) and not inside or around
+// another library (then a file would be scanned twice). An internal error
+// is returned as err; a rejected path as *pathError.
+func (a *API) checkLibraryPath(ctx context.Context, raw string, exceptID int64) (string, *pathError, error) {
 	p := filepath.Clean(strings.TrimSpace(raw))
 	if raw == "" || !filepath.IsAbs(p) {
-		return "", "geef een absoluut pad op, bijvoorbeeld /media/films"
+		return "", &pathError{apierr.CodePathNotAbsolute, "give an absolute path, for example /media/movies"}, nil
 	}
 	media := filepath.Clean(a.cfg.MediaDir)
 	if a.cfg.MediaDir == "" || !within(media, p) || !within(resolve(media), resolve(p)) {
-		return "", fmt.Sprintf("de map moet binnen %s liggen", media)
+		return "", &pathError{apierr.CodePathOutsideMedia, fmt.Sprintf("the folder must be inside %s", media)}, nil
 	}
 	fi, err := os.Stat(p)
 	if err != nil || !fi.IsDir() {
-		return "", "deze map bestaat niet (of is geen map)"
+		return "", &pathError{apierr.CodePathNotFolder, "this folder does not exist (or is not a folder)"}, nil
 	}
 	rows, err := a.db.QueryContext(ctx, `SELECT id, path FROM libraries WHERE id != ?`, exceptID)
 	if err != nil {
-		return "", "interne fout"
+		return "", nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var id int64
 		var other string
 		if err := rows.Scan(&id, &other); err != nil {
-			return "", "interne fout"
+			return "", nil, err
 		}
 		o := filepath.Clean(other)
 		if within(o, p) || within(p, o) || within(resolve(o), resolve(p)) || within(resolve(p), resolve(o)) {
-			return "", fmt.Sprintf("deze map overlapt met bibliotheek %s", other)
+			return "", &pathError{apierr.CodePathOverlaps, fmt.Sprintf("this folder overlaps with library %s", other)}, nil
 		}
 	}
-	return p, ""
+	return p, nil, rows.Err()
+}
+
+// libraryPath runs checkLibraryPath and writes the error response; ok is
+// false if a response was written.
+func (a *API) libraryPath(w http.ResponseWriter, ctx context.Context, raw string, exceptID int64) (string, bool) {
+	p, perr, err := a.checkLibraryPath(ctx, raw, exceptID)
+	switch {
+	case err != nil:
+		a.internal(w, err)
+		return "", false
+	case perr != nil:
+		writeError(w, http.StatusBadRequest, perr.code, perr.msg)
+		return "", false
+	}
+	return p, true
 }
 
 type libraryBody struct {
@@ -115,18 +135,17 @@ func (a *API) createLibrary(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &b) {
 		return
 	}
-	if b.Kind != "films" && b.Kind != "series" {
-		writeError(w, http.StatusBadRequest, `soort moet "films" of "series" zijn`)
+	if b.Kind != "movies" && b.Kind != "series" {
+		writeError(w, http.StatusBadRequest, apierr.CodeInvalidLibraryKind, `kind must be "movies" or "series"`)
 		return
 	}
-	p, msg := a.checkLibraryPath(r.Context(), b.Path, 0)
-	if msg != "" {
-		writeError(w, http.StatusBadRequest, msg)
+	p, ok := a.libraryPath(w, r.Context(), b.Path, 0)
+	if !ok {
 		return
 	}
 	res, err := a.db.ExecContext(r.Context(), `INSERT INTO libraries(kind, path) VALUES(?, ?)`, b.Kind, p)
 	if err != nil {
-		writeError(w, http.StatusConflict, "deze map is al een bibliotheek")
+		writeError(w, http.StatusConflict, apierr.CodeLibraryExists, "this folder already is a library")
 		return
 	}
 	id, _ := res.LastInsertId()
@@ -141,7 +160,7 @@ func (a *API) updateLibrary(w http.ResponseWriter, r *http.Request) {
 	var cur libraryJSON
 	err := a.db.QueryRowContext(r.Context(), `SELECT id, kind, path FROM libraries WHERE id = ?`, id).Scan(&cur.ID, &cur.Kind, &cur.Path)
 	if errors.Is(err, sql.ErrNoRows) {
-		writeError(w, http.StatusNotFound, "bibliotheek niet gevonden")
+		writeError(w, http.StatusNotFound, apierr.CodeLibraryNotFound, "library not found")
 		return
 	}
 	if err != nil {
@@ -153,22 +172,21 @@ func (a *API) updateLibrary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if b.Kind != "" {
-		if b.Kind != "films" && b.Kind != "series" {
-			writeError(w, http.StatusBadRequest, `soort moet "films" of "series" zijn`)
+		if b.Kind != "movies" && b.Kind != "series" {
+			writeError(w, http.StatusBadRequest, apierr.CodeInvalidLibraryKind, `kind must be "movies" or "series"`)
 			return
 		}
 		cur.Kind = b.Kind
 	}
 	if b.Path != "" {
-		p, msg := a.checkLibraryPath(r.Context(), b.Path, id)
-		if msg != "" {
-			writeError(w, http.StatusBadRequest, msg)
+		p, ok := a.libraryPath(w, r.Context(), b.Path, id)
+		if !ok {
 			return
 		}
 		cur.Path = p
 	}
 	if _, err := a.db.ExecContext(r.Context(), `UPDATE libraries SET kind = ?, path = ? WHERE id = ?`, cur.Kind, cur.Path, id); err != nil {
-		writeError(w, http.StatusConflict, "deze map is al een bibliotheek")
+		writeError(w, http.StatusConflict, apierr.CodeLibraryExists, "this folder already is a library")
 		return
 	}
 	writeJSON(w, http.StatusOK, cur)
@@ -183,7 +201,7 @@ func (a *API) deleteLibrary(w http.ResponseWriter, r *http.Request) {
 	busy := a.scanning[id]
 	a.mu.Unlock()
 	if busy {
-		writeError(w, http.StatusConflict, "deze bibliotheek wordt nu gescand, probeer het straks opnieuw")
+		writeError(w, http.StatusConflict, apierr.CodeLibraryScanning, "this library is being scanned right now, try again later")
 		return
 	}
 	res, err := a.db.ExecContext(r.Context(), `DELETE FROM libraries WHERE id = ?`, id)
@@ -192,13 +210,13 @@ func (a *API) deleteLibrary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		writeError(w, http.StatusNotFound, "bibliotheek niet gevonden")
+		writeError(w, http.StatusNotFound, apierr.CodeLibraryNotFound, "library not found")
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// scanLibrary start op de achtergrond een scan, gevolgd door TMDB-verrijking.
+// scanLibrary starts a scan in the background, followed by TMDB enrichment.
 func (a *API) scanLibrary(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r, "id")
 	if !ok {
@@ -210,17 +228,17 @@ func (a *API) scanLibrary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !exists {
-		writeError(w, http.StatusNotFound, "bibliotheek niet gevonden")
+		writeError(w, http.StatusNotFound, apierr.CodeLibraryNotFound, "library not found")
 		return
 	}
 	if a.cfg.Scanner == nil {
-		writeError(w, http.StatusServiceUnavailable, "scannen is niet beschikbaar")
+		writeError(w, http.StatusServiceUnavailable, apierr.CodeScanUnavailable, "scanning is not available")
 		return
 	}
 	a.mu.Lock()
 	if a.scanning[id] {
 		a.mu.Unlock()
-		writeError(w, http.StatusConflict, "deze bibliotheek wordt al gescand")
+		writeError(w, http.StatusConflict, apierr.CodeLibraryScanning, "this library is already being scanned")
 		return
 	}
 	a.scanning[id] = true
@@ -233,18 +251,18 @@ func (a *API) scanLibrary(w http.ResponseWriter, r *http.Request) {
 		}()
 		res, err := a.cfg.Scanner.ScanLibrary(ctx, id)
 		if err != nil {
-			a.log.Warn("scan mislukt", "bibliotheek", id, "err", err)
+			a.log.Warn("scan failed", "library", id, "err", err)
 			return
 		}
-		a.log.Info("scan klaar", "bibliotheek", id, "nieuw", res.Added, "bijgewerkt", res.Updated,
-			"verwijderd", res.Removed, "problemen", res.Problems)
+		a.log.Info("scan done", "library", id, "added", res.Added, "updated", res.Updated,
+			"removed", res.Removed, "problems", res.Problems)
 		if a.cfg.Matcher != nil {
 			if _, err := a.cfg.Matcher.EnrichPending(ctx, false); err != nil {
-				a.log.Warn("TMDB-verrijking mislukt", "err", err)
+				a.log.Warn("TMDB enrichment failed", "err", err)
 			}
 		}
 	})
-	writeJSON(w, http.StatusAccepted, map[string]string{"status": "scan gestart"})
+	writeJSON(w, http.StatusAccepted, map[string]string{"status": "started"})
 }
 
 type unmatchedJSON struct {
@@ -259,7 +277,7 @@ type unmatchedJSON struct {
 func (a *API) listUnmatched(w http.ResponseWriter, r *http.Request) {
 	rows, err := a.db.QueryContext(r.Context(), `SELECT i.id, i.kind, i.title, COALESCE(i.year, 0), i.library_id,
 		COALESCE((SELECT f.path FROM files f WHERE f.item_id = i.id ORDER BY f.id LIMIT 1), '')
-		FROM items i WHERE i.status = 'niet_herkend' AND i.kind IN ('film', 'serie') ORDER BY i.sort_title, i.id`)
+		FROM items i WHERE i.status = 'unrecognized' AND i.kind IN ('movie', 'series') ORDER BY i.sort_title, i.id`)
 	if err != nil {
 		a.internal(w, err)
 		return
@@ -277,8 +295,8 @@ func (a *API) listUnmatched(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// assignItem: POST /admin/api/v1/items/{id}/assign {tmdbId} koppelt een
-// film of serie handmatig.
+// assignItem: POST /admin/api/v1/items/{id}/assign {tmdbId} manually
+// matches a movie or series.
 func (a *API) assignItem(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r, "id")
 	if !ok {
@@ -291,13 +309,13 @@ func (a *API) assignItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if b.TMDBID <= 0 {
-		writeError(w, http.StatusBadRequest, "geef een geldig TMDB-nummer op")
+		writeError(w, http.StatusBadRequest, apierr.CodeInvalidTMDBID, "give a valid TMDB id")
 		return
 	}
 	var kind string
 	err := a.db.QueryRowContext(r.Context(), `SELECT kind FROM items WHERE id = ?`, id).Scan(&kind)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && kind != "film" && kind != "serie") {
-		writeError(w, http.StatusNotFound, "film of serie niet gevonden")
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && kind != "movie" && kind != "series") {
+		writeError(w, http.StatusNotFound, apierr.CodeItemNotFound, "movie or series not found")
 		return
 	}
 	if err != nil {
@@ -305,7 +323,7 @@ func (a *API) assignItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.cfg.Matcher == nil {
-		writeError(w, http.StatusServiceUnavailable, "TMDB is niet beschikbaar")
+		writeError(w, http.StatusServiceUnavailable, apierr.CodeTMDBUnavailable, "TMDB is not available")
 		return
 	}
 	err = a.cfg.Matcher.Assign(r.Context(), id, b.TMDBID)
@@ -313,11 +331,11 @@ func (a *API) assignItem(w http.ResponseWriter, r *http.Request) {
 	case err == nil:
 		w.WriteHeader(http.StatusNoContent)
 	case tmdb.IsNotFound(err):
-		writeError(w, http.StatusNotFound, "dit nummer bestaat niet bij TMDB")
+		writeError(w, http.StatusNotFound, apierr.CodeTMDBIDNotFound, "this id does not exist at TMDB")
 	case errors.Is(err, tmdb.ErrNoKey):
-		writeError(w, http.StatusServiceUnavailable, err.Error())
+		writeError(w, http.StatusServiceUnavailable, apierr.CodeTMDBNoKey, err.Error())
 	default:
-		a.log.Warn("handmatig koppelen mislukt", "item", id, "err", err)
-		writeError(w, http.StatusBadGateway, "koppelen mislukt; TMDB is mogelijk niet bereikbaar")
+		a.log.Warn("manual match failed", "item", id, "err", err)
+		writeError(w, http.StatusBadGateway, apierr.CodeTMDBFailed, "matching failed; TMDB may be unreachable")
 	}
 }

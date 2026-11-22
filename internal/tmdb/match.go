@@ -5,11 +5,11 @@ import (
 	"unicode"
 )
 
-// Pick kiest het beste zoekresultaat voor title en year: exacte titel en
-// jaar, dan titel met jaar ±1, dan het populairste resultaat met de juiste
-// titel, en anders het populairste resultaat. Titels worden vergeleken
-// zonder hoofdletters en leestekens, met de gelokaliseerde en originele
-// titel. Geen resultaten → false (niet herkend).
+// Pick chooses the best search result for title and year: exact title and
+// year, then title with year ±1, then the most popular result with the
+// right title, and otherwise the most popular result. Titles are compared
+// without case and punctuation, against both the localised and the
+// original title. No results → false (unrecognized).
 func Pick(results []Result, title string, year int) (Result, bool) {
 	if len(results) == 0 {
 		return Result{}, false
@@ -70,9 +70,11 @@ func abs(n int) int {
 	return n
 }
 
+// articles are leading articles ignored when sorting: Dutch ("de", "het",
+// "een", the metadata language) and English.
 var articles = []string{"de ", "het ", "the ", "a ", "een "}
 
-// SortTitle geeft de sorteertitel: kleine letters, zonder lidwoord vooraan.
+// SortTitle returns the sort title: lower case, without a leading article.
 func SortTitle(title string) string {
 	s := strings.ToLower(strings.TrimSpace(title))
 	for _, a := range articles {

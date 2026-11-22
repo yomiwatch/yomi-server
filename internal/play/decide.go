@@ -1,4 +1,5 @@
-// Package play bevat de afspeelbeslissing: ompakken, alleen audio omzetten of video omzetten.
+// Package play holds the playback decision (remux, transcode audio only or
+// transcode video) and the HLS sessions that carry it out.
 package play
 
 import (
@@ -8,15 +9,15 @@ import (
 	"github.com/flowan/yomi-server/internal/probe"
 )
 
-// Capabilities beschrijft wat de tv kan afspelen.
+// Capabilities describes what the TV can play.
 type Capabilities struct {
 	Video                   []string // "h264","hevc","hevc-main10","vp9","av1"
 	Audio                   []string
 	HDR10, HLG, DolbyVision bool
-	MaxWidth                int // 0 = geen limiet
+	MaxWidth                int // 0 = no limit
 }
 
-// DefaultCapabilities geeft de waarden uit de tv-proef.
+// DefaultCapabilities returns the values from the TV trial.
 func DefaultCapabilities() Capabilities {
 	return Capabilities{
 		Video:    []string{"h264", "hevc", "hevc-main10", "vp9"},
@@ -26,26 +27,44 @@ func DefaultCapabilities() Capabilities {
 	}
 }
 
-// Request is het verzoek van de app. -1 = automatisch / geen.
+// Request is the app's request. -1 = automatic / none.
 type Request struct {
 	AudioIndex, SubtitleIndex int
-	HWVideo                   bool // hardware-encoder voor H.264 beschikbaar
-	HWHEVC                    bool // die hardware kan ook HEVC maken
+	HWVideo                   bool // hardware encoder for H.264 available
+	HWHEVC                    bool // that hardware can also encode HEVC
 }
 
-// Decision is de uitkomst van Decide.
+// Warning codes in Decision.Warnings. They are stable: the TV app
+// translates them.
+const (
+	// WarnSubtitleTrackMissing: the requested subtitle track does not exist;
+	// playback continues without subtitles.
+	WarnSubtitleTrackMissing = "subtitle_track_missing"
+	// WarnDolbyVisionNoHDR10: Dolby Vision without an HDR10 base layer is
+	// passed through to a TV without Dolby Vision; colours may be off.
+	WarnDolbyVisionNoHDR10 = "dolby_vision_without_hdr10"
+)
+
+// Warning is a non-fatal remark about a Decision: a stable Code for the
+// app to translate and an English Message for logs and developers.
+type Warning struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// Decision is the result of Decide.
 type Decision struct {
-	Method        string // "ompakken", "audio", "video"
+	Method        string // "remux", "audio", "video"
 	VideoCopy     bool
 	VideoCodec    string // "copy", "h264", "hevc"
-	AudioIndex    int    // -1 = geen audio
+	AudioIndex    int    // -1 = no audio
 	AudioCodec    string // "copy", "eac3", "aac"
 	AudioChannels int
-	Subtitle      string // "", "vtt", "inbranden"
+	Subtitle      string // "", "vtt", "burnIn"
 	SubtitleIndex int
-	Warnings      []string
+	Warnings      []Warning
 
-	// Eigenschappen van de bron, voor BuildArgs (tonemapping, schalen, hvc1-tag).
+	// Properties of the source, for BuildArgs (tone mapping, scaling, hvc1 tag).
 	SourceVideoCodec string // probe.Video.Codec
 	SourceHDR        string // "", "hdr10", "hlg", "dv", "dv-hdr10"
 	SourceWidth      int
@@ -61,7 +80,7 @@ func videoKey(v probe.Video) string {
 	return v.Codec
 }
 
-// VideoSignature is de faalsignatuur van de video van een bestand.
+// VideoSignature is the failure signature of a file's video.
 func VideoSignature(v probe.Video) string {
 	s := videoKey(v)
 	if v.HDR != "" {
@@ -70,7 +89,7 @@ func VideoSignature(v probe.Video) string {
 	return s
 }
 
-// AudioSignature is de faalsignatuur van een audiospoor.
+// AudioSignature is the failure signature of an audio track.
 func AudioSignature(a probe.Audio) string { return "audio-" + a.Codec }
 
 func audioCopyable(a probe.Audio, caps Capabilities) bool {
@@ -87,7 +106,7 @@ func audioCopyable(a probe.Audio, caps Capabilities) bool {
 	return true
 }
 
-// videoCopyOK geeft of video gekopieerd kan worden, en of dat met een waarschuwing gaat.
+// videoCopyOK reports whether the video can be copied, and whether that comes with a warning.
 func videoCopyOK(v probe.Video, caps Capabilities, hw bool) (ok, warn bool) {
 	if !slices.Contains(caps.Video, videoKey(v)) {
 		return false, false
@@ -116,8 +135,8 @@ func videoCopyOK(v probe.Video, caps Capabilities, hw bool) (ok, warn bool) {
 	return true, false
 }
 
-// IsTextSubtitle meldt of een ondertitelcodec tekst is (naar WebVTT om te
-// zetten); andere ondertitels kunnen alleen ingebrand worden.
+// IsTextSubtitle reports whether a subtitle codec is text (convertible to
+// WebVTT); other subtitles can only be burned in.
 func IsTextSubtitle(codec string) bool {
 	switch codec {
 	case "subrip", "srt", "ass", "ssa", "mov_text", "webvtt":
@@ -126,20 +145,21 @@ func IsTextSubtitle(codec string) bool {
 	return false
 }
 
-// Decide bepaalt hoe een bestand wordt afgespeeld.
+// Decide determines how a file is played.
 func Decide(info probe.Info, caps Capabilities, req Request, failures []string) Decision {
 	d := Decision{AudioIndex: -1, SubtitleIndex: -1,
 		SourceVideoCodec: info.Video.Codec, SourceHDR: info.Video.HDR, SourceWidth: info.Video.Width}
 
-	// Ondertitel.
+	// Subtitle.
 	forceVideo := false
 	if req.SubtitleIndex >= 0 {
 		i := slices.IndexFunc(info.Subtitles, func(s probe.Subtitle) bool { return s.Index == req.SubtitleIndex })
 		switch {
 		case i < 0:
-			d.Warnings = append(d.Warnings, fmt.Sprintf("ondertitelspoor %d bestaat niet, geen ondertiteling", req.SubtitleIndex))
+			d.Warnings = append(d.Warnings, Warning{Code: WarnSubtitleTrackMissing,
+				Message: fmt.Sprintf("subtitle track %d does not exist, playing without subtitles", req.SubtitleIndex)})
 		case info.Subtitles[i].Image || !IsTextSubtitle(info.Subtitles[i].Codec):
-			d.Subtitle, d.SubtitleIndex = "inbranden", req.SubtitleIndex
+			d.Subtitle, d.SubtitleIndex = "burnIn", req.SubtitleIndex
 			forceVideo = true
 		default:
 			d.Subtitle, d.SubtitleIndex = "vtt", req.SubtitleIndex
@@ -177,7 +197,8 @@ func Decide(info probe.Info, caps Capabilities, req Request, failures []string) 
 	if ok {
 		d.VideoCopy, d.VideoCodec = true, "copy"
 		if warn {
-			d.Warnings = append(d.Warnings, "Dolby Vision zonder HDR10-basis: kleuren kunnen afwijken")
+			d.Warnings = append(d.Warnings, Warning{Code: WarnDolbyVisionNoHDR10,
+				Message: "Dolby Vision without an HDR10 base layer: colours may be off"})
 		}
 	} else {
 		d.VideoCodec = "h264"
@@ -192,7 +213,7 @@ func Decide(info probe.Info, caps Capabilities, req Request, failures []string) 
 	case audioTranscode:
 		d.Method = "audio"
 	default:
-		d.Method = "ompakken"
+		d.Method = "remux"
 	}
 	return d
 }

@@ -18,20 +18,20 @@ const (
 	pinKeyLen            = 32
 )
 
-// pinIterations is het aantal PBKDF2-iteraties; alleen tests verlagen dit.
+// pinIterations is the number of PBKDF2 iterations; only tests lower it.
 var pinIterations = defaultPINIterations
 
 var (
-	// ErrWrongPIN: pincode ontbreekt of klopt niet.
-	ErrWrongPIN = errors.New("onjuiste pincode")
-	// ErrUnknownProfile: profiel bestaat niet.
-	ErrUnknownProfile = errors.New("onbekend profiel")
-	// ErrInvalidPIN: een pincode bestaat uit precies 4 cijfers.
-	ErrInvalidPIN = errors.New("pincode moet uit 4 cijfers bestaan")
+	// ErrWrongPIN: PIN missing or incorrect.
+	ErrWrongPIN = errors.New("incorrect PIN")
+	// ErrUnknownProfile: profile does not exist.
+	ErrUnknownProfile = errors.New("unknown profile")
+	// ErrInvalidPIN: a PIN consists of exactly 4 digits.
+	ErrInvalidPIN = errors.New("PIN must be 4 digits")
 )
 
-// constantTimeEqual is een variabele zodat tests kunnen controleren dat de
-// vergelijking timing-veilig gebeurt.
+// constantTimeEqual is a variable so tests can check that the comparison
+// is timing-safe.
 var constantTimeEqual = subtle.ConstantTimeCompare
 
 func validPIN(pin string) bool {
@@ -50,8 +50,8 @@ func derivePIN(pin string, salt []byte) ([]byte, error) {
 	return pbkdf2.Key(sha256.New, pin, salt, pinIterations, pinKeyLen)
 }
 
-// SetPIN stelt de pincode (4 cijfers) van een profiel in en trekt de
-// bestaande sessies van dat profiel in.
+// SetPIN sets a profile's PIN (4 digits) and revokes that profile's
+// existing sessions.
 func (s *Service) SetPIN(ctx context.Context, profileID int64, pin string) error {
 	if !validPIN(pin) {
 		return ErrInvalidPIN
@@ -67,20 +67,20 @@ func (s *Service) SetPIN(ctx context.Context, profileID int64, pin string) error
 	return s.setPINColumns(ctx, profileID, hash, salt)
 }
 
-// ClearPIN verwijdert de pincode van een profiel en trekt de bestaande
-// sessies van dat profiel in.
+// ClearPIN removes a profile's PIN and revokes that profile's existing
+// sessions.
 func (s *Service) ClearPIN(ctx context.Context, profileID int64) error {
 	return s.setPINColumns(ctx, profileID, nil, nil)
 }
 
-// SelectProfile kiest een profiel op een apparaat en geeft een sessietoken.
-// Heeft het profiel een pincode, dan moet pin kloppen. Na 5 foute pogingen
-// binnen een minuut weigert het apparaat elke poging (ook de juiste) tot
-// het venster voorbij is.
+// SelectProfile selects a profile on a device and returns a session token.
+// If the profile has a PIN, pin must match. After 5 wrong attempts within a
+// minute the device refuses every attempt (including the correct one) until
+// the window has passed.
 func (s *Service) SelectProfile(ctx context.Context, deviceID, profileID int64, pin string) (string, error) {
 	key := strconv.FormatInt(deviceID, 10)
-	// Reserveer de poging vóór de (trage) afleiding, zodat gelijktijdige
-	// pogingen de limiet niet kunnen omzeilen.
+	// Reserve the attempt before the (slow) derivation, so concurrent
+	// attempts cannot bypass the limit.
 	if !s.pinFailures.reserve(key, pinLimit, s.now()) {
 		return "", ErrTooManyAttempts
 	}
@@ -94,7 +94,7 @@ func (s *Service) SelectProfile(ctx context.Context, deviceID, profileID int64, 
 		return "", ErrUnknownProfile
 	}
 	if err != nil {
-		return "", fmt.Errorf("profiel opzoeken: %w", err)
+		return "", fmt.Errorf("look up profile: %w", err)
 	}
 	if hash != nil {
 		ok := false
@@ -118,13 +118,13 @@ func (s *Service) SelectProfile(ctx context.Context, deviceID, profileID int64, 
 	if _, err := s.db.ExecContext(ctx,
 		`INSERT INTO session_tokens(token_hash, device_id, profile_id, created_at, last_seen) VALUES(?, ?, ?, ?, ?)`,
 		th, deviceID, profileID, now.Unix(), now.Unix()); err != nil {
-		return "", fmt.Errorf("sessie opslaan: %w", err)
+		return "", fmt.Errorf("store session: %w", err)
 	}
 	return token, nil
 }
 
-// setPINColumns zet hash en salt (nil wist de pincode) en trekt alle
-// bestaande sessies van het profiel in.
+// setPINColumns sets hash and salt (nil clears the PIN) and revokes all
+// existing sessions of the profile.
 func (s *Service) setPINColumns(ctx context.Context, profileID int64, hash, salt []byte) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -134,13 +134,13 @@ func (s *Service) setPINColumns(ctx context.Context, profileID int64, hash, salt
 	res, err := tx.ExecContext(ctx,
 		`UPDATE profiles SET pin_hash = ?, pin_salt = ? WHERE id = ?`, hash, salt, profileID)
 	if err != nil {
-		return fmt.Errorf("pincode opslaan: %w", err)
+		return fmt.Errorf("store PIN: %w", err)
 	}
 	if n, _ := res.RowsAffected(); n != 1 {
 		return ErrUnknownProfile
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM session_tokens WHERE profile_id = ?`, profileID); err != nil {
-		return fmt.Errorf("sessies intrekken: %w", err)
+		return fmt.Errorf("revoke sessions: %w", err)
 	}
 	return tx.Commit()
 }

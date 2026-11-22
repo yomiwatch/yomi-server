@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -20,7 +19,7 @@ import (
 	"github.com/flowan/yomi-server/internal/db"
 )
 
-// fakeConnect bootst de routes van Yomi Connect na die de server gebruikt.
+// fakeConnect mimics the Yomi Connect routes the server uses.
 type fakeConnect struct {
 	t  *testing.T
 	mu sync.Mutex
@@ -34,16 +33,16 @@ type fakeConnect struct {
 	claims    []string
 }
 
-func (f *fakeConnect) fail(w http.ResponseWriter, status int, msg string) {
+func (f *fakeConnect) fail(w http.ResponseWriter, status int, code, msg string) {
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(protocol.ErrorResponse{Fout: msg})
+	json.NewEncoder(w).Encode(protocol.ErrorResponse{Message: msg, Code: code})
 }
 
 func (f *fakeConnect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.down {
-		f.fail(w, http.StatusServiceUnavailable, "onderhoud")
+		f.fail(w, http.StatusServiceUnavailable, protocol.CodeInternal, "maintenance")
 		return
 	}
 	body, _ := io.ReadAll(r.Body)
@@ -52,7 +51,7 @@ func (f *fakeConnect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		json.Unmarshal(body, &req)
 		pub, err := base64.RawURLEncoding.DecodeString(req.PublicKey)
 		if err != nil || len(pub) != ed25519.PublicKeySize {
-			f.fail(w, 400, "ongeldige sleutel")
+			f.fail(w, 400, protocol.CodeInvalidPublicKey, "invalid key")
 			return
 		}
 		f.pub = pub
@@ -62,11 +61,11 @@ func (f *fakeConnect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	id, ts, sig, err := protocol.ParseAuth(r.Header.Get("Authorization"))
 	if err != nil || id != "srv1" || f.pub == nil {
-		f.fail(w, 401, "niet geautoriseerd")
+		f.fail(w, 401, protocol.CodeInvalidSignature, "unauthorised")
 		return
 	}
 	if err := protocol.VerifyRequest(f.pub, r.Method, r.URL.Path, ts, body, sig, time.Now()); err != nil {
-		f.fail(w, 401, err.Error())
+		f.fail(w, 401, protocol.CodeInvalidSignature, err.Error())
 		return
 	}
 	switch {
@@ -82,17 +81,35 @@ func (f *fakeConnect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var req protocol.ClaimRequest
 		json.Unmarshal(body, &req)
 		if len(f.addresses) == 0 {
-			f.fail(w, 412, "eerst een adres instellen")
+			f.fail(w, 412, protocol.CodeNoAddress, "set an address first")
 			return
 		}
-		if req.Code != "ABC234" {
-			f.fail(w, 404, "onbekende code")
+		switch req.Code {
+		case "ABC234":
+		case "EXP234":
+			f.fail(w, 410, protocol.CodePairingCodeExpired, "pairing code expired")
+			return
+		case "USE234":
+			f.fail(w, 409, protocol.CodePairingCodeClaimed, "pairing code already claimed")
+			return
+		case "RTE234":
+			f.fail(w, 429, protocol.CodeRateLimited, "too many requests")
+			return
+		case "MSG234":
+			// Mapping goes by code, not by status or message.
+			f.fail(w, 400, protocol.CodePairingCodeClaimed, "pairing code unknown")
+			return
+		case "SGN234":
+			f.fail(w, 401, protocol.CodeInvalidSignature, "invalid signature")
+			return
+		default:
+			f.fail(w, 404, protocol.CodePairingCodeUnknown, "unknown code")
 			return
 		}
 		f.claims = append(f.claims, req.Code)
 		w.WriteHeader(204)
 	default:
-		f.fail(w, 404, "niet gevonden")
+		f.fail(w, 404, protocol.CodeNotFound, "not found")
 	}
 }
 
@@ -118,7 +135,7 @@ type testEnv struct {
 
 func newEnv(t *testing.T) *testEnv {
 	t.Helper()
-	f := &fakeConnect{t: t, tmdbKey: "tmdb-van-connect"}
+	f := &fakeConnect{t: t, tmdbKey: "tmdb-from-connect"}
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
 	d, err := db.Open(":memory:")
@@ -144,51 +161,51 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 	deadline := time.Now().Add(3 * time.Second)
 	for !cond() {
 		if time.Now().After(deadline) {
-			t.Fatalf("time-out: %s", what)
+			t.Fatalf("timed out: %s", what)
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
 }
 
-func TestStartRegistreertEnZetAdres(t *testing.T) {
+func TestStartRegistersAndSetsAddress(t *testing.T) {
 	e := newEnv(t)
 	e.cfg.AdvertiseIP = "192.168.1.50"
-	s := e.service(Options{DetectLANIP: func() (string, error) { t.Error("detectie niet verwacht"); return "", nil }})
+	s := e.service(Options{DetectLANIP: func() (string, error) { t.Error("detection not expected"); return "", nil }})
 	if err := s.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	got := e.fake.snapshot()
 	if got.registers != 1 {
-		t.Fatalf("registraties %d", got.registers)
+		t.Fatalf("registrations %d", got.registers)
 	}
 	if len(got.addresses) != 1 || got.addresses[0] != (protocol.AddressRequest{LANIP: "192.168.1.50", Port: 8443}) {
-		t.Fatalf("adressen %+v", got.addresses)
+		t.Fatalf("addresses %+v", got.addresses)
 	}
 	if s.ID() != "srv1" || s.Hostname() != "srv1.s.yomi.watch" {
-		t.Fatalf("id %q hostnaam %q", s.ID(), s.Hostname())
+		t.Fatalf("id %q hostname %q", s.ID(), s.Hostname())
 	}
-	if s.TMDBKey() != "tmdb-van-connect" {
-		t.Fatalf("tmdb-sleutel %q", s.TMDBKey())
+	if s.TMDBKey() != "tmdb-from-connect" {
+		t.Fatalf("tmdb key %q", s.TMDBKey())
 	}
 	var v string
-	if err := e.db.QueryRow(`SELECT value FROM settings WHERE key = 'connect_tmdb_key'`).Scan(&v); err != nil || v != "tmdb-van-connect" {
-		t.Fatalf("opgeslagen sleutel %q, %v", v, err)
+	if err := e.db.QueryRow(`SELECT value FROM settings WHERE key = 'connect_tmdb_key'`).Scan(&v); err != nil || v != "tmdb-from-connect" {
+		t.Fatalf("stored key %q, %v", v, err)
 	}
 	if _, id, err := LoadOrCreateIdentity(e.cfg.ConfigDir); err != nil || id != "srv1" {
-		t.Fatalf("id niet bewaard: %q, %v", id, err)
+		t.Fatalf("id not stored: %q, %v", id, err)
 	}
 
-	// Herstart: geen nieuwe registratie, wel opnieuw het adres.
+	// Restart: no new registration, but the address again.
 	s2 := e.service(Options{})
 	if err := s2.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if got := e.fake.snapshot(); got.registers != 1 || len(got.addresses) != 2 {
-		t.Fatalf("na herstart: registraties %d adressen %d", got.registers, len(got.addresses))
+		t.Fatalf("after restart: registrations %d addresses %d", got.registers, len(got.addresses))
 	}
 }
 
-func TestStartEigenURL(t *testing.T) {
+func TestStartCustomURL(t *testing.T) {
 	e := newEnv(t)
 	e.cfg.CustomURL = "https://tv.example.com"
 	s := e.service(Options{})
@@ -197,15 +214,15 @@ func TestStartEigenURL(t *testing.T) {
 	}
 	got := e.fake.snapshot()
 	if len(got.addresses) != 1 || got.addresses[0] != (protocol.AddressRequest{CustomURL: "https://tv.example.com"}) {
-		t.Fatalf("adressen %+v", got.addresses)
+		t.Fatalf("addresses %+v", got.addresses)
 	}
 	tc, err := s.TLSConfig(t.Context())
 	if err != nil || tc != nil {
-		t.Fatalf("TLSConfig bij eigen URL: %v, %v; verwacht nil", tc, err)
+		t.Fatalf("TLSConfig with custom URL: %v, %v; want nil", tc, err)
 	}
 }
 
-func TestAdresAlleenBijWijziging(t *testing.T) {
+func TestAddressOnlyOnChange(t *testing.T) {
 	e := newEnv(t)
 	var mu sync.Mutex
 	ip := "192.168.1.10"
@@ -214,74 +231,74 @@ func TestAdresAlleenBijWijziging(t *testing.T) {
 	if err := s.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(80 * time.Millisecond) // enkele tikken zonder wijziging
+	time.Sleep(80 * time.Millisecond) // a few ticks without a change
 	if n := len(e.fake.snapshot().addresses); n != 1 {
-		t.Fatalf("%d adres-updates zonder wijziging", n)
+		t.Fatalf("%d address updates without a change", n)
 	}
 	mu.Lock()
 	ip = "192.168.1.11"
 	mu.Unlock()
-	waitFor(t, "nieuw adres", func() bool {
+	waitFor(t, "new address", func() bool {
 		a := e.fake.snapshot().addresses
 		return len(a) == 2 && a[1].LANIP == "192.168.1.11"
 	})
 	time.Sleep(50 * time.Millisecond)
 	if n := len(e.fake.snapshot().addresses); n != 2 {
-		t.Fatalf("%d adres-updates, verwacht 2", n)
+		t.Fatalf("%d address updates, want 2", n)
 	}
 }
 
-func TestTMDBVerversen(t *testing.T) {
+func TestTMDBRefresh(t *testing.T) {
 	e := newEnv(t)
 	e.cfg.AdvertiseIP = "10.0.0.2"
 	s := e.service(Options{ConfigInterval: 10 * time.Millisecond})
 	if err := s.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	e.fake.set(func(f *fakeConnect) { f.tmdbKey = "nieuw" })
-	waitFor(t, "nieuwe tmdb-sleutel", func() bool { return s.TMDBKey() == "nieuw" })
+	e.fake.set(func(f *fakeConnect) { f.tmdbKey = "new" })
+	waitFor(t, "new tmdb key", func() bool { return s.TMDBKey() == "new" })
 }
 
-func TestStartConnectOnbereikbaar(t *testing.T) {
+func TestStartConnectUnreachable(t *testing.T) {
 	e := newEnv(t)
 	e.cfg.AdvertiseIP = "10.0.0.2"
-	if _, err := e.db.Exec(`INSERT INTO settings(key, value) VALUES('connect_tmdb_key', 'oud')`); err != nil {
+	if _, err := e.db.Exec(`INSERT INTO settings(key, value) VALUES('connect_tmdb_key', 'old')`); err != nil {
 		t.Fatal(err)
 	}
 	e.fake.set(func(f *fakeConnect) { f.down = true })
 	s := e.service(Options{})
 	if err := s.Start(t.Context()); err != nil {
-		t.Fatalf("netwerkfout mag niet fataal zijn: %v", err)
+		t.Fatalf("a network error must not be fatal: %v", err)
 	}
-	if s.TMDBKey() != "oud" {
-		t.Fatalf("bewaarde sleutel %q", s.TMDBKey())
+	if s.TMDBKey() != "old" {
+		t.Fatalf("stored key %q", s.TMDBKey())
 	}
 	e.fake.set(func(f *fakeConnect) { f.down = false })
-	waitFor(t, "registratie na herstel", func() bool {
+	waitFor(t, "registration after recovery", func() bool {
 		g := e.fake.snapshot()
-		return g.registers == 1 && len(g.addresses) == 1 && s.TMDBKey() == "tmdb-van-connect"
+		return g.registers == 1 && len(g.addresses) == 1 && s.TMDBKey() == "tmdb-from-connect"
 	})
 }
 
-func TestTMDBOndanksAdresFout(t *testing.T) {
+func TestTMDBDespiteAddressError(t *testing.T) {
 	e := newEnv(t)
-	s := e.service(Options{DetectLANIP: func() (string, error) { return "", errors.New("stel YOMI_ADVERTISE_IP in") }})
+	s := e.service(Options{DetectLANIP: func() (string, error) { return "", errors.New("set YOMI_ADVERTISE_IP") }})
 	if err := s.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if s.TMDBKey() != "tmdb-van-connect" {
-		t.Fatalf("tmdb-sleutel %q", s.TMDBKey())
+	if s.TMDBKey() != "tmdb-from-connect" {
+		t.Fatalf("tmdb key %q", s.TMDBKey())
 	}
 	if n := len(e.fake.snapshot().addresses); n != 0 {
-		t.Fatalf("%d adressen", n)
+		t.Fatalf("%d addresses", n)
 	}
 }
 
-func TestStartOnleesbareIdentiteit(t *testing.T) {
+func TestStartUnreadableIdentity(t *testing.T) {
 	e := newEnv(t)
-	e.cfg.ConfigDir = "/dev/null/bestaat-niet"
+	e.cfg.ConfigDir = "/dev/null/does-not-exist"
 	if err := e.service(Options{}).Start(t.Context()); err == nil {
-		t.Fatal("verwachtte fout")
+		t.Fatal("expected an error")
 	}
 }
 
@@ -290,25 +307,36 @@ func TestClaim(t *testing.T) {
 	e.cfg.AdvertiseIP = "10.0.0.2"
 	s := e.service(Options{})
 	if err := s.Claim(t.Context(), "abc 234"); !errors.Is(err, ErrNotRegistered) {
-		t.Fatalf("vóór Start: %v", err)
+		t.Fatalf("before Start: %v", err)
 	}
-	// Adres weigeren zodat Connect 412 geeft.
+	// Refuse the address so Connect returns 412.
 	e.fake.set(func(f *fakeConnect) { f.down = true })
 	if err := s.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	e.fake.set(func(f *fakeConnect) { f.down = false })
-	waitFor(t, "registratie", func() bool { return len(e.fake.snapshot().addresses) == 1 })
+	waitFor(t, "registration", func() bool { return len(e.fake.snapshot().addresses) == 1 })
 	e.fake.set(func(f *fakeConnect) { f.addresses = nil })
-	if err := s.Claim(t.Context(), "abc 234"); !errors.Is(err, ErrNoAddress) || !strings.Contains(err.Error(), "nog geen adres") {
+	if err := s.Claim(t.Context(), "abc 234"); !errors.Is(err, ErrNoAddress) {
 		t.Fatalf("412: %v", err)
 	}
 	e.fake.set(func(f *fakeConnect) { f.addresses = []protocol.AddressRequest{{LANIP: "10.0.0.2", Port: 8443}} })
-	if err := s.Claim(t.Context(), "ZZZ999"); !errors.Is(err, ErrCodeUnknown) || err.Error() != "code onbekend of verlopen" {
+	if err := s.Claim(t.Context(), "ZZZ999"); !errors.Is(err, ErrCodeUnknown) {
 		t.Fatalf("404: %v", err)
 	}
 	if err := s.Claim(t.Context(), "!!"); !errors.Is(err, ErrCodeUnknown) {
-		t.Fatalf("ongeldige code: %v", err)
+		t.Fatalf("invalid code: %v", err)
+	}
+	for code, want := range map[string]error{
+		"EXP234": ErrCodeExpired,
+		"USE234": ErrCodeUsed,
+		"RTE234": ErrTooMany,
+		"MSG234": ErrCodeUsed,
+		"SGN234": ErrUnavailable,
+	} {
+		if err := s.Claim(t.Context(), code); !errors.Is(err, want) {
+			t.Errorf("%s: %v, want %v", code, err, want)
+		}
 	}
 	if err := s.Claim(t.Context(), "abc 234"); err != nil {
 		t.Fatal(err)
@@ -319,6 +347,6 @@ func TestClaim(t *testing.T) {
 	var src string
 	var approved int
 	if err := e.db.QueryRow(`SELECT source, approved FROM pairing_codes WHERE code = 'ABC234'`).Scan(&src, &approved); err != nil || src != "connect" || approved != 1 {
-		t.Fatalf("koppelcode %q %d %v", src, approved, err)
+		t.Fatalf("pairing code %q %d %v", src, approved, err)
 	}
 }

@@ -16,11 +16,11 @@ import (
 
 var dockerBridge = netip.MustParsePrefix("172.17.0.0/16")
 
-// lanEnv maakt de detectie testbaar.
+// lanEnv makes detection testable.
 type lanEnv struct {
-	defaultIface func() (string, error)                // interface met de standaardroute
-	ifaceAddrs   func(name string) ([]net.Addr, error) // adressen van een interface
-	udpLocal     func() (string, error)                // lokaal adres richting internet
+	defaultIface func() (string, error)                // interface with the default route
+	ifaceAddrs   func(name string) ([]net.Addr, error) // addresses of an interface
+	udpLocal     func() (string, error)                // local address towards the internet
 }
 
 var systemLAN = lanEnv{
@@ -40,7 +40,7 @@ var systemLAN = lanEnv{
 		return ifi.Addrs()
 	},
 	udpLocal: func() (string, error) {
-		// UDP "verbinden" verstuurt niets; het kiest alleen de bronroute.
+		// A UDP "connect" sends nothing; it only picks the source route.
 		c, err := net.Dial("udp4", "1.1.1.1:80")
 		if err != nil {
 			return "", err
@@ -48,16 +48,16 @@ var systemLAN = lanEnv{
 		defer c.Close()
 		a, ok := c.LocalAddr().(*net.UDPAddr)
 		if !ok {
-			return "", errors.New("onbekend lokaal adres")
+			return "", errors.New("unknown local address")
 		}
 		return a.IP.String(), nil
 	},
 }
 
-// DetectLANIP geeft het eerste privé-IPv4-adres van de interface met de
-// standaardroute (Linux: /proc/net/route; anders het bronadres van een
-// UDP-"verbinding" naar 1.1.1.1). Een adres in het Docker-bridgenetwerk
-// 172.17.0.0/16 geeft een fout: stel dan YOMI_ADVERTISE_IP in.
+// DetectLANIP returns the first private IPv4 address of the interface with
+// the default route (Linux: /proc/net/route; otherwise the source address
+// of a UDP "connection" to 1.1.1.1). An address in the Docker bridge
+// network 172.17.0.0/16 gives an error: set YOMI_ADVERTISE_IP then.
 func DetectLANIP() (string, error) { return detectLANIP(systemLAN) }
 
 func detectLANIP(env lanEnv) (string, error) {
@@ -65,7 +65,7 @@ func detectLANIP(env lanEnv) (string, error) {
 	if name, err := env.defaultIface(); err == nil {
 		addrs, err := env.ifaceAddrs(name)
 		if err != nil {
-			return "", fmt.Errorf("adressen van %s lezen: %w; stel YOMI_ADVERTISE_IP in", name, err)
+			return "", fmt.Errorf("read addresses of %s: %w; set YOMI_ADVERTISE_IP", name, err)
 		}
 		for _, a := range addrs {
 			if n, ok := a.(*net.IPNet); ok {
@@ -77,7 +77,7 @@ func detectLANIP(env lanEnv) (string, error) {
 	} else {
 		ip, err := env.udpLocal()
 		if err != nil {
-			return "", fmt.Errorf("LAN-adres bepalen: %w; stel YOMI_ADVERTISE_IP in", err)
+			return "", fmt.Errorf("determine LAN address: %w; set YOMI_ADVERTISE_IP", err)
 		}
 		candidates = append(candidates, ip)
 	}
@@ -93,13 +93,13 @@ func detectLANIP(env lanEnv) (string, error) {
 		return ip, nil
 	}
 	if docker {
-		return "", errors.New("alleen een Docker-bridgeadres (172.17.0.0/16) gevonden; gebruik host-netwerk of stel YOMI_ADVERTISE_IP in")
+		return "", errors.New("only a Docker bridge address (172.17.0.0/16) found; use host networking or set YOMI_ADVERTISE_IP")
 	}
-	return "", errors.New("geen privé IPv4-adres gevonden; stel YOMI_ADVERTISE_IP in")
+	return "", errors.New("no private IPv4 address found; set YOMI_ADVERTISE_IP")
 }
 
-// parseDefaultRoute zoekt in /proc/net/route de interface met bestemming en
-// masker 0.0.0.0 die actief is (vlag RTF_UP); bij meerdere de laagste metric.
+// parseDefaultRoute finds in /proc/net/route the active interface (flag
+// RTF_UP) with destination and mask 0.0.0.0; with several, the lowest metric.
 func parseDefaultRoute(r io.Reader) (string, error) {
 	sc := bufio.NewScanner(r)
 	best, bestMetric := "", -1
@@ -107,7 +107,7 @@ func parseDefaultRoute(r io.Reader) (string, error) {
 	for sc.Scan() {
 		if first {
 			first = false
-			continue // kopregel
+			continue // header line
 		}
 		f := strings.Fields(sc.Text())
 		if len(f) < 8 || f[1] != "00000000" || f[7] != "00000000" {
@@ -129,7 +129,7 @@ func parseDefaultRoute(r io.Reader) (string, error) {
 		return "", err
 	}
 	if best == "" {
-		return "", errors.New("geen standaardroute gevonden")
+		return "", errors.New("no default route found")
 	}
 	return best, nil
 }

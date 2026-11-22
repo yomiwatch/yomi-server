@@ -4,7 +4,7 @@ package play
 
 import "syscall"
 
-// freeSpace geeft het aantal bytes dat een gewone gebruiker nog in dir kan schrijven.
+// freeSpace returns the number of bytes an ordinary user can still write in dir.
 func freeSpace(dir string) (uint64, error) {
 	var st syscall.Statfs_t
 	if err := syscall.Statfs(dir, &st); err != nil {

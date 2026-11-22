@@ -96,14 +96,14 @@ func TestParseHLG(t *testing.T) {
 }
 
 func TestParseInvalid(t *testing.T) {
-	if _, err := Parse([]byte("geen json")); err == nil {
-		t.Fatal("verwacht fout")
+	if _, err := Parse([]byte("not json")); err == nil {
+		t.Fatal("expected an error")
 	}
 }
 
 func TestRunMissingBinary(t *testing.T) {
-	if _, _, err := Run(context.Background(), "/bestaat/niet/ffprobe", "x.mkv"); err == nil {
-		t.Fatal("verwacht fout")
+	if _, _, err := Run(context.Background(), "/does/not/exist/ffprobe", "x.mkv"); err == nil {
+		t.Fatal("expected an error")
 	}
 }
 
@@ -117,11 +117,11 @@ func TestRunTimeout(t *testing.T) {
 	}
 	start := time.Now()
 	_, _, err := Run(context.Background(), script, "x.mkv")
-	if err == nil || !strings.Contains(err.Error(), "time-out") {
+	if err == nil || !strings.Contains(err.Error(), "timed out") {
 		t.Fatalf("err = %v", err)
 	}
 	if time.Since(start) > 3*time.Second {
-		t.Fatal("proces niet tijdig gestopt")
+		t.Fatal("process not stopped in time")
 	}
 }
 
@@ -129,7 +129,7 @@ func TestRunIntegration(t *testing.T) {
 	ffmpeg, err1 := exec.LookPath("ffmpeg")
 	ffprobe, err2 := exec.LookPath("ffprobe")
 	if err1 != nil || err2 != nil {
-		t.Skip("ffmpeg/ffprobe niet gevonden")
+		t.Skip("ffmpeg/ffprobe not found")
 	}
 	out := filepath.Join(t.TempDir(), "t.mkv")
 	cmd := exec.Command(ffmpeg, "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25:duration=1",
@@ -142,7 +142,7 @@ func TestRunIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(raw) == 0 {
-		t.Fatal("geen ruwe JSON")
+		t.Fatal("no raw JSON")
 	}
 	if info.Video.Codec != "h264" || info.Video.Width != 320 || info.Video.Height != 240 || info.Video.FPS != 25 {
 		t.Fatalf("video: %+v", info.Video)

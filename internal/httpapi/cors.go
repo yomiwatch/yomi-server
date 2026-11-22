@@ -2,12 +2,12 @@ package httpapi
 
 import "net/http"
 
-// cors zet de CORS- en Private Network Access-headers die de tv-app (een
-// webpagina op een ander adres) nodig heeft. Elk OPTIONS-verzoek is een
-// preflight en krijgt direct 204, vóór routering en authenticatie; elk
-// ander antwoord (ook fouten, playlists, segmenten, ondertitels en
-// afbeeldingen) krijgt Access-Control-Allow-Origin: *. De tv-API gebruikt
-// nooit cookies, dus * is veilig.
+// cors sets the CORS and Private Network Access headers the TV app (a web
+// page on another origin) needs. Every OPTIONS request is a preflight and
+// gets 204 right away, before routing and authentication; every other
+// response (errors, playlists, segments, subtitles and images too) gets
+// Access-Control-Allow-Origin: *. The TV API never uses cookies, so * is
+// safe.
 func cors(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()

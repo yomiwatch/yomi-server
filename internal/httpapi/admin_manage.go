@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/flowan/yomi-connect/protocol"
+	"github.com/flowan/yomi-server/internal/apierr"
 	"github.com/flowan/yomi-server/internal/auth"
 	"github.com/flowan/yomi-server/internal/connect"
 	"github.com/flowan/yomi-server/internal/hw"
@@ -24,7 +25,7 @@ var (
 	languageRe = regexp.MustCompile(`^[a-z]{2}(-[A-Z]{2})?$`)
 )
 
-// --- profielen ---
+// --- profiles ---
 
 func (a *API) listProfiles(w http.ResponseWriter, r *http.Request) {
 	ps, err := a.profiles(r.Context())
@@ -39,21 +40,25 @@ type profileBody struct {
 	Name    *string `json:"name"`
 	Color   *string `json:"color"`
 	IsAdmin *bool   `json:"isAdmin"`
-	Pin     string  `json:"pin"` // alleen bij aanmaken; leeg = geen pincode
+	Pin     string  `json:"pin"` // only when creating; empty = no PIN
 }
 
-func checkProfile(b profileBody) string {
+// checkProfile validates b and writes a 400 if it is invalid; ok is false
+// then.
+func checkProfile(w http.ResponseWriter, b profileBody) bool {
 	if b.Name != nil {
 		n := strings.TrimSpace(*b.Name)
 		if n == "" || utf8.RuneCountInString(n) > maxNameRunes {
-			return "naam moet 1 tot 64 tekens hebben"
+			writeError(w, http.StatusBadRequest, apierr.CodeInvalidProfileName, "name must have 1 to 64 characters")
+			return false
 		}
 		*b.Name = n
 	}
 	if b.Color != nil && *b.Color != "" && !colorRe.MatchString(*b.Color) {
-		return "kleur moet de vorm #RRGGBB hebben"
+		writeError(w, http.StatusBadRequest, apierr.CodeInvalidColor, "colour must look like #RRGGBB")
+		return false
 	}
-	return ""
+	return true
 }
 
 func (a *API) createProfile(w http.ResponseWriter, r *http.Request) {
@@ -62,19 +67,18 @@ func (a *API) createProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if b.Name == nil {
-		writeError(w, http.StatusBadRequest, "naam ontbreekt")
+		writeError(w, http.StatusBadRequest, apierr.CodeProfileNameRequired, "name is missing")
 		return
 	}
-	if msg := checkProfile(b); msg != "" {
-		writeError(w, http.StatusBadRequest, msg)
+	if !checkProfile(w, b) {
 		return
 	}
 	color := ""
 	if b.Color != nil {
 		color = *b.Color
 	}
-	// Het eerste profiel is de beheerder (alleen een label voor de tv;
-	// het geeft nooit toegang tot de beheer-API).
+	// The first profile is the administrator (only a label for the TV; it
+	// never gives access to the admin API).
 	var count int
 	a.db.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM profiles`).Scan(&count)
 	isAdmin := count == 0
@@ -106,8 +110,7 @@ func (a *API) updateProfile(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &b) {
 		return
 	}
-	if msg := checkProfile(b); msg != "" {
-		writeError(w, http.StatusBadRequest, msg)
+	if !checkProfile(w, b) {
 		return
 	}
 	res, err := a.db.ExecContext(r.Context(), `UPDATE profiles SET name = COALESCE(?, name), color = COALESCE(?, color),
@@ -117,7 +120,7 @@ func (a *API) updateProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		writeError(w, http.StatusNotFound, "profiel niet gevonden")
+		writeError(w, http.StatusNotFound, apierr.CodeProfileNotFound, "profile not found")
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -134,7 +137,7 @@ func (a *API) deleteProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		writeError(w, http.StatusNotFound, "profiel niet gevonden")
+		writeError(w, http.StatusNotFound, apierr.CodeProfileNotFound, "profile not found")
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -143,9 +146,9 @@ func (a *API) deleteProfile(w http.ResponseWriter, r *http.Request) {
 func (a *API) pinError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, auth.ErrInvalidPIN):
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeError(w, http.StatusBadRequest, apierr.CodeInvalidPIN, err.Error())
 	case errors.Is(err, auth.ErrUnknownProfile):
-		writeError(w, http.StatusNotFound, "profiel niet gevonden")
+		writeError(w, http.StatusNotFound, apierr.CodeProfileNotFound, "profile not found")
 	default:
 		a.internal(w, err)
 	}
@@ -181,7 +184,7 @@ func (a *API) clearPIN(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// --- apparaten ---
+// --- devices ---
 
 type deviceJSON struct {
 	ID           int64     `json:"id"`
@@ -219,8 +222,8 @@ func (a *API) listDevices(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// claimDevice: POST /admin/api/v1/devices/claim {code}. Eerst als lokale
-// code goedkeuren; is die onbekend, dan claimen bij Yomi Connect.
+// claimDevice: POST /admin/api/v1/devices/claim {code}. First approve it as
+// a local code; if that is unknown, claim it at Yomi Connect.
 func (a *API) claimDevice(w http.ResponseWriter, r *http.Request) {
 	var b struct {
 		Code string `json:"code"`
@@ -230,7 +233,7 @@ func (a *API) claimDevice(w http.ResponseWriter, r *http.Request) {
 	}
 	err := a.auth.Approve(r.Context(), b.Code)
 	if err == nil {
-		writeJSON(w, http.StatusOK, map[string]string{"source": "lokaal"})
+		writeJSON(w, http.StatusOK, map[string]string{"source": "local"})
 		return
 	}
 	if !errors.Is(err, auth.ErrCodeNotApprovable) {
@@ -238,7 +241,7 @@ func (a *API) claimDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.cfg.Connect == nil {
-		writeError(w, http.StatusNotFound, "onbekende of verlopen koppelcode")
+		writeError(w, http.StatusNotFound, apierr.CodePairingCodeUnknown, "unknown or expired pairing code")
 		return
 	}
 	err = a.cfg.Connect.Claim(r.Context(), b.Code)
@@ -246,18 +249,22 @@ func (a *API) claimDevice(w http.ResponseWriter, r *http.Request) {
 	case err == nil:
 		writeJSON(w, http.StatusOK, map[string]string{"source": "connect"})
 	case errors.Is(err, connect.ErrCodeUnknown):
-		writeError(w, http.StatusNotFound, "onbekende of verlopen koppelcode")
+		writeError(w, http.StatusNotFound, apierr.CodePairingCodeUnknown, "unknown or expired pairing code")
+	case errors.Is(err, connect.ErrCodeExpired):
+		writeError(w, http.StatusNotFound, apierr.CodePairingCodeExpired, err.Error())
 	case errors.Is(err, connect.ErrCodeUsed):
-		writeError(w, http.StatusConflict, err.Error())
+		writeError(w, http.StatusConflict, apierr.CodePairingCodeUsed, err.Error())
 	case errors.Is(err, connect.ErrTooMany):
-		writeError(w, http.StatusTooManyRequests, err.Error())
-	case errors.Is(err, connect.ErrNotRegistered), errors.Is(err, connect.ErrNoAddress):
-		writeError(w, http.StatusServiceUnavailable, err.Error())
+		writeError(w, http.StatusTooManyRequests, apierr.CodeRateLimited, err.Error())
+	case errors.Is(err, connect.ErrNotRegistered):
+		writeError(w, http.StatusServiceUnavailable, apierr.CodeConnectNotRegistered, err.Error())
+	case errors.Is(err, connect.ErrNoAddress):
+		writeError(w, http.StatusServiceUnavailable, apierr.CodeConnectNoAddress, err.Error())
 	case errors.Is(err, connect.ErrUnavailable):
-		writeError(w, http.StatusBadGateway, err.Error())
+		writeError(w, http.StatusBadGateway, apierr.CodeConnectUnreachable, err.Error())
 	default:
-		a.log.Warn("koppelcode claimen mislukt", "err", err)
-		writeError(w, http.StatusBadGateway, "koppelen via Yomi Connect is mislukt")
+		a.log.Warn("claiming pairing code failed", "err", err)
+		writeError(w, http.StatusBadGateway, apierr.CodeConnectUnreachable, "pairing via Yomi Connect failed")
 	}
 }
 
@@ -285,13 +292,13 @@ func (a *API) deleteDevice(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// --- instellingen ---
+// --- settings ---
 
 type settingsJSON struct {
 	ServerName    string `json:"serverName"`
 	Language      string `json:"language"`
 	HasOwnTMDBKey bool   `json:"hasOwnTmdbKey"`
-	TMDBKeySource string `json:"tmdbKeySource"` // "eigen", "connect", "ingebouwd" of ""
+	TMDBKeySource string `json:"tmdbKeySource"` // "own", "connect", "builtin" or ""
 	CustomURL     string `json:"customUrl"`
 }
 
@@ -304,22 +311,23 @@ func (a *API) currentSettings(r *http.Request) settingsJSON {
 	}
 	switch {
 	case a.setting(ctx, "tmdb_key") != "":
-		s.HasOwnTMDBKey, s.TMDBKeySource = true, "eigen"
+		s.HasOwnTMDBKey, s.TMDBKeySource = true, "own"
 	case a.cfg.Connect != nil && a.cfg.Connect.TMDBKey() != "":
 		s.TMDBKeySource = "connect"
 	case a.cfg.BuiltinTMDBKey != "":
-		s.TMDBKeySource = "ingebouwd"
+		s.TMDBKeySource = "builtin"
 	}
 	return s
 }
 
-// getSettings geeft de instellingen; de TMDB-sleutel zelf komt nooit terug.
+// getSettings returns the settings; the TMDB key itself is never returned.
 func (a *API) getSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, a.currentSettings(r))
 }
 
-// putSettings wijzigt alleen meegestuurde velden. tmdbKey "" wist de eigen
-// sleutel, customUrl "" wist het eigen adres (wordt na herstart actief).
+// putSettings only changes the fields that are sent. tmdbKey "" clears the
+// own key, customUrl "" clears the custom URL (takes effect after a
+// restart).
 func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 	var b struct {
 		ServerName *string `json:"serverName"`
@@ -334,14 +342,14 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 	if b.ServerName != nil {
 		n := strings.TrimSpace(*b.ServerName)
 		if n == "" || utf8.RuneCountInString(n) > maxNameRunes {
-			writeError(w, http.StatusBadRequest, "servernaam moet 1 tot 64 tekens hebben")
+			writeError(w, http.StatusBadRequest, apierr.CodeInvalidServerName, "server name must have 1 to 64 characters")
 			return
 		}
 		set["server_name"] = n
 	}
 	if b.Language != nil {
 		if !languageRe.MatchString(*b.Language) {
-			writeError(w, http.StatusBadRequest, "taal moet de vorm nl-NL hebben")
+			writeError(w, http.StatusBadRequest, apierr.CodeInvalidLanguage, "language must look like nl-NL")
 			return
 		}
 		set["language"] = *b.Language
@@ -349,7 +357,7 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 	if b.TMDBKey != nil {
 		k := strings.TrimSpace(*b.TMDBKey)
 		if len(k) > 512 || strings.ContainsAny(k, " \t\r\n") {
-			writeError(w, http.StatusBadRequest, "ongeldige TMDB-sleutel")
+			writeError(w, http.StatusBadRequest, apierr.CodeInvalidTMDBKey, "invalid TMDB key")
 			return
 		}
 		set["tmdb_key"] = k
@@ -358,7 +366,7 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 		u := strings.TrimSpace(*b.CustomURL)
 		if u != "" {
 			if err := protocol.ValidCustomURL(u, connect.Zone); err != nil {
-				writeError(w, http.StatusBadRequest, "eigen adres is ongeldig: "+err.Error())
+				writeError(w, http.StatusBadRequest, apierr.CodeInvalidCustomURL, "custom URL is invalid: "+err.Error())
 				return
 			}
 		}
@@ -373,22 +381,22 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, a.currentSettings(r))
 }
 
-// hardwareRetestTimeout begrenst "Hardware opnieuw testen"; een variabele voor tests.
+// hardwareRetestTimeout caps "Test hardware again"; a variable for tests.
 var hardwareRetestTimeout = 2 * time.Minute
 
-// retestHardware: POST /admin/api/v1/hardware/test. De test loopt los van
-// het verzoek (een gesloten browsertab breekt hem niet af) met een limiet
-// van twee minuten; is die verstreken, dan blijft de vorige hardware.
+// retestHardware: POST /admin/api/v1/hardware/test. The test runs detached
+// from the request (a closed browser tab does not abort it) with a limit of
+// two minutes; once that has passed, the previous hardware stays.
 func (a *API) retestHardware(w http.ResponseWriter, r *http.Request) {
 	if a.cfg.RetestHardware == nil {
-		writeError(w, http.StatusServiceUnavailable, "hardware testen is niet beschikbaar")
+		writeError(w, http.StatusServiceUnavailable, apierr.CodeHardwareTestUnavailable, "hardware testing is not available")
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), hardwareRetestTimeout)
 	defer cancel()
 	h := a.cfg.RetestHardware(ctx)
-	if ctx.Err() != nil { // half afgemaakte test: zou ten onrechte "cpu" geven
-		writeError(w, http.StatusGatewayTimeout, "de hardwaretest duurde te lang; de vorige instelling blijft in gebruik")
+	if ctx.Err() != nil { // half-finished test: would wrongly give "cpu"
+		writeError(w, http.StatusGatewayTimeout, apierr.CodeHardwareTestTimeout, "the hardware test took too long; the previous setting stays in use")
 		return
 	}
 	if err := hw.Save(ctx, a.db, h); err != nil {
@@ -401,13 +409,13 @@ func (a *API) retestHardware(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, h)
 }
 
-// --- afspeelstoringen ---
+// --- playback failures ---
 
 type failureJSON struct {
 	Signature    string     `json:"signature"`
 	Count        int        `json:"count"`
-	LastFailedAt *time.Time `json:"lastFailedAt"` // null: van vóór deze versie
-	Active       bool       `json:"active"`       // telt mee bij de afspeelbeslissing
+	LastFailedAt *time.Time `json:"lastFailedAt"` // null: from before this version
+	Active       bool       `json:"active"`       // counts in the playback decision
 }
 
 func (a *API) deviceExists(w http.ResponseWriter, r *http.Request) (int64, bool) {
@@ -418,7 +426,7 @@ func (a *API) deviceExists(w http.ResponseWriter, r *http.Request) (int64, bool)
 	var one int
 	err := a.db.QueryRowContext(r.Context(), `SELECT 1 FROM devices WHERE id = ?`, id).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
-		writeError(w, http.StatusNotFound, "apparaat niet gevonden")
+		writeError(w, http.StatusNotFound, apierr.CodeDeviceNotFound, "device not found")
 		return 0, false
 	}
 	if err != nil {
@@ -463,8 +471,8 @@ func (a *API) listFailures(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// clearFailures: DELETE /admin/api/v1/devices/{id}/failures wist alle
-// storingen van een apparaat; daarna wordt weer zo licht mogelijk afgespeeld.
+// clearFailures: DELETE /admin/api/v1/devices/{id}/failures clears all of
+// a device's failures; after that playback is as light as possible again.
 func (a *API) clearFailures(w http.ResponseWriter, r *http.Request) {
 	id, ok := a.deviceExists(w, r)
 	if !ok {

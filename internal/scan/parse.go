@@ -1,4 +1,5 @@
-// Package scan ontleedt bestandsnamen van films en afleveringen.
+// Package scan parses file names of movies and episodes and keeps the
+// library tables in step with the folders on disk.
 package scan
 
 import (
@@ -9,7 +10,7 @@ import (
 	"unicode"
 )
 
-// Parsed is het resultaat van het ontleden van een bestandspad.
+// Parsed is the result of parsing a file path.
 type Parsed struct {
 	Title     string
 	Year      int
@@ -20,11 +21,13 @@ type Parsed struct {
 
 var (
 	strongRe = regexp.MustCompile(`(?i)^(\d{3,4}p|\d{3,4}x\d{3,4}|4k|uhd|bluray|bdrip|brrip|web-?dl|webrip|web|hdtv|remux|x26[45]|h|hevc|avc|10bit|hdr10?|dv|dts(-?hd)?|truehd|atmos|ddp?\d*|aac\d*|ac3|flac|proper|repack)(-\w+)?$`)
-	// cutRe: tokens waarbij een titel zonder jaar mag worden afgekapt.
+	// cutRe: tokens at which a title without a year may be cut off.
 	cutRe = regexp.MustCompile(`(?i)^(480p|576p|720p|1080p|2160p|\d{3,4}x\d{3,4}|4k|bluray|bdrip|brrip|web-dl|webrip|hdtv|remux)(-\w+)?$`)
-	// yearTailRe: sterke releasetokens in de staart na een jaartal.
+	// yearTailRe: strong release tokens in the tail after a year.
 	yearTailRe = regexp.MustCompile(`(?i)^(\d{3,4}p|\d{3,4}x\d{3,4}|4k|uhd|bluray|bdrip|brrip|web-?dl|webrip|hdtv|remux|x26[45]|hevc|avc|10bit|hdr10?|dts(-?hd)?|truehd|atmos|ddp\d*)(-\w+)?$`)
-	// seasonStripRe haalt seizoensaanduidingen uit mapnamen.
+	// seasonStripRe removes season markers from folder names. Here and in
+	// seasonRe and epOnlyRe the Dutch words "seizoen" (season) and
+	// "aflevering" (episode) are recognised on purpose: file names may use them.
 	seasonStripRe = regexp.MustCompile(`(?i)(?:^|[ ._-])(?:(?:season|seizoen)[ ._-]?\d{1,2}|s\d{1,2})(?:$|[ ._-])`)
 	weakRe        = regexp.MustCompile(`^\d+(-\w+)?$`)
 	seRe          = regexp.MustCompile(`(?i)s(\d{1,2})[ ._-]?e(\d{1,3})`)
@@ -68,7 +71,7 @@ func tokenize(s string) []string {
 	return toks
 }
 
-// cleanTitle haalt titel en jaar uit een naam zonder extensie.
+// cleanTitle extracts title and year from a name without extension.
 func cleanTitle(name string) (string, int) {
 	toks := tokenize(name)
 	year, yi := 0, -1
@@ -120,7 +123,7 @@ func splitRel(rel string) (dirs []string, base string) {
 	return parts[:len(parts)-1], base
 }
 
-// ParseMoviePath bepaalt titel en jaar van een filmbestand.
+// ParseMoviePath determines title and year of a movie file.
 func ParseMoviePath(rel string) Parsed {
 	dirs, base := splitRel(rel)
 	title, year := cleanTitle(base)
@@ -149,7 +152,7 @@ func looksRelease(base string) bool {
 	return false
 }
 
-// ParseEpisodePath bepaalt serietitel, seizoen en aflevering.
+// ParseEpisodePath determines series title, season and episode.
 func ParseEpisodePath(rel string) Parsed {
 	dirs, base := splitRel(rel)
 	season, episode := 0, 0

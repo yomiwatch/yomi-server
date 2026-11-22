@@ -1,5 +1,7 @@
-// Package tmdb praat met The Movie Database (API v3) en verrijkt items in
-// de database met Nederlandse titels, overzichten en afbeeldingen.
+// Package tmdb talks to The Movie Database (API v3) and enriches items in
+// the database with titles, overviews and images. Metadata is fetched in
+// Dutch (nl-NL), the language of the library's audience, with English
+// (en-US) as fallback for missing overviews.
 package tmdb
 
 import (
@@ -20,20 +22,20 @@ const (
 	DefaultBaseURL      = "https://api.themoviedb.org/3"
 	DefaultImageBaseURL = "https://image.tmdb.org/t/p"
 
-	langNL = "nl-NL"
-	langEN = "en-US"
+	primaryLang  = "nl-NL" // metadata language
+	fallbackLang = "en-US" // fallback for empty overviews
 
-	// minInterval houdt het aantal verzoeken op maximaal 20 per seconde.
+	// minInterval keeps the number of requests at no more than 20 per second.
 	minInterval = time.Second / 20
 	maxRetries  = 3
-	// defaultRetryAfter geldt als een 429 geen bruikbare Retry-After heeft.
+	// defaultRetryAfter applies if a 429 has no usable Retry-After.
 	defaultRetryAfter = 2 * time.Second
 )
 
-// ErrNoKey betekent dat er geen TMDB-sleutel is ingesteld.
-var ErrNoKey = errors.New("geen TMDB-sleutel ingesteld")
+// ErrNoKey means no TMDB key is configured.
+var ErrNoKey = errors.New("no TMDB key configured")
 
-// APIError is een niet-2xx-antwoord van TMDB.
+// APIError is a non-2xx response from TMDB.
 type APIError struct {
 	Path   string
 	Status int
@@ -43,13 +45,13 @@ func (e *APIError) Error() string {
 	return fmt.Sprintf("TMDB %s: status %d", e.Path, e.Status)
 }
 
-// IsNotFound meldt of err een 404 van TMDB is.
+// IsNotFound reports whether err is a 404 from TMDB.
 func IsNotFound(err error) bool {
 	var ae *APIError
 	return errors.As(err, &ae) && ae.Status == http.StatusNotFound
 }
 
-// Client is een TMDB-client met snelheidsbegrenzing.
+// Client is a rate-limited TMDB client.
 type Client struct {
 	key          func() string
 	baseURL      string
@@ -58,12 +60,11 @@ type Client struct {
 	sleep        func(ctx context.Context, d time.Duration) error
 
 	mu   sync.Mutex
-	next time.Time // vroegste moment voor het volgende verzoek
+	next time.Time // earliest moment for the next request
 }
 
-// New maakt een client. key wordt bij elk verzoek opnieuw opgevraagd, zodat
-// de sleutel tijdens het draaien kan veranderen. Lege URL's geven de
-// standaardadressen van TMDB.
+// New creates a client. key is called again for every request, so the key
+// can change while running. Empty URLs give TMDB's default addresses.
 func New(key func() string, baseURL, imageBaseURL string) *Client {
 	if baseURL == "" {
 		baseURL = DefaultBaseURL
@@ -80,11 +81,11 @@ func New(key func() string, baseURL, imageBaseURL string) *Client {
 	}
 }
 
-// HasKey meldt of er een sleutel beschikbaar is.
+// HasKey reports whether a key is available.
 func (c *Client) HasKey() bool { return strings.TrimSpace(c.key()) != "" }
 
-// ImageURL geeft de volledige afbeeldings-URL voor size (bijv. "w780") en
-// het TMDB-pad, of "" als het pad leeg is.
+// ImageURL returns the full image URL for size (e.g. "w780") and the TMDB
+// path, or "" if the path is empty.
 func (c *Client) ImageURL(size, path string) string {
 	if path == "" {
 		return ""
@@ -106,7 +107,7 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// wait reserveert een plek voor een verzoek en wacht daarop.
+// wait reserves a slot for a request and waits for it.
 func (c *Client) wait(ctx context.Context) error {
 	c.mu.Lock()
 	now := time.Now()
@@ -119,7 +120,7 @@ func (c *Client) wait(ctx context.Context) error {
 	return sleepCtx(ctx, time.Until(at))
 }
 
-// get doet een GET op path met params en decodeert het antwoord in out.
+// get does a GET on path with params and decodes the response into out.
 func (c *Client) get(ctx context.Context, path string, params url.Values, out any) error {
 	key := strings.TrimSpace(c.key())
 	if key == "" {
@@ -146,7 +147,7 @@ func (c *Client) get(ctx context.Context, path string, params url.Values, out an
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			// Geen %w: de oorspronkelijke fout bevat de URL met sleutel.
+			// No %w: the original error contains the URL with the key.
 			return fmt.Errorf("TMDB %s: %s", path, scrub(err, key))
 		}
 		if resp.StatusCode == http.StatusTooManyRequests && attempt < maxRetries {
@@ -163,7 +164,7 @@ func (c *Client) get(ctx context.Context, path string, params url.Values, out an
 			return &APIError{Path: path, Status: resp.StatusCode}
 		}
 		if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(out); err != nil {
-			return fmt.Errorf("TMDB %s: antwoord onleesbaar: %s", path, scrub(err, key))
+			return fmt.Errorf("TMDB %s: unreadable response: %s", path, scrub(err, key))
 		}
 		return nil
 	}
@@ -176,7 +177,7 @@ func retryAfter(h string) time.Duration {
 	return defaultRetryAfter
 }
 
-// scrub haalt de sleutel uit een foutmelding.
+// scrub removes the key from an error message.
 func scrub(err error, key string) string {
 	s := err.Error()
 	if key != "" {
@@ -186,7 +187,7 @@ func scrub(err error, key string) string {
 	return s
 }
 
-// Result is één zoekresultaat (film of serie).
+// Result is one search result (movie or series).
 type Result struct {
 	ID            int64
 	Title         string
@@ -222,9 +223,9 @@ func (s searchResponse) results() []Result {
 	return out
 }
 
-// SearchMovie zoekt films op titel (en jaar, als dat niet 0 is).
+// SearchMovie searches movies by title (and year, if not 0).
 func (c *Client) SearchMovie(ctx context.Context, title string, year int) ([]Result, error) {
-	p := url.Values{"query": {title}, "language": {langNL}}
+	p := url.Values{"query": {title}, "language": {primaryLang}}
 	if year > 0 {
 		p.Set("year", strconv.Itoa(year))
 	}
@@ -235,9 +236,9 @@ func (c *Client) SearchMovie(ctx context.Context, title string, year int) ([]Res
 	return r.results(), nil
 }
 
-// SearchTV zoekt series op titel (en jaar van eerste uitzending).
+// SearchTV searches series by title (and year of first air date).
 func (c *Client) SearchTV(ctx context.Context, title string, year int) ([]Result, error) {
-	p := url.Values{"query": {title}, "language": {langNL}}
+	p := url.Values{"query": {title}, "language": {primaryLang}}
 	if year > 0 {
 		p.Set("first_air_date_year", strconv.Itoa(year))
 	}
@@ -248,7 +249,7 @@ func (c *Client) SearchTV(ctx context.Context, title string, year int) ([]Result
 	return r.results(), nil
 }
 
-// Details zijn de gegevens van een film of serie.
+// Details are the data of a movie or series.
 type Details struct {
 	ID           int64
 	Title        string
@@ -271,7 +272,7 @@ type detailsResponse struct {
 
 func (c *Client) details(ctx context.Context, path string) (Details, error) {
 	var r detailsResponse
-	if err := c.get(ctx, path, url.Values{"language": {langNL}}, &r); err != nil {
+	if err := c.get(ctx, path, url.Values{"language": {primaryLang}}, &r); err != nil {
 		return Details{}, err
 	}
 	d := Details{
@@ -281,7 +282,7 @@ func (c *Client) details(ctx context.Context, path string) (Details, error) {
 	}
 	if strings.TrimSpace(d.Overview) == "" {
 		var en detailsResponse
-		if err := c.get(ctx, path, url.Values{"language": {langEN}}, &en); err != nil {
+		if err := c.get(ctx, path, url.Values{"language": {fallbackLang}}, &en); err != nil {
 			return Details{}, err
 		}
 		d.Overview = en.Overview
@@ -289,17 +290,17 @@ func (c *Client) details(ctx context.Context, path string) (Details, error) {
 	return d, nil
 }
 
-// Movie haalt filmdetails op (nl-NL, overzicht terugvallend op en-US).
+// Movie fetches movie details (nl-NL, overview falling back to en-US).
 func (c *Client) Movie(ctx context.Context, id int64) (Details, error) {
 	return c.details(ctx, fmt.Sprintf("/movie/%d", id))
 }
 
-// TV haalt seriedetails op (nl-NL, overzicht terugvallend op en-US).
+// TV fetches series details (nl-NL, overview falling back to en-US).
 func (c *Client) TV(ctx context.Context, id int64) (Details, error) {
 	return c.details(ctx, fmt.Sprintf("/tv/%d", id))
 }
 
-// Episode is één aflevering in een seizoen.
+// Episode is one episode in a season.
 type Episode struct {
 	ID        int64  `json:"id"`
 	Number    int    `json:"episode_number"`
@@ -308,7 +309,7 @@ type Episode struct {
 	StillPath string `json:"still_path"`
 }
 
-// SeasonDetails zijn de gegevens van een seizoen met zijn afleveringen.
+// SeasonDetails are the data of a season with its episodes.
 type SeasonDetails struct {
 	ID         int64     `json:"id"`
 	Number     int       `json:"season_number"`
@@ -319,12 +320,12 @@ type SeasonDetails struct {
 	Episodes   []Episode `json:"episodes"`
 }
 
-// Season haalt seizoen n van serie tvID op; lege overzichten (van het
-// seizoen of afleveringen) worden aangevuld uit en-US.
+// Season fetches season n of series tvID; empty overviews (of the season
+// or its episodes) are filled in from en-US.
 func (c *Client) Season(ctx context.Context, tvID int64, n int) (SeasonDetails, error) {
 	path := fmt.Sprintf("/tv/%d/season/%d", tvID, n)
 	var s SeasonDetails
-	if err := c.get(ctx, path, url.Values{"language": {langNL}}, &s); err != nil {
+	if err := c.get(ctx, path, url.Values{"language": {primaryLang}}, &s); err != nil {
 		return SeasonDetails{}, err
 	}
 	missing := strings.TrimSpace(s.Overview) == ""
@@ -337,7 +338,7 @@ func (c *Client) Season(ctx context.Context, tvID int64, n int) (SeasonDetails, 
 		return s, nil
 	}
 	var en SeasonDetails
-	if err := c.get(ctx, path, url.Values{"language": {langEN}}, &en); err != nil {
+	if err := c.get(ctx, path, url.Values{"language": {fallbackLang}}, &en); err != nil {
 		return SeasonDetails{}, err
 	}
 	if strings.TrimSpace(s.Overview) == "" {
@@ -355,22 +356,22 @@ func (c *Client) Season(ctx context.Context, tvID int64, n int) (SeasonDetails, 
 	return s, nil
 }
 
-// Image is één afbeelding uit /images.
+// Image is one image from /images.
 type Image struct {
 	FilePath    string  `json:"file_path"`
 	Lang        *string `json:"iso_639_1"`
 	VoteAverage float64 `json:"vote_average"`
 }
 
-// Images zijn de afbeeldingen van een film of serie.
+// Images are the images of a movie or series.
 type Images struct {
 	Logos     []Image `json:"logos"`
 	Posters   []Image `json:"posters"`
 	Backdrops []Image `json:"backdrops"`
 }
 
-// Logo geeft het beste logo: Nederlands, dan Engels, dan zonder taal;
-// binnen een taal het hoogst gewaardeerde. "" als er geen geschikt is.
+// Logo returns the best logo: Dutch, then English, then language-neutral;
+// within a language the highest rated. "" if none is suitable.
 func (im Images) Logo() string {
 	for _, lang := range []string{"nl", "en", ""} {
 		best, bestVote := "", -1.0
@@ -390,10 +391,10 @@ func (im Images) Logo() string {
 	return ""
 }
 
-// Images haalt de afbeeldingen op; kind is "movie" of "tv".
+// Images fetches the images; kind is "movie" or "tv".
 func (c *Client) Images(ctx context.Context, kind string, id int64) (Images, error) {
 	if kind != "movie" && kind != "tv" {
-		return Images{}, fmt.Errorf("onbekend soort %q", kind)
+		return Images{}, fmt.Errorf("unknown kind %q", kind)
 	}
 	var im Images
 	err := c.get(ctx, fmt.Sprintf("/%s/%d/images", kind, id), url.Values{"include_image_language": {"nl,en,null"}}, &im)
@@ -407,7 +408,7 @@ func first(a, b string) string {
 	return b
 }
 
-// yearOf haalt het jaar uit een datum als "2010-07-15"; 0 als onbekend.
+// yearOf extracts the year from a date like "2010-07-15"; 0 if unknown.
 func yearOf(date string) int {
 	if len(date) < 4 {
 		return 0

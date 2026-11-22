@@ -3,20 +3,21 @@ package auth
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"strings"
+
+	"github.com/flowan/yomi-server/internal/apierr"
 )
 
-// Device is het geauthenticeerde apparaat.
+// Device is the authenticated device.
 type Device struct {
 	ID   int64
 	Name string
 }
 
-// Profile is het gekozen profiel van een sessie.
+// Profile is the profile chosen for a session.
 type Profile struct {
 	ID      int64
 	Name    string
@@ -24,8 +25,8 @@ type Profile struct {
 	IsAdmin bool
 }
 
-// Identity is het resultaat van AuthenticateToken. ProfileID is 0 voor een
-// apparaattoken.
+// Identity is the result of AuthenticateToken. ProfileID is 0 for a device
+// token.
 type Identity struct {
 	DeviceID  int64
 	ProfileID int64
@@ -38,21 +39,21 @@ const (
 	profileKey
 )
 
-// DeviceFromContext geeft het apparaat dat RequireDevice/RequireSession zette.
+// DeviceFromContext returns the device set by RequireDevice/RequireSession.
 func DeviceFromContext(ctx context.Context) (Device, bool) {
 	d, ok := ctx.Value(deviceKey).(Device)
 	return d, ok
 }
 
-// ProfileFromContext geeft het profiel dat RequireSession zette.
+// ProfileFromContext returns the profile set by RequireSession.
 func ProfileFromContext(ctx context.Context) (Profile, bool) {
 	p, ok := ctx.Value(profileKey).(Profile)
 	return p, ok
 }
 
-// AuthenticateToken controleert een apparaat- (yd_) of sessietoken (ys_),
-// bijvoorbeeld uit de URL van HLS-segmenten. Alleen een sessietoken levert
-// een ProfileID op.
+// AuthenticateToken checks a device (yd_) or session token (ys_), for
+// example from the URL of HLS segments. Only a session token yields a
+// ProfileID.
 func (s *Service) AuthenticateToken(ctx context.Context, raw string) (Identity, error) {
 	switch {
 	case strings.HasPrefix(raw, devicePrefix):
@@ -71,8 +72,8 @@ func (s *Service) AuthenticateToken(ctx context.Context, raw string) (Identity, 
 	return Identity{}, ErrInvalidToken
 }
 
-// RequireDevice laat alleen verzoeken met een geldig apparaattoken door en
-// zet het apparaat in de context.
+// RequireDevice only lets through requests with a valid device token and
+// puts the device in the context.
 func (s *Service) RequireDevice(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, ok := bearer(r)
@@ -89,8 +90,8 @@ func (s *Service) RequireDevice(next http.Handler) http.Handler {
 	})
 }
 
-// RequireSession laat alleen verzoeken met een geldig sessietoken door en
-// zet apparaat en profiel in de context.
+// RequireSession only lets through requests with a valid session token and
+// puts device and profile in the context.
 func (s *Service) RequireSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, ok := bearer(r)
@@ -119,7 +120,7 @@ func (s *Service) lookupDevice(ctx context.Context, raw string) (Device, error) 
 		return Device{}, ErrInvalidToken
 	}
 	if err != nil {
-		return Device{}, fmt.Errorf("apparaat opzoeken: %w", err)
+		return Device{}, fmt.Errorf("look up device: %w", err)
 	}
 	s.touchDevice(ctx, d.ID, seen)
 	return d, nil
@@ -140,7 +141,7 @@ func (s *Service) lookupSession(ctx context.Context, raw string) (Device, Profil
 		return Device{}, Profile{}, ErrInvalidToken
 	}
 	if err != nil {
-		return Device{}, Profile{}, fmt.Errorf("sessie opzoeken: %w", err)
+		return Device{}, Profile{}, fmt.Errorf("look up session: %w", err)
 	}
 	s.touchDevice(ctx, d.ID, devSeen)
 	if now := s.now().Unix(); now-sessSeen >= int64(lastSeenEvery.Seconds()) {
@@ -149,8 +150,8 @@ func (s *Service) lookupSession(ctx context.Context, raw string) (Device, Profil
 	return d, p, nil
 }
 
-// touchDevice werkt last_seen hooguit eens per minuut bij. Een fout hierbij
-// mag een verzoek niet laten mislukken.
+// touchDevice updates last_seen at most once a minute. An error here must
+// not make a request fail.
 func (s *Service) touchDevice(ctx context.Context, id, seen int64) {
 	if now := s.now().Unix(); now-seen >= int64(lastSeenEvery.Seconds()) {
 		s.db.ExecContext(ctx, `UPDATE devices SET last_seen = ? WHERE id = ?`, now, id)
@@ -171,15 +172,9 @@ func fail(w http.ResponseWriter, err error) {
 		unauthorized(w)
 		return
 	}
-	writeError(w, http.StatusInternalServerError, "interne fout")
+	apierr.Write(w, http.StatusInternalServerError, apierr.CodeInternal, "internal error")
 }
 
 func unauthorized(w http.ResponseWriter) {
-	writeError(w, http.StatusUnauthorized, "niet aangemeld of ongeldig token")
-}
-
-func writeError(w http.ResponseWriter, status int, msg string) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(map[string]string{"fout": msg})
+	apierr.Write(w, http.StatusUnauthorized, apierr.CodeUnauthorized, "not signed in or invalid token")
 }

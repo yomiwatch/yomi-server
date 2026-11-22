@@ -1,6 +1,6 @@
-// Package connect koppelt de server aan Yomi Connect: registratie, het
-// LAN-adres als <id>.s.yomi.watch, koppelcodes claimen, de TMDB-sleutel en
-// een Let's Encrypt-certificaat via DNS-01.
+// Package connect links the server to Yomi Connect: registration, the LAN
+// address as <id>.s.yomi.watch, claiming pairing codes, the TMDB key and a
+// Let's Encrypt certificate via DNS-01.
 package connect
 
 import (
@@ -25,10 +25,10 @@ type identityJSON struct {
 	ID string `json:"id"`
 }
 
-// LoadOrCreateIdentity leest de Ed25519-sleutel uit <dir>/identity.key en het
-// server-id uit <dir>/identity.json. Ontbreekt de sleutel, dan wordt er een
-// gemaakt (PKCS#8-PEM, rechten 0600). Het id kent Yomi Connect toe bij de
-// registratie; vóór de eerste registratie is het leeg.
+// LoadOrCreateIdentity reads the Ed25519 key from <dir>/identity.key and the
+// server id from <dir>/identity.json. If the key is missing, one is created
+// (PKCS#8 PEM, permissions 0600). Yomi Connect assigns the id at
+// registration; before the first registration it is empty.
 func LoadOrCreateIdentity(dir string) (ed25519.PrivateKey, string, error) {
 	priv, err := loadKey(filepath.Join(dir, keyFile))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -42,11 +42,11 @@ func LoadOrCreateIdentity(dir string) (ed25519.PrivateKey, string, error) {
 		return priv, "", nil
 	}
 	if err != nil {
-		return nil, "", fmt.Errorf("identiteit lezen: %w", err)
+		return nil, "", fmt.Errorf("read identity: %w", err)
 	}
 	var j identityJSON
 	if err := json.Unmarshal(data, &j); err != nil {
-		return nil, "", fmt.Errorf("identiteit lezen: %s is ongeldig: %w", idFile, err)
+		return nil, "", fmt.Errorf("read identity: %s is invalid: %w", idFile, err)
 	}
 	return priv, j.ID, nil
 }
@@ -57,19 +57,19 @@ func loadKey(path string) (ed25519.PrivateKey, error) {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, err
 		}
-		return nil, fmt.Errorf("serversleutel lezen: %w", err)
+		return nil, fmt.Errorf("read server key: %w", err)
 	}
 	block, _ := pem.Decode(data)
 	if block == nil || block.Type != "PRIVATE KEY" {
-		return nil, fmt.Errorf("serversleutel %s is geen PEM-sleutel", path)
+		return nil, fmt.Errorf("server key %s is not a PEM key", path)
 	}
 	k, err := x509.ParsePKCS8PrivateKey(block.Bytes)
 	if err != nil {
-		return nil, fmt.Errorf("serversleutel %s is ongeldig: %w", path, err)
+		return nil, fmt.Errorf("server key %s is invalid: %w", path, err)
 	}
 	priv, ok := k.(ed25519.PrivateKey)
 	if !ok {
-		return nil, fmt.Errorf("serversleutel %s is geen Ed25519-sleutel", path)
+		return nil, fmt.Errorf("server key %s is not an Ed25519 key", path)
 	}
 	return priv, nil
 }
@@ -85,24 +85,24 @@ func createKey(path string) (ed25519.PrivateKey, error) {
 	}
 	data := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
 	if err := writeFileAtomic(path, data); err != nil {
-		return nil, fmt.Errorf("serversleutel opslaan: %w", err)
+		return nil, fmt.Errorf("store server key: %w", err)
 	}
 	return priv, nil
 }
 
-// saveIdentityID bewaart het door Yomi Connect toegekende id.
+// saveIdentityID stores the id assigned by Yomi Connect.
 func saveIdentityID(dir, id string) error {
 	data, err := json.Marshal(identityJSON{ID: id})
 	if err != nil {
 		return err
 	}
 	if err := writeFileAtomic(filepath.Join(dir, idFile), data); err != nil {
-		return fmt.Errorf("identiteit opslaan: %w", err)
+		return fmt.Errorf("store identity: %w", err)
 	}
 	return nil
 }
 
-// writeFileAtomic schrijft via een tijdelijk bestand (0600) en hernoemt.
+// writeFileAtomic writes via a temporary file (0600) and renames it.
 func writeFileAtomic(path string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err

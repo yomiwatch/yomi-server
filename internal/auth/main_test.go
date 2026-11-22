@@ -6,7 +6,7 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	// Snelle tests; TestPINIterationsDefault controleert de echte waarde.
+	// Fast tests; TestPINIterationsDefault checks the real value.
 	pinIterations = 1000
 	os.Exit(m.Run())
 }

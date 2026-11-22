@@ -1,6 +1,8 @@
-// Package httpapi bevat de HTTP-handlers: de tv-API (https, /api/v1/...,
-// met CORS en Private Network Access) en de beheer-API (http,
-// /admin/api/v1/..., alleen met de eigen sessiecookie).
+// Package httpapi holds the HTTP handlers: the TV API (https, /api/v1/...,
+// with CORS and Private Network Access) and the admin API (http,
+// /admin/api/v1/..., only with its own session cookie). Errors from both
+// have the shape {"error": "<English message>", "code": "<code>"}; the
+// codes are in package apierr.
 package httpapi
 
 import (
@@ -19,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/flowan/yomi-server/internal/apierr"
 	"github.com/flowan/yomi-server/internal/auth"
 	"github.com/flowan/yomi-server/internal/catalog"
 	"github.com/flowan/yomi-server/internal/hw"
@@ -27,21 +30,24 @@ import (
 	"github.com/flowan/yomi-server/internal/tmdb"
 )
 
-// Player start en beheert HLS-sessies; in productie NewManagerPlayer.
+// Player starts and manages HLS sessions; NewManagerPlayer in production.
 type Player interface {
 	Start(ctx context.Context, path string, d play.Decision, startS float64, h hw.Hardware) (Stream, error)
 	Get(id string) (Stream, bool)
 	Stop(id string)
 }
 
-// Stream is één HLS-sessie van een Player.
+// Stream is one HLS session of a Player.
 type Stream interface {
 	SessionID() string
 	Path(name string) (string, bool)
+	// WaitReady waits for the playlist. It returns ctx.Err() when ctx ends
+	// first (ffmpeg may still be working) and another error when ffmpeg
+	// exited before the playlist was there.
 	WaitReady(ctx context.Context) error
 }
 
-// Connect is het deel van connect.Service dat de API gebruikt. Mag nil zijn.
+// Connect is the part of connect.Service the API uses. May be nil.
 type Connect interface {
 	Claim(ctx context.Context, code string) error
 	TMDBKey() string
@@ -49,53 +55,53 @@ type Connect interface {
 	ID() string
 }
 
-// Scanner scant bibliotheken (scan.Scanner).
+// Scanner scans libraries (scan.Scanner).
 type Scanner interface {
 	ScanLibrary(ctx context.Context, libraryID int64) (scan.Result, error)
 	Progress() map[int64]float64
 }
 
-// Matcher koppelt items aan TMDB (tmdb.Matcher).
+// Matcher matches items to TMDB (tmdb.Matcher).
 type Matcher interface {
 	EnrichPending(ctx context.Context, force bool) (tmdb.EnrichResult, error)
 	Assign(ctx context.Context, itemID, tmdbID int64) error
 }
 
-// ImageStore levert opgeslagen afbeeldingen (images.Store).
+// ImageStore serves stored images (images.Store).
 type ImageStore interface {
 	Path(key string) (string, bool)
 }
 
-// SubtitleFunc schrijft ondertitelspoor index van path als WebVTT naar w.
+// SubtitleFunc writes subtitle track index of path as WebVTT to w.
 type SubtitleFunc func(ctx context.Context, path string, index int, w io.Writer) error
 
-// Config bevat de afhankelijkheden van de API.
+// Config holds the API's dependencies.
 type Config struct {
 	DB      *sql.DB
 	Auth    *auth.Service
 	Player  Player
-	Connect Connect // nil: geen Yomi Connect
+	Connect Connect // nil: no Yomi Connect
 	Scanner Scanner
 	Matcher Matcher
 	Images  ImageStore
 
 	Hardware       hw.Hardware
-	RetestHardware func(ctx context.Context) hw.Hardware // "Hardware opnieuw testen"
-	Subtitles      SubtitleFunc                          // standaard ffmpeg
-	SubtitleDir    string                                // cache voor WebVTT, bijv. <TranscodeDir>/subs
-	AdminHosts     []string                              // extra toegestane Host-namen voor de beheer-API
+	RetestHardware func(ctx context.Context) hw.Hardware // "Test hardware again"
+	Subtitles      SubtitleFunc                          // default ffmpeg
+	SubtitleDir    string                                // cache for WebVTT, e.g. <TranscodeDir>/subs
+	AdminHosts     []string                              // extra allowed Host names for the admin API
 
-	MediaDir       string // bibliotheken moeten hierbinnen liggen
-	CustomURL      string // eigen adres bij het opstarten: tv-API achter de eigen proxy
+	MediaDir       string // libraries must be inside this folder
+	CustomURL      string // custom URL at startup: TV API behind the user's own proxy
 	BuiltinTMDBKey string
 	FFmpeg         string
 	Version        string
 	Now            func() time.Time
 	Logger         *slog.Logger
-	Context        context.Context // voor achtergrondtaken (scans); standaard Background
+	Context        context.Context // for background tasks (scans); default Background
 }
 
-// API bedient de tv- en beheer-API.
+// API serves the TV and admin APIs.
 type API struct {
 	cfg     Config
 	db      *sql.DB
@@ -105,8 +111,8 @@ type API struct {
 	log     *slog.Logger
 
 	requestLimit *limiter // POST /devices/request per IP
-	loginLimit   *limiter // admin-login per IP
-	setupLimit   *limiter // admin-setup per IP
+	loginLimit   *limiter // admin login per IP
+	setupLimit   *limiter // admin setup per IP
 	subs         *subtitleCache
 
 	mu       sync.Mutex
@@ -118,7 +124,7 @@ type API struct {
 	bg    sync.WaitGroup
 }
 
-// New maakt de API.
+// New creates the API.
 func New(cfg Config) *API {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
@@ -150,11 +156,11 @@ func New(cfg Config) *API {
 	}
 }
 
-// Wait wacht tot achtergrondtaken (scans) klaar zijn.
+// Wait waits until background tasks (scans) are done.
 func (a *API) Wait() { a.bg.Wait() }
 
-// TMDBKey geeft de sleutel voor verrijking: de eigen sleutel uit de
-// instellingen, anders die van Yomi Connect, anders de ingebouwde.
+// TMDBKey returns the key for enrichment: the user's own key from the
+// settings, otherwise the one from Yomi Connect, otherwise the built-in one.
 func (a *API) TMDBKey() string {
 	if k := a.setting(context.Background(), "tmdb_key"); k != "" {
 		return k
@@ -187,8 +193,8 @@ func (a *API) setSetting(ctx context.Context, key, value string) error {
 	return err
 }
 
-// remoteIP is het directe verbindingsadres. De beheer-API gebruikt alleen
-// dit: X-Forwarded-For telt daar nooit.
+// remoteIP is the direct connection address. The admin API only uses this:
+// X-Forwarded-For never counts there.
 func remoteIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
@@ -202,13 +208,13 @@ func privatePeer(s string) bool {
 	return ip != nil && (ip.IsLoopback() || ip.IsPrivate())
 }
 
-// tvClientIP geeft het adres van de tv. Alleen als bij het opstarten een
-// eigen adres (CustomURL) is ingesteld, de tv-API dan achter de eigen proxy
-// draait, en de verbinding uit het lokale netwerk komt (die proxy), telt
-// X-Forwarded-For, en dan alleen het laatste element: dat zette onze proxy;
-// eerdere elementen kan de client verzinnen. CustomURL is het eigen adres
-// zoals main het bij het opstarten bepaalde (YOMI_CUSTOM_URL, anders de
-// instelling custom_url); een latere wijziging telt pas na een herstart.
+// tvClientIP returns the TV's address. Only if a custom URL (CustomURL) was
+// set at startup, so the TV API runs behind the user's own proxy, and the
+// connection comes from the local network (that proxy), does
+// X-Forwarded-For count, and then only its last element: our proxy set
+// that; earlier elements can be made up by the client. CustomURL is the
+// custom URL as main determined it at startup (YOMI_CUSTOM_URL, otherwise
+// the custom_url setting); a later change only counts after a restart.
 func (a *API) tvClientIP(r *http.Request) string {
 	peer := remoteIP(r)
 	if a.cfg.CustomURL == "" || !privatePeer(peer) {
@@ -229,22 +235,24 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 
-func writeError(w http.ResponseWriter, status int, msg string) {
-	writeJSON(w, status, map[string]string{"fout": msg})
+// writeError writes {"error": msg, "code": code}; code is one of the
+// apierr.Code* constants.
+func writeError(w http.ResponseWriter, status int, code, msg string) {
+	apierr.Write(w, status, code, msg)
 }
 
 func (a *API) internal(w http.ResponseWriter, err error) {
-	a.log.Error("interne fout", "err", err)
-	writeError(w, http.StatusInternalServerError, "interne fout")
+	a.log.Error("internal error", "err", err)
+	writeError(w, http.StatusInternalServerError, apierr.CodeInternal, "internal error")
 }
 
 const maxBody = 1 << 20
 
-// decode leest een JSON-body. Een lege body geeft de nulwaarde.
+// decode reads a JSON body. An empty body gives the zero value.
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody)).Decode(v)
 	if err != nil && !errors.Is(err, io.EOF) {
-		writeError(w, http.StatusBadRequest, "ongeldige JSON in het verzoek")
+		writeError(w, http.StatusBadRequest, apierr.CodeInvalidJSON, "invalid JSON in the request")
 		return false
 	}
 	return true
@@ -258,16 +266,16 @@ func isJSON(r *http.Request) bool {
 func pathID(w http.ResponseWriter, r *http.Request, name string) (int64, bool) {
 	id, err := strconv.ParseInt(r.PathValue(name), 10, 64)
 	if err != nil || id <= 0 {
-		writeError(w, http.StatusNotFound, "niet gevonden")
+		writeError(w, http.StatusNotFound, apierr.CodeNotFound, "not found")
 		return 0, false
 	}
 	return id, true
 }
 
-// maxLimiterEntries begrenst het aantal sleutels per limiter.
+// maxLimiterEntries caps the number of keys per limiter.
 const maxLimiterEntries = 4096
 
-// limiter telt pogingen per sleutel in vaste vensters van een minuut.
+// limiter counts attempts per key in fixed one-minute windows.
 type limiter struct {
 	mu sync.Mutex
 	m  map[string]limitWindow
@@ -289,9 +297,9 @@ func (l *limiter) hit(key string, limit int, now time.Time) bool {
 				delete(l.m, k)
 			}
 		}
-		// Nog steeds vol (veel adressen binnen een minuut): willekeurige
-		// sleutels laten vallen tot 3/4, zodat het geheugen begrensd blijft
-		// en niet elke nieuwe sleutel de hele kaart opnieuw doorloopt.
+		// Still full (many addresses within a minute): drop arbitrary keys
+		// down to 3/4, so memory stays bounded and not every new key walks
+		// the whole map again.
 		for k := range l.m {
 			if len(l.m) <= maxLimiterEntries*3/4 {
 				break
@@ -308,7 +316,7 @@ func (l *limiter) hit(key string, limit int, now time.Time) bool {
 	return w.n <= limit
 }
 
-// ffmpegSubtitles zet een tekstondertitelspoor om naar WebVTT.
+// ffmpegSubtitles converts a text subtitle track to WebVTT.
 func ffmpegSubtitles(ffmpeg string) SubtitleFunc {
 	return func(ctx context.Context, path string, index int, w io.Writer) error {
 		cmd := exec.CommandContext(ctx, ffmpeg, "-nostdin", "-v", "error", "-i", path,
@@ -318,7 +326,7 @@ func ffmpegSubtitles(ffmpeg string) SubtitleFunc {
 	}
 }
 
-// NewManagerPlayer maakt van een play.Manager een Player.
+// NewManagerPlayer turns a play.Manager into a Player.
 func NewManagerPlayer(m *play.Manager) Player { return managerPlayer{m} }
 
 type managerPlayer struct{ m *play.Manager }

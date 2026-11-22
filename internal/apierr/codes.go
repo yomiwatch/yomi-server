@@ -1,0 +1,171 @@
+package apierr
+
+// Error codes in the "code" field of API errors. They are stable: the TV
+// app and the admin UI translate them, so never change or reuse a value;
+// add a new code instead. The README lists every code with its HTTP status.
+const (
+	// --- shared by both APIs ---
+
+	// CodeNotFound (404): unknown route or malformed id in the path.
+	CodeNotFound = "not_found"
+	// CodeInternal (500): unexpected server error (details are in the log).
+	CodeInternal = "internal_error"
+	// CodeInvalidJSON (400): the request body is not valid JSON.
+	CodeInvalidJSON = "invalid_json"
+	// CodeRateLimited (429): too many attempts from this address; try again in a minute.
+	CodeRateLimited = "rate_limited"
+
+	// --- TV API: pairing, profiles ---
+
+	// CodeUnauthorized (401): no or invalid device/session token.
+	CodeUnauthorized = "unauthorized"
+	// CodeInvalidPairingCode (400): pairing code unknown, not approved, expired or used.
+	CodeInvalidPairingCode = "invalid_pairing_code"
+	// CodeProfileNotFound (404): the profile does not exist.
+	CodeProfileNotFound = "profile_not_found"
+	// CodeWrongPIN (403): PIN missing or incorrect.
+	CodeWrongPIN = "wrong_pin"
+	// CodeTooManyPINAttempts (429): 5 wrong PINs on this device within a minute.
+	CodeTooManyPINAttempts = "too_many_pin_attempts"
+
+	// --- TV API: catalogue ---
+
+	// CodeItemNotFound (404): the item does not exist (or has no playable file).
+	CodeItemNotFound = "item_not_found"
+	// CodeInvalidQuery (400): invalid kind, filter or sort.
+	CodeInvalidQuery = "invalid_query"
+	// CodeInvalidPaging (400): offset or limit is not a non-negative number.
+	CodeInvalidPaging = "invalid_paging"
+	// CodeInvalidProgress (400): position or duration is invalid.
+	CodeInvalidProgress = "invalid_progress"
+	// CodeNotPlayable (400): progress for an item that is not a movie or episode.
+	CodeNotPlayable = "not_playable"
+	// CodeNotFavoritable (400): only movies and series can be favourites.
+	CodeNotFavoritable = "not_favoritable"
+	// CodeImageNotFound (404): unknown image key.
+	CodeImageNotFound = "image_not_found"
+
+	// --- TV API: playback ---
+
+	// CodeInvalidStartPosition (400): startSeconds is negative or not a number.
+	CodeInvalidStartPosition = "invalid_start_position"
+	// CodeFileUnreadable (409): the item's file could not be read properly by ffprobe.
+	CodeFileUnreadable = "file_unreadable"
+	// CodeTranscoderBusy (503): too many concurrent video transcodes.
+	CodeTranscoderBusy = "transcoder_busy"
+	// CodeTranscodeDirFull (507): not enough free space in the transcode folder.
+	CodeTranscodeDirFull = "transcode_dir_full"
+	// CodeFFmpegFailed (502): ffmpeg exited with an error for this file.
+	CodeFFmpegFailed = "ffmpeg_failed"
+	// CodeStreamNotReady (502): ffmpeg did not produce a playlist in time.
+	CodeStreamNotReady = "stream_not_ready"
+	// CodeSessionNotFound (404): unknown playback session (or not yours).
+	CodeSessionNotFound = "session_not_found"
+	// CodeSessionStopped (404): the playback session has been stopped or reaped.
+	CodeSessionStopped = "session_stopped"
+	// CodeInvalidStage (400): stage is not "video" or "audio".
+	CodeInvalidStage = "invalid_stage"
+	// CodeNoHeavierStep (409): nothing left to fall back to for this failure.
+	CodeNoHeavierStep = "no_heavier_step"
+	// CodeStreamFileNotFound (404): not a playlist or segment name of this session.
+	CodeStreamFileNotFound = "stream_file_not_found"
+	// CodeStreamFileNotReady (404): the segment does not exist (yet).
+	CodeStreamFileNotReady = "stream_file_not_ready"
+	// CodeSubtitleNotFound (404): unknown file or subtitle track.
+	CodeSubtitleNotFound = "subtitle_not_found"
+	// CodeSubtitleIsImage (404): the track is an image subtitle (burn-in only, no WebVTT).
+	CodeSubtitleIsImage = "subtitle_is_image"
+	// CodeSubtitleConversionFailed (502): converting the track to WebVTT failed.
+	CodeSubtitleConversionFailed = "subtitle_conversion_failed"
+
+	// --- admin API: access ---
+
+	// CodeHostNotAllowed (403): unknown Host for the admin API (DNS rebinding protection).
+	CodeHostNotAllowed = "host_not_allowed"
+	// CodeJSONRequired (415): a changing request without Content-Type: application/json.
+	CodeJSONRequired = "json_required"
+	// CodeAdminUnauthorized (401): not signed in as administrator.
+	CodeAdminUnauthorized = "admin_unauthorized"
+	// CodePasswordTooShort (400): the administrator password is too short or too long.
+	CodePasswordTooShort = "password_too_short"
+	// CodeAlreadySetUp (409): the administrator password has already been set.
+	CodeAlreadySetUp = "already_set_up"
+	// CodeNotSetUp (409): login before the administrator password has been set.
+	CodeNotSetUp = "not_set_up"
+	// CodeWrongPassword (401): incorrect administrator password.
+	CodeWrongPassword = "wrong_password"
+
+	// --- admin API: libraries and matching ---
+
+	// CodeInvalidLibraryKind (400): kind is not "movies" or "series".
+	CodeInvalidLibraryKind = "invalid_library_kind"
+	// CodePathNotAbsolute (400): the library path is empty or not absolute.
+	CodePathNotAbsolute = "path_not_absolute"
+	// CodePathOutsideMedia (400): the library path is not inside the media folder.
+	CodePathOutsideMedia = "path_outside_media"
+	// CodePathNotFolder (400): the library path does not exist or is not a folder.
+	CodePathNotFolder = "path_not_folder"
+	// CodePathOverlaps (400): the library path is inside or around another library.
+	CodePathOverlaps = "path_overlaps_library"
+	// CodeLibraryExists (409): this folder already is a library.
+	CodeLibraryExists = "library_exists"
+	// CodeLibraryNotFound (404): the library does not exist.
+	CodeLibraryNotFound = "library_not_found"
+	// CodeLibraryScanning (409): the library is being scanned right now.
+	CodeLibraryScanning = "library_scanning"
+	// CodeScanUnavailable (503): scanning is not available.
+	CodeScanUnavailable = "scan_unavailable"
+	// CodeInvalidTMDBID (400): tmdbId is not a positive number.
+	CodeInvalidTMDBID = "invalid_tmdb_id"
+	// CodeTMDBUnavailable (503): TMDB matching is not available.
+	CodeTMDBUnavailable = "tmdb_unavailable"
+	// CodeTMDBNoKey (503): no TMDB key is configured.
+	CodeTMDBNoKey = "tmdb_no_key"
+	// CodeTMDBIDNotFound (404): this id does not exist at TMDB.
+	CodeTMDBIDNotFound = "tmdb_id_not_found"
+	// CodeTMDBFailed (502): matching failed; TMDB may be unreachable.
+	CodeTMDBFailed = "tmdb_failed"
+
+	// --- admin API: profiles ---
+
+	// CodeProfileNameRequired (400): name missing when creating a profile.
+	CodeProfileNameRequired = "profile_name_required"
+	// CodeInvalidProfileName (400): name must be 1 to 64 characters.
+	CodeInvalidProfileName = "invalid_profile_name"
+	// CodeInvalidColor (400): colour must look like #RRGGBB.
+	CodeInvalidColor = "invalid_color"
+	// CodeInvalidPIN (400): a PIN must be exactly 4 digits.
+	CodeInvalidPIN = "invalid_pin"
+
+	// --- admin API: devices ---
+
+	// CodePairingCodeUnknown (404): pairing code unknown (locally and at Yomi Connect).
+	CodePairingCodeUnknown = "pairing_code_unknown"
+	// CodePairingCodeExpired (404): pairing code expired at Yomi Connect.
+	CodePairingCodeExpired = "pairing_code_expired"
+	// CodePairingCodeUsed (409): pairing code already used.
+	CodePairingCodeUsed = "pairing_code_used"
+	// CodeConnectNotRegistered (503): the server is not registered with Yomi Connect yet.
+	CodeConnectNotRegistered = "connect_not_registered"
+	// CodeConnectNoAddress (503): the server has no address at Yomi Connect yet.
+	CodeConnectNoAddress = "connect_no_address"
+	// CodeConnectUnreachable (502): Yomi Connect is unreachable or failed.
+	CodeConnectUnreachable = "connect_unreachable"
+	// CodeDeviceNotFound (404): the device does not exist.
+	CodeDeviceNotFound = "device_not_found"
+
+	// --- admin API: settings and hardware ---
+
+	// CodeInvalidServerName (400): server name must be 1 to 64 characters.
+	CodeInvalidServerName = "invalid_server_name"
+	// CodeInvalidLanguage (400): language must look like nl-NL.
+	CodeInvalidLanguage = "invalid_language"
+	// CodeInvalidTMDBKey (400): the TMDB key is too long or contains whitespace.
+	CodeInvalidTMDBKey = "invalid_tmdb_key"
+	// CodeInvalidCustomURL (400): the custom URL is not acceptable (the message says why).
+	CodeInvalidCustomURL = "invalid_custom_url"
+	// CodeHardwareTestUnavailable (503): hardware testing is not available.
+	CodeHardwareTestUnavailable = "hardware_test_unavailable"
+	// CodeHardwareTestTimeout (504): the hardware test took too long; the previous result stays.
+	CodeHardwareTestTimeout = "hardware_test_timeout"
+)

@@ -18,6 +18,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/flowan/yomi-server/internal/apierr"
 )
 
 const (
@@ -26,8 +28,8 @@ const (
 	passwordKeyLen            = 32
 	minPasswordLen            = 8
 	maxPasswordLen            = 1024
-	loginLimit                = 5 // pogingen per IP per minuut
-	setupLimit                = 5 // pogingen per IP per minuut
+	loginLimit                = 5 // attempts per IP per minute
+	setupLimit                = 5 // attempts per IP per minute
 
 	adminCookie     = "yomi_admin"
 	adminCookiePath = "/admin"
@@ -35,13 +37,13 @@ const (
 	passwordKey     = "admin_password" // in settings
 )
 
-// passwordIterations is het aantal PBKDF2-iteraties; alleen tests verlagen dit.
+// passwordIterations is the number of PBKDF2 iterations; only tests lower it.
 var passwordIterations = defaultPasswordIterations
 
-// adminSessions houdt de beheersessies bij, op sha256 van het cookie.
+// adminSessions keeps the admin sessions, by sha256 of the cookie.
 type adminSessions struct {
 	mu sync.Mutex
-	m  map[string]time.Time // hash → verloopt
+	m  map[string]time.Time // hash → expires
 }
 
 func hashSecret(s string) string {
@@ -79,7 +81,7 @@ func (s *adminSessions) remove(tok string) {
 	s.mu.Unlock()
 }
 
-// hashPassword geeft "pbkdf2-sha256$<iteraties>$<salt>$<sleutel>" (base64).
+// hashPassword returns "pbkdf2-sha256$<iterations>$<salt>$<key>" (base64).
 func hashPassword(pw string) (string, error) {
 	salt := make([]byte, passwordSaltLen)
 	if _, err := rand.Read(salt); err != nil {
@@ -112,14 +114,14 @@ func checkPassword(stored, pw string) bool {
 	return err == nil && subtle.ConstantTimeCompare(got, want) == 1
 }
 
-// AdminHandler geeft de handler van de beheer-API (/admin/api/v1/...).
-// Alleen de eigen sessiecookie geeft toegang; apparaat- en sessietokens
-// van de tv (ook van een beheerdersprofiel) worden nooit geaccepteerd.
-// Geen CORS-headers. Tegen CSRF: SameSite=Strict en elk wijzigend verzoek
-// moet Content-Type: application/json hebben (dat kan een formulier op een
-// andere site niet sturen zonder preflight). Tegen DNS-rebinding: alleen
-// bekende Host-waarden (zie allowedAdminHost). X-Forwarded-For telt hier
-// nooit; limieten gelden per verbindingsadres.
+// AdminHandler returns the handler of the admin API (/admin/api/v1/...).
+// Only its own session cookie gives access; device and session tokens of
+// the TV (even of an admin profile) are never accepted. No CORS headers.
+// Against CSRF: SameSite=Strict, and every changing request must have
+// Content-Type: application/json (a form on another site cannot send that
+// without a preflight). Against DNS rebinding: only known Host values (see
+// allowedAdminHost). X-Forwarded-For never counts here; limits apply per
+// connection address.
 func (a *API) AdminHandler() http.Handler {
 	mux := http.NewServeMux()
 	open := func(h http.HandlerFunc) http.Handler { return h }
@@ -158,17 +160,17 @@ func (a *API) AdminHandler() http.Handler {
 	mux.Handle("GET "+p+"/status", auth(a.status))
 
 	mux.HandleFunc(p+"/", func(w http.ResponseWriter, r *http.Request) {
-		writeError(w, http.StatusNotFound, "niet gevonden")
+		writeError(w, http.StatusNotFound, apierr.CodeNotFound, "not found")
 	})
 	return a.checkHost(requireJSONForChanges(mux))
 }
 
-// allowedAdminHost: een IP-adres, een naam zonder punt (localhost, of een
-// lokale hostnaam zoals "tower" van Unraid), een naam op .local, de host
-// van het eigen adres, de Yomi Connect-naam of een naam uit AdminHosts.
-// DNS-rebinding vereist een publieke naam van de aanvaller, en die heeft
-// altijd een punt; zo'n onbekende naam betekent dat een site de browser van
-// de gebruiker naar deze poort stuurt.
+// allowedAdminHost: an IP address, a name without a dot (localhost, or a
+// local hostname such as Unraid's "tower"), a name in .local, the host of
+// the custom URL, the Yomi Connect name or a name from AdminHosts. DNS
+// rebinding needs a public name of the attacker, and that always has a
+// dot; such an unknown name means a site is sending the user's browser to
+// this port.
 func (a *API) allowedAdminHost(hostport string) bool {
 	host := hostport
 	if h, _, err := net.SplitHostPort(hostport); err == nil {
@@ -195,7 +197,7 @@ func (a *API) allowedAdminHost(hostport string) bool {
 func (a *API) checkHost(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !a.allowedAdminHost(r.Host) {
-			writeError(w, http.StatusForbidden, "onbekend adres voor het beheerscherm; gebruik het IP-adres van de server")
+			writeError(w, http.StatusForbidden, apierr.CodeHostNotAllowed, "unknown address for the admin screen; use the server's IP address")
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -208,7 +210,7 @@ func requireJSONForChanges(next http.Handler) http.Handler {
 		case http.MethodGet, http.MethodHead:
 		default:
 			if !isJSON(r) {
-				writeError(w, http.StatusUnsupportedMediaType, "verzoek moet Content-Type: application/json hebben")
+				writeError(w, http.StatusUnsupportedMediaType, apierr.CodeJSONRequired, "request must have Content-Type: application/json")
 				return
 			}
 		}
@@ -220,7 +222,7 @@ func (a *API) requireAdmin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, err := r.Cookie(adminCookie)
 		if err != nil || !a.admin.valid(c.Value, a.now()) {
-			writeError(w, http.StatusUnauthorized, "niet aangemeld als beheerder")
+			writeError(w, http.StatusUnauthorized, apierr.CodeAdminUnauthorized, "not signed in as administrator")
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -244,10 +246,10 @@ func (a *API) setupStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"needed": a.setting(r.Context(), passwordKey) == ""})
 }
 
-// setup maakt eenmalig het beheerderswachtwoord; daarna 409.
+// setup creates the administrator password once; after that 409.
 func (a *API) setup(w http.ResponseWriter, r *http.Request) {
 	if !a.setupLimit.hit(remoteIP(r), setupLimit, a.now()) {
-		writeError(w, http.StatusTooManyRequests, "te veel pogingen, probeer het over een minuut opnieuw")
+		writeError(w, http.StatusTooManyRequests, apierr.CodeRateLimited, "too many attempts, try again in a minute")
 		return
 	}
 	var body struct {
@@ -257,11 +259,11 @@ func (a *API) setup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if n := utf8.RuneCountInString(body.Password); n < minPasswordLen || len(body.Password) > maxPasswordLen {
-		writeError(w, http.StatusBadRequest, fmt.Sprintf("wachtwoord moet minstens %d tekens hebben", minPasswordLen))
+		writeError(w, http.StatusBadRequest, apierr.CodePasswordTooShort, fmt.Sprintf("password must have at least %d characters", minPasswordLen))
 		return
 	}
 	if a.setting(r.Context(), passwordKey) != "" {
-		writeError(w, http.StatusConflict, "de beheerder is al ingesteld")
+		writeError(w, http.StatusConflict, apierr.CodeAlreadySetUp, "the administrator has already been set up")
 		return
 	}
 	h, err := hashPassword(body.Password)
@@ -269,7 +271,7 @@ func (a *API) setup(w http.ResponseWriter, r *http.Request) {
 		a.internal(w, err)
 		return
 	}
-	// Atomair: bij twee gelijktijdige setups wint er één.
+	// Atomic: with two concurrent setups one wins.
 	res, err := a.db.ExecContext(r.Context(),
 		`INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE settings.value = ''`,
 		passwordKey, h)
@@ -278,7 +280,7 @@ func (a *API) setup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if n, _ := res.RowsAffected(); n != 1 {
-		writeError(w, http.StatusConflict, "de beheerder is al ingesteld")
+		writeError(w, http.StatusConflict, apierr.CodeAlreadySetUp, "the administrator has already been set up")
 		return
 	}
 	if err := a.startAdminSession(w); err != nil {
@@ -290,7 +292,7 @@ func (a *API) setup(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) login(w http.ResponseWriter, r *http.Request) {
 	if !a.loginLimit.hit(remoteIP(r), loginLimit, a.now()) {
-		writeError(w, http.StatusTooManyRequests, "te veel pogingen, probeer het over een minuut opnieuw")
+		writeError(w, http.StatusTooManyRequests, apierr.CodeRateLimited, "too many attempts, try again in a minute")
 		return
 	}
 	var body struct {
@@ -301,11 +303,11 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 	}
 	stored := a.setting(r.Context(), passwordKey)
 	if stored == "" {
-		writeError(w, http.StatusConflict, "stel eerst een beheerderswachtwoord in")
+		writeError(w, http.StatusConflict, apierr.CodeNotSetUp, "set an administrator password first")
 		return
 	}
 	if len(body.Password) > maxPasswordLen || !checkPassword(stored, body.Password) {
-		writeError(w, http.StatusUnauthorized, "onjuist wachtwoord")
+		writeError(w, http.StatusUnauthorized, apierr.CodeWrongPassword, "incorrect password")
 		return
 	}
 	if err := a.startAdminSession(w); err != nil {
@@ -324,7 +326,7 @@ func (a *API) logout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// background voert f uit los van het verzoek; Wait wacht erop.
+// background runs f detached from the request; Wait waits for it.
 func (a *API) background(f func(ctx context.Context)) {
 	ctx := a.cfg.Context
 	if ctx == nil {

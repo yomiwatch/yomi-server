@@ -24,13 +24,13 @@ func TestPNAPreflightOnStreamURL(t *testing.T) {
 	}
 	for k, v := range want {
 		if got := r.Header().Get(k); got != v {
-			t.Errorf("%s = %q, wil %q", k, got, v)
+			t.Errorf("%s = %q, want %q", k, got, v)
 		}
 	}
-	// Ook een gewoon antwoord (hier een fout) heeft Allow-Origin.
+	// An ordinary response (an error here) has Allow-Origin too.
 	w := e.do(e.tv, "GET", "/api/v1/home", nil)
 	if w.Header().Get("Access-Control-Allow-Origin") != "*" {
-		t.Error("Access-Control-Allow-Origin ontbreekt op een gewoon antwoord")
+		t.Error("Access-Control-Allow-Origin missing on an ordinary response")
 	}
 }
 
@@ -42,50 +42,51 @@ func TestWithoutTokenIs401(t *testing.T) {
 		{"PUT", "/api/v1/capabilities"},
 		{"POST", "/api/v1/profiles/1/select"},
 		{"GET", "/api/v1/home"},
-		{"GET", "/api/v1/items?kind=film"},
+		{"GET", "/api/v1/items?kind=movie"},
 		{"GET", "/api/v1/items/1"},
 		{"GET", "/api/v1/search?q=a"},
 		{"GET", "/api/v1/favorites"},
 		{"PUT", "/api/v1/progress/1"},
 		{"POST", "/api/v1/play"},
 		{"DELETE", "/api/v1/play/sessa"},
-		{"GET", "/api/v1/stream/ongeldig/sessa/index.m3u8"},
+		{"GET", "/api/v1/stream/invalid/sessa/index.m3u8"},
 		{"GET", "/api/v1/subtitles/1/2.vtt"},
 	} {
 		w := e.do(e.tv, c.method, c.path, nil)
 		if w.Code != http.StatusUnauthorized {
-			t.Errorf("%s %s: status %d, wil 401", c.method, c.path, w.Code)
+			t.Errorf("%s %s: status %d, want 401", c.method, c.path, w.Code)
 			continue
 		}
-		wantFout(t, w)
+		wantError(t, w, "unauthorized")
 	}
 }
 
 func TestFullFlowLocalCodeClaimExchangeSelectHome(t *testing.T) {
 	e := newEnv(t)
-	e.film("Alpha", probeH264, "")
+	e.movie("Alpha", probeH264, "")
 	pid := e.profile("Anna", false)
 
-	w := e.do(e.tv, "POST", "/api/v1/devices/request", map[string]string{"deviceName": "Woonkamer"})
+	w := e.do(e.tv, "POST", "/api/v1/devices/request", map[string]string{"deviceName": "Living room"})
 	wantStatus(t, w, 200)
 	req := decodeBody[map[string]string](t, w)
 	if len(req["code"]) != 6 || req["expiresAt"] == "" {
-		t.Fatalf("aanvraag = %v", req)
+		t.Fatalf("request = %v", req)
 	}
-	// Vóór goedkeuring kan de tv de code niet inruilen.
+	// Before approval the TV cannot exchange the code.
 	w = e.do(e.tv, "POST", "/api/v1/devices/exchange", map[string]string{"code": req["code"]})
 	wantStatus(t, w, http.StatusBadRequest)
+	wantError(t, w, "invalid_pairing_code")
 
 	w = e.adminDo("POST", "/devices/claim", map[string]string{"code": req["code"]})
 	wantStatus(t, w, 200)
-	if src := decodeBody[map[string]string](t, w)["source"]; src != "lokaal" {
+	if src := decodeBody[map[string]string](t, w)["source"]; src != "local" {
 		t.Fatalf("source = %q", src)
 	}
 	if len(e.connect.claimed) != 0 {
-		t.Fatal("lokale code mag niet naar Yomi Connect")
+		t.Fatal("a local code must not go to Yomi Connect")
 	}
 
-	w = e.do(e.tv, "POST", "/api/v1/devices/exchange", map[string]string{"code": req["code"], "deviceName": "Woonkamer"})
+	w = e.do(e.tv, "POST", "/api/v1/devices/exchange", map[string]string{"code": req["code"], "deviceName": "Living room"})
 	wantStatus(t, w, 200)
 	devTok := decodeBody[map[string]string](t, w)["deviceToken"]
 	if !strings.HasPrefix(devTok, "yd_") {
@@ -106,17 +107,17 @@ func TestFullFlowLocalCodeClaimExchangeSelectHome(t *testing.T) {
 	if srv.Name != "Yomi" || srv.Version != "1.2.3" || len(srv.Profiles) != 1 || srv.Profiles[0].ID != pid {
 		t.Fatalf("server = %+v", srv)
 	}
-	// Een apparaattoken geeft nog geen toegang tot de bibliotheek.
+	// A device token gives no access to the library yet.
 	wantStatus(t, e.do(e.tv, "GET", "/api/v1/home", nil, withBearer(devTok)), http.StatusUnauthorized)
 
 	sesTok := e.selectProfile(devTok, pid)
 	w = e.do(e.tv, "GET", "/api/v1/home", nil, withBearer(sesTok))
 	wantStatus(t, w, 200)
 	h := decodeBody[struct {
-		VerderKijken     []map[string]any `json:"verderKijken"`
-		RecentToegevoegd []map[string]any `json:"recentToegevoegd"`
+		ContinueWatching []map[string]any `json:"continueWatching"`
+		RecentlyAdded    []map[string]any `json:"recentlyAdded"`
 	}](t, w)
-	if len(h.RecentToegevoegd) != 1 || h.RecentToegevoegd[0]["title"] != "Alpha" || h.VerderKijken == nil {
+	if len(h.RecentlyAdded) != 1 || h.RecentlyAdded[0]["title"] != "Alpha" || h.RecentlyAdded[0]["kind"] != "movie" || h.ContinueWatching == nil {
 		t.Fatalf("home = %s", w.Body)
 	}
 }
@@ -124,14 +125,16 @@ func TestFullFlowLocalCodeClaimExchangeSelectHome(t *testing.T) {
 func TestSelectProfileWithPIN(t *testing.T) {
 	e := newEnv(t)
 	devTok := e.pair("Tv")
-	pid := e.profile("Kind", false)
+	pid := e.profile("Child", false)
 	wantStatus(t, e.adminDo("PUT", "/profiles/"+itoa(pid)+"/pin", map[string]string{"pin": "1234"}), http.StatusNoContent)
 	w := e.do(e.tv, "POST", "/api/v1/profiles/"+itoa(pid)+"/select", map[string]string{"pin": "0000"}, withBearer(devTok))
 	wantStatus(t, w, http.StatusForbidden)
-	wantFout(t, w)
+	wantError(t, w, "wrong_pin")
 	w = e.do(e.tv, "POST", "/api/v1/profiles/"+itoa(pid)+"/select", map[string]string{"pin": "1234"}, withBearer(devTok))
 	wantStatus(t, w, 200)
-	wantStatus(t, e.do(e.tv, "POST", "/api/v1/profiles/999/select", map[string]string{}, withBearer(devTok)), http.StatusNotFound)
+	w = e.do(e.tv, "POST", "/api/v1/profiles/999/select", map[string]string{}, withBearer(devTok))
+	wantStatus(t, w, http.StatusNotFound)
+	wantError(t, w, "profile_not_found")
 }
 
 func TestDeviceRequestRateLimitedPerIP(t *testing.T) {
@@ -141,12 +144,12 @@ func TestDeviceRequestRateLimitedPerIP(t *testing.T) {
 	}
 	w := e.do(e.tv, "POST", "/api/v1/devices/request", map[string]string{}, withRemote("10.0.0.7:2000"))
 	wantStatus(t, w, http.StatusTooManyRequests)
-	wantFout(t, w)
-	// Ander IP: gewoon toegestaan; X-Forwarded-For helpt niet zonder eigen adres.
+	wantError(t, w, "rate_limited")
+	// Another IP: simply allowed; X-Forwarded-For does not help without a custom URL.
 	wantStatus(t, e.do(e.tv, "POST", "/api/v1/devices/request", map[string]string{}, withRemote("10.0.0.8:1")), 200)
 	wantStatus(t, e.do(e.tv, "POST", "/api/v1/devices/request", map[string]string{},
 		withRemote("10.0.0.7:3"), withHeader("X-Forwarded-For", "1.2.3.4")), http.StatusTooManyRequests)
-	// Na een minuut weer toegestaan.
+	// Allowed again after a minute.
 	e.clock.add(61e9)
 	wantStatus(t, e.do(e.tv, "POST", "/api/v1/devices/request", map[string]string{}, withRemote("10.0.0.7:4")), 200)
 }
@@ -162,18 +165,19 @@ func TestExchangeUsesRemoteAddrNotForwardedFor(t *testing.T) {
 	w := e.do(e.tv, "POST", "/api/v1/devices/exchange", bad,
 		withRemote("10.1.1.1:5"), withHeader("X-Forwarded-For", "172.16.0.99"))
 	wantStatus(t, w, http.StatusTooManyRequests)
+	wantError(t, w, "rate_limited")
 }
 
 func TestExchangeTrustsLastForwardedHopWithCustomURL(t *testing.T) {
-	e := newEnv(t, func(c *Config) { c.CustomURL = "https://media.example.nl" })
+	e := newEnv(t, func(c *Config) { c.CustomURL = "https://media.example.com" })
 	bad := map[string]string{"code": "AAAAAA"}
-	// Achter de eigen proxy: elk eigen client-IP heeft een eigen limiet.
+	// Behind the own proxy: every client IP has its own limit.
 	for i := range 12 {
 		w := e.do(e.tv, "POST", "/api/v1/devices/exchange", bad,
 			withRemote("172.18.0.2:5"), withHeader("X-Forwarded-For", "192.168.1."+itoa(int64(i))))
 		wantStatus(t, w, http.StatusBadRequest)
 	}
-	// Een verzonnen eerste element telt niet: alleen het laatste (van de proxy).
+	// A made-up first element does not count: only the last one (from the proxy).
 	for i := range 10 {
 		e.do(e.tv, "POST", "/api/v1/devices/exchange", bad,
 			withRemote("172.18.0.2:5"), withHeader("X-Forwarded-For", "6.6.6."+itoa(int64(i))+", 192.168.1.200"))
@@ -186,14 +190,14 @@ func TestExchangeTrustsLastForwardedHopWithCustomURL(t *testing.T) {
 func TestExchangeEmptyDeviceNameDefaultsToTv(t *testing.T) {
 	e := newEnv(t)
 	e.connect.claimErr = nil
-	// Code van Yomi Connect: zonder naam.
+	// Code from Yomi Connect: without a name.
 	wantStatus(t, e.adminDo("POST", "/devices/claim", map[string]string{"code": "BCDEFG"}), 200)
 	if len(e.connect.claimed) != 1 {
-		t.Fatal("onbekende lokale code moet naar Yomi Connect")
+		t.Fatal("an unknown local code must go to Yomi Connect")
 	}
 	w := e.do(e.tv, "POST", "/api/v1/devices/exchange", map[string]string{"code": "BCDEFG"})
 	wantStatus(t, w, 200)
-	// Lokale aanvraag zonder naam.
+	// Local request without a name.
 	w = e.do(e.tv, "POST", "/api/v1/devices/request", map[string]string{})
 	code := decodeBody[map[string]string](t, w)["code"]
 	wantStatus(t, e.adminDo("POST", "/devices/claim", map[string]string{"code": code}), 200)
@@ -209,12 +213,12 @@ func TestExchangeEmptyDeviceNameDefaultsToTv(t *testing.T) {
 		var name string
 		rows.Scan(&name)
 		if name != "Tv" {
-			t.Errorf("apparaatnaam = %q, wil Tv", name)
+			t.Errorf("device name = %q, want Tv", name)
 		}
 		n++
 	}
 	if n != 2 {
-		t.Fatalf("%d apparaten", n)
+		t.Fatalf("%d devices", n)
 	}
 }
 
@@ -228,21 +232,21 @@ func TestCapabilitiesAreNormalized(t *testing.T) {
 	var stored string
 	e.db.QueryRow(`SELECT capabilities_json FROM devices`).Scan(&stored)
 	if !strings.Contains(stored, `"video":["h264","vp9"]`) || !strings.Contains(stored, `"audio":["aac","eac3"]`) {
-		t.Fatalf("opgeslagen = %s", stored)
+		t.Fatalf("stored = %s", stored)
 	}
-	// De opgeslagen capabilities gelden bij afspelen: HEVC kan deze tv niet.
-	item, _ := e.film("Hevc", probeHEVC, "")
+	// The stored capabilities apply when playing: this TV cannot do HEVC.
+	item, _ := e.movie("Hevc", probeHEVC, "")
 	w = e.do(e.tv, "POST", "/api/v1/play", map[string]any{"itemId": item}, withBearer(sesTok))
 	wantStatus(t, w, 200)
 	if d := e.player.lastCall(t).d; d.Method != "video" {
-		t.Fatalf("methode = %q, wil video", d.Method)
+		t.Fatalf("method = %q, want video", d.Method)
 	}
 }
 
 func TestProgressAt90PercentMarksWatched(t *testing.T) {
 	e := newEnv(t)
 	_, sesTok, _ := e.tvSession()
-	item, _ := e.film("Alpha", probeH264, "")
+	item, _ := e.movie("Alpha", probeH264, "")
 	path := "/api/v1/progress/" + itoa(item)
 
 	wantStatus(t, e.do(e.tv, "PUT", path, map[string]float64{"positionS": 1200, "durationS": 6000}, withBearer(sesTok)), http.StatusNoContent)
@@ -250,15 +254,15 @@ func TestProgressAt90PercentMarksWatched(t *testing.T) {
 		w := e.do(e.tv, "GET", "/api/v1/home", nil, withBearer(sesTok))
 		wantStatus(t, w, 200)
 		return decodeBody[struct {
-			V []map[string]any `json:"verderKijken"`
+			V []map[string]any `json:"continueWatching"`
 		}](t, w).V
 	}
 	if v := home(); len(v) != 1 {
-		t.Fatalf("verderKijken na 20%% = %v", v)
+		t.Fatalf("continueWatching after 20%% = %v", v)
 	}
 	wantStatus(t, e.do(e.tv, "PUT", path, map[string]float64{"positionS": 5450, "durationS": 6000}, withBearer(sesTok)), http.StatusNoContent)
 	if v := home(); len(v) != 0 {
-		t.Fatalf("gezien item staat nog in verderKijken: %v", v)
+		t.Fatalf("watched item still in continueWatching: %v", v)
 	}
 	w := e.do(e.tv, "GET", "/api/v1/items/"+itoa(item), nil, withBearer(sesTok))
 	wantStatus(t, w, 200)
@@ -268,47 +272,57 @@ func TestProgressAt90PercentMarksWatched(t *testing.T) {
 		} `json:"progress"`
 	}](t, w)
 	if !d.Progress.Watched {
-		t.Fatalf("niet gezien: %s", w.Body)
+		t.Fatalf("not watched: %s", w.Body)
 	}
 	w = e.do(e.tv, "PUT", path, map[string]float64{"positionS": 10, "durationS": 0}, withBearer(sesTok))
 	wantStatus(t, w, http.StatusBadRequest)
-	wantFout(t, w)
+	wantError(t, w, "invalid_progress")
 }
 
 func TestCatalogRoutes(t *testing.T) {
 	e := newEnv(t)
 	_, sesTok, _ := e.tvSession()
-	a, _ := e.film("Alpha", probeH264, "")
-	e.film("Bravo", probeH264, "")
-	w := e.do(e.tv, "GET", "/api/v1/items?kind=film&sort=titel&limit=1", nil, withBearer(sesTok))
+	a, _ := e.movie("Alpha", probeH264, "")
+	e.movie("Bravo", probeH264, "")
+	w := e.do(e.tv, "GET", "/api/v1/items?kind=movie&sort=title&limit=1", nil, withBearer(sesTok))
 	wantStatus(t, w, 200)
 	l := decodeBody[struct {
 		Total int              `json:"total"`
 		Items []map[string]any `json:"items"`
 	}](t, w)
 	if l.Total != 2 || len(l.Items) != 1 || l.Items[0]["title"] != "Alpha" {
-		t.Fatalf("overzicht = %s", w.Body)
+		t.Fatalf("overview = %s", w.Body)
 	}
-	wantStatus(t, e.do(e.tv, "GET", "/api/v1/items?kind=boek", nil, withBearer(sesTok)), http.StatusBadRequest)
-	wantStatus(t, e.do(e.tv, "GET", "/api/v1/items/999", nil, withBearer(sesTok)), http.StatusNotFound)
+	// The old Dutch values (film, titel, nietGezien) are rejected now.
+	for _, q := range []string{"kind=book", "kind=film", "kind=movie&sort=titel", "kind=movie&filter=nietGezien"} {
+		w = e.do(e.tv, "GET", "/api/v1/items?"+q, nil, withBearer(sesTok))
+		wantStatus(t, w, http.StatusBadRequest)
+		wantError(t, w, "invalid_query")
+	}
+	w = e.do(e.tv, "GET", "/api/v1/items?kind=movie&offset=-1", nil, withBearer(sesTok))
+	wantStatus(t, w, http.StatusBadRequest)
+	wantError(t, w, "invalid_paging")
+	w = e.do(e.tv, "GET", "/api/v1/items/999", nil, withBearer(sesTok))
+	wantStatus(t, w, http.StatusNotFound)
+	wantError(t, w, "item_not_found")
 
 	w = e.do(e.tv, "GET", "/api/v1/search?q=brav", nil, withBearer(sesTok))
 	wantStatus(t, w, 200)
 	if s := decodeBody[struct {
 		Items []map[string]any `json:"items"`
 	}](t, w); len(s.Items) != 1 || s.Items[0]["title"] != "Bravo" {
-		t.Fatalf("zoeken = %s", w.Body)
+		t.Fatalf("search = %s", w.Body)
 	}
 
 	wantStatus(t, e.do(e.tv, "PUT", "/api/v1/favorites/"+itoa(a), nil, withBearer(sesTok)), http.StatusNoContent)
 	w = e.do(e.tv, "GET", "/api/v1/favorites", nil, withBearer(sesTok))
 	if !strings.Contains(w.Body.String(), `"title":"Alpha"`) {
-		t.Fatalf("favorieten = %s", w.Body)
+		t.Fatalf("favourites = %s", w.Body)
 	}
 	wantStatus(t, e.do(e.tv, "DELETE", "/api/v1/favorites/"+itoa(a), nil, withBearer(sesTok)), http.StatusNoContent)
 	w = e.do(e.tv, "GET", "/api/v1/favorites", nil, withBearer(sesTok))
 	if strings.Contains(w.Body.String(), "Alpha") {
-		t.Fatalf("favoriet niet verwijderd: %s", w.Body)
+		t.Fatalf("favourite not removed: %s", w.Body)
 	}
 }
 
@@ -331,5 +345,5 @@ func TestImagesHeaders(t *testing.T) {
 	}
 	w := e.do(e.tv, "GET", "/api/v1/images/"+strings.Repeat("c", 32), nil)
 	wantStatus(t, w, http.StatusNotFound)
-	wantFout(t, w)
+	wantError(t, w, "image_not_found")
 }

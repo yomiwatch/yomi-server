@@ -36,27 +36,27 @@ func TestDetectLANIP(t *testing.T) {
 		}
 	}
 	cases := []struct {
-		naam, def string
+		name, def string
 		defErr    error
 		udp, want string
-		fout      string
+		errPart   string
 	}{
-		{naam: "standaardroute", def: "eth0", want: "192.168.1.20"},
-		{naam: "docker-bridge", def: "docker0", fout: "YOMI_ADVERTISE_IP"},
-		{naam: "publiek", def: "wan0", fout: "YOMI_ADVERTISE_IP"},
-		{naam: "terugval udp", defErr: errors.New("geen /proc"), udp: "10.0.0.7", want: "10.0.0.7"},
-		{naam: "terugval udp docker", defErr: errors.New("geen /proc"), udp: "172.17.0.3", fout: "YOMI_ADVERTISE_IP"},
+		{name: "default route", def: "eth0", want: "192.168.1.20"},
+		{name: "docker-bridge", def: "docker0", errPart: "YOMI_ADVERTISE_IP"},
+		{name: "public", def: "wan0", errPart: "YOMI_ADVERTISE_IP"},
+		{name: "fallback udp", defErr: errors.New("no /proc"), udp: "10.0.0.7", want: "10.0.0.7"},
+		{name: "fallback udp docker", defErr: errors.New("no /proc"), udp: "172.17.0.3", errPart: "YOMI_ADVERTISE_IP"},
 	}
 	for _, c := range cases {
 		got, err := detectLANIP(env(c.def, c.defErr, c.udp))
-		if c.fout != "" {
-			if err == nil || !strings.Contains(err.Error(), c.fout) {
-				t.Errorf("%s: fout %v, verwacht %q", c.naam, err, c.fout)
+		if c.errPart != "" {
+			if err == nil || !strings.Contains(err.Error(), c.errPart) {
+				t.Errorf("%s: err %v, want %q", c.name, err, c.errPart)
 			}
 			continue
 		}
 		if err != nil || got != c.want {
-			t.Errorf("%s: %q, %v; verwacht %q", c.naam, got, err, c.want)
+			t.Errorf("%s: %q, %v; want %q", c.name, got, err, c.want)
 		}
 	}
 }
@@ -70,6 +70,6 @@ func TestParseDefaultRoute(t *testing.T) {
 		t.Fatalf("%q, %v", got, err)
 	}
 	if _, err := parseDefaultRoute(strings.NewReader(tab[:strings.Index(tab, "eth0")])); err == nil {
-		t.Fatal("verwachtte fout zonder standaardroute")
+		t.Fatal("expected an error without a default route")
 	}
 }

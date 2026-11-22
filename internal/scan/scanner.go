@@ -15,35 +15,39 @@ import (
 	"github.com/flowan/yomi-server/internal/probe"
 )
 
-// Prober onderzoekt een bestand; in productie een wrapper om probe.Run.
+// Prober probes a file; in production a wrapper around probe.Run.
 type Prober func(ctx context.Context, path string) (probe.Info, []byte, error)
 
-// Result telt wat een scan heeft gedaan. Problems telt de bestanden die
-// tijdens deze scan zijn onderzocht en een probleem opleverden.
+// Result counts what a scan did. Problems counts the files that were
+// probed during this scan and turned out to have a problem.
 type Result struct {
 	Added, Updated, Removed, Problems int
 }
 
-// Scanner loopt bibliotheekmappen af en houdt items en bestanden bij.
+// Scanner walks library folders and keeps items and files up to date.
 type Scanner struct {
 	db     *sql.DB
 	prober Prober
 	now    func() time.Time
 
-	scanMu sync.Mutex // één scan tegelijk
+	scanMu sync.Mutex // one scan at a time
 
 	progMu   sync.Mutex
 	progress map[int64]float64
 }
 
+// UnknownSeriesTitle is the title of the placeholder series for episode
+// files directly in the library root that could not be recognised.
+const UnknownSeriesTitle = "Unknown"
+
 var videoExts = map[string]bool{".mkv": true, ".mp4": true, ".m4v": true, ".avi": true, ".ts": true, ".webm": true}
 
-// New maakt een Scanner.
+// New creates a Scanner.
 func New(db *sql.DB, prober func(ctx context.Context, path string) (probe.Info, []byte, error), now func() time.Time) *Scanner {
 	return &Scanner{db: db, prober: prober, now: now, progress: map[int64]float64{}}
 }
 
-// Progress geeft per bibliotheek die nu gescand wordt de voortgang (0..1).
+// Progress returns the progress (0..1) of each library being scanned now.
 func (s *Scanner) Progress() map[int64]float64 {
 	s.progMu.Lock()
 	defer s.progMu.Unlock()
@@ -77,8 +81,8 @@ type knownFile struct {
 	problem     bool
 }
 
-// ScanLibrary scant één bibliotheek. Als de map niet (volledig) leesbaar is,
-// wordt er niets verwijderd en een fout teruggegeven.
+// ScanLibrary scans one library. If the folder is not (fully) readable,
+// nothing is removed and an error is returned.
 func (s *Scanner) ScanLibrary(ctx context.Context, libraryID int64) (Result, error) {
 	s.scanMu.Lock()
 	defer s.scanMu.Unlock()
@@ -87,10 +91,10 @@ func (s *Scanner) ScanLibrary(ctx context.Context, libraryID int64) (Result, err
 	var kind, root string
 	err := s.db.QueryRowContext(ctx, `SELECT kind, path FROM libraries WHERE id = ?`, libraryID).Scan(&kind, &root)
 	if errors.Is(err, sql.ErrNoRows) {
-		return res, fmt.Errorf("bibliotheek %d bestaat niet", libraryID)
+		return res, fmt.Errorf("library %d does not exist", libraryID)
 	}
 	if err != nil {
-		return res, fmt.Errorf("bibliotheek lezen: %w", err)
+		return res, fmt.Errorf("read library: %w", err)
 	}
 
 	s.setProgress(libraryID, 0)
@@ -105,7 +109,7 @@ func (s *Scanner) ScanLibrary(ctx context.Context, libraryID int64) (Result, err
 		return res, err
 	}
 	if len(found) == 0 && len(known) > 0 {
-		return res, fmt.Errorf("bibliotheekmap %s is leeg — niet gekoppeld?", root)
+		return res, fmt.Errorf("library folder %s is empty; is it not mounted?", root)
 	}
 
 	for i, f := range found {
@@ -137,7 +141,7 @@ func (s *Scanner) ScanLibrary(ctx context.Context, libraryID int64) (Result, err
 
 	for _, k := range known {
 		if _, err := s.db.ExecContext(ctx, `DELETE FROM files WHERE id = ?`, k.id); err != nil {
-			return res, fmt.Errorf("bestand verwijderen: %w", err)
+			return res, fmt.Errorf("remove file: %w", err)
 		}
 		res.Removed++
 	}
@@ -147,18 +151,18 @@ func (s *Scanner) ScanLibrary(ctx context.Context, libraryID int64) (Result, err
 	return res, nil
 }
 
-// walk verzamelt alle videobestanden onder root, zonder verborgen bestanden
-// en mappen (ook macOS "._"-bestanden). Een root die een symlink is wordt
-// gevolgd; de teruggegeven paden blijven onder de geconfigureerde root.
+// walk collects all video files under root, skipping hidden files and
+// folders (including macOS "._" files). A root that is a symlink is
+// followed; the returned paths stay under the configured root.
 func walk(root string) ([]foundFile, error) {
 	resolved, err := filepath.EvalSymlinks(root)
 	if err != nil {
-		return nil, fmt.Errorf("map %s kon niet worden gelezen: %w", root, err)
+		return nil, fmt.Errorf("folder %s could not be read: %w", root, err)
 	}
 	if fi, err := os.Stat(resolved); err != nil {
-		return nil, fmt.Errorf("map %s kon niet worden gelezen: %w", root, err)
+		return nil, fmt.Errorf("folder %s could not be read: %w", root, err)
 	} else if !fi.IsDir() {
-		return nil, fmt.Errorf("%s is geen map", root)
+		return nil, fmt.Errorf("%s is not a folder", root)
 	}
 	var out []foundFile
 	err = filepath.WalkDir(resolved, func(p string, d fs.DirEntry, err error) error {
@@ -182,7 +186,7 @@ func walk(root string) ([]foundFile, error) {
 			return err
 		}
 		if d.Type()&fs.ModeSymlink != 0 {
-			// Volg symlinks naar bestanden.
+			// Follow symlinks to files.
 			info, err = os.Stat(p)
 			if err != nil || !info.Mode().IsRegular() {
 				return nil
@@ -196,7 +200,7 @@ func walk(root string) ([]foundFile, error) {
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("map %s kon niet worden gelezen: %w", root, err)
+		return nil, fmt.Errorf("folder %s could not be read: %w", root, err)
 	}
 	return out, nil
 }
@@ -204,7 +208,7 @@ func walk(root string) ([]foundFile, error) {
 func (s *Scanner) knownFiles(ctx context.Context, lib int64) (map[string]knownFile, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT f.id, f.item_id, f.path, f.size, f.mtime, f.problem != '' FROM files f JOIN items i ON i.id = f.item_id WHERE i.library_id = ?`, lib)
 	if err != nil {
-		return nil, fmt.Errorf("bestanden lezen: %w", err)
+		return nil, fmt.Errorf("read files: %w", err)
 	}
 	defer rows.Close()
 	out := map[string]knownFile{}
@@ -222,48 +226,48 @@ func (s *Scanner) knownFiles(ctx context.Context, lib int64) (map[string]knownFi
 func (s *Scanner) probe(ctx context.Context, path string) (string, string) {
 	info, raw, err := s.prober(ctx, path)
 	if err != nil {
-		return "", fmt.Sprintf("Bestand kon niet worden onderzocht: %v", err)
+		return "", fmt.Sprintf("File could not be probed: %v", err)
 	}
 	if info.Video.Codec == "" {
-		return string(raw), "Geen videospoor gevonden"
+		return string(raw), "No video stream found"
 	}
 	return string(raw), ""
 }
 
-// placement beschrijft waar een bestand in de hiërarchie hoort.
+// placement describes where a file belongs in the hierarchy.
 type placement struct {
-	kind        string // film of aflevering
+	kind        string // movie or episode
 	title       string
 	year        int
 	season      int
 	episode     int
-	baseStatus  string // ok of niet_herkend
-	serie       string // alleen voor afleveringen
-	serieYear   int
+	baseStatus  string // ok or unrecognized
+	series      string // only for episodes
+	seriesYear  int
 	placeholder bool
 }
 
 func place(libKind, rel string) placement {
 	base := strings.TrimSuffix(filepath.Base(rel), filepath.Ext(rel))
-	if libKind == "films" {
+	if libKind == "movies" {
 		p := ParseMoviePath(rel)
 		if p.Title == "" {
-			return placement{kind: "film", title: base, baseStatus: "niet_herkend"}
+			return placement{kind: "movie", title: base, baseStatus: "unrecognized"}
 		}
-		return placement{kind: "film", title: p.Title, year: p.Year, baseStatus: "ok"}
+		return placement{kind: "movie", title: p.Title, year: p.Year, baseStatus: "ok"}
 	}
 	p := ParseEpisodePath(rel)
 	if !p.IsEpisode {
-		serie := "Onbekend"
+		series := UnknownSeriesTitle
 		if i := strings.IndexByte(rel, '/'); i > 0 {
-			serie = rel[:i]
+			series = rel[:i]
 		}
-		return placement{kind: "aflevering", title: base, baseStatus: "niet_herkend", serie: serie, placeholder: true}
+		return placement{kind: "episode", title: base, baseStatus: "unrecognized", series: series, placeholder: true}
 	}
 	return placement{
-		kind: "aflevering", title: fmt.Sprintf("Aflevering %d", p.Episode),
+		kind: "episode", title: fmt.Sprintf("Episode %d", p.Episode),
 		season: p.Season, episode: p.Episode, baseStatus: "ok",
-		serie: p.Title, serieYear: p.Year,
+		series: p.Title, seriesYear: p.Year,
 	}
 }
 
@@ -276,7 +280,7 @@ func nullInt(n int) any {
 
 func statusFor(base, problem string) string {
 	if problem != "" {
-		return "probleem"
+		return "problem"
 	}
 	return base
 }
@@ -291,8 +295,8 @@ func (s *Scanner) addFile(ctx context.Context, lib int64, libKind string, f foun
 	now := s.now().Unix()
 
 	var itemID int64
-	if pl.kind == "film" {
-		itemID, err = insertItem(ctx, tx, "film", nil, lib, pl.title, nullInt(pl.year), nil, nil, statusFor(pl.baseStatus, problem), now)
+	if pl.kind == "movie" {
+		itemID, err = insertItem(ctx, tx, "movie", nil, lib, pl.title, nullInt(pl.year), nil, nil, statusFor(pl.baseStatus, problem), now)
 	} else {
 		itemID, err = s.episodeItem(ctx, tx, lib, pl, problem, now)
 	}
@@ -301,7 +305,7 @@ func (s *Scanner) addFile(ctx context.Context, lib int64, libKind string, f foun
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO files(item_id, path, size, mtime, probe_json, problem) VALUES(?, ?, ?, ?, ?, ?)`,
 		itemID, f.path, f.size, f.mtime, probeJSON, problem); err != nil {
-		return fmt.Errorf("bestand opslaan: %w", err)
+		return fmt.Errorf("store file: %w", err)
 	}
 	if err := refreshStatus(ctx, tx, itemID, pl.baseStatus); err != nil {
 		return err
@@ -310,48 +314,48 @@ func (s *Scanner) addFile(ctx context.Context, lib int64, libKind string, f foun
 }
 
 func (s *Scanner) episodeItem(ctx context.Context, tx *sql.Tx, lib int64, pl placement, problem string, now int64) (int64, error) {
-	serieStatus := "ok"
+	seriesStatus := "ok"
 	if pl.placeholder {
-		serieStatus = "niet_herkend"
+		seriesStatus = "unrecognized"
 	}
-	serieID, err := findSerie(ctx, tx, lib, pl.serie)
+	seriesID, err := findSeries(ctx, tx, lib, pl.series)
 	if err != nil {
 		return 0, err
 	}
-	if serieID == 0 {
-		if serieID, err = insertItem(ctx, tx, "serie", nil, lib, pl.serie, nullInt(pl.serieYear), nil, nil, serieStatus, now); err != nil {
+	if seriesID == 0 {
+		if seriesID, err = insertItem(ctx, tx, "series", nil, lib, pl.series, nullInt(pl.seriesYear), nil, nil, seriesStatus, now); err != nil {
 			return 0, err
 		}
 	}
 	var seasonID int64
-	err = tx.QueryRowContext(ctx, `SELECT id FROM items WHERE parent_id = ? AND kind = 'seizoen' AND season = ?`, serieID, pl.season).Scan(&seasonID)
+	err = tx.QueryRowContext(ctx, `SELECT id FROM items WHERE parent_id = ? AND kind = 'season' AND season = ?`, seriesID, pl.season).Scan(&seasonID)
 	if errors.Is(err, sql.ErrNoRows) {
-		seasonID, err = insertItem(ctx, tx, "seizoen", serieID, lib, fmt.Sprintf("Seizoen %d", pl.season), nil, pl.season, nil, "ok", now)
+		seasonID, err = insertItem(ctx, tx, "season", seriesID, lib, fmt.Sprintf("Season %d", pl.season), nil, pl.season, nil, "ok", now)
 	}
 	if err != nil {
-		return 0, fmt.Errorf("seizoen zoeken: %w", err)
+		return 0, fmt.Errorf("find season: %w", err)
 	}
 	status := statusFor(pl.baseStatus, problem)
 	if pl.placeholder {
-		// Elk onherkend bestand krijgt een eigen aflevering, zodat het zichtbaar blijft.
-		return insertItem(ctx, tx, "aflevering", seasonID, lib, pl.title, nil, 0, 0, status, now)
+		// Every unrecognised file gets its own episode, so it stays visible.
+		return insertItem(ctx, tx, "episode", seasonID, lib, pl.title, nil, 0, 0, status, now)
 	}
 	var epID int64
-	err = tx.QueryRowContext(ctx, `SELECT id FROM items WHERE parent_id = ? AND kind = 'aflevering' AND episode = ?`, seasonID, pl.episode).Scan(&epID)
+	err = tx.QueryRowContext(ctx, `SELECT id FROM items WHERE parent_id = ? AND kind = 'episode' AND episode = ?`, seasonID, pl.episode).Scan(&epID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return insertItem(ctx, tx, "aflevering", seasonID, lib, pl.title, nil, pl.season, pl.episode, status, now)
+		return insertItem(ctx, tx, "episode", seasonID, lib, pl.title, nil, pl.season, pl.episode, status, now)
 	}
 	if err != nil {
-		return 0, fmt.Errorf("aflevering zoeken: %w", err)
+		return 0, fmt.Errorf("find episode: %w", err)
 	}
 	return epID, nil
 }
 
-// findSerie zoekt een serie op titel (hoofdletterongevoelig) binnen de bibliotheek.
-func findSerie(ctx context.Context, tx *sql.Tx, lib int64, title string) (int64, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id, title FROM items WHERE library_id = ? AND kind = 'serie' ORDER BY id`, lib)
+// findSeries looks up a series by title (case-insensitive) within the library.
+func findSeries(ctx context.Context, tx *sql.Tx, lib int64, title string) (int64, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT id, title FROM items WHERE library_id = ? AND kind = 'series' ORDER BY id`, lib)
 	if err != nil {
-		return 0, fmt.Errorf("serie zoeken: %w", err)
+		return 0, fmt.Errorf("find series: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
@@ -371,7 +375,7 @@ func insertItem(ctx context.Context, tx *sql.Tx, kind string, parent any, lib in
 	res, err := tx.ExecContext(ctx, `INSERT INTO items(kind, parent_id, library_id, title, sort_title, year, season, episode, status, added_at)
 		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, kind, parent, lib, title, strings.ToLower(title), year, season, episode, status, now)
 	if err != nil {
-		return 0, fmt.Errorf("item opslaan: %w", err)
+		return 0, fmt.Errorf("store item: %w", err)
 	}
 	return res.LastInsertId()
 }
@@ -384,7 +388,7 @@ func (s *Scanner) updateFile(ctx context.Context, libKind string, k knownFile, f
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx, `UPDATE files SET size = ?, mtime = ?, probe_json = ?, problem = ? WHERE id = ?`,
 		f.size, f.mtime, probeJSON, problem, k.id); err != nil {
-		return fmt.Errorf("bestand bijwerken: %w", err)
+		return fmt.Errorf("update file: %w", err)
 	}
 	if err := refreshStatus(ctx, tx, k.itemID, place(libKind, f.rel).baseStatus); err != nil {
 		return err
@@ -392,26 +396,26 @@ func (s *Scanner) updateFile(ctx context.Context, libKind string, k knownFile, f
 	return tx.Commit()
 }
 
-// refreshStatus zet de status van een item op 'probleem' zolang een van
-// zijn bestanden een probleem heeft, en anders op base.
+// refreshStatus sets an item's status to 'problem' while one of its files
+// has a problem, and to base otherwise.
 func refreshStatus(ctx context.Context, tx *sql.Tx, itemID int64, base string) error {
 	_, err := tx.ExecContext(ctx, `UPDATE items SET status = CASE
-		WHEN EXISTS (SELECT 1 FROM files WHERE item_id = ? AND problem != '') THEN 'probleem'
+		WHEN EXISTS (SELECT 1 FROM files WHERE item_id = ? AND problem != '') THEN 'problem'
 		ELSE ? END WHERE id = ?`, itemID, base, itemID)
 	if err != nil {
-		return fmt.Errorf("status bijwerken: %w", err)
+		return fmt.Errorf("update status: %w", err)
 	}
 	return nil
 }
 
-// pruneItems verwijdert items zonder bestanden en zonder kinderen, van
-// onder naar boven.
+// pruneItems removes items without files and without children, from the
+// bottom up.
 func (s *Scanner) pruneItems(ctx context.Context, lib int64) error {
-	for _, kind := range []string{"aflevering", "film", "seizoen", "serie"} {
+	for _, kind := range []string{"episode", "movie", "season", "series"} {
 		if _, err := s.db.ExecContext(ctx, `DELETE FROM items WHERE library_id = ? AND kind = ?
 			AND NOT EXISTS (SELECT 1 FROM files f WHERE f.item_id = items.id)
 			AND NOT EXISTS (SELECT 1 FROM items c WHERE c.parent_id = items.id)`, lib, kind); err != nil {
-			return fmt.Errorf("lege items opruimen: %w", err)
+			return fmt.Errorf("remove empty items: %w", err)
 		}
 	}
 	return nil

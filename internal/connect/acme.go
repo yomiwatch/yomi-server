@@ -11,15 +11,15 @@ import (
 	"github.com/libdns/libdns"
 )
 
-// challenger is het deel van de Connect-client dat DNS-01 nodig heeft.
+// challenger is the part of the Connect client that DNS-01 needs.
 type challenger interface {
 	SetChallenge(ctx context.Context, value string) error
 	ClearChallenge(ctx context.Context, value string) error
 }
 
-// dnsProvider is een libdns-provider die ACME-challenges via Yomi Connect
-// zet. Alleen TXT-records op _acme-challenge… worden behandeld; andere
-// records worden niet teruggegeven (dus niet als verwerkt gemeld).
+// dnsProvider is a libdns provider that sets ACME challenges through Yomi
+// Connect. Only TXT records on _acme-challenge… are handled; other records
+// are not returned (so not reported as processed).
 type dnsProvider struct {
 	client func() (challenger, error)
 }
@@ -54,19 +54,19 @@ func (p *dnsProvider) each(ctx context.Context, recs []libdns.Record, fn func(ch
 	return done, nil
 }
 
-// AppendRecords zet elke _acme-challenge-TXT-waarde via SetChallenge.
+// AppendRecords sets every _acme-challenge TXT value via SetChallenge.
 func (p *dnsProvider) AppendRecords(ctx context.Context, _ string, recs []libdns.Record) ([]libdns.Record, error) {
 	return p.each(ctx, recs, challenger.SetChallenge)
 }
 
-// DeleteRecords verwijdert elke _acme-challenge-TXT-waarde via ClearChallenge.
+// DeleteRecords removes every _acme-challenge TXT value via ClearChallenge.
 func (p *dnsProvider) DeleteRecords(ctx context.Context, _ string, recs []libdns.Record) ([]libdns.Record, error) {
 	return p.each(ctx, recs, challenger.ClearChallenge)
 }
 
-// newCertConfig maakt de CertMagic-configuratie (zonder iets aan te vragen):
-// opslag in <configDir>/certs, Let's Encrypt (staging indien gevraagd), alleen
-// DNS-01 via provider.
+// newCertConfig creates the CertMagic configuration (without requesting
+// anything): storage in <configDir>/certs, Let's Encrypt (staging if
+// requested), DNS-01 via provider only.
 func newCertConfig(configDir string, staging bool, provider certmagic.DNSProvider) (*certmagic.Config, *certmagic.Cache, *certmagic.ACMEIssuer) {
 	var cfg *certmagic.Config
 	cache := certmagic.NewCache(certmagic.CacheOptions{
@@ -96,12 +96,12 @@ func manageAsync(ctx context.Context, cfg *certmagic.Config, names []string) err
 	return cfg.ManageAsync(ctx, names)
 }
 
-// TLSConfig geeft de TLS-configuratie voor de tv-API met een automatisch
-// beheerd certificaat voor <id>.s.yomi.watch. Het aanvragen gebeurt op de
-// achtergrond (en pas zodra de server geregistreerd is), dus deze aanroep
-// blokkeert niet op ACME. Met CustomURL is er geen ACME en is het resultaat
-// nil: de tv-API draait dan op http achter de eigen proxy. Roep eerst Start
-// aan. Annuleren van ctx stopt het certificaatbeheer.
+// TLSConfig returns the TLS configuration for the TV API with an
+// automatically managed certificate for <id>.s.yomi.watch. Requesting
+// happens in the background (and only once the server is registered), so
+// this call does not block on ACME. With CustomURL there is no ACME and
+// the result is nil: the TV API then runs on http behind the user's own
+// proxy. Call Start first. Cancelling ctx stops certificate management.
 func (s *Service) TLSConfig(ctx context.Context) (*tls.Config, error) {
 	if s.cfg.CustomURL != "" {
 		return nil, nil
@@ -109,7 +109,7 @@ func (s *Service) TLSConfig(ctx context.Context) (*tls.Config, error) {
 	s.acmeMu.Lock()
 	defer s.acmeMu.Unlock()
 	if !s.isStarted() {
-		return nil, errors.New("yomi connect: TLSConfig vóór Start")
+		return nil, errors.New("yomi connect: TLSConfig before Start")
 	}
 	if s.certCfg == nil {
 		provider := &dnsProvider{client: func() (challenger, error) {
@@ -132,15 +132,15 @@ func (s *Service) TLSConfig(ctx context.Context) (*tls.Config, error) {
 	return tc, nil
 }
 
-// startACME start het certificaatbeheer zodra TLSConfig is aangeroepen en
-// het id bekend is, één keer.
+// startACME starts certificate management once TLSConfig has been called
+// and the id is known, once.
 func (s *Service) startACME() {
 	s.acmeMu.Lock()
 	defer s.acmeMu.Unlock()
 	s.startACMELocked()
 }
 
-// startACMELocked: s.acmeMu is vergrendeld.
+// startACMELocked: s.acmeMu is locked.
 func (s *Service) startACMELocked() {
 	host := s.Hostname()
 	if s.certCfg == nil || s.acmeStarted || host == "" {
@@ -148,6 +148,6 @@ func (s *Service) startACMELocked() {
 	}
 	s.acmeStarted = true
 	if err := s.manage(s.acmeCtx, s.certCfg, []string{host}); err != nil {
-		s.log.Error("certificaatbeheer starten mislukt", "err", err)
+		s.log.Error("starting certificate management failed", "err", err)
 	}
 }

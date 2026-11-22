@@ -9,14 +9,14 @@ import (
 	"testing"
 )
 
-const testKey = "geheime-sleutel-123"
+const testKey = "secret-key-123"
 
-// fakeTMDB is een nep-TMDB: antwoorden per pad (en optioneel taal).
+// fakeTMDB is a fake TMDB: responses per path (and optionally language).
 type fakeTMDB struct {
 	mu       sync.Mutex
-	routes   map[string]any // "pad" of "pad|taal"
+	routes   map[string]any // "path" or "path|language"
 	requests []*http.Request
-	status   map[string][]int // pad → statuscodes die eerst worden teruggegeven
+	status   map[string][]int // path → status codes returned first
 	srv      *httptest.Server
 }
 
@@ -91,7 +91,7 @@ func (f *fakeTMDB) last(path string) *http.Request {
 	return nil
 }
 
-// imgServer is een nep-afbeeldingenserver die opvraagde paden bijhoudt.
+// imgServer is a fake image server that records requested paths.
 type imgServer struct {
 	mu    sync.Mutex
 	paths []string

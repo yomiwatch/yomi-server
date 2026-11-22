@@ -28,7 +28,7 @@ func newMenv(t *testing.T) *menv {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { d.Close() })
-	res, err := d.Exec(`INSERT INTO libraries(kind, path) VALUES('films', '/media/films')`)
+	res, err := d.Exec(`INSERT INTO libraries(kind, path) VALUES('movies', '/media/movies')`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,16 +68,16 @@ func (e *menv) item(id int64) row {
 	return r
 }
 
-// image controleert dat key naar een opgeslagen afbeelding met de verwachte inhoud wijst.
+// image checks that key points to a stored image with the expected content.
 func (e *menv) image(key, want string) {
 	e.t.Helper()
 	p, ok := e.store.Path(key)
 	if !ok {
-		e.t.Fatalf("afbeelding %q niet gevonden", key)
+		e.t.Fatalf("image %q not found", key)
 	}
 	b, _ := os.ReadFile(p)
 	if string(b) != "img:"+want {
-		e.t.Fatalf("afbeelding %q: inhoud %q, wil %q", key, b, "img:"+want)
+		e.t.Fatalf("image %q: content %q, want %q", key, b, "img:"+want)
 	}
 }
 
@@ -95,7 +95,7 @@ func (e *menv) setInception() {
 		{"id": 99, "title": "Inception 2", "release_date": "2010-01-01", "popularity": 500},
 		{"id": 27205, "title": "Inception", "release_date": "2010-07-15", "popularity": 80},
 	}})
-	e.fake.set("/movie/27205", "nl-NL", map[string]any{"id": 27205, "title": "Inception", "overview": "Een dief steelt geheimen.",
+	e.fake.set("/movie/27205", "nl-NL", map[string]any{"id": 27205, "title": "Inception", "overview": "NL: a thief steals secrets.",
 		"release_date": "2010-07-15", "poster_path": "/poster.jpg", "backdrop_path": "/backdrop.jpg"})
 	e.fake.set("/movie/27205/images", "", map[string]any{"logos": []map[string]any{
 		{"file_path": "/logo-en.png", "iso_639_1": "en", "vote_average": 5},
@@ -103,32 +103,32 @@ func (e *menv) setInception() {
 	}})
 }
 
-func TestFilmMatchedAndEnriched(t *testing.T) {
+func TestMovieMatchedAndEnriched(t *testing.T) {
 	e := newMenv(t)
 	e.setInception()
-	id := e.insert("film", nil, "Inception", 2010, nil, nil, "ok")
+	id := e.insert("movie", nil, "Inception", 2010, nil, nil, "ok")
 	r := e.enrich(false)
 	if r.Matched != 1 || r.NotFound != 0 || r.Failed != 0 {
-		t.Fatalf("resultaat %+v", r)
+		t.Fatalf("result %+v", r)
 	}
 	it := e.item(id)
-	if it.tmdbID.Int64 != 27205 || it.title != "Inception" || it.sortTitle != "inception" || it.overview != "Een dief steelt geheimen." || it.year.Int64 != 2010 || it.status != "ok" {
+	if it.tmdbID.Int64 != 27205 || it.title != "Inception" || it.sortTitle != "inception" || it.overview != "NL: a thief steals secrets." || it.year.Int64 != 2010 || it.status != "ok" {
 		t.Fatalf("item %+v", it)
 	}
 	e.image(it.poster, "/w780/poster.jpg")
 	e.image(it.backdrop, "/original/backdrop.jpg")
 	e.image(it.logo, "/w500/logo-nl.png")
 	if q := e.fake.last("/search/movie").URL.Query(); q.Get("query") != "Inception" || q.Get("year") != "2010" {
-		t.Fatalf("zoekopdracht %v", q)
+		t.Fatalf("search %v", q)
 	}
-	// Tweede ronde: niets meer te doen.
+	// Second round: nothing left to do.
 	before := e.fake.count("/")
 	if r := e.enrich(false); r.Matched != 0 || e.fake.count("/") != before {
-		t.Fatalf("tweede ronde %+v, verzoeken %d → %d", r, before, e.fake.count("/"))
+		t.Fatalf("second round %+v, requests %d → %d", r, before, e.fake.count("/"))
 	}
 }
 
-func TestFilmDutchTitleAndSortTitle(t *testing.T) {
+func TestMovieDutchTitleAndSortTitle(t *testing.T) {
 	e := newMenv(t)
 	e.fake.set("/search/movie", "", map[string]any{"results": []map[string]any{
 		{"id": 5, "title": "De Grote Vlucht", "original_title": "The Great Escape", "release_date": "1963-07-04", "popularity": 10},
@@ -136,29 +136,29 @@ func TestFilmDutchTitleAndSortTitle(t *testing.T) {
 	e.fake.set("/movie/5", "nl-NL", map[string]any{"id": 5, "title": "De Grote Vlucht", "overview": "", "release_date": "1963-07-04"})
 	e.fake.set("/movie/5", "en-US", map[string]any{"id": 5, "title": "The Great Escape", "overview": "English overview"})
 	e.fake.set("/movie/5/images", "", map[string]any{"logos": []any{}})
-	id := e.insert("film", nil, "The Great Escape", 1963, nil, nil, "ok")
+	id := e.insert("movie", nil, "The Great Escape", 1963, nil, nil, "ok")
 	e.enrich(false)
 	it := e.item(id)
 	if it.title != "De Grote Vlucht" || it.sortTitle != "grote vlucht" || it.overview != "English overview" {
 		t.Fatalf("item %+v", it)
 	}
 	if it.poster != "" || it.backdrop != "" || it.logo != "" {
-		t.Fatalf("geen afbeeldingen verwacht: %+v", it)
+		t.Fatalf("expected no images: %+v", it)
 	}
 }
 
 func TestSearchRetriedWithoutYear(t *testing.T) {
 	e := newMenv(t)
 	e.fake.set("/search/movie", "", map[string]any{"results": []any{}})
-	id := e.insert("film", nil, "Inception", 2011, nil, nil, "ok")
+	id := e.insert("movie", nil, "Inception", 2011, nil, nil, "ok")
 	r := e.enrich(false)
 	if r.NotFound != 1 || e.fake.count("/search/movie") != 2 {
-		t.Fatalf("resultaat %+v, zoekverzoeken %d", r, e.fake.count("/search/movie"))
+		t.Fatalf("result %+v, search requests %d", r, e.fake.count("/search/movie"))
 	}
 	if q := e.fake.last("/search/movie").URL.Query(); q.Has("year") {
-		t.Fatalf("tweede zoekopdracht moet zonder jaar: %v", q)
+		t.Fatalf("second search must be without year: %v", q)
 	}
-	if it := e.item(id); it.status != "niet_herkend" {
+	if it := e.item(id); it.status != "unrecognized" {
 		t.Fatalf("item %+v", it)
 	}
 }
@@ -166,37 +166,37 @@ func TestSearchRetriedWithoutYear(t *testing.T) {
 func TestNoResultIsNotRecognised(t *testing.T) {
 	e := newMenv(t)
 	e.fake.set("/search/movie", "", map[string]any{"results": []any{}})
-	id := e.insert("film", nil, "Onbestaande Film", 2020, nil, nil, "ok")
+	id := e.insert("movie", nil, "Nonexistent Movie", 2020, nil, nil, "ok")
 	r := e.enrich(false)
 	if r.NotFound != 1 || r.Matched != 0 {
-		t.Fatalf("resultaat %+v", r)
+		t.Fatalf("result %+v", r)
 	}
-	if it := e.item(id); it.status != "niet_herkend" || it.tmdbID.Valid || it.title != "Onbestaande Film" {
+	if it := e.item(id); it.status != "unrecognized" || it.tmdbID.Valid || it.title != "Nonexistent Movie" {
 		t.Fatalf("item %+v", it)
 	}
-	// Niet bij elke scan opnieuw proberen.
+	// Do not retry on every scan.
 	before := e.fake.count("/")
 	e.enrich(false)
 	if e.fake.count("/") != before {
-		t.Fatal("niet_herkend item opnieuw gezocht zonder force")
+		t.Fatal("unrecognized item searched again without force")
 	}
-	// Met force wel.
+	// With force it is.
 	e.setInception()
 	e.db.Exec(`UPDATE items SET title = 'Inception', year = 2010 WHERE id = ?`, id)
 	if r := e.enrich(true); r.Matched != 1 {
 		t.Fatalf("force: %+v", r)
 	}
 	if it := e.item(id); it.status != "ok" || it.tmdbID.Int64 != 27205 {
-		t.Fatalf("item na force %+v", it)
+		t.Fatalf("item after force %+v", it)
 	}
 }
 
 func TestProblemItemsSkipped(t *testing.T) {
 	e := newMenv(t)
 	e.setInception()
-	e.insert("film", nil, "Inception", 2010, nil, nil, "probleem")
+	e.insert("movie", nil, "Inception", 2010, nil, nil, "problem")
 	if r := e.enrich(true); r.Matched != 0 || e.fake.count("/") != 0 {
-		t.Fatalf("probleem-item niet overslaan: %+v", r)
+		t.Fatalf("problem item not skipped: %+v", r)
 	}
 }
 
@@ -204,15 +204,15 @@ func (e *menv) setSeries() {
 	e.fake.set("/search/tv", "", map[string]any{"results": []map[string]any{
 		{"id": 1399, "name": "Game of Thrones", "first_air_date": "2011-04-17", "popularity": 300},
 	}})
-	e.fake.set("/tv/1399", "nl-NL", map[string]any{"id": 1399, "name": "Game of Thrones", "overview": "Zeven koninkrijken.",
+	e.fake.set("/tv/1399", "nl-NL", map[string]any{"id": 1399, "name": "Game of Thrones", "overview": "NL: seven kingdoms.",
 		"first_air_date": "2011-04-17", "poster_path": "/tvposter.jpg", "backdrop_path": "/tvbackdrop.jpg"})
 	e.fake.set("/tv/1399/images", "", map[string]any{"logos": []map[string]any{
 		{"file_path": "/tvlogo.png", "iso_639_1": nil},
 	}})
-	e.fake.set("/tv/1399/season/1", "nl-NL", map[string]any{"id": 3624, "name": "Seizoen 1", "season_number": 1, "overview": "Het eerste seizoen.",
+	e.fake.set("/tv/1399/season/1", "nl-NL", map[string]any{"id": 3624, "name": "Season 1", "season_number": 1, "overview": "NL: the first season.",
 		"air_date": "2011-04-17", "poster_path": "/s1poster.jpg", "episodes": []map[string]any{
-			{"id": 63056, "episode_number": 1, "name": "Winter komt eraan", "overview": "Ned Stark.", "still_path": "/still1.jpg"},
-			{"id": 63057, "episode_number": 2, "name": "De koningsweg", "overview": "", "still_path": "/still2.jpg"},
+			{"id": 63056, "episode_number": 1, "name": "NL Winter Is Coming", "overview": "Ned Stark.", "still_path": "/still1.jpg"},
+			{"id": 63057, "episode_number": 2, "name": "NL The Kingsroad", "overview": "", "still_path": "/still2.jpg"},
 		}})
 	e.fake.set("/tv/1399/season/1", "en-US", map[string]any{"id": 3624, "name": "Season 1", "season_number": 1, "episodes": []map[string]any{
 		{"id": 63056, "episode_number": 1, "name": "Winter Is Coming", "overview": "EN 1"},
@@ -223,94 +223,94 @@ func (e *menv) setSeries() {
 func TestSeriesWithSeasonAndEpisodes(t *testing.T) {
 	e := newMenv(t)
 	e.setSeries()
-	serie := e.insert("serie", nil, "Game of Thrones", 2011, nil, nil, "ok")
-	season := e.insert("seizoen", serie, "Seizoen 1", nil, 1, nil, "ok")
-	ep1 := e.insert("aflevering", season, "Aflevering 1", nil, 1, 1, "ok")
-	ep2 := e.insert("aflevering", season, "Aflevering 2", nil, 1, 2, "probleem")
+	series := e.insert("series", nil, "Game of Thrones", 2011, nil, nil, "ok")
+	season := e.insert("season", series, "Season 1", nil, 1, nil, "ok")
+	ep1 := e.insert("episode", season, "Episode 1", nil, 1, 1, "ok")
+	ep2 := e.insert("episode", season, "Episode 2", nil, 1, 2, "problem")
 	r := e.enrich(false)
 	if r.Matched != 1 || r.Failed != 0 || r.Episodes != 2 {
-		t.Fatalf("resultaat %+v", r)
+		t.Fatalf("result %+v", r)
 	}
-	s := e.item(serie)
-	if s.tmdbID.Int64 != 1399 || s.title != "Game of Thrones" || s.overview != "Zeven koninkrijken." || s.year.Int64 != 2011 {
-		t.Fatalf("serie %+v", s)
+	s := e.item(series)
+	if s.tmdbID.Int64 != 1399 || s.title != "Game of Thrones" || s.overview != "NL: seven kingdoms." || s.year.Int64 != 2011 {
+		t.Fatalf("series %+v", s)
 	}
 	e.image(s.poster, "/w780/tvposter.jpg")
 	e.image(s.backdrop, "/original/tvbackdrop.jpg")
 	e.image(s.logo, "/w500/tvlogo.png")
 	if q := e.fake.last("/search/tv").URL.Query(); q.Get("query") != "Game of Thrones" || q.Get("first_air_date_year") != "2011" {
-		t.Fatalf("zoekopdracht %v", q)
+		t.Fatalf("search %v", q)
 	}
 	sz := e.item(season)
-	if sz.tmdbID.Int64 != 3624 || sz.title != "Seizoen 1" || sz.overview != "Het eerste seizoen." {
-		t.Fatalf("seizoen %+v", sz)
+	if sz.tmdbID.Int64 != 3624 || sz.title != "Season 1" || sz.overview != "NL: the first season." {
+		t.Fatalf("season %+v", sz)
 	}
 	e.image(sz.poster, "/w780/s1poster.jpg")
 	a1, a2 := e.item(ep1), e.item(ep2)
-	if a1.tmdbID.Int64 != 63056 || a1.title != "Winter komt eraan" || a1.overview != "Ned Stark." || a1.status != "ok" {
-		t.Fatalf("aflevering 1 %+v", a1)
+	if a1.tmdbID.Int64 != 63056 || a1.title != "NL Winter Is Coming" || a1.overview != "Ned Stark." || a1.status != "ok" {
+		t.Fatalf("episode 1 %+v", a1)
 	}
-	if a2.tmdbID.Int64 != 63057 || a2.title != "De koningsweg" || a2.overview != "EN 2" || a2.status != "probleem" {
-		t.Fatalf("aflevering 2 %+v", a2)
+	if a2.tmdbID.Int64 != 63057 || a2.title != "NL The Kingsroad" || a2.overview != "EN 2" || a2.status != "problem" {
+		t.Fatalf("episode 2 %+v", a2)
 	}
 	e.image(a1.still, "/w780/still1.jpg")
 	e.image(a2.still, "/w780/still2.jpg")
 
-	// Nieuwe aflevering bij een al gekoppelde serie wordt bij de volgende ronde aangevuld.
-	e.fake.set("/tv/1399/season/1", "nl-NL", map[string]any{"id": 3624, "name": "Seizoen 1", "season_number": 1, "episodes": []map[string]any{
-		{"id": 63056, "episode_number": 1, "name": "Winter komt eraan", "overview": "Ned Stark.", "still_path": "/still1.jpg"},
-		{"id": 63057, "episode_number": 2, "name": "De koningsweg", "overview": "x", "still_path": "/still2.jpg"},
-		{"id": 63058, "episode_number": 3, "name": "Lord Sneeuw", "overview": "y", "still_path": "/still3.jpg"},
+	// A new episode of an already matched series is filled in on the next round.
+	e.fake.set("/tv/1399/season/1", "nl-NL", map[string]any{"id": 3624, "name": "Season 1", "season_number": 1, "episodes": []map[string]any{
+		{"id": 63056, "episode_number": 1, "name": "NL Winter Is Coming", "overview": "Ned Stark.", "still_path": "/still1.jpg"},
+		{"id": 63057, "episode_number": 2, "name": "NL The Kingsroad", "overview": "x", "still_path": "/still2.jpg"},
+		{"id": 63058, "episode_number": 3, "name": "NL Lord Snow", "overview": "y", "still_path": "/still3.jpg"},
 	}})
-	ep3 := e.insert("aflevering", season, "Aflevering 3", nil, 1, 3, "ok")
+	ep3 := e.insert("episode", season, "Episode 3", nil, 1, 3, "ok")
 	searches := e.fake.count("/search")
 	r = e.enrich(false)
 	if r.Episodes != 1 || e.fake.count("/search") != searches {
-		t.Fatalf("tweede ronde %+v", r)
+		t.Fatalf("second round %+v", r)
 	}
-	if a3 := e.item(ep3); a3.title != "Lord Sneeuw" || a3.tmdbID.Int64 != 63058 {
-		t.Fatalf("aflevering 3 %+v", a3)
+	if a3 := e.item(ep3); a3.title != "NL Lord Snow" || a3.tmdbID.Int64 != 63058 {
+		t.Fatalf("episode 3 %+v", a3)
 	}
-	// Bestaande afleveringen houden hun stills (niet opnieuw gedownload).
+	// Existing episodes keep their stills (not downloaded again).
 	if e.item(ep1).still != a1.still {
-		t.Fatal("still van aflevering 1 is vervangen")
+		t.Fatal("still of episode 1 was replaced")
 	}
 }
 
 func TestEpisodeMissingOnTMDB(t *testing.T) {
 	e := newMenv(t)
 	e.setSeries()
-	serie := e.insert("serie", nil, "Game of Thrones", 2011, nil, nil, "ok")
-	season := e.insert("seizoen", serie, "Seizoen 1", nil, 1, nil, "ok")
-	ep9 := e.insert("aflevering", season, "Aflevering 9", nil, 1, 9, "ok")
+	series := e.insert("series", nil, "Game of Thrones", 2011, nil, nil, "ok")
+	season := e.insert("season", series, "Season 1", nil, 1, nil, "ok")
+	ep9 := e.insert("episode", season, "Episode 9", nil, 1, 9, "ok")
 	e.enrich(false)
-	if it := e.item(ep9); it.status != "niet_herkend" || it.tmdbID.Valid || it.title != "Aflevering 9" {
-		t.Fatalf("aflevering 9 %+v", it)
+	if it := e.item(ep9); it.status != "unrecognized" || it.tmdbID.Valid || it.title != "Episode 9" {
+		t.Fatalf("episode 9 %+v", it)
 	}
 	before := e.fake.count("/")
 	e.enrich(false)
 	if e.fake.count("/") != before {
-		t.Fatal("onbekende aflevering opnieuw opgevraagd zonder force")
+		t.Fatal("unknown episode requested again without force")
 	}
-	e.fake.set("/tv/1399/season/1", "nl-NL", map[string]any{"id": 3624, "name": "Seizoen 1", "overview": "o", "episodes": []map[string]any{
+	e.fake.set("/tv/1399/season/1", "nl-NL", map[string]any{"id": 3624, "name": "Season 1", "overview": "o", "episodes": []map[string]any{
 		{"id": 63064, "episode_number": 9, "name": "Baelor", "overview": "o9"},
 	}})
 	if r := e.enrich(true); r.Episodes != 1 {
 		t.Fatalf("force: %+v", r)
 	}
 	if it := e.item(ep9); it.status != "ok" || it.title != "Baelor" || it.tmdbID.Int64 != 63064 || it.still != "" {
-		t.Fatalf("aflevering 9 na force %+v", it)
+		t.Fatalf("episode 9 after force %+v", it)
 	}
 }
 
-func TestAssignFilm(t *testing.T) {
+func TestAssignMovie(t *testing.T) {
 	e := newMenv(t)
 	e.setInception()
 	e.fake.set("/search/movie", "", map[string]any{"results": []any{}})
-	id := e.insert("film", nil, "Inceptoin", nil, nil, nil, "ok")
+	id := e.insert("movie", nil, "Inceptoin", nil, nil, nil, "ok")
 	e.enrich(false)
-	if e.item(id).status != "niet_herkend" {
-		t.Fatal("verwacht niet_herkend")
+	if e.item(id).status != "unrecognized" {
+		t.Fatal("expected unrecognized")
 	}
 	if err := e.m.Assign(context.Background(), id, 27205); err != nil {
 		t.Fatalf("Assign: %v", err)
@@ -321,13 +321,13 @@ func TestAssignFilm(t *testing.T) {
 	}
 	e.image(it.poster, "/w780/poster.jpg")
 
-	// Opnieuw koppelen vervangt de afbeeldingen en ruimt de oude op.
+	// Matching again replaces the images and removes the old ones.
 	oldPoster := it.poster
 	if err := e.m.Assign(context.Background(), id, 27205); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := e.store.Path(oldPoster); ok {
-		t.Fatal("oude poster niet opgeruimd")
+		t.Fatal("old poster not removed")
 	}
 	e.image(e.item(id).poster, "/w780/poster.jpg")
 }
@@ -335,58 +335,58 @@ func TestAssignFilm(t *testing.T) {
 func TestAssignSeriesRefreshesEpisodes(t *testing.T) {
 	e := newMenv(t)
 	e.setSeries()
-	serie := e.insert("serie", nil, "GoT", nil, nil, nil, "niet_herkend")
-	season := e.insert("seizoen", serie, "Seizoen 1", nil, 1, nil, "ok")
-	ep1 := e.insert("aflevering", season, "Aflevering 1", nil, 1, 1, "ok")
-	if err := e.m.Assign(context.Background(), serie, 1399); err != nil {
+	series := e.insert("series", nil, "GoT", nil, nil, nil, "unrecognized")
+	season := e.insert("season", series, "Season 1", nil, 1, nil, "ok")
+	ep1 := e.insert("episode", season, "Episode 1", nil, 1, 1, "ok")
+	if err := e.m.Assign(context.Background(), series, 1399); err != nil {
 		t.Fatalf("Assign: %v", err)
 	}
-	if s := e.item(serie); s.status != "ok" || s.tmdbID.Int64 != 1399 || s.title != "Game of Thrones" {
-		t.Fatalf("serie %+v", s)
+	if s := e.item(series); s.status != "ok" || s.tmdbID.Int64 != 1399 || s.title != "Game of Thrones" {
+		t.Fatalf("series %+v", s)
 	}
-	if a := e.item(ep1); a.title != "Winter komt eraan" || a.still == "" {
-		t.Fatalf("aflevering %+v", a)
+	if a := e.item(ep1); a.title != "NL Winter Is Coming" || a.still == "" {
+		t.Fatalf("episode %+v", a)
 	}
 }
 
 func TestAssignErrors(t *testing.T) {
 	e := newMenv(t)
 	e.setSeries()
-	serie := e.insert("serie", nil, "GoT", nil, nil, nil, "ok")
-	season := e.insert("seizoen", serie, "Seizoen 1", nil, 1, nil, "ok")
+	series := e.insert("series", nil, "GoT", nil, nil, nil, "ok")
+	season := e.insert("season", series, "Season 1", nil, 1, nil, "ok")
 	if err := e.m.Assign(context.Background(), season, 1); err == nil {
-		t.Fatal("seizoen koppelen moet fout geven")
+		t.Fatal("matching a season must fail")
 	}
 	if err := e.m.Assign(context.Background(), 12345, 1); err == nil {
-		t.Fatal("onbekend item moet fout geven")
+		t.Fatal("unknown item must fail")
 	}
-	film := e.insert("film", nil, "X", nil, nil, nil, "niet_herkend")
-	if err := e.m.Assign(context.Background(), film, 404); err == nil {
-		t.Fatal("onbekend TMDB-id moet fout geven")
+	movie := e.insert("movie", nil, "X", nil, nil, nil, "unrecognized")
+	if err := e.m.Assign(context.Background(), movie, 404); err == nil {
+		t.Fatal("unknown TMDB id must fail")
 	}
-	if it := e.item(film); it.status != "niet_herkend" || it.tmdbID.Valid {
-		t.Fatalf("item gewijzigd na mislukte koppeling: %+v", it)
+	if it := e.item(movie); it.status != "unrecognized" || it.tmdbID.Valid {
+		t.Fatalf("item changed after failed match: %+v", it)
 	}
 }
 
 func TestEnrichWithoutKey(t *testing.T) {
 	e := newMenv(t)
 	e.m = NewMatcher(e.db, New(func() string { return "" }, e.fake.srv.URL, e.img.srv.URL), e.store)
-	e.insert("film", nil, "Inception", 2010, nil, nil, "ok")
+	e.insert("movie", nil, "Inception", 2010, nil, nil, "ok")
 	if _, err := e.m.EnrichPending(context.Background(), false); err == nil {
-		t.Fatal("verwacht fout zonder sleutel")
+		t.Fatal("expected an error without a key")
 	}
 }
 
 func TestImageSizesRequested(t *testing.T) {
 	e := newMenv(t)
 	e.setInception()
-	e.insert("film", nil, "Inception", 2010, nil, nil, "ok")
+	e.insert("movie", nil, "Inception", 2010, nil, nil, "ok")
 	e.enrich(false)
 	got := e.img.requested()
 	for _, want := range []string{"/w780/poster.jpg", "/original/backdrop.jpg", "/w500/logo-nl.png"} {
 		if !slices.Contains(got, want) {
-			t.Errorf("%s niet opgevraagd: %v", want, got)
+			t.Errorf("%s not requested: %v", want, got)
 		}
 	}
 }

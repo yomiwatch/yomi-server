@@ -11,7 +11,7 @@ import (
 	"github.com/flowan/yomi-server/internal/images"
 )
 
-// Afbeeldingsgroottes zoals ze worden opgeslagen.
+// Image sizes as they are stored.
 const (
 	sizePoster   = "w780"
 	sizeBackdrop = "original"
@@ -19,15 +19,15 @@ const (
 	sizeStill    = "w780"
 )
 
-// EnrichResult telt wat een verrijkingsronde heeft gedaan.
+// EnrichResult counts what an enrichment round did.
 type EnrichResult struct {
-	Matched  int // films en series gekoppeld
-	NotFound int // films en series niet herkend
-	Failed   int // films en series (of hun seizoenen) mislukt door een fout; volgende ronde opnieuw
-	Episodes int // afleveringen aangevuld
+	Matched  int // movies and series matched
+	NotFound int // movies and series not recognised
+	Failed   int // movies and series (or their seasons) that failed with an error; retried next round
+	Episodes int // episodes filled in
 }
 
-// Matcher koppelt items aan TMDB en slaat metadata en afbeeldingen op.
+// Matcher matches items to TMDB and stores metadata and images.
 type Matcher struct {
 	db  *sql.DB
 	c   *Client
@@ -35,14 +35,14 @@ type Matcher struct {
 	mu  sync.Mutex
 }
 
-// NewMatcher maakt een Matcher.
+// NewMatcher creates a Matcher.
 func NewMatcher(db *sql.DB, c *Client, img *images.Store) *Matcher {
 	return &Matcher{db: db, c: c, img: img}
 }
 
-var errNotFound = errors.New("niet gevonden op TMDB")
+var errNotFound = errors.New("not found on TMDB")
 
-// fatal meldt fouten waarbij doorgaan met andere items geen zin heeft.
+// fatal reports errors after which continuing with other items is pointless.
 func fatal(err error) bool {
 	var ae *APIError
 	return errors.Is(err, ErrNoKey) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
@@ -56,9 +56,9 @@ type pending struct {
 	year  int
 }
 
-// EnrichPending koppelt films en series zonder tmdb_id (status 'ok', met
-// force ook 'niet_herkend'; 'probleem' nooit) en vult seizoenen en
-// afleveringen van gekoppelde series aan.
+// EnrichPending matches movies and series without tmdb_id (status 'ok',
+// with force also 'unrecognized'; never 'problem') and fills in seasons and
+// episodes of matched series.
 func (m *Matcher) EnrichPending(ctx context.Context, force bool) (EnrichResult, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -68,10 +68,10 @@ func (m *Matcher) EnrichPending(ctx context.Context, force bool) (EnrichResult, 
 	}
 	statuses := "('ok')"
 	if force {
-		statuses = "('ok', 'niet_herkend')"
+		statuses = "('ok', 'unrecognized')"
 	}
 	items, err := m.pendingItems(ctx, `SELECT id, kind, title, COALESCE(year, 0) FROM items
-		WHERE kind IN ('film', 'serie') AND tmdb_id IS NULL AND status IN `+statuses+` ORDER BY id`)
+		WHERE kind IN ('movie', 'series') AND tmdb_id IS NULL AND status IN `+statuses+` ORDER BY id`)
 	if err != nil {
 		return res, err
 	}
@@ -81,8 +81,8 @@ func (m *Matcher) EnrichPending(ctx context.Context, force bool) (EnrichResult, 
 		case err == nil:
 			res.Matched++
 		case errors.Is(err, errNotFound):
-			if _, err := m.db.ExecContext(ctx, `UPDATE items SET status = 'niet_herkend' WHERE id = ? AND status != 'probleem'`, it.id); err != nil {
-				return res, fmt.Errorf("status opslaan: %w", err)
+			if _, err := m.db.ExecContext(ctx, `UPDATE items SET status = 'unrecognized' WHERE id = ? AND status != 'problem'`, it.id); err != nil {
+				return res, fmt.Errorf("store status: %w", err)
 			}
 			res.NotFound++
 		case fatal(err):
@@ -109,46 +109,46 @@ func (m *Matcher) EnrichPending(ctx context.Context, force bool) (EnrichResult, 
 	return res, nil
 }
 
-// Assign koppelt een film of serie handmatig aan tmdbID, haalt alle
-// metadata en afbeeldingen opnieuw op en zet de status op 'ok' (een
-// 'probleem' met bestanden blijft staan).
+// Assign manually matches a movie or series to tmdbID, fetches all
+// metadata and images again and sets the status to 'ok' (a 'problem' with
+// files stays).
 func (m *Matcher) Assign(ctx context.Context, itemID, tmdbID int64) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var kind string
 	err := m.db.QueryRowContext(ctx, `SELECT kind FROM items WHERE id = ?`, itemID).Scan(&kind)
 	if errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("item niet gevonden")
+		return errors.New("item not found")
 	}
 	if err != nil {
-		return fmt.Errorf("item opzoeken: %w", err)
+		return fmt.Errorf("look up item: %w", err)
 	}
 	switch kind {
-	case "film":
+	case "movie":
 		return m.applyDetails(ctx, itemID, "movie", tmdbID)
-	case "serie":
+	case "series":
 		if err := m.applyDetails(ctx, itemID, "tv", tmdbID); err != nil {
 			return err
 		}
-		// Seizoenen en afleveringen horen nu bij een andere serie: opnieuw aanvullen.
+		// Seasons and episodes now belong to another series: fill them in again.
 		if _, err := m.db.ExecContext(ctx, `UPDATE items SET tmdb_id = NULL,
-			status = CASE WHEN status = 'niet_herkend' THEN 'ok' ELSE status END
-			WHERE (kind = 'seizoen' AND parent_id = ? AND season IS NOT NULL)
-			   OR (kind = 'aflevering' AND episode > 0 AND parent_id IN (SELECT id FROM items WHERE parent_id = ? AND kind = 'seizoen'))`,
+			status = CASE WHEN status = 'unrecognized' THEN 'ok' ELSE status END
+			WHERE (kind = 'season' AND parent_id = ? AND season IS NOT NULL)
+			   OR (kind = 'episode' AND episode > 0 AND parent_id IN (SELECT id FROM items WHERE parent_id = ? AND kind = 'season'))`,
 			itemID, itemID); err != nil {
-			return fmt.Errorf("afleveringen terugzetten: %w", err)
+			return fmt.Errorf("reset episodes: %w", err)
 		}
 		_, err := m.enrichChildren(ctx, itemID, tmdbID, true)
 		return err
 	default:
-		return fmt.Errorf("alleen films en series kunnen worden gekoppeld")
+		return errors.New("only movies and series can be matched")
 	}
 }
 
 func (m *Matcher) pendingItems(ctx context.Context, q string, args ...any) ([]pending, error) {
 	rows, err := m.db.QueryContext(ctx, q, args...)
 	if err != nil {
-		return nil, fmt.Errorf("items opzoeken: %w", err)
+		return nil, fmt.Errorf("look up items: %w", err)
 	}
 	defer rows.Close()
 	var out []pending
@@ -162,15 +162,15 @@ func (m *Matcher) pendingItems(ctx context.Context, q string, args ...any) ([]pe
 	return out, rows.Err()
 }
 
-// matchItem zoekt een film of serie op en slaat de beste treffer op.
+// matchItem searches for a movie or series and stores the best hit.
 func (m *Matcher) matchItem(ctx context.Context, it pending) error {
 	search, kind := m.c.SearchMovie, "movie"
-	if it.kind == "serie" {
+	if it.kind == "series" {
 		search, kind = m.c.SearchTV, "tv"
 	}
 	results, err := search(ctx, it.title, it.year)
 	if err == nil && len(results) == 0 && it.year > 0 {
-		// Het jaar in de bestandsnaam klopt soms niet: probeer zonder.
+		// The year in the file name is sometimes wrong: try without it.
 		results, err = search(ctx, it.title, 0)
 	}
 	if err != nil {
@@ -183,8 +183,8 @@ func (m *Matcher) matchItem(ctx context.Context, it pending) error {
 	return m.applyDetails(ctx, it.id, kind, best.ID)
 }
 
-// applyDetails haalt details en afbeeldingen van een film of serie op en
-// slaat ze op bij item id.
+// applyDetails fetches details and images of a movie or series and stores
+// them on item id.
 func (m *Matcher) applyDetails(ctx context.Context, id int64, kind string, tmdbID int64) error {
 	var d Details
 	var err error
@@ -210,18 +210,18 @@ func (m *Matcher) applyDetails(ctx context.Context, id int64, kind string, tmdbI
 	})
 }
 
-// seriesWithPendingChildren geeft [itemID, tmdbID] van gekoppelde series
-// met seizoenen of afleveringen die nog geen tmdb_id hebben.
+// seriesWithPendingChildren returns [itemID, tmdbID] of matched series
+// with seasons or episodes that have no tmdb_id yet.
 func (m *Matcher) seriesWithPendingChildren(ctx context.Context, force bool) ([][2]int64, error) {
 	rows, err := m.db.QueryContext(ctx, `SELECT DISTINCT s.id, s.tmdb_id FROM items s
-		JOIN items z ON z.parent_id = s.id AND z.kind = 'seizoen' AND z.season IS NOT NULL
-		LEFT JOIN items a ON a.parent_id = z.id AND a.kind = 'aflevering'
-		WHERE s.kind = 'serie' AND s.tmdb_id IS NOT NULL AND (?1 OR z.status != 'niet_herkend') AND (
+		JOIN items z ON z.parent_id = s.id AND z.kind = 'season' AND z.season IS NOT NULL
+		LEFT JOIN items a ON a.parent_id = z.id AND a.kind = 'episode'
+		WHERE s.kind = 'series' AND s.tmdb_id IS NOT NULL AND (?1 OR z.status != 'unrecognized') AND (
 			z.tmdb_id IS NULL OR
-			(a.id IS NOT NULL AND a.tmdb_id IS NULL AND a.episode > 0 AND (?1 OR a.status != 'niet_herkend')))
+			(a.id IS NOT NULL AND a.tmdb_id IS NULL AND a.episode > 0 AND (?1 OR a.status != 'unrecognized')))
 		ORDER BY s.id`, force)
 	if err != nil {
-		return nil, fmt.Errorf("series opzoeken: %w", err)
+		return nil, fmt.Errorf("look up series: %w", err)
 	}
 	defer rows.Close()
 	var out [][2]int64
@@ -242,13 +242,13 @@ type seasonRow struct {
 	status  string
 }
 
-// enrichChildren vult seizoenen en afleveringen van serie serieID aan met
-// TMDB-serie tvID. Geeft het aantal aangevulde afleveringen terug.
-func (m *Matcher) enrichChildren(ctx context.Context, serieID, tvID int64, force bool) (int, error) {
+// enrichChildren fills in seasons and episodes of series seriesID from
+// TMDB series tvID. Returns the number of episodes filled in.
+func (m *Matcher) enrichChildren(ctx context.Context, seriesID, tvID int64, force bool) (int, error) {
 	rows, err := m.db.QueryContext(ctx, `SELECT id, season, tmdb_id IS NOT NULL, status FROM items
-		WHERE parent_id = ? AND kind = 'seizoen' AND season IS NOT NULL ORDER BY season`, serieID)
+		WHERE parent_id = ? AND kind = 'season' AND season IS NOT NULL ORDER BY season`, seriesID)
 	if err != nil {
-		return 0, fmt.Errorf("seizoenen opzoeken: %w", err)
+		return 0, fmt.Errorf("look up seasons: %w", err)
 	}
 	var seasons []seasonRow
 	for rows.Next() {
@@ -267,7 +267,7 @@ func (m *Matcher) enrichChildren(ctx context.Context, serieID, tvID int64, force
 	done := 0
 	var firstErr error
 	for _, s := range seasons {
-		if !force && s.status == "niet_herkend" {
+		if !force && s.status == "unrecognized" {
 			continue
 		}
 		n, err := m.enrichSeason(ctx, tvID, s, force)
@@ -299,8 +299,8 @@ func (m *Matcher) enrichSeason(ctx context.Context, tvID int64, s seasonRow, for
 			ids = append(ids, e.id)
 		}
 		for _, id := range ids {
-			if _, err := m.db.ExecContext(ctx, `UPDATE items SET status = 'niet_herkend' WHERE id = ? AND status = 'ok'`, id); err != nil {
-				return 0, fmt.Errorf("status opslaan: %w", err)
+			if _, err := m.db.ExecContext(ctx, `UPDATE items SET status = 'unrecognized' WHERE id = ? AND status = 'ok'`, id); err != nil {
+				return 0, fmt.Errorf("store status: %w", err)
 			}
 		}
 		return 0, nil
@@ -311,7 +311,7 @@ func (m *Matcher) enrichSeason(ctx context.Context, tvID int64, s seasonRow, for
 	if !s.matched {
 		title := sd.Name
 		if title == "" {
-			title = fmt.Sprintf("Seizoen %d", s.number)
+			title = fmt.Sprintf("Season %d", s.number)
 		}
 		if err := m.save(ctx, s.id, meta{
 			title: title, overview: sd.Overview, year: yearOf(sd.AirDate), tmdbID: sd.ID,
@@ -328,8 +328,8 @@ func (m *Matcher) enrichSeason(ctx context.Context, tvID int64, s seasonRow, for
 	for _, it := range eps {
 		e, ok := byNum[it.number]
 		if !ok {
-			if _, err := m.db.ExecContext(ctx, `UPDATE items SET status = 'niet_herkend' WHERE id = ? AND status = 'ok'`, it.id); err != nil {
-				return done, fmt.Errorf("status opslaan: %w", err)
+			if _, err := m.db.ExecContext(ctx, `UPDATE items SET status = 'unrecognized' WHERE id = ? AND status = 'ok'`, it.id); err != nil {
+				return done, fmt.Errorf("store status: %w", err)
 			}
 			continue
 		}
@@ -354,16 +354,16 @@ type episodeRow struct {
 	title  string
 }
 
-// pendingEpisodes geeft de afleveringen van seizoen seasonID zonder tmdb_id.
+// pendingEpisodes returns the episodes of season seasonID without tmdb_id.
 func (m *Matcher) pendingEpisodes(ctx context.Context, seasonID int64, force bool) ([]episodeRow, error) {
 	q := `SELECT id, episode, title FROM items
-		WHERE parent_id = ? AND kind = 'aflevering' AND tmdb_id IS NULL AND episode > 0`
+		WHERE parent_id = ? AND kind = 'episode' AND tmdb_id IS NULL AND episode > 0`
 	if !force {
-		q += ` AND status != 'niet_herkend'`
+		q += ` AND status != 'unrecognized'`
 	}
 	rows, err := m.db.QueryContext(ctx, q+` ORDER BY episode`, seasonID)
 	if err != nil {
-		return nil, fmt.Errorf("afleveringen opzoeken: %w", err)
+		return nil, fmt.Errorf("look up episodes: %w", err)
 	}
 	defer rows.Close()
 	var out []episodeRow
@@ -377,21 +377,21 @@ func (m *Matcher) pendingEpisodes(ctx context.Context, seasonID int64, force boo
 	return out, rows.Err()
 }
 
-// meta is wat save bij een item opslaat. images koppelt een kolom
-// (poster, backdrop, logo, still) aan een afbeeldings-URL ("" = leeg).
+// meta is what save stores on an item. images maps a column (poster,
+// backdrop, logo, still) to an image URL ("" = empty).
 type meta struct {
 	title    string
 	overview string
-	year     int // 0 = laten staan
+	year     int // 0 = keep
 	tmdbID   int64
 	images   map[string]string
 }
 
 var imageColumns = map[string]bool{"poster": true, "backdrop": true, "logo": true, "still": true}
 
-// save downloadt de afbeeldingen en werkt het item bij. Oude afbeeldingen
-// die zijn vervangen worden verwijderd; bij een fout blijft het item
-// ongewijzigd en worden nieuwe downloads opgeruimd.
+// save downloads the images and updates the item. Replaced old images are
+// removed; on an error the item stays unchanged and new downloads are
+// cleaned up.
 func (m *Matcher) save(ctx context.Context, id int64, md meta) (err error) {
 	keys := map[string]string{}
 	defer func() {
@@ -403,7 +403,7 @@ func (m *Matcher) save(ctx context.Context, id int64, md meta) (err error) {
 	}()
 	for col, u := range md.images {
 		if !imageColumns[col] {
-			return fmt.Errorf("onbekende afbeeldingskolom %q", col)
+			return fmt.Errorf("unknown image column %q", col)
 		}
 		if u == "" {
 			keys[col] = ""
@@ -419,12 +419,12 @@ func (m *Matcher) save(ctx context.Context, id int64, md meta) (err error) {
 	var old [4]string
 	if err := m.db.QueryRowContext(ctx, `SELECT poster, backdrop, logo, still FROM items WHERE id = ?`, id).
 		Scan(&old[0], &old[1], &old[2], &old[3]); err != nil {
-		return fmt.Errorf("item opzoeken: %w", err)
+		return fmt.Errorf("look up item: %w", err)
 	}
 	oldByCol := map[string]string{"poster": old[0], "backdrop": old[1], "logo": old[2], "still": old[3]}
 
 	q := `UPDATE items SET title = ?, sort_title = ?, overview = ?, tmdb_id = ?,
-		year = COALESCE(?, year), status = CASE WHEN status = 'probleem' THEN 'probleem' ELSE 'ok' END`
+		year = COALESCE(?, year), status = CASE WHEN status = 'problem' THEN 'problem' ELSE 'ok' END`
 	args := []any{md.title, SortTitle(md.title), md.overview, md.tmdbID, nullInt(md.year)}
 	for _, col := range []string{"poster", "backdrop", "logo", "still"} {
 		if k, ok := keys[col]; ok {
@@ -434,7 +434,7 @@ func (m *Matcher) save(ctx context.Context, id int64, md meta) (err error) {
 	}
 	args = append(args, id)
 	if _, err := m.db.ExecContext(ctx, q+" WHERE id = ?", args...); err != nil {
-		return fmt.Errorf("item opslaan: %w", err)
+		return fmt.Errorf("store item: %w", err)
 	}
 	for col, k := range keys {
 		if o := oldByCol[col]; o != "" && o != k {

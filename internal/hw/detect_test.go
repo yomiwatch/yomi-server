@@ -104,13 +104,13 @@ func TestSaveLoad(t *testing.T) {
 	}
 }
 
-// BuildArgs tonemapt op QSV met vpp_qsv (tonemap sinds ffmpeg 6), niet met tonemap_vaapi.
+// BuildArgs tone maps on QSV with vpp_qsv (tonemap since ffmpeg 6), not with tonemap_vaapi.
 func TestQSVTonemapNeedsVppQSV(t *testing.T) {
 	trials := map[string]string{"h264_qsv": "speed=3x"}
 	if h := detect(fake{encoders: allEnc, filters: " vpp_qsv", trials: trials}, true); h.Kind != "qsv" || !h.Tonemap {
-		t.Fatalf("met vpp_qsv: %+v", h)
+		t.Fatalf("with vpp_qsv: %+v", h)
 	}
 	if h := detect(fake{encoders: allEnc, filters: " tonemap_vaapi", trials: trials}, true); h.Kind != "qsv" || h.Tonemap {
-		t.Fatalf("alleen tonemap_vaapi: %+v", h)
+		t.Fatalf("only tonemap_vaapi: %+v", h)
 	}
 }

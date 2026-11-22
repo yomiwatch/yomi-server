@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"sync"
 	"time"
 
@@ -18,7 +17,7 @@ import (
 	"github.com/flowan/yomi-server/internal/config"
 )
 
-// Zone is de DNS-zone waaronder Yomi Connect servers publiceert.
+// Zone is the DNS zone under which Yomi Connect publishes servers.
 const Zone = "s.yomi.watch"
 
 const (
@@ -27,29 +26,30 @@ const (
 	startupTimeout = 15 * time.Second
 )
 
-// Fouten van Claim, geschikt om aan de beheerder te tonen.
+// Errors from Claim. The HTTP layer maps each to its own error code.
 var (
-	ErrNotRegistered = errors.New("server is nog niet geregistreerd bij Yomi Connect")
-	ErrNoAddress     = errors.New("server heeft nog geen adres bij Yomi Connect")
-	ErrCodeUnknown   = errors.New("code onbekend of verlopen")
-	ErrCodeUsed      = errors.New("code is al gebruikt")
-	ErrTooMany       = errors.New("te veel pogingen, probeer het later opnieuw")
-	ErrUnavailable   = errors.New("Yomi Connect is niet bereikbaar")
+	ErrNotRegistered = errors.New("server is not registered with Yomi Connect yet")
+	ErrNoAddress     = errors.New("server has no address at Yomi Connect yet")
+	ErrCodeUnknown   = errors.New("pairing code unknown")
+	ErrCodeExpired   = errors.New("pairing code expired")
+	ErrCodeUsed      = errors.New("pairing code already used")
+	ErrTooMany       = errors.New("too many attempts, try again later")
+	ErrUnavailable   = errors.New("Yomi Connect is unreachable")
 )
 
-// Options maakt de Service testbaar; nulwaarden geven de standaard.
+// Options make the Service testable; zero values give the default.
 type Options struct {
-	BaseURL         string                 // standaard cfg.ConnectURL
-	Now             func() time.Time       // standaard time.Now
-	DetectLANIP     func() (string, error) // standaard DetectLANIP
-	AddressInterval time.Duration          // standaard 5 min
-	ConfigInterval  time.Duration          // standaard 24 u
-	RetryMin        time.Duration          // standaard 5 s
-	RetryMax        time.Duration          // standaard 10 min
-	Logger          *slog.Logger           // standaard slog.Default()
+	BaseURL         string                 // default cfg.ConnectURL
+	Now             func() time.Time       // default time.Now
+	DetectLANIP     func() (string, error) // default DetectLANIP
+	AddressInterval time.Duration          // default 5 min
+	ConfigInterval  time.Duration          // default 24 h
+	RetryMin        time.Duration          // default 5 s
+	RetryMax        time.Duration          // default 10 min
+	Logger          *slog.Logger           // default slog.Default()
 }
 
-// Service houdt de server aangemeld bij Yomi Connect.
+// Service keeps the server registered with Yomi Connect.
 type Service struct {
 	cfg  config.Config
 	db   *sql.DB
@@ -58,17 +58,17 @@ type Service struct {
 	log  *slog.Logger
 	now  func() time.Time
 
-	// manage start het certificaatbeheer (vervangbaar in tests).
+	// manage starts certificate management (replaceable in tests).
 	manage func(context.Context, *certmagic.Config, []string) error
 
 	mu       sync.RWMutex
 	started  bool
 	priv     ed25519.PrivateKey
 	id       string
-	cl       *client.Client // nil zolang niet geregistreerd
+	cl       *client.Client // nil while not registered
 	tmdbKey  string
-	lastAddr string // laatst succesvol gezette adres
-	cfgOK    bool   // TMDB-sleutel minstens één keer opgehaald
+	lastAddr string // last address set successfully
+	cfgOK    bool   // TMDB key fetched at least once
 
 	acmeMu      sync.Mutex
 	certCfg     *certmagic.Config
@@ -76,7 +76,7 @@ type Service struct {
 	acmeStarted bool
 }
 
-// NewService maakt een Service; roep Start aan om te beginnen.
+// NewService creates a Service; call Start to begin.
 func NewService(cfg config.Config, db *sql.DB, a *auth.Service, opt Options) *Service {
 	if opt.BaseURL == "" {
 		opt.BaseURL = cfg.ConnectURL
@@ -107,17 +107,17 @@ func NewService(cfg config.Config, db *sql.DB, a *auth.Service, opt Options) *Se
 	}
 	return &Service{
 		cfg: cfg, db: db, auth: a, opt: opt,
-		log: opt.Logger.With("onderdeel", "yomi-connect"), now: opt.Now,
+		log: opt.Logger.With("component", "yomi-connect"), now: opt.Now,
 		manage: manageAsync,
 	}
 }
 
-// Start laadt de identiteit, registreert indien nodig, zet het adres en haalt
-// de TMDB-sleutel op. Netwerkfouten zijn niet fataal: ze worden gelogd en op
-// de achtergrond opnieuw geprobeerd. Daarna ververst een achtergrondlus elke
-// 24 u de TMDB-sleutel en controleert elke 5 min of het LAN-adres veranderd
-// is. Alleen lokale problemen (identiteit, database) geven een fout. De lus
-// stopt als ctx wordt geannuleerd.
+// Start loads the identity, registers if needed, sets the address and
+// fetches the TMDB key. Network errors are not fatal: they are logged and
+// retried in the background. After that a background loop refreshes the
+// TMDB key every 24 h and checks every 5 min whether the LAN address has
+// changed. Only local problems (identity, database) return an error. The
+// loop stops when ctx is cancelled.
 func (s *Service) Start(ctx context.Context) error {
 	priv, id, err := LoadOrCreateIdentity(s.cfg.ConfigDir)
 	if err != nil {
@@ -126,12 +126,12 @@ func (s *Service) Start(ctx context.Context) error {
 	var key string
 	err = s.db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, tmdbSetting).Scan(&key)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("bewaarde TMDB-sleutel lezen: %w", err)
+		return fmt.Errorf("read stored TMDB key: %w", err)
 	}
 	s.mu.Lock()
 	if s.started {
 		s.mu.Unlock()
-		return errors.New("yomi connect: Start is al aangeroepen")
+		return errors.New("yomi connect: Start was already called")
 	}
 	s.started, s.priv, s.tmdbKey = true, priv, key
 	if id != "" {
@@ -143,20 +143,20 @@ func (s *Service) Start(ctx context.Context) error {
 	err = s.sync(sctx)
 	cancel()
 	if err != nil {
-		s.log.Warn("Yomi Connect niet bereikt; nieuwe poging op de achtergrond", "err", err)
+		s.log.Warn("Yomi Connect not reached; retrying in the background", "err", err)
 	}
 	go s.run(ctx, err == nil)
 	return nil
 }
 
-// ID geeft het server-id ("" zolang niet geregistreerd).
+// ID returns the server id ("" while not registered).
 func (s *Service) ID() string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.id
 }
 
-// Hostname geeft <id>.s.yomi.watch ("" zolang niet geregistreerd).
+// Hostname returns <id>.s.yomi.watch ("" while not registered).
 func (s *Service) Hostname() string {
 	id := s.ID()
 	if id == "" {
@@ -165,16 +165,17 @@ func (s *Service) Hostname() string {
 	return id + "." + Zone
 }
 
-// TMDBKey geeft de laatst van Yomi Connect opgehaalde TMDB-sleutel (ook van
-// een vorige start, als Connect nu onbereikbaar is); "" als die er niet is.
+// TMDBKey returns the TMDB key last fetched from Yomi Connect (also from a
+// previous start, if Connect is unreachable now); "" if there is none.
 func (s *Service) TMDBKey() string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.tmdbKey
 }
 
-// Claim koppelt een op de tv getoonde code aan deze server en legt de claim
-// vast zodat de tv de code kan inruilen.
+// Claim links a code shown on the TV to this server and records the claim
+// so the TV can exchange the code. Errors from Yomi Connect are mapped by
+// their machine code (client.Error.Code), not by message text.
 func (s *Service) Claim(ctx context.Context, code string) error {
 	c, ok := protocol.NormalizeCode(code)
 	if !ok {
@@ -187,20 +188,22 @@ func (s *Service) Claim(ctx context.Context, code string) error {
 	if err := cl.ClaimPairing(ctx, c); err != nil {
 		var ce *client.Error
 		if !errors.As(err, &ce) {
-			s.log.Warn("koppelcode claimen: Yomi Connect niet bereikt", "err", err)
+			s.log.Warn("claim pairing code: Yomi Connect not reached", "err", err)
 			return ErrUnavailable
 		}
-		switch ce.Status {
-		case http.StatusPreconditionFailed:
+		switch ce.Code {
+		case protocol.CodeNoAddress:
 			return ErrNoAddress
-		case http.StatusNotFound, http.StatusGone:
+		case protocol.CodePairingCodeUnknown:
 			return ErrCodeUnknown
-		case http.StatusConflict:
+		case protocol.CodePairingCodeExpired:
+			return ErrCodeExpired
+		case protocol.CodePairingCodeClaimed:
 			return ErrCodeUsed
-		case http.StatusTooManyRequests:
+		case protocol.CodeRateLimited:
 			return ErrTooMany
 		default:
-			s.log.Warn("koppelcode claimen mislukt", "status", ce.Status)
+			s.log.Warn("claim pairing code failed", "status", ce.Status, "code", ce.Code, "err", ce.Message)
 			return ErrUnavailable
 		}
 	}
@@ -213,25 +216,24 @@ func (s *Service) isStarted() bool {
 	return s.started
 }
 
-// current geeft de client van de geregistreerde server, of nil.
+// current returns the client of the registered server, or nil.
 func (s *Service) current() *client.Client {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.cl
 }
 
-// setClientLocked maakt een nieuwe client voor id; s.mu is vergrendeld.
-// Een vaste client per id voorkomt dat ID wijzigt terwijl er verzoeken lopen.
+// setClientLocked creates a new client for id; s.mu is locked. A fixed
+// client per id prevents ID from changing while requests are in flight.
 func (s *Service) setClientLocked(id string) {
 	c := client.New(s.opt.BaseURL, s.priv, id)
 	c.Now = s.now
 	s.id, s.cl = id, c
 }
 
-// sync voert de stappen uit die nog niet gelukt zijn: registreren, de
-// TMDB-sleutel ophalen en het adres zetten (alleen bij wijziging). Een
-// mislukt adres (bijv. geen LAN-adres te vinden) houdt de TMDB-sleutel niet
-// tegen.
+// sync runs the steps that have not succeeded yet: register, fetch the
+// TMDB key and set the address (only when it changed). A failed address
+// (e.g. no LAN address found) does not hold back the TMDB key.
 func (s *Service) sync(ctx context.Context) error {
 	if err := s.ensureRegistered(ctx); err != nil {
 		return err
@@ -257,10 +259,10 @@ func (s *Service) ensureRegistered(ctx context.Context) error {
 	reg.Now = s.now
 	res, err := reg.Register(ctx)
 	if err != nil {
-		return fmt.Errorf("registreren: %w", err)
+		return fmt.Errorf("register: %w", err)
 	}
 	if res.ID == "" {
-		return errors.New("registreren: Yomi Connect gaf geen id")
+		return errors.New("register: Yomi Connect returned no id")
 	}
 	if err := saveIdentityID(s.cfg.ConfigDir, res.ID); err != nil {
 		return err
@@ -268,12 +270,12 @@ func (s *Service) ensureRegistered(ctx context.Context) error {
 	s.mu.Lock()
 	s.setClientLocked(res.ID)
 	s.mu.Unlock()
-	s.log.Info("geregistreerd bij Yomi Connect", "hostnaam", res.ID+"."+Zone)
+	s.log.Info("registered with Yomi Connect", "hostname", res.ID+"."+Zone)
 	s.startACME()
 	return nil
 }
 
-// updateAddress bepaalt het adres en zet het alleen als het veranderd is.
+// updateAddress determines the address and only sets it if it changed.
 func (s *Service) updateAddress(ctx context.Context) error {
 	cl := s.current()
 	if cl == nil {
@@ -290,7 +292,7 @@ func (s *Service) updateAddress(ctx context.Context) error {
 		if ip == "" {
 			var err error
 			if ip, err = s.opt.DetectLANIP(); err != nil {
-				return fmt.Errorf("LAN-adres: %w", err)
+				return fmt.Errorf("LAN address: %w", err)
 			}
 		}
 		addr = fmt.Sprintf("%s:%d", ip, s.cfg.HTTPSPort)
@@ -303,12 +305,12 @@ func (s *Service) updateAddress(ctx context.Context) error {
 		return nil
 	}
 	if err := set(); err != nil {
-		return fmt.Errorf("adres zetten: %w", err)
+		return fmt.Errorf("set address: %w", err)
 	}
 	s.mu.Lock()
 	s.lastAddr = addr
 	s.mu.Unlock()
-	s.log.Info("adres bij Yomi Connect bijgewerkt", "adres", addr)
+	s.log.Info("address at Yomi Connect updated", "address", addr)
 	return nil
 }
 
@@ -319,12 +321,12 @@ func (s *Service) refreshConfig(ctx context.Context) error {
 	}
 	res, err := cl.Config(ctx)
 	if err != nil {
-		return fmt.Errorf("configuratie ophalen: %w", err)
+		return fmt.Errorf("fetch configuration: %w", err)
 	}
 	if _, err := s.db.ExecContext(ctx,
 		`INSERT INTO settings(key, value) VALUES(?, ?)
 		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`, tmdbSetting, res.TMDBKey); err != nil && ctx.Err() == nil {
-		s.log.Error("TMDB-sleutel bewaren mislukt", "err", err)
+		s.log.Error("storing TMDB key failed", "err", err)
 	}
 	s.mu.Lock()
 	s.tmdbKey, s.cfgOK = res.TMDBKey, true
@@ -332,8 +334,8 @@ func (s *Service) refreshConfig(ctx context.Context) error {
 	return nil
 }
 
-// run is de achtergrondlus. synced geeft aan of de eerste sync gelukt is;
-// zo niet, dan wordt met oplopende wachttijd opnieuw geprobeerd.
+// run is the background loop. synced tells whether the first sync
+// succeeded; if not, it retries with increasing delay.
 func (s *Service) run(ctx context.Context, synced bool) {
 	addrT := time.NewTicker(s.opt.AddressInterval)
 	defer addrT.Stop()
@@ -353,7 +355,7 @@ func (s *Service) run(ctx context.Context, synced bool) {
 		case <-retry.C:
 			if err := s.sync(ctx); err != nil {
 				backoff = min(backoff*2, s.opt.RetryMax)
-				s.log.Warn("Yomi Connect niet bereikt; nieuwe poging", "over", backoff, "err", err)
+				s.log.Warn("Yomi Connect not reached; retrying", "in", backoff, "err", err)
 				retry.Reset(backoff)
 				continue
 			}
@@ -363,14 +365,14 @@ func (s *Service) run(ctx context.Context, synced bool) {
 				continue
 			}
 			if err := s.updateAddress(ctx); err != nil && ctx.Err() == nil {
-				s.log.Warn("adres bijwerken mislukt", "err", err)
+				s.log.Warn("updating address failed", "err", err)
 			}
 		case <-cfgT.C:
 			if !synced {
 				continue
 			}
 			if err := s.refreshConfig(ctx); err != nil && ctx.Err() == nil {
-				s.log.Warn("TMDB-sleutel verversen mislukt", "err", err)
+				s.log.Warn("refreshing TMDB key failed", "err", err)
 			}
 		}
 	}

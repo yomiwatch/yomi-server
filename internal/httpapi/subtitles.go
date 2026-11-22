@@ -14,25 +14,26 @@ import (
 	"sync"
 	"time"
 
+	"github.com/flowan/yomi-server/internal/apierr"
 	"github.com/flowan/yomi-server/internal/catalog"
 	"github.com/flowan/yomi-server/internal/play"
 	"github.com/flowan/yomi-server/internal/probe"
 )
 
 const (
-	subtitleTimeout    = 15 * time.Minute // grote 4K-remuxen moeten helemaal gelezen worden
+	subtitleTimeout    = 15 * time.Minute // large 4K remuxes have to be read completely
 	maxSubtitleSize    = 16 << 20
 	maxSubtitleWorkers = 2
 )
 
-// isTextTrack: alleen deze sporen krijgen een WebVTT-URL; dezelfde regel als play.Decide.
+// isTextTrack: only these tracks get a WebVTT URL; the same rule as play.Decide.
 func isTextTrack(s probe.Subtitle) bool { return !s.Image && play.IsTextSubtitle(s.Codec) }
 
-// subtitleCache zet tekstondertitels één keer per (bestand, spoor) om naar
-// WebVTT en bewaart het resultaat op schijf. Gelijktijdige verzoeken voor
-// dezelfde sleutel delen één extractie; er lopen er hooguit
-// maxSubtitleWorkers tegelijk. Een extractie hangt niet aan het verzoek dat
-// hem startte: een tv die afhaakt laat het werk voor de volgende staan.
+// subtitleCache converts text subtitles to WebVTT once per (file, track)
+// and keeps the result on disk. Concurrent requests for the same key share
+// one extraction; at most maxSubtitleWorkers run at the same time. An
+// extraction does not depend on the request that started it: a TV that
+// gives up leaves the work for the next one.
 type subtitleCache struct {
 	dir string
 	run SubtitleFunc
@@ -44,7 +45,7 @@ type subtitleCache struct {
 
 type subtitleJob struct {
 	done chan struct{}
-	err  error // gezet vóór close(done)
+	err  error // set before close(done)
 }
 
 func newSubtitleCache(dir string, run SubtitleFunc) *subtitleCache {
@@ -63,7 +64,8 @@ func exists(p string) bool {
 	return err == nil && fi.Mode().IsRegular()
 }
 
-// start begint (zo nodig) de extractie en geeft de lopende of al klare taak.
+// startSubtitle starts the extraction (if needed) and returns the running
+// or already finished job.
 func (a *API) startSubtitle(fileID int64, index int, src string) *subtitleJob {
 	c := a.subs
 	key := c.path(fileID, index)
@@ -96,14 +98,14 @@ func (a *API) startSubtitle(fileID int64, index int, src string) *subtitleJob {
 		defer cancel()
 		j.err = c.extract(ctx, src, index, key)
 		if j.err != nil {
-			a.log.Warn("ondertitel omzetten mislukt", "bestand", fileID, "spoor", index, "err", j.err)
+			a.log.Warn("converting subtitle failed", "file", fileID, "track", index, "err", j.err)
 		}
 	})
 	return j
 }
 
-// extract schrijft naar een tijdelijk bestand en hernoemt pas bij succes,
-// zodat de cache nooit een half bestand bevat.
+// extract writes to a temporary file and only renames it on success, so
+// the cache never holds a partial file.
 func (c *subtitleCache) extract(ctx context.Context, src string, index int, dst string) error {
 	if err := os.MkdirAll(c.dir, 0o755); err != nil {
 		return err
@@ -112,7 +114,7 @@ func (c *subtitleCache) extract(ctx context.Context, src string, index int, dst 
 	if err != nil {
 		return err
 	}
-	defer os.Remove(tmp.Name()) // no-op na rename
+	defer os.Remove(tmp.Name()) // no-op after rename
 	err = c.run(ctx, src, index, &limitWriter{w: tmp, n: maxSubtitleSize})
 	if cerr := tmp.Close(); err == nil {
 		err = cerr
@@ -130,20 +132,21 @@ type limitWriter struct {
 
 func (l *limitWriter) Write(p []byte) (int, error) {
 	if len(p) > l.n {
-		return 0, errors.New("ondertitel te groot")
+		return 0, errors.New("subtitle too large")
 	}
 	l.n -= len(p)
 	return l.w.Write(p)
 }
 
-// subtitles: GET /api/v1/subtitles/{fileId}/{index}.vtt?t=<sessietoken>
-// levert een tekstondertitelspoor als WebVTT, uit de cache of na
-// omzetting (die bij POST /play met een gekozen tekstspoor al begint). Het
-// verzoek wacht op de omzetting zolang de client wacht.
+// subtitles: GET /api/v1/subtitles/{fileId}/{index}.vtt?t=<session token>
+// serves a text subtitle track as WebVTT, from the cache or after
+// conversion (which already starts at POST /play with a chosen text
+// track). The request waits for the conversion as long as the client
+// waits.
 //
-// Tijden: de cues staan in mediatijd (vanaf het begin van het bestand),
-// terwijl de stroom bij startSeconds begint (streamtijd 0 = startSeconds).
-// De app trekt startSeconds van de cue-tijden af (of verschuift de track).
+// Times: the cues are in media time (from the start of the file), while
+// the stream starts at startSeconds (stream time 0 = startSeconds). The app
+// subtracts startSeconds from the cue times (or shifts the track).
 func (a *API) subtitles(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.urlIdentity(w, r, r.URL.Query().Get("t")); !ok {
 		return
@@ -152,20 +155,25 @@ func (a *API) subtitles(w http.ResponseWriter, r *http.Request) {
 	idxStr, isVTT := strings.CutSuffix(r.PathValue("name"), ".vtt")
 	index, err2 := strconv.Atoi(idxStr)
 	if err != nil || err2 != nil || !isVTT {
-		writeError(w, http.StatusNotFound, "ondertitel niet gevonden")
+		writeError(w, http.StatusNotFound, apierr.CodeSubtitleNotFound, "subtitle not found")
 		return
 	}
 	f, err := a.catalog.FileByID(r.Context(), fileID)
 	if errors.Is(err, catalog.ErrNotFound) || (err == nil && f.Problem != "") {
-		writeError(w, http.StatusNotFound, "ondertitel niet gevonden")
+		writeError(w, http.StatusNotFound, apierr.CodeSubtitleNotFound, "subtitle not found")
 		return
 	}
 	if err != nil {
 		a.internal(w, err)
 		return
 	}
-	if !slices.ContainsFunc(f.Info.Subtitles, func(s probe.Subtitle) bool { return s.Index == index && isTextTrack(s) }) {
-		writeError(w, http.StatusNotFound, "ondertitel niet gevonden (of het is een beeld-ondertitel)")
+	i := slices.IndexFunc(f.Info.Subtitles, func(s probe.Subtitle) bool { return s.Index == index })
+	if i < 0 {
+		writeError(w, http.StatusNotFound, apierr.CodeSubtitleNotFound, "subtitle not found")
+		return
+	}
+	if !isTextTrack(f.Info.Subtitles[i]) {
+		writeError(w, http.StatusNotFound, apierr.CodeSubtitleIsImage, "this is an image subtitle; it can only be burned in")
 		return
 	}
 	j := a.startSubtitle(fileID, index, f.Path)
@@ -175,12 +183,12 @@ func (a *API) subtitles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if j.err != nil {
-		writeError(w, http.StatusBadGateway, "ondertitel kon niet worden omgezet")
+		writeError(w, http.StatusBadGateway, apierr.CodeSubtitleConversionFailed, "subtitle could not be converted")
 		return
 	}
 	vtt, err := os.Open(a.subs.path(fileID, index))
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "ondertitel kon niet worden omgezet")
+		writeError(w, http.StatusBadGateway, apierr.CodeSubtitleConversionFailed, "subtitle could not be converted")
 		return
 	}
 	defer vtt.Close()

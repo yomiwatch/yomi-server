@@ -1,6 +1,6 @@
-// Package catalog bevat de leesvragen over de bibliotheek voor de tv-API
-// (startscherm, overzicht, detail, zoeken, favorieten) en het bijhouden
-// van voortgang per profiel.
+// Package catalog holds the library queries for the TV API (home screen,
+// overview, detail, search, favourites) and keeps track of progress per
+// profile.
 package catalog
 
 import (
@@ -18,14 +18,16 @@ import (
 )
 
 var (
-	// ErrNotFound: het item (of bestand) bestaat niet.
-	ErrNotFound = errors.New("item niet gevonden")
-	// ErrNotPlayable: het item is geen film of aflevering.
-	ErrNotPlayable = errors.New("dit item kan niet worden afgespeeld")
-	// ErrInvalidProgress: positie of duur is ongeldig.
-	ErrInvalidProgress = errors.New("ongeldige voortgang")
-	// ErrInvalidQuery: ongeldige soort, filter of sortering.
-	ErrInvalidQuery = errors.New("ongeldige zoekopdracht")
+	// ErrNotFound: the item (or file) does not exist.
+	ErrNotFound = errors.New("item not found")
+	// ErrNotPlayable: the item is not a movie or episode.
+	ErrNotPlayable = errors.New("this item cannot be played")
+	// ErrInvalidProgress: position or duration is invalid.
+	ErrInvalidProgress = errors.New("invalid progress")
+	// ErrInvalidQuery: invalid kind, filter or sort order.
+	ErrInvalidQuery = errors.New("invalid query")
+	// ErrNotFavoritable: only movies and series can be favourites.
+	ErrNotFavoritable = errors.New("only movies and series can be favourites")
 )
 
 const (
@@ -36,15 +38,15 @@ const (
 	maxPage         = 200
 )
 
-// Catalog beantwoordt vragen over de bibliotheek.
+// Catalog answers questions about the library.
 type Catalog struct {
 	db  *sql.DB
 	now func() time.Time
-	// ImageURL maakt van een afbeeldingssleutel een URL ("" blijft "").
+	// ImageURL turns an image key into a URL ("" stays "").
 	ImageURL func(key string) string
 }
 
-// New maakt een Catalog. now is de klok (time.Now in productie).
+// New creates a Catalog. now is the clock (time.Now in production).
 func New(db *sql.DB, now func() time.Time) *Catalog {
 	if now == nil {
 		now = time.Now
@@ -52,8 +54,8 @@ func New(db *sql.DB, now func() time.Time) *Catalog {
 	return &Catalog{db: db, now: now, ImageURL: func(k string) string { return "/api/v1/images/" + k }}
 }
 
-// Images zijn de afbeeldings-URL's van een item. Afleveringen en seizoenen
-// erven logo, achtergrond en poster van de serie als ze er zelf geen hebben.
+// Images are the image URLs of an item. Episodes and seasons inherit logo,
+// backdrop and poster from the series if they have none of their own.
 type Images struct {
 	Poster   string `json:"poster"`
 	Backdrop string `json:"backdrop"`
@@ -61,7 +63,7 @@ type Images struct {
 	Still    string `json:"still"`
 }
 
-// Progress is de voortgang van een profiel bij een film of aflevering.
+// Progress is a profile's progress in a movie or episode.
 type Progress struct {
 	PositionS float64 `json:"positionS"`
 	DurationS float64 `json:"durationS"`
@@ -69,7 +71,7 @@ type Progress struct {
 	updatedAt int64
 }
 
-// Item is een film, serie, seizoen of aflevering zoals de tv die toont.
+// Item is a movie, series, season or episode as the TV shows it.
 type Item struct {
 	ID           int64     `json:"id"`
 	Kind         string    `json:"kind"`
@@ -90,7 +92,7 @@ type Item struct {
 	WatchedCount int       `json:"watchedCount,omitempty"`
 }
 
-// AudioTrack is een audiospoor van het af te spelen bestand.
+// AudioTrack is an audio track of the file to be played.
 type AudioTrack struct {
 	Index    int    `json:"index"`
 	Codec    string `json:"codec"`
@@ -100,8 +102,8 @@ type AudioTrack struct {
 	Default  bool   `json:"default"`
 }
 
-// SubtitleTrack is een ondertitelspoor. Image = beeld-ondertitel (alleen
-// inbranden, dus video omzetten).
+// SubtitleTrack is a subtitle track. Image = image-based subtitle (burn-in
+// only, so the video is transcoded).
 type SubtitleTrack struct {
 	Index    int    `json:"index"`
 	Codec    string `json:"codec"`
@@ -112,7 +114,7 @@ type SubtitleTrack struct {
 	Forced   bool   `json:"forced"`
 }
 
-// Detail is de detailpagina van een item.
+// Detail is an item's detail page.
 type Detail struct {
 	Item
 	DurationS   float64         `json:"durationS,omitempty"`
@@ -123,30 +125,30 @@ type Detail struct {
 	NextEpisode *Item           `json:"nextEpisode,omitempty"`
 }
 
-// Home zijn de rijen van het startscherm.
+// Home holds the rows of the home screen.
 type Home struct {
-	VerderKijken     []Item `json:"verderKijken"`
-	RecentToegevoegd []Item `json:"recentToegevoegd"`
+	ContinueWatching []Item `json:"continueWatching"`
+	RecentlyAdded    []Item `json:"recentlyAdded"`
 }
 
-// ListQuery is een overzichtsvraag. Lege velden krijgen de standaard
-// (filter "alle", sortering "recent", limiet 60).
+// ListQuery is an overview query. Empty fields get the default (filter
+// "all", sort "recent", limit 60).
 type ListQuery struct {
-	Kind   string // "film" of "serie"
-	Filter string // "alle" of "nietGezien"
-	Genre  string // nog zonder werking: genres worden (nog) niet opgeslagen
-	Sort   string // "recent" of "titel"
+	Kind   string // "movie" or "series"
+	Filter string // "all" or "unwatched"
+	Genre  string // no effect yet: genres are not stored (yet)
+	Sort   string // "recent" or "title"
 	Offset int
 	Limit  int
 }
 
-// ListResult is één pagina van een overzicht.
+// ListResult is one page of an overview.
 type ListResult struct {
 	Total int    `json:"total"`
 	Items []Item `json:"items"`
 }
 
-// File is het bestand dat bij afspelen gebruikt wordt.
+// File is the file used for playback.
 type File struct {
 	ID      int64
 	ItemID  int64
@@ -155,53 +157,53 @@ type File struct {
 	Info    probe.Info
 }
 
-// goodFile: een bestand zonder probleem. De scanner zet een probleem bij
-// onleesbare ffprobe-uitvoer en bij bestanden zonder videospoor, dus dit
-// valt samen met wat PlayableFile als bruikbaar ziet.
+// goodFile: a file without a problem. The scanner sets a problem for
+// unreadable ffprobe output and for files without a video stream, so this
+// matches what PlayableFile considers usable.
 const goodFile = `fl.problem = '' AND fl.probe_json != ''`
 
-// playableCond: film of aflevering i met minstens één bruikbaar bestand.
+// playableCond: movie or episode i with at least one usable file.
 const playableCond = `EXISTS (SELECT 1 FROM files fl WHERE fl.item_id = i.id AND ` + goodFile + `)`
 
-// playableEp: aflevering e met minstens één bruikbaar bestand.
+// playableEp: episode e with at least one usable file.
 const playableEp = `EXISTS (SELECT 1 FROM files fl WHERE fl.item_id = e.id AND ` + goodFile + `)`
 
-// visibleCond: wat de tv toont: films en afleveringen met een bruikbaar
-// bestand, series en seizoenen met minstens één zo'n aflevering.
-const visibleCond = `(CASE WHEN i.kind IN ('serie', 'seizoen') THEN EXISTS (SELECT 1 ` + episodesOf + `) ELSE ` + playableCond + ` END)`
+// visibleCond: what the TV shows: movies and episodes with a usable file,
+// series and seasons with at least one such episode.
+const visibleCond = `(CASE WHEN i.kind IN ('series', 'season') THEN EXISTS (SELECT 1 ` + episodesOf + `) ELSE ` + playableCond + ` END)`
 
-// sortAdded: voor een serie telt de nieuwste aflevering.
-const sortAdded = `(CASE WHEN i.kind = 'serie' THEN COALESCE((SELECT MAX(e.added_at) FROM items e
+// sortAdded: for a series the newest episode counts.
+const sortAdded = `(CASE WHEN i.kind = 'series' THEN COALESCE((SELECT MAX(e.added_at) FROM items e
 	JOIN items s2 ON e.parent_id = s2.id WHERE s2.parent_id = i.id), i.added_at) ELSE i.added_at END)`
 
-// episodesOf: afspeelbare afleveringen van serie of seizoen i.
-const episodesOf = `FROM items e WHERE e.kind = 'aflevering' AND (e.parent_id = i.id
-	OR e.parent_id IN (SELECT s3.id FROM items s3 WHERE s3.parent_id = i.id AND s3.kind = 'seizoen'))
+// episodesOf: playable episodes of series or season i.
+const episodesOf = `FROM items e WHERE e.kind = 'episode' AND (e.parent_id = i.id
+	OR e.parent_id IN (SELECT s3.id FROM items s3 WHERE s3.parent_id = i.id AND s3.kind = 'season'))
 	AND ` + playableEp
 
 const baseSelect = `SELECT i.id, i.kind, i.title, COALESCE(i.year, 0), i.overview, i.season, i.episode,
 	COALESCE(i.parent_id, 0), i.added_at, i.poster, i.backdrop, i.logo, i.still,
 	COALESCE(sr.id, 0), COALESCE(sr.title, ''), COALESCE(sr.poster, ''), COALESCE(sr.backdrop, ''), COALESCE(sr.logo, ''),
 	p.position_s, p.duration_s, p.watched, COALESCE(p.updated_at, 0), fav.item_id IS NOT NULL,
-	CASE WHEN i.kind = 'serie' THEN (SELECT COUNT(*) FROM items c WHERE c.parent_id = i.id AND c.kind = 'seizoen'
-		AND EXISTS (SELECT 1 FROM items e WHERE e.parent_id = c.id AND e.kind = 'aflevering' AND ` + playableEp + `)) ELSE 0 END,
-	CASE WHEN i.kind IN ('serie', 'seizoen') THEN (SELECT COUNT(*) ` + episodesOf + `) ELSE 0 END,
-	CASE WHEN i.kind IN ('serie', 'seizoen') THEN (SELECT COUNT(*) ` + episodesOf + `
+	CASE WHEN i.kind = 'series' THEN (SELECT COUNT(*) FROM items c WHERE c.parent_id = i.id AND c.kind = 'season'
+		AND EXISTS (SELECT 1 FROM items e WHERE e.parent_id = c.id AND e.kind = 'episode' AND ` + playableEp + `)) ELSE 0 END,
+	CASE WHEN i.kind IN ('series', 'season') THEN (SELECT COUNT(*) ` + episodesOf + `) ELSE 0 END,
+	CASE WHEN i.kind IN ('series', 'season') THEN (SELECT COUNT(*) ` + episodesOf + `
 		AND EXISTS (SELECT 1 FROM progress pw WHERE pw.item_id = e.id AND pw.profile_id = @pid AND pw.watched = 1)) ELSE 0 END
 	FROM items i
 	LEFT JOIN items par ON par.id = i.parent_id
-	LEFT JOIN items sr ON sr.id = CASE i.kind WHEN 'aflevering' THEN par.parent_id WHEN 'seizoen' THEN i.parent_id END
+	LEFT JOIN items sr ON sr.id = CASE i.kind WHEN 'episode' THEN par.parent_id WHEN 'season' THEN i.parent_id END
 	LEFT JOIN progress p ON p.item_id = i.id AND p.profile_id = @pid
 	LEFT JOIN favorites fav ON fav.item_id = i.id AND fav.profile_id = @pid `
 
-// episodeOrder: speciale afleveringen (seizoen 0) achteraan.
+// episodeOrder: special episodes (season 0) last.
 const episodeOrder = ` ORDER BY CASE WHEN i.season = 0 THEN 1 ELSE 0 END, i.season, i.episode, i.id`
 
 func (c *Catalog) query(ctx context.Context, profileID int64, rest string, args ...any) ([]Item, error) {
 	args = append([]any{sql.Named("pid", profileID)}, args...)
 	rows, err := c.db.QueryContext(ctx, baseSelect+rest, args...)
 	if err != nil {
-		return nil, fmt.Errorf("items opvragen: %w", err)
+		return nil, fmt.Errorf("query items: %w", err)
 	}
 	defer rows.Close()
 	out := []Item{}
@@ -217,7 +219,7 @@ func (c *Catalog) query(ctx context.Context, profileID int64, rest string, args 
 			&it.SeriesID, &it.SeriesTitle, &srPoster, &srBackdrop, &srLogo,
 			&pos, &dur, &watched, &updated, &it.Favorite,
 			&it.SeasonCount, &it.EpisodeCount, &it.WatchedCount); err != nil {
-			return nil, fmt.Errorf("item lezen: %w", err)
+			return nil, fmt.Errorf("read item: %w", err)
 		}
 		if season.Valid {
 			n := int(season.Int64)
@@ -255,37 +257,38 @@ func (c *Catalog) url(key string) string {
 	return c.ImageURL(key)
 }
 
-// Home geeft de rijen van het startscherm: verder kijken en recent
-// toegevoegd (films en series).
+// Home returns the rows of the home screen: continue watching and recently
+// added (movies and series).
 //
-// Verder kijken: films met voortgang die nog niet gezien zijn, en per serie
-// één aflevering: de laatst aangeraakte als die nog niet af is, anders de
-// eerstvolgende niet-geziene (zie nextEpisode); is er geen meer, dan staat
-// de serie er niet in. Volgorde: laatst bijgewerkte voortgang eerst.
+// Continue watching: movies with progress that have not been watched yet,
+// and one episode per series: the most recently touched one if it is not
+// finished, otherwise the next unwatched one (see nextEpisode); if there is
+// none left, the series is not included. Order: most recently updated
+// progress first.
 func (c *Catalog) Home(ctx context.Context, profileID int64) (Home, error) {
 	var h Home
 	var err error
-	if h.VerderKijken, err = c.continueWatching(ctx, profileID); err != nil {
+	if h.ContinueWatching, err = c.continueWatching(ctx, profileID); err != nil {
 		return Home{}, err
 	}
-	h.RecentToegevoegd, err = c.query(ctx, profileID,
-		`WHERE i.kind IN ('film', 'serie') AND `+visibleCond+` ORDER BY `+sortAdded+` DESC, i.id DESC LIMIT ?`, rowLimit)
+	h.RecentlyAdded, err = c.query(ctx, profileID,
+		`WHERE i.kind IN ('movie', 'series') AND `+visibleCond+` ORDER BY `+sortAdded+` DESC, i.id DESC LIMIT ?`, rowLimit)
 	if err != nil {
 		return Home{}, err
 	}
 	return h, nil
 }
 
-// List geeft een pagina van het overzicht van films of series.
+// List returns a page of the overview of movies or series.
 func (c *Catalog) List(ctx context.Context, profileID int64, q ListQuery) (ListResult, error) {
-	if q.Kind != "film" && q.Kind != "serie" {
+	if q.Kind != "movie" && q.Kind != "series" {
 		return ListResult{}, ErrInvalidQuery
 	}
 	where := `WHERE i.kind = ? AND ` + visibleCond
 	switch q.Filter {
-	case "", "alle":
-	case "nietGezien":
-		if q.Kind == "film" {
+	case "", "all":
+	case "unwatched":
+		if q.Kind == "movie" {
 			where += ` AND COALESCE(p.watched, 0) = 0`
 		} else {
 			where += ` AND EXISTS (SELECT 1 ` + episodesOf + ` AND NOT EXISTS (SELECT 1 FROM progress pw
@@ -298,7 +301,7 @@ func (c *Catalog) List(ctx context.Context, profileID int64, q ListQuery) (ListR
 	switch q.Sort {
 	case "", "recent":
 		order = ` ORDER BY ` + sortAdded + ` DESC, i.id DESC`
-	case "titel":
+	case "title":
 		order = ` ORDER BY i.sort_title, i.id`
 	default:
 		return ListResult{}, ErrInvalidQuery
@@ -315,7 +318,7 @@ func (c *Catalog) List(ctx context.Context, profileID int64, q ListQuery) (ListR
 	if err := c.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM items i
 		LEFT JOIN progress p ON p.item_id = i.id AND p.profile_id = @pid `+where,
 		sql.Named("pid", profileID), q.Kind).Scan(&res.Total); err != nil {
-		return ListResult{}, fmt.Errorf("items tellen: %w", err)
+		return ListResult{}, fmt.Errorf("count items: %w", err)
 	}
 	items, err := c.query(ctx, profileID, where+order+` LIMIT ? OFFSET ?`, q.Kind, q.Limit, q.Offset)
 	if err != nil {
@@ -325,7 +328,7 @@ func (c *Catalog) List(ctx context.Context, profileID int64, q ListQuery) (ListR
 	return res, nil
 }
 
-// Search zoekt films en series op titel (hoofdletterongevoelig, letterlijk).
+// Search finds movies and series by title (case-insensitive, literal).
 func (c *Catalog) Search(ctx context.Context, profileID int64, q string) ([]Item, error) {
 	q = strings.TrimSpace(q)
 	if q == "" {
@@ -334,14 +337,14 @@ func (c *Catalog) Search(ctx context.Context, profileID int64, q string) ([]Item
 	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 	like := "%" + r.Replace(strings.ToLower(q)) + "%"
 	return c.query(ctx, profileID,
-		`WHERE i.kind IN ('film', 'serie') AND `+visibleCond+`
+		`WHERE i.kind IN ('movie', 'series') AND `+visibleCond+`
 		 AND (lower(i.title) LIKE ? ESCAPE '\' OR i.sort_title LIKE ? ESCAPE '\')
 		 ORDER BY i.sort_title, i.id LIMIT ?`, like, like, searchLimit)
 }
 
-// Detail geeft de detailpagina van een item: een film of aflevering met
-// sporen (van het bestand dat afgespeeld wordt), een serie met seizoenen en
-// de volgende aflevering, een seizoen met afleveringen.
+// Detail returns an item's detail page: a movie or episode with tracks (of
+// the file that is played), a series with seasons and the next episode, a
+// season with episodes.
 func (c *Catalog) Detail(ctx context.Context, profileID, id int64) (Detail, error) {
 	items, err := c.query(ctx, profileID, `WHERE i.id = ?`, id)
 	if err != nil {
@@ -352,7 +355,7 @@ func (c *Catalog) Detail(ctx context.Context, profileID, id int64) (Detail, erro
 	}
 	d := Detail{Item: items[0]}
 	switch d.Kind {
-	case "film", "aflevering":
+	case "movie", "episode":
 		f, err := c.PlayableFile(ctx, id)
 		if err != nil && !errors.Is(err, ErrNotFound) {
 			return Detail{}, err
@@ -361,7 +364,7 @@ func (c *Catalog) Detail(ctx context.Context, profileID, id int64) (Detail, erro
 			d.DurationS = f.Info.DurationS
 			d.Audio, d.Subtitles = tracks(f.Info)
 		}
-		if d.Kind == "aflevering" {
+		if d.Kind == "episode" {
 			eps, err := c.seriesEpisodes(ctx, profileID, d.SeriesID)
 			if err != nil {
 				return Detail{}, err
@@ -374,8 +377,8 @@ func (c *Catalog) Detail(ctx context.Context, profileID, id int64) (Detail, erro
 				}
 			}
 		}
-	case "serie":
-		if d.Seasons, err = c.query(ctx, profileID, `WHERE i.parent_id = ? AND i.kind = 'seizoen' AND `+visibleCond+episodeOrder, id); err != nil {
+	case "series":
+		if d.Seasons, err = c.query(ctx, profileID, `WHERE i.parent_id = ? AND i.kind = 'season' AND `+visibleCond+episodeOrder, id); err != nil {
 			return Detail{}, err
 		}
 		eps, err := c.seriesEpisodes(ctx, profileID, id)
@@ -387,9 +390,9 @@ func (c *Catalog) Detail(ctx context.Context, profileID, id int64) (Detail, erro
 		} else {
 			d.NextEpisode = nextEpisode(eps)
 		}
-	case "seizoen":
+	case "season":
 		if d.Episodes, err = c.query(ctx, profileID,
-			`WHERE i.parent_id = ? AND i.kind = 'aflevering' AND `+playableCond+episodeOrder, id); err != nil {
+			`WHERE i.parent_id = ? AND i.kind = 'episode' AND `+playableCond+episodeOrder, id); err != nil {
 			return Detail{}, err
 		}
 	}
@@ -402,27 +405,27 @@ func (c *Catalog) continueWatching(ctx context.Context, profileID int64) ([]Item
 		item Item
 	}
 	var entries []entry
-	films, err := c.query(ctx, profileID,
-		`WHERE i.kind = 'film' AND p.position_s > 0 AND p.watched = 0 AND `+playableCond+`
+	movies, err := c.query(ctx, profileID,
+		`WHERE i.kind = 'movie' AND p.position_s > 0 AND p.watched = 0 AND `+playableCond+`
 		 ORDER BY p.updated_at DESC, i.id DESC LIMIT ?`, rowLimit)
 	if err != nil {
 		return nil, err
 	}
-	for _, f := range films {
+	for _, f := range movies {
 		entries = append(entries, entry{f.Progress.updatedAt, f})
 	}
 	rows, err := c.db.QueryContext(ctx, `SELECT s.parent_id, MAX(p.updated_at) FROM progress p
-		JOIN items e ON e.id = p.item_id AND e.kind = 'aflevering'
+		JOIN items e ON e.id = p.item_id AND e.kind = 'episode'
 		JOIN items s ON s.id = e.parent_id
 		WHERE p.profile_id = ? AND s.parent_id IS NOT NULL
 		GROUP BY s.parent_id ORDER BY 2 DESC LIMIT ?`, profileID, rowLimit)
 	if err != nil {
-		return nil, fmt.Errorf("series met voortgang: %w", err)
+		return nil, fmt.Errorf("series with progress: %w", err)
 	}
-	type serieTS struct{ id, ts int64 }
-	var series []serieTS
+	type seriesTS struct{ id, ts int64 }
+	var series []seriesTS
 	for rows.Next() {
-		var st serieTS
+		var st seriesTS
 		if err := rows.Scan(&st.id, &st.ts); err != nil {
 			rows.Close()
 			return nil, err
@@ -468,7 +471,7 @@ func tracks(info probe.Info) ([]AudioTrack, []SubtitleTrack) {
 }
 
 func (c *Catalog) seriesEpisodes(ctx context.Context, profileID, seriesID int64) ([]Item, error) {
-	return c.query(ctx, profileID, `WHERE i.kind = 'aflevering' AND par.parent_id = ? AND `+playableCond+episodeOrder, seriesID)
+	return c.query(ctx, profileID, `WHERE i.kind = 'episode' AND par.parent_id = ? AND `+playableCond+episodeOrder, seriesID)
 }
 
 func hasProgress(eps []Item) bool {
@@ -479,8 +482,8 @@ func unfinished(e Item) bool {
 	return e.Progress != nil && !e.Progress.Watched && e.Progress.PositionS > 0
 }
 
-// regularEpisodes laat seizoen 0 (specials en onherkende bestanden) weg,
-// tenzij de serie alleen seizoen 0 heeft. eps staat in kijkvolgorde.
+// regularEpisodes leaves out season 0 (specials and unrecognised files),
+// unless the series only has season 0. eps is in viewing order.
 func regularEpisodes(eps []Item) []Item {
 	reg := slices.DeleteFunc(slices.Clone(eps), func(e Item) bool { return e.Season != nil && *e.Season == 0 })
 	if len(reg) == 0 {
@@ -489,7 +492,7 @@ func regularEpisodes(eps []Item) []Item {
 	return reg
 }
 
-// latest geeft de index van de laatst aangeraakte aflevering, of -1.
+// latest returns the index of the most recently touched episode, or -1.
 func latest(eps []Item) int {
 	last := -1
 	for i, e := range eps {
@@ -500,11 +503,11 @@ func latest(eps []Item) int {
 	return last
 }
 
-// nextEpisode kiest wat je bij een serie verder kijkt: de laatst
-// aangeraakte aflevering als die nog niet af is (ook een special), anders
-// de eerste niet-geziene aflevering na de laatst aangeraakte gewone
-// aflevering. Seizoen 0 wordt daarbij overgeslagen (zie regularEpisodes).
-// nil als er niets meer te kijken is of er nog geen voortgang is.
+// nextEpisode picks what to continue watching in a series: the most
+// recently touched episode if it is not finished (a special too),
+// otherwise the first unwatched episode after the most recently touched
+// regular episode. Season 0 is skipped there (see regularEpisodes). nil if
+// there is nothing left to watch or there is no progress yet.
 func nextEpisode(eps []Item) *Item {
 	if i := latest(eps); i < 0 {
 		return nil
@@ -512,7 +515,7 @@ func nextEpisode(eps []Item) *Item {
 		return &eps[i]
 	}
 	reg := regularEpisodes(eps)
-	from := latest(reg) + 1 // -1 + 1 = 0: alleen specials aangeraakt
+	from := latest(reg) + 1 // -1 + 1 = 0: only specials touched
 	for i := from; i < len(reg); i++ {
 		if reg[i].Progress == nil || !reg[i].Progress.Watched {
 			return &reg[i]
@@ -521,8 +524,8 @@ func nextEpisode(eps []Item) *Item {
 	return nil
 }
 
-// SaveProgress bewaart de positie van een profiel bij een film of
-// aflevering. Vanaf 90 % geldt het item als gezien (en blijft dat).
+// SaveProgress stores a profile's position in a movie or episode. From
+// 90 % on the item counts as watched (and stays so).
 func (c *Catalog) SaveProgress(ctx context.Context, profileID, itemID int64, positionS, durationS float64) error {
 	if !finite(positionS) || !finite(durationS) || positionS < 0 || durationS <= 0 {
 		return ErrInvalidProgress
@@ -534,9 +537,9 @@ func (c *Catalog) SaveProgress(ctx context.Context, profileID, itemID int64, pos
 		return ErrNotFound
 	}
 	if err != nil {
-		return fmt.Errorf("item opzoeken: %w", err)
+		return fmt.Errorf("look up item: %w", err)
 	}
-	if kind != "film" && kind != "aflevering" {
+	if kind != "movie" && kind != "episode" {
 		return ErrNotPlayable
 	}
 	watched := 0
@@ -549,14 +552,14 @@ func (c *Catalog) SaveProgress(ctx context.Context, profileID, itemID int64, pos
 			duration_s = excluded.duration_s, watched = MAX(progress.watched, excluded.watched),
 			updated_at = excluded.updated_at`,
 		profileID, itemID, positionS, durationS, watched, c.now().Unix()); err != nil {
-		return fmt.Errorf("voortgang opslaan: %w", err)
+		return fmt.Errorf("store progress: %w", err)
 	}
 	return nil
 }
 
 func finite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
 
-// AddFavorite voegt een film of serie toe aan de favorieten (idempotent).
+// AddFavorite adds a movie or series to the favourites (idempotent).
 func (c *Catalog) AddFavorite(ctx context.Context, profileID, itemID int64) error {
 	var kind string
 	err := c.db.QueryRowContext(ctx, `SELECT kind FROM items WHERE id = ?`, itemID).Scan(&kind)
@@ -564,39 +567,39 @@ func (c *Catalog) AddFavorite(ctx context.Context, profileID, itemID int64) erro
 		return ErrNotFound
 	}
 	if err != nil {
-		return fmt.Errorf("item opzoeken: %w", err)
+		return fmt.Errorf("look up item: %w", err)
 	}
-	if kind != "film" && kind != "serie" {
-		return ErrInvalidQuery
+	if kind != "movie" && kind != "series" {
+		return ErrNotFavoritable
 	}
 	if _, err := c.db.ExecContext(ctx, `INSERT INTO favorites(profile_id, item_id, added_at) VALUES(?, ?, ?)
 		ON CONFLICT DO NOTHING`, profileID, itemID, c.now().Unix()); err != nil {
-		return fmt.Errorf("favoriet opslaan: %w", err)
+		return fmt.Errorf("store favourite: %w", err)
 	}
 	return nil
 }
 
-// RemoveFavorite haalt een item uit de favorieten (idempotent).
+// RemoveFavorite removes an item from the favourites (idempotent).
 func (c *Catalog) RemoveFavorite(ctx context.Context, profileID, itemID int64) error {
 	if _, err := c.db.ExecContext(ctx, `DELETE FROM favorites WHERE profile_id = ? AND item_id = ?`, profileID, itemID); err != nil {
-		return fmt.Errorf("favoriet verwijderen: %w", err)
+		return fmt.Errorf("remove favourite: %w", err)
 	}
 	return nil
 }
 
-// Favorites geeft de favorieten, laatst toegevoegd eerst.
+// Favorites returns the favourites, most recently added first.
 func (c *Catalog) Favorites(ctx context.Context, profileID int64) ([]Item, error) {
 	return c.query(ctx, profileID, `WHERE fav.item_id IS NOT NULL AND `+visibleCond+` ORDER BY fav.added_at DESC, i.id DESC`)
 }
 
-// PlayableFile kiest het bestand om af te spelen: het bruikbare bestand
-// met de breedste video. Heeft een item alleen bestanden met een probleem,
-// dan komt het eerste daarvan terug (met Problem gevuld). Een bestand
-// zonder leesbare ffprobe-gegevens of zonder video telt als probleem.
+// PlayableFile picks the file to play: the usable file with the widest
+// video. If an item only has files with a problem, the first of those is
+// returned (with Problem set). A file without readable ffprobe data or
+// without video counts as a problem.
 func (c *Catalog) PlayableFile(ctx context.Context, itemID int64) (File, error) {
 	rows, err := c.db.QueryContext(ctx, `SELECT id, path, probe_json, problem FROM files WHERE item_id = ? ORDER BY id`, itemID)
 	if err != nil {
-		return File{}, fmt.Errorf("bestanden opvragen: %w", err)
+		return File{}, fmt.Errorf("query files: %w", err)
 	}
 	defer rows.Close()
 	var best, bad *File
@@ -629,7 +632,7 @@ func (c *Catalog) PlayableFile(ctx context.Context, itemID int64) (File, error) 
 	return File{}, ErrNotFound
 }
 
-// FileByID geeft een bestand op id (voor ondertitels).
+// FileByID returns a file by id (for subtitles).
 func (c *Catalog) FileByID(ctx context.Context, id int64) (File, error) {
 	f := File{ID: id}
 	var pj string
@@ -639,7 +642,7 @@ func (c *Catalog) FileByID(ctx context.Context, id int64) (File, error) {
 		return File{}, ErrNotFound
 	}
 	if err != nil {
-		return File{}, fmt.Errorf("bestand opzoeken: %w", err)
+		return File{}, fmt.Errorf("look up file: %w", err)
 	}
 	fillInfo(&f, pj)
 	return f, nil
@@ -652,9 +655,9 @@ func fillInfo(f *File, probeJSON string) {
 	info, err := probe.Parse([]byte(probeJSON))
 	switch {
 	case err != nil:
-		f.Problem = "bestandsgegevens onleesbaar"
+		f.Problem = "file data unreadable"
 	case info.Video.Codec == "":
-		f.Problem = "geen videospoor"
+		f.Problem = "no video stream"
 	default:
 		f.Info = info
 	}

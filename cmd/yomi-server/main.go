@@ -1,4 +1,4 @@
-// Command yomi-server is de mediaserver van Yomi.
+// Command yomi-server is Yomi's media server.
 package main
 
 import (
@@ -31,7 +31,7 @@ import (
 	"github.com/flowan/yomi-server/internal/tmdb"
 )
 
-// Gezet bij het bouwen met -ldflags "-X main.version=... -X main.builtinTMDBKey=...".
+// Set at build time with -ldflags "-X main.version=... -X main.builtinTMDBKey=...".
 var (
 	version        = "dev"
 	builtinTMDBKey = ""
@@ -40,25 +40,25 @@ var (
 const scanInterval = 15 * time.Minute
 
 func main() {
-	check := flag.Bool("healthcheck", false, "controleer of de beheer-API antwoordt (voor Docker HEALTHCHECK)")
+	check := flag.Bool("healthcheck", false, "check whether the admin API responds (for Docker HEALTHCHECK)")
 	flag.Parse()
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	slog.SetDefault(log)
 
 	cfg, err := config.Load(os.Getenv)
 	if err != nil {
-		log.Error("configuratie ongeldig", "err", err)
+		log.Error("invalid configuration", "err", err)
 		os.Exit(1)
 	}
 	if *check {
 		if err := healthcheck("http://127.0.0.1:" + strconv.Itoa(cfg.HTTPPort)); err != nil {
-			fmt.Fprintln(os.Stderr, "niet gezond:", err)
+			fmt.Fprintln(os.Stderr, "unhealthy:", err)
 			os.Exit(1)
 		}
 		return
 	}
 	if err := run(cfg, log); err != nil {
-		log.Error("server gestopt met een fout", "err", err)
+		log.Error("server stopped with an error", "err", err)
 		os.Exit(1)
 	}
 }
@@ -71,25 +71,25 @@ func run(cfg config.Config, log *slog.Logger) error {
 	defer stop()
 
 	if err := os.MkdirAll(cfg.ConfigDir, 0o700); err != nil {
-		return fmt.Errorf("configuratiemap aanmaken: %w", err)
+		return fmt.Errorf("create config folder: %w", err)
 	}
 	database, err := db.Open(filepath.Join(cfg.ConfigDir, "yomi.db"))
 	if err != nil {
-		return fmt.Errorf("database openen: %w", err)
+		return fmt.Errorf("open database: %w", err)
 	}
 	defer database.Close()
 
-	// Eigen adres: YOMI_CUSTOM_URL, anders de instelling (actief na herstart).
+	// Custom URL: YOMI_CUSTOM_URL, otherwise the setting (active after a restart).
 	envURL := cfg.CustomURL
 	if cfg.CustomURL, err = effectiveCustomURL(ctx, database, envURL); err != nil {
-		log.Warn("eigen adres genegeerd", "err", err)
+		log.Warn("custom URL ignored", "err", err)
 	}
-	log.Info("Yomi Server start", "versie", version, "configMap", cfg.ConfigDir, "mediaMap", cfg.MediaDir,
-		"transcodeMap", cfg.TranscodeDir, "httpsPoort", cfg.HTTPSPort, "httpPoort", cfg.HTTPPort,
-		"eigenAdres", cfg.CustomURL, "eigenAdresUitOmgeving", envURL != "", "advertiseIP", cfg.AdvertiseIP,
-		"ingebouwdeTMDBSleutel", cfg.BuiltinTMDBKey != "")
+	log.Info("Yomi Server starting", "version", version, "configDir", cfg.ConfigDir, "mediaDir", cfg.MediaDir,
+		"transcodeDir", cfg.TranscodeDir, "httpsPort", cfg.HTTPSPort, "httpPort", cfg.HTTPPort,
+		"customURL", cfg.CustomURL, "customURLFromEnv", envURL != "", "advertiseIP", cfg.AdvertiseIP,
+		"builtinTMDBKey", cfg.BuiltinTMDBKey != "")
 
-	// Maakt de transcodemap leeg; weigert een map die niet van ons is.
+	// Empties the transcode folder; refuses a folder that is not ours.
 	mgr, err := play.NewManager(play.ManagerConfig{Dir: cfg.TranscodeDir, FFmpeg: cfg.FFmpeg, MaxTranscodes: cfg.MaxTranscodes})
 	if err != nil {
 		return transcodeDirError(err)
@@ -97,33 +97,33 @@ func run(cfg config.Config, log *slog.Logger) error {
 	var bg sync.WaitGroup
 	bg.Go(func() { mgr.Run(ctx) })
 
-	log.Info("hardware wordt getest")
+	log.Info("testing hardware")
 	hardware := hw.Detect(ctx, cfg.FFmpeg, hw.DefaultRunner)
-	if ctx.Err() != nil { // gestopt tijdens de test: niets opslaan
+	if ctx.Err() != nil { // stopped during the test: store nothing
 		mgr.Close()
 		bg.Wait()
 		return nil
 	}
 	if err := hw.Save(ctx, database, hardware); err != nil {
-		log.Warn("hardware opslaan mislukt", "err", err)
+		log.Warn("storing hardware failed", "err", err)
 	}
-	log.Info("hardware", "soort", hardware.Kind, "apparaat", hardware.Device, "h264", hardware.H264,
-		"hevc", hardware.HEVC, "tonemap", hardware.Tonemap, "snelheid4K", hardware.Speed4K)
+	log.Info("hardware", "kind", hardware.Kind, "device", hardware.Device, "h264", hardware.H264,
+		"hevc", hardware.HEVC, "tonemap", hardware.Tonemap, "speed4K", hardware.Speed4K)
 
 	authSvc := auth.New(database, time.Now)
 	connSvc := connect.NewService(cfg, database, authSvc, connect.Options{Logger: log})
 	if err := connSvc.Start(ctx); err != nil {
-		return fmt.Errorf("yomi connect starten: %w", err)
+		return fmt.Errorf("start yomi connect: %w", err)
 	}
 	_, statErr := os.Stat("/.dockerenv")
 	if ip, err := connect.DetectLANIP(); dockerBridgeWarning(statErr == nil, cfg.AdvertiseIP, cfg.CustomURL, ip, err) {
-		log.Warn("de server draait waarschijnlijk in een Docker-bridge-netwerk en vindt geen adres dat de tv kan bereiken; "+
-			"kies netwerktype Host of zet YOMI_ADVERTISE_IP op het IP-adres van de Unraid-server",
-			"gevondenAdres", ip, "err", err)
+		log.Warn("the server probably runs in a Docker bridge network and finds no address the TV can reach; "+
+			"choose network type Host or set YOMI_ADVERTISE_IP to the IP address of the Unraid server",
+			"foundAddress", ip, "err", err)
 	}
 
 	imgStore := images.New(filepath.Join(cfg.ConfigDir, "images"))
-	var api *httpapi.API // de sleutelfunctie wordt pas na New aangeroepen
+	var api *httpapi.API // the key function is only called after New
 	tmdbClient := tmdb.New(func() string { return api.TMDBKey() }, "", "")
 	matcher := tmdb.NewMatcher(database, tmdbClient, imgStore)
 	scanner := scan.New(database, func(ctx context.Context, path string) (probe.Info, []byte, error) {
@@ -143,12 +143,12 @@ func run(cfg config.Config, log *slog.Logger) error {
 		FFmpeg: cfg.FFmpeg, Version: version, Logger: log, Context: ctx,
 	})
 
-	tlsCfg, err := connSvc.TLSConfig(ctx) // nil bij een eigen adres
+	tlsCfg, err := connSvc.TLSConfig(ctx) // nil with a custom URL
 	if err != nil {
-		return fmt.Errorf("certificaatbeheer starten: %w", err)
+		return fmt.Errorf("start certificate management: %w", err)
 	}
 	tvSrv := newServer(ctx, cfg.HTTPSPort, api.TVHandler(), tlsCfg, log, "tv")
-	adminSrv := newServer(ctx, cfg.HTTPPort, api.AdminHandler(), nil, log, "beheer")
+	adminSrv := newServer(ctx, cfg.HTTPPort, api.AdminHandler(), nil, log, "admin")
 
 	errc := make(chan error, 2)
 	serve := func(s *http.Server, name string) {
@@ -159,46 +159,46 @@ func run(cfg config.Config, log *slog.Logger) error {
 			err = s.ListenAndServe()
 		}
 		if !errors.Is(err, http.ErrServerClosed) {
-			errc <- fmt.Errorf("%s-server op %s: %w", name, s.Addr, err)
+			errc <- fmt.Errorf("%s server on %s: %w", name, s.Addr, err)
 		}
 	}
 	go serve(tvSrv, "tv")
-	go serve(adminSrv, "beheer")
+	go serve(adminSrv, "admin")
 	if tlsCfg != nil {
-		log.Info("tv-API op https; certificaat wordt aangevraagd… bij de eerste start kan het enkele minuten duren voordat de tv verbinding kan maken",
-			"poort", cfg.HTTPSPort)
+		log.Info("TV API on https; requesting a certificate… on the first start it can take a few minutes before the TV can connect",
+			"port", cfg.HTTPSPort)
 	} else {
-		log.Info("tv-API op http achter het eigen adres (de eigen proxy verzorgt https)",
-			"poort", cfg.HTTPSPort, "eigenAdres", cfg.CustomURL)
+		log.Info("TV API on http behind the custom URL (your own proxy provides https)",
+			"port", cfg.HTTPSPort, "customURL", cfg.CustomURL)
 	}
-	log.Info("beheer-API op http", "poort", cfg.HTTPPort)
+	log.Info("admin API on http", "port", cfg.HTTPPort)
 
 	bg.Go(func() { scanLoop(ctx, database, scanner, matcher, scanInterval, log) })
 
 	var runErr error
 	select {
 	case <-ctx.Done():
-		log.Info("stoppen…")
+		log.Info("stopping…")
 	case runErr = <-errc:
-		stop() // annuleert ctx: scans, Connect en sessies stoppen
+		stop() // cancels ctx: scans, Connect and sessions stop
 	}
 
 	shutCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	for _, s := range []*http.Server{tvSrv, adminSrv} {
 		if err := s.Shutdown(shutCtx); err != nil {
-			log.Warn("server stoppen", "adres", s.Addr, "err", err)
+			log.Warn("stopping server", "address", s.Addr, "err", err)
 		}
 	}
-	mgr.Close() // stopt alle ffmpeg-processen
+	mgr.Close() // stops all ffmpeg processes
 	api.Wait()
 	bg.Wait()
-	log.Info("gestopt")
+	log.Info("stopped")
 	return runErr
 }
 
-// newServer maakt een http.Server. Verzoeken krijgen ctx als basis, zodat
-// lopende streams en ondertitelextracties stoppen bij het afsluiten.
+// newServer creates an http.Server. Requests get ctx as their base, so
+// running streams and subtitle extractions stop on shutdown.
 func newServer(ctx context.Context, port int, h http.Handler, tlsCfg *tls.Config, log *slog.Logger, name string) *http.Server {
 	return &http.Server{
 		Addr:              ":" + strconv.Itoa(port),

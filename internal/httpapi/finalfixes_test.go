@@ -18,7 +18,7 @@ func playBody(item int64, sub int) map[string]any {
 	return map[string]any{"itemId": item, "subtitleIndex": sub}
 }
 
-// C2: hardware met alleen H.264 krijgt nooit een HEVC-omzetting.
+// C2: hardware with only H.264 never gets an HEVC transcode.
 func TestPlayHEVCOnlyWithHEVCHardware(t *testing.T) {
 	for _, tc := range []struct {
 		hw   hw.Hardware
@@ -30,26 +30,26 @@ func TestPlayHEVCOnlyWithHEVCHardware(t *testing.T) {
 	} {
 		e := newEnv(t, withHardware(tc.hw))
 		_, sesTok, _ := e.tvSession()
-		item, _ := e.film("Alpha", probeH264, "")
-		// PGS inbranden dwingt video omzetten af.
+		item, _ := e.movie("Alpha", probeH264, "")
+		// Burning in PGS forces a video transcode.
 		wantStatus(t, e.do(e.tv, "POST", "/api/v1/play", playBody(item, 3), withBearer(sesTok)), 200)
 		call := e.player.lastCall(t)
 		if call.d.Method != "video" || call.d.VideoCodec != tc.want {
-			t.Errorf("%+v: methode %q codec %q, wil video %q", tc.hw, call.d.Method, call.d.VideoCodec, tc.want)
+			t.Errorf("%+v: method %q codec %q, want video %q", tc.hw, call.d.Method, call.d.VideoCodec, tc.want)
 		}
 	}
 }
 
-// C1: volle transcodemap → 507 met Nederlandse uitleg.
+// C1: full transcode folder → 507 with transcode_dir_full.
 func TestPlayNoSpace(t *testing.T) {
 	e := newEnv(t)
 	_, sesTok, _ := e.tvSession()
-	item, _ := e.film("Alpha", probeH264, "")
+	item, _ := e.movie("Alpha", probeH264, "")
 	e.player.startErr = play.ErrNoSpace
 	w := e.do(e.tv, "POST", "/api/v1/play", map[string]any{"itemId": item}, withBearer(sesTok))
 	wantStatus(t, w, http.StatusInsufficientStorage)
-	if f := wantFout(t, w); !strings.Contains(f, "te weinig ruimte in de transcodemap") {
-		t.Fatalf("fout = %q", f)
+	if f := wantError(t, w, "transcode_dir_full"); !strings.Contains(f, "not enough space in the transcode folder") {
+		t.Fatalf("error = %q", f)
 	}
 }
 
@@ -72,124 +72,122 @@ func failureCounts(t *testing.T, e *env) map[string]int {
 	return out
 }
 
-// I2: faalt ffmpeg op de server, dan meteen één keer opnieuw met de
-// volgende zwaardere stap; werkt die, dan wordt de stap onthouden.
+// I2: if ffmpeg fails on the server, retry once right away with the next
+// heavier step; if that works, the step is remembered.
 func TestPlayServerFailureRetriesHeavier(t *testing.T) {
 	e := newEnv(t)
 	_, sesTok, _ := e.tvSession()
-	item, _ := e.film("Alpha", probeH264, "")
-	e.player.readyErrs = []error{errors.New("ffmpeg: aac in fmp4 mislukt")}
+	item, _ := e.movie("Alpha", probeH264, "")
+	e.player.readyErrs = []error{errors.New("ffmpeg: aac in fmp4 failed")}
 	p := e.play(sesTok, item, 0)
 	if n := e.player.startCount(); n != 2 {
-		t.Fatalf("starts = %d, wil 2", n)
+		t.Fatalf("starts = %d, want 2", n)
 	}
 	first, second := e.player.calls[0].d, e.player.calls[1].d
-	if first.Method != "ompakken" || second.Method != "audio" {
-		t.Fatalf("methodes = %q, %q", first.Method, second.Method)
+	if first.Method != "remux" || second.Method != "audio" {
+		t.Fatalf("methods = %q, %q", first.Method, second.Method)
 	}
 	if p.Decision.Method != "audio" || p.SessionID != "sessc" {
-		t.Fatalf("antwoord = %+v", p)
+		t.Fatalf("response = %+v", p)
 	}
 	if len(e.player.stopped) != 1 || e.player.stopped[0] != "sessb" {
-		t.Fatalf("gestopt = %v", e.player.stopped)
+		t.Fatalf("stopped = %v", e.player.stopped)
 	}
-	// Op de server mislukt is zeker: meteen count 2, dus de volgende keer direct audio.
+	// A failure on the server is certain: count 2 right away, so next time audio directly.
 	if got := failureCounts(t, e); len(got) != 1 || got["audio-aac"] != 2 {
-		t.Fatalf("faalsignaturen = %v", got)
+		t.Fatalf("failure signatures = %v", got)
 	}
 	e.play(sesTok, item, 0)
 	if d := e.player.lastCall(t).d; d.Method != "audio" {
-		t.Fatalf("volgende keer methode = %q", d.Method)
+		t.Fatalf("next time method = %q", d.Method)
 	}
 }
 
-// Faalt ook de zwaardere stap, dan ligt het aan het bestand: 502 en niets onthouden.
+// If the heavier step fails too, the file is to blame: 502 and nothing remembered.
 func TestPlayServerFailureRetryAlsoFails(t *testing.T) {
 	e := newEnv(t)
 	_, sesTok, _ := e.tvSession()
-	item, _ := e.film("Alpha", probeH264, "")
-	e.player.readyErr = errors.New("kapot bestand")
+	item, _ := e.movie("Alpha", probeH264, "")
+	e.player.readyErr = errors.New("broken file")
 	w := e.do(e.tv, "POST", "/api/v1/play", map[string]any{"itemId": item}, withBearer(sesTok))
 	wantStatus(t, w, http.StatusBadGateway)
-	if f := wantFout(t, w); !strings.Contains(f, "afspelen kon niet worden gestart") {
-		t.Fatalf("fout = %q", f)
+	if f := wantError(t, w, "ffmpeg_failed"); !strings.Contains(f, "playback could not be started") {
+		t.Fatalf("error = %q", f)
 	}
 	if got := failureCounts(t, e); len(got) != 0 {
-		t.Fatalf("faalsignaturen = %v, wil geen", got)
+		t.Fatalf("failure signatures = %v, want none", got)
 	}
 }
 
-// Is er geen zwaardere stap (video H.264 en audio al omgezet), dan geen nieuwe poging.
+// If there is no heavier step (video H.264 and audio already transcoded), no new attempt.
 func TestPlayServerFailureNoHeavierStep(t *testing.T) {
 	e := newEnv(t)
 	devTok, sesTok, _ := e.tvSession()
-	// Geen h264 en geen aac: video wordt H.264 (cpu) en audio stereo aac.
+	// No h264 and no aac: video becomes H.264 (cpu) and audio stereo aac.
 	wantStatus(t, e.do(e.tv, "PUT", "/api/v1/capabilities", map[string]any{"video": []string{"vp9"}, "audio": []string{"opus"}}, withBearer(devTok)), 200)
-	item, _ := e.film("Alpha", probeH264, "")
-	e.player.readyErr = errors.New("encoder kapot")
+	item, _ := e.movie("Alpha", probeH264, "")
+	e.player.readyErr = errors.New("encoder broken")
 	w := e.do(e.tv, "POST", "/api/v1/play", map[string]any{"itemId": item}, withBearer(sesTok))
 	wantStatus(t, w, http.StatusBadGateway)
 	if n := e.player.startCount(); n != 1 {
-		t.Fatalf("starts = %d, wil 1", n)
+		t.Fatalf("starts = %d, want 1", n)
 	}
 }
 
-// I2: /failed zonder signatuur (al de zwaarste stap) → 409.
+// I2: /failed without a signature (already the heaviest step) → 409.
 func TestPlayFailedNoHeavierStep(t *testing.T) {
 	e := newEnv(t)
 	_, sesTok, _ := e.tvSession()
-	item, _ := e.film("Alpha", probeH264, "")
-	w := e.do(e.tv, "POST", "/api/v1/play", playBody(item, 3), withBearer(sesTok)) // inbranden → video h264
+	item, _ := e.movie("Alpha", probeH264, "")
+	w := e.do(e.tv, "POST", "/api/v1/play", playBody(item, 3), withBearer(sesTok)) // burn-in → video h264
 	wantStatus(t, w, 200)
 	p := decodeBody[playResp](t, w)
 	w = e.do(e.tv, "POST", "/api/v1/play/"+p.SessionID+"/failed", map[string]string{"stage": "video"}, withBearer(sesTok))
 	wantStatus(t, w, http.StatusConflict)
-	if f := wantFout(t, w); f != "geen zwaardere afspeelstap beschikbaar" {
-		t.Fatalf("fout = %q", f)
-	}
+	wantError(t, w, "no_heavier_step")
 }
 
-// I1: keepalive en voortgang met sessionId houden de sessie in leven.
+// I1: keepalive and progress with sessionId keep the session alive.
 func TestKeepaliveRefreshesSession(t *testing.T) {
 	e := newEnv(t)
 	devTok, sesTok, _ := e.tvSession()
-	item, _ := e.film("Alpha", probeH264, "")
+	item, _ := e.movie("Alpha", probeH264, "")
 	p := e.play(sesTok, item, 0)
 
 	before := e.player.getCount(p.SessionID)
 	wantStatus(t, e.do(e.tv, "POST", "/api/v1/play/"+p.SessionID+"/keepalive", nil, withBearer(sesTok)), http.StatusNoContent)
 	if e.player.getCount(p.SessionID) != before+1 {
-		t.Fatal("keepalive heeft de sessie niet aangeraakt")
+		t.Fatal("keepalive did not touch the session")
 	}
-	// Ander profiel: niet zijn sessie.
+	// Another profile: not its session.
 	other := e.selectProfile(devTok, e.profile("Bob", false))
 	wantStatus(t, e.do(e.tv, "POST", "/api/v1/play/"+p.SessionID+"/keepalive", nil, withBearer(other)), http.StatusNotFound)
 
-	// Voortgang met sessionId raakt de sessie ook aan.
+	// Progress with sessionId touches the session too.
 	before = e.player.getCount(p.SessionID)
 	wantStatus(t, e.do(e.tv, "PUT", "/api/v1/progress/"+itoa(item),
 		map[string]any{"positionS": 100, "durationS": 6000, "sessionId": p.SessionID}, withBearer(sesTok)), http.StatusNoContent)
 	if e.player.getCount(p.SessionID) != before+1 {
-		t.Fatal("voortgang met sessionId heeft de sessie niet aangeraakt")
+		t.Fatal("progress with sessionId did not touch the session")
 	}
-	// Een vreemde sessie bij de voortgang wordt genegeerd (en raakt niets aan).
+	// A foreign session with the progress is ignored (and touches nothing).
 	before = e.player.getCount(p.SessionID)
 	wantStatus(t, e.do(e.tv, "PUT", "/api/v1/progress/"+itoa(item),
 		map[string]any{"positionS": 100, "durationS": 6000, "sessionId": p.SessionID}, withBearer(other)), http.StatusNoContent)
 	if e.player.getCount(p.SessionID) != before {
-		t.Fatal("voortgang van een ander profiel raakte de sessie aan")
+		t.Fatal("progress of another profile touched the session")
 	}
 
-	// Al gestopt bij de speler → 404.
+	// Already stopped at the player → 404.
 	e.player.Stop(p.SessionID)
 	wantStatus(t, e.do(e.tv, "POST", "/api/v1/play/"+p.SessionID+"/keepalive", nil, withBearer(sesTok)), http.StatusNotFound)
 }
 
-// I3: storingen per apparaat bekijken en wissen.
+// I3: view and clear failures per device.
 func TestAdminDeviceFailures(t *testing.T) {
 	e := newEnv(t)
 	_, sesTok, _ := e.tvSession()
-	item, _ := e.film("Alpha", probeH264, "")
+	item, _ := e.movie("Alpha", probeH264, "")
 	p := e.play(sesTok, item, 0)
 	wantStatus(t, e.do(e.tv, "POST", "/api/v1/play/"+p.SessionID+"/failed", map[string]string{"stage": "audio"}, withBearer(sesTok)), http.StatusNoContent)
 	var devID int64
@@ -206,21 +204,21 @@ func TestAdminDeviceFailures(t *testing.T) {
 	}](t, w)
 	if len(list) != 1 || list[0].Signature != "audio-aac" || list[0].Count != 1 ||
 		list[0].LastFailedAt == nil || !list[0].LastFailedAt.Equal(e.clock.now()) {
-		t.Fatalf("storingen = %s", w.Body)
+		t.Fatalf("failures = %s", w.Body)
 	}
 	wantStatus(t, e.adminDo("DELETE", path, nil), http.StatusNoContent)
 	w = e.adminDo("GET", path, nil)
 	wantStatus(t, w, 200)
 	if strings.TrimSpace(w.Body.String()) != "[]" {
-		t.Fatalf("na wissen = %s", w.Body)
+		t.Fatalf("after clearing = %s", w.Body)
 	}
 	wantStatus(t, e.adminDo("GET", "/devices/999/failures", nil), http.StatusNotFound)
 	wantStatus(t, e.adminDo("DELETE", "/devices/999/failures", nil), http.StatusNotFound)
-	// Zonder beheercookie geen toegang.
+	// No access without the admin cookie.
 	wantStatus(t, e.do(e.admin, "GET", "/admin/api/v1"+path, nil), http.StatusUnauthorized)
 }
 
-// I4: een afgebroken verzoek breekt de hardwaretest niet af en slaat geen "cpu" op.
+// I4: an aborted request does not abort the hardware test and stores no "cpu".
 func TestHardwareRetestSurvivesCanceledRequest(t *testing.T) {
 	e := newEnv(t, func(c *Config) {
 		c.RetestHardware = func(ctx context.Context) hw.Hardware {
@@ -236,10 +234,10 @@ func TestHardwareRetestSurvivesCanceledRequest(t *testing.T) {
 	var saved string
 	e.db.QueryRow(`SELECT value FROM settings WHERE key = 'hardware'`).Scan(&saved)
 	if !strings.Contains(saved, `"kind":"vaapi"`) {
-		t.Fatalf("opgeslagen = %q", saved)
+		t.Fatalf("stored = %q", saved)
 	}
 	if e.api.currentHardware().Kind != "vaapi" {
-		t.Fatalf("actuele hardware = %+v", e.api.currentHardware())
+		t.Fatalf("current hardware = %+v", e.api.currentHardware())
 	}
 }
 
@@ -255,18 +253,18 @@ func TestHardwareRetestTimeoutKeepsOld(t *testing.T) {
 	})
 	w := e.adminDo("POST", "/hardware/test", map[string]string{})
 	wantStatus(t, w, http.StatusGatewayTimeout)
-	wantFout(t, w)
+	wantError(t, w, "hardware_test_timeout")
 	var n int
 	e.db.QueryRow(`SELECT COUNT(*) FROM settings WHERE key = 'hardware'`).Scan(&n)
 	if n != 0 {
-		t.Fatal("hardware opgeslagen na time-out")
+		t.Fatal("hardware stored after timeout")
 	}
 	if e.api.currentHardware().Kind != "cpu" || !e.api.currentHardware().H264 {
-		t.Fatalf("actuele hardware gewijzigd: %+v", e.api.currentHardware())
+		t.Fatalf("current hardware changed: %+v", e.api.currentHardware())
 	}
 }
 
-// M2: een lege video- of audiolijst betekent de standaard voor dat deel.
+// M2: an empty video or audio list means the default for that part.
 func TestCapabilitiesEmptyListsUseDefaults(t *testing.T) {
 	e := newEnv(t)
 	devTok, _, _ := e.tvSession()

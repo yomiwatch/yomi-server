@@ -2,7 +2,9 @@ package db
 
 import (
 	"database/sql"
+	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -23,7 +25,7 @@ func TestOpenCreatesTables(t *testing.T) {
 	for _, tbl := range []string{"settings", "libraries", "items", "files", "profiles", "devices", "progress", "favorites", "play_failures", "pairing_codes", "schema_version"} {
 		var n int
 		if err := d.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, tbl).Scan(&n); err != nil || n != 1 {
-			t.Errorf("tabel %s ontbreekt (n=%d, err=%v)", tbl, n, err)
+			t.Errorf("table %s missing (n=%d, err=%v)", tbl, n, err)
 		}
 	}
 }
@@ -56,11 +58,11 @@ func TestReopenDoesNotMigrateAgain(t *testing.T) {
 	}
 	defer d.Close()
 	if n, rows := version(t, d); n != len(migrations) || rows != 1 {
-		t.Fatalf("versie=%d rijen=%d, verwacht %d/1", n, rows, len(migrations))
+		t.Fatalf("version=%d rows=%d, want %d/1", n, rows, len(migrations))
 	}
 	var v string
 	if err := d.QueryRow(`SELECT value FROM settings WHERE key='a'`).Scan(&v); err != nil || v != "b" {
-		t.Fatalf("data verloren: %q %v", v, err)
+		t.Fatalf("data lost: %q %v", v, err)
 	}
 }
 
@@ -72,9 +74,9 @@ func TestDeleteSeriesCascades(t *testing.T) {
 	defer d.Close()
 	stmts := []string{
 		`INSERT INTO libraries(id,kind,path) VALUES(1,'series','/media/s')`,
-		`INSERT INTO items(id,kind,library_id,title) VALUES(1,'serie',1,'S')`,
-		`INSERT INTO items(id,kind,parent_id,library_id,title,season) VALUES(2,'seizoen',1,1,'S1',1)`,
-		`INSERT INTO items(id,kind,parent_id,library_id,title,season,episode) VALUES(3,'aflevering',2,1,'E1',1,1)`,
+		`INSERT INTO items(id,kind,library_id,title) VALUES(1,'series',1,'S')`,
+		`INSERT INTO items(id,kind,parent_id,library_id,title,season) VALUES(2,'season',1,1,'S1',1)`,
+		`INSERT INTO items(id,kind,parent_id,library_id,title,season,episode) VALUES(3,'episode',2,1,'E1',1,1)`,
 		`INSERT INTO files(id,item_id,path,size,mtime) VALUES(1,3,'/media/s/e1.mkv',1,1)`,
 		`INSERT INTO profiles(id,name) VALUES(1,'p')`,
 		`INSERT INTO progress(profile_id,item_id,position_s,duration_s,updated_at) VALUES(1,3,1,2,3)`,
@@ -92,7 +94,7 @@ func TestDeleteSeriesCascades(t *testing.T) {
 		var n int
 		d.QueryRow(`SELECT COUNT(*) FROM ` + tbl).Scan(&n)
 		if n != 0 {
-			t.Errorf("%s: %d rijen over", tbl, n)
+			t.Errorf("%s: %d rows left", tbl, n)
 		}
 	}
 }
@@ -106,7 +108,7 @@ func TestMigrationV2PairingAndSessions(t *testing.T) {
 	stmts := []string{
 		`INSERT INTO devices(id,name,token_hash) VALUES(1,'tv','h1')`,
 		`INSERT INTO profiles(id,name) VALUES(1,'p')`,
-		`INSERT INTO pairing_codes(code,source,expires_at) VALUES('ABCDEF','lokaal',1)`,
+		`INSERT INTO pairing_codes(code,source,expires_at) VALUES('ABCDEF','local',1)`,
 		`INSERT INTO session_tokens(token_hash,device_id,profile_id,created_at,last_seen) VALUES('s1',1,1,1,1)`,
 	}
 	for _, s := range stmts {
@@ -119,7 +121,7 @@ func TestMigrationV2PairingAndSessions(t *testing.T) {
 		t.Fatalf("approved=%d used=%d err=%v", approved, used, err)
 	}
 	if _, err := d.Exec(`INSERT INTO session_tokens(token_hash,device_id,profile_id) VALUES('s1',1,1)`); err == nil {
-		t.Fatal("dubbele token_hash toegestaan")
+		t.Fatal("duplicate token_hash allowed")
 	}
 	if _, err := d.Exec(`DELETE FROM devices WHERE id=1`); err != nil {
 		t.Fatal(err)
@@ -127,6 +129,139 @@ func TestMigrationV2PairingAndSessions(t *testing.T) {
 	var n int
 	d.QueryRow(`SELECT COUNT(*) FROM session_tokens`).Scan(&n)
 	if n != 0 {
-		t.Fatalf("sessietokens niet verwijderd met apparaat: %d", n)
+		t.Fatalf("session tokens not removed with device: %d", n)
+	}
+}
+
+// openAt opens a database migrated only up to version n, for testing a
+// later migration on existing data.
+func openAt(t *testing.T, path string, n int) *sql.DB {
+	t.Helper()
+	d, err := sql.Open("sqlite", path+"?_pragma=foreign_keys(1)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.SetMaxOpenConns(1)
+	if _, err := d.Exec(`CREATE TABLE schema_version (version INTEGER NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range migrations[:n] {
+		if _, err := d.Exec(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := d.Exec(`INSERT INTO schema_version(version) VALUES(?)`, n); err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func TestMigrationV4EnglishValues(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "yomi.db")
+	old := openAt(t, path, 3)
+	stmts := []string{
+		`INSERT INTO libraries(id,kind,path) VALUES(1,'films','/media/f'),(2,'series','/media/s')`,
+		`INSERT INTO items(id,kind,library_id,title,sort_title,status) VALUES(1,'film',1,'Dune','dune','ok')`,
+		`INSERT INTO items(id,kind,library_id,title,sort_title,status) VALUES(2,'film',1,'X','x','niet_herkend')`,
+		`INSERT INTO items(id,kind,library_id,title,sort_title,status) VALUES(3,'serie',2,'Onbekend','onbekend','niet_herkend')`,
+		`INSERT INTO items(id,kind,parent_id,library_id,title,sort_title,season) VALUES(4,'seizoen',3,2,'Seizoen 2','seizoen 2',2)`,
+		`INSERT INTO items(id,kind,parent_id,library_id,title,sort_title,season,episode,status) VALUES(5,'aflevering',4,2,'Aflevering 7','aflevering 7',2,7,'probleem')`,
+		`INSERT INTO items(id,kind,parent_id,library_id,title,sort_title,season,episode,tmdb_id) VALUES(6,'aflevering',4,2,'Aflevering 8','aflevering 8',2,8,99)`,
+		`INSERT INTO files(id,item_id,path,problem) VALUES(1,5,'/media/s/a.mkv','Bestand kon niet worden onderzocht: exit status 1')`,
+		`INSERT INTO files(id,item_id,path,problem) VALUES(2,1,'/media/f/b.mkv','Geen videospoor gevonden')`,
+		`INSERT INTO profiles(id,name) VALUES(1,'p')`,
+		`INSERT INTO progress(profile_id,item_id,position_s,duration_s,updated_at) VALUES(1,5,1,2,3)`,
+		`INSERT INTO favorites(profile_id,item_id,added_at) VALUES(1,1,3)`,
+		`INSERT INTO devices(id,name,token_hash) VALUES(1,'tv','h1')`,
+		`INSERT INTO pairing_codes(code,source,expires_at,device_id,approved,used) VALUES('ABCDEF','lokaal',9,1,1,1),('GHJKMN','connect',9,NULL,1,0)`,
+	}
+	for _, s := range stmts {
+		if _, err := old.Exec(s); err != nil {
+			t.Fatalf("%s: %v", s, err)
+		}
+	}
+	old.Close()
+
+	d, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if n, _ := version(t, d); n != 4 {
+		t.Fatalf("version = %d, want 4", n)
+	}
+	var libs string
+	d.QueryRow(`SELECT group_concat(kind, ',') FROM (SELECT kind FROM libraries ORDER BY id)`).Scan(&libs)
+	if libs != "movies,series" {
+		t.Errorf("library kinds = %q", libs)
+	}
+	want := []string{
+		"1 movie ok Dune dune",
+		"2 movie unrecognized X x",
+		"3 series unrecognized Unknown unknown",
+		"4 season ok Season 2 season 2",
+		"5 episode problem Episode 7 episode 7",
+		"6 episode ok Aflevering 8 aflevering 8", // matched on TMDB: title kept
+	}
+	rows, err := d.Query(`SELECT id, kind, status, title, sort_title FROM items ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for rows.Next() {
+		var id int
+		var kind, status, title, sortTitle string
+		rows.Scan(&id, &kind, &status, &title, &sortTitle)
+		got = append(got, fmt.Sprintf("%d %s %s %s %s", id, kind, status, title, sortTitle))
+	}
+	rows.Close()
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("items:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	var p1, p2 string
+	d.QueryRow(`SELECT problem FROM files WHERE id = 1`).Scan(&p1)
+	d.QueryRow(`SELECT problem FROM files WHERE id = 2`).Scan(&p2)
+	if p1 != "File could not be probed: exit status 1" || p2 != "No video stream found" {
+		t.Errorf("problems = %q, %q", p1, p2)
+	}
+	var src string
+	var approved, used, dev int
+	if err := d.QueryRow(`SELECT source, approved, used, device_id FROM pairing_codes WHERE code = 'ABCDEF'`).Scan(&src, &approved, &used, &dev); err != nil ||
+		src != "local" || approved != 1 || used != 1 || dev != 1 {
+		t.Errorf("pairing code: %q %d %d %d %v", src, approved, used, dev, err)
+	}
+	// The old values are rejected now.
+	for _, s := range []string{
+		`INSERT INTO libraries(kind,path) VALUES('films','/x')`,
+		`INSERT INTO items(kind,library_id) VALUES('film',1)`,
+		`INSERT INTO items(kind,library_id,status) VALUES('movie',1,'probleem')`,
+		`INSERT INTO pairing_codes(code,source,expires_at) VALUES('PQRSTU','lokaal',1)`,
+	} {
+		if _, err := d.Exec(s); err == nil {
+			t.Errorf("accepted: %s", s)
+		}
+	}
+	// Foreign keys are on again and still cascade after the rebuild.
+	var fk int
+	if d.QueryRow(`PRAGMA foreign_keys`).Scan(&fk); fk != 1 {
+		t.Fatalf("foreign_keys = %d", fk)
+	}
+	if _, err := d.Exec(`DELETE FROM libraries WHERE id = 2`); err != nil {
+		t.Fatal(err)
+	}
+	for tbl, want := range map[string]int{"items": 2, "files": 1, "progress": 0, "favorites": 1} {
+		var n int
+		d.QueryRow(`SELECT COUNT(*) FROM ` + tbl).Scan(&n)
+		if n != want {
+			t.Errorf("%s: %d rows, want %d", tbl, n, want)
+		}
+	}
+	if _, err := d.Exec(`DELETE FROM devices WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	var devID sql.NullInt64
+	d.QueryRow(`SELECT device_id FROM pairing_codes WHERE code = 'ABCDEF'`).Scan(&devID)
+	if devID.Valid {
+		t.Error("pairing_codes.device_id not set to NULL with the device")
 	}
 }

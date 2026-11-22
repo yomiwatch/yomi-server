@@ -16,29 +16,30 @@ func TestPick(t *testing.T) {
 		want  int64
 		ok    bool
 	}{
-		{"exact titel en jaar", "Dune", 1984, 1, true},
-		{"hoofdletters en leestekens", "dune.", 2021, 2, true},
-		{"jaar plus een", "Dune", 2022, 2, true},
-		{"jaar min een", "Dune", 1983, 1, true},
-		{"originele titel", "Dune", 2000, 4, true},
-		{"zonder jaar: populairste met titel", "Dune", 0, 2, true},
-		{"geen titelmatch: populairste", "Iets anders", 1990, 3, true},
-		{"titel klopt, jaar ver weg: populairste met titel", "Dune", 1950, 2, true},
+		{"exact title and year", "Dune", 1984, 1, true},
+		{"case and punctuation", "dune.", 2021, 2, true},
+		{"year plus one", "Dune", 2022, 2, true},
+		{"year minus one", "Dune", 1983, 1, true},
+		{"original title", "Dune", 2000, 4, true},
+		{"without year: most popular with title", "Dune", 0, 2, true},
+		{"no title match: most popular", "Something else", 1990, 3, true},
+		{"title matches, year far off: most popular with title", "Dune", 1950, 2, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			got, ok := Pick(res, tc.title, tc.year)
 			if ok != tc.ok || got.ID != tc.want {
-				t.Fatalf("Pick = %d %v, wil %d %v", got.ID, ok, tc.want, tc.ok)
+				t.Fatalf("Pick = %d %v, want %d %v", got.ID, ok, tc.want, tc.ok)
 			}
 		})
 	}
 	if _, ok := Pick(nil, "Dune", 2021); ok {
-		t.Fatal("geen resultaten moet niet herkend geven")
+		t.Fatal("no results must give unrecognized")
 	}
 }
 
 func TestSortTitle(t *testing.T) {
+	// Dutch titles: Dutch articles are stripped too (metadata is nl-NL).
 	for in, want := range map[string]string{
 		"De Avonden":    "avonden",
 		"Het Diner":     "diner",
@@ -51,7 +52,7 @@ func TestSortTitle(t *testing.T) {
 		"Amélie":        "amélie",
 	} {
 		if got := SortTitle(in); got != want {
-			t.Errorf("SortTitle(%q) = %q, wil %q", in, got, want)
+			t.Errorf("SortTitle(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

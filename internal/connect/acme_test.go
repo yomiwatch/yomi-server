@@ -30,33 +30,33 @@ func TestDNSProvider(t *testing.T) {
 	p := &dnsProvider{client: func() (challenger, error) { return f, nil }}
 	ctx := t.Context()
 	recs := []libdns.Record{
-		libdns.RR{Type: "TXT", Name: "_acme-challenge.abc.s", Data: "waarde1", TTL: time.Minute},
-		libdns.TXT{Name: "_acme-challenge.abc", Text: "waarde2"},
-		libdns.RR{Type: "TXT", Name: "iets-anders", Data: "x"},
+		libdns.RR{Type: "TXT", Name: "_acme-challenge.abc.s", Data: "value1", TTL: time.Minute},
+		libdns.TXT{Name: "_acme-challenge.abc", Text: "value2"},
+		libdns.RR{Type: "TXT", Name: "something-else", Data: "x"},
 		libdns.RR{Type: "A", Name: "_acme-challenge", Data: "192.168.1.2"},
 	}
 	got, err := p.AppendRecords(ctx, "yomi.watch.", recs)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 2 || len(f.set) != 2 || f.set[0] != "waarde1" || f.set[1] != "waarde2" {
-		t.Fatalf("toegevoegd %v, gezet %v", got, f.set)
+	if len(got) != 2 || len(f.set) != 2 || f.set[0] != "value1" || f.set[1] != "value2" {
+		t.Fatalf("added %v, set %v", got, f.set)
 	}
 	got, err = p.DeleteRecords(ctx, "yomi.watch.", recs)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 2 || len(f.cleared) != 2 || f.cleared[0] != "waarde1" || f.cleared[1] != "waarde2" {
-		t.Fatalf("verwijderd %v, gewist %v", got, f.cleared)
+	if len(got) != 2 || len(f.cleared) != 2 || f.cleared[0] != "value1" || f.cleared[1] != "value2" {
+		t.Fatalf("deleted %v, cleared %v", got, f.cleared)
 	}
 
-	f.err = errors.New("stuk")
+	f.err = errors.New("broken")
 	if _, err := p.AppendRecords(ctx, "yomi.watch.", recs[:1]); err == nil {
-		t.Fatal("verwachtte fout")
+		t.Fatal("expected an error")
 	}
-	p.client = func() (challenger, error) { return nil, errors.New("niet geregistreerd") }
+	p.client = func() (challenger, error) { return nil, errors.New("not registered") }
 	if _, err := p.AppendRecords(ctx, "yomi.watch.", recs[:1]); err == nil {
-		t.Fatal("verwachtte fout zonder client")
+		t.Fatal("expected an error without a client")
 	}
 }
 
@@ -68,7 +68,7 @@ func TestCertConfig(t *testing.T) {
 		cache.Stop()
 		fs, ok := cfg.Storage.(*certmagic.FileStorage)
 		if !ok || fs.Path != "/cfg/certs" {
-			t.Fatalf("opslag %#v", cfg.Storage)
+			t.Fatalf("storage %#v", cfg.Storage)
 		}
 		want := certmagic.LetsEncryptProductionCA
 		if staging {
@@ -78,12 +78,12 @@ func TestCertConfig(t *testing.T) {
 			t.Fatalf("issuer %+v", iss)
 		}
 		if sol, ok := iss.DNS01Solver.(*certmagic.DNS01Solver); !ok || sol.DNSProvider != p {
-			t.Fatal("dns-01-oplosser ontbreekt")
+			t.Fatal("dns-01 solver missing")
 		}
 	}
 }
 
-func TestTLSConfigBeheertNaam(t *testing.T) {
+func TestTLSConfigManagesName(t *testing.T) {
 	e := newEnv(t)
 	e.cfg.AdvertiseIP = "10.0.0.2"
 	var managed []string
@@ -93,7 +93,7 @@ func TestTLSConfigBeheertNaam(t *testing.T) {
 		return nil
 	}
 	if _, err := s.TLSConfig(t.Context()); err == nil {
-		t.Fatal("TLSConfig vóór Start: verwachtte fout")
+		t.Fatal("TLSConfig before Start: expected an error")
 	}
 	if err := s.Start(t.Context()); err != nil {
 		t.Fatal(err)
@@ -103,6 +103,6 @@ func TestTLSConfigBeheertNaam(t *testing.T) {
 		t.Fatalf("%v, %v", tc, err)
 	}
 	if len(managed) != 1 || managed[0] != "srv1.s.yomi.watch" {
-		t.Fatalf("beheerde namen %v", managed)
+		t.Fatalf("managed names %v", managed)
 	}
 }

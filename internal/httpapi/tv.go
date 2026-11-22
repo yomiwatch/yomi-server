@@ -9,19 +9,20 @@ import (
 	"strings"
 	"time"
 
+	"github.com/flowan/yomi-server/internal/apierr"
 	"github.com/flowan/yomi-server/internal/auth"
 	"github.com/flowan/yomi-server/internal/play"
 )
 
 const (
-	requestLimit      = 5 // POST /devices/request per IP per minuut
+	requestLimit      = 5 // POST /devices/request per IP per minute
 	defaultDeviceName = "Tv"
 	defaultServerName = "Yomi"
 	maxCapEntries     = 32
 )
 
-// TVHandler geeft de handler van de tv-API (/api/v1/...), inclusief CORS
-// en Private Network Access.
+// TVHandler returns the handler of the TV API (/api/v1/...), including
+// CORS and Private Network Access.
 func (a *API) TVHandler() http.Handler {
 	mux := http.NewServeMux()
 	dev := func(h http.HandlerFunc) http.Handler { return a.auth.RequireDevice(h) }
@@ -46,20 +47,20 @@ func (a *API) TVHandler() http.Handler {
 	mux.Handle("POST /api/v1/play/{session}/failed", ses(a.playFailed))
 	mux.Handle("POST /api/v1/play/{session}/keepalive", ses(a.keepalive))
 	mux.Handle("DELETE /api/v1/play/{session}", ses(a.stopPlay))
-	// Token in de URL: HLS-spelers en <track> sturen geen headers mee.
+	// Token in the URL: HLS players and <track> send no headers.
 	mux.HandleFunc("GET /api/v1/stream/{token}/{session}/{file}", a.stream)
 	mux.HandleFunc("GET /api/v1/subtitles/{fileId}/{name}", a.subtitles)
 	mux.HandleFunc("GET /api/v1/images/{key}", a.image)
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		writeError(w, http.StatusNotFound, "niet gevonden")
+		writeError(w, http.StatusNotFound, apierr.CodeNotFound, "not found")
 	})
 	return cors(mux)
 }
 
 func (a *API) deviceRequest(w http.ResponseWriter, r *http.Request) {
 	if !a.requestLimit.hit(a.tvClientIP(r), requestLimit, a.now()) {
-		writeError(w, http.StatusTooManyRequests, "te veel aanvragen, probeer het over een minuut opnieuw")
+		writeError(w, http.StatusTooManyRequests, apierr.CodeRateLimited, "too many requests, try again in a minute")
 		return
 	}
 	var body struct {
@@ -91,16 +92,16 @@ func (a *API) deviceExchange(w http.ResponseWriter, r *http.Request) {
 	tok, err := a.auth.Exchange(r.Context(), body.Code, body.DeviceName, a.tvClientIP(r))
 	switch {
 	case errors.Is(err, auth.ErrTooManyAttempts):
-		writeError(w, http.StatusTooManyRequests, err.Error())
+		writeError(w, http.StatusTooManyRequests, apierr.CodeRateLimited, err.Error())
 		return
 	case errors.Is(err, auth.ErrInvalidCode):
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeError(w, http.StatusBadRequest, apierr.CodeInvalidPairingCode, err.Error())
 		return
 	case err != nil:
 		a.internal(w, err)
 		return
 	}
-	// Connect-codes hebben geen naam; zonder naam heet het apparaat "Tv".
+	// Connect codes have no name; without a name the device is called "Tv".
 	if id, err := a.auth.AuthenticateToken(r.Context(), tok); err == nil {
 		a.db.ExecContext(r.Context(), `UPDATE devices SET name = ? WHERE id = ? AND name = ''`, defaultDeviceName, id.DeviceID)
 	}
@@ -167,11 +168,11 @@ func (a *API) selectProfile(w http.ResponseWriter, r *http.Request) {
 	tok, err := a.auth.SelectProfile(r.Context(), d.ID, id, body.Pin)
 	switch {
 	case errors.Is(err, auth.ErrUnknownProfile):
-		writeError(w, http.StatusNotFound, err.Error())
+		writeError(w, http.StatusNotFound, apierr.CodeProfileNotFound, err.Error())
 	case errors.Is(err, auth.ErrWrongPIN):
-		writeError(w, http.StatusForbidden, err.Error())
+		writeError(w, http.StatusForbidden, apierr.CodeWrongPIN, err.Error())
 	case errors.Is(err, auth.ErrTooManyAttempts):
-		writeError(w, http.StatusTooManyRequests, err.Error())
+		writeError(w, http.StatusTooManyRequests, apierr.CodeTooManyPINAttempts, err.Error())
 	case err != nil:
 		a.internal(w, err)
 	default:
@@ -179,7 +180,7 @@ func (a *API) selectProfile(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// capsJSON is hoe de app capabilities stuurt en hoe ze bewaard worden.
+// capsJSON is how the app sends capabilities and how they are stored.
 type capsJSON struct {
 	Video       []string `json:"video"`
 	Audio       []string `json:"audio"`
@@ -197,8 +198,8 @@ var codecAliases = map[string]string{
 	"mp4a": "aac", "dca": "dts",
 }
 
-// normalizeCodecs maakt codecnamen klein, zonder spaties, met vaste namen
-// voor bekende aliassen, ontdubbeld en begrensd.
+// normalizeCodecs makes codec names lower case, without spaces, with fixed
+// names for known aliases, deduplicated and capped.
 func normalizeCodecs(in []string) []string {
 	out := []string{}
 	for _, c := range in {
@@ -217,9 +218,9 @@ func normalizeCodecs(in []string) []string {
 	return out
 }
 
-// capsOrDefault normaliseert de codeclijsten; een lege lijst betekent de
-// standaard uit de tv-proef voor dat deel (een tv zonder video of audio
-// bestaat niet).
+// capsOrDefault normalises the codec lists; an empty list means the default
+// from the TV trial for that part (a TV without video or audio does not
+// exist).
 func capsOrDefault(video, audio []string) ([]string, []string) {
 	video, audio = normalizeCodecs(video), normalizeCodecs(audio)
 	def := play.DefaultCapabilities()
@@ -233,7 +234,7 @@ func capsOrDefault(video, audio []string) ([]string, []string) {
 }
 
 // putCapabilities: PUT /api/v1/capabilities {video, audio, hdr10, hlg,
-// dolbyVision, maxWidth}. Een lege video- of audiolijst = standaard.
+// dolbyVision, maxWidth}. An empty video or audio list = default.
 func (a *API) putCapabilities(w http.ResponseWriter, r *http.Request) {
 	d, _ := auth.DeviceFromContext(r.Context())
 	var c capsJSON
@@ -250,8 +251,8 @@ func (a *API) putCapabilities(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, c)
 }
 
-// deviceCapabilities geeft de bewaarde capabilities van een apparaat, of de
-// standaard uit de tv-proef.
+// deviceCapabilities returns a device's stored capabilities, or the default
+// from the TV trial.
 func (a *API) deviceCapabilities(ctx context.Context, deviceID int64) play.Capabilities {
 	var s string
 	a.db.QueryRowContext(ctx, `SELECT capabilities_json FROM devices WHERE id = ?`, deviceID).Scan(&s)

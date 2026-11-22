@@ -6,31 +6,31 @@ import (
 	"testing"
 )
 
-func TestIdentityEenmaligAangemaakt(t *testing.T) {
+func TestIdentityCreatedOnce(t *testing.T) {
 	dir := t.TempDir()
 	k1, id, err := LoadOrCreateIdentity(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if id != "" {
-		t.Fatalf("id vóór registratie %q, verwacht leeg", id)
+		t.Fatalf("id before registration %q, want empty", id)
 	}
 	if len(k1) == 0 {
-		t.Fatal("geen sleutel")
+		t.Fatal("no key")
 	}
 	st, err := os.Stat(filepath.Join(dir, "identity.key"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if st.Mode().Perm() != 0o600 {
-		t.Fatalf("rechten %v, verwacht 0600", st.Mode().Perm())
+		t.Fatalf("permissions %v, want 0600", st.Mode().Perm())
 	}
 	k2, _, err := LoadOrCreateIdentity(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !k1.Equal(k2) {
-		t.Fatal("sleutel niet hergebruikt")
+		t.Fatal("key not reused")
 	}
 
 	if err := saveIdentityID(dir, "srv123"); err != nil {
@@ -41,16 +41,16 @@ func TestIdentityEenmaligAangemaakt(t *testing.T) {
 		t.Fatal(err)
 	}
 	if id != "srv123" || !k1.Equal(k3) {
-		t.Fatalf("id %q, sleutel gelijk %v", id, k1.Equal(k3))
+		t.Fatalf("id %q, key equal %v", id, k1.Equal(k3))
 	}
 }
 
-func TestIdentityKapotteSleutel(t *testing.T) {
+func TestIdentityBrokenKey(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "identity.key"), []byte("rommel"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "identity.key"), []byte("garbage"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := LoadOrCreateIdentity(dir); err == nil {
-		t.Fatal("verwachtte fout bij onleesbare sleutel")
+		t.Fatal("expected an error for an unreadable key")
 	}
 }

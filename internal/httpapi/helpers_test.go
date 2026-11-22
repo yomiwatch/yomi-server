@@ -27,7 +27,7 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	passwordIterations = 1000 // snelle tests; TestPasswordIterationsDefault controleert de echte waarde
+	passwordIterations = 1000 // fast tests; TestPasswordIterationsDefault checks the real value
 	os.Exit(m.Run())
 }
 
@@ -44,7 +44,7 @@ const probeHEVC = `{"format":{"format_name":"matroska,webm","duration":"3000.0"}
 const probeNoVideo = `{"format":{"format_name":"matroska,webm","duration":"3000.0"},
 "streams":[{"index":0,"codec_type":"audio","codec_name":"aac","channels":2}]}`
 
-// --- nep-afhankelijkheden ---
+// --- fake dependencies ---
 
 type startCall struct {
 	path   string
@@ -62,7 +62,7 @@ type fakePlayer struct {
 	sessions map[string]*fakeStream
 	startErr error
 	readyErr error
-	// readyErrs geeft per Start (op volgorde) de fout van WaitReady; daarna geldt readyErr.
+	// readyErrs gives the WaitReady error per Start (in order); after that readyErr applies.
 	readyErrs []error
 	gets      []string
 }
@@ -130,7 +130,7 @@ func (p *fakePlayer) lastCall(t *testing.T) startCall {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if len(p.calls) == 0 {
-		t.Fatal("player.Start niet aangeroepen")
+		t.Fatal("player.Start not called")
 	}
 	return p.calls[len(p.calls)-1]
 }
@@ -197,7 +197,7 @@ func (f fakeImages) Path(key string) (string, bool) {
 	return "", false
 }
 
-// --- testomgeving ---
+// --- test environment ---
 
 type clock struct {
 	mu sync.Mutex
@@ -243,11 +243,17 @@ func newEnv(t *testing.T, opts ...func(*Config)) *env {
 	t.Cleanup(func() { d.Close() })
 	c := &clock{t: time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)}
 	a := auth.New(d, c.now)
+	// Resolved, so path checks behave the same where the temp dir is a
+	// symlink (macOS: /var -> /private/var).
+	media, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	e := &env{t: t, db: d, auth: a, clock: c,
 		player:  &fakePlayer{dir: t.TempDir(), sessions: map[string]*fakeStream{}},
-		connect: &fakeConnect{auth: a, now: c.now, claimErr: errors.New("niet verwacht")},
+		connect: &fakeConnect{auth: a, now: c.now, claimErr: errors.New("not expected")},
 		scanner: &fakeScanner{}, matcher: &fakeMatcher{},
-		media: t.TempDir(), images: t.TempDir(),
+		media: media, images: t.TempDir(),
 	}
 	cfg := Config{
 		DB: d, Auth: a, Player: e.player, Connect: e.connect, Scanner: e.scanner, Matcher: e.matcher,
@@ -264,20 +270,20 @@ func newEnv(t *testing.T, opts ...func(*Config)) *env {
 			if hook != nil {
 				return hook(ctx, path, index, w)
 			}
-			_, err := io.WriteString(w, "WEBVTT\n\n00:00.000 --> 00:01.000\nHallo\n")
+			_, err := io.WriteString(w, "WEBVTT\n\n00:00.000 --> 00:01.000\nHello\n")
 			return err
 		},
 		SubtitleDir: filepath.Join(t.TempDir(), "subs"),
-		MediaDir:    e.media, Version: "1.2.3", BuiltinTMDBKey: "ingebouwd", Now: c.now,
+		MediaDir:    e.media, Version: "1.2.3", BuiltinTMDBKey: "builtin", Now: c.now,
 	}
 	for _, o := range opts {
 		o(&cfg)
 	}
 	e.api = New(cfg)
-	t.Cleanup(e.api.Wait) // vóór het opruimen van de tijdelijke mappen
+	t.Cleanup(e.api.Wait) // before the temporary folders are removed
 	e.tv = e.api.TVHandler()
 	e.admin = e.api.AdminHandler()
-	r, err := d.Exec(`INSERT INTO libraries(kind, path) VALUES('films', ?)`, filepath.Join(e.media, "films"))
+	r, err := d.Exec(`INSERT INTO libraries(kind, path) VALUES('movies', ?)`, filepath.Join(e.media, "movies"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,7 +345,7 @@ func (e *env) do(h http.Handler, method, path string, body any, opts ...reqOpt) 
 	return w
 }
 
-// adminDo doet een beheerverzoek met de beheercookie (en JSON-type).
+// adminDo makes an admin request with the admin cookie (and JSON type).
 func (e *env) adminDo(method, path string, body any, opts ...reqOpt) *httptest.ResponseRecorder {
 	e.t.Helper()
 	if e.adminCookie == nil {
@@ -351,7 +357,7 @@ func (e *env) adminDo(method, path string, body any, opts ...reqOpt) *httptest.R
 
 func (e *env) setupAdmin() {
 	e.t.Helper()
-	w := e.do(e.admin, "POST", "/admin/api/v1/setup", map[string]string{"password": "geheim-wachtwoord"})
+	w := e.do(e.admin, "POST", "/admin/api/v1/setup", map[string]string{"password": "secret-password"})
 	if w.Code != http.StatusNoContent {
 		e.t.Fatalf("setup: %d %s", w.Code, w.Body)
 	}
@@ -365,7 +371,7 @@ func cookieFrom(t *testing.T, w *httptest.ResponseRecorder) *http.Cookie {
 			return c
 		}
 	}
-	t.Fatal("geen beheercookie gezet")
+	t.Fatal("no admin cookie set")
 	return nil
 }
 
@@ -373,7 +379,7 @@ func decodeBody[T any](t *testing.T, w *httptest.ResponseRecorder) T {
 	t.Helper()
 	var v T
 	if err := json.Unmarshal(w.Body.Bytes(), &v); err != nil {
-		t.Fatalf("JSON lezen: %v (%s)", err, w.Body)
+		t.Fatalf("read JSON: %v (%s)", err, w.Body)
 	}
 	return v
 }
@@ -381,20 +387,22 @@ func decodeBody[T any](t *testing.T, w *httptest.ResponseRecorder) T {
 func wantStatus(t *testing.T, w *httptest.ResponseRecorder, code int) {
 	t.Helper()
 	if w.Code != code {
-		t.Fatalf("status = %d, wil %d (%s)", w.Code, code, strings.TrimSpace(w.Body.String()))
+		t.Fatalf("status = %d, want %d (%s)", w.Code, code, strings.TrimSpace(w.Body.String()))
 	}
 }
 
-func wantFout(t *testing.T, w *httptest.ResponseRecorder) string {
+// wantError checks that w is an API error with the given code and a
+// non-empty English message, and returns the message.
+func wantError(t *testing.T, w *httptest.ResponseRecorder, code string) string {
 	t.Helper()
 	m := decodeBody[map[string]string](t, w)
-	if m["fout"] == "" {
-		t.Fatalf("geen {\"fout\"} in %s", w.Body)
+	if m["code"] != code || m["error"] == "" {
+		t.Fatalf("error body = %s, want code %q with a message", strings.TrimSpace(w.Body.String()), code)
 	}
-	return m["fout"]
+	return m["error"]
 }
 
-// pair koppelt een tv via een lokale code en de beheer-API en geeft het apparaattoken.
+// pair pairs a TV via a local code and the admin API and returns the device token.
 func (e *env) pair(name string) string {
 	e.t.Helper()
 	w := e.do(e.tv, "POST", "/api/v1/devices/request", map[string]string{"deviceName": name}, withRemote("10.9.9.9:1"))
@@ -423,23 +431,23 @@ func (e *env) selectProfile(deviceTok string, profileID int64) string {
 	return decodeBody[map[string]string](e.t, w)["sessionToken"]
 }
 
-// tvSession koppelt een tv, maakt een profiel en geeft het sessietoken.
+// tvSession pairs a TV, creates a profile and returns the session token.
 func (e *env) tvSession() (deviceTok, sessionTok string, profileID int64) {
 	e.t.Helper()
-	deviceTok = e.pair("Woonkamer")
+	deviceTok = e.pair("Living room")
 	profileID = e.profile("Anna", false)
 	return deviceTok, e.selectProfile(deviceTok, profileID), profileID
 }
 
-func (e *env) film(title, probe, problem string) (itemID, fileID int64) {
+func (e *env) movie(title, probe, problem string) (itemID, fileID int64) {
 	e.t.Helper()
-	r, err := e.db.Exec(`INSERT INTO items(kind, library_id, title, sort_title, added_at) VALUES('film', ?, ?, lower(?), 1)`, e.lib, title, title)
+	r, err := e.db.Exec(`INSERT INTO items(kind, library_id, title, sort_title, added_at) VALUES('movie', ?, ?, lower(?), 1)`, e.lib, title, title)
 	if err != nil {
 		e.t.Fatal(err)
 	}
 	itemID, _ = r.LastInsertId()
 	r, err = e.db.Exec(`INSERT INTO files(item_id, path, probe_json, problem) VALUES(?, ?, ?, ?)`,
-		itemID, "/media/films/"+title+".mkv", probe, problem)
+		itemID, "/media/movies/"+title+".mkv", probe, problem)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -455,13 +463,13 @@ func (e *env) subCalls() int {
 	return len(e.subs)
 }
 
-// eventually wacht tot cond waar is (max 5 s).
+// eventually waits until cond is true (max 5 s).
 func eventually(t *testing.T, what string, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for !cond() {
 		if time.Now().After(deadline) {
-			t.Fatalf("time-out: %s", what)
+			t.Fatalf("timed out: %s", what)
 		}
 		time.Sleep(5 * time.Millisecond)
 	}

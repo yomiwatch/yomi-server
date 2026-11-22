@@ -13,9 +13,10 @@ import (
 	"github.com/flowan/yomi-server/internal/hw"
 )
 
-// TestMain laat het testbinary zich ook gedragen als nep-ffmpeg: met
-// YOMI_FAKE_FFMPEG=1 schrijft het index.m3u8 in de uitvoermap (laatste argument)
-// en slaapt daarna lang, zodat sessietests niet van ffmpeg afhangen.
+// TestMain lets the test binary also act as a fake ffmpeg: with
+// YOMI_FAKE_FFMPEG=1 it writes index.m3u8 in the output folder (last
+// argument) and then sleeps for a long time, so session tests do not
+// depend on ffmpeg.
 func TestMain(m *testing.M) {
 	switch os.Getenv("YOMI_FAKE_FFMPEG") {
 	case "1", "exit":
@@ -53,7 +54,7 @@ func fakeManager(t *testing.T, clock *fakeClock) *Manager {
 
 func mustManager(t *testing.T, cfg ManagerConfig) *Manager {
 	t.Helper()
-	if cfg.FreeSpace == nil { // tests hangen niet af van de vrije ruimte op deze machine
+	if cfg.FreeSpace == nil { // tests do not depend on the free space on this machine
 		cfg.FreeSpace = func(string) (uint64, error) { return 1 << 40, nil }
 	}
 	m, err := NewManager(cfg)
@@ -66,7 +67,7 @@ func mustManager(t *testing.T, cfg ManagerConfig) *Manager {
 
 var (
 	videoDecision = Decision{Method: "video", VideoCodec: "h264", AudioIndex: -1, SubtitleIndex: -1, SourceVideoCodec: "av1", SourceWidth: 1920}
-	remuxDecision = Decision{Method: "ompakken", VideoCopy: true, VideoCodec: "copy", AudioIndex: 1, AudioCodec: "copy", AudioChannels: 2, SubtitleIndex: -1, SourceVideoCodec: "h264", SourceWidth: 320}
+	remuxDecision = Decision{Method: "remux", VideoCopy: true, VideoCodec: "copy", AudioIndex: 1, AudioCodec: "copy", AudioChannels: 2, SubtitleIndex: -1, SourceVideoCodec: "h264", SourceWidth: 320}
 )
 
 func TestReapStopsIdleSession(t *testing.T) {
@@ -85,21 +86,21 @@ func TestReapStopsIdleSession(t *testing.T) {
 	clock.Add(30 * time.Second)
 	m.Reap()
 	if _, ok := m.Get(s.ID); !ok {
-		t.Fatal("sessie na 30 s al opgeruimd")
+		t.Fatal("session already reaped after 30 s")
 	}
-	// Get heeft de sessie aangeraakt; 61 s later is ze idle.
+	// Get touched the session; 61 s later it is idle.
 	clock.Add(61 * time.Second)
 	m.Reap()
 	if _, ok := m.Get(s.ID); ok {
-		t.Fatal("sessie niet opgeruimd")
+		t.Fatal("session not reaped")
 	}
 	select {
 	case <-s.done:
 	default:
-		t.Fatal("proces draait nog")
+		t.Fatal("process still running")
 	}
 	if _, err := os.Stat(s.Dir); !os.IsNotExist(err) {
-		t.Fatalf("map bestaat nog: %v", err)
+		t.Fatalf("folder still exists: %v", err)
 	}
 	m.Stop(s.ID) // idempotent
 }
@@ -112,15 +113,15 @@ func TestBusy(t *testing.T) {
 		}
 	}
 	if _, err := m.Start(context.Background(), "/m/a.mkv", videoDecision, 0, hw.Hardware{Kind: "cpu"}); !errors.Is(err, ErrBusy) {
-		t.Fatalf("err = %v, wil ErrBusy", err)
+		t.Fatalf("err = %v, want ErrBusy", err)
 	}
-	// Ompakken telt niet mee.
+	// Remux does not count.
 	s, err := m.Start(context.Background(), "/m/a.mkv", remuxDecision, 0, hw.Hardware{Kind: "cpu"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if s.IsVideo {
-		t.Fatal("ompakken telt als video")
+		t.Fatal("remux counts as video")
 	}
 }
 
@@ -129,10 +130,10 @@ func TestStartupClearsDir(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, markerFile), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Join(dir, "oud", "sub"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, "old", "sub"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "los.m4s"), []byte("x"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "stray.m4s"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	mustManager(t, ManagerConfig{Dir: dir})
@@ -141,37 +142,37 @@ func TestStartupClearsDir(t *testing.T) {
 		t.Fatalf("entries = %v, err = %v", entries, err)
 	}
 
-	// Lege map: marker wordt geschreven.
+	// Empty folder: the marker is written.
 	empty := t.TempDir()
 	mustManager(t, ManagerConfig{Dir: empty})
 	if _, err := os.Stat(filepath.Join(empty, markerFile)); err != nil {
-		t.Fatalf("marker niet geschreven: %v", err)
+		t.Fatalf("marker not written: %v", err)
 	}
 
-	missing := filepath.Join(t.TempDir(), "nieuw")
+	missing := filepath.Join(t.TempDir(), "new")
 	mustManager(t, ManagerConfig{Dir: missing})
 	if _, err := os.Stat(filepath.Join(missing, markerFile)); err != nil {
-		t.Fatalf("map/marker niet aangemaakt: %v", err)
+		t.Fatalf("folder/marker not created: %v", err)
 	}
 }
 
 func TestNewManagerRejectsUnsafeDir(t *testing.T) {
 	foreign := t.TempDir()
-	keep := filepath.Join(foreign, "belangrijk.txt")
+	keep := filepath.Join(foreign, "important.txt")
 	if err := os.WriteFile(keep, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for _, dir := range []string{"", "/", "//", "relatief/pad", foreign} {
+	for _, dir := range []string{"", "/", "//", "relative/path", foreign} {
 		if m, err := NewManager(ManagerConfig{Dir: dir}); err == nil {
 			m.Close()
-			t.Errorf("Dir %q geaccepteerd", dir)
+			t.Errorf("Dir %q accepted", dir)
 		}
 	}
 	if _, err := os.Stat(keep); err != nil {
-		t.Fatalf("bestand verwijderd: %v", err)
+		t.Fatalf("file removed: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(foreign, markerFile)); !os.IsNotExist(err) {
-		t.Fatal("marker geschreven in vreemde map")
+		t.Fatal("marker written in a foreign folder")
 	}
 }
 
@@ -179,7 +180,7 @@ func TestStartAfterClose(t *testing.T) {
 	m := fakeManager(t, nil)
 	m.Close()
 	if _, err := m.Start(context.Background(), "/m/a.mkv", remuxDecision, 0, hw.Hardware{Kind: "cpu"}); !errors.Is(err, ErrClosed) {
-		t.Fatalf("err = %v, wil ErrClosed", err)
+		t.Fatalf("err = %v, want ErrClosed", err)
 	}
 }
 
@@ -193,7 +194,7 @@ func TestExitedVideoFreesSlot(t *testing.T) {
 		<-s.done
 	}
 	if _, err := m.Start(context.Background(), "/m/a.mkv", videoDecision, 0, hw.Hardware{Kind: "cpu"}); err != nil {
-		t.Fatalf("slot niet vrijgegeven: %v", err)
+		t.Fatalf("slot not released: %v", err)
 	}
 }
 
@@ -206,14 +207,14 @@ func TestSessionPath(t *testing.T) {
 	}
 	for _, name := range []string{"../x", "foo.txt", "seg.m4s", "seg1.m4s/../../x", "segx.m4s", ""} {
 		if _, ok := s.Path(name); ok {
-			t.Errorf("Path(%q) toegestaan", name)
+			t.Errorf("Path(%q) allowed", name)
 		}
 	}
 }
 
 func TestWaitReadyReportsFailure(t *testing.T) {
 	m := mustManager(t, ManagerConfig{Dir: t.TempDir(), FFmpeg: "sh"})
-	// BuildArgs begint met -nostdin; sh faalt daarop met een foutmelding op stderr.
+	// BuildArgs starts with -nostdin; sh fails on it with a message on stderr.
 	s, err := m.Start(context.Background(), "/m/a.mkv", remuxDecision, 0, hw.Hardware{Kind: "cpu"})
 	if err != nil {
 		t.Fatal(err)
@@ -221,17 +222,17 @@ func TestWaitReadyReportsFailure(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := s.WaitReady(ctx); err == nil {
-		t.Fatal("geen fout")
+		t.Fatal("no error")
 	}
 	if s.Err() == nil {
-		t.Fatal("Err() leeg na mislukken")
+		t.Fatal("Err() empty after failure")
 	}
 }
 
 func TestIntegrationRemux(t *testing.T) {
 	ffmpeg, err := exec.LookPath("ffmpeg")
 	if err != nil {
-		t.Skip("ffmpeg niet gevonden")
+		t.Skip("ffmpeg not found")
 	}
 	src := filepath.Join(t.TempDir(), "test.mkv")
 	gen := exec.Command(ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
@@ -239,7 +240,7 @@ func TestIntegrationRemux(t *testing.T) {
 		"-f", "lavfi", "-i", "sine=frequency=440:duration=8",
 		"-c:v", "libx264", "-preset", "ultrafast", "-g", "25", "-c:a", "aac", src)
 	if out, err := gen.CombinedOutput(); err != nil {
-		t.Fatalf("testbestand maken: %v\n%s", err, out)
+		t.Fatalf("create test file: %v\n%s", err, out)
 	}
 
 	m := mustManager(t, ManagerConfig{Dir: t.TempDir(), FFmpeg: ffmpeg})
@@ -258,7 +259,7 @@ func TestIntegrationRemux(t *testing.T) {
 		}
 		select {
 		case <-ctx.Done():
-			t.Fatal("seg0.m4s niet binnen 10 s")
+			t.Fatal("seg0.m4s not within 10 s")
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
@@ -267,7 +268,7 @@ func TestIntegrationRemux(t *testing.T) {
 	}
 }
 
-// has kijkt of een sessie nog bestaat zonder haar als gebruikt te markeren.
+// has checks whether a session still exists without marking it as used.
 func has(m *Manager, id string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -275,8 +276,8 @@ func has(m *Manager, id string) bool {
 	return ok
 }
 
-// Een klaar ompakken (ENDLIST) krijgt geen verzoeken meer zolang de speler
-// pauzeert; zo'n sessie blijft 30 minuten staan, een lopende maar 60 s.
+// A finished remux (ENDLIST) gets no more requests while the player is
+// paused; such a session stays for 30 minutes, a running one only 60 s.
 func TestFinishedSessionLongerIdleTimeout(t *testing.T) {
 	clock := &fakeClock{t: time.Unix(1_000_000, 0)}
 	t.Setenv("YOMI_FAKE_FFMPEG", "exit")
@@ -287,26 +288,26 @@ func TestFinishedSessionLongerIdleTimeout(t *testing.T) {
 	}
 	<-s.done
 	if s.Err() != nil {
-		t.Fatalf("nep-ffmpeg faalde: %v", s.Err())
+		t.Fatalf("fake ffmpeg failed: %v", s.Err())
 	}
 	clock.Add(61 * time.Second)
 	m.Reap()
 	if !has(m, s.ID) {
-		t.Fatal("klare sessie na 61 s opgeruimd")
+		t.Fatal("finished session reaped after 61 s")
 	}
 	clock.Add(28 * time.Minute)
 	m.Reap()
 	if !has(m, s.ID) {
-		t.Fatal("klare sessie na 29 min opgeruimd")
+		t.Fatal("finished session reaped after 29 min")
 	}
 	clock.Add(time.Minute)
 	m.Reap()
 	if has(m, s.ID) {
-		t.Fatal("klare sessie na 30 min niet opgeruimd")
+		t.Fatal("finished session not reaped after 30 min")
 	}
 }
 
-// Een mislukte ffmpeg houdt de korte time-out.
+// A failed ffmpeg keeps the short timeout.
 func TestFailedSessionShortIdleTimeout(t *testing.T) {
 	clock := &fakeClock{t: time.Unix(1_000_000, 0)}
 	m := mustManager(t, ManagerConfig{Dir: t.TempDir(), FFmpeg: "false", Now: clock.Now})
@@ -318,7 +319,7 @@ func TestFailedSessionShortIdleTimeout(t *testing.T) {
 	clock.Add(61 * time.Second)
 	m.Reap()
 	if has(m, s.ID) {
-		t.Fatal("mislukte sessie niet na 61 s opgeruimd")
+		t.Fatal("failed session not reaped after 61 s")
 	}
 }
 
@@ -331,22 +332,22 @@ func TestStartRefusesWhenTranscodeDirFull(t *testing.T) {
 	m := mustManager(t, ManagerConfig{Dir: dir, FFmpeg: os.Args[0],
 		FreeSpace: func(d string) (uint64, error) { asked = d; return free, freeErr }})
 	if _, err := m.Start(context.Background(), "/m/a.mkv", remuxDecision, 0, hw.Hardware{Kind: "cpu"}); !errors.Is(err, ErrNoSpace) {
-		t.Fatalf("err = %v, wil ErrNoSpace", err)
+		t.Fatalf("err = %v, want ErrNoSpace", err)
 	}
 	if asked != dir {
-		t.Fatalf("vrije ruimte gevraagd voor %q, wil %q", asked, dir)
+		t.Fatalf("free space asked for %q, want %q", asked, dir)
 	}
-	if entries, _ := os.ReadDir(dir); len(entries) != 1 { // alleen de marker
-		t.Fatalf("sessiemap aangemaakt: %v", entries)
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 { // only the marker
+		t.Fatalf("session folder created: %v", entries)
 	}
 	free = 3 << 30
 	if _, err := m.Start(context.Background(), "/m/a.mkv", remuxDecision, 0, hw.Hardware{Kind: "cpu"}); err != nil {
-		t.Fatalf("met 3 GiB vrij: %v", err)
+		t.Fatalf("with 3 GiB free: %v", err)
 	}
-	// Kan de ruimte niet bepaald worden, dan niet blokkeren.
-	free, freeErr = 0, errors.New("statfs mislukt")
+	// If the space cannot be determined, do not block.
+	free, freeErr = 0, errors.New("statfs failed")
 	if _, err := m.Start(context.Background(), "/m/a.mkv", remuxDecision, 0, hw.Hardware{Kind: "cpu"}); err != nil {
-		t.Fatalf("bij fout van FreeSpace: %v", err)
+		t.Fatalf("on a FreeSpace error: %v", err)
 	}
 }
 

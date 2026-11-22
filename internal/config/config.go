@@ -1,4 +1,4 @@
-// Package config leest de Yomi Server-configuratie uit omgevingsvariabelen.
+// Package config reads the Yomi Server configuration from environment variables.
 package config
 
 import (
@@ -11,7 +11,7 @@ import (
 
 const customURLZone = "s.yomi.watch"
 
-// Config bevat alle instellingen uit de omgeving.
+// Config holds all settings from the environment.
 type Config struct {
 	ConfigDir, MediaDir, TranscodeDir string
 	HTTPSPort, HTTPPort               int
@@ -22,10 +22,10 @@ type Config struct {
 	MaxTranscodes                     int
 	BuiltinTMDBKey                    string
 	ACMEStaging                       bool     // YOMI_ACME_STAGING=1: Let's Encrypt staging
-	AdminHosts                        []string // YOMI_ADMIN_HOSTS: extra hostnamen voor de beheer-API
+	AdminHosts                        []string // YOMI_ADMIN_HOSTS: extra hostnames for the admin API
 }
 
-// Load leest de configuratie via getenv en valideert die.
+// Load reads the configuration via getenv and validates it.
 func Load(getenv func(string) string) (Config, error) {
 	str := func(k, def string) string {
 		if v := strings.TrimSpace(getenv(k)); v != "" {
@@ -50,7 +50,7 @@ func Load(getenv func(string) string) (Config, error) {
 		}
 		n, err := strconv.Atoi(s)
 		if err != nil || n < min || n > max {
-			return 0, fmt.Errorf("%s moet een getal tussen %d en %d zijn (kreeg %q)", k, min, max, s)
+			return 0, fmt.Errorf("%s must be a number between %d and %d (got %q)", k, min, max, s)
 		}
 		return n, nil
 	}
@@ -62,20 +62,20 @@ func Load(getenv func(string) string) (Config, error) {
 		return Config{}, err
 	}
 	if c.HTTPSPort == c.HTTPPort {
-		return Config{}, fmt.Errorf("YOMI_HTTPS_PORT en YOMI_HTTP_PORT mogen niet dezelfde poort (%d) zijn", c.HTTPPort)
+		return Config{}, fmt.Errorf("YOMI_HTTPS_PORT and YOMI_HTTP_PORT must not be the same port (%d)", c.HTTPPort)
 	}
 	if c.MaxTranscodes, err = num("YOMI_MAX_TRANSCODES", 2, 1, 1<<20); err != nil {
 		return Config{}, err
 	}
 	if ip := str("YOMI_ADVERTISE_IP", ""); ip != "" {
 		if !protocol.ValidPrivateIPv4(ip) {
-			return Config{}, fmt.Errorf("YOMI_ADVERTISE_IP moet een privé IPv4-adres zijn (kreeg %q)", ip)
+			return Config{}, fmt.Errorf("YOMI_ADVERTISE_IP must be a private IPv4 address (got %q)", ip)
 		}
 		c.AdvertiseIP = ip
 	}
 	if u := str("YOMI_CUSTOM_URL", ""); u != "" {
 		if err := protocol.ValidCustomURL(u, customURLZone); err != nil {
-			return Config{}, fmt.Errorf("YOMI_CUSTOM_URL is ongeldig: %v", err)
+			return Config{}, fmt.Errorf("YOMI_CUSTOM_URL is invalid: %v", err)
 		}
 		c.CustomURL = u
 	}
@@ -85,7 +85,7 @@ func Load(getenv func(string) string) (Config, error) {
 			continue
 		}
 		if strings.ContainsAny(h, ":/ \t@") {
-			return Config{}, fmt.Errorf("YOMI_ADMIN_HOSTS moet hostnamen zonder poort of schema bevatten, gescheiden door komma's (kreeg %q)", h)
+			return Config{}, fmt.Errorf("YOMI_ADMIN_HOSTS must contain comma-separated hostnames without port or scheme (got %q)", h)
 		}
 		c.AdminHosts = append(c.AdminHosts, h)
 	}

@@ -12,7 +12,7 @@ func TestSearchMovie(t *testing.T) {
 	f := newFakeTMDB(t)
 	f.set("/search/movie", "nl-NL", map[string]any{"results": []map[string]any{
 		{"id": 27205, "title": "Inception", "original_title": "Inception", "release_date": "2010-07-15", "popularity": 80.5},
-		{"id": 1, "title": "Iets", "release_date": "", "popularity": 1},
+		{"id": 1, "title": "Something", "release_date": "", "popularity": 1},
 	}})
 	c := newTestClient(f, nil)
 	res, err := c.SearchMovie(context.Background(), "Inception", 2010)
@@ -20,7 +20,7 @@ func TestSearchMovie(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(res) != 2 || res[0].ID != 27205 || res[0].Title != "Inception" || res[0].Year != 2010 || res[0].Popularity != 80.5 || res[1].Year != 0 {
-		t.Fatalf("resultaten %+v", res)
+		t.Fatalf("results %+v", res)
 	}
 	q := f.last("/search/movie").URL.Query()
 	if q.Get("query") != "Inception" || q.Get("year") != "2010" || q.Get("language") != "nl-NL" {
@@ -39,7 +39,7 @@ func TestSearchTV(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(res) != 1 || res[0].ID != 1399 || res[0].Title != "Game of Thrones" || res[0].Year != 2011 {
-		t.Fatalf("resultaten %+v", res)
+		t.Fatalf("results %+v", res)
 	}
 	if q := f.last("/search/tv").URL.Query(); q.Get("first_air_date_year") != "2011" {
 		t.Fatalf("query %v", q)
@@ -48,36 +48,36 @@ func TestSearchTV(t *testing.T) {
 
 func TestMovieEnglishOverviewFallback(t *testing.T) {
 	f := newFakeTMDB(t)
-	f.set("/movie/5", "nl-NL", map[string]any{"id": 5, "title": "Vier Kamers", "overview": "", "release_date": "1995-12-09", "poster_path": "/p.jpg", "backdrop_path": "/b.jpg"})
+	f.set("/movie/5", "nl-NL", map[string]any{"id": 5, "title": "NL Four Rooms", "overview": "", "release_date": "1995-12-09", "poster_path": "/p.jpg", "backdrop_path": "/b.jpg"})
 	f.set("/movie/5", "en-US", map[string]any{"id": 5, "title": "Four Rooms", "overview": "English overview", "release_date": "1995-12-09"})
 	c := newTestClient(f, nil)
 	m, err := c.Movie(context.Background(), 5)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.Title != "Vier Kamers" || m.Overview != "English overview" || m.Year != 1995 || m.PosterPath != "/p.jpg" || m.BackdropPath != "/b.jpg" {
+	if m.Title != "NL Four Rooms" || m.Overview != "English overview" || m.Year != 1995 || m.PosterPath != "/p.jpg" || m.BackdropPath != "/b.jpg" {
 		t.Fatalf("details %+v", m)
 	}
 }
 
 func TestMovieDutchOverviewNoFallback(t *testing.T) {
 	f := newFakeTMDB(t)
-	f.set("/movie/5", "nl-NL", map[string]any{"id": 5, "title": "Vier Kamers", "overview": "Nederlands"})
+	f.set("/movie/5", "nl-NL", map[string]any{"id": 5, "title": "NL Four Rooms", "overview": "Dutch overview"})
 	c := newTestClient(f, nil)
 	m, err := c.Movie(context.Background(), 5)
-	if err != nil || m.Overview != "Nederlands" {
+	if err != nil || m.Overview != "Dutch overview" {
 		t.Fatalf("%+v %v", m, err)
 	}
 	if f.count("/movie/5") != 1 {
-		t.Fatalf("verwacht 1 verzoek, kreeg %d", f.count("/movie/5"))
+		t.Fatalf("expected 1 request, got %d", f.count("/movie/5"))
 	}
 }
 
 func TestSeasonEnglishFallbackPerEpisode(t *testing.T) {
 	f := newFakeTMDB(t)
-	f.set("/tv/7/season/1", "nl-NL", map[string]any{"id": 70, "name": "Seizoen 1", "season_number": 1, "episodes": []map[string]any{
-		{"id": 701, "episode_number": 1, "name": "De start", "overview": "NL een", "still_path": "/s1.jpg"},
-		{"id": 702, "episode_number": 2, "name": "Aflevering 2", "overview": ""},
+	f.set("/tv/7/season/1", "nl-NL", map[string]any{"id": 70, "name": "NL season 1", "season_number": 1, "episodes": []map[string]any{
+		{"id": 701, "episode_number": 1, "name": "NL start", "overview": "NL one", "still_path": "/s1.jpg"},
+		{"id": 702, "episode_number": 2, "name": "NL episode 2", "overview": ""},
 	}})
 	f.set("/tv/7/season/1", "en-US", map[string]any{"id": 70, "name": "Season 1", "season_number": 1, "episodes": []map[string]any{
 		{"id": 701, "episode_number": 1, "name": "The start", "overview": "EN one"},
@@ -88,8 +88,8 @@ func TestSeasonEnglishFallbackPerEpisode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.ID != 70 || len(s.Episodes) != 2 || s.Episodes[0].Overview != "NL een" || s.Episodes[1].Overview != "EN two" || s.Episodes[0].StillPath != "/s1.jpg" || s.Episodes[1].Name != "Aflevering 2" {
-		t.Fatalf("seizoen %+v", s)
+	if s.ID != 70 || len(s.Episodes) != 2 || s.Episodes[0].Overview != "NL one" || s.Episodes[1].Overview != "EN two" || s.Episodes[0].StillPath != "/s1.jpg" || s.Episodes[1].Name != "NL episode 2" {
+		t.Fatalf("season %+v", s)
 	}
 }
 
@@ -99,22 +99,22 @@ func TestLogoPreference(t *testing.T) {
 		logos []map[string]any
 		want  string
 	}{
-		{"nl wint", []map[string]any{
+		{"nl wins", []map[string]any{
 			{"file_path": "/null.png", "iso_639_1": nil, "vote_average": 9},
 			{"file_path": "/en.png", "iso_639_1": "en", "vote_average": 8},
-			{"file_path": "/nl-laag.png", "iso_639_1": "nl", "vote_average": 1},
+			{"file_path": "/nl-low.png", "iso_639_1": "nl", "vote_average": 1},
 			{"file_path": "/nl.png", "iso_639_1": "nl", "vote_average": 5},
 		}, "/nl.png"},
-		{"dan en", []map[string]any{
+		{"then en", []map[string]any{
 			{"file_path": "/null.png", "iso_639_1": nil, "vote_average": 9},
 			{"file_path": "/en.png", "iso_639_1": "en", "vote_average": 2},
 			{"file_path": "/de.png", "iso_639_1": "de", "vote_average": 10},
 		}, "/en.png"},
-		{"dan zonder taal", []map[string]any{
+		{"then no language", []map[string]any{
 			{"file_path": "/de.png", "iso_639_1": "de", "vote_average": 10},
 			{"file_path": "/null.png", "iso_639_1": nil, "vote_average": 1},
 		}, "/null.png"},
-		{"anders niets", []map[string]any{{"file_path": "/de.png", "iso_639_1": "de"}}, ""},
+		{"otherwise nothing", []map[string]any{{"file_path": "/de.png", "iso_639_1": "de"}}, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -126,7 +126,7 @@ func TestLogoPreference(t *testing.T) {
 				t.Fatal(err)
 			}
 			if got := im.Logo(); got != tc.want {
-				t.Fatalf("logo %q, wil %q", got, tc.want)
+				t.Fatalf("logo %q, want %q", got, tc.want)
 			}
 			if q := f.last("/movie/9/images").URL.Query(); q.Get("include_image_language") != "nl,en,null" {
 				t.Fatalf("query %v", q)
@@ -147,10 +147,10 @@ func TestRetryAfter429(t *testing.T) {
 		t.Fatalf("Movie: %v", err)
 	}
 	if m.Title != "X" || f.count("/movie/1") != 3 {
-		t.Fatalf("%+v, verzoeken %d", m, f.count("/movie/1"))
+		t.Fatalf("%+v, requests %d", m, f.count("/movie/1"))
 	}
 	if len(waits) != 2 || waits[0] != time.Second || waits[1] != time.Second {
-		t.Fatalf("wachttijden %v", waits)
+		t.Fatalf("waits %v", waits)
 	}
 }
 
@@ -161,10 +161,10 @@ func TestRetryGivesUp(t *testing.T) {
 	c := newTestClient(f, nil)
 	c.sleep = func(ctx context.Context, d time.Duration) error { return nil }
 	if _, err := c.Movie(context.Background(), 1); err == nil {
-		t.Fatal("verwacht fout na 3 herhalingen")
+		t.Fatal("expected an error after 3 retries")
 	}
 	if n := f.count("/movie/1"); n != 4 {
-		t.Fatalf("verwacht 4 verzoeken (1 + 3 herhalingen), kreeg %d", n)
+		t.Fatalf("expected 4 requests (1 + 3 retries), got %d", n)
 	}
 }
 
@@ -173,13 +173,13 @@ func TestErrorsDoNotLeakKey(t *testing.T) {
 	c := newTestClient(f, nil)
 	_, err := c.Movie(context.Background(), 404)
 	if err == nil || strings.Contains(err.Error(), testKey) || !strings.Contains(err.Error(), "404") {
-		t.Fatalf("fout %v", err)
+		t.Fatalf("err %v", err)
 	}
-	// Netwerkfout: de URL met sleutel mag niet in de fout staan.
+	// Network error: the URL with the key must not be in the error.
 	c2 := New(func() string { return testKey }, "http://127.0.0.1:1", "http://x")
 	_, err = c2.Movie(context.Background(), 1)
 	if err == nil || strings.Contains(err.Error(), testKey) {
-		t.Fatalf("fout %v", err)
+		t.Fatalf("err %v", err)
 	}
 }
 
@@ -187,10 +187,10 @@ func TestNoKey(t *testing.T) {
 	f := newFakeTMDB(t)
 	c := New(func() string { return "" }, f.srv.URL, "http://x")
 	if _, err := c.Movie(context.Background(), 1); err == nil {
-		t.Fatal("verwacht fout zonder sleutel")
+		t.Fatal("expected an error without a key")
 	}
 	if f.count("/") != 0 {
-		t.Fatal("geen verzoek verwacht zonder sleutel")
+		t.Fatal("expected no request without a key")
 	}
 }
 
@@ -204,9 +204,9 @@ func TestRateLimit(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// 6 verzoeken bij max 20/s: minstens 5 × 50 ms.
+	// 6 requests at max 20/s: at least 5 × 50 ms.
 	if el := time.Since(start); el < 250*time.Millisecond {
-		t.Fatalf("6 verzoeken in %v: limiet niet gehandhaafd", el)
+		t.Fatalf("6 requests in %v: limit not enforced", el)
 	}
 }
 
@@ -216,7 +216,7 @@ func TestImageURL(t *testing.T) {
 		t.Fatal(got)
 	}
 	if c.ImageURL("w780", "") != "" {
-		t.Fatal("leeg pad moet lege URL geven")
+		t.Fatal("empty path must give an empty URL")
 	}
 }
 
