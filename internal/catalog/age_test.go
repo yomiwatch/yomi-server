@@ -117,11 +117,19 @@ func TestAgeList(t *testing.T) {
 func TestAgeSearch(t *testing.T) {
 	f := newAgeFixture(t)
 	ctx := t.Context()
+	// Matches only via sort_title: allowed, and a hidden one that must stay hidden.
+	if _, err := f.s.d.Exec(`UPDATE items SET sort_title = 'sort-x twelve' WHERE id = ?`, f.m12); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.d.Exec(`UPDATE items SET sort_title = 'sort-x sixteen' WHERE id = ?`, f.m16); err != nil {
+		t.Fatal(err)
+	}
 	for q, want := range map[string][]int64{
 		"sixteen": nil,
 		"unrated": nil,
 		"twelve":  {f.m12, f.ser12},
 		"zero":    {f.m0},
+		"sort-x":  {f.m12},
 	} {
 		r, err := f.c.Search(ctx, f.limited, q)
 		if err != nil {
@@ -260,4 +268,27 @@ func TestUnlimitedSeesAll(t *testing.T) {
 			t.Fatalf("Allowed(%d) = %v, %v", id, ok, err)
 		}
 	}
+}
+
+// Hidden series with newer progress must not crowd allowed series out of
+// continue watching.
+func TestAgeContinueWatchingManyHiddenSeries(t *testing.T) {
+	f := newAgeFixture(t)
+	ctx := t.Context()
+	for i := range rowLimit + 1 {
+		ser, eps := f.s.series("Hidden "+string(rune('A'+i)), 1)
+		f.s.rate(ser, 16)
+		if _, err := f.s.d.Exec(`UPDATE profiles SET max_age = NULL WHERE id = ?`, f.limited); err != nil {
+			t.Fatal(err)
+		}
+		f.s.progress(f.c, f.limited, eps[0], 100, 6000)
+		if _, err := f.s.d.Exec(`UPDATE profiles SET max_age = 12 WHERE id = ?`, f.limited); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h, err := f.c.Home(ctx, f.limited)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantIDs(t, "continue watching", h.ContinueWatching, f.ser12Eps[1])
 }

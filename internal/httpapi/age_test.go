@@ -94,3 +94,26 @@ func TestAgeLimitStopsRunningPlayback(t *testing.T) {
 		t.Fatalf("stopped = %v, want also %s", e.player.stopped, p12.SessionID)
 	}
 }
+
+// The age limit changes while the session starts: the new session must not
+// survive the change.
+func TestPlayAgeLimitSetDuringStart(t *testing.T) {
+	e := newEnv(t)
+	_, sesTok, pid := e.tvSession()
+	m16, _ := e.movie("Sixteen", probeH264, "")
+	e.rate(m16, 16)
+	e.player.startHook = func() { e.limit(pid, 12) }
+
+	w := e.do(e.tv, "POST", "/api/v1/play", map[string]any{"itemId": m16, "startSeconds": 0}, withBearer(sesTok))
+	wantStatus(t, w, http.StatusForbidden)
+	wantError(t, w, "age_restricted")
+	if e.player.startCount() != 1 || len(e.player.stopped) != 1 {
+		t.Fatalf("started %d, stopped %v", e.player.startCount(), e.player.stopped)
+	}
+	e.api.mu.Lock()
+	n := len(e.api.plays)
+	e.api.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("%d play records left", n)
+	}
+}

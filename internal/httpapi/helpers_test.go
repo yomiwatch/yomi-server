@@ -66,6 +66,8 @@ type fakePlayer struct {
 	// readyErrs gives the WaitReady error per Start (in order); after that readyErr applies.
 	readyErrs []error
 	gets      []string
+	// startHook runs at the start of every Start (before the lock).
+	startHook func()
 }
 
 type fakeStream struct {
@@ -87,6 +89,9 @@ func (s *fakeStream) Path(name string) (string, bool) {
 func (s *fakeStream) WaitReady(ctx context.Context) error { return s.readyErr }
 
 func (p *fakePlayer) Start(ctx context.Context, path string, d play.Decision, startS float64, h hw.Hardware) (Stream, error) {
+	if p.startHook != nil {
+		p.startHook()
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.startErr != nil {

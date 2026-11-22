@@ -229,6 +229,19 @@ func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 	}
 	a.plays[rec.sessionID] = rec
 	a.mu.Unlock()
+	// The age limit or rating may have changed while the session started,
+	// after the check above and before the record was visible to
+	// stopDisallowedPlays: check again now that it is.
+	if ok, err := a.catalog.Allowed(ctx, prof.ID, body.ItemID); err != nil || !ok {
+		a.cfg.Player.Stop(rec.sessionID)
+		a.forget(rec.sessionID)
+		if err != nil {
+			a.internal(w, err)
+		} else {
+			writeError(w, http.StatusForbidden, apierr.CodeAgeRestricted, "this title is not available for this profile")
+		}
+		return
+	}
 
 	if d.Subtitle == "vtt" {
 		a.startSubtitle(file.ID, d.SubtitleIndex, file.Path)

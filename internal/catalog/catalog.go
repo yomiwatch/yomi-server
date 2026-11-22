@@ -170,6 +170,12 @@ const profileMaxAge = `(SELECT pa.max_age FROM profiles pa WHERE pa.id = @pid)`
 // override, else TMDB) of the item's root is known and at most the limit.
 // The root is the item itself for a movie or series and its series for a
 // season or episode, so a series is visible or hidden as a whole.
+//
+// Parameters: SQLite numbers @pid at its first appearance and each
+// anonymous ? after the highest number so far, while positional arguments
+// bind by position. A query that mixes them must therefore use @pid before
+// the first ? (baseSelect does, so query() is safe); otherwise use named
+// parameters only.
 func ageOK(x string) string {
 	root := `CASE ` + x + `.kind WHEN 'season' THEN ` + x + `.parent_id
 		WHEN 'episode' THEN COALESCE((SELECT rs.parent_id FROM items rs WHERE rs.id = ` + x + `.parent_id AND rs.kind = 'season'), ` + x + `.parent_id)
@@ -218,6 +224,8 @@ var baseSelect = `SELECT i.id, i.kind, i.title, COALESCE(i.year, 0), i.overview,
 // episodeOrder: special episodes (season 0) last.
 const episodeOrder = ` ORDER BY CASE WHEN i.season = 0 THEN 1 ELSE 0 END, i.season, i.episode, i.id`
 
+// query runs baseSelect + rest. rest may use anonymous ? (bound to args in
+// order) because baseSelect already uses @pid before them (see ageOK).
 func (c *Catalog) query(ctx context.Context, profileID int64, rest string, args ...any) ([]Item, error) {
 	args = append([]any{sql.Named("pid", profileID)}, args...)
 	rows, err := c.db.QueryContext(ctx, baseSelect+rest, args...)
@@ -433,11 +441,13 @@ func (c *Catalog) continueWatching(ctx context.Context, profileID int64) ([]Item
 	for _, f := range movies {
 		entries = append(entries, entry{f.Progress.updatedAt, f})
 	}
+	// The age filter comes before the LIMIT, so hidden series cannot crowd
+	// allowed ones out.
 	rows, err := c.db.QueryContext(ctx, `SELECT s.parent_id, MAX(p.updated_at) FROM progress p
 		JOIN items e ON e.id = p.item_id AND e.kind = 'episode'
 		JOIN items s ON s.id = e.parent_id
-		WHERE p.profile_id = ? AND s.parent_id IS NOT NULL
-		GROUP BY s.parent_id ORDER BY 2 DESC LIMIT ?`, profileID, rowLimit)
+		WHERE p.profile_id = @pid AND s.parent_id IS NOT NULL AND `+ageOK("e")+`
+		GROUP BY s.parent_id ORDER BY 2 DESC LIMIT @lim`, sql.Named("pid", profileID), sql.Named("lim", rowLimit))
 	if err != nil {
 		return nil, fmt.Errorf("series with progress: %w", err)
 	}
