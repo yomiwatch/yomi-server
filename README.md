@@ -84,7 +84,9 @@ below. ffmpeg and ffprobe (version ≥ 6.1) must then be in the `PATH` or be poi
    curl -b jar -H "$J" -d '{"name":"Jesse","color":"amber"}' $S/profiles
    ```
 
-   The first profile is the administrator.
+   Administrators (who manage the server) and profiles (who watch on the TV) are separate:
+   a profile never gives access to the admin API. Add more administrators with
+   `POST /admins`; each gets a temporary password to change at the first sign-in.
 4. The server scans at startup, then every 15 minutes, and whenever you start a scan in
    the admin API. After every scan new movies and series are looked up at TMDB.
 
@@ -110,6 +112,21 @@ signs that administrator out everywhere. The command works while the server is r
 The sign-in lockout after too many failed attempts is kept in the running server and is not
 cleared by this command: if sign-in is still blocked, wait 15 minutes or restart the
 container.
+
+## Households and age limits
+
+A **household** is a group of TVs and profiles. A TV that is paired into a household only
+shows the profiles of that household, so two families can share one server without seeing
+each other's profiles. There is always at least one household (created at setup); add more
+with `POST /households` and choose the household when you claim a TV
+(`householdId`) and when you add a profile. With only one household you can leave
+`householdId` out. A household must be empty (no profiles or TVs) before it can be removed.
+
+A profile can have an **age limit** (`maxAge`: 6, 9, 12, 14 or 16; `null` = none). It only
+sees titles whose Kijkwijzer rating is known and at most that age; everything else is
+hidden (see [TMDB](#tmdb)). Ratings come from TMDB and can be set by hand per title.
+Use `GET /items?unrated=true` to find titles that still have no rating (they stay hidden
+from limited profiles until they have one).
 
 ## Pairing
 
@@ -196,6 +213,11 @@ The transcode folder is shown read-only; change it in the Unraid container setti
 
 These points cannot be tested on the development machine (no Docker, no GPU) and have to
 be checked on the real server:
+
+- [ ] Run `yomi-server reset-password <name>` once from the container console (which runs
+      as root) and confirm that the server can still write its database afterwards: no
+      root-owned `yomi.db-wal` or `yomi.db-shm` in `/mnt/user/appdata/yomi-server`
+      (`ls -l`), and a change in the admin API (for example renaming a profile) still works.
 
 - [ ] The image builds; `ffmpeg -version` in the container shows jellyfin-ffmpeg 7.
 - [ ] The hardware test (`"msg":"hardware"` in the log) finds VAAPI or QSV with
@@ -290,7 +312,7 @@ never with cookies.
 |---------|-------|---------|
 | `POST /devices/request` `{deviceName}` | – | local pairing code `{code, expiresAt}` |
 | `POST /devices/exchange` `{code, deviceName}` | – | approved code → `{deviceToken}` (`yd_…`) |
-| `GET /server` | device | server name, version, the profiles of the TV's household |
+| `GET /server` | device | `{name, version, profiles}`: the profiles of the TV's household only (see [Households](#households-and-age-limits)); each has `maxAge` |
 | `POST /profiles/{id}/select` `{pin}` | device | → `{sessionToken}` (`ys_…`); at most 5 PIN attempts per minute |
 | `PUT /capabilities` | device | what the TV can play |
 | `GET /home` | session | rows `{continueWatching, recentlyAdded}` |
@@ -306,6 +328,10 @@ never with cookies.
 | `GET /stream/{token}/{session}/{file}` | in the path | playlist and fMP4 segments (4 s) |
 | `GET /subtitles/{fileId}/{name}` | in the path | subtitle as WebVTT |
 | `GET /images/{key}` | – | poster, backdrop, logo, still |
+
+Age limits: for a session whose profile has `maxAge`, titles without a rating or above the
+limit are left out of every list and `GET /items/{id}` answers `404 item_not_found` for
+them; `POST /play` answers `403 age_restricted`.
 
 Values the TV app works with:
 
@@ -353,40 +379,58 @@ still have to change a temporary password, every request except `GET /me`,
 `GET` (so also `POST /hardware/test`, `POST /logout` and `DELETE`) must have
 `Content-Type: application/json`, even without a body; otherwise `415`.
 
-| Request | Purpose |
-|---------|---------|
-| `GET /setup` → `{setUp}`, `POST /setup` `{serverName, username, password}` → `201 {admin}` | create the first administrator and the server name, once; signs in (stay signed in) |
-| `POST /login` `{username, password, staySignedIn}` → `{admin, mustChangePassword}` | sign in; with `staySignedIn` the cookie lasts 30 days, otherwise it is a browser-session cookie that the server forgets after 12 h without use |
-| `POST /logout` | sign out (ends this session) |
-| `GET /me` | `{id, username, mustChangePassword, createdAt, lastLoginAt}` |
-| `PUT /me/password` `{currentPassword, newPassword}` | change your password (204; the new one must differ); ends your other sessions; at most 5 wrong current passwords per 15 minutes |
-| `GET /me/sessions` | your sessions `[{id, createdAt, lastSeenAt, userAgent, staySignedIn, current}]` |
-| `DELETE /me/sessions/{id}`, `DELETE /me/sessions?others=true` | end one of your sessions / all except this one |
-| `GET /admins` | `[{id, username, createdAt, lastLoginAt, mustChangePassword, you}]` |
-| `POST /admins` `{username}` → `201 {admin, temporaryPassword}` | add an administrator; the temporary password is shown only here and must be changed at the first sign-in |
-| `DELETE /admins/{id}` | remove another administrator (not yourself, never the last) |
-| `POST /admins/{id}/reset-password` → `{temporaryPassword}` | new temporary password for another administrator; ends that administrator's sessions (your own: `PUT /me/password`) |
-| `GET/POST /libraries`, `PUT/DELETE /libraries/{id}` | libraries `{kind: movies\|series, path}`; `GET` gives `[{id, kind, path, itemCount, scanning, progress, lastScanAt, lastScanResult}]` (see below) |
-| `POST /libraries/{id}/scan` | scan and TMDB enrichment in the background → `202 {status: "started"}` |
-| `POST /libraries/{id}/scan/stop` | stop the running scan of this library (from the admin API or the scan loop) → `204`; the scan records `lastScanResult {error: "scan_stopped"}`. After the folder walk of an admin scan, a stop only stops the TMDB matching that follows (nothing new is recorded); a scan still waiting for another library's scan stops when it gets its turn. Not running → `409 scan_not_running` |
-| `GET /unmatched`, `POST /items/{id}/assign` `{tmdbId}` | match unrecognised items by hand; `/unmatched` gives `[{id, kind, title, year, libraryId, path, tmdbId, rating, ratingSource, status, suggestedQuery, suggestedYear}]` (the suggestions come from the file name, or the series folder, to pre-fill the search) |
-| `GET /tmdb/search?kind=movie\|series&q=&year=` | search TMDB by title for manual matching → at most 20 `[{tmdbId, title, year, overview, posterUrl}]` (`year` and `posterUrl` may be `null`); `q` is 1–200 characters, `year` (optional) 1870–2100, else `invalid_query`; no TMDB key → `503 tmdb_no_key`, TMDB failing → `502 tmdb_failed` |
-| `GET /items?unrated=true&offset=&limit=` | movies and series without an age rating, by title → `{items, total}` (items as in `/unmatched`; `path` is the first file or the series folder; `limit` default 50, max 200) |
-| `GET /items/{id}` | one movie or series, as in `/unmatched` |
-| `PUT /items/{id}/rating` `{rating}` | set the age rating of a movie or series by hand (`0` = AL, `6`, `9`, `12`, `14`, `16`, `18`; `null` clears it so TMDB's applies again) → the item; seasons and episodes inherit the series' rating |
-| `GET /households` | `[{id, name, profileCount, deviceCount}]` |
-| `POST /households` `{name}` → `201`, `PUT /households/{id}` `{name}` | add / rename a household (name 1–40 characters) |
-| `DELETE /households/{id}` | remove an empty household (no profiles or devices; never the last); its pending pairing codes are dropped |
-| `GET/POST /profiles`, `PUT/DELETE /profiles/{id}` | profiles `{id, name, color, hasPin, householdId, maxAge}`; `color` is a colour key (default `amber`); `householdId` is required on `POST` when there is more than one household; changing it on `PUT` signs the profile out on TVs of other households; `maxAge` (`6`, `9`, `12`, `14`, `16` or `null` = no limit) is the highest Kijkwijzer age the profile may watch |
-| `PUT/DELETE /profiles/{id}/pin` | set / clear the PIN |
-| `GET /devices`, `POST /devices/claim` `{code, householdId?}` → `{source: "local"\|"connect"}`, `DELETE /devices/{id}` | devices (with `householdId`); the paired TV joins the chosen household (`householdId` is required when there is more than one) |
-| `PUT /devices/{id}` `{name?, householdId?}` | rename a TV (1–60 characters) or move it to another household; sessions of profiles of the old household end at once |
-| `GET /devices/{id}/failures` | playback failures `[{signature, count, lastFailedAt, active}]` |
-| `DELETE /devices/{id}/failures` | clear a device's failures |
-| `GET/PUT /settings` | `{serverName, language, hasOwnTmdbKey, tmdbKeySource, customUrl, hardwareMode, maxTranscodes, maxTranscodesSource, transcodeDir}`; `tmdbKeySource` is `own`, `connect`, `builtin` or `""`; `hardwareMode` is `auto` or `cpu`; `maxTranscodes` is 1 to 8 (PUT `null` clears it); `maxTranscodesSource` is `setting`, `env` or `default`; `transcodeDir` is read-only |
-| `POST /hardware/test` | test the hardware again (max. 2 min; on timeout `504` and the previous result stays) |
-| `GET /status` | everything the overview shows in one call (see below) |
-| `GET /events?limit=` | the "Recent" list: newest events first `[{id, at, kind, itemId, libraryId, deviceId, data}]` (`limit` default 50, max 200; see below) |
+Every route is listed once. Routes need the cookie session, except `GET /setup`, `POST /setup` and `POST /login`.
+Routes marked (gated) also work while a temporary password must still be changed. Ids are numbers. Errors are `{error, code}` (see [Error codes](#error-codes)).
+
+| Request | Body | Response | Purpose |
+|---------|------|----------|---------|
+| `GET /setup` | | `200 {setUp}` | has the first administrator been created |
+| `POST /setup` | `{serverName, username, password}` | `201 {admin}` | create the first administrator and the server name, once; signs in (stay signed in); `409 already_set_up` |
+| `POST /login` | `{username, password, staySignedIn}` | `200 {admin, mustChangePassword}` | sign in; with `staySignedIn` the cookie lasts 30 days, otherwise it is a browser-session cookie that the server forgets after 12 h without use; `401 invalid_credentials` |
+| `POST /logout` (gated) | | `204` | end this session |
+| `GET /me` (gated) | | `200 {id, username, mustChangePassword, createdAt, lastLoginAt}` | who am I |
+| `PUT /me/password` (gated) | `{currentPassword, newPassword}` | `204` | change your password (the new one must differ); ends your other sessions; at most 5 wrong current passwords per 15 minutes (`429`) |
+| `GET /me/sessions` | | `200 [{id, createdAt, lastSeenAt, userAgent, staySignedIn, current}]` | your sessions |
+| `DELETE /me/sessions/{id}` | | `204` | end one of your sessions; `404 admin_session_not_found` |
+| `DELETE /me/sessions?others=true` | | `204` | end all sessions except this one |
+| `GET /admins` | | `200 [{id, username, createdAt, lastLoginAt, mustChangePassword, you}]` | administrators |
+| `POST /admins` | `{username}` | `201 {admin, temporaryPassword}` | add an administrator; the temporary password is shown only here and must be changed at the first sign-in; `409 username_taken` |
+| `DELETE /admins/{id}` | | `204` | remove another administrator (`409 cannot_delete_self`, `409 last_admin`) |
+| `POST /admins/{id}/reset-password` | | `200 {temporaryPassword}` | new temporary password for another administrator; ends that administrator's sessions (`409 cannot_reset_self`: use `PUT /me/password`) |
+| `GET /libraries` | | `200 [{id, kind, path, itemCount, scanning, progress, lastScanAt, lastScanResult}]` | libraries (see below) |
+| `POST /libraries` | `{kind: "movies"\|"series", path}` | `201` (a library as in `GET /libraries`) | add a library; the path must be inside the media folder |
+| `PUT /libraries/{id}` | `{kind?, path?}` | `200` (a library; scan fields only reliable in `GET /libraries`) | change a library |
+| `DELETE /libraries/{id}` | | `204` | remove a library (`409 library_scanning` while scanning) |
+| `POST /libraries/{id}/scan` | | `202 {status: "started"}` | scan and TMDB enrichment in the background; `409 library_scanning` if one is running |
+| `POST /libraries/{id}/scan/stop` | | `204` | stop the running scan of this library (from the admin API or the scan loop); the scan records `lastScanResult {error: "scan_stopped"}`. After the folder walk of an admin scan, a stop only stops the TMDB matching that follows (nothing new is recorded); a scan still waiting for another library's scan stops when it gets its turn. Not running: `409 scan_not_running` |
+| `GET /folders?path=` | | `200 {path, parent, folders: [{name, path, videoFiles, videoFilesCapped, subfolders, inUse, unreadable}], truncated}` | folder browser for choosing a library path; `path` defaults to the media folder; `parent` is `null` at the media folder; hidden folders are left out; `inUse` = inside or around a library; at most 500 folders (`truncated`); `400 path_outside_media`, `404 folder_not_found`, `403 folder_not_readable` |
+| `GET /unmatched` | | `200 [{id, kind, title, year, libraryId, path, tmdbId, rating, ratingSource, status, suggestedQuery, suggestedYear}]` | unrecognised items (the suggestions come from the file name, or the series folder, to pre-fill the search) |
+| `POST /items/{id}/assign` | `{tmdbId}` | `200` (the item) | match an item by hand; `404 item_not_found`, `404 tmdb_id_not_found` |
+| `GET /tmdb/search?kind=movie\|series&q=&year=` | | `200 [{tmdbId, title, year, overview, posterUrl}]` | search TMDB by title for manual matching, at most 20 (`year` and `posterUrl` may be `null`); `q` is 1-200 characters, `year` (optional) 1870-2100, else `400 invalid_query`; no TMDB key: `503 tmdb_no_key`; TMDB failing: `502 tmdb_failed` |
+| `GET /items?unrated=true&offset=&limit=` | | `200 {items, total}` | movies and series without an age rating, by title (items as in `/unmatched`; `path` is the first file or the series folder; `limit` default 50, max 200) |
+| `GET /items/{id}` | | `200` (item as in `/unmatched`) | one movie or series; `404 item_not_found` |
+| `PUT /items/{id}/rating` | `{rating}` | `200` (the item) | set the age rating by hand (`0` = AL, `6`, `9`, `12`, `14`, `16`, `18`; `null` clears it so TMDB's applies again); seasons and episodes inherit the series' rating |
+| `GET /households` | | `200 [{id, name, profileCount, deviceCount}]` | households |
+| `POST /households` | `{name}` | `201 {id, name}` | add a household (name 1-40 characters) |
+| `PUT /households/{id}` | `{name}` | `200 {id, name, profileCount, deviceCount}` | rename a household |
+| `DELETE /households/{id}` | | `204` | remove an empty household (`409 household_not_empty`, `409 last_household`); its pending pairing codes are dropped |
+| `GET /profiles` | | `200 [{id, name, color, hasPin, householdId, maxAge}]` | profiles |
+| `POST /profiles` | `{name, color?, householdId?, maxAge?}` | `201 {id, name, color, hasPin, householdId, maxAge}` | add a profile; `color` is a colour key (default `amber`); `householdId` is required when there is more than one household (`400 household_required`); `maxAge` is `6`, `9`, `12`, `14`, `16` or `null` (no limit) |
+| `PUT /profiles/{id}` | `{name?, color?, householdId?, maxAge?}` | `204` | change a profile; absent fields stay; `maxAge: null` removes the limit; changing `householdId` signs the profile out on TVs of other households; playback that is no longer allowed stops |
+| `DELETE /profiles/{id}` | | `204` | remove a profile |
+| `PUT /profiles/{id}/pin` | `{pin}` | `204` | set the PIN (exactly 4 digits) |
+| `DELETE /profiles/{id}/pin` | | `204` | clear the PIN |
+| `GET /devices` | | `200 [{id, name, householdId, createdAt, lastSeen, capabilities}]` | paired TVs |
+| `POST /devices/claim` | `{code, householdId?}` | `200 {source: "local"\|"connect"}` | pair a TV by its code; it joins the chosen household (`householdId` is required when there is more than one) |
+| `PUT /devices/{id}` | `{name?, householdId?}` | `200` (the device) | rename a TV (1-60 characters) or move it to another household; sessions of profiles of the old household end at once |
+| `DELETE /devices/{id}` | | `204` | remove a TV |
+| `GET /devices/{id}/failures` | | `200 [{signature, count, lastFailedAt, active}]` | playback failures |
+| `DELETE /devices/{id}/failures` | | `204` | clear a device's failures |
+| `GET /settings` | | `200 {serverName, language, hasOwnTmdbKey, tmdbKeySource, customUrl, hardwareMode, maxTranscodes, maxTranscodesSource, transcodeDir}` | settings; `tmdbKeySource` is `own`, `connect`, `builtin` or `""`; `hardwareMode` is `auto` or `cpu`; `maxTranscodesSource` is `setting`, `env` or `default`; `transcodeDir` is read-only |
+| `PUT /settings` | any of `{serverName, language, tmdbKey, customUrl, hardwareMode, maxTranscodes}` | `200` (as `GET /settings`) | change settings; absent fields stay; `maxTranscodes` is 1 to 8 (`null` clears it) |
+| `POST /hardware/test` | | `200` (the hardware result) | test the hardware again (max. 2 min; on timeout `504 hardware_test_timeout` and the previous result stays) |
+| `GET /status` | | `200` (see below) | everything the overview shows in one call |
+| `GET /events?limit=` | | `200 [{id, at, kind, itemId, libraryId, deviceId, data}]` | the "Recent" list: newest events first (`limit` default 50, max 200; see below) |
 
 #### Libraries
 
