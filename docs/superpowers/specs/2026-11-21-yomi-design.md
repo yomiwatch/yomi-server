@@ -165,7 +165,7 @@ Report: `yomi-app/proef/resultaten/2026-11-22-1415-61b1db5f.json`.
 
 ## Left to the builder
 
-- Choice of Solid or Preact; project structure; API shape (REST/JSON recommended).
+- Project structure; API shape (REST/JSON recommended). *(Framework decided 2026-11-22: **Solid** for the TV app and the admin UI — see [2026-11-22-admin-ui-design.md](2026-11-22-admin-ui-design.md).)*
 - Exact HLS segment length, bitrates, ffmpeg parameters.
 - Internal design of the scanner and metadata matching.
 - Test strategy, with the caveat that playback ultimately has to be tested on the real TV.
