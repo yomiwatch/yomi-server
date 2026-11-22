@@ -1,169 +1,221 @@
-# Ontwerp: Yomi — eigen mediaserver + tv-app (Titan OS eerst)
+# Design: Yomi — own media server + TV app (Titan OS first)
 
-Datum: 2026-11-21
+Date: 2026-11-21
 
-## Waarom
+> **Language decision (2026-11-22):** as of 2026-11-22 all code, docs and user-facing text are English. User-facing errors are translatable via machine codes (`{"error": "...", "code": "..."}`); the TV app localizes them (Dutch first). Screen names in this document are the English UI names; see the glossary at the end for the mapping from the original Dutch names used in earlier design artifacts.
 
-De eigenaar heeft een tv met Titan OS. Jellyfin is daar niet beschikbaar en komt er ook niet. Doel: een eigen mediaserver plus tv-app waarmee je eigen films en series kijkt, met hoesjes en "verder kijken". De app wordt aangemeld bij de Titan OS-store en moet later ook naar andere tv's/platformen kunnen. De eigenaar wil uitdrukkelijk een **eigen server** bouwen (geen Jellyfin-server hergebruiken).
+## Why
 
-## Doelen (versie 1)
+The owner has a TV running Titan OS. Jellyfin is not available there and never will be. Goal: an own media server plus TV app for watching your own movies and series, with covers and "Continue watching". The app is submitted to the Titan OS store and must later be able to reach other TVs/platforms. The owner explicitly wants to build an **own server** (not reuse the Jellyfin server).
 
-- Films en series uit lokale mappen tonen met hoesjes, beschrijvingen, seizoenen/afleveringen.
-- "Verder kijken": voortgang per profiel, per film/aflevering; volgende aflevering voorstellen.
-- Meerdere profielen binnen één huishouden, elk met eigen voortgang.
-- Soepel afspelen van MKV met H.264 en H.265, in 1080p en 4K, op de Titan OS-tv.
-- Gebruik **binnen het thuisnetwerk**.
-- Tv-app geschikt voor goedkeuring in de Titan OS-store.
-- Eenvoudig koppelen: tv toont een code, gebruiker voert die in bij de server, klaar.
+## Goals (version 1)
 
-## Niet-doelen (versie 1)
+- Show movies and series from local folders with covers, descriptions, seasons/episodes.
+- "Continue watching": progress per profile, per movie/episode; suggest the next episode.
+- Multiple profiles within one household, each with their own progress.
+- Smooth playback of MKV with H.264 and H.265, in 1080p and 4K, on the Titan OS TV.
+- Use **within the home network**.
+- TV app suitable for approval in the Titan OS store.
+- Easy pairing: the TV shows a code, the user enters it on the server, done.
 
-- Kijken buiten het thuisnetwerk / delen met vrienden (dat is versie 2, zie onder).
-- Video doorsturen via de online dienst (relay) — ook niet in versie 2.
-- Muziek, foto's, live-tv, opnemen, downloaden/offline.
-- Apps voor telefoon of andere tv-platformen (wel: code zo schrijven dat dat later kan).
+## Non-goals (version 1)
 
-## Anti-doelen (zou mislukt zijn, ook als het technisch werkt)
+- Watching outside the home network / sharing with friends (that is version 2, see below).
+- Relaying video through the online service — not in version 2 either.
+- Music, photos, live TV, recording, downloading/offline.
+- Apps for phones or other TV platforms (but: write the code so that this is possible later).
 
-- Een tv-app die traag of schokkerig navigeert op de afstandsbediening.
-- Onnodig video omzetten (kwaliteitsverlies, hoge belasting) terwijl ompakken had volstaan.
-- Een koppeldienst die video ziet of doorgeeft, of die duur wordt naarmate er meer gebruikers zijn.
-- Een ontwerp dat voor versie 2 (vrienden) omgebouwd moet worden.
+## Anti-goals (would be a failure, even if it works technically)
 
-## Voorbereid op versie 2 (vrienden)
+- A TV app that navigates slowly or choppily with the remote control.
+- Needlessly converting video (quality loss, high load) when remuxing would have sufficed.
+- A pairing service that sees or relays video, or that becomes expensive as more users join.
+- A design that has to be rebuilt for version 2 (friends).
 
-Versie 2 voegt toe: vrienden uitnodigen, per vriend bepalen welke bibliotheken zichtbaar zijn, directe verbinding via internet (poort open in router), omzetten naar lagere kwaliteit afhankelijk van uploadsnelheid. Geen relay. Daarom in versie 1 al:
+## Prepared for version 2 (friends)
 
-- Accounts/profielen als echte gebruikers met eigen tokens (niet "één gedeelde sleutel").
-- Bibliotheek-toegang per gebruiker in het datamodel (in v1 standaard: alles).
-- De afspeelbeslissing houdt rekening met een maximale bitrate (in v1 onbegrensd).
-- De koppeldienst kent per server een adres-record dat later ook een publiek adres kan bevatten.
+Version 2 adds: inviting friends, deciding per friend which libraries are visible, a direct connection over the internet (port open in the router), transcoding to lower quality depending on upload speed. No relay. That is why version 1 already has:
 
-## Randvoorwaarden
+- Accounts/profiles as real users with their own tokens (not "one shared key").
+- Library access per user in the data model (in v1 the default: everything).
+- The playback decision takes a maximum bitrate into account (in v1 unlimited).
+- The pairing service keeps an address record per server that can later also contain a public address.
 
-- **Server-hardware:** pc met Unraid. Server draait als Docker-container; Unraid Community Applications-template gewenst. GPU/iGPU kan aanwezig zijn (onbekend) — server detecteert dit zelf.
-- **Bestanden:** vooral MKV, H.264 en H.265, 1080p en 4K.
-- **Titan OS:** apps zijn gehoste HTML5-apps (één URL voor iedereen), draaien in Chromium. Aanmelden via het Titan OS Partner Portal met test- en productie-URL, icoon en beschrijving; QA-keuring 2–4 weken, focus op afspelen, navigatie, deeplinks. Geen emulator — testen op de echte tv. Aandachtspunten: toetscodes afstandsbediening, user-agent, als er een CSP is moet `*.titanos.tv` toegestaan zijn. Bron: docs.titanos.tv.
-- **Mixed content:** de tv-app draait op https; een https-pagina mag niet met een http-server op het thuisnetwerk praten. De server moet dus bereikbaar zijn via https met een geldig certificaat → koppeldienst (hieronder).
+## Constraints
 
-## Gekozen aanpak
+- **Server hardware:** PC running Unraid. The server runs as a Docker container; an Unraid Community Applications template is desired. A GPU/iGPU may be present (unknown) — the server detects this itself.
+- **Files:** mostly MKV, H.264 and H.265, 1080p and 4K.
+- **Titan OS:** apps are hosted HTML5 apps (one URL for everyone), running in Chromium. Submission through the Titan OS Partner Portal with test and production URL, icon and description; QA review takes 2–4 weeks, focused on playback, navigation, deeplinks. No emulator — test on the real TV. Points of attention: remote control key codes, user agent, and if there is a CSP then `*.titanos.tv` must be allowed. Source: docs.titanos.tv.
+- **Mixed content:** the TV app runs on https; an https page may not talk to an http server on the home network. So the server must be reachable over https with a valid certificate → pairing service (below).
 
-### Overwogen
+## Chosen approach
 
-- **A. Eigen server in TypeScript** — één taal voor alles, gedeelde types; iets zwaarder.
-- **B. Eigen server in Go** — klein, zuinig, sterk in het beheren van veel ffmpeg-processen; twee talen.
-- **C. Jellyfin-server hergebruiken, alleen eigen tv-app + koppeldienst** — snelst, beproefd; maar geen eigen server.
+### Considered
 
-**Gekozen: B** (door de eigenaar). C viel af omdat een eigen server het doel is.
+- **A. Own server in TypeScript** — one language for everything, shared types; somewhat heavier.
+- **B. Own server in Go** — small, frugal, strong at managing many ffmpeg processes; two languages.
+- **C. Reuse the Jellyfin server, only an own TV app + pairing service** — fastest, proven; but no own server.
 
-### Onderdelen
+**Chosen: B** (by the owner). C was dropped because an own server is the goal.
 
-1. **Server** (Go, Docker op Unraid) — repo `yomi-server` (github.com/flowan/yomi-server)
-2. **Tv-app** (TypeScript-webapp, gehost door de eigenaar) — repo `yomi-app` (github.com/flowan/yomi-app)
-3. **Koppeldienst "Yomi Connect"** (kleine online dienst in Go, door de eigenaar gehost) — repo `yomi-connect` (github.com/flowan/yomi-connect). Bevat ook een klein Go-clientpakket met de API-afspraken, dat `yomi-server` als bibliotheek gebruikt, zodat de afspraken op één plek staan.
+### Components
+
+1. **Server** (Go, Docker on Unraid) — repo `yomi-server` (github.com/flowan/yomi-server)
+2. **TV app** (TypeScript web app, hosted by the owner) — repo `yomi-app` (github.com/flowan/yomi-app)
+3. **Pairing service "Yomi Connect"** (small online service in Go, hosted by the owner) — repo `yomi-connect` (github.com/flowan/yomi-connect). It also contains a small Go client package with the API contracts, which `yomi-server` uses as a library so that the contracts live in one place.
 
 ## 1. Server
 
-- **Taal/opslag:** Go; SQLite als database (pure-Go driver, zodat de container geen C-toolchain nodig heeft — *keuze ontwerper*).
-- **Bibliotheek:** gebruiker kiest mappen voor films en series (in het beheerscherm). Server scant bij start en daarna periodiek + bij bestandswijzigingen. Bestandsnamen worden geparsed (titel, jaar, SxxEyy). ffprobe leest per bestand codecs, resolutie, HDR, audio- en ondertitelsporen.
-- **Metadata:** TMDB (titels, beschrijvingen, hoesjes, achtergronden). Afbeeldingen worden lokaal opgeslagen en in passende formaten geleverd. Handmatig corrigeren van een verkeerde match in het beheerscherm.
-- **Gebruikers/profielen:** één beheerder + profielen in het huishouden; optionele pincode per profiel (*keuze ontwerper*). Voortgang per profiel per item.
-- **Beheerscherm (ontwerp):** zelfde stijl als de tv-app (donker, amber, Inter), responsive voor computer en telefoon. Links een menu: Overzicht, Bibliotheken, Profielen, Apparaten, Instellingen; onderin servernaam en versie. *Overzicht*: status ("Alles werkt"), kaarten voor bibliotheek, nu aan het kijken, video omzetten (gedetecteerde hardware), koppeldienst (certificaat); lijst "Bezig" (scannen, TMDB) met voortgang; lijst "Recent" met gebeurtenissen en acties (bv. "zelf koppelen" bij een onbekend bestand). *Apparaten*: koppelcode invullen in 6 vakjes (2×3) + "Koppelen"; lijst gekoppelde apparaten met wat ze kunnen afspelen, status en "Ontkoppelen". *Bibliotheken*: per bibliotheek type, map (in de container, bv. `/media/films`), aantal, laatste scan of scanvoortgang, "Nu scannen"/"Bewerken"; lijst "Niet herkend" met "Zelf koppelen"; uitleg over de Unraid-mapkoppeling. *Profielen*: lijst (kleur, naam, rol, slotje bij pincode) naast een bewerkpaneel (naam, kleur, pincode-schakelaar, opslaan/wijzigen/verwijderen); eerste profiel = beheerder. *Instellingen*: Algemeen (servernaam, taal metadata), TMDB (ingebouwde of eigen sleutel + verplichte TMDB-vermelding), Video omzetten (hardwareversnelling automatisch/alleen processor, max. tegelijk, tijdelijke map, "Hardware opnieuw testen"), Koppeldienst (status, adres, certificaat). Ontwerpen op de pagina "Server · beheerscherm" van het canvas.
-- **Beheerscherm:** webinterface die de server zelf serveert (mappen, profielen, koppelcode invoeren, status). Bereikbaar via het lokale adres.
-- **Hardware-detectie bij opstart:** kijken welke ffmpeg-versnellers beschikbaar zijn (Intel QuickSync/VAAPI via `/dev/dri`, Nvidia NVENC, anders CPU), met een korte proefcodering om te bevestigen wat echt werkt en hoe snel. Uitkomst bewaard en zichtbaar in het beheerscherm.
-- **Afspelen via HLS**, gegenereerd door ffmpeg, met fMP4-segmenten (nodig voor H.265 in HLS). Per afspeelverzoek kiest de server de lichtste werkende stap:
-  1. **Ompakken** (video en audio ongewijzigd, alleen ander containerformaat)
-  2. **Alleen audio omzetten** (bijv. DTS/TrueHD → AAC of AC3, afhankelijk van wat de tv kan)
-  3. **Video omzetten** (alleen als de tv de video niet aankan; via hardware indien aanwezig)
-- Zoeken (spoelen) naar een willekeurig punt moet snel werken, ook bij omzetten.
-- **Ondertitels (v1):** tekstondertitels (SRT, en ASS/SSA zonder opmaak) worden geleverd als WebVTT. Beeld-ondertitels (PGS/VobSub) in v1 alleen door ze in te branden, wat video omzetten vereist (*keuze ontwerper*).
-- **Https:** server vraagt via de koppeldienst een eigen adres en certificaat aan en serveert de API daarop.
+- **Language/storage:** Go; SQLite as the database (pure-Go driver, so the container needs no C toolchain — *designer's choice*).
+- **Library:** the user picks folders for movies and series (in the admin screen). The server scans at startup and then periodically + on file changes. File names are parsed (title, year, SxxEyy). ffprobe reads codecs, resolution, HDR, audio and subtitle tracks per file.
+- **Metadata:** TMDB (titles, descriptions, covers, backdrops). Images are stored locally and delivered in suitable sizes. Manually correcting a wrong match in the admin screen.
+- **Users/profiles:** one admin + profiles in the household; optional PIN per profile (*designer's choice*). Progress per profile per item.
+- **Admin screen (design):** same style as the TV app (dark, amber, Inter), responsive for computer and phone. A menu on the left: Overview, Libraries, Profiles, Devices, Settings; server name and version at the bottom. *Overview*: status ("Everything works"), cards for library, now watching, transcoding (detected hardware), pairing service (certificate); a "Busy" list (scanning, TMDB) with progress; a "Recent" list with events and actions (e.g. "match manually" for an unrecognized file). *Devices*: enter the pairing code in 6 boxes (2×3) + "Pair"; list of paired devices with what they can play, status and "Unpair". *Libraries*: per library the type, folder (in the container, e.g. `/media/movies`), count, last scan or scan progress, "Scan now"/"Edit"; an "Unrecognized" list with "Match manually"; explanation of the Unraid folder mapping. *Profiles*: list (color, name, role, lock icon for a PIN) next to an edit panel (name, color, PIN toggle, save/change/delete); the first profile = admin. *Settings*: General (server name, metadata language), TMDB (built-in or own key + mandatory TMDB attribution), Transcoding (hardware acceleration automatic/CPU only, max. concurrent, temporary folder, "Retest hardware"), Pairing service (status, address, certificate). Designs are on the page "Server · admin screen" of the canvas.
+- **Admin screen:** web interface that the server itself serves (folders, profiles, entering the pairing code, status). Reachable via the local address.
+- **Hardware detection at startup:** check which ffmpeg accelerators are available (Intel QuickSync/VAAPI via `/dev/dri`, Nvidia NVENC, otherwise CPU), with a short trial encode to confirm what really works and how fast. The outcome is stored and visible in the admin screen.
+- **Playback via HLS**, generated by ffmpeg, with fMP4 segments (needed for H.265 in HLS). For each playback request the server picks the lightest working step:
+  1. **Remux** (video and audio unchanged, only a different container format)
+  2. **Transcode audio only** (e.g. DTS/TrueHD → AAC or AC3, depending on what the TV can do)
+  3. **Transcode video** (only if the TV cannot handle the video; via hardware if present)
+- Seeking to an arbitrary point must work quickly, also when transcoding.
+- **Subtitles (v1):** text subtitles (SRT, and ASS/SSA without styling) are delivered as WebVTT. Image subtitles (PGS/VobSub) in v1 only by burning them in, which requires video transcoding (*designer's choice*).
+- **Https:** the server requests its own address and certificate through the pairing service and serves the API on it.
 
-## 2. Tv-app
+## 2. TV app
 
-- **Techniek:** TypeScript, lichte UI-bibliotheek (Solid of Preact — builder kiest), hls.js voor afspelen via Media Source Extensions, eigen ruimtelijke navigatie voor pijltjestoetsen/OK/terug. Geen zwaar framework; tv-browsers zijn traag.
-- **Platformlaag:** platform-specifieke zaken (toetscodes, user-agent, afsluiten van de app, deeplinks) achter één kleine laag, zodat LG/Samsung/Vidaa later alleen een nieuwe laag nodig hebben.
-- **Visuele richting (gekozen door eigenaar): A, banner met rijen.** Bovenaan een grote banner (achtergrond, logo, beschrijving, knoppen), daaronder rijen. Geen bovenmenu, maar een smalle icoonbalk links (bovenaan profiel wisselen; verticaal gecentreerd Zoeken, Start, Films, Series, Favorieten; linksonder het app-icoon). Als de focus naar het menu gaat, schuift het uit met labels en wordt de rest van het scherm gedimd. Startscherm in twee stappen: (1) bij binnenkomst alleen de laatst gekeken titel schermvullend (achtergrond, logo, beschrijving, focus op de witte knop "Verder kijken", zonder focusrand), met onderin alvast een gedimd stukje van de rij "Verder kijken" zodat je ziet waar omlaag naartoe gaat; (2) na één keer omlaag verdwijnt de hero en staat "Verder kijken" bovenaan; de achtergrond van de titel blijft sterk gedimd zichtbaar. Het actieve blok is 50% van de schermbreedte (960×540), de niet-actieve blokken zijn even hoog in posterformaat (360×540). Alle rijen (Verder kijken, Recent toegevoegd, …) werken zo: de rij met focus staat bovenaan (48px van de rand), alleen het blok met focus is breed, rijen zonder focus zijn gedimd (40%). Het blok met focus staat altijd vooraan in de rij; de andere blokken schuiven naar links of rechts. Het blok met focus staat altijd op dezelfde plek (inhoud begint op 162px van de linkerrand, zodat de buitenkant van de focusrand — 5px dik, 5px afstand — op 152px valt: 48px rechts van profiel/app-icoon, die 48px van de schermrand staan). Vorige blokken schuiven naar links onder het halfdoorzichtige menu door en blijven daar sterk gedimd (35%) zichtbaar. Logo's hebben in brede en smalle blokken dezelfde grootte. Tussen rijen zit 96px. Rij "Verder kijken": achtergrondafbeeldingen bijgesneden op posterformaat (2:3); de kaart met focus klapt uit tot een breed blok (16:9, zelfde hoogte). Elk blok toont onderin het logo van de titel (terugval: titel als tekst). Onder elk blok: regel 1 de afleveringstitel (serie) of filmtitel, regel 2 "S1 · E4 · nog 24 min" of "Film · nog X min". Donker thema (achtergrond en uitschuifmenu `#0B0D10`), amber accent `#F2B544` (donkere tekst/iconen op amber in de achtergrondkleur), Inter, witte focusrand buiten het blok (5px, 5px afstand). Tekst op knoppen nooit over twee regels. Ontwerpen: https://claude.ai/artifact/JYdAfNcap5QPYPNZjdmyoV
-- **Detailpagina's (serie/film)** volgen hetzelfde patroon als het startscherm: menubalk links (actief item amber), schermvullende achtergrond met hero (logo, info, knoppen incl. favoriet-hartje) en onderin een gedimde vooruitblik; één keer omlaag toont de rijen. Serie: rij "Seizoen N" met afleveringen (groot afleveringsnummer i.p.v. logo, vinkje bij gezien, voortgang); de rij start op de eerstvolgende aflevering, eerdere schuiven links onder het menu. Film: rijen "Meer uit je bibliotheek" en "Recent toegevoegd". Speler: geen menubalk, logo linksonder boven de tijdlijn, naam rechtsboven (serie: naam + S·E + afleveringstitel), terug als rond icoon linksboven, technische afspeelinfo alleen achter Instellingen, alleen een witte afspeel/pauzeknop (geen focusrand, geen 10-seconden-knoppen; spoelen via links/rechts op de tijdlijn), rechts "Audio & ondertitels" en "Instellingen".
-- **Koppelscherm:** app-icoon + naam linksboven, kop "Koppel je server", korte uitleg (beheerscherm → Apparaten koppelen), code van 6 tekens in losse amber vakken (groepjes van 3, zonder verwarrende tekens zoals 0/O en 1/I), status "Wachten op je server…" met geldigheidsduur, knop "Nieuwe code" en klein "Adres zelf invoeren", rechtsonder verwijzing naar installatie-uitleg.
-- **Adres zelf invoeren:** kop "Adres van je server" + uitleg; groot invoerveld (monospace) met amber cursor; statusregel (uitleg / "Verbinden met …" / rode foutmelding bij ongeldig adres); schermtoetsenbord van 10 kolommen met a–z, 0–9, `. / : -` en snelknoppen `https://`, `.nl`, `.com`, wis-laatste; rechts een uitlegblok (https + geldig certificaat, NPM/SWAG op Unraid, of terug naar koppelen met code); knoppen "Verbinden" (wit) en "Terug".
-- **Profielkeuze:** "Wie kijkt er?" met ronde profielen (letter in donker op een eigen pastelkleur, slotje bij pincode), "Toevoegen" als gestippelde cirkel, onderin met welke server je verbonden bent. Focus = witte ring om het profiel.
-- **Overzicht Films / Series:** menubalk (actief item amber), kop + aantal, filterknoppen (Alle, Niet gezien, Genre ▾, Sorteer ▾), raster van 6 kolommen dat tot de rechtermarge (~96px) loopt, met echte posters 248×372 (35px horizontaal, 44px verticaal tussenruimte) (na één keer omlaag: rij met focus bovenaan, volgende rij volledig, ~60px van een derde rij zichtbaar). Alleen de rij met focus is helder; alle andere rijen zijn gedimd tot 40%, net als op het startscherm. (TMDB-poster, geen logo erover; voortgang, vinkje bij gezien, amber label "Nieuw"/"2 nieuw"), titel en jaar (series: aantal seizoenen + volgende aflevering) eronder (geen A–Z-snelkiezer). Effen achtergrond (`#0B0D10`), geen backdrop. Bij scrollen wordt alles boven de rij met focus afgesneden, zodat er geen restjes (bijv. jaartallen) van de vorige rij bovenin blijven staan. Raster vergroot niet bij focus (alleen witte rand), zodat het raster rustig blijft. Omlaag: focus naar de poster eronder; vanaf de tweede rij schuiven kop en filters uit beeld en staat de rij met focus bovenaan (zoals op het startscherm). Omhoog vanuit de bovenste rij: naar de filters.
-- **Favorieten:** zelfde opbouw als het overzicht (Favorieten amber in het menu), films en series door elkaar, filters Alles / Films / Series / Sorteer ▾. Toevoegen/verwijderen via het hartje op de detailpagina.
-- **Zoeken:** menubalk (Zoeken amber), zoekveld over de volle breedte bovenaan, links een schermtoetsenbord (6 kolommen: a–z, 0–9, spatie, wis-laatste, alles-wissen; toets met focus wit), rechts de resultaten als posters (4 kolommen, 248×372) die direct meefilteren tijdens het typen. Zonder zoekterm: "Recent toegevoegd". Geen resultaat: korte uitleg. V1 zoekt op titel; zoeken op acteur/genre en spraakzoeken later.
-- **Speler · Audio & ondertitels:** paneel rechts (640px, app-kleur) over het gedimde beeld; secties AUDIO en ONDERTITELS, gekozen optie met amber vinkje, focus = witte regel. Beeld-ondertitels (PGS) krijgen de waarschuwing "video wordt omgezet".
-- **Speler · Instellingen:** zelfde paneel; Kwaliteit, Ondertitelgrootte, Afspeelsnelheid, Automatisch doorspelen (schakelaar), en een blok AFSPEELINFO met wat de server doet (methode, video, audio, bestand, verbinding) — handig bij testen.
-- **Schermen:** koppelen (code tonen) → profiel kiezen → startscherm (rijen: Verder kijken, Films, Series) → detailpagina (film / serie met seizoenen en afleveringen) → speler (afspelen/pauze, spoelen, audio- en ondertitelkeuze, volgende aflevering).
+- **Technology:** TypeScript, a light UI library (Solid or Preact — builder's choice), hls.js for playback via Media Source Extensions, own spatial navigation for arrow keys/OK/back. No heavy framework; TV browsers are slow.
+- **Platform layer:** platform-specific things (key codes, user agent, exiting the app, deeplinks) behind one small layer, so that LG/Samsung/Vidaa later only need a new layer.
+- **Visual direction (chosen by the owner): A, banner with rows.** A large banner at the top (background, logo, description, buttons), rows below it. No top menu, but a narrow icon bar on the left (profile switch at the top; vertically centered Search, Home, Movies, Series, Favorites; the app icon at the bottom left). When focus moves to the menu, it slides out with labels and the rest of the screen is dimmed. Home screen in two steps: (1) on entry only the last watched title full-screen (background, logo, description, focus on the white "Continue watching" button, without a focus ring), with at the bottom a dimmed sliver of the "Continue watching" row so you can see where down leads; (2) after one press down the hero disappears and "Continue watching" is at the top; the title's background stays visible, strongly dimmed. The active block is 50% of the screen width (960×540), the inactive blocks are the same height in poster format (360×540). All rows (Continue watching, Recently added, …) work this way: the row with focus is at the top (48px from the edge), only the block with focus is wide, rows without focus are dimmed (40%). The block with focus is always at the front of the row; the other blocks slide left or right. The block with focus is always in the same place (content starts 162px from the left edge, so that the outside of the focus ring — 5px thick, 5px gap — falls at 152px: 48px to the right of the profile/app icon, which are 48px from the screen edge). Previous blocks slide left under the semi-transparent menu and stay visible there, strongly dimmed (35%). Logos are the same size in wide and narrow blocks. There is 96px between rows. "Continue watching" row: background images cropped to poster format (2:3); the card with focus expands to a wide block (16:9, same height). Each block shows the title's logo at the bottom (fallback: title as text). Below each block: line 1 the episode title (series) or movie title, line 2 "S1 · E4 · 24 min left" or "Movie · X min left". Dark theme (background and slide-out menu `#0B0D10`), amber accent `#F2B544` (dark text/icons on amber in the background color), Inter, white focus ring outside the block (5px, 5px gap). Text on buttons never spans two lines. Designs: https://claude.ai/artifact/JYdAfNcap5QPYPNZjdmyoV
+- **Detail pages (series/movie)** follow the same pattern as the home screen: menu bar on the left (active item amber), full-screen background with hero (logo, info, buttons including a favorite heart) and at the bottom a dimmed preview; one press down shows the rows. Series: a "Season N" row with episodes (large episode number instead of a logo, checkmark when watched, progress); the row starts at the next episode, earlier ones slide left under the menu. Movie: rows "More from your library" and "Recently added". Player: no menu bar, logo at the bottom left above the timeline, name at the top right (series: name + S·E + episode title), back as a round icon at the top left, technical playback info only behind Settings, only a white play/pause button (no focus ring, no 10-second buttons; seeking via left/right on the timeline), on the right "Audio & subtitles" and "Settings".
+- **Pairing screen:** app icon + name at the top left, heading "Pair your server", short explanation (admin screen → Pair devices), a 6-character code in separate amber boxes (groups of 3, without confusing characters such as 0/O and 1/I), status "Waiting for your server…" with validity time, a "New code" button and a small "Enter address manually", at the bottom right a pointer to installation instructions.
+- **Entering the address manually:** heading "Address of your server" + explanation; large input field (monospace) with amber cursor; status line (explanation / "Connecting to …" / red error message for an invalid address); on-screen keyboard of 10 columns with a–z, 0–9, `. / : -` and shortcut keys `https://`, `.nl`, `.com`, delete-last; on the right an explanation block (https + valid certificate, NPM/SWAG on Unraid, or back to pairing with a code); buttons "Connect" (white) and "Back".
+- **Profile selection:** "Who's watching?" with round profiles (letter in dark on a pastel color of its own, lock icon for a PIN), "Add" as a dotted circle, at the bottom which server you are connected to. Focus = a white ring around the profile.
+- **Movies / Series overview:** menu bar (active item amber), heading + count, filter buttons (All, Unwatched, Genre ▾, Sort ▾), a 6-column grid that runs to the right margin (~96px), with real posters 248×372 (35px horizontal, 44px vertical spacing) (after one press down: row with focus at the top, next row in full, ~60px of a third row visible). Only the row with focus is bright; all other rows are dimmed to 40%, just like on the home screen. (TMDB poster, no logo on top; progress, checkmark when watched, amber label "New"/"2 new"), title and year (series: number of seasons + next episode) below it (no A–Z quick-jump). Plain background (`#0B0D10`), no backdrop. When scrolling, everything above the row with focus is cut off, so that no remnants (e.g. years) of the previous row remain at the top. The grid does not enlarge on focus (only a white border), so the grid stays calm. Down: focus to the poster below; from the second row the heading and filters slide out of view and the row with focus is at the top (as on the home screen). Up from the top row: to the filters.
+- **Favorites:** same structure as the overview (Favorites amber in the menu), movies and series mixed, filters All / Movies / Series / Sort ▾. Adding/removing via the heart on the detail page.
+- **Search:** menu bar (Search amber), search field across the full width at the top, on the left an on-screen keyboard (6 columns: a–z, 0–9, space, delete-last, clear-all; key with focus white), on the right the results as posters (4 columns, 248×372) that filter immediately while typing. Without a search term: "Recently added". No result: short explanation. V1 searches by title; searching by actor/genre and voice search later.
+- **Player · Audio & subtitles:** panel on the right (640px, app color) over the dimmed picture; sections AUDIO and SUBTITLES, chosen option with an amber checkmark, focus = white row. Image subtitles (PGS) get the warning "video will be transcoded".
+- **Player · Settings:** same panel; Quality, Subtitle size, Playback speed, Autoplay (switch), and a PLAYBACK INFO block with what the server is doing (method, video, audio, file, connection) — handy when testing.
+- **Screens:** pairing (show code) → choose profile → home screen (rows: Continue watching, Movies, Series) → detail page (movie / series with seasons and episodes) → player (play/pause, seeking, audio and subtitle choice, next episode).
 
 
-- **Mogelijkheden-detectie (idee van de eigenaar):** bij elke opstart vraagt de app de browser wat die kan (`MediaSource.isTypeSupported`, `MediaCapabilities.decodingInfo`): H.264, H.265 (profielen/levels), 4K, HDR, AAC/AC3/EAC3, enz. Dit profiel gaat mee met elk afspeelverzoek.
-- **Vangnet:** tv-browsers geven soms verkeerde antwoorden. Als afspelen faalt of blijft haperen, vraagt de app automatisch de volgende, zwaardere stap aan. De server onthoudt per apparaat welke combinaties echt niet werken en past het profiel daarop aan.
-- **Voortgang** wordt regelmatig tijdens het kijken naar de server gestuurd en bij stoppen.
-- **Store-eisen:** werkt volledig met de afstandsbediening, nette fout- en laadschermen, deeplinks volgens Titan-richtlijnen.
+- **Capability detection (owner's idea):** at every startup the app asks the browser what it can do (`MediaSource.isTypeSupported`, `MediaCapabilities.decodingInfo`): H.264, H.265 (profiles/levels), 4K, HDR, AAC/AC3/EAC3, etc. This profile accompanies every playback request.
+- **Safety net:** TV browsers sometimes give wrong answers. If playback fails or keeps stuttering, the app automatically requests the next, heavier step. The server remembers per device which combinations really do not work and adjusts the profile accordingly.
+- **Progress** is sent to the server regularly while watching and on stopping.
+- **Store requirements:** works fully with the remote control, proper error and loading screens, deeplinks according to Titan guidelines.
 
-## 3. Koppeldienst
+## 3. Pairing service
 
-- **Doel:** (a) tv en server aan elkaar koppelen; (b) elke server een eigen adres en geldig certificaat geven. **Geen video.**
-- **Adres:** elke server krijgt een vaste ID en een adres als `<id>.s.yomi.watch` (aparte subzone, zodat die los op de Public Suffix List kan en de hoofdsite op `yomi.watch` er niet onder lijdt — *keuze ontwerper*), met een DNS-record dat naar het lokale IP van de server wijst.
-- **Certificaat:** de server draait zelf een ACME-client (Let's Encrypt) en vraagt via de koppeldienst om het DNS-01-TXT-record te zetten. De privésleutel blijft thuis.
-- **Koppelen:** tv-app vraagt de dienst om een korte code en toont die; gebruiker voert de code in het beheerscherm van de server in; server meldt bij de dienst "deze code is van mij"; tv-app (die de dienst bevraagt) krijgt het serveradres terug en maakt daarna rechtstreeks verbinding met de server, waar een profiel/token wordt verkregen.
-- **Eigen adres (gevorderden):** wie zelf een domein met reverse proxy en eigen certificaat heeft (bv. Nginx Proxy Manager, SWAG, Caddy), kiest in het beheerscherm *Instellingen → Koppeldienst → Eigen adres gebruiken* en vult het https-adres in. De server vraagt dan geen eigen subdomein/certificaat aan. Koppelen met de code blijft werken: de koppeldienst geeft dan dat eigen adres door. Bijkomend voordeel: zo'n adres werkt vaak ook buiten het thuisnetwerk (basis voor versie 2).
-- **Zonder koppeldienst:** op het koppelscherm van de tv staat klein onderaan "Adres zelf invoeren". De gebruiker typt dan een https-adres van de server in (schermtoetsenbord); daarna gaat het verder op de server met een profielkeuze. Vangnet als de koppeldienst niet bereikbaar is, en voor wie geen externe dienst wil gebruiken.
-- **Bekend risico:** sommige routers (o.a. FRITZ!Box, populair in NL) blokkeren DNS-antwoorden die naar lokale IP-adressen wijzen (DNS-rebinding-bescherming). Dit moet gedetecteerd worden met een duidelijke uitleg voor de gebruiker (bijv. domein toestaan in routerinstellingen).
-- **Techniek:** Go (zelfde taal als de server), klein, met DNS bij een provider met API (bijv. Cloudflare) — *keuze ontwerper*. Domein: `yomi.watch` (geregistreerd door de eigenaar).
+- **Purpose:** (a) pair TV and server; (b) give every server its own address and a valid certificate. **No video.**
+- **Address:** every server gets a fixed ID and an address like `<id>.s.yomi.watch` (a separate subzone, so that it can be on the Public Suffix List on its own and the main site on `yomi.watch` does not suffer from it — *designer's choice*), with a DNS record pointing to the server's local IP.
+- **Certificate:** the server runs its own ACME client (Let's Encrypt) and asks the pairing service to set the DNS-01 TXT record. The private key stays at home.
+- **Pairing:** the TV app asks the service for a short code and shows it; the user enters the code in the server's admin screen; the server tells the service "this code is mine"; the TV app (which polls the service) gets the server address back and then connects directly to the server, where a profile/token is obtained.
+- **Own address (advanced users):** anyone who has their own domain with a reverse proxy and their own certificate (e.g. Nginx Proxy Manager, SWAG, Caddy) chooses in the admin screen *Settings → Pairing service → Use own address* and enters the https address. The server then does not request its own subdomain/certificate. Pairing with the code keeps working: the pairing service then passes on that own address. An extra advantage: such an address often also works outside the home network (basis for version 2).
+- **Without the pairing service:** on the TV's pairing screen there is a small "Enter address manually" at the bottom. The user then types an https address of the server (on-screen keyboard); after that it continues on the server with a profile choice. A safety net if the pairing service is unreachable, and for those who do not want to use an external service.
+- **Known risk:** some routers (among others FRITZ!Box, popular in NL) block DNS answers that point to local IP addresses (DNS rebinding protection). This must be detected with a clear explanation for the user (e.g. allow the domain in the router settings).
+- **Technology:** Go (same language as the server), small, with DNS at a provider with an API (e.g. Cloudflare) — *designer's choice*. Domain: `yomi.watch` (registered by the owner).
 
-## Publiek product
+## Public product
 
-Omdat de app in de Titan OS-store komt, installeren ook anderen dan de eigenaar de server. Gevolgen:
+Because the app ends up in the Titan OS store, people other than the owner also install the server. Consequences:
 
-- **Certificaten:** Let's Encrypt staat ongeveer 50 certificaten per geregistreerd domein per week toe. Zo vroeg mogelijk een vermelding op de Public Suffix List aanvragen voor het koppeldomein, zodat elke server-subdomein apart telt (*keuze ontwerper*).
-- **Misbruik:** de koppeldienst geeft alleen subdomeinen uit aan servers die zich met een eigen sleutelpaar registreren. Per server en per IP gelden limieten. Een DNS-record mag alleen naar privé-IP-adressen wijzen (in v1), zodat het domein niet bruikbaar is voor phishing (*keuze ontwerper*).
-- **TMDB:** de server levert één applicatiesleutel mee en haalt periodiek de actuele sleutel op bij de koppeldienst, zodat een ingetrokken sleutel zonder update vervangen kan worden. Gebruikers kunnen een eigen sleutel invullen in het beheerscherm. De app is **gratis** (besluit eigenaar), dus de gratis niet-commerciële TMDB-voorwaarden volstaan. TMDB-naamsvermelding verplicht in app en beheerscherm.
-- **Geen demo-server in de app** (besluit eigenaar). Heeft Titan OS voor de keuring een server nodig, dan krijgen de testers toegang tot een testserver van de eigenaar (bijv. via "Eigen adres" met een publiek https-adres, of een koppelcode).
-- **HDR/Dolby Vision:** HDR10 gewoon afspelen. Dolby Vision zonder HDR10-terugvaloptie alleen omzetten als er hardwareversnelling is; anders afspelen met een melding dat kleuren kunnen afwijken. Geen HDR→SDR-omzetting op de processor (akkoord eigenaar).
-- **Naam:** de app heet **Yomi**, domein `yomi.watch` (besluit eigenaar).
-- **Nog open:** tv-model en browserversie (Philips, eigenaar zoekt dit uit).
+- **Certificates:** Let's Encrypt allows about 50 certificates per registered domain per week. Apply for an entry on the Public Suffix List for the pairing domain as early as possible, so that every server subdomain counts separately (*designer's choice*).
+- **Abuse:** the pairing service only issues subdomains to servers that register with their own key pair. Limits apply per server and per IP. A DNS record may only point to private IP addresses (in v1), so that the domain cannot be used for phishing (*designer's choice*).
+- **TMDB:** the server ships with one application key and periodically fetches the current key from the pairing service, so that a revoked key can be replaced without an update. Users can enter their own key in the admin screen. The app is **free** (owner's decision), so the free non-commercial TMDB terms suffice. TMDB attribution is mandatory in the app and admin screen.
+- **No demo server in the app** (owner's decision). If Titan OS needs a server for the review, the testers get access to a test server of the owner (e.g. via "Own address" with a public https address, or a pairing code).
+- **HDR/Dolby Vision:** just play HDR10. Dolby Vision without an HDR10 fallback is only transcoded if there is hardware acceleration; otherwise play it with a notice that colors may deviate. No HDR→SDR conversion on the CPU (owner agreed).
+- **Name:** the app is called **Yomi**, domain `yomi.watch` (owner's decision).
+- **Still open:** TV model and browser version (Philips, the owner is finding this out).
 
-## Eerste stap: test op de echte tv
+## First step: test on the real TV
 
-Voordat er echt gebouwd wordt, eerst een korte test op de Titan OS-tv:
-- Speelt H.265 en 4K af via Media Source Extensions?
-- Mag een https-pagina een server op een lokaal IP-adres aanroepen? Nieuwere Chromium-versies hebben controles op het lokale netwerk (Private/Local Network Access).
-- Toetscodes en user-agent.
+Before real building starts, first a short test on the Titan OS TV:
+- Does it play H.265 and 4K via Media Source Extensions?
+- May an https page call a server on a local IP address? Newer Chromium versions have checks on the local network (Private/Local Network Access).
+- Key codes and user agent.
 
-Als een van deze tests faalt, verandert het plan wezenlijk, dus deze test komt voor alles.
+If one of these tests fails, the plan changes substantially, so this test comes before everything.
 
-## Resultaten tv-proef (2026-11-22, ronde 1: tv-browser, pagina via GitHub Pages)
+## TV trial results (2026-11-22, round 1: TV browser, page via GitHub Pages)
 
-Rapport: `yomi-app/proef/resultaten/2026-11-22-1415-61b1db5f.json`.
+Report: `yomi-app/proef/resultaten/2026-11-22-1415-61b1db5f.json`.
 
-- **Browser:** Chromium 112 (Opera TV/OMI-basis, `armv7l`), user-agent bevat `TitanOS/3.0`, `Philips, OLED760`. Viewport 1920×1080, pixelratio 1 — het ontwerp op 1920×1080 klopt 1-op-1.
-- **Publiek https → LAN https werkt.** Vanaf `https://flowan.github.io` haalde de tv `https://192-168-2-6.local-ip.sh:8443/ping` op (HTTP 200) en speelde video's van de Mac af. De router (gateway `192.168.2.254`) blokkeerde de DNS naar een privé-IP niet. **De koppelaanpak van Yomi Connect (eigen subdomein dat naar het LAN-IP wijst + geldig certificaat) is daarmee bevestigd.**
-- **PNA-preflight:** de tv stuurt vóór *elk* verzoek naar het LAN (ook elk HLS-segment) een `OPTIONS` met `Access-Control-Request-Private-Network: true`. Gevolg voor de server: op alle routes (API, playlists, segmenten, afbeeldingen) een preflight beantwoorden met `Access-Control-Allow-Private-Network: true` en een ruime `Access-Control-Max-Age` (bijv. 600 s), anders kost elk segment een extra round-trip.
-- **Http naar het LAN is geblokkeerd** (mixed content), zoals verwacht — https is verplicht.
-- **Codecs via MSE:** H.264 (tot 4K), H.265 Main en Main10 tot 4K (hvc1 én hev1), VP9 profiel 2, AAC, AC-3, E-AC-3, Opus, FLAC en DTS (core) ✓. **Niet:** AV1, TrueHD. `decodingInfo` meldt H.265 4K60 SDR en 4K24 HDR10 als supported/smooth/zuinig, en leest de HDR-velden echt (controle "gerespecteerd").
-- **Afspelen (HLS, fMP4):** alle zes testvideo's spelen, zowel via **hls.js/MSE** als native: H.264 1080p (AAC, AC-3), H.265 1080p, H.265 4K SDR, H.265 4K HDR10 (AAC en E-AC-3). Ondanks `muted` was de testtoon hoorbaar: de videospeler van de tv negeert `muted` en het geluid wordt echt gedecodeerd (welke variant precies is niet vastgesteld).
-- **HDR:** de media-queries `dynamic-range: high` en `video-dynamic-range: high` geven `false` (de browser-UI draait in SDR). Of de video-laag HDR10 echt in HDR toont, moet nog visueel bevestigd worden.
-- **Toetsen (gemeten):** Rood `ColorF0Red`/403, Groen `ColorF1Green`/404, Geel `ColorF2Yellow`/405, Blauw `ColorF3Blue`/406, Terug = `Backspace`/8 (dus **niet** 461). Pijltjes, OK, Play/Pauze en Info zijn wél ingedrukt maar kwamen **niet** bij de pagina aan: de tv-browser vangt ze zelf af (vermoedelijk eigen ruimtelijke navigatie). **Grootste open risico:** de app heeft deze toetsen nodig. Verwachting is dat de app-omgeving (DevView/store) ze wel doorgeeft — de DevView-ronde moet dit bevestigen vóórdat de tv-app gebouwd wordt.
-- **`navigator.permissions` kent `local-network-access` niet** (Chromium 112) — geen toestemmingsprompt nodig.
+- **Browser:** Chromium 112 (Opera TV/OMI base, `armv7l`), user agent contains `TitanOS/3.0`, `Philips, OLED760`. Viewport 1920×1080, pixel ratio 1 — the design at 1920×1080 fits 1-to-1.
+- **Public https → LAN https works.** From `https://flowan.github.io` the TV fetched `https://192-168-2-6.local-ip.sh:8443/ping` (HTTP 200) and played videos from the Mac. The router (gateway `192.168.2.254`) did not block the DNS answer pointing to a private IP. **The pairing approach of Yomi Connect (own subdomain pointing to the LAN IP + valid certificate) is thereby confirmed.**
+- **PNA preflight:** before *every* request to the LAN (including every HLS segment) the TV sends an `OPTIONS` with `Access-Control-Request-Private-Network: true`. Consequence for the server: answer a preflight on all routes (API, playlists, segments, images) with `Access-Control-Allow-Private-Network: true` and a generous `Access-Control-Max-Age` (e.g. 600 s), otherwise every segment costs an extra round trip.
+- **Http to the LAN is blocked** (mixed content), as expected — https is mandatory.
+- **Codecs via MSE:** H.264 (up to 4K), H.265 Main and Main10 up to 4K (hvc1 and hev1), VP9 profile 2, AAC, AC-3, E-AC-3, Opus, FLAC and DTS (core) ✓. **Not:** AV1, TrueHD. `decodingInfo` reports H.265 4K60 SDR and 4K24 HDR10 as supported/smooth/power-efficient, and really reads the HDR fields (check "respected").
+- **Playback (HLS, fMP4):** all six test videos play, both via **hls.js/MSE** and natively: H.264 1080p (AAC, AC-3), H.265 1080p, H.265 4K SDR, H.265 4K HDR10 (AAC and E-AC-3). Despite `muted` the test tone was audible: the TV's video player ignores `muted` and the sound is really decoded (which variant exactly was not established).
+- **HDR:** the media queries `dynamic-range: high` and `video-dynamic-range: high` return `false` (the browser UI runs in SDR). Whether the video layer really shows HDR10 in HDR still has to be confirmed visually.
+- **Keys (measured):** Red `ColorF0Red`/403, Green `ColorF1Green`/404, Yellow `ColorF2Yellow`/405, Blue `ColorF3Blue`/406, Back = `Backspace`/8 (so **not** 461). Arrows, OK, Play/Pause and Info were pressed but did **not** reach the page: the TV browser intercepts them itself (presumably its own spatial navigation). **Biggest open risk:** the app needs these keys. The expectation is that the app environment (DevView/store) does pass them on — the DevView round must confirm this before the TV app is built.
+- **`navigator.permissions` does not know `local-network-access`** (Chromium 112) — no permission prompt needed.
 
-### Gevolgen voor het ontwerp
+### Consequences for the design
 
-- **Ompakken volstaat voor vrijwel alle bestanden:** H.264/H.265 (ook 4K, 10-bit, HDR10) gaan ongewijzigd door; AAC, AC-3, E-AC-3, FLAC, Opus en DTS-core ook. **Geluid omzetten alleen voor TrueHD** (en vermoedelijk DTS-HD MA/DTS:X, nog niet gemeten). **Video omzetten alleen voor AV1** en voor ingebrande beeld-ondertitels.
-- **Tv-app speelt af via hls.js (MSE)** — werkt voor alle varianten en geeft de app controle over audio- en ondertitelsporen.
-- **Doelplatform voor de tv-app:** Chromium 112 op armv7l. Build-target ES2020; geen API's nieuwer dan Chromium 112; prestaties op een trage ARM-cpu bewaken (anti-doel "traag navigeren").
-- **Toetsenlaag (Titan):** Terug = keyCode 8, kleurtoetsen 403–406; pijltjes/OK/mediatoetsen nog bevestigen.
-- **Server:** PNA-preflight op alle routes met caching (`Access-Control-Max-Age`).
-- **Nog open uit de proef:** (1) **DevView-ronde — blokkerend voor de tv-app:** komen pijltjes, OK, Play/Pauze en Info in de app-omgeving wél door? (2) HDR visueel, (3) welke audiocodecs hoorbaar zijn — beide later met echte bestanden in de app.
+- **Remuxing suffices for almost all files:** H.264/H.265 (also 4K, 10-bit, HDR10) pass through unchanged; so do AAC, AC-3, E-AC-3, FLAC, Opus and DTS core. **Transcode audio only for TrueHD** (and presumably DTS-HD MA/DTS:X, not yet measured). **Transcode video only for AV1** and for burned-in image subtitles.
+- **The TV app plays via hls.js (MSE)** — works for all variants and gives the app control over audio and subtitle tracks.
+- **Target platform for the TV app:** Chromium 112 on armv7l. Build target ES2020; no APIs newer than Chromium 112; watch performance on a slow ARM CPU (anti-goal "slow navigation").
+- **Key layer (Titan):** Back = keyCode 8, color keys 403–406; arrows/OK/media keys still to be confirmed.
+- **Server:** PNA preflight on all routes with caching (`Access-Control-Max-Age`).
+- **Still open from the trial:** (1) **DevView round — blocking for the TV app:** do arrows, OK, Play/Pause and Info get through in the app environment? (2) HDR visually, (3) which audio codecs are audible — both later with real files in the app.
 
 ## Hosting
 
-- Tv-app: statische hosting (test- en productie-URL, zoals Titan vraagt).
-- Koppeldienst: kleine VPS of vergelijkbaar; kosten een paar euro per maand.
+- TV app: static hosting (test and production URL, as Titan asks).
+- Pairing service: a small VPS or similar; costs a few euros per month.
 
-## Aan de builder overgelaten
+## Left to the builder
 
-- Keuze Solid of Preact; projectstructuur; API-vorm (REST/JSON aanbevolen).
-- Precieze HLS-segmentlengte, bitrates, ffmpeg-parameters.
-- Interne opzet van scanner en metadata-matching.
-- Teststrategie, met de kanttekening dat afspelen uiteindelijk op de echte tv getest moet worden.
+- Choice of Solid or Preact; project structure; API shape (REST/JSON recommended).
+- Exact HLS segment length, bitrates, ffmpeg parameters.
+- Internal design of the scanner and metadata matching.
+- Test strategy, with the caveat that playback ultimately has to be tested on the real TV.
+
+## Glossary: original Dutch names → English names
+
+Earlier design artifacts (canvas, mock-ups) use the Dutch names. Use this table to match them.
+
+| Original (Dutch) | English |
+|---|---|
+| Verder kijken | Continue watching |
+| Recent toegevoegd | Recently added |
+| Meer uit je bibliotheek | More from your library |
+| Koppelen / Koppelscherm | Pairing / Pairing screen |
+| Koppel je server | Pair your server |
+| Nieuwe code | New code |
+| Adres zelf invoeren | Enter address manually |
+| Adres van je server | Address of your server |
+| Verbinden | Connect |
+| Terug | Back |
+| Profielen | Profiles |
+| Profielkeuze / Wie kijkt er? | Profile selection / Who's watching? |
+| Toevoegen | Add |
+| Beheer / Beheerscherm | Admin / Admin screen |
+| Overzicht | Overview |
+| Bibliotheken | Libraries |
+| Apparaten | Devices |
+| Instellingen | Settings |
+| Niet herkend | Unrecognized |
+| Zelf koppelen | Match manually |
+| Ontkoppelen | Unpair |
+| Nu scannen / Bewerken | Scan now / Edit |
+| Video omzetten | Transcoding |
+| Hardware opnieuw testen | Retest hardware |
+| Koppeldienst | Pairing service (Yomi Connect) |
+| Eigen adres gebruiken | Use own address |
+| Start | Home |
+| Films | Movies |
+| Series | Series |
+| Favorieten | Favorites |
+| Zoeken | Search |
+| Alle / Alles | All |
+| Niet gezien | Unwatched |
+| Sorteer | Sort |
+| Nieuw / 2 nieuw | New / 2 new |
+| Seizoen N | Season N |
+| Audio & ondertitels | Audio & subtitles |
+| Kwaliteit | Quality |
+| Ondertitelgrootte | Subtitle size |
+| Afspeelsnelheid | Playback speed |
+| Automatisch doorspelen | Autoplay |
+| Afspeelinfo | Playback info |
+| Server · beheerscherm (canvas page) | Server · admin screen |
