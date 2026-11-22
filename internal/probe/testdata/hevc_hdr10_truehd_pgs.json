@@ -1,0 +1,12 @@
+{
+  "streams": [
+    {"index":0,"codec_name":"mjpeg","codec_type":"video","width":600,"height":900,"pix_fmt":"yuvj420p","avg_frame_rate":"0/0","disposition":{"default":0,"forced":0,"attached_pic":1}},
+    {"index":1,"codec_name":"hevc","profile":"Main 10","codec_type":"video","width":3840,"height":2160,"pix_fmt":"yuv420p10le","level":153,"color_space":"bt2020nc","color_transfer":"smpte2084","color_primaries":"bt2020","bits_per_raw_sample":"10","avg_frame_rate":"24000/1001","disposition":{"default":1,"forced":0,"attached_pic":0},
+     "side_data_list":[{"side_data_type":"Mastering display metadata"},{"side_data_type":"Content light level metadata","max_content":1000,"max_average":400}]},
+    {"index":2,"codec_name":"truehd","profile":"","codec_type":"audio","channels":8,"disposition":{"default":1,"forced":0,"attached_pic":0},"tags":{"language":"eng","title":"TrueHD Atmos 7.1"}},
+    {"index":3,"codec_name":"dts","profile":"DTS-HD MA","codec_type":"audio","channels":6,"disposition":{"default":0,"forced":0,"attached_pic":0},"tags":{"language":"deu"}},
+    {"index":4,"codec_name":"dts","profile":"DTS:X","codec_type":"audio","channels":8,"disposition":{"default":0,"forced":0,"attached_pic":0},"tags":{"language":"fra"}},
+    {"index":5,"codec_name":"hdmv_pgs_subtitle","codec_type":"subtitle","disposition":{"default":0,"forced":0,"attached_pic":0},"tags":{"language":"eng","title":"English PGS"}}
+  ],
+  "format": {"filename":"uhd.mkv","nb_streams":6,"format_name":"matroska,webm","duration":"7200.0","size":"60000000000","bit_rate":"66666666"}
+}
