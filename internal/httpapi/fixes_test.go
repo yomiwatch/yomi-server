@@ -18,11 +18,11 @@ func TestAdminLoginIgnoresForwardedFor(t *testing.T) {
 	e := newEnv(t, func(c *Config) { c.CustomURL = "https://media.example.com" })
 	e.setupAdmin()
 	for i := range 5 {
-		w := e.do(e.admin, "POST", "/admin/api/v1/login", map[string]string{"password": "wrong-wrong-wrong"},
+		w := e.do(e.admin, "POST", "/admin/api/v1/login", loginBody("admin", "wrong-wrong-wrong"),
 			withRemote("127.0.0.1:1"), withHeader("X-Forwarded-For", "10.0.0."+strconv.Itoa(i)))
 		wantStatus(t, w, http.StatusUnauthorized)
 	}
-	w := e.do(e.admin, "POST", "/admin/api/v1/login", map[string]string{"password": "secret-password"},
+	w := e.do(e.admin, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"),
 		withRemote("127.0.0.1:1"), withHeader("X-Forwarded-For", "10.0.0.99"))
 	wantStatus(t, w, http.StatusTooManyRequests)
 }
@@ -252,7 +252,7 @@ func TestAdminHostCheck(t *testing.T) {
 		}
 	}
 	// Setup and login are covered too.
-	w := e.do(e.admin, "POST", "/admin/api/v1/login", map[string]string{"password": "secret-password"},
+	w := e.do(e.admin, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"),
 		func(r *http.Request) { r.Host = "evil.example" })
 	wantStatus(t, w, http.StatusForbidden)
 	wantError(t, w, "host_not_allowed")
@@ -261,10 +261,10 @@ func TestAdminHostCheck(t *testing.T) {
 func TestSetupRateLimited(t *testing.T) {
 	e := newEnv(t)
 	for range 5 {
-		wantStatus(t, e.do(e.admin, "POST", "/admin/api/v1/setup", map[string]string{"password": "short"}), http.StatusBadRequest)
+		wantStatus(t, e.do(e.admin, "POST", "/admin/api/v1/setup", setupBody("short")), http.StatusBadRequest)
 	}
-	w := e.do(e.admin, "POST", "/admin/api/v1/setup", map[string]string{"password": "secret-password"})
+	w := e.do(e.admin, "POST", "/admin/api/v1/setup", setupBody("secret-password"))
 	wantStatus(t, w, http.StatusTooManyRequests)
-	wantStatus(t, e.do(e.admin, "POST", "/admin/api/v1/setup", map[string]string{"password": "secret-password"},
-		withRemote("192.168.1.51:1")), http.StatusNoContent)
+	wantStatus(t, e.do(e.admin, "POST", "/admin/api/v1/setup", setupBody("secret-password"),
+		withRemote("192.168.1.51:1")), http.StatusCreated)
 }

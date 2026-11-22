@@ -331,8 +331,8 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	set := map[string]string{}
 	if b.ServerName != nil {
-		n := strings.TrimSpace(*b.ServerName)
-		if n == "" || utf8.RuneCountInString(n) > maxNameRunes {
+		n, ok := validServerName(*b.ServerName)
+		if !ok {
 			writeError(w, http.StatusBadRequest, apierr.CodeInvalidServerName, "server name must have 1 to 64 characters")
 			return
 		}
@@ -530,4 +530,10 @@ func (a *API) status(w http.ResponseWriter, r *http.Request) {
 		"hardware": a.currentHardware(),
 		"connect":  conn,
 	})
+}
+
+// validServerName trims raw and checks that it has 1 to 64 characters.
+func validServerName(raw string) (string, bool) {
+	n := strings.TrimSpace(raw)
+	return n, n != "" && utf8.RuneCountInString(n) <= maxNameRunes
 }

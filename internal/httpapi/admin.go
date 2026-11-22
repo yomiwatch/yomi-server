@@ -2,17 +2,12 @@ package httpapi
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/hex"
-	"fmt"
+	"errors"
 	"net"
 	"net/http"
 	"net/url"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -21,57 +16,15 @@ import (
 )
 
 const (
-	minPasswordLen = admins.MinPasswordLen
-	maxPasswordLen = admins.MaxPasswordLen
-	loginLimit     = 5 // attempts per IP per minute
-	setupLimit     = 5 // attempts per IP per minute
+	loginLimit     = 5                // attempts per IP per minute
+	setupLimit     = 5                // attempts per IP per minute
+	passwordLimit  = 5                // wrong current passwords per admin ...
+	passwordWindow = 15 * time.Minute // ... within this window
 
 	adminCookie     = "yomi_admin"
 	adminCookiePath = "/admin"
-	adminSessionTTL = 30 * 24 * time.Hour
-	passwordKey     = "admin_password" // in settings
+	maxUserAgentLen = 256 // bytes of the User-Agent kept with a session
 )
-
-// adminSessions keeps the admin sessions, by sha256 of the cookie.
-type adminSessions struct {
-	mu sync.Mutex
-	m  map[string]time.Time // hash → expires
-}
-
-func hashSecret(s string) string {
-	h := sha256.Sum256([]byte(s))
-	return hex.EncodeToString(h[:])
-}
-
-func (s *adminSessions) create(now time.Time) (string, error) {
-	var b [32]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", err
-	}
-	tok := base64.RawURLEncoding.EncodeToString(b[:])
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for k, exp := range s.m {
-		if !now.Before(exp) {
-			delete(s.m, k)
-		}
-	}
-	s.m[hashSecret(tok)] = now.Add(adminSessionTTL)
-	return tok, nil
-}
-
-func (s *adminSessions) valid(tok string, now time.Time) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	exp, ok := s.m[hashSecret(tok)]
-	return ok && now.Before(exp)
-}
-
-func (s *adminSessions) remove(tok string) {
-	s.mu.Lock()
-	delete(s.m, hashSecret(tok))
-	s.mu.Unlock()
-}
 
 // AdminHandler returns the handler of the admin API (/admin/api/v1/...).
 // Only its own session cookie gives access; device and session tokens of
@@ -84,13 +37,27 @@ func (s *adminSessions) remove(tok string) {
 func (a *API) AdminHandler() http.Handler {
 	mux := http.NewServeMux()
 	open := func(h http.HandlerFunc) http.Handler { return h }
-	auth := func(h http.HandlerFunc) http.Handler { return a.requireAdmin(h) }
+	// auth: signed in, and no password change pending.
+	auth := func(h http.HandlerFunc) http.Handler { return a.requireAdmin(false, h) }
+	// gated: signed in, also while the password must still be changed.
+	gated := func(h http.HandlerFunc) http.Handler { return a.requireAdmin(true, h) }
 	const p = "/admin/api/v1"
 
 	mux.Handle("GET "+p+"/setup", open(a.setupStatus))
 	mux.Handle("POST "+p+"/setup", open(a.setup))
 	mux.Handle("POST "+p+"/login", open(a.login))
-	mux.Handle("POST "+p+"/logout", auth(a.logout))
+	mux.Handle("POST "+p+"/logout", gated(a.logout))
+
+	mux.Handle("GET "+p+"/me", gated(a.getMe))
+	mux.Handle("PUT "+p+"/me/password", gated(a.changeMyPassword))
+	mux.Handle("GET "+p+"/me/sessions", auth(a.listMySessions))
+	mux.Handle("DELETE "+p+"/me/sessions", auth(a.revokeMySessions))
+	mux.Handle("DELETE "+p+"/me/sessions/{id}", auth(a.revokeMySession))
+
+	mux.Handle("GET "+p+"/admins", auth(a.listAdmins))
+	mux.Handle("POST "+p+"/admins", auth(a.createAdmin))
+	mux.Handle("DELETE "+p+"/admins/{id}", auth(a.deleteAdmin))
+	mux.Handle("POST "+p+"/admins/{id}/reset-password", auth(a.resetAdminPassword))
 
 	mux.Handle("GET "+p+"/libraries", auth(a.listLibraries))
 	mux.Handle("POST "+p+"/libraries", auth(a.createLibrary))
@@ -177,76 +144,125 @@ func requireJSONForChanges(next http.Handler) http.Handler {
 	})
 }
 
-func (a *API) requireAdmin(next http.Handler) http.Handler {
+// requireAdmin lets a request through only with a valid admin session
+// cookie, and puts the admin and the session in the request context.
+// While the admin must still change a temporary password only the routes
+// made with duringPasswordChange are allowed; the others answer 403.
+func (a *API) requireAdmin(duringPasswordChange bool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, err := r.Cookie(adminCookie)
-		if err != nil || !a.admin.valid(c.Value, a.now()) {
+		if err != nil || c.Value == "" {
 			writeError(w, http.StatusUnauthorized, apierr.CodeAdminUnauthorized, "not signed in as administrator")
 			return
 		}
-		next.ServeHTTP(w, r)
+		// Not cancelled with the request: the lookup is short, and a
+		// handler that keeps working after the client went away (the
+		// hardware test) must still get through.
+		ad, se, err := a.admins.SessionAdmin(context.WithoutCancel(r.Context()), c.Value)
+		if errors.Is(err, admins.ErrNoSession) {
+			writeError(w, http.StatusUnauthorized, apierr.CodeAdminUnauthorized, "not signed in as administrator")
+			return
+		}
+		if err != nil {
+			a.internal(w, err)
+			return
+		}
+		if ad.MustChangePassword && !duringPasswordChange {
+			writeError(w, http.StatusForbidden, apierr.CodePasswordChangeRequired, "change your temporary password first")
+			return
+		}
+		ctx := withAdminContext(r.Context(), adminContext{admin: ad, session: se, token: c.Value})
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
-func (a *API) startAdminSession(w http.ResponseWriter) error {
-	tok, err := a.admin.create(a.now())
+// startAdminSession creates a session for ad and sets its cookie: with
+// stay a cookie for 30 days, otherwise a browser-session cookie.
+func (a *API) startAdminSession(w http.ResponseWriter, r *http.Request, ad admins.Admin, stay bool) error {
+	tok, err := a.admins.NewSession(r.Context(), ad.ID, truncateUTF8(r.UserAgent(), maxUserAgentLen), stay)
 	if err != nil {
 		return err
 	}
-	http.SetCookie(w, &http.Cookie{
+	c := &http.Cookie{
 		Name: adminCookie, Value: tok, Path: adminCookiePath,
-		MaxAge: int(adminSessionTTL.Seconds()), Expires: a.now().Add(adminSessionTTL),
 		HttpOnly: true, SameSite: http.SameSiteStrictMode,
-	})
+	}
+	if stay {
+		c.MaxAge = int(admins.StaySignedInTTL.Seconds())
+		c.Expires = a.now().Add(admins.StaySignedInTTL)
+	}
+	http.SetCookie(w, c)
 	return nil
 }
 
-func (a *API) setupStatus(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]bool{"needed": a.setting(r.Context(), passwordKey) == ""})
+func clearAdminCookie(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{Name: adminCookie, Value: "", Path: adminCookiePath, MaxAge: -1,
+		HttpOnly: true, SameSite: http.SameSiteStrictMode})
 }
 
-// setup creates the administrator password once; after that 409.
+// truncateUTF8 cuts s to at most n bytes without splitting a character.
+func truncateUTF8(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	s = s[:n]
+	for len(s) > 0 && !utf8.ValidString(s) {
+		s = s[:len(s)-1]
+	}
+	return s
+}
+
+func (a *API) setupStatus(w http.ResponseWriter, r *http.Request) {
+	n, err := a.admins.Count(r.Context())
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"setUp": n > 0})
+}
+
+// setup creates the first administrator and the server name, once; after
+// that 409. The new administrator is signed in (stay signed in).
 func (a *API) setup(w http.ResponseWriter, r *http.Request) {
 	if !a.setupLimit.hit(remoteIP(r), setupLimit, a.now()) {
 		writeError(w, http.StatusTooManyRequests, apierr.CodeRateLimited, "too many attempts, try again in a minute")
 		return
 	}
 	var body struct {
-		Password string `json:"password"`
+		ServerName string `json:"serverName"`
+		Username   string `json:"username"`
+		Password   string `json:"password"`
 	}
 	if !decode(w, r, &body) {
 		return
 	}
-	if n := utf8.RuneCountInString(body.Password); n < minPasswordLen || len(body.Password) > maxPasswordLen {
-		writeError(w, http.StatusBadRequest, apierr.CodePasswordTooShort, fmt.Sprintf("password must have at least %d characters", minPasswordLen))
+	if n, err := a.admins.Count(r.Context()); err != nil {
+		a.internal(w, err)
+		return
+	} else if n > 0 {
+		writeError(w, http.StatusConflict, apierr.CodeAlreadySetUp, "the server has already been set up")
 		return
 	}
-	if a.setting(r.Context(), passwordKey) != "" {
-		writeError(w, http.StatusConflict, apierr.CodeAlreadySetUp, "the administrator has already been set up")
+	name, ok := validServerName(body.ServerName)
+	if !ok {
+		writeError(w, http.StatusBadRequest, apierr.CodeInvalidServerName, "server name must have 1 to 64 characters")
 		return
 	}
-	h, err := admins.HashPassword(body.Password)
+	ad, err := a.admins.CreateFirst(r.Context(), body.Username, body.Password)
 	if err != nil {
+		a.adminError(w, err)
+		return
+	}
+	// Only the setup that created the administrator sets the name.
+	if err := a.setSetting(r.Context(), "server_name", name); err != nil {
 		a.internal(w, err)
 		return
 	}
-	// Atomic: with two concurrent setups one wins.
-	res, err := a.db.ExecContext(r.Context(),
-		`INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE settings.value = ''`,
-		passwordKey, h)
-	if err != nil {
+	if err := a.startAdminSession(w, r, ad, true); err != nil {
 		a.internal(w, err)
 		return
 	}
-	if n, _ := res.RowsAffected(); n != 1 {
-		writeError(w, http.StatusConflict, apierr.CodeAlreadySetUp, "the administrator has already been set up")
-		return
-	}
-	if err := a.startAdminSession(w); err != nil {
-		a.internal(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	writeJSON(w, http.StatusCreated, map[string]any{"admin": toAdminJSON(ad)})
 }
 
 func (a *API) login(w http.ResponseWriter, r *http.Request) {
@@ -255,33 +271,46 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Password string `json:"password"`
+		Username     string `json:"username"`
+		Password     string `json:"password"`
+		StaySignedIn bool   `json:"staySignedIn"`
 	}
 	if !decode(w, r, &body) {
 		return
 	}
-	stored := a.setting(r.Context(), passwordKey)
-	if stored == "" {
-		writeError(w, http.StatusConflict, apierr.CodeNotSetUp, "set an administrator password first")
+	if n, err := a.admins.Count(r.Context()); err != nil {
+		a.internal(w, err)
+		return
+	} else if n == 0 {
+		writeError(w, http.StatusConflict, apierr.CodeNotSetUp, "create the first administrator first")
 		return
 	}
-	if len(body.Password) > maxPasswordLen || !admins.CheckPassword(stored, body.Password) {
-		writeError(w, http.StatusUnauthorized, apierr.CodeWrongPassword, "incorrect password")
+	ad, err := a.admins.Authenticate(r.Context(), body.Username, body.Password)
+	switch {
+	case errors.Is(err, admins.ErrInvalidCredentials):
+		writeError(w, http.StatusUnauthorized, apierr.CodeInvalidCredentials, "incorrect username or password")
 		return
-	}
-	if err := a.startAdminSession(w); err != nil {
+	case errors.Is(err, admins.ErrTooManyAttempts):
+		writeError(w, http.StatusTooManyRequests, apierr.CodeRateLimited, "too many failed sign-ins for this account, try again later")
+		return
+	case err != nil:
 		a.internal(w, err)
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	if err := a.startAdminSession(w, r, ad, body.StaySignedIn); err != nil {
+		a.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"admin": toAdminJSON(ad), "mustChangePassword": ad.MustChangePassword})
 }
 
+// logout ends this session and clears the cookie.
 func (a *API) logout(w http.ResponseWriter, r *http.Request) {
-	if c, err := r.Cookie(adminCookie); err == nil {
-		a.admin.remove(c.Value)
+	if err := a.admins.RevokeToken(r.Context(), currentAdmin(r).token); err != nil {
+		a.internal(w, err)
+		return
 	}
-	http.SetCookie(w, &http.Cookie{Name: adminCookie, Value: "", Path: adminCookiePath, MaxAge: -1,
-		HttpOnly: true, SameSite: http.SameSiteStrictMode})
+	clearAdminCookie(w)
 	w.WriteHeader(http.StatusNoContent)
 }
 

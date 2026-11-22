@@ -12,7 +12,7 @@ const (
 	CodeInternal = "internal_error"
 	// CodeInvalidJSON (400): the request body is not valid JSON.
 	CodeInvalidJSON = "invalid_json"
-	// CodeRateLimited (429): too many attempts from this address; try again in a minute.
+	// CodeRateLimited (429): too many attempts (from this address, for this username or by this administrator); try again later.
 	CodeRateLimited = "rate_limited"
 
 	// --- TV API: pairing, profiles ---
@@ -86,14 +86,33 @@ const (
 	CodeJSONRequired = "json_required"
 	// CodeAdminUnauthorized (401): not signed in as administrator.
 	CodeAdminUnauthorized = "admin_unauthorized"
-	// CodePasswordTooShort (400): the administrator password is too short or too long.
+	// CodePasswordTooShort (400): a password has fewer than 8 characters.
 	CodePasswordTooShort = "password_too_short"
-	// CodeAlreadySetUp (409): the administrator password has already been set.
+	// CodePasswordTooLong (400): a password is longer than 1024 bytes.
+	CodePasswordTooLong = "password_too_long"
+	// CodeAlreadySetUp (409): the first administrator has already been created.
 	CodeAlreadySetUp = "already_set_up"
-	// CodeNotSetUp (409): login before the administrator password has been set.
+	// CodeNotSetUp (409): sign-in before the first administrator has been created.
 	CodeNotSetUp = "not_set_up"
-	// CodeWrongPassword (401): incorrect administrator password.
-	CodeWrongPassword = "wrong_password"
+	// CodeInvalidCredentials (401): incorrect username or password (also the current password on a change).
+	CodeInvalidCredentials = "invalid_credentials"
+	// CodePasswordChangeRequired (403): the administrator must change the temporary password first.
+	CodePasswordChangeRequired = "password_change_required"
+
+	// --- admin API: administrators and their sessions ---
+
+	// CodeInvalidUsername (400): a username has 2 to 32 characters a-z, 0-9, ".", "_" or "-".
+	CodeInvalidUsername = "invalid_username"
+	// CodeUsernameTaken (409): another administrator already has this username.
+	CodeUsernameTaken = "username_taken"
+	// CodeAdminNotFound (404): the administrator does not exist.
+	CodeAdminNotFound = "admin_not_found"
+	// CodeCannotDeleteSelf (409): an administrator cannot delete their own account.
+	CodeCannotDeleteSelf = "cannot_delete_self"
+	// CodeLastAdmin (409): the last administrator cannot be deleted.
+	CodeLastAdmin = "last_admin"
+	// CodeAdminSessionNotFound (404): the sign-in session does not exist (or is not yours).
+	CodeAdminSessionNotFound = "admin_session_not_found"
 
 	// --- admin API: libraries and matching ---
 

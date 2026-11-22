@@ -14,29 +14,29 @@ import (
 func TestSetupWorksOnlyOnce(t *testing.T) {
 	e := newEnv(t)
 	w := e.do(e.admin, "GET", "/admin/api/v1/setup", nil)
-	if decodeBody[map[string]bool](t, w)["needed"] != true {
-		t.Fatal("setup must be needed")
+	if decodeBody[map[string]bool](t, w)["setUp"] != false {
+		t.Fatal("must not be set up yet")
 	}
-	w = e.do(e.admin, "POST", "/admin/api/v1/setup", map[string]string{"password": "short"})
+	w = e.do(e.admin, "POST", "/admin/api/v1/setup", setupBody("short"))
 	wantStatus(t, w, http.StatusBadRequest)
 	wantError(t, w, "password_too_short")
 
-	w = e.do(e.admin, "POST", "/admin/api/v1/setup", map[string]string{"password": "secret-password"})
-	wantStatus(t, w, http.StatusNoContent)
+	w = e.do(e.admin, "POST", "/admin/api/v1/setup", setupBody("secret-password"))
+	wantStatus(t, w, http.StatusCreated)
 	c := cookieFrom(t, w)
 	if !c.HttpOnly || c.SameSite != http.SameSiteStrictMode || c.Path != "/admin" || c.MaxAge != 30*24*3600 {
 		t.Fatalf("cookie = %+v", c)
 	}
 	wantStatus(t, e.do(e.admin, "GET", "/admin/api/v1/status", nil, withCookie(c)), 200)
 
-	w = e.do(e.admin, "POST", "/admin/api/v1/setup", map[string]string{"password": "yet-another-password"})
+	w = e.do(e.admin, "POST", "/admin/api/v1/setup", setupBody("yet-another-password"))
 	wantStatus(t, w, http.StatusConflict)
 	wantError(t, w, "already_set_up")
 	// The original password stays valid.
-	w = e.do(e.admin, "POST", "/admin/api/v1/login", map[string]string{"password": "yet-another-password"})
+	w = e.login("admin", "yet-another-password", false)
 	wantStatus(t, w, http.StatusUnauthorized)
-	wantError(t, w, "wrong_password")
-	wantStatus(t, e.do(e.admin, "POST", "/admin/api/v1/login", map[string]string{"password": "secret-password"}), http.StatusNoContent)
+	wantError(t, w, "invalid_credentials")
+	wantStatus(t, e.login("admin", "secret-password", false), http.StatusOK)
 }
 
 func TestTVTokensGiveNoAdminAccess(t *testing.T) {
@@ -84,14 +84,14 @@ func TestLoginRateLimitAndLogout(t *testing.T) {
 	e.setupAdmin()
 	ip := withRemote("192.168.1.77:1")
 	for range 5 {
-		wantStatus(t, e.do(e.admin, "POST", "/admin/api/v1/login", map[string]string{"password": "wrong-wrong-wrong"}, ip), http.StatusUnauthorized)
+		wantStatus(t, e.do(e.admin, "POST", "/admin/api/v1/login", loginBody("admin", "wrong-wrong-wrong"), ip), http.StatusUnauthorized)
 	}
-	w := e.do(e.admin, "POST", "/admin/api/v1/login", map[string]string{"password": "secret-password"}, ip)
+	w := e.do(e.admin, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"), ip)
 	wantStatus(t, w, http.StatusTooManyRequests)
 	wantError(t, w, "rate_limited")
 
-	w = e.do(e.admin, "POST", "/admin/api/v1/login", map[string]string{"password": "secret-password"}, withRemote("192.168.1.78:1"))
-	wantStatus(t, w, http.StatusNoContent)
+	w = e.do(e.admin, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"), withRemote("192.168.1.78:1"))
+	wantStatus(t, w, http.StatusOK)
 	c := cookieFrom(t, w)
 	wantStatus(t, e.do(e.admin, "POST", "/admin/api/v1/logout", map[string]string{}, withCookie(c)), http.StatusNoContent)
 	wantStatus(t, e.do(e.admin, "GET", "/admin/api/v1/status", nil, withCookie(c)), http.StatusUnauthorized)

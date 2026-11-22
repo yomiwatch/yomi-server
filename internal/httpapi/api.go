@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yomiwatch/yomi-server/internal/admins"
 	"github.com/yomiwatch/yomi-server/internal/apierr"
 	"github.com/yomiwatch/yomi-server/internal/auth"
 	"github.com/yomiwatch/yomi-server/internal/catalog"
@@ -78,6 +79,7 @@ type SubtitleFunc func(ctx context.Context, path string, index int, w io.Writer)
 // Config holds the API's dependencies.
 type Config struct {
 	DB      *sql.DB
+	Admins  *admins.Store // nil: a new store on DB
 	Auth    *auth.Service
 	Player  Player
 	Connect Connect // nil: no Yomi Connect
@@ -110,18 +112,19 @@ type API struct {
 	now     func() time.Time
 	log     *slog.Logger
 
-	requestLimit *limiter // POST /devices/request per IP
-	loginLimit   *limiter // admin login per IP
-	setupLimit   *limiter // admin setup per IP
-	subs         *subtitleCache
+	requestLimit  *limiter // POST /devices/request per IP
+	loginLimit    *limiter // admin login per IP
+	setupLimit    *limiter // admin setup per IP
+	passwordLimit *limiter // wrong current passwords per admin (PUT /me/password)
+	admins        *admins.Store
+	subs          *subtitleCache
 
 	mu       sync.Mutex
 	hardware hw.Hardware
 	plays    map[string]*playRecord
 	scanning map[int64]bool
 
-	admin adminSessions
-	bg    sync.WaitGroup
+	bg sync.WaitGroup
 }
 
 // New creates the API.
@@ -138,21 +141,25 @@ func New(cfg Config) *API {
 	if cfg.Subtitles == nil {
 		cfg.Subtitles = ffmpegSubtitles(cfg.FFmpeg)
 	}
+	if cfg.Admins == nil {
+		cfg.Admins = admins.New(cfg.DB, cfg.Now)
+	}
 	return &API{
-		cfg:          cfg,
-		db:           cfg.DB,
-		auth:         cfg.Auth,
-		catalog:      catalog.New(cfg.DB, cfg.Now),
-		now:          cfg.Now,
-		log:          cfg.Logger,
-		requestLimit: newLimiter(),
-		loginLimit:   newLimiter(),
-		setupLimit:   newLimiter(),
-		subs:         newSubtitleCache(cfg.SubtitleDir, cfg.Subtitles),
-		hardware:     cfg.Hardware,
-		plays:        map[string]*playRecord{},
-		scanning:     map[int64]bool{},
-		admin:        adminSessions{m: map[string]time.Time{}},
+		cfg:           cfg,
+		db:            cfg.DB,
+		auth:          cfg.Auth,
+		catalog:       catalog.New(cfg.DB, cfg.Now),
+		now:           cfg.Now,
+		log:           cfg.Logger,
+		requestLimit:  newLimiter(),
+		loginLimit:    newLimiter(),
+		setupLimit:    newLimiter(),
+		passwordLimit: newWindowLimiter(passwordWindow),
+		admins:        cfg.Admins,
+		subs:          newSubtitleCache(cfg.SubtitleDir, cfg.Subtitles),
+		hardware:      cfg.Hardware,
+		plays:         map[string]*playRecord{},
+		scanning:      map[int64]bool{},
 	}
 }
 
@@ -275,10 +282,12 @@ func pathID(w http.ResponseWriter, r *http.Request, name string) (int64, bool) {
 // maxLimiterEntries caps the number of keys per limiter.
 const maxLimiterEntries = 4096
 
-// limiter counts attempts per key in fixed one-minute windows.
+// limiter counts attempts per key in fixed windows (one minute unless
+// made with newWindowLimiter).
 type limiter struct {
-	mu sync.Mutex
-	m  map[string]limitWindow
+	mu     sync.Mutex
+	m      map[string]limitWindow
+	window time.Duration
 }
 
 type limitWindow struct {
@@ -286,14 +295,27 @@ type limitWindow struct {
 	n     int
 }
 
-func newLimiter() *limiter { return &limiter{m: map[string]limitWindow{}} }
+func newLimiter() *limiter { return newWindowLimiter(time.Minute) }
+
+func newWindowLimiter(window time.Duration) *limiter {
+	return &limiter{m: map[string]limitWindow{}, window: window}
+}
+
+// blocked reports whether key already has limit attempts in its current
+// window, without counting an attempt.
+func (l *limiter) blocked(key string, limit int, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	w, ok := l.m[key]
+	return ok && now.Sub(w.start) < l.window && w.n >= limit
+}
 
 func (l *limiter) hit(key string, limit int, now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if _, known := l.m[key]; !known && len(l.m) >= maxLimiterEntries {
 		for k, w := range l.m {
-			if now.Sub(w.start) >= time.Minute {
+			if now.Sub(w.start) >= l.window {
 				delete(l.m, k)
 			}
 		}
@@ -308,7 +330,7 @@ func (l *limiter) hit(key string, limit int, now time.Time) bool {
 		}
 	}
 	w := l.m[key]
-	if now.Sub(w.start) >= time.Minute {
+	if now.Sub(w.start) >= l.window {
 		w = limitWindow{start: now}
 	}
 	w.n++

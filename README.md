@@ -71,13 +71,13 @@ below. ffmpeg and ffprobe (version ≥ 6.1) must then be in the `PATH` or be poi
    the log.
 3. The admin API runs on `http://<server-ip>:8096`. There is no admin screen in the
    browser yet. Until there is, you use the admin API (see [API overview](#api-overview)).
-   First set a password, once:
+   First create the first administrator, once (this also signs you in):
 
    ```sh
    S=http://192.168.1.10:8096/admin/api/v1
    J='Content-Type: application/json'
-   curl -c jar -H "$J" -d '{"password":"a-long-password"}' $S/setup
-   curl -c jar -b jar -H "$J" -d '{"password":"a-long-password"}' $S/login
+   curl -c jar -H "$J" -d '{"serverName":"Home","username":"jesse","password":"a-long-password"}' $S/setup
+   curl -c jar -b jar -H "$J" -d '{"username":"jesse","password":"a-long-password","staySignedIn":true}' $S/login
    curl -b jar -H "$J" -d '{"kind":"movies","path":"/media/Movies"}' $S/libraries
    curl -b jar -H "$J" -d '{"kind":"series","path":"/media/Series"}' $S/libraries
    curl -b jar -H "$J" -X POST $S/libraries/1/scan
@@ -301,14 +301,25 @@ the server choose a heavier step. They can be cleared in the admin API
 
 ### Admin API (`/admin/api/v1`, port 8096)
 
-Only accessible with the session cookie you get after `login`. **Every** request except
+Only accessible with the session cookie you get after `setup` or `login`. While you
+still have to change a temporary password, every request except `GET /me`,
+`PUT /me/password`, `POST /logout` and `GET /setup` answers `403 password_change_required`. **Every** request except
 `GET` (so also `POST /hardware/test`, `POST /logout` and `DELETE`) must have
 `Content-Type: application/json`, even without a body; otherwise `415`.
 
 | Request | Purpose |
 |---------|---------|
-| `GET /setup`, `POST /setup` `{password}` | set the password, once |
-| `POST /login` `{password}`, `POST /logout` | sign in / sign out |
+| `GET /setup` → `{setUp}`, `POST /setup` `{serverName, username, password}` → `201 {admin}` | create the first administrator and the server name, once; signs in (stay signed in) |
+| `POST /login` `{username, password, staySignedIn}` → `{admin, mustChangePassword}` | sign in; with `staySignedIn` the cookie lasts 30 days, otherwise it is a browser-session cookie that the server forgets after 12 h without use |
+| `POST /logout` | sign out (ends this session) |
+| `GET /me` | `{id, username, mustChangePassword, createdAt, lastLoginAt}` |
+| `PUT /me/password` `{currentPassword, newPassword}` | change your password (204); ends your other sessions; at most 5 wrong current passwords per 15 minutes |
+| `GET /me/sessions` | your sessions `[{id, createdAt, lastSeenAt, userAgent, staySignedIn, current}]` |
+| `DELETE /me/sessions/{id}`, `DELETE /me/sessions?others=true` | end one of your sessions / all except this one |
+| `GET /admins` | `[{id, username, createdAt, lastLoginAt, mustChangePassword, you}]` |
+| `POST /admins` `{username}` → `201 {admin, temporaryPassword}` | add an administrator; the temporary password is shown only here and must be changed at the first sign-in |
+| `DELETE /admins/{id}` | remove another administrator (not yourself, never the last) |
+| `POST /admins/{id}/reset-password` → `{temporaryPassword}` | new temporary password; ends that administrator's sessions |
 | `GET/POST /libraries`, `PUT/DELETE /libraries/{id}` | libraries `{kind: movies\|series, path}` |
 | `POST /libraries/{id}/scan` | scan and TMDB enrichment in the background → `202 {status: "started"}` |
 | `GET /unmatched`, `POST /items/{id}/assign` `{tmdbId}` | match unrecognised items by hand |
@@ -333,7 +344,7 @@ Both APIs:
 | `not_found` | 404 | unknown route, or malformed id in the path |
 | `internal_error` | 500 | unexpected server error (details in the log) |
 | `invalid_json` | 400 | the request body is not valid JSON |
-| `rate_limited` | 429 | too many attempts (pairing request or exchange per address, admin setup or login per address, claims at Yomi Connect); try again in a minute |
+| `rate_limited` | 429 | too many attempts (pairing request or exchange per address, admin setup or login per address, claims at Yomi Connect); try again in a minute. Also 10 failed sign-ins for one username within 15 minutes, and 5 wrong current passwords per administrator within 15 minutes |
 
 TV API:
 
@@ -374,10 +385,18 @@ Admin API:
 | `host_not_allowed` | 403 | unknown `Host` (DNS rebinding protection); use the server's IP address or `YOMI_ADMIN_HOSTS` |
 | `json_required` | 415 | a changing request without `Content-Type: application/json` |
 | `admin_unauthorized` | 401 | not signed in as administrator |
-| `password_too_short` | 400 | the password has fewer than 8 characters (or is longer than 1024 bytes) |
-| `already_set_up` | 409 | the administrator password has already been set |
-| `not_set_up` | 409 | login before the password has been set |
-| `wrong_password` | 401 | incorrect password |
+| `password_too_short` | 400 | the password has fewer than 8 characters |
+| `password_too_long` | 400 | the password is longer than 1024 bytes |
+| `already_set_up` | 409 | the first administrator has already been created |
+| `not_set_up` | 409 | sign-in before the first administrator has been created |
+| `invalid_credentials` | 401 | incorrect username or password (the same for an unknown username); for `PUT /me/password`: the current password is incorrect |
+| `password_change_required` | 403 | change your temporary password first (`PUT /me/password`) |
+| `invalid_username` | 400 | a username has 2 to 32 characters: `a-z`, `0-9`, `.`, `_` or `-` (upper case is lowered) |
+| `username_taken` | 409 | another administrator already has this username |
+| `admin_not_found` | 404 | the administrator does not exist |
+| `cannot_delete_self` | 409 | you cannot delete your own account |
+| `last_admin` | 409 | the last administrator cannot be deleted |
+| `admin_session_not_found` | 404 | the sign-in session does not exist, or is not yours |
 | `invalid_library_kind` | 400 | `kind` is not `movies` or `series` |
 | `path_not_absolute` | 400 | the library path is empty or not absolute |
 | `path_outside_media` | 400 | the library path is not inside the media folder (also after following symlinks) |

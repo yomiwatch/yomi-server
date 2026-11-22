@@ -233,6 +233,8 @@ type env struct {
 	subHook func(ctx context.Context, path string, index int, w io.Writer) error
 
 	adminCookie *http.Cookie
+	loginN      int
+	cfg         Config
 }
 
 func newEnv(t *testing.T, opts ...func(*Config)) *env {
@@ -280,6 +282,7 @@ func newEnv(t *testing.T, opts ...func(*Config)) *env {
 	for _, o := range opts {
 		o(&cfg)
 	}
+	e.cfg = cfg
 	e.api = New(cfg)
 	t.Cleanup(e.api.Wait) // before the temporary folders are removed
 	e.tv = e.api.TVHandler()
@@ -356,13 +359,48 @@ func (e *env) adminDo(method, path string, body any, opts ...reqOpt) *httptest.R
 	return e.do(e.admin, method, "/admin/api/v1"+path, body, opts...)
 }
 
+// setupAdmin creates the first administrator "admin" with password
+// "secret-password" and keeps its cookie for adminDo.
 func (e *env) setupAdmin() {
 	e.t.Helper()
-	w := e.do(e.admin, "POST", "/admin/api/v1/setup", map[string]string{"password": "secret-password"})
-	if w.Code != http.StatusNoContent {
+	w := e.do(e.admin, "POST", "/admin/api/v1/setup", setupBody("secret-password"))
+	if w.Code != http.StatusCreated {
 		e.t.Fatalf("setup: %d %s", w.Code, w.Body)
 	}
 	e.adminCookie = cookieFrom(e.t, w)
+}
+
+func setupBody(password string) map[string]string {
+	return map[string]string{"serverName": "Yomi", "username": "admin", "password": password}
+}
+
+func loginBody(username, password string) map[string]any {
+	return map[string]any{"username": username, "password": password}
+}
+
+// login signs in from its own address (so the per-IP limit does not get in
+// the way) and returns the response.
+func (e *env) login(username, password string, stay bool, opts ...reqOpt) *httptest.ResponseRecorder {
+	e.t.Helper()
+	e.loginN++
+	body := map[string]any{"username": username, "password": password, "staySignedIn": stay}
+	opts = append([]reqOpt{withRemote("192.168.2." + strconv.Itoa(e.loginN%250+1) + ":1")}, opts...)
+	return e.do(e.admin, "POST", "/admin/api/v1/login", body, opts...)
+}
+
+// loginCookie signs in and returns the cookie; the sign-in must succeed.
+func (e *env) loginCookie(username, password string, stay bool, opts ...reqOpt) *http.Cookie {
+	e.t.Helper()
+	w := e.login(username, password, stay, opts...)
+	wantStatus(e.t, w, http.StatusOK)
+	return cookieFrom(e.t, w)
+}
+
+// as makes an admin API request with cookie c (and JSON type).
+func (e *env) as(c *http.Cookie, method, path string, body any, opts ...reqOpt) *httptest.ResponseRecorder {
+	e.t.Helper()
+	opts = append([]reqOpt{withCookie(c), withHeader("Content-Type", "application/json")}, opts...)
+	return e.do(e.admin, method, "/admin/api/v1"+path, body, opts...)
 }
 
 func cookieFrom(t *testing.T, w *httptest.ResponseRecorder) *http.Cookie {
