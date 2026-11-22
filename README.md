@@ -92,6 +92,24 @@ File names, inside the library folder: movies as `Title (2020).mkv` or
 `Title (2020)/Title (2020).mkv`, series as `Series/Season 1/Series S01E01.mkv` (Dutch
 folder names such as `Seizoen 1` are recognised too).
 
+## Forgot your password?
+
+First ask another administrator: they can reset your password in the admin API, and you
+then choose a new one at your next sign-in.
+
+If you are the only administrator (or none of them can sign in), open the console of the
+container in Unraid (Docker tab, click the container, **Console**) and run:
+
+```sh
+yomi-server reset-password <username>
+```
+
+It prints a new temporary password, which you must change at your next sign-in. It also
+signs that administrator out everywhere. The command works while the server is running.
+The sign-in lockout after too many failed attempts is kept in the running server and is not
+cleared by this command: if sign-in is still blocked, wait 15 minutes or restart the
+container.
+
 ## Pairing
 
 1. The TV app shows a 6-character code.

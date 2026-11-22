@@ -40,6 +40,12 @@ var (
 const scanInterval = 15 * time.Minute
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "reset-password" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		code := runResetPassword(ctx, os.Args[2:], os.Getenv, os.Stdout, os.Stderr)
+		stop()
+		os.Exit(code)
+	}
 	check := flag.Bool("healthcheck", false, "check whether the admin API responds (for Docker HEALTHCHECK)")
 	flag.Parse()
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
