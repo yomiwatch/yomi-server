@@ -119,3 +119,11 @@ func TestSignatures(t *testing.T) {
 		t.Error("dts ontbreekt")
 	}
 }
+
+func TestDecideSourceFields(t *testing.T) {
+	info := probe.Info{Video: probe.Video{Codec: "hevc", Profile: "Main 10", BitDepth: 10, Width: 3840, HDR: "hdr10"}}
+	d := Decide(info, DefaultCapabilities(), Request{AudioIndex: -1, SubtitleIndex: -1}, nil)
+	if d.SourceHDR != "hdr10" || d.SourceWidth != 3840 || d.SourceVideoCodec != "hevc" {
+		t.Fatalf("got %+v", d)
+	}
+}

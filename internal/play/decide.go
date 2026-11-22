@@ -43,6 +43,11 @@ type Decision struct {
 	Subtitle      string // "", "vtt", "inbranden"
 	SubtitleIndex int
 	Warnings      []string
+
+	// Eigenschappen van de bron, voor BuildArgs (tonemapping, schalen, hvc1-tag).
+	SourceVideoCodec string // probe.Video.Codec
+	SourceHDR        string // "", "hdr10", "hlg", "dv", "dv-hdr10"
+	SourceWidth      int
 }
 
 func videoKey(v probe.Video) string {
@@ -120,7 +125,8 @@ func isTextSub(codec string) bool {
 
 // Decide bepaalt hoe een bestand wordt afgespeeld.
 func Decide(info probe.Info, caps Capabilities, req Request, failures []string) Decision {
-	d := Decision{AudioIndex: -1, SubtitleIndex: -1}
+	d := Decision{AudioIndex: -1, SubtitleIndex: -1,
+		SourceVideoCodec: info.Video.Codec, SourceHDR: info.Video.HDR, SourceWidth: info.Video.Width}
 
 	// Ondertitel.
 	forceVideo := false
