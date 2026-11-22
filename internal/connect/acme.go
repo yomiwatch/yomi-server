@@ -188,7 +188,7 @@ func (s *Service) TLSConfig(ctx context.Context) (*tls.Config, error) {
 		if s.opt.Events != nil {
 			cfg.OnEvent = certEventHandler(s.opt.Events, cfg.Storage.Load, s.log)
 		}
-		s.certCfg, s.acmeCtx = cfg, ctx
+		s.certCfg, s.certCache, s.acmeCtx = cfg, cache, ctx
 		go func() {
 			<-ctx.Done()
 			cache.Stop()

@@ -20,6 +20,7 @@ import (
 
 	"github.com/yomiwatch/yomi-server/internal/admins"
 	"github.com/yomiwatch/yomi-server/internal/auth"
+	"github.com/yomiwatch/yomi-server/internal/connect"
 	"github.com/yomiwatch/yomi-server/internal/db"
 	"github.com/yomiwatch/yomi-server/internal/hw"
 	"github.com/yomiwatch/yomi-server/internal/play"
@@ -69,6 +70,13 @@ type fakePlayer struct {
 	// startHook runs at the start of every Start (before the lock).
 	startHook func()
 	max       int
+	diskFull  bool // FreeSpaceOK reports false
+}
+
+func (p *fakePlayer) FreeSpaceOK() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return !p.diskFull
 }
 
 type fakeStream struct {
@@ -149,7 +157,10 @@ type fakeConnect struct {
 	claimed    []string
 	households []int64 // household per Claim call
 	key        string
+	status     connect.ConnectStatus
 }
+
+func (c *fakeConnect) Status() connect.ConnectStatus { return c.status }
 
 func (c *fakeConnect) Claim(ctx context.Context, code string, householdID int64) error {
 	c.claimed = append(c.claimed, code)
@@ -188,6 +199,21 @@ type fakeMatcher struct {
 	backfilled int
 	assigned   [][2]int64
 	err        error
+
+	progDone, progTotal int
+	progRunning         bool
+}
+
+func (m *fakeMatcher) setProgress(done, total int, running bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.progDone, m.progTotal, m.progRunning = done, total, running
+}
+
+func (m *fakeMatcher) Progress() (int, int, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.progDone, m.progTotal, m.progRunning
 }
 
 func (m *fakeMatcher) EnrichPending(ctx context.Context, force bool) (tmdb.EnrichResult, error) {
@@ -273,9 +299,11 @@ func newEnv(t *testing.T, opts ...func(*Config)) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
+	certExp := c.now().Add(60 * 24 * time.Hour)
 	e := &env{t: t, db: d, auth: a, clock: c,
-		player:  &fakePlayer{dir: t.TempDir(), sessions: map[string]*fakeStream{}},
-		connect: &fakeConnect{auth: a, now: c.now, claimErr: errors.New("not expected")},
+		player: &fakePlayer{dir: t.TempDir(), sessions: map[string]*fakeStream{}},
+		connect: &fakeConnect{auth: a, now: c.now, claimErr: errors.New("not expected"),
+			status: connect.ConnectStatus{Registered: true, Address: "192.168.1.10:8443", CertificateExpiresAt: &certExp}},
 		scanner: &fakeScanner{}, matcher: &fakeMatcher{},
 		media: media, images: t.TempDir(),
 	}

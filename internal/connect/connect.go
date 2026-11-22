@@ -3,6 +3,7 @@ package connect
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/x509"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -75,9 +76,11 @@ type Service struct {
 	tmdbKey  string
 	lastAddr string // last address set successfully
 	cfgOK    bool   // TMDB key fetched at least once
+	lastErr  string // last failed call to Yomi Connect; "" after a success
 
 	acmeMu      sync.Mutex
 	certCfg     *certmagic.Config
+	certCache   *certmagic.Cache
 	acmeCtx     context.Context
 	acmeStarted bool
 }
@@ -169,6 +172,70 @@ func (s *Service) Hostname() string {
 		return ""
 	}
 	return id + "." + Zone
+}
+
+// ConnectStatus is the state of Yomi Connect for the admin overview.
+type ConnectStatus struct {
+	Registered bool
+	// Address is the address last set at Yomi Connect: <ip>:<port>, or the
+	// custom URL ("" while none was set).
+	Address string
+	// CertificateExpiresAt is the expiry of the certificate for the
+	// server's name in certmagic's cache; nil when there is none (yet), and
+	// always with a custom URL (no ACME then).
+	CertificateExpiresAt *time.Time
+	// LastError is the error of the last failed call to Yomi Connect; ""
+	// after a successful one.
+	LastError string
+}
+
+// Status returns the current Yomi Connect state.
+func (s *Service) Status() ConnectStatus {
+	s.mu.RLock()
+	st := ConnectStatus{Registered: s.id != "", Address: s.lastAddr, LastError: s.lastErr}
+	s.mu.RUnlock()
+	st.CertificateExpiresAt = s.certificateExpiry()
+	return st
+}
+
+// certificateExpiry returns the latest expiry among the cached
+// certificates for the server's name, or nil.
+func (s *Service) certificateExpiry() *time.Time {
+	host := s.Hostname()
+	s.acmeMu.Lock()
+	cache := s.certCache
+	s.acmeMu.Unlock()
+	if cache == nil || host == "" {
+		return nil
+	}
+	var latest *time.Time
+	for _, c := range cache.AllMatchingCertificates(host) {
+		leaf := c.Leaf
+		if leaf == nil && len(c.Certificate.Certificate) > 0 {
+			var err error
+			if leaf, err = x509.ParseCertificate(c.Certificate.Certificate[0]); err != nil {
+				continue
+			}
+		}
+		if leaf != nil && (latest == nil || leaf.NotAfter.After(*latest)) {
+			t := leaf.NotAfter
+			latest = &t
+		}
+	}
+	return latest
+}
+
+// track records err (nil: success) as the last Yomi Connect error and
+// returns it.
+func (s *Service) track(err error) error {
+	s.mu.Lock()
+	if err != nil {
+		s.lastErr = err.Error()
+	} else {
+		s.lastErr = ""
+	}
+	s.mu.Unlock()
+	return err
 }
 
 // TMDBKey returns the TMDB key last fetched from Yomi Connect (also from a
@@ -270,11 +337,12 @@ func (s *Service) ensureRegistered(ctx context.Context) error {
 	reg.Now = s.now
 	res, err := reg.Register(ctx)
 	if err != nil {
-		return fmt.Errorf("register: %w", err)
+		return s.track(fmt.Errorf("register: %w", err))
 	}
 	if res.ID == "" {
-		return errors.New("register: Yomi Connect returned no id")
+		return s.track(errors.New("register: Yomi Connect returned no id"))
 	}
+	s.track(nil)
 	if err := saveIdentityID(s.cfg.ConfigDir, res.ID); err != nil {
 		return err
 	}
@@ -303,7 +371,7 @@ func (s *Service) updateAddress(ctx context.Context) error {
 		if ip == "" {
 			var err error
 			if ip, err = s.opt.DetectLANIP(); err != nil {
-				return fmt.Errorf("LAN address: %w", err)
+				return s.track(fmt.Errorf("LAN address: %w", err))
 			}
 		}
 		addr = fmt.Sprintf("%s:%d", ip, s.cfg.HTTPSPort)
@@ -316,8 +384,9 @@ func (s *Service) updateAddress(ctx context.Context) error {
 		return nil
 	}
 	if err := set(); err != nil {
-		return fmt.Errorf("set address: %w", err)
+		return s.track(fmt.Errorf("set address: %w", err))
 	}
+	s.track(nil)
 	s.mu.Lock()
 	s.lastAddr = addr
 	s.mu.Unlock()
@@ -332,8 +401,9 @@ func (s *Service) refreshConfig(ctx context.Context) error {
 	}
 	res, err := cl.Config(ctx)
 	if err != nil {
-		return fmt.Errorf("fetch configuration: %w", err)
+		return s.track(fmt.Errorf("fetch configuration: %w", err))
 	}
+	s.track(nil)
 	if _, err := s.db.ExecContext(ctx,
 		`INSERT INTO settings(key, value) VALUES(?, ?)
 		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`, tmdbSetting, res.TMDBKey); err != nil && ctx.Err() == nil {

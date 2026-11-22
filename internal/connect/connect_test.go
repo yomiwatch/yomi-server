@@ -1,18 +1,26 @@
 package connect
 
 import (
+	"context"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/caddyserver/certmagic"
 	"github.com/yomiwatch/yomi-connect/protocol"
 	"github.com/yomiwatch/yomi-server/internal/auth"
 	"github.com/yomiwatch/yomi-server/internal/config"
@@ -363,5 +371,54 @@ func TestClaim(t *testing.T) {
 	var approved, household int
 	if err := e.db.QueryRow(`SELECT source, approved, household_id FROM pairing_codes WHERE code = 'ABC234'`).Scan(&src, &approved, &household); err != nil || src != "connect" || approved != 1 || household != 2 {
 		t.Fatalf("pairing code %q %d household %d %v", src, approved, household, err)
+	}
+}
+
+func TestConnectStatus(t *testing.T) {
+	e := newEnv(t)
+	e.cfg.AdvertiseIP = "192.168.1.50"
+	s := e.service(Options{})
+	if st := s.Status(); st.Registered || st.Address != "" || st.CertificateExpiresAt != nil {
+		t.Fatalf("before Start: %+v", st)
+	}
+	s.manage = func(context.Context, *certmagic.Config, []string) error { return nil }
+	if err := s.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.TLSConfig(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	st := s.Status()
+	if !st.Registered || st.Address != "192.168.1.50:8443" || st.CertificateExpiresAt != nil || st.LastError != "" {
+		t.Fatalf("registered, no certificate yet: %+v", st)
+	}
+
+	// A certificate in certmagic's cache for the server's name gives its expiry.
+	notAfter := time.Now().Add(40 * 24 * time.Hour).Truncate(time.Second)
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tpl := &x509.Certificate{SerialNumber: big.NewInt(2), DNSNames: []string{"srv1.s.yomi.watch"},
+		NotBefore: notAfter.Add(-90 * 24 * time.Hour), NotAfter: notAfter}
+	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.certCfg.CacheUnmanagedTLSCertificate(t.Context(), tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, nil); err != nil {
+		t.Fatal(err)
+	}
+	st = s.Status()
+	if st.CertificateExpiresAt == nil || !st.CertificateExpiresAt.Equal(notAfter) {
+		t.Fatalf("certificate expiry %v, want %v", st.CertificateExpiresAt, notAfter)
+	}
+
+	// A failing sync shows up as lastError until the next success.
+	e.fake.set(func(f *fakeConnect) { f.down = true })
+	if err := s.refreshConfig(t.Context()); err == nil {
+		t.Fatal("expected an error")
+	}
+	if st := s.Status(); st.LastError == "" {
+		t.Fatal("no lastError after a failure")
 	}
 }

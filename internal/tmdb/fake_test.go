@@ -18,6 +18,8 @@ type fakeTMDB struct {
 	requests []*http.Request
 	status   map[string][]int // path → status codes returned first
 	srv      *httptest.Server
+	// hook, when set, runs for every request before it is answered.
+	hook func(r *http.Request)
 }
 
 func newFakeTMDB(t *testing.T) *fakeTMDB {
@@ -39,6 +41,9 @@ func (f *fakeTMDB) set(path, lang string, body any) {
 }
 
 func (f *fakeTMDB) serve(w http.ResponseWriter, r *http.Request) {
+	if f.hook != nil {
+		f.hook(r)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.requests = append(f.requests, r)

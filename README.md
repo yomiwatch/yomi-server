@@ -366,8 +366,9 @@ still have to change a temporary password, every request except `GET /me`,
 | `POST /admins` `{username}` → `201 {admin, temporaryPassword}` | add an administrator; the temporary password is shown only here and must be changed at the first sign-in |
 | `DELETE /admins/{id}` | remove another administrator (not yourself, never the last) |
 | `POST /admins/{id}/reset-password` → `{temporaryPassword}` | new temporary password for another administrator; ends that administrator's sessions (your own: `PUT /me/password`) |
-| `GET/POST /libraries`, `PUT/DELETE /libraries/{id}` | libraries `{kind: movies\|series, path}` |
+| `GET/POST /libraries`, `PUT/DELETE /libraries/{id}` | libraries `{kind: movies\|series, path}`; `GET` gives `[{id, kind, path, itemCount, scanning, progress, lastScanAt, lastScanResult}]` (see below) |
 | `POST /libraries/{id}/scan` | scan and TMDB enrichment in the background → `202 {status: "started"}` |
+| `POST /libraries/{id}/scan/stop` | stop the running scan of this library (from the admin API or the scan loop; an admin scan also skips the TMDB matching after it) → `204`; the scan records `lastScanResult {error: "scan_stopped"}`; not running → `409 scan_not_running` |
 | `GET /unmatched`, `POST /items/{id}/assign` `{tmdbId}` | match unrecognised items by hand; `/unmatched` gives `[{id, kind, title, year, libraryId, path, tmdbId, rating, ratingSource, status, suggestedQuery, suggestedYear}]` (the suggestions come from the file name, or the series folder, to pre-fill the search) |
 | `GET /tmdb/search?kind=movie\|series&q=&year=` | search TMDB by title for manual matching → at most 20 `[{tmdbId, title, year, overview, posterUrl}]` (`year` and `posterUrl` may be `null`); `q` is 1–200 characters, `year` (optional) 1870–2100, else `invalid_query`; no TMDB key → `503 tmdb_no_key`, TMDB failing → `502 tmdb_failed` |
 | `GET /items?unrated=true&offset=&limit=` | movies and series without an age rating, by title → `{items, total}` (items as in `/unmatched`; `path` is the first file or the series folder; `limit` default 50, max 200) |
@@ -384,8 +385,63 @@ still have to change a temporary password, every request except `GET /me`,
 | `DELETE /devices/{id}/failures` | clear a device's failures |
 | `GET/PUT /settings` | `{serverName, language, hasOwnTmdbKey, tmdbKeySource, customUrl, hardwareMode, maxTranscodes, maxTranscodesSource, transcodeDir}`; `tmdbKeySource` is `own`, `connect`, `builtin` or `""`; `hardwareMode` is `auto` or `cpu`; `maxTranscodes` is 1 to 8 (PUT `null` clears it); `maxTranscodesSource` is `setting`, `env` or `default`; `transcodeDir` is read-only |
 | `POST /hardware/test` | test the hardware again (max. 2 min; on timeout `504` and the previous result stays) |
-| `GET /status` | running scans and playback sessions (`method` as in the TV API) |
+| `GET /status` | everything the overview shows in one call (see below) |
 | `GET /events?limit=` | the "Recent" list: newest events first `[{id, at, kind, itemId, libraryId, deviceId, data}]` (`limit` default 50, max 200; see below) |
+
+#### Libraries
+
+`itemCount` counts movies and series. `scanning` is true while a scan (from the admin API
+or the scan loop that runs every 15 minutes) is running, including the TMDB matching after
+an admin scan; `progress` (0..1) is only present while the files are being walked.
+`lastScanAt` (RFC 3339) and `lastScanResult` describe the last finished scan and are
+`null` before the first one. `lastScanResult` is `{added, updated, removed, problems}`
+(numbers of files; `problems` are files probed in that scan that turned out unplayable) or
+`{error: code}`:
+
+| `error` | Meaning |
+|---------|---------|
+| `scan_stopped` | the scan was stopped (`POST /libraries/{id}/scan/stop`, or the server stopped) |
+| `scan_failed` | the scan failed, for example the folder could not be read or was empty while it had files before (details only in the server log) |
+
+#### Status
+
+`GET /status` →
+
+```
+{ok, problems: [code], version,
+ counts: {movies, series, episodes},
+ watching: [{deviceId, deviceName, profileName, itemId, title, method}],
+ hardware: {kind, h264, hevc, speed4k, mode},
+ connect: {registered, address, certificateExpiresAt, lastError} | null,
+ scans: [{libraryId, progress}],
+ enrichment: {running, done, total}}
+```
+
+- `ok` is true when `problems` is empty.
+- `counts` are playable titles for the whole server (no age limits): movies with a usable
+  file, series with at least one such episode, and such episodes.
+- `watching` lists the running playback sessions; `title` is the movie's or episode's own
+  title and `method` is as in the TV API (`remux`, `audio` or `video`).
+- `hardware` is the last hardware test (`kind` `vaapi`, `qsv`, `nvenc` or `cpu`;
+  `speed4k` × realtime, `0` = unknown) with `mode` from the settings (`auto` or `cpu`).
+- `connect` is `null` without Yomi Connect. `address` is the address last set at Yomi
+  Connect (`<ip>:<port>` or the custom URL), `certificateExpiresAt` (RFC 3339) the expiry
+  of the TV API certificate (`null` when there is none yet, and always with a custom URL),
+  `lastError` the error of the last failed call to Yomi Connect (`""` after a success).
+- `scans` are the libraries whose files are being walked, with their progress (0..1).
+- `enrichment` is the current or last TMDB matching round: `done` of `total` movies, series
+  and series with new episodes.
+
+Problem codes, in this order:
+
+| Code | Meaning |
+|------|---------|
+| `no_libraries` | no library has been added yet |
+| `no_tmdb_key` | no TMDB key (own, from Yomi Connect or built in): titles are not recognised |
+| `connect_not_registered` | the server is not registered with Yomi Connect (yet) |
+| `certificate_missing` | there is no certificate for the TV API yet (not with a custom URL) |
+| `certificate_expiring` | the certificate expires within 14 days (or has expired) |
+| `transcode_dir_full` | the transcode folder has less free space than playback needs (2 GiB) |
 
 #### Events
 
@@ -482,6 +538,7 @@ Admin API:
 | `library_not_found` | 404 | the library does not exist |
 | `library_scanning` | 409 | the library is being scanned (delete, or a second scan) |
 | `scan_unavailable` | 503 | scanning is not available |
+| `scan_not_running` | 409 | `POST /libraries/{id}/scan/stop` while the library is not being scanned |
 | `item_not_found` | 404 | `assign`, `GET /items/{id}`, `PUT /items/{id}/rating`: no movie or series with this id |
 | `invalid_tmdb_id` | 400 | `tmdbId` is not a positive number |
 | `tmdb_unavailable` | 503 | TMDB matching is not available |

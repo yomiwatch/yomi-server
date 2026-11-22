@@ -64,6 +64,7 @@ func (a *API) AdminHandler() http.Handler {
 	mux.Handle("PUT "+p+"/libraries/{id}", auth(a.updateLibrary))
 	mux.Handle("DELETE "+p+"/libraries/{id}", auth(a.deleteLibrary))
 	mux.Handle("POST "+p+"/libraries/{id}/scan", auth(a.scanLibrary))
+	mux.Handle("POST "+p+"/libraries/{id}/scan/stop", auth(a.stopScan))
 	mux.Handle("GET "+p+"/unmatched", auth(a.listUnmatched))
 	mux.Handle("POST "+p+"/items/{id}/assign", auth(a.assignItem))
 	mux.Handle("GET "+p+"/tmdb/search", auth(a.searchTMDB))
@@ -325,12 +326,17 @@ func (a *API) logout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// bgContext is the context for background tasks.
+func (a *API) bgContext() context.Context {
+	if a.cfg.Context == nil {
+		return context.Background()
+	}
+	return a.cfg.Context
+}
+
 // background runs f detached from the request; Wait waits for it.
 func (a *API) background(f func(ctx context.Context)) {
-	ctx := a.cfg.Context
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := a.bgContext()
 	a.bg.Add(1)
 	go func() {
 		defer a.bg.Done()

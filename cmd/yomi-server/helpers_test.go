@@ -18,6 +18,7 @@ import (
 
 	"github.com/yomiwatch/yomi-server/internal/db"
 	"github.com/yomiwatch/yomi-server/internal/events"
+	"github.com/yomiwatch/yomi-server/internal/httpapi"
 	"github.com/yomiwatch/yomi-server/internal/scan"
 	"github.com/yomiwatch/yomi-server/internal/tmdb"
 )
@@ -162,6 +163,7 @@ type fakeScanner struct {
 	mu     sync.Mutex
 	calls  []int64
 	fail   int64
+	err    error          // the error for library fail (default "folder unreadable")
 	onScan func(id int64) // runs during a successful scan
 }
 
@@ -170,6 +172,9 @@ func (f *fakeScanner) ScanLibrary(ctx context.Context, id int64) (scan.Result, e
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, id)
 	if id == f.fail {
+		if f.err != nil {
+			return scan.Result{}, f.err
+		}
 		return scan.Result{}, errors.New("folder unreadable")
 	}
 	if f.onScan != nil {
@@ -293,6 +298,26 @@ func TestScanAllUnrecognizedAfterEnrichment(t *testing.T) {
 	}
 	if len(unrec) != 1 || unrec[0].Data["reason"] != "no_match" || unrec[0].Data["path"] != "/media/Movies/film_2019_final.mkv" {
 		t.Fatalf("unrecognized events = %+v, want one no_match", unrec)
+	}
+}
+
+// A library already being scanned from the admin API, or a scan stopped
+// there, is no failure: no scan_failed event, and the other libraries and
+// the enrichment still run.
+func TestScanAllSkipsRunningAndStopped(t *testing.T) {
+	for _, err := range []error{httpapi.ErrScanRunning, fmt.Errorf("read library: %w", context.Canceled)} {
+		d := testDB(t)
+		addLibraries(t, d)
+		sc, m := &fakeScanner{fail: 1, err: err}, &fakeMatcher{}
+		ev := events.New(d, time.Now)
+		scanAll(context.Background(), d, sc, m, ev, slog.New(slog.DiscardHandler))
+		list, lerr := ev.List(context.Background(), 10)
+		if lerr != nil || len(list) != 1 || list[0].Kind != "items_added" || *list[0].LibraryID != 2 {
+			t.Fatalf("%v: events = %+v, err %v", err, list, lerr)
+		}
+		if sc.n() != 2 || m.count() != 1 {
+			t.Fatalf("%v: %d scans, %d enrichments", err, sc.n(), m.count())
+		}
 	}
 }
 

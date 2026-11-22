@@ -25,6 +25,7 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/apierr"
 	"github.com/yomiwatch/yomi-server/internal/auth"
 	"github.com/yomiwatch/yomi-server/internal/catalog"
+	"github.com/yomiwatch/yomi-server/internal/connect"
 	"github.com/yomiwatch/yomi-server/internal/events"
 	"github.com/yomiwatch/yomi-server/internal/hw"
 	"github.com/yomiwatch/yomi-server/internal/play"
@@ -57,6 +58,13 @@ type Connect interface {
 	TMDBKey() string
 	Hostname() string
 	ID() string
+	Status() connect.ConnectStatus
+}
+
+// freeSpaceChecker is implemented by a Player that can tell whether its
+// transcode folder has enough free space (NewManagerPlayer).
+type freeSpaceChecker interface {
+	FreeSpaceOK() bool
 }
 
 // Scanner scans libraries (scan.Scanner).
@@ -70,6 +78,8 @@ type Matcher interface {
 	EnrichPending(ctx context.Context, force bool) (tmdb.EnrichResult, error)
 	Assign(ctx context.Context, itemID, tmdbID int64) error
 	BackfillRatings(ctx context.Context, limit int) (int, error)
+	// Progress reports the current (or last) EnrichPending run.
+	Progress() (done, total int, running bool)
 }
 
 // Searcher searches TMDB by title (tmdb.Client).
@@ -138,7 +148,9 @@ type API struct {
 	mu       sync.Mutex
 	hardware hw.Hardware
 	plays    map[string]*playRecord
-	scanning map[int64]bool
+	// scans holds the stop function of every library being scanned now
+	// (admin scans and loop scans); see claimScan.
+	scans map[int64]context.CancelCauseFunc
 
 	bg sync.WaitGroup
 }
@@ -179,7 +191,7 @@ func New(cfg Config) *API {
 		subs:          newSubtitleCache(cfg.SubtitleDir, cfg.Subtitles),
 		hardware:      cfg.Hardware,
 		plays:         map[string]*playRecord{},
-		scanning:      map[int64]bool{},
+		scans:         map[int64]context.CancelCauseFunc{},
 	}
 }
 
@@ -398,3 +410,5 @@ func (p managerPlayer) Get(id string) (Stream, bool) {
 func (p managerPlayer) Stop(id string) { p.m.Stop(id) }
 
 func (p managerPlayer) SetMaxTranscodes(n int) { p.m.SetMaxTranscodes(n) }
+
+func (p managerPlayer) FreeSpaceOK() bool { return p.m.FreeSpaceOK() }

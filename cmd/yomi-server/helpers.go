@@ -18,6 +18,7 @@ import (
 	"github.com/yomiwatch/yomi-connect/protocol"
 	"github.com/yomiwatch/yomi-server/internal/connect"
 	"github.com/yomiwatch/yomi-server/internal/events"
+	"github.com/yomiwatch/yomi-server/internal/httpapi"
 	"github.com/yomiwatch/yomi-server/internal/scan"
 	"github.com/yomiwatch/yomi-server/internal/tmdb"
 )
@@ -106,8 +107,9 @@ func dockerBridgeWarning(inDocker bool, advertiseIP, customURL, detectedIP strin
 	return err == nil && dockerBridgeNet.Contains(ip)
 }
 
-// libraryScanner and enricher are the parts of scan.Scanner and
-// tmdb.Matcher the scan loop uses.
+// libraryScanner and enricher are the parts of httpapi.API (which scans
+// through scan.Scanner, registers the scan so the admin API can stop it,
+// and stores the library's last scan) and tmdb.Matcher the scan loop uses.
 type libraryScanner interface {
 	ScanLibrary(ctx context.Context, libraryID int64) (scan.Result, error)
 }
@@ -155,6 +157,10 @@ func scanAll(ctx context.Context, d *sql.DB, sc libraryScanner, m enricher, ev *
 		}
 		start := time.Now()
 		res, err := sc.ScanLibrary(ctx, id)
+		if errors.Is(err, httpapi.ErrScanRunning) { // started from the admin API; that scan records itself
+			l.Info("library already being scanned; skipped", "library", id)
+			continue
+		}
 		if ev != nil {
 			f, evErr := ev.RecordScan(ctx, id, start, res, err)
 			if evErr != nil {
@@ -163,7 +169,11 @@ func scanAll(ctx context.Context, d *sql.DB, sc libraryScanner, m enricher, ev *
 			follow = append(follow, f)
 		}
 		if err != nil {
-			l.Warn("scan failed", "library", id, "err", err)
+			if errors.Is(err, context.Canceled) && ctx.Err() == nil {
+				l.Info("scan stopped", "library", id)
+			} else {
+				l.Warn("scan failed", "library", id, "err", err)
+			}
 			continue
 		}
 		l.Info("scan done", "library", id, "added", res.Added, "updated", res.Updated,

@@ -35,6 +35,25 @@ type Matcher struct {
 	mu  sync.Mutex
 
 	backfillAfter int64 // BackfillRatings: highest item id tried in the current pass (under mu)
+
+	progMu              sync.Mutex
+	progDone, progTotal int
+	progRunning         bool
+}
+
+// Progress reports the current (or last) EnrichPending run: how many of its
+// movies, series and series with pending episodes are done, out of total,
+// and whether it is still running.
+func (m *Matcher) Progress() (done, total int, running bool) {
+	m.progMu.Lock()
+	defer m.progMu.Unlock()
+	return m.progDone, m.progTotal, m.progRunning
+}
+
+func (m *Matcher) setProgress(f func()) {
+	m.progMu.Lock()
+	f()
+	m.progMu.Unlock()
 }
 
 // NewMatcher creates a Matcher.
@@ -77,8 +96,12 @@ func (m *Matcher) EnrichPending(ctx context.Context, force bool) (EnrichResult, 
 	if err != nil {
 		return res, err
 	}
+	m.setProgress(func() { m.progDone, m.progTotal, m.progRunning = 0, len(items), true })
+	defer m.setProgress(func() { m.progRunning = false })
+	step := func() { m.setProgress(func() { m.progDone++ }) }
 	for _, it := range items {
 		err := m.matchItem(ctx, it)
+		step()
 		switch {
 		case err == nil:
 			res.Matched++
@@ -98,8 +121,10 @@ func (m *Matcher) EnrichPending(ctx context.Context, force bool) (EnrichResult, 
 	if err != nil {
 		return res, err
 	}
+	m.setProgress(func() { m.progTotal += len(series) })
 	for _, s := range series {
 		n, err := m.enrichChildren(ctx, s[0], s[1], force)
+		step()
 		res.Episodes += n
 		if err != nil {
 			if fatal(err) {

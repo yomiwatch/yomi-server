@@ -326,7 +326,7 @@ func TestHardwareRetestAndStatus(t *testing.T) {
 	w = e.adminDo("GET", "/status", nil)
 	wantStatus(t, w, 200)
 	body := w.Body.String()
-	for _, want := range []string{`"kind":"vaapi"`, `"itemTitle":"Alpha"`, `"profileName":"Anna"`, `"hostname":"abc.s.yomi.watch"`} {
+	for _, want := range []string{`"kind":"vaapi"`, `"title":"Alpha"`, `"profileName":"Anna"`, `"registered":true`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("status lacks %s: %s", want, body)
 		}

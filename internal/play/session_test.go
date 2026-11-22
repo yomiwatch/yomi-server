@@ -351,6 +351,24 @@ func TestStartRefusesWhenTranscodeDirFull(t *testing.T) {
 	}
 }
 
+func TestFreeSpaceOK(t *testing.T) {
+	var free uint64 = 1 << 30
+	var freeErr error
+	m := mustManager(t, ManagerConfig{Dir: t.TempDir(), FFmpeg: os.Args[0],
+		FreeSpace: func(string) (uint64, error) { return free, freeErr }})
+	if m.FreeSpaceOK() {
+		t.Fatal("1 GiB free: want not OK")
+	}
+	free = DefaultMinFree
+	if !m.FreeSpaceOK() {
+		t.Fatal("exactly the minimum: want OK")
+	}
+	free, freeErr = 0, errors.New("statfs failed")
+	if !m.FreeSpaceOK() {
+		t.Fatal("unknown free space: want OK")
+	}
+}
+
 func TestDefaultFreeSpace(t *testing.T) {
 	n, err := freeSpace(t.TempDir())
 	if err != nil || n == 0 {

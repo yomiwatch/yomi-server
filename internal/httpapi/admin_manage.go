@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -16,6 +17,7 @@ import (
 	"github.com/yomiwatch/yomi-connect/protocol"
 	"github.com/yomiwatch/yomi-server/internal/apierr"
 	"github.com/yomiwatch/yomi-server/internal/auth"
+	"github.com/yomiwatch/yomi-server/internal/catalog"
 	"github.com/yomiwatch/yomi-server/internal/connect"
 	"github.com/yomiwatch/yomi-server/internal/events"
 	"github.com/yomiwatch/yomi-server/internal/hw"
@@ -705,58 +707,151 @@ func (a *API) clearFailures(w http.ResponseWriter, r *http.Request) {
 
 // --- status ---
 
-type sessionStatus struct {
-	SessionID   string    `json:"sessionId"`
-	DeviceName  string    `json:"deviceName"`
-	ProfileName string    `json:"profileName"`
-	ItemTitle   string    `json:"itemTitle"`
-	Method      string    `json:"method"`
-	StartedAt   time.Time `json:"startedAt"`
+// Problem codes in GET /status, in this order.
+const (
+	problemNoLibraries          = "no_libraries"
+	problemNoTMDBKey            = "no_tmdb_key"
+	problemConnectNotRegistered = "connect_not_registered"
+	problemCertificateMissing   = "certificate_missing"
+	problemCertificateExpiring  = "certificate_expiring"
+	problemTranscodeDirFull     = "transcode_dir_full"
+)
+
+// certificateWarnBefore: a certificate expiring within this time is a problem.
+const certificateWarnBefore = 14 * 24 * time.Hour
+
+type watchingJSON struct {
+	DeviceID    int64  `json:"deviceId"`
+	DeviceName  string `json:"deviceName"`
+	ProfileName string `json:"profileName"`
+	ItemID      int64  `json:"itemId"`
+	Title       string `json:"title"`
+	Method      string `json:"method"`
 }
 
+type statusHardwareJSON struct {
+	Kind    string  `json:"kind"`
+	H264    bool    `json:"h264"`
+	HEVC    bool    `json:"hevc"`
+	Speed4K float64 `json:"speed4k"`
+	Mode    string  `json:"mode"` // "auto" or "cpu", as in the settings
+}
+
+type statusConnectJSON struct {
+	Registered           bool       `json:"registered"`
+	Address              string     `json:"address"`
+	CertificateExpiresAt *time.Time `json:"certificateExpiresAt"`
+	LastError            string     `json:"lastError"`
+}
+
+type statusScanJSON struct {
+	LibraryID int64   `json:"libraryId"`
+	Progress  float64 `json:"progress"`
+}
+
+type statusEnrichmentJSON struct {
+	Running bool `json:"running"`
+	Done    int  `json:"done"`
+	Total   int  `json:"total"`
+}
+
+type statusJSON struct {
+	OK         bool                 `json:"ok"`
+	Problems   []string             `json:"problems"`
+	Version    string               `json:"version"`
+	Counts     catalog.Counts       `json:"counts"`
+	Watching   []watchingJSON       `json:"watching"`
+	Hardware   statusHardwareJSON   `json:"hardware"`
+	Connect    *statusConnectJSON   `json:"connect"`
+	Scans      []statusScanJSON     `json:"scans"`
+	Enrichment statusEnrichmentJSON `json:"enrichment"`
+}
+
+// status: GET /status is everything the admin overview shows in one call.
 func (a *API) status(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	type scanJSON struct {
-		LibraryID int64   `json:"libraryId"`
-		Progress  float64 `json:"progress"`
+	out := statusJSON{Problems: []string{}, Version: a.cfg.Version, Watching: []watchingJSON{}, Scans: []statusScanJSON{}}
+
+	var libraries int
+	if err := a.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM libraries`).Scan(&libraries); err != nil {
+		a.internal(w, err)
+		return
 	}
-	scans := []scanJSON{}
-	if a.cfg.Scanner != nil {
-		for id, p := range a.cfg.Scanner.Progress() {
-			scans = append(scans, scanJSON{id, p})
-		}
+	counts, err := a.catalog.Counts(ctx)
+	if err != nil {
+		a.internal(w, err)
+		return
 	}
+	out.Counts = counts
+
 	a.mu.Lock()
 	recs := make([]playRecord, 0, len(a.plays))
 	for _, rec := range a.plays {
 		recs = append(recs, *rec)
 	}
 	a.mu.Unlock()
-	sessions := []sessionStatus{}
+	slices.SortFunc(recs, func(x, y playRecord) int {
+		return cmp.Or(x.started.Compare(y.started), strings.Compare(x.sessionID, y.sessionID))
+	})
 	for _, rec := range recs {
-		s := sessionStatus{SessionID: rec.sessionID, Method: rec.decision.Method, StartedAt: rec.started.UTC()}
+		wj := watchingJSON{DeviceID: rec.deviceID, ItemID: rec.itemID, Method: rec.decision.Method}
 		err := a.db.QueryRowContext(ctx, `SELECT COALESCE((SELECT name FROM devices WHERE id = ?), ''),
 			COALESCE((SELECT name FROM profiles WHERE id = ?), ''), COALESCE((SELECT title FROM items WHERE id = ?), '')`,
-			rec.deviceID, rec.profileID, rec.itemID).Scan(&s.DeviceName, &s.ProfileName, &s.ItemTitle)
+			rec.deviceID, rec.profileID, rec.itemID).Scan(&wj.DeviceName, &wj.ProfileName, &wj.Title)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			a.internal(w, err)
 			return
 		}
-		sessions = append(sessions, s)
+		out.Watching = append(out.Watching, wj)
 	}
-	conn := map[string]any{"enabled": a.cfg.Connect != nil, "customUrl": a.cfg.CustomURL}
+
+	h := a.currentHardware()
+	out.Hardware = statusHardwareJSON{Kind: h.Kind, H264: h.H264, HEVC: h.HEVC, Speed4K: h.Speed4K, Mode: "auto"}
+	if a.setting(ctx, settingHardwareMode) == "cpu" {
+		out.Hardware.Mode = "cpu"
+	}
+
+	if a.cfg.Scanner != nil {
+		for id, p := range a.cfg.Scanner.Progress() {
+			out.Scans = append(out.Scans, statusScanJSON{id, p})
+		}
+		slices.SortFunc(out.Scans, func(x, y statusScanJSON) int { return cmp.Compare(x.LibraryID, y.LibraryID) })
+	}
+	if a.cfg.Matcher != nil {
+		e := &out.Enrichment
+		e.Done, e.Total, e.Running = a.cfg.Matcher.Progress()
+	}
+
+	if libraries == 0 {
+		out.Problems = append(out.Problems, problemNoLibraries)
+	}
+	if a.TMDBKey() == "" {
+		out.Problems = append(out.Problems, problemNoTMDBKey)
+	}
 	if a.cfg.Connect != nil {
-		conn["id"] = a.cfg.Connect.ID()
-		conn["hostname"] = a.cfg.Connect.Hostname()
-		conn["registered"] = a.cfg.Connect.ID() != ""
+		st := a.cfg.Connect.Status()
+		out.Connect = &statusConnectJSON{Registered: st.Registered, Address: st.Address, LastError: st.LastError}
+		if !st.Registered {
+			out.Problems = append(out.Problems, problemConnectNotRegistered)
+		}
+		// With a custom URL the user's own proxy has the certificate.
+		if a.cfg.CustomURL == "" {
+			if exp := st.CertificateExpiresAt; exp != nil {
+				t := exp.UTC()
+				out.Connect.CertificateExpiresAt = &t
+				if t.Sub(a.now()) < certificateWarnBefore {
+					out.Problems = append(out.Problems, problemCertificateExpiring)
+				}
+			} else {
+				out.Problems = append(out.Problems, problemCertificateMissing)
+			}
+		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"version":  a.cfg.Version,
-		"scans":    scans,
-		"sessions": sessions,
-		"hardware": a.currentHardware(),
-		"connect":  conn,
-	})
+	if fs, ok := a.cfg.Player.(freeSpaceChecker); ok && !fs.FreeSpaceOK() {
+		out.Problems = append(out.Problems, problemTranscodeDirFull)
+	}
+	out.OK = len(out.Problems) == 0
+	writeJSON(w, http.StatusOK, out)
 }
 
 // validServerName trims raw and checks that it has 1 to 64 characters.

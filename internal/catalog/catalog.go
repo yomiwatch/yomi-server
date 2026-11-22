@@ -710,3 +710,29 @@ func fillInfo(f *File, probeJSON string) {
 		f.Info = info
 	}
 }
+
+// Counts holds how many movies, series and episodes can be played.
+type Counts struct {
+	Movies   int `json:"movies"`
+	Series   int `json:"series"`
+	Episodes int `json:"episodes"`
+}
+
+// hasGoodFile: item x has at least one usable file.
+func hasGoodFile(x string) string {
+	return `EXISTS (SELECT 1 FROM files fl WHERE fl.item_id = ` + x + `.id AND ` + goodFile + `)`
+}
+
+// Counts counts playable movies, series with at least one playable episode
+// and playable episodes, for the admin overview: without age limits.
+func (c *Catalog) Counts(ctx context.Context) (Counts, error) {
+	var n Counts
+	err := c.db.QueryRowContext(ctx, `SELECT
+		(SELECT COUNT(*) FROM items i WHERE i.kind = 'movie' AND `+hasGoodFile("i")+`),
+		(SELECT COUNT(*) FROM items i WHERE i.kind = 'series' AND EXISTS (SELECT 1 FROM items e
+			WHERE e.kind = 'episode' AND `+hasGoodFile("e")+` AND (e.parent_id = i.id
+				OR e.parent_id IN (SELECT z.id FROM items z WHERE z.parent_id = i.id AND z.kind = 'season')))),
+		(SELECT COUNT(*) FROM items i WHERE i.kind = 'episode' AND `+hasGoodFile("i")+`)`).
+		Scan(&n.Movies, &n.Series, &n.Episodes)
+	return n, err
+}

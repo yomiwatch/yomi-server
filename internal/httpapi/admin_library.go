@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/yomiwatch/yomi-server/internal/apierr"
@@ -26,11 +27,16 @@ type libraryJSON struct {
 	ItemCount int      `json:"itemCount"`
 	Scanning  bool     `json:"scanning"`
 	Progress  *float64 `json:"progress,omitempty"`
+	// LastScanAt and LastScanResult describe the last finished scan (null
+	// before the first one).
+	LastScanAt     *time.Time      `json:"lastScanAt"`
+	LastScanResult json.RawMessage `json:"lastScanResult"`
 }
 
 func (a *API) listLibraries(w http.ResponseWriter, r *http.Request) {
 	rows, err := a.db.QueryContext(r.Context(), `SELECT l.id, l.kind, l.path,
-		(SELECT COUNT(*) FROM items i WHERE i.library_id = l.id AND i.kind IN ('movie', 'series'))
+		(SELECT COUNT(*) FROM items i WHERE i.library_id = l.id AND i.kind IN ('movie', 'series')),
+		l.last_scan_at, l.last_scan_result
 		FROM libraries l ORDER BY l.id`)
 	if err != nil {
 		a.internal(w, err)
@@ -44,16 +50,25 @@ func (a *API) listLibraries(w http.ResponseWriter, r *http.Request) {
 	out := []libraryJSON{}
 	for rows.Next() {
 		var l libraryJSON
-		if err := rows.Scan(&l.ID, &l.Kind, &l.Path, &l.ItemCount); err != nil {
+		var at sql.NullInt64
+		var result string
+		if err := rows.Scan(&l.ID, &l.Kind, &l.Path, &l.ItemCount, &at, &result); err != nil {
 			a.internal(w, err)
 			return
 		}
 		if p, ok := prog[l.ID]; ok {
 			l.Progress = &p
 		}
-		a.mu.Lock()
-		l.Scanning = a.scanning[l.ID]
-		a.mu.Unlock()
+		if at.Valid {
+			t := time.Unix(at.Int64, 0).UTC()
+			l.LastScanAt = &t
+		}
+		if result != "" && json.Valid([]byte(result)) {
+			l.LastScanResult = json.RawMessage(result)
+		} else {
+			l.LastScanResult = json.RawMessage("null")
+		}
+		l.Scanning = a.isScanning(l.ID)
 		out = append(out, l)
 	}
 	if err := rows.Err(); err != nil {
@@ -202,10 +217,7 @@ func (a *API) deleteLibrary(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	a.mu.Lock()
-	busy := a.scanning[id]
-	a.mu.Unlock()
-	if busy {
+	if a.isScanning(id) {
 		writeError(w, http.StatusConflict, apierr.CodeLibraryScanning, "this library is being scanned right now, try again later")
 		return
 	}
@@ -225,47 +237,126 @@ func (a *API) deleteLibrary(w http.ResponseWriter, r *http.Request) {
 // enrichment run.
 const ratingBackfillLimit = 50
 
+// Codes in lastScanResult.error.
+const (
+	scanResultStopped = "scan_stopped" // stopped (POST .../scan/stop, or the server stopped)
+	scanResultFailed  = "scan_failed"  // any other error; details only in the log
+)
+
+// ErrScanRunning is returned by API.ScanLibrary when the library is
+// already being scanned.
+var ErrScanRunning = errors.New("this library is already being scanned")
+
+// errScanStopped is the cancel cause of a scan stopped via the admin API.
+var errScanStopped = errors.New("scan stopped")
+
+// claimScan registers a scan of library id with a context derived from
+// parent that stopScan can cancel. release must be called when the scan
+// (and what follows it) is done. ok is false when the library is already
+// being scanned.
+func (a *API) claimScan(parent context.Context, id int64) (ctx context.Context, release func(), ok bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if _, busy := a.scans[id]; busy {
+		return nil, nil, false
+	}
+	ctx, cancel := context.WithCancelCause(parent)
+	a.scans[id] = cancel
+	return ctx, func() {
+		a.mu.Lock()
+		delete(a.scans, id)
+		a.mu.Unlock()
+		cancel(nil)
+	}, true
+}
+
+func (a *API) isScanning(id int64) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	_, ok := a.scans[id]
+	return ok
+}
+
+// runScan scans library id with the claimed ctx and stores the outcome as
+// the library's last scan.
+func (a *API) runScan(ctx context.Context, id int64) (scan.Result, error) {
+	res, err := a.cfg.Scanner.ScanLibrary(ctx, id)
+	if rerr := recordScan(context.WithoutCancel(ctx), a.db, id, res, err, a.now()); rerr != nil {
+		a.log.Warn("storing the last scan failed", "library", id, "err", rerr)
+	}
+	return res, err
+}
+
+// recordScan stores the outcome of a scan in libraries.last_scan_at and
+// last_scan_result: {added, updated, removed, problems}, or {error: code}
+// with scan_stopped for a cancelled scan and scan_failed for any other
+// error (never the error text, which may name paths; that is logged).
+func recordScan(ctx context.Context, db *sql.DB, libraryID int64, res scan.Result, err error, at time.Time) error {
+	var v any = map[string]int{"added": res.Added, "updated": res.Updated, "removed": res.Removed, "problems": res.Problems}
+	switch {
+	case errors.Is(err, context.Canceled):
+		v = map[string]string{"error": scanResultStopped}
+	case err != nil:
+		v = map[string]string{"error": scanResultFailed}
+	}
+	b, jerr := json.Marshal(v)
+	if jerr != nil {
+		return jerr
+	}
+	_, err = db.ExecContext(ctx, `UPDATE libraries SET last_scan_at = ?, last_scan_result = ? WHERE id = ?`,
+		at.Unix(), string(b), libraryID)
+	return err
+}
+
+// ScanLibrary scans one library for the scan loop: registered like an
+// admin scan, so the admin API shows it as scanning and can stop it, and
+// with its outcome stored as the library's last scan. It returns
+// ErrScanRunning (and does nothing) when the library is already being
+// scanned. TMDB enrichment is left to the caller.
+func (a *API) ScanLibrary(ctx context.Context, libraryID int64) (scan.Result, error) {
+	if a.cfg.Scanner == nil {
+		return scan.Result{}, errors.New("scanning is not available")
+	}
+	sctx, release, ok := a.claimScan(ctx, libraryID)
+	if !ok {
+		return scan.Result{}, ErrScanRunning
+	}
+	defer release()
+	return a.runScan(sctx, libraryID)
+}
+
 // scanLibrary starts a scan in the background, followed by TMDB enrichment.
 func (a *API) scanLibrary(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r, "id")
 	if !ok {
 		return
 	}
-	var exists bool
-	if err := a.db.QueryRowContext(r.Context(), `SELECT EXISTS (SELECT 1 FROM libraries WHERE id = ?)`, id).Scan(&exists); err != nil {
-		a.internal(w, err)
-		return
-	}
-	if !exists {
-		writeError(w, http.StatusNotFound, apierr.CodeLibraryNotFound, "library not found")
+	if !a.libraryExists(w, r.Context(), id) {
 		return
 	}
 	if a.cfg.Scanner == nil {
 		writeError(w, http.StatusServiceUnavailable, apierr.CodeScanUnavailable, "scanning is not available")
 		return
 	}
-	a.mu.Lock()
-	if a.scanning[id] {
-		a.mu.Unlock()
+	ctx, release, ok := a.claimScan(a.bgContext(), id)
+	if !ok {
 		writeError(w, http.StatusConflict, apierr.CodeLibraryScanning, "this library is already being scanned")
 		return
 	}
-	a.scanning[id] = true
-	a.mu.Unlock()
-	a.background(func(ctx context.Context) {
-		defer func() {
-			a.mu.Lock()
-			delete(a.scanning, id)
-			a.mu.Unlock()
-		}()
+	a.background(func(context.Context) {
+		defer release()
 		start := a.now()
-		res, err := a.cfg.Scanner.ScanLibrary(ctx, id)
+		res, err := a.runScan(ctx, id)
 		follow, evErr := a.events.RecordScan(ctx, id, start, res, err)
 		if evErr != nil {
 			a.log.Warn("writing scan events failed", "library", id, "err", evErr)
 		}
 		if err != nil {
-			a.log.Warn("scan failed", "library", id, "err", err)
+			if errors.Is(context.Cause(ctx), errScanStopped) {
+				a.log.Info("scan stopped", "library", id)
+			} else {
+				a.log.Warn("scan failed", "library", id, "err", err)
+			}
 			return
 		}
 		a.log.Info("scan done", "library", id, "added", res.Added, "updated", res.Updated,
@@ -279,6 +370,42 @@ func (a *API) scanLibrary(w http.ResponseWriter, r *http.Request) {
 		}
 	})
 	writeJSON(w, http.StatusAccepted, map[string]string{"status": "started"})
+}
+
+// stopScan: POST /libraries/{id}/scan/stop stops the running scan of a
+// library (an admin scan also skips the TMDB matching after it).
+func (a *API) stopScan(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	if !a.libraryExists(w, r.Context(), id) {
+		return
+	}
+	a.mu.Lock()
+	cancel, running := a.scans[id]
+	a.mu.Unlock()
+	if !running {
+		writeError(w, http.StatusConflict, apierr.CodeScanNotRunning, "this library is not being scanned")
+		return
+	}
+	cancel(errScanStopped)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// libraryExists writes a 404 (or 500) and returns false when library id
+// does not exist.
+func (a *API) libraryExists(w http.ResponseWriter, ctx context.Context, id int64) bool {
+	var exists bool
+	if err := a.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM libraries WHERE id = ?)`, id).Scan(&exists); err != nil {
+		a.internal(w, err)
+		return false
+	}
+	if !exists {
+		writeError(w, http.StatusNotFound, apierr.CodeLibraryNotFound, "library not found")
+		return false
+	}
+	return true
 }
 
 // enrichAfterScan matches new items with TMDB and looks up age ratings.

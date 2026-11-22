@@ -220,6 +220,14 @@ func (m *Manager) SetMaxTranscodes(n int) {
 	m.mu.Unlock()
 }
 
+// FreeSpaceOK reports whether the transcode folder has at least the
+// minimum free space a session needs. When the free space cannot be
+// determined it reports true, as Start does not block then either.
+func (m *Manager) FreeSpaceOK() bool {
+	free, err := m.cfg.FreeSpace(m.cfg.Dir)
+	return err != nil || free >= m.cfg.MinFree
+}
+
 // MaxTranscodes returns the current maximum of concurrent video transcodes.
 func (m *Manager) MaxTranscodes() int {
 	m.mu.Lock()

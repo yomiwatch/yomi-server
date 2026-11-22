@@ -140,6 +140,8 @@ const (
 	CodeLibraryScanning = "library_scanning"
 	// CodeScanUnavailable (503): scanning is not available.
 	CodeScanUnavailable = "scan_unavailable"
+	// CodeScanNotRunning (409): stopping a scan while the library is not being scanned.
+	CodeScanNotRunning = "scan_not_running"
 	// CodeInvalidTMDBID (400): tmdbId is not a positive number.
 	CodeInvalidTMDBID = "invalid_tmdb_id"
 	// CodeTMDBUnavailable (503): TMDB matching is not available.

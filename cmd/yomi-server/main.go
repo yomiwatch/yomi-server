@@ -189,7 +189,8 @@ func run(cfg config.Config, log *slog.Logger) error {
 	}
 	log.Info("admin API on http", "port", cfg.HTTPPort)
 
-	bg.Go(func() { scanLoop(ctx, database, scanner, matcher, eventLog, scanInterval, log) })
+	// Through api, so loop scans can be stopped and their outcome is stored.
+	bg.Go(func() { scanLoop(ctx, database, api, matcher, eventLog, scanInterval, log) })
 
 	var runErr error
 	select {

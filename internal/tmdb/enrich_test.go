@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"sync"
 	"testing"
 
 	"github.com/yomiwatch/yomi-server/internal/db"
@@ -563,5 +564,39 @@ func TestOverrideSurvivesReEnrich(t *testing.T) {
 	e.db.QueryRow(`SELECT COALESCE(rating_override, rating) FROM items WHERE id = ?`, movie).Scan(&eff)
 	if eff != 6 {
 		t.Fatalf("effective rating = %d, want 6", eff)
+	}
+}
+
+func TestEnrichProgress(t *testing.T) {
+	e := newMenv(t)
+	e.setInception()
+	e.insert("movie", nil, "Inception", 2010, nil, nil, "ok")
+	e.insert("movie", nil, "Inception", 2010, nil, nil, "ok")
+	if done, total, running := e.m.Progress(); done != 0 || total != 0 || running {
+		t.Fatalf("before: %d/%d running %v", done, total, running)
+	}
+	type prog struct {
+		done, total int
+		running     bool
+	}
+	var mu sync.Mutex
+	var seen []prog
+	e.fake.hook = func(r *http.Request) {
+		if r.URL.Path == "/search/movie" {
+			d, n, run := e.m.Progress()
+			mu.Lock()
+			seen = append(seen, prog{d, n, run})
+			mu.Unlock()
+		}
+	}
+	e.enrich(false)
+	mu.Lock()
+	defer mu.Unlock()
+	want := []prog{{0, 2, true}, {1, 2, true}}
+	if !slices.Equal(seen, want) {
+		t.Fatalf("progress during the run %v, want %v", seen, want)
+	}
+	if done, total, running := e.m.Progress(); done != 2 || total != 2 || running {
+		t.Fatalf("after: %d/%d running %v", done, total, running)
 	}
 }
