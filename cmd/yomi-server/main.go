@@ -138,7 +138,7 @@ func run(cfg config.Config, log *slog.Logger) error {
 
 	api = httpapi.New(httpapi.Config{
 		DB: database, Auth: authSvc, Player: httpapi.NewManagerPlayer(mgr), Connect: connSvc,
-		Scanner: scanner, Matcher: matcher, Images: imgStore,
+		Scanner: scanner, Matcher: matcher, Search: tmdbClient, Images: imgStore,
 		Hardware: hardware,
 		RetestHardware: func(ctx context.Context) hw.Hardware {
 			return hw.Detect(ctx, cfg.FFmpeg, hw.DefaultRunner)

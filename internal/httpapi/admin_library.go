@@ -12,8 +12,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/yomiwatch/yomi-server/internal/apierr"
+	"github.com/yomiwatch/yomi-server/internal/scan"
 	"github.com/yomiwatch/yomi-server/internal/tmdb"
 )
 
@@ -288,6 +290,8 @@ type adminItemJSON struct {
 	Rating       *int    `json:"rating"`       // effective Kijkwijzer age: the manual rating, else TMDB's
 	RatingSource *string `json:"ratingSource"` // "manual", "tmdb" or null
 	Status       string  `json:"status"`
+
+	libPath, file string // for suggestions; not shown
 }
 
 // adminItemSelect selects the columns scanAdminItem reads, from items i
@@ -325,6 +329,7 @@ func scanAdminItem(rows interface{ Scan(...any) error }) (adminItemJSON, error) 
 		it.RatingSource = &src
 	}
 	it.Path = file
+	it.libPath, it.file = libPath, file
 	if it.Kind == "series" {
 		it.Path = seriesFolder(libPath, file)
 	}
@@ -365,12 +370,132 @@ func (a *API) queryAdminItems(ctx context.Context, where string, args ...any) ([
 	return out, rows.Err()
 }
 
+// unmatchedJSON is an unmatched item with a pre-filled search for the
+// "Match manually" dialog.
+type unmatchedJSON struct {
+	adminItemJSON
+	SuggestedQuery string `json:"suggestedQuery"`
+	SuggestedYear  *int   `json:"suggestedYear"`
+}
+
+// suggestSearch derives a TMDB search from the file name of a movie or from
+// the series folder (the first folder below the library).
+func suggestSearch(it adminItemJSON) (string, *int) {
+	var p scan.Parsed
+	rel := it.file
+	if r, err := filepath.Rel(it.libPath, it.file); it.file != "" && err == nil && within(it.libPath, it.file) {
+		rel = r
+	} else {
+		rel = filepath.Base(it.file)
+	}
+	rel = filepath.ToSlash(rel)
+	switch {
+	case it.file == "":
+		p = scan.Parsed{Title: it.Title, Year: it.Year}
+	case it.Kind == "series":
+		if i := strings.IndexByte(rel, '/'); i > 0 {
+			// ".mkv" keeps ParseMoviePath from cutting a year off as an extension.
+			p = scan.ParseMoviePath(rel[:i] + ".mkv")
+		} else {
+			p = scan.ParseEpisodePath(rel)
+		}
+	default:
+		p = scan.ParseMoviePath(rel)
+	}
+	if p.Title == "" {
+		p.Title = it.Title
+	}
+	var year *int
+	if p.Year > 0 {
+		year = &p.Year
+	}
+	return p.Title, year
+}
+
 func (a *API) listUnmatched(w http.ResponseWriter, r *http.Request) {
-	out, err := a.queryAdminItems(r.Context(),
+	items, err := a.queryAdminItems(r.Context(),
 		`WHERE i.status = 'unrecognized' AND i.kind IN ('movie', 'series') ORDER BY i.sort_title, i.id`)
 	if err != nil {
 		a.internal(w, err)
 		return
+	}
+	out := make([]unmatchedJSON, 0, len(items))
+	for _, it := range items {
+		q, y := suggestSearch(it)
+		out = append(out, unmatchedJSON{adminItemJSON: it, SuggestedQuery: q, SuggestedYear: y})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+const (
+	maxSearchResults = 20
+	maxSearchQuery   = 200
+	searchPosterSize = "w185"
+)
+
+type searchResultJSON struct {
+	TMDBID    int64   `json:"tmdbId"`
+	Title     string  `json:"title"`
+	Year      *int    `json:"year"`
+	Overview  string  `json:"overview"`
+	PosterURL *string `json:"posterUrl"`
+}
+
+// searchTMDB: GET /admin/api/v1/tmdb/search?kind=movie|series&q=&year=
+// searches TMDB by title for the "Match manually" dialog.
+func (a *API) searchTMDB(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	kind := q.Get("kind")
+	title := strings.TrimSpace(q.Get("q"))
+	if kind != "movie" && kind != "series" {
+		writeError(w, http.StatusBadRequest, apierr.CodeInvalidQuery, `kind must be "movie" or "series"`)
+		return
+	}
+	if n := utf8.RuneCountInString(title); n < 1 || n > maxSearchQuery {
+		writeError(w, http.StatusBadRequest, apierr.CodeInvalidQuery, "q must be 1 to 200 characters")
+		return
+	}
+	year := 0
+	if s := q.Get("year"); s != "" {
+		y, err := strconv.Atoi(s)
+		if err != nil || y < 1870 || y > 2100 {
+			writeError(w, http.StatusBadRequest, apierr.CodeInvalidQuery, "year must be a number from 1870 to 2100")
+			return
+		}
+		year = y
+	}
+	if a.cfg.Search == nil {
+		writeError(w, http.StatusServiceUnavailable, apierr.CodeTMDBNoKey, tmdb.ErrNoKey.Error())
+		return
+	}
+	var res []tmdb.Result
+	var err error
+	if kind == "movie" {
+		res, err = a.cfg.Search.SearchMovie(r.Context(), title, year)
+	} else {
+		res, err = a.cfg.Search.SearchTV(r.Context(), title, year)
+	}
+	switch {
+	case errors.Is(err, tmdb.ErrNoKey):
+		writeError(w, http.StatusServiceUnavailable, apierr.CodeTMDBNoKey, err.Error())
+		return
+	case err != nil:
+		a.log.Warn("TMDB search failed", "err", err)
+		writeError(w, http.StatusBadGateway, apierr.CodeTMDBUnavailable, "TMDB search failed; TMDB may be unreachable")
+		return
+	}
+	out := make([]searchResultJSON, 0, min(len(res), maxSearchResults))
+	for _, t := range res[:min(len(res), maxSearchResults)] {
+		it := searchResultJSON{TMDBID: t.ID, Title: t.Title, Overview: t.Overview}
+		if t.Year > 0 {
+			y := t.Year
+			it.Year = &y
+		}
+		if t.PosterPath != "" {
+			u := a.cfg.Search.ImageURL(searchPosterSize, t.PosterPath)
+			it.PosterURL = &u
+		}
+		out = append(out, it)
 	}
 	writeJSON(w, http.StatusOK, out)
 }

@@ -356,7 +356,8 @@ still have to change a temporary password, every request except `GET /me`,
 | `POST /admins/{id}/reset-password` → `{temporaryPassword}` | new temporary password for another administrator; ends that administrator's sessions (your own: `PUT /me/password`) |
 | `GET/POST /libraries`, `PUT/DELETE /libraries/{id}` | libraries `{kind: movies\|series, path}` |
 | `POST /libraries/{id}/scan` | scan and TMDB enrichment in the background → `202 {status: "started"}` |
-| `GET /unmatched`, `POST /items/{id}/assign` `{tmdbId}` | match unrecognised items by hand; `/unmatched` gives `[{id, kind, title, year, libraryId, path, tmdbId, rating, ratingSource, status}]` |
+| `GET /unmatched`, `POST /items/{id}/assign` `{tmdbId}` | match unrecognised items by hand; `/unmatched` gives `[{id, kind, title, year, libraryId, path, tmdbId, rating, ratingSource, status, suggestedQuery, suggestedYear}]` (the suggestions come from the file name, or the series folder, to pre-fill the search) |
+| `GET /tmdb/search?kind=movie\|series&q=&year=` | search TMDB by title for manual matching → at most 20 `[{tmdbId, title, year, overview, posterUrl}]` (`year` and `posterUrl` may be `null`); `q` is 1–200 characters, `year` (optional) 1870–2100, else `invalid_query`; no TMDB key → `503 tmdb_no_key`, TMDB failing → `502 tmdb_unavailable` |
 | `GET /items?unrated=true&offset=&limit=` | movies and series without an age rating, by title → `{items, total}` (items as in `/unmatched`; `path` is the first file or the series folder; `limit` default 50, max 200) |
 | `GET /items/{id}` | one movie or series, as in `/unmatched` |
 | `PUT /items/{id}/rating` `{rating}` | set the age rating of a movie or series by hand (`0` = AL, `6`, `9`, `12`, `14`, `16`, `18`; `null` clears it so TMDB's applies again) → the item; seasons and episodes inherit the series' rating |

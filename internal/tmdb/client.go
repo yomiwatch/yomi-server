@@ -194,6 +194,8 @@ type Result struct {
 	OriginalTitle string
 	Year          int
 	Popularity    float64
+	Overview      string
+	PosterPath    string
 }
 
 type searchResponse struct {
@@ -206,6 +208,8 @@ type searchResponse struct {
 		OriginalName  string  `json:"original_name"`
 		FirstAirDate  string  `json:"first_air_date"`
 		Popularity    float64 `json:"popularity"`
+		Overview      string  `json:"overview"`
+		PosterPath    string  `json:"poster_path"`
 	} `json:"results"`
 }
 
@@ -218,6 +222,8 @@ func (s searchResponse) results() []Result {
 			OriginalTitle: first(r.OriginalTitle, r.OriginalName),
 			Year:          yearOf(first(r.ReleaseDate, r.FirstAirDate)),
 			Popularity:    r.Popularity,
+			Overview:      r.Overview,
+			PosterPath:    r.PosterPath,
 		})
 	}
 	return out

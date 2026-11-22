@@ -69,6 +69,13 @@ type Matcher interface {
 	BackfillRatings(ctx context.Context, limit int) (int, error)
 }
 
+// Searcher searches TMDB by title (tmdb.Client).
+type Searcher interface {
+	SearchMovie(ctx context.Context, title string, year int) ([]tmdb.Result, error)
+	SearchTV(ctx context.Context, title string, year int) ([]tmdb.Result, error)
+	ImageURL(size, path string) string
+}
+
 // ImageStore serves stored images (images.Store).
 type ImageStore interface {
 	Path(key string) (string, bool)
@@ -86,6 +93,7 @@ type Config struct {
 	Connect Connect // nil: no Yomi Connect
 	Scanner Scanner
 	Matcher Matcher
+	Search  Searcher // nil: title search answers tmdb_no_key
 	Images  ImageStore
 
 	Hardware       hw.Hardware
