@@ -82,9 +82,11 @@ type Config struct {
 	Hardware       hw.Hardware
 	RetestHardware func(ctx context.Context) hw.Hardware // "Hardware opnieuw testen"
 	Subtitles      SubtitleFunc                          // standaard ffmpeg
+	SubtitleDir    string                                // cache voor WebVTT, bijv. <TranscodeDir>/subs
+	AdminHosts     []string                              // extra toegestane Host-namen voor de beheer-API
 
 	MediaDir       string // bibliotheken moeten hierbinnen liggen
-	CustomURL      string // eigen adres uit de omgeving: proxy ervoor, X-Forwarded-For vertrouwen
+	CustomURL      string // eigen adres bij het opstarten: tv-API achter de eigen proxy
 	BuiltinTMDBKey string
 	FFmpeg         string
 	Version        string
@@ -104,6 +106,8 @@ type API struct {
 
 	requestLimit *limiter // POST /devices/request per IP
 	loginLimit   *limiter // admin-login per IP
+	setupLimit   *limiter // admin-setup per IP
+	subs         *subtitleCache
 
 	mu       sync.Mutex
 	hardware hw.Hardware
@@ -137,6 +141,8 @@ func New(cfg Config) *API {
 		log:          cfg.Logger,
 		requestLimit: newLimiter(),
 		loginLimit:   newLimiter(),
+		setupLimit:   newLimiter(),
+		subs:         newSubtitleCache(cfg.SubtitleDir, cfg.Subtitles),
 		hardware:     cfg.Hardware,
 		plays:        map[string]*playRecord{},
 		scanning:     map[int64]bool{},
@@ -181,24 +187,39 @@ func (a *API) setSetting(ctx context.Context, key, value string) error {
 	return err
 }
 
-// clientIP geeft het adres van de client: het directe verbindingsadres.
-// Alleen met een eigen adres (CustomURL, de tv-API draait dan achter de
-// eigen proxy) telt X-Forwarded-For, en dan alleen het laatste element:
-// dat zette onze eigen proxy; eerdere elementen kan de client verzinnen.
-func (a *API) clientIP(r *http.Request) string {
-	if a.cfg.CustomURL != "" || a.setting(r.Context(), "custom_url") != "" {
-		if xff := r.Header.Values("X-Forwarded-For"); len(xff) > 0 {
-			parts := strings.Split(xff[len(xff)-1], ",")
-			if ip := net.ParseIP(strings.TrimSpace(parts[len(parts)-1])); ip != nil {
-				return ip.String()
-			}
-		}
-	}
+// remoteIP is het directe verbindingsadres. De beheer-API gebruikt alleen
+// dit: X-Forwarded-For telt daar nooit.
+func remoteIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr
 	}
 	return host
+}
+
+func privatePeer(s string) bool {
+	ip := net.ParseIP(s)
+	return ip != nil && (ip.IsLoopback() || ip.IsPrivate())
+}
+
+// tvClientIP geeft het adres van de tv. Alleen als bij het opstarten een
+// eigen adres (CustomURL) is ingesteld, de tv-API dan achter de eigen proxy
+// draait, en de verbinding uit het lokale netwerk komt (die proxy), telt
+// X-Forwarded-For, en dan alleen het laatste element: dat zette onze proxy;
+// eerdere elementen kan de client verzinnen. De instelling custom_url uit
+// de database telt hier niet (die wordt pas na een herstart actief).
+func (a *API) tvClientIP(r *http.Request) string {
+	peer := remoteIP(r)
+	if a.cfg.CustomURL == "" || !privatePeer(peer) {
+		return peer
+	}
+	if xff := r.Header.Values("X-Forwarded-For"); len(xff) > 0 {
+		parts := strings.Split(xff[len(xff)-1], ",")
+		if ip := net.ParseIP(strings.TrimSpace(parts[len(parts)-1])); ip != nil {
+			return ip.String()
+		}
+	}
+	return peer
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -242,6 +263,9 @@ func pathID(w http.ResponseWriter, r *http.Request, name string) (int64, bool) {
 	return id, true
 }
 
+// maxLimiterEntries begrenst het aantal sleutels per limiter.
+const maxLimiterEntries = 4096
+
 // limiter telt pogingen per sleutel in vaste vensters van een minuut.
 type limiter struct {
 	mu sync.Mutex
@@ -258,11 +282,20 @@ func newLimiter() *limiter { return &limiter{m: map[string]limitWindow{}} }
 func (l *limiter) hit(key string, limit int, now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if len(l.m) > 1024 {
+	if _, known := l.m[key]; !known && len(l.m) >= maxLimiterEntries {
 		for k, w := range l.m {
 			if now.Sub(w.start) >= time.Minute {
 				delete(l.m, k)
 			}
+		}
+		// Nog steeds vol (veel adressen binnen een minuut): willekeurige
+		// sleutels laten vallen tot 3/4, zodat het geheugen begrensd blijft
+		// en niet elke nieuwe sleutel de hele kaart opnieuw doorloopt.
+		for k := range l.m {
+			if len(l.m) <= maxLimiterEntries*3/4 {
+				break
+			}
+			delete(l.m, k)
 		}
 	}
 	w := l.m[key]

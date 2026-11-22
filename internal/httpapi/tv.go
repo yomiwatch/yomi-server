@@ -57,7 +57,7 @@ func (a *API) TVHandler() http.Handler {
 }
 
 func (a *API) deviceRequest(w http.ResponseWriter, r *http.Request) {
-	if !a.requestLimit.hit(a.clientIP(r), requestLimit, a.now()) {
+	if !a.requestLimit.hit(a.tvClientIP(r), requestLimit, a.now()) {
 		writeError(w, http.StatusTooManyRequests, "te veel aanvragen, probeer het over een minuut opnieuw")
 		return
 	}
@@ -87,7 +87,7 @@ func (a *API) deviceExchange(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	tok, err := a.auth.Exchange(r.Context(), body.Code, body.DeviceName, a.clientIP(r))
+	tok, err := a.auth.Exchange(r.Context(), body.Code, body.DeviceName, a.tvClientIP(r))
 	switch {
 	case errors.Is(err, auth.ErrTooManyAttempts):
 		writeError(w, http.StatusTooManyRequests, err.Error())

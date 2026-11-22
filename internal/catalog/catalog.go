@@ -4,11 +4,13 @@
 package catalog
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -153,25 +155,36 @@ type File struct {
 	Info    probe.Info
 }
 
-// playable: film of aflevering met minstens één bruikbaar bestand.
-const playableCond = `EXISTS (SELECT 1 FROM files fl WHERE fl.item_id = i.id AND fl.problem = '')`
+// goodFile: een bestand zonder probleem. De scanner zet een probleem bij
+// onleesbare ffprobe-uitvoer en bij bestanden zonder videospoor, dus dit
+// valt samen met wat PlayableFile als bruikbaar ziet.
+const goodFile = `fl.problem = '' AND fl.probe_json != ''`
 
-// visibleCond: wat de tv in rijen en overzichten toont.
-const visibleCond = `(i.kind IN ('serie', 'seizoen') OR ` + playableCond + `)`
+// playableCond: film of aflevering i met minstens één bruikbaar bestand.
+const playableCond = `EXISTS (SELECT 1 FROM files fl WHERE fl.item_id = i.id AND ` + goodFile + `)`
+
+// playableEp: aflevering e met minstens één bruikbaar bestand.
+const playableEp = `EXISTS (SELECT 1 FROM files fl WHERE fl.item_id = e.id AND ` + goodFile + `)`
+
+// visibleCond: wat de tv toont: films en afleveringen met een bruikbaar
+// bestand, series en seizoenen met minstens één zo'n aflevering.
+const visibleCond = `(CASE WHEN i.kind IN ('serie', 'seizoen') THEN EXISTS (SELECT 1 ` + episodesOf + `) ELSE ` + playableCond + ` END)`
 
 // sortAdded: voor een serie telt de nieuwste aflevering.
 const sortAdded = `(CASE WHEN i.kind = 'serie' THEN COALESCE((SELECT MAX(e.added_at) FROM items e
 	JOIN items s2 ON e.parent_id = s2.id WHERE s2.parent_id = i.id), i.added_at) ELSE i.added_at END)`
 
-// episodesOf: afleveringen van serie of seizoen i.
+// episodesOf: afspeelbare afleveringen van serie of seizoen i.
 const episodesOf = `FROM items e WHERE e.kind = 'aflevering' AND (e.parent_id = i.id
-	OR e.parent_id IN (SELECT s3.id FROM items s3 WHERE s3.parent_id = i.id AND s3.kind = 'seizoen'))`
+	OR e.parent_id IN (SELECT s3.id FROM items s3 WHERE s3.parent_id = i.id AND s3.kind = 'seizoen'))
+	AND ` + playableEp
 
 const baseSelect = `SELECT i.id, i.kind, i.title, COALESCE(i.year, 0), i.overview, i.season, i.episode,
 	COALESCE(i.parent_id, 0), i.added_at, i.poster, i.backdrop, i.logo, i.still,
 	COALESCE(sr.id, 0), COALESCE(sr.title, ''), COALESCE(sr.poster, ''), COALESCE(sr.backdrop, ''), COALESCE(sr.logo, ''),
 	p.position_s, p.duration_s, p.watched, COALESCE(p.updated_at, 0), fav.item_id IS NOT NULL,
-	CASE WHEN i.kind = 'serie' THEN (SELECT COUNT(*) FROM items c WHERE c.parent_id = i.id AND c.kind = 'seizoen') ELSE 0 END,
+	CASE WHEN i.kind = 'serie' THEN (SELECT COUNT(*) FROM items c WHERE c.parent_id = i.id AND c.kind = 'seizoen'
+		AND EXISTS (SELECT 1 FROM items e WHERE e.parent_id = c.id AND e.kind = 'aflevering' AND ` + playableEp + `)) ELSE 0 END,
 	CASE WHEN i.kind IN ('serie', 'seizoen') THEN (SELECT COUNT(*) ` + episodesOf + `) ELSE 0 END,
 	CASE WHEN i.kind IN ('serie', 'seizoen') THEN (SELECT COUNT(*) ` + episodesOf + `
 		AND EXISTS (SELECT 1 FROM progress pw WHERE pw.item_id = e.id AND pw.profile_id = @pid AND pw.watched = 1)) ELSE 0 END
@@ -242,16 +255,17 @@ func (c *Catalog) url(key string) string {
 	return c.ImageURL(key)
 }
 
-// Home geeft de rijen van het startscherm: verder kijken (films en
-// afleveringen met voortgang die nog niet gezien zijn, nieuwste eerst) en
-// recent toegevoegd (films en series).
+// Home geeft de rijen van het startscherm: verder kijken en recent
+// toegevoegd (films en series).
+//
+// Verder kijken: films met voortgang die nog niet gezien zijn, en per serie
+// één aflevering: de laatst aangeraakte als die nog niet af is, anders de
+// eerstvolgende niet-geziene (zie nextEpisode); is er geen meer, dan staat
+// de serie er niet in. Volgorde: laatst bijgewerkte voortgang eerst.
 func (c *Catalog) Home(ctx context.Context, profileID int64) (Home, error) {
 	var h Home
 	var err error
-	h.VerderKijken, err = c.query(ctx, profileID,
-		`WHERE i.kind IN ('film', 'aflevering') AND p.position_s > 0 AND p.watched = 0 AND `+playableCond+`
-		 ORDER BY p.updated_at DESC, i.id DESC LIMIT ?`, rowLimit)
-	if err != nil {
+	if h.VerderKijken, err = c.continueWatching(ctx, profileID); err != nil {
 		return Home{}, err
 	}
 	h.RecentToegevoegd, err = c.query(ctx, profileID,
@@ -352,22 +366,27 @@ func (c *Catalog) Detail(ctx context.Context, profileID, id int64) (Detail, erro
 			if err != nil {
 				return Detail{}, err
 			}
-			for i, e := range eps {
-				if e.ID == id && i+1 < len(eps) {
-					next := eps[i+1]
+			reg := regularEpisodes(eps)
+			for i, e := range reg {
+				if e.ID == id && i+1 < len(reg) {
+					next := reg[i+1]
 					d.NextEpisode = &next
 				}
 			}
 		}
 	case "serie":
-		if d.Seasons, err = c.query(ctx, profileID, `WHERE i.parent_id = ? AND i.kind = 'seizoen'`+episodeOrder, id); err != nil {
+		if d.Seasons, err = c.query(ctx, profileID, `WHERE i.parent_id = ? AND i.kind = 'seizoen' AND `+visibleCond+episodeOrder, id); err != nil {
 			return Detail{}, err
 		}
 		eps, err := c.seriesEpisodes(ctx, profileID, id)
 		if err != nil {
 			return Detail{}, err
 		}
-		d.NextEpisode = upNext(eps)
+		if len(eps) > 0 && !hasProgress(eps) {
+			d.NextEpisode = &regularEpisodes(eps)[0]
+		} else {
+			d.NextEpisode = nextEpisode(eps)
+		}
 	case "seizoen":
 		if d.Episodes, err = c.query(ctx, profileID,
 			`WHERE i.parent_id = ? AND i.kind = 'aflevering' AND `+playableCond+episodeOrder, id); err != nil {
@@ -375,6 +394,63 @@ func (c *Catalog) Detail(ctx context.Context, profileID, id int64) (Detail, erro
 		}
 	}
 	return d, nil
+}
+
+func (c *Catalog) continueWatching(ctx context.Context, profileID int64) ([]Item, error) {
+	type entry struct {
+		ts   int64
+		item Item
+	}
+	var entries []entry
+	films, err := c.query(ctx, profileID,
+		`WHERE i.kind = 'film' AND p.position_s > 0 AND p.watched = 0 AND `+playableCond+`
+		 ORDER BY p.updated_at DESC, i.id DESC LIMIT ?`, rowLimit)
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range films {
+		entries = append(entries, entry{f.Progress.updatedAt, f})
+	}
+	rows, err := c.db.QueryContext(ctx, `SELECT s.parent_id, MAX(p.updated_at) FROM progress p
+		JOIN items e ON e.id = p.item_id AND e.kind = 'aflevering'
+		JOIN items s ON s.id = e.parent_id
+		WHERE p.profile_id = ? AND s.parent_id IS NOT NULL
+		GROUP BY s.parent_id ORDER BY 2 DESC LIMIT ?`, profileID, rowLimit)
+	if err != nil {
+		return nil, fmt.Errorf("series met voortgang: %w", err)
+	}
+	type serieTS struct{ id, ts int64 }
+	var series []serieTS
+	for rows.Next() {
+		var st serieTS
+		if err := rows.Scan(&st.id, &st.ts); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		series = append(series, st)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, st := range series {
+		eps, err := c.seriesEpisodes(ctx, profileID, st.id)
+		if err != nil {
+			return nil, err
+		}
+		if next := nextEpisode(eps); next != nil {
+			entries = append(entries, entry{st.ts, *next})
+		}
+	}
+	slices.SortStableFunc(entries, func(a, b entry) int { return cmp.Compare(b.ts, a.ts) })
+	out := []Item{}
+	for _, e := range entries {
+		if len(out) == rowLimit {
+			break
+		}
+		out = append(out, e.item)
+	}
+	return out, nil
 }
 
 func tracks(info probe.Info) ([]AudioTrack, []SubtitleTrack) {
@@ -395,24 +471,52 @@ func (c *Catalog) seriesEpisodes(ctx context.Context, profileID, seriesID int64)
 	return c.query(ctx, profileID, `WHERE i.kind = 'aflevering' AND par.parent_id = ? AND `+playableCond+episodeOrder, seriesID)
 }
 
-// upNext kiest de volgende aflevering: de laatst bekeken als die nog niet
-// gezien is, anders de aflevering daarna; zonder voortgang de eerste.
-func upNext(eps []Item) *Item {
+func hasProgress(eps []Item) bool {
+	return slices.ContainsFunc(eps, func(e Item) bool { return e.Progress != nil })
+}
+
+func unfinished(e Item) bool {
+	return e.Progress != nil && !e.Progress.Watched && e.Progress.PositionS > 0
+}
+
+// regularEpisodes laat seizoen 0 (specials en onherkende bestanden) weg,
+// tenzij de serie alleen seizoen 0 heeft. eps staat in kijkvolgorde.
+func regularEpisodes(eps []Item) []Item {
+	reg := slices.DeleteFunc(slices.Clone(eps), func(e Item) bool { return e.Season != nil && *e.Season == 0 })
+	if len(reg) == 0 {
+		return eps
+	}
+	return reg
+}
+
+// latest geeft de index van de laatst aangeraakte aflevering, of -1.
+func latest(eps []Item) int {
 	last := -1
 	for i, e := range eps {
 		if e.Progress != nil && (last < 0 || e.Progress.updatedAt >= eps[last].Progress.updatedAt) {
 			last = i
 		}
 	}
-	switch {
-	case len(eps) == 0:
+	return last
+}
+
+// nextEpisode kiest wat je bij een serie verder kijkt: de laatst
+// aangeraakte aflevering als die nog niet af is (ook een special), anders
+// de eerste niet-geziene aflevering na de laatst aangeraakte gewone
+// aflevering. Seizoen 0 wordt daarbij overgeslagen (zie regularEpisodes).
+// nil als er niets meer te kijken is of er nog geen voortgang is.
+func nextEpisode(eps []Item) *Item {
+	if i := latest(eps); i < 0 {
 		return nil
-	case last < 0:
-		return &eps[0]
-	case !eps[last].Progress.Watched:
-		return &eps[last]
-	case last+1 < len(eps):
-		return &eps[last+1]
+	} else if unfinished(eps[i]) {
+		return &eps[i]
+	}
+	reg := regularEpisodes(eps)
+	from := latest(reg) + 1 // -1 + 1 = 0: alleen specials aangeraakt
+	for i := from; i < len(reg); i++ {
+		if reg[i].Progress == nil || !reg[i].Progress.Watched {
+			return &reg[i]
+		}
 	}
 	return nil
 }

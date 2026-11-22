@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -10,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -21,10 +19,8 @@ import (
 )
 
 const (
-	readyTimeout    = 15 * time.Second
-	playRecordTTL   = 12 * time.Hour // ruim langer dan elke film; sessies zelf stoppen na 60 s stilte
-	subtitleTimeout = 60 * time.Second
-	maxSubtitleSize = 16 << 20
+	readyTimeout  = 15 * time.Second
+	playRecordTTL = 12 * time.Hour // ruim langer dan elke film; sessies zelf stoppen na 60 s stilte
 )
 
 // playRecord koppelt een HLS-sessie aan het apparaat en profiel dat hem
@@ -77,6 +73,11 @@ type subtitleJSON struct {
 // app stopt de sessie (DELETE) en vraagt een nieuwe aan met startSeconds.
 // playlistUrl en ondertitel-URL's zijn relatief aan de basis van de API en
 // bevatten het sessietoken, omdat HLS-spelers geen headers meesturen.
+// subtitles bevat alleen tekstsporen; hun cues staan in mediatijd, dus de
+// app trekt startSeconds ervan af. Is er een tekstspoor gekozen, dan begint
+// de omzetting daarvan meteen op de achtergrond.
+// Een nieuw verzoek stopt eerst de vorige sessies van hetzelfde apparaat en
+// profiel (de app speelt één ding tegelijk af).
 func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	dev, _ := auth.DeviceFromContext(ctx)
@@ -123,6 +124,7 @@ func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d := play.Decide(file.Info, a.deviceCapabilities(ctx, dev.ID), req, failures)
+	a.stopSessionsOf(dev.ID, prof.ID)
 
 	s, err := a.cfg.Player.Start(ctx, file.Path, d, body.StartSeconds, hwInfo)
 	if errors.Is(err, play.ErrBusy) {
@@ -154,10 +156,14 @@ func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 	a.plays[rec.sessionID] = rec
 	a.mu.Unlock()
 
+	if d.Subtitle == "vtt" {
+		a.startSubtitle(file.ID, d.SubtitleIndex, file.Path)
+	}
+
 	tok := bearerToken(r)
 	subs := []subtitleJSON{}
 	for _, st := range file.Info.Subtitles {
-		if st.Image {
+		if !isTextTrack(st) {
 			continue
 		}
 		subs = append(subs, subtitleJSON{Index: st.Index, Language: st.Language, Title: st.Title,
@@ -177,6 +183,22 @@ func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 			SubtitleIndex: d.SubtitleIndex, Warnings: warnings},
 		"subtitles": subs,
 	})
+}
+
+// stopSessionsOf stopt de lopende sessies van een apparaat en profiel.
+func (a *API) stopSessionsOf(deviceID, profileID int64) {
+	a.mu.Lock()
+	var stop []string
+	for id, rec := range a.plays {
+		if rec.deviceID == deviceID && rec.profileID == profileID {
+			stop = append(stop, id)
+			delete(a.plays, id)
+		}
+	}
+	a.mu.Unlock()
+	for _, id := range stop {
+		a.cfg.Player.Stop(id)
+	}
 }
 
 func (a *API) deviceFailures(ctx context.Context, deviceID int64) ([]string, error) {
@@ -345,55 +367,4 @@ func (a *API) stream(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-cache")
 	}
 	http.ServeContent(w, r, "", fi.ModTime(), f)
-}
-
-// subtitles: GET /api/v1/subtitles/{fileId}/{index}.vtt?t=<sessietoken>
-// zet een tekstondertitelspoor om naar WebVTT.
-func (a *API) subtitles(w http.ResponseWriter, r *http.Request) {
-	if _, ok := a.urlIdentity(w, r, r.URL.Query().Get("t")); !ok {
-		return
-	}
-	fileID, err := strconv.ParseInt(r.PathValue("fileId"), 10, 64)
-	idxStr, isVTT := strings.CutSuffix(r.PathValue("name"), ".vtt")
-	index, err2 := strconv.Atoi(idxStr)
-	if err != nil || err2 != nil || !isVTT {
-		writeError(w, http.StatusNotFound, "ondertitel niet gevonden")
-		return
-	}
-	f, err := a.catalog.FileByID(r.Context(), fileID)
-	if errors.Is(err, catalog.ErrNotFound) || (err == nil && f.Problem != "") {
-		writeError(w, http.StatusNotFound, "ondertitel niet gevonden")
-		return
-	}
-	if err != nil {
-		a.internal(w, err)
-		return
-	}
-	i := slices.IndexFunc(f.Info.Subtitles, func(s probe.Subtitle) bool { return s.Index == index && !s.Image })
-	if i < 0 {
-		writeError(w, http.StatusNotFound, "ondertitel niet gevonden (of het is een beeld-ondertitel)")
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), subtitleTimeout)
-	defer cancel()
-	var buf bytes.Buffer
-	if err := a.cfg.Subtitles(ctx, f.Path, index, &limitWriter{w: &buf, n: maxSubtitleSize}); err != nil {
-		a.log.Warn("ondertitel omzetten mislukt", "bestand", fileID, "spoor", index, "err", err)
-		writeError(w, http.StatusBadGateway, "ondertitel kon niet worden omgezet")
-		return
-	}
-	w.Header().Set("Content-Type", "text/vtt; charset=utf-8")
-	w.Write(buf.Bytes())
-}
-
-type limitWriter struct {
-	w *bytes.Buffer
-	n int
-}
-
-func (l *limitWriter) Write(p []byte) (int, error) {
-	if l.w.Len()+len(p) > l.n {
-		return 0, errors.New("ondertitel te groot")
-	}
-	return l.w.Write(p)
 }

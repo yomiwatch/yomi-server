@@ -9,7 +9,10 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"net"
 	"net/http"
+	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,6 +27,7 @@ const (
 	minPasswordLen            = 8
 	maxPasswordLen            = 1024
 	loginLimit                = 5 // pogingen per IP per minuut
+	setupLimit                = 5 // pogingen per IP per minuut
 
 	adminCookie     = "yomi_admin"
 	adminCookiePath = "/admin"
@@ -113,7 +117,9 @@ func checkPassword(stored, pw string) bool {
 // van de tv (ook van een beheerdersprofiel) worden nooit geaccepteerd.
 // Geen CORS-headers. Tegen CSRF: SameSite=Strict en elk wijzigend verzoek
 // moet Content-Type: application/json hebben (dat kan een formulier op een
-// andere site niet sturen zonder preflight).
+// andere site niet sturen zonder preflight). Tegen DNS-rebinding: alleen
+// bekende Host-waarden (zie allowedAdminHost). X-Forwarded-For telt hier
+// nooit; limieten gelden per verbindingsadres.
 func (a *API) AdminHandler() http.Handler {
 	mux := http.NewServeMux()
 	open := func(h http.HandlerFunc) http.Handler { return h }
@@ -152,7 +158,44 @@ func (a *API) AdminHandler() http.Handler {
 	mux.HandleFunc(p+"/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "niet gevonden")
 	})
-	return requireJSONForChanges(mux)
+	return a.checkHost(requireJSONForChanges(mux))
+}
+
+// allowedAdminHost: een IP-adres, localhost, een naam op .local, de host
+// van het eigen adres, de Yomi Connect-naam of een naam uit AdminHosts.
+// Een andere naam betekent dat een site (via DNS-rebinding) de browser van
+// de gebruiker naar deze poort stuurt.
+func (a *API) allowedAdminHost(hostport string) bool {
+	host := hostport
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		host = h
+	}
+	host = strings.TrimSuffix(strings.ToLower(strings.Trim(host, "[]")), ".")
+	switch {
+	case host == "":
+		return false
+	case net.ParseIP(host) != nil, host == "localhost", strings.HasSuffix(host, ".local"):
+		return true
+	}
+	if u, err := url.Parse(a.cfg.CustomURL); err == nil && a.cfg.CustomURL != "" && strings.EqualFold(u.Hostname(), host) {
+		return true
+	}
+	if a.cfg.Connect != nil {
+		if h := a.cfg.Connect.Hostname(); h != "" && strings.EqualFold(h, host) {
+			return true
+		}
+	}
+	return slices.ContainsFunc(a.cfg.AdminHosts, func(h string) bool { return strings.EqualFold(h, host) })
+}
+
+func (a *API) checkHost(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !a.allowedAdminHost(r.Host) {
+			writeError(w, http.StatusForbidden, "onbekend adres voor het beheerscherm; gebruik het IP-adres van de server")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func requireJSONForChanges(next http.Handler) http.Handler {
@@ -199,6 +242,10 @@ func (a *API) setupStatus(w http.ResponseWriter, r *http.Request) {
 
 // setup maakt eenmalig het beheerderswachtwoord; daarna 409.
 func (a *API) setup(w http.ResponseWriter, r *http.Request) {
+	if !a.setupLimit.hit(remoteIP(r), setupLimit, a.now()) {
+		writeError(w, http.StatusTooManyRequests, "te veel pogingen, probeer het over een minuut opnieuw")
+		return
+	}
 	var body struct {
 		Password string `json:"password"`
 	}
@@ -238,7 +285,7 @@ func (a *API) setup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) login(w http.ResponseWriter, r *http.Request) {
-	if !a.loginLimit.hit(a.clientIP(r), loginLimit, a.now()) {
+	if !a.loginLimit.hit(remoteIP(r), loginLimit, a.now()) {
 		writeError(w, http.StatusTooManyRequests, "te veel pogingen, probeer het over een minuut opnieuw")
 		return
 	}

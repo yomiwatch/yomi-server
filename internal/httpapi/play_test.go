@@ -156,7 +156,7 @@ func TestPlayFailedRecordsSignature(t *testing.T) {
 		t.Fatalf("signatuur = %q × %d", sig, n)
 	}
 	// Volgende poging: video omzetten.
-	e.play(sesTok, item, 0)
+	p = e.play(sesTok, item, 0) // stopt de vorige sessie
 	if d := e.player.lastCall(t).d; d.Method != "video" {
 		t.Fatalf("na melding methode = %q", d.Method)
 	}

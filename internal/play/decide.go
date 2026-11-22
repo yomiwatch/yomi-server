@@ -115,7 +115,9 @@ func videoCopyOK(v probe.Video, caps Capabilities, hw bool) (ok, warn bool) {
 	return true, false
 }
 
-func isTextSub(codec string) bool {
+// IsTextSubtitle meldt of een ondertitelcodec tekst is (naar WebVTT om te
+// zetten); andere ondertitels kunnen alleen ingebrand worden.
+func IsTextSubtitle(codec string) bool {
 	switch codec {
 	case "subrip", "srt", "ass", "ssa", "mov_text", "webvtt":
 		return true
@@ -135,7 +137,7 @@ func Decide(info probe.Info, caps Capabilities, req Request, failures []string) 
 		switch {
 		case i < 0:
 			d.Warnings = append(d.Warnings, fmt.Sprintf("ondertitelspoor %d bestaat niet, geen ondertiteling", req.SubtitleIndex))
-		case info.Subtitles[i].Image || !isTextSub(info.Subtitles[i].Codec):
+		case info.Subtitles[i].Image || !IsTextSubtitle(info.Subtitles[i].Codec):
 			d.Subtitle, d.SubtitleIndex = "inbranden", req.SubtitleIndex
 			forceVideo = true
 		default:

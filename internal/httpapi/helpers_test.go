@@ -216,8 +216,11 @@ type env struct {
 	clock   *clock
 	media   string
 	images  string
-	subs    []int
 	lib     int64
+
+	subMu   sync.Mutex
+	subs    []int
+	subHook func(ctx context.Context, path string, index int, w io.Writer) error
 
 	adminCookie *http.Cookie
 }
@@ -245,16 +248,24 @@ func newEnv(t *testing.T, opts ...func(*Config)) *env {
 			return hw.Hardware{Kind: "vaapi", Device: "/dev/dri/renderD128", H264: true, HEVC: true}
 		},
 		Subtitles: func(ctx context.Context, path string, index int, w io.Writer) error {
+			e.subMu.Lock()
 			e.subs = append(e.subs, index)
+			hook := e.subHook
+			e.subMu.Unlock()
+			if hook != nil {
+				return hook(ctx, path, index, w)
+			}
 			_, err := io.WriteString(w, "WEBVTT\n\n00:00.000 --> 00:01.000\nHallo\n")
 			return err
 		},
-		MediaDir: e.media, Version: "1.2.3", BuiltinTMDBKey: "ingebouwd", Now: c.now,
+		SubtitleDir: filepath.Join(t.TempDir(), "subs"),
+		MediaDir:    e.media, Version: "1.2.3", BuiltinTMDBKey: "ingebouwd", Now: c.now,
 	}
 	for _, o := range opts {
 		o(&cfg)
 	}
 	e.api = New(cfg)
+	t.Cleanup(e.api.Wait) // vóór het opruimen van de tijdelijke mappen
 	e.tv = e.api.TVHandler()
 	e.admin = e.api.AdminHandler()
 	r, err := d.Exec(`INSERT INTO libraries(kind, path) VALUES('films', ?)`, filepath.Join(e.media, "films"))
@@ -286,6 +297,7 @@ func (e *env) do(h http.Handler, method, path string, body any, opts ...reqOpt) 
 	}
 	r := httptest.NewRequest(method, path, rd)
 	r.RemoteAddr = "192.168.1.50:40000"
+	r.Host = "192.168.1.10:8096"
 	if body != nil {
 		r.Header.Set("Content-Type", "application/json")
 	}
@@ -406,3 +418,21 @@ func (e *env) film(title, probe, problem string) (itemID, fileID int64) {
 }
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
+
+func (e *env) subCalls() int {
+	e.subMu.Lock()
+	defer e.subMu.Unlock()
+	return len(e.subs)
+}
+
+// eventually wacht tot cond waar is (max 5 s).
+func eventually(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("time-out: %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}

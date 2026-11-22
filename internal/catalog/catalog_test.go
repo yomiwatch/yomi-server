@@ -20,11 +20,15 @@ const probe4K = `{"format":{"format_name":"matroska,webm","duration":"6000.0"},
 {"index":1,"codec_type":"audio","codec_name":"eac3","channels":6}]}`
 
 type seed struct {
-	t   *testing.T
-	d   *sql.DB
-	lib int64
-	now int64
+	t     *testing.T
+	d     *sql.DB
+	lib   int64
+	now   int64
+	clock *time.Time
 }
+
+// tick zet de klok van de catalogus een minuut verder.
+func (s *seed) tick() { *s.clock = s.clock.Add(time.Minute) }
 
 func newSeed(t *testing.T) (*Catalog, *seed) {
 	t.Helper()
@@ -39,7 +43,7 @@ func newSeed(t *testing.T) (*Catalog, *seed) {
 	}
 	lib, _ := r.LastInsertId()
 	clock := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
-	return New(d, func() time.Time { return clock }), &seed{t: t, d: d, lib: lib, now: 1000}
+	return New(d, func() time.Time { return clock }), &seed{t: t, d: d, lib: lib, now: 1000, clock: &clock}
 }
 
 func (s *seed) item(kind string, parent int64, title string, season, episode any) int64 {
@@ -346,5 +350,118 @@ func TestPlayableFileChoosesWidestGoodFile(t *testing.T) {
 	}
 	if _, err := c.PlayableFile(ctx, 9999); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("onbekend: %v", err)
+	}
+}
+
+func (s *seed) progress(c *Catalog, pid, item int64, pos, dur float64) {
+	s.t.Helper()
+	s.tick()
+	if err := c.SaveProgress(s.t.Context(), pid, item, pos, dur); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+func TestHomeOneEntryPerSeries(t *testing.T) {
+	c, s := newSeed(t)
+	ctx := t.Context()
+	pid := s.profile("Anna")
+	film := s.film("Film")
+	_, eps := s.series("Show", 3)
+
+	// Twee afleveringen half gekeken: één regel, de laatst aangeraakte.
+	s.progress(c, pid, eps[0], 100, 2000)
+	s.progress(c, pid, film, 100, 6000)
+	s.progress(c, pid, eps[1], 100, 2000)
+	h, err := c.Home(ctx, pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ids(h.VerderKijken); len(got) != 2 || got[0] != eps[1] || got[1] != film {
+		t.Fatalf("verderKijken = %v, wil [%d %d]", got, eps[1], film)
+	}
+
+	// E1 en E2 gezien, E3 niet: de serie blijft staan met E3.
+	s.progress(c, pid, eps[0], 1950, 2000)
+	s.progress(c, pid, eps[1], 1950, 2000)
+	h, _ = c.Home(ctx, pid)
+	if got := ids(h.VerderKijken); len(got) != 2 || got[0] != eps[2] {
+		t.Fatalf("na E1+E2 gezien = %v, wil E3 (%d) vooraan", got, eps[2])
+	}
+
+	// Alles gezien: geen regel voor de serie.
+	s.progress(c, pid, eps[2], 1950, 2000)
+	h, _ = c.Home(ctx, pid)
+	if got := ids(h.VerderKijken); len(got) != 1 || got[0] != film {
+		t.Fatalf("alles gezien = %v, wil alleen de film", got)
+	}
+}
+
+func TestUpNextSkipsSeasonZero(t *testing.T) {
+	c, s := newSeed(t)
+	ctx := t.Context()
+	pid := s.profile("Anna")
+	serie, eps := s.series("Show", 1)
+	sp := s.item("seizoen", serie, "Specials", 0, nil)
+	special := s.item("aflevering", sp, "Special", 0, 1)
+	s.file(special, "/media/series/special.mkv", probeH264, "")
+
+	d, _ := c.Detail(ctx, pid, serie)
+	if d.NextEpisode == nil || d.NextEpisode.ID != eps[0] {
+		t.Fatalf("volgende = %+v, wil S1E1", d.NextEpisode)
+	}
+	s.progress(c, pid, eps[0], 1950, 2000)
+	d, _ = c.Detail(ctx, pid, serie)
+	if d.NextEpisode != nil {
+		t.Fatalf("na laatste aflevering geen volgende verwacht, kreeg %+v", d.NextEpisode)
+	}
+	h, _ := c.Home(ctx, pid)
+	if len(h.VerderKijken) != 0 {
+		t.Fatalf("special mag niet als volgende in verderKijken: %v", ids(h.VerderKijken))
+	}
+
+	// Serie met alleen seizoen 0 (onherkende bestanden): die tellen wel.
+	only := s.item("serie", 0, "Los", nil, nil)
+	s0 := s.item("seizoen", only, "Seizoen 0", 0, nil)
+	p1 := s.item("aflevering", s0, "los1", 0, 0)
+	s.file(p1, "/media/series/los1.mkv", probeH264, "")
+	d, _ = c.Detail(ctx, pid, only)
+	if d.NextEpisode == nil || d.NextEpisode.ID != p1 {
+		t.Fatalf("alleen seizoen 0: volgende = %+v", d.NextEpisode)
+	}
+}
+
+func TestSeriesWithoutPlayableEpisodesHidden(t *testing.T) {
+	c, s := newSeed(t)
+	ctx := t.Context()
+	pid := s.profile("Anna")
+	broken := s.item("serie", 0, "Kapot", nil, nil)
+	bs := s.item("seizoen", broken, "Seizoen 1", 1, nil)
+	be := s.item("aflevering", bs, "kapot ep", 1, 1)
+	s.file(be, "/media/series/kapot.mkv", "", "ffprobe faalde")
+
+	good, _ := s.series("Goed", 2)
+	gs := s.item("seizoen", good, "Seizoen 2", 2, nil)
+	ge := s.item("aflevering", gs, "goed kapot", 2, 1)
+	s.file(ge, "/media/series/goed-kapot.mkv", "", "kapot")
+
+	r, err := c.List(ctx, pid, ListQuery{Kind: "serie"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ids(r.Items); r.Total != 1 || len(got) != 1 || got[0] != good {
+		t.Fatalf("series = total %d %v, wil alleen %d", r.Total, got, good)
+	}
+	if r.Items[0].EpisodeCount != 2 || r.Items[0].SeasonCount != 1 {
+		t.Fatalf("tellingen = %d afleveringen, %d seizoenen; wil 2 en 1", r.Items[0].EpisodeCount, r.Items[0].SeasonCount)
+	}
+	d, _ := c.Detail(ctx, pid, good)
+	if len(d.Seasons) != 1 {
+		t.Fatalf("seizoen zonder afspeelbare afleveringen zichtbaar: %v", ids(d.Seasons))
+	}
+	h, _ := c.Home(ctx, pid)
+	for _, it := range h.RecentToegevoegd {
+		if it.ID == broken {
+			t.Fatal("kapotte serie in recent toegevoegd")
+		}
 	}
 }
