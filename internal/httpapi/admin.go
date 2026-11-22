@@ -94,6 +94,7 @@ func (a *API) AdminHandler() http.Handler {
 	mux.Handle("PUT "+p+"/settings", auth(a.putSettings))
 	mux.Handle("POST "+p+"/hardware/test", auth(a.retestHardware))
 	mux.Handle("GET "+p+"/status", auth(a.status))
+	mux.Handle("GET "+p+"/events", auth(a.listEvents))
 
 	mux.HandleFunc(p+"/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, apierr.CodeNotFound, "not found")

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/yomiwatch/yomi-server/internal/db"
+	"github.com/yomiwatch/yomi-server/internal/events"
 	"github.com/yomiwatch/yomi-server/internal/scan"
 	"github.com/yomiwatch/yomi-server/internal/tmdb"
 )
@@ -219,18 +220,28 @@ func TestScanAll(t *testing.T) {
 	sc, m := &fakeScanner{fail: 1}, &fakeMatcher{}
 	log := slog.New(slog.DiscardHandler)
 	// Without libraries: scan nothing and do not enrich.
-	scanAll(context.Background(), d, sc, m, log)
+	scanAll(context.Background(), d, sc, m, nil, log)
 	if sc.n() != 0 || m.count() != 0 {
 		t.Fatalf("without libraries: %d scans, %d enrichments", sc.n(), m.count())
 	}
 	addLibraries(t, d)
-	scanAll(context.Background(), d, sc, m, log)
+	ev := events.New(d, time.Now)
+	scanAll(context.Background(), d, sc, m, ev, log)
 	// A failed scan (library 1) does not hold back the next one.
 	if len(sc.calls) != 2 || sc.calls[0] != 1 || sc.calls[1] != 2 {
 		t.Fatalf("scans = %v, want [1 2]", sc.calls)
 	}
 	if m.count() != 1 {
 		t.Fatalf("enrichments = %d, want 1", m.count())
+	}
+	// The outcome of each scan is in the event log, newest first.
+	list, err := ev.List(context.Background(), 10)
+	if err != nil || len(list) != 2 {
+		t.Fatalf("events = %+v, err %v", list, err)
+	}
+	if list[1].Kind != "scan_failed" || *list[1].LibraryID != 1 || list[0].Kind != "items_added" ||
+		*list[0].LibraryID != 2 || list[0].Data["count"] != float64(1) {
+		t.Fatalf("events = %+v, want scan_failed (1) then items_added (2)", list)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -245,7 +256,7 @@ func TestScanAllStopsWhenCancelled(t *testing.T) {
 	sc, m := &fakeScanner{}, &fakeMatcher{}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	scanAll(ctx, d, sc, m, slog.New(slog.DiscardHandler))
+	scanAll(ctx, d, sc, m, nil, slog.New(slog.DiscardHandler))
 	if sc.n() != 0 || m.count() != 0 {
 		t.Fatalf("after cancelling: %d scans, %d enrichments", sc.n(), m.count())
 	}
@@ -258,7 +269,7 @@ func TestScanLoop(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
-		scanLoop(ctx, d, sc, m, 20*time.Millisecond, slog.New(slog.DiscardHandler))
+		scanLoop(ctx, d, sc, m, nil, 20*time.Millisecond, slog.New(slog.DiscardHandler))
 		close(done)
 	}()
 	// One round right away, then periodically.

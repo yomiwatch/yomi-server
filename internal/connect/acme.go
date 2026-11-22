@@ -3,12 +3,17 @@ package connect
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
+	"log/slog"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/caddyserver/certmagic"
 	"github.com/libdns/libdns"
+	"github.com/yomiwatch/yomi-server/internal/events"
 )
 
 // challenger is the part of the Connect client that DNS-01 needs.
@@ -92,6 +97,66 @@ func newCertConfig(configDir string, staging bool, provider certmagic.DNSProvide
 	return cfg, cache, iss
 }
 
+// eventAdder is where certificate events go (events.Log).
+type eventAdder interface {
+	Add(context.Context, events.Event) error
+}
+
+// certEventHandler is a certmagic OnEvent handler that writes
+// cert_obtained as certificate_renewed (with the new certificate's expiry
+// when it can be read through load at the event's certificate_path) and
+// cert_failed as certificate_failed. Other events are ignored. It never
+// asks certmagic to abort, and the error from certmagic (which may name
+// internals) is not stored.
+func certEventHandler(ev eventAdder, load func(context.Context, string) ([]byte, error), log *slog.Logger) func(context.Context, string, map[string]any) error {
+	if log == nil {
+		log = slog.Default()
+	}
+	return func(ctx context.Context, name string, data map[string]any) error {
+		if ev == nil {
+			return nil
+		}
+		var e events.Event
+		switch name {
+		case "cert_obtained":
+			e = events.Event{Kind: events.KindCertificateRenewed, Data: map[string]any{}}
+			if exp, ok := certExpiry(ctx, load, data); ok {
+				e.Data["expiresAt"] = exp.UTC().Format(time.RFC3339)
+			}
+		case "cert_failed":
+			e = events.Event{Kind: events.KindCertificateFailed, Data: map[string]any{"code": "certificate_failed"}}
+		default:
+			return nil
+		}
+		if err := ev.Add(context.WithoutCancel(ctx), e); err != nil {
+			log.Warn("writing certificate event failed", "kind", e.Kind, "err", err)
+		}
+		return nil
+	}
+}
+
+// certExpiry reads the NotAfter of the leaf certificate that certmagic
+// stored at data["certificate_path"].
+func certExpiry(ctx context.Context, load func(context.Context, string) ([]byte, error), data map[string]any) (time.Time, bool) {
+	path, _ := data["certificate_path"].(string)
+	if path == "" || load == nil {
+		return time.Time{}, false
+	}
+	raw, err := load(ctx, path)
+	if err != nil {
+		return time.Time{}, false
+	}
+	block, _ := pem.Decode(raw)
+	if block == nil || block.Type != "CERTIFICATE" {
+		return time.Time{}, false
+	}
+	c, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return c.NotAfter, true
+}
+
 func manageAsync(ctx context.Context, cfg *certmagic.Config, names []string) error {
 	return cfg.ManageAsync(ctx, names)
 }
@@ -120,6 +185,9 @@ func (s *Service) TLSConfig(ctx context.Context) (*tls.Config, error) {
 			return c, nil
 		}}
 		cfg, cache, _ := newCertConfig(s.cfg.ConfigDir, s.cfg.ACMEStaging, provider)
+		if s.opt.Events != nil {
+			cfg.OnEvent = certEventHandler(s.opt.Events, cfg.Storage.Load, s.log)
+		}
 		s.certCfg, s.acmeCtx = cfg, ctx
 		go func() {
 			<-ctx.Done()

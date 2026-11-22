@@ -17,6 +17,7 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/apierr"
 	"github.com/yomiwatch/yomi-server/internal/auth"
 	"github.com/yomiwatch/yomi-server/internal/connect"
+	"github.com/yomiwatch/yomi-server/internal/events"
 	"github.com/yomiwatch/yomi-server/internal/hw"
 )
 
@@ -417,9 +418,20 @@ func (a *API) deleteDevice(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	var name string
+	err := a.db.QueryRowContext(r.Context(), `SELECT name FROM devices WHERE id = ?`, id).Scan(&name)
+	known := err == nil
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		a.internal(w, err)
+		return
+	}
 	if err := a.auth.RemoveDevice(r.Context(), id); err != nil {
 		a.internal(w, err)
 		return
+	}
+	if known {
+		// No deviceId: the device is gone (and the reference would be cleared).
+		a.event(r.Context(), events.Event{Kind: events.KindDeviceRemoved, Data: map[string]any{"name": name}})
 	}
 	a.mu.Lock()
 	var stop []string
@@ -611,6 +623,7 @@ func (a *API) retestHardware(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	a.hardware = h
 	a.mu.Unlock()
+	a.event(ctx, events.Event{Kind: events.KindHardwareTested, Data: map[string]any{"kind": h.Kind}})
 	writeJSON(w, http.StatusOK, h)
 }
 

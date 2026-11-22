@@ -16,6 +16,7 @@ import (
 	"github.com/yomiwatch/yomi-connect/protocol"
 	"github.com/yomiwatch/yomi-server/internal/auth"
 	"github.com/yomiwatch/yomi-server/internal/config"
+	"github.com/yomiwatch/yomi-server/internal/events"
 )
 
 // Zone is the DNS zone under which Yomi Connect publishes servers.
@@ -48,6 +49,10 @@ type Options struct {
 	RetryMin        time.Duration          // default 5 s
 	RetryMax        time.Duration          // default 10 min
 	Logger          *slog.Logger           // default slog.Default()
+	// Events receives certificate_renewed and certificate_failed (nil: none).
+	Events interface {
+		Add(context.Context, events.Event) error
+	}
 }
 
 // Service keeps the server registered with Yomi Connect.

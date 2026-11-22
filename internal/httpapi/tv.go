@@ -11,6 +11,7 @@ import (
 
 	"github.com/yomiwatch/yomi-server/internal/apierr"
 	"github.com/yomiwatch/yomi-server/internal/auth"
+	"github.com/yomiwatch/yomi-server/internal/events"
 	"github.com/yomiwatch/yomi-server/internal/play"
 )
 
@@ -104,6 +105,13 @@ func (a *API) deviceExchange(w http.ResponseWriter, r *http.Request) {
 	// Connect codes have no name; without a name the device is called "Tv".
 	if id, err := a.auth.AuthenticateToken(r.Context(), tok); err == nil {
 		a.db.ExecContext(r.Context(), `UPDATE devices SET name = ? WHERE id = ? AND name = ''`, defaultDeviceName, id.DeviceID)
+		var name string
+		if err := a.db.QueryRowContext(r.Context(), `SELECT name FROM devices WHERE id = ?`, id.DeviceID).Scan(&name); err != nil {
+			a.log.Warn("reading the paired device failed", "err", err)
+		} else {
+			dev := id.DeviceID
+			a.event(r.Context(), events.Event{Kind: events.KindDevicePaired, DeviceID: &dev, Data: map[string]any{"name": name}})
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"deviceToken": tok})
 }

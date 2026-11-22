@@ -258,7 +258,11 @@ func (a *API) scanLibrary(w http.ResponseWriter, r *http.Request) {
 			delete(a.scanning, id)
 			a.mu.Unlock()
 		}()
+		start := a.now()
 		res, err := a.cfg.Scanner.ScanLibrary(ctx, id)
+		if evErr := a.events.RecordScan(ctx, id, start, res, err); evErr != nil {
+			a.log.Warn("writing scan events failed", "library", id, "err", evErr)
+		}
 		if err != nil {
 			a.log.Warn("scan failed", "library", id, "err", err)
 			return

@@ -2,12 +2,21 @@ package connect
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
 	"errors"
+	"math/big"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/caddyserver/certmagic"
 	"github.com/libdns/libdns"
+	"github.com/yomiwatch/yomi-server/internal/events"
 )
 
 type fakeChallenger struct {
@@ -87,9 +96,10 @@ func TestTLSConfigManagesName(t *testing.T) {
 	e := newEnv(t)
 	e.cfg.AdvertiseIP = "10.0.0.2"
 	var managed []string
-	s := e.service(Options{})
-	s.manage = func(_ context.Context, _ *certmagic.Config, names []string) error {
-		managed = names
+	s := e.service(Options{Events: &fakeEvents{}})
+	var onEvent bool
+	s.manage = func(_ context.Context, c *certmagic.Config, names []string) error {
+		managed, onEvent = names, c.OnEvent != nil
 		return nil
 	}
 	if _, err := s.TLSConfig(t.Context()); err == nil {
@@ -104,5 +114,79 @@ func TestTLSConfigManagesName(t *testing.T) {
 	}
 	if len(managed) != 1 || managed[0] != "srv1.s.yomi.watch" {
 		t.Fatalf("managed names %v", managed)
+	}
+	if !onEvent {
+		t.Fatal("no OnEvent handler for certificate events")
+	}
+}
+
+type fakeEvents struct {
+	mu   sync.Mutex
+	list []events.Event
+}
+
+func (f *fakeEvents) Add(_ context.Context, e events.Event) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.list = append(f.list, e)
+	return nil
+}
+
+func testCertPEM(t *testing.T, notAfter time.Time) []byte {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "srv1.s.yomi.watch"},
+		NotBefore: notAfter.Add(-90 * 24 * time.Hour), NotAfter: notAfter}
+	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+}
+
+func TestCertEventsMapped(t *testing.T) {
+	notAfter := time.Date(2027, 2, 20, 10, 30, 0, 0, time.UTC)
+	stored := map[string][]byte{"certs/srv1.crt": testCertPEM(t, notAfter)}
+	load := func(_ context.Context, key string) ([]byte, error) {
+		if b, ok := stored[key]; ok {
+			return b, nil
+		}
+		return nil, errors.New("not found")
+	}
+	f := &fakeEvents{}
+	h := certEventHandler(f, load, nil)
+	ctx := context.Background()
+
+	for _, name := range []string{"cert_obtaining", "cached_managed_cert", "tls_get_certificate"} {
+		if err := h(ctx, name, map[string]any{"identifier": "srv1.s.yomi.watch"}); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	if len(f.list) != 0 {
+		t.Fatalf("other events wrote %+v", f.list)
+	}
+
+	h(ctx, "cert_obtained", map[string]any{"renewal": true, "identifier": "srv1.s.yomi.watch", "certificate_path": "certs/srv1.crt"})
+	h(ctx, "cert_obtained", map[string]any{"renewal": false, "identifier": "srv1.s.yomi.watch", "certificate_path": "certs/missing.crt"})
+	h(ctx, "cert_failed", map[string]any{"renewal": true, "identifier": "srv1.s.yomi.watch", "error": errors.New("secret details")})
+	if len(f.list) != 3 {
+		t.Fatalf("events = %+v, want 3", f.list)
+	}
+	if e := f.list[0]; e.Kind != "certificate_renewed" || e.Data["expiresAt"] != "2027-02-20T10:30:00Z" || len(e.Data) != 1 {
+		t.Fatalf("renewed = %+v", e)
+	}
+	if e := f.list[1]; e.Kind != "certificate_renewed" || len(e.Data) != 0 {
+		t.Fatalf("renewed without a readable certificate = %+v, want no expiresAt", e)
+	}
+	if e := f.list[2]; e.Kind != "certificate_failed" || e.Data["code"] != "certificate_failed" || len(e.Data) != 1 {
+		t.Fatalf("failed = %+v", e)
+	}
+
+	// Without an event log the handler does nothing.
+	if err := certEventHandler(nil, load, nil)(ctx, "cert_failed", map[string]any{}); err != nil {
+		t.Fatal(err)
 	}
 }

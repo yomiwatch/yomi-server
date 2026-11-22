@@ -22,6 +22,7 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/config"
 	"github.com/yomiwatch/yomi-server/internal/connect"
 	"github.com/yomiwatch/yomi-server/internal/db"
+	"github.com/yomiwatch/yomi-server/internal/events"
 	"github.com/yomiwatch/yomi-server/internal/httpapi"
 	"github.com/yomiwatch/yomi-server/internal/hw"
 	"github.com/yomiwatch/yomi-server/internal/images"
@@ -124,7 +125,8 @@ func run(cfg config.Config, log *slog.Logger) error {
 		"hevc", hardware.HEVC, "tonemap", hardware.Tonemap, "speed4K", hardware.Speed4K)
 
 	authSvc := auth.New(database, time.Now)
-	connSvc := connect.NewService(cfg, database, authSvc, connect.Options{Logger: log})
+	eventLog := events.New(database, time.Now)
+	connSvc := connect.NewService(cfg, database, authSvc, connect.Options{Logger: log, Events: eventLog})
 	if err := connSvc.Start(ctx); err != nil {
 		return fmt.Errorf("start yomi connect: %w", err)
 	}
@@ -145,7 +147,7 @@ func run(cfg config.Config, log *slog.Logger) error {
 
 	api = httpapi.New(httpapi.Config{
 		DB: database, Auth: authSvc, Player: httpapi.NewManagerPlayer(mgr), Connect: connSvc,
-		Scanner: scanner, Matcher: matcher, Search: tmdbClient, Images: imgStore,
+		Scanner: scanner, Matcher: matcher, Search: tmdbClient, Images: imgStore, Events: eventLog,
 		Hardware: hardware, TranscodeDir: cfg.TranscodeDir,
 		MaxTranscodesEnv: envMaxTranscodes(cfg.MaxTranscodes),
 		RetestHardware: func(ctx context.Context) hw.Hardware {
@@ -187,7 +189,7 @@ func run(cfg config.Config, log *slog.Logger) error {
 	}
 	log.Info("admin API on http", "port", cfg.HTTPPort)
 
-	bg.Go(func() { scanLoop(ctx, database, scanner, matcher, scanInterval, log) })
+	bg.Go(func() { scanLoop(ctx, database, scanner, matcher, eventLog, scanInterval, log) })
 
 	var runErr error
 	select {

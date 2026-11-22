@@ -9,6 +9,7 @@ import (
 
 	"github.com/yomiwatch/yomi-server/internal/admins"
 	"github.com/yomiwatch/yomi-server/internal/apierr"
+	"github.com/yomiwatch/yomi-server/internal/events"
 )
 
 // adminContext is what requireAdmin puts in the request context: the
@@ -238,6 +239,7 @@ func (a *API) createAdmin(w http.ResponseWriter, r *http.Request) {
 		a.adminError(w, err)
 		return
 	}
+	a.event(r.Context(), events.Event{Kind: events.KindAdminAdded, Data: map[string]any{"username": ad.Username}})
 	writeJSON(w, http.StatusCreated, map[string]any{"admin": toAdminJSON(ad), "temporaryPassword": temp})
 }
 
@@ -247,9 +249,13 @@ func (a *API) deleteAdmin(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	target, getErr := a.admins.Get(r.Context(), id) // for the event; Delete reports a missing admin
 	if err := a.admins.Delete(r.Context(), adminFromContext(r).ID, id); err != nil {
 		a.adminError(w, err)
 		return
+	}
+	if getErr == nil {
+		a.event(r.Context(), events.Event{Kind: events.KindAdminRemoved, Data: map[string]any{"username": target.Username}})
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

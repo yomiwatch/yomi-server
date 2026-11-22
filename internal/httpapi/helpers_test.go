@@ -166,12 +166,18 @@ func (c *fakeConnect) ID() string       { return "abc" }
 type fakeScanner struct {
 	mu      sync.Mutex
 	scanned []int64
+	// scan, when set, does the scan instead (for example to add items).
+	scan func(ctx context.Context, id int64) (scan.Result, error)
 }
 
 func (s *fakeScanner) ScanLibrary(ctx context.Context, id int64) (scan.Result, error) {
 	s.mu.Lock()
 	s.scanned = append(s.scanned, id)
+	fn := s.scan
 	s.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, id)
+	}
 	return scan.Result{Added: 1}, nil
 }
 func (s *fakeScanner) Progress() map[int64]float64 { return map[int64]float64{} }

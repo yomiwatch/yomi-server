@@ -17,6 +17,7 @@ import (
 
 	"github.com/yomiwatch/yomi-connect/protocol"
 	"github.com/yomiwatch/yomi-server/internal/connect"
+	"github.com/yomiwatch/yomi-server/internal/events"
 	"github.com/yomiwatch/yomi-server/internal/scan"
 	"github.com/yomiwatch/yomi-server/internal/tmdb"
 )
@@ -122,8 +123,9 @@ const ratingBackfillLimit = 50
 
 // scanAll scans all libraries one after the other and then enriches with
 // TMDB. scan.Scanner runs only one scan at a time, so a scan from the admin
-// API waits for this round (and vice versa).
-func scanAll(ctx context.Context, d *sql.DB, sc libraryScanner, m enricher, l *slog.Logger) {
+// API waits for this round (and vice versa). Each scan's outcome goes to
+// the event log ev (nil: none).
+func scanAll(ctx context.Context, d *sql.DB, sc libraryScanner, m enricher, ev *events.Log, l *slog.Logger) {
 	if ctx.Err() != nil {
 		return
 	}
@@ -150,7 +152,13 @@ func scanAll(ctx context.Context, d *sql.DB, sc libraryScanner, m enricher, l *s
 		if ctx.Err() != nil {
 			return
 		}
+		start := time.Now()
 		res, err := sc.ScanLibrary(ctx, id)
+		if ev != nil {
+			if evErr := ev.RecordScan(ctx, id, start, res, err); evErr != nil {
+				l.Warn("writing scan events failed", "library", id, "err", evErr)
+			}
+		}
 		if err != nil {
 			l.Warn("scan failed", "library", id, "err", err)
 			continue
@@ -186,11 +194,11 @@ func scanAll(ctx context.Context, d *sql.DB, sc libraryScanner, m enricher, l *s
 }
 
 // scanLoop scans right away and then every interval, until ctx is done.
-func scanLoop(ctx context.Context, d *sql.DB, sc libraryScanner, m enricher, interval time.Duration, l *slog.Logger) {
+func scanLoop(ctx context.Context, d *sql.DB, sc libraryScanner, m enricher, ev *events.Log, interval time.Duration, l *slog.Logger) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {
-		scanAll(ctx, d, sc, m, l)
+		scanAll(ctx, d, sc, m, ev, l)
 		select {
 		case <-ctx.Done():
 			return

@@ -25,6 +25,7 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/apierr"
 	"github.com/yomiwatch/yomi-server/internal/auth"
 	"github.com/yomiwatch/yomi-server/internal/catalog"
+	"github.com/yomiwatch/yomi-server/internal/events"
 	"github.com/yomiwatch/yomi-server/internal/hw"
 	"github.com/yomiwatch/yomi-server/internal/play"
 	"github.com/yomiwatch/yomi-server/internal/scan"
@@ -97,6 +98,7 @@ type Config struct {
 	Matcher Matcher
 	Search  Searcher // nil: title search answers tmdb_no_key
 	Images  ImageStore
+	Events  *events.Log // nil: a new log on DB
 
 	Hardware       hw.Hardware
 	RetestHardware func(ctx context.Context) hw.Hardware // "Test hardware again"
@@ -130,6 +132,7 @@ type API struct {
 	setupLimit    *limiter // admin setup per IP
 	passwordLimit *limiter // wrong current passwords per admin (PUT /me/password)
 	admins        *admins.Store
+	events        *events.Log
 	subs          *subtitleCache
 
 	mu       sync.Mutex
@@ -157,6 +160,9 @@ func New(cfg Config) *API {
 	if cfg.Admins == nil {
 		cfg.Admins = admins.New(cfg.DB, cfg.Now)
 	}
+	if cfg.Events == nil {
+		cfg.Events = events.New(cfg.DB, cfg.Now)
+	}
 	return &API{
 		cfg:           cfg,
 		db:            cfg.DB,
@@ -169,6 +175,7 @@ func New(cfg Config) *API {
 		setupLimit:    newLimiter(),
 		passwordLimit: newWindowLimiter(passwordWindow),
 		admins:        cfg.Admins,
+		events:        cfg.Events,
 		subs:          newSubtitleCache(cfg.SubtitleDir, cfg.Subtitles),
 		hardware:      cfg.Hardware,
 		plays:         map[string]*playRecord{},

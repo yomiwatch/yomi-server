@@ -385,6 +385,25 @@ still have to change a temporary password, every request except `GET /me`,
 | `GET/PUT /settings` | `{serverName, language, hasOwnTmdbKey, tmdbKeySource, customUrl, hardwareMode, maxTranscodes, maxTranscodesSource, transcodeDir}`; `tmdbKeySource` is `own`, `connect`, `builtin` or `""`; `hardwareMode` is `auto` or `cpu`; `maxTranscodes` is 1 to 8 (PUT `null` clears it); `maxTranscodesSource` is `setting`, `env` or `default`; `transcodeDir` is read-only |
 | `POST /hardware/test` | test the hardware again (max. 2 min; on timeout `504` and the previous result stays) |
 | `GET /status` | running scans and playback sessions (`method` as in the TV API) |
+| `GET /events?limit=` | the "Recent" list: newest events first `[{id, at, kind, itemId, libraryId, deviceId, data}]` (`limit` default 50, max 200; see below) |
+
+#### Events
+
+Events are data, not sentences: the admin UI turns `kind` and `data` into text. The
+server keeps the newest 500. `itemId`, `libraryId` and `deviceId` are `null` when they do
+not apply or the item, library or device is gone.
+
+| `kind` | `data` | ids |
+|--------|--------|-----|
+| `items_added` | `{count, title?}`: files a scan added; `title` only when that is one movie or episodes of one series | `libraryId` |
+| `unrecognized` | `{path}`: a newly added file whose name was not understood (at most 5 per scan) | `itemId`, `libraryId` |
+| `unrecognized` | `{count}`: summary when a scan added more than 5 of those (total count) | `libraryId` |
+| `scan_failed` | `{code: "scan_failed"}` | `libraryId` |
+| `device_paired` / `device_removed` | `{name}` | `deviceId` (paired only) |
+| `hardware_tested` | `{kind}` (`vaapi`, `qsv`, `nvenc` or `cpu`) | |
+| `certificate_renewed` | `{expiresAt?}` (RFC 3339) | |
+| `certificate_failed` | `{code: "certificate_failed"}` | |
+| `admin_added` / `admin_removed` | `{username}` | |
 
 ### Error codes
 
@@ -470,7 +489,7 @@ Admin API:
 | `tmdb_id_not_found` | 404 | this id does not exist at TMDB |
 | `tmdb_failed` | 502 | matching failed; TMDB may be unreachable |
 | `invalid_query` | 400 | `GET /items` without `unrated=true` (the only filter so far) |
-| `invalid_paging` | 400 | `GET /items`: `offset` or `limit` is not a non-negative number |
+| `invalid_paging` | 400 | `GET /items`: `offset` or `limit` is not a non-negative number; `GET /events`: `limit` is not |
 | `invalid_rating` | 400 | `rating` must be `0`, `6`, `9`, `12`, `14`, `16`, `18` or `null` |
 | `not_rateable` | 400 | only movies and series have a rating; seasons and episodes use the rating of their series |
 | `profile_name_required` | 400 | `name` missing when creating a profile |
