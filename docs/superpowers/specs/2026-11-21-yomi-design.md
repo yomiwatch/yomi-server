@@ -142,9 +142,9 @@ Rapport: `yomi-app/proef/resultaten/2026-11-22-1415-61b1db5f.json`.
 - **PNA-preflight:** de tv stuurt vóór *elk* verzoek naar het LAN (ook elk HLS-segment) een `OPTIONS` met `Access-Control-Request-Private-Network: true`. Gevolg voor de server: op alle routes (API, playlists, segmenten, afbeeldingen) een preflight beantwoorden met `Access-Control-Allow-Private-Network: true` en een ruime `Access-Control-Max-Age` (bijv. 600 s), anders kost elk segment een extra round-trip.
 - **Http naar het LAN is geblokkeerd** (mixed content), zoals verwacht — https is verplicht.
 - **Codecs via MSE:** H.264 (tot 4K), H.265 Main en Main10 tot 4K (hvc1 én hev1), VP9 profiel 2, AAC, AC-3, E-AC-3, Opus, FLAC en DTS (core) ✓. **Niet:** AV1, TrueHD. `decodingInfo` meldt H.265 4K60 SDR en 4K24 HDR10 als supported/smooth/zuinig, en leest de HDR-velden echt (controle "gerespecteerd").
-- **Afspelen (HLS, fMP4):** alle zes testvideo's spelen, zowel via **hls.js/MSE** als native: H.264 1080p (AAC, AC-3), H.265 1080p, H.265 4K SDR, H.265 4K HDR10 (AAC en E-AC-3). Video's speelden gedempt; dat het geluid (AC-3/E-AC-3) hoorbaar is, is nog niet bevestigd.
+- **Afspelen (HLS, fMP4):** alle zes testvideo's spelen, zowel via **hls.js/MSE** als native: H.264 1080p (AAC, AC-3), H.265 1080p, H.265 4K SDR, H.265 4K HDR10 (AAC en E-AC-3). Ondanks `muted` was de testtoon hoorbaar: de videospeler van de tv negeert `muted` en het geluid wordt echt gedecodeerd (welke variant precies is niet vastgesteld).
 - **HDR:** de media-queries `dynamic-range: high` en `video-dynamic-range: high` geven `false` (de browser-UI draait in SDR). Of de video-laag HDR10 echt in HDR toont, moet nog visueel bevestigd worden.
-- **Toetsen (gemeten):** Rood `ColorF0Red`/403, Groen `ColorF1Green`/404, Geel `ColorF2Yellow`/405, Blauw `ColorF3Blue`/406, Terug = `Backspace`/8 (dus **niet** 461). Pijltjes, OK, Play/Pauze en Info kwamen niet in het rapport — nog na te gaan of de browser ze zelf afvangt (ruimtelijke navigatie).
+- **Toetsen (gemeten):** Rood `ColorF0Red`/403, Groen `ColorF1Green`/404, Geel `ColorF2Yellow`/405, Blauw `ColorF3Blue`/406, Terug = `Backspace`/8 (dus **niet** 461). Pijltjes, OK, Play/Pauze en Info zijn wél ingedrukt maar kwamen **niet** bij de pagina aan: de tv-browser vangt ze zelf af (vermoedelijk eigen ruimtelijke navigatie). **Grootste open risico:** de app heeft deze toetsen nodig. Verwachting is dat de app-omgeving (DevView/store) ze wel doorgeeft — de DevView-ronde moet dit bevestigen vóórdat de tv-app gebouwd wordt.
 - **`navigator.permissions` kent `local-network-access` niet** (Chromium 112) — geen toestemmingsprompt nodig.
 
 ### Gevolgen voor het ontwerp
@@ -154,7 +154,7 @@ Rapport: `yomi-app/proef/resultaten/2026-11-22-1415-61b1db5f.json`.
 - **Doelplatform voor de tv-app:** Chromium 112 op armv7l. Build-target ES2020; geen API's nieuwer dan Chromium 112; prestaties op een trage ARM-cpu bewaken (anti-doel "traag navigeren").
 - **Toetsenlaag (Titan):** Terug = keyCode 8, kleurtoetsen 403–406; pijltjes/OK/mediatoetsen nog bevestigen.
 - **Server:** PNA-preflight op alle routes met caching (`Access-Control-Max-Age`).
-- **Nog open uit de proef:** HDR visueel, geluid AC-3/E-AC-3 hoorbaar, pijltjes/OK/Play-Pauze/Info, en een controleronde in DevView (de app-omgeving) zodra die toegang er is.
+- **Nog open uit de proef:** (1) **DevView-ronde — blokkerend voor de tv-app:** komen pijltjes, OK, Play/Pauze en Info in de app-omgeving wél door? (2) HDR visueel, (3) welke audiocodecs hoorbaar zijn — beide later met echte bestanden in de app.
 
 ## Hosting
 
