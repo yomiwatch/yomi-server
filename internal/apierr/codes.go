@@ -130,6 +130,8 @@ const (
 	CodePathOutsideMedia = "path_outside_media"
 	// CodePathNotFolder (400): the library path does not exist or is not a folder.
 	CodePathNotFolder = "path_not_folder"
+	// CodeFolderNotFound (404): the folder to browse does not exist.
+	CodeFolderNotFound = "folder_not_found"
 	// CodePathOverlaps (400): the library path is inside or around another library.
 	CodePathOverlaps = "path_overlaps_library"
 	// CodeLibraryExists (409): this folder already is a library.

@@ -477,6 +477,7 @@ Admin API:
 | `path_not_absolute` | 400 | the library path is empty or not absolute |
 | `path_outside_media` | 400 | the library path is not inside the media folder (also after following symlinks) |
 | `path_not_folder` | 400 | the library path does not exist or is not a folder |
+| `folder_not_found` | 404 | the folder to browse does not exist |
 | `path_overlaps_library` | 400 | the library path is inside or around another library |
 | `library_exists` | 409 | this folder already is a library |
 | `library_not_found` | 404 | the library does not exist |

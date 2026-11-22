@@ -42,6 +42,9 @@ const UnknownSeriesTitle = "Unknown"
 
 var videoExts = map[string]bool{".mkv": true, ".mp4": true, ".m4v": true, ".avi": true, ".ts": true, ".webm": true}
 
+// IsVideoFile reports whether name has a video extension the scanner picks up.
+func IsVideoFile(name string) bool { return videoExts[strings.ToLower(filepath.Ext(name))] }
+
 // New creates a Scanner.
 func New(db *sql.DB, prober func(ctx context.Context, path string) (probe.Info, []byte, error), now func() time.Time) *Scanner {
 	return &Scanner{db: db, prober: prober, now: now, progress: map[int64]float64{}}
