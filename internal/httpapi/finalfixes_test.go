@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -280,5 +281,38 @@ func TestCapabilitiesEmptyListsUseDefaults(t *testing.T) {
 	got = decodeBody[capsJSON](t, w)
 	if strings.Join(got.Video, ",") != "h264" || strings.Join(got.Audio, ",") != strings.Join(def.Audio, ",") {
 		t.Fatalf("caps = %+v", got)
+	}
+}
+
+// A WaitReady timeout is not a definite ffmpeg failure: ffmpeg may just be
+// slow (a cold disk, a busy CPU). No retry with a heavier step and nothing
+// recorded; the app gets 502 stream_not_ready and may simply try again.
+func TestPlayReadyTimeoutIsNotAFailure(t *testing.T) {
+	e := newEnv(t)
+	_, sesTok, _ := e.tvSession()
+	item, _ := e.movie("Alpha", probeH264, "")
+	e.player.readyErrs = []error{context.DeadlineExceeded}
+	w := e.do(e.tv, "POST", "/api/v1/play", map[string]any{"itemId": item}, withBearer(sesTok))
+	wantStatus(t, w, http.StatusBadGateway)
+	wantError(t, w, "stream_not_ready")
+	if n := e.player.startCount(); n != 1 {
+		t.Fatalf("starts = %d, want 1 (no retry after a timeout)", n)
+	}
+	if got := failureCounts(t, e); len(got) != 0 {
+		t.Fatalf("failure signatures = %v, want none", got)
+	}
+	if len(e.player.stopped) != 1 {
+		t.Fatalf("stopped = %v, want the timed-out session stopped", e.player.stopped)
+	}
+	// A wrapped deadline from a cancelled request context counts the same.
+	e.player.readyErrs = []error{fmt.Errorf("wait: %w", context.Canceled)}
+	w = e.do(e.tv, "POST", "/api/v1/play", map[string]any{"itemId": item}, withBearer(sesTok))
+	wantStatus(t, w, http.StatusBadGateway)
+	wantError(t, w, "stream_not_ready")
+	if n := e.player.startCount(); n != 2 {
+		t.Fatalf("starts = %d, want 2", n)
+	}
+	if got := failureCounts(t, e); len(got) != 0 {
+		t.Fatalf("failure signatures = %v, want none", got)
 	}
 }

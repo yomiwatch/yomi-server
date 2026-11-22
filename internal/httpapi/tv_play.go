@@ -39,13 +39,23 @@ type playRecord struct {
 	reported  map[string]bool // signatures this session already reported (under API.mu)
 }
 
-// notReadyError: the session started but ffmpeg delivered no playlist.
+// notReadyError: the session started but ffmpeg exited with an error
+// before delivering a playlist. That is a definite failure of this
+// decision on this file.
 type notReadyError struct{ err error }
 
 func (e notReadyError) Error() string { return "session not ready: " + e.err.Error() }
 
+// readyTimeoutError: ffmpeg did not deliver a playlist in time (or the
+// request was cancelled). ffmpeg may just be slow, so this is not a
+// definite failure: no retry with a heavier step and nothing recorded.
+type readyTimeoutError struct{ err error }
+
+func (e readyTimeoutError) Error() string { return "session not ready in time: " + e.err.Error() }
+
 // startReady starts a session and waits for the playlist; if that fails,
-// the session is stopped and the error is a notReadyError.
+// the session is stopped and the error is a readyTimeoutError (WaitReady
+// returned a context error) or a notReadyError (ffmpeg exited first).
 func (a *API) startReady(ctx context.Context, path string, d play.Decision, startS float64, h hw.Hardware) (Stream, error) {
 	s, err := a.cfg.Player.Start(ctx, path, d, startS, h)
 	if err != nil {
@@ -56,6 +66,9 @@ func (a *API) startReady(ctx context.Context, path string, d play.Decision, star
 	cancel()
 	if err != nil {
 		a.cfg.Player.Stop(s.SessionID())
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			return nil, readyTimeoutError{err}
+		}
 		return nil, notReadyError{err}
 	}
 	return s, nil
@@ -158,6 +171,7 @@ func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 
 	s, err := a.startReady(ctx, file.Path, d, body.StartSeconds, hwInfo)
 	var nr notReadyError
+	var timeout readyTimeoutError
 	if errors.As(err, &nr) {
 		a.log.Warn("starting playback failed", "item", body.ItemID, "method", d.Method, "err", nr.err)
 		// ffmpeg failed on the server: one new attempt with the next heavier
@@ -188,6 +202,10 @@ func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 		return
 	case errors.As(err, &nr):
 		writeError(w, http.StatusBadGateway, apierr.CodeFFmpegFailed, "playback could not be started: ffmpeg reported an error for this file")
+		return
+	case errors.As(err, &timeout):
+		a.log.Warn("playback not ready in time", "item", body.ItemID, "method", d.Method, "err", timeout.err)
+		writeError(w, http.StatusBadGateway, apierr.CodeStreamNotReady, "the stream was not ready in time; try again")
 		return
 	case err != nil:
 		a.internal(w, fmt.Errorf("start session: %w", err))
