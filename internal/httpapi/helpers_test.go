@@ -1,0 +1,408 @@
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/flowan/yomi-server/internal/auth"
+	"github.com/flowan/yomi-server/internal/db"
+	"github.com/flowan/yomi-server/internal/hw"
+	"github.com/flowan/yomi-server/internal/play"
+	"github.com/flowan/yomi-server/internal/scan"
+	"github.com/flowan/yomi-server/internal/tmdb"
+)
+
+func TestMain(m *testing.M) {
+	passwordIterations = 1000 // snelle tests; TestPasswordIterationsDefault controleert de echte waarde
+	os.Exit(m.Run())
+}
+
+const probeH264 = `{"format":{"format_name":"matroska,webm","duration":"6000.0","bit_rate":"5000000"},
+"streams":[{"index":0,"codec_type":"video","codec_name":"h264","profile":"High","width":1920,"height":1080,"r_frame_rate":"24/1"},
+{"index":1,"codec_type":"audio","codec_name":"aac","channels":2,"tags":{"language":"nld"},"disposition":{"default":1}},
+{"index":2,"codec_type":"subtitle","codec_name":"subrip","tags":{"language":"nld"}},
+{"index":3,"codec_type":"subtitle","codec_name":"hdmv_pgs_subtitle","tags":{"language":"eng"}}]}`
+
+const probeHEVC = `{"format":{"format_name":"matroska,webm","duration":"3000.0"},
+"streams":[{"index":0,"codec_type":"video","codec_name":"hevc","profile":"Main","width":1920,"height":1080,"r_frame_rate":"24/1"},
+{"index":1,"codec_type":"audio","codec_name":"aac","channels":2}]}`
+
+const probeNoVideo = `{"format":{"format_name":"matroska,webm","duration":"3000.0"},
+"streams":[{"index":0,"codec_type":"audio","codec_name":"aac","channels":2}]}`
+
+// --- nep-afhankelijkheden ---
+
+type startCall struct {
+	path   string
+	d      play.Decision
+	startS float64
+}
+
+type fakePlayer struct {
+	mu       sync.Mutex
+	dir      string
+	n        int
+	calls    []startCall
+	stopped  []string
+	sessions map[string]*fakeStream
+	startErr error
+	readyErr error
+}
+
+type fakeStream struct {
+	id, dir  string
+	readyErr error
+}
+
+func (s *fakeStream) SessionID() string { return s.id }
+
+var fakeNameRe = regexp.MustCompile(`^(index\.m3u8|init\.mp4|seg[0-9]+\.m4s)$`)
+
+func (s *fakeStream) Path(name string) (string, bool) {
+	if !fakeNameRe.MatchString(name) {
+		return "", false
+	}
+	return filepath.Join(s.dir, name), true
+}
+
+func (s *fakeStream) WaitReady(ctx context.Context) error { return s.readyErr }
+
+func (p *fakePlayer) Start(ctx context.Context, path string, d play.Decision, startS float64, h hw.Hardware) (Stream, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.startErr != nil {
+		return nil, p.startErr
+	}
+	p.n++
+	p.calls = append(p.calls, startCall{path, d, startS})
+	id := "sess" + string(rune('a'+p.n))
+	dir := filepath.Join(p.dir, id)
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, "index.m3u8"), []byte("#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\nseg0.m4s\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "seg0.m4s"), []byte("segment"), 0o644)
+	s := &fakeStream{id: id, dir: dir, readyErr: p.readyErr}
+	p.sessions[id] = s
+	return s, nil
+}
+
+func (p *fakePlayer) Get(id string) (Stream, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	s, ok := p.sessions[id]
+	if !ok {
+		return nil, false
+	}
+	return s, true
+}
+
+func (p *fakePlayer) Stop(id string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.stopped = append(p.stopped, id)
+	delete(p.sessions, id)
+}
+
+func (p *fakePlayer) lastCall(t *testing.T) startCall {
+	t.Helper()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.calls) == 0 {
+		t.Fatal("player.Start niet aangeroepen")
+	}
+	return p.calls[len(p.calls)-1]
+}
+
+type fakeConnect struct {
+	auth     *auth.Service
+	now      func() time.Time
+	claimErr error
+	claimed  []string
+	key      string
+}
+
+func (c *fakeConnect) Claim(ctx context.Context, code string) error {
+	c.claimed = append(c.claimed, code)
+	if c.claimErr != nil {
+		return c.claimErr
+	}
+	return c.auth.RecordConnectClaim(ctx, code, c.now().Add(5*time.Minute))
+}
+func (c *fakeConnect) TMDBKey() string  { return c.key }
+func (c *fakeConnect) Hostname() string { return "abc.s.yomi.watch" }
+func (c *fakeConnect) ID() string       { return "abc" }
+
+type fakeScanner struct {
+	mu      sync.Mutex
+	scanned []int64
+}
+
+func (s *fakeScanner) ScanLibrary(ctx context.Context, id int64) (scan.Result, error) {
+	s.mu.Lock()
+	s.scanned = append(s.scanned, id)
+	s.mu.Unlock()
+	return scan.Result{Added: 1}, nil
+}
+func (s *fakeScanner) Progress() map[int64]float64 { return map[int64]float64{} }
+
+type fakeMatcher struct {
+	mu       sync.Mutex
+	enriched int
+	assigned [][2]int64
+	err      error
+}
+
+func (m *fakeMatcher) EnrichPending(ctx context.Context, force bool) (tmdb.EnrichResult, error) {
+	m.mu.Lock()
+	m.enriched++
+	m.mu.Unlock()
+	return tmdb.EnrichResult{}, nil
+}
+func (m *fakeMatcher) Assign(ctx context.Context, itemID, tmdbID int64) error {
+	m.assigned = append(m.assigned, [2]int64{itemID, tmdbID})
+	return m.err
+}
+
+type fakeImages struct{ dir string }
+
+func (f fakeImages) Path(key string) (string, bool) {
+	for _, ext := range []string{".jpg", ".png", ".webp", ".svg"} {
+		p := filepath.Join(f.dir, key+ext)
+		if _, err := os.Stat(p); err == nil {
+			return p, true
+		}
+	}
+	return "", false
+}
+
+// --- testomgeving ---
+
+type clock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *clock) now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
+func (c *clock) add(d time.Duration) {
+	c.mu.Lock()
+	c.t = c.t.Add(d)
+	c.mu.Unlock()
+}
+
+type env struct {
+	t       *testing.T
+	api     *API
+	tv      http.Handler
+	admin   http.Handler
+	db      *sql.DB
+	auth    *auth.Service
+	player  *fakePlayer
+	connect *fakeConnect
+	scanner *fakeScanner
+	matcher *fakeMatcher
+	clock   *clock
+	media   string
+	images  string
+	subs    []int
+	lib     int64
+
+	adminCookie *http.Cookie
+}
+
+func newEnv(t *testing.T, opts ...func(*Config)) *env {
+	t.Helper()
+	d, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Close() })
+	c := &clock{t: time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)}
+	a := auth.New(d, c.now)
+	e := &env{t: t, db: d, auth: a, clock: c,
+		player:  &fakePlayer{dir: t.TempDir(), sessions: map[string]*fakeStream{}},
+		connect: &fakeConnect{auth: a, now: c.now, claimErr: errors.New("niet verwacht")},
+		scanner: &fakeScanner{}, matcher: &fakeMatcher{},
+		media: t.TempDir(), images: t.TempDir(),
+	}
+	cfg := Config{
+		DB: d, Auth: a, Player: e.player, Connect: e.connect, Scanner: e.scanner, Matcher: e.matcher,
+		Images:   fakeImages{e.images},
+		Hardware: hw.Hardware{Kind: "cpu", H264: true},
+		RetestHardware: func(ctx context.Context) hw.Hardware {
+			return hw.Hardware{Kind: "vaapi", Device: "/dev/dri/renderD128", H264: true, HEVC: true}
+		},
+		Subtitles: func(ctx context.Context, path string, index int, w io.Writer) error {
+			e.subs = append(e.subs, index)
+			_, err := io.WriteString(w, "WEBVTT\n\n00:00.000 --> 00:01.000\nHallo\n")
+			return err
+		},
+		MediaDir: e.media, Version: "1.2.3", BuiltinTMDBKey: "ingebouwd", Now: c.now,
+	}
+	for _, o := range opts {
+		o(&cfg)
+	}
+	e.api = New(cfg)
+	e.tv = e.api.TVHandler()
+	e.admin = e.api.AdminHandler()
+	r, err := d.Exec(`INSERT INTO libraries(kind, path) VALUES('films', ?)`, filepath.Join(e.media, "films"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.lib, _ = r.LastInsertId()
+	return e
+}
+
+type reqOpt func(*http.Request)
+
+func withBearer(tok string) reqOpt {
+	return func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+tok) }
+}
+func withCookie(c *http.Cookie) reqOpt { return func(r *http.Request) { r.AddCookie(c) } }
+func withRemote(addr string) reqOpt    { return func(r *http.Request) { r.RemoteAddr = addr } }
+func withHeader(k, v string) reqOpt    { return func(r *http.Request) { r.Header.Set(k, v) } }
+
+func (e *env) do(h http.Handler, method, path string, body any, opts ...reqOpt) *httptest.ResponseRecorder {
+	e.t.Helper()
+	var rd io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			e.t.Fatal(err)
+		}
+		rd = bytes.NewReader(b)
+	}
+	r := httptest.NewRequest(method, path, rd)
+	r.RemoteAddr = "192.168.1.50:40000"
+	if body != nil {
+		r.Header.Set("Content-Type", "application/json")
+	}
+	for _, o := range opts {
+		o(r)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w
+}
+
+// adminDo doet een beheerverzoek met de beheercookie (en JSON-type).
+func (e *env) adminDo(method, path string, body any, opts ...reqOpt) *httptest.ResponseRecorder {
+	e.t.Helper()
+	if e.adminCookie == nil {
+		e.setupAdmin()
+	}
+	opts = append([]reqOpt{withCookie(e.adminCookie), withHeader("Content-Type", "application/json")}, opts...)
+	return e.do(e.admin, method, "/admin/api/v1"+path, body, opts...)
+}
+
+func (e *env) setupAdmin() {
+	e.t.Helper()
+	w := e.do(e.admin, "POST", "/admin/api/v1/setup", map[string]string{"password": "geheim-wachtwoord"})
+	if w.Code != http.StatusNoContent {
+		e.t.Fatalf("setup: %d %s", w.Code, w.Body)
+	}
+	e.adminCookie = cookieFrom(e.t, w)
+}
+
+func cookieFrom(t *testing.T, w *httptest.ResponseRecorder) *http.Cookie {
+	t.Helper()
+	for _, c := range w.Result().Cookies() {
+		if c.Name == adminCookie {
+			return c
+		}
+	}
+	t.Fatal("geen beheercookie gezet")
+	return nil
+}
+
+func decodeBody[T any](t *testing.T, w *httptest.ResponseRecorder) T {
+	t.Helper()
+	var v T
+	if err := json.Unmarshal(w.Body.Bytes(), &v); err != nil {
+		t.Fatalf("JSON lezen: %v (%s)", err, w.Body)
+	}
+	return v
+}
+
+func wantStatus(t *testing.T, w *httptest.ResponseRecorder, code int) {
+	t.Helper()
+	if w.Code != code {
+		t.Fatalf("status = %d, wil %d (%s)", w.Code, code, strings.TrimSpace(w.Body.String()))
+	}
+}
+
+func wantFout(t *testing.T, w *httptest.ResponseRecorder) string {
+	t.Helper()
+	m := decodeBody[map[string]string](t, w)
+	if m["fout"] == "" {
+		t.Fatalf("geen {\"fout\"} in %s", w.Body)
+	}
+	return m["fout"]
+}
+
+// pair koppelt een tv via een lokale code en de beheer-API en geeft het apparaattoken.
+func (e *env) pair(name string) string {
+	e.t.Helper()
+	w := e.do(e.tv, "POST", "/api/v1/devices/request", map[string]string{"deviceName": name}, withRemote("10.9.9.9:1"))
+	wantStatus(e.t, w, 200)
+	code := decodeBody[map[string]string](e.t, w)["code"]
+	wantStatus(e.t, e.adminDo("POST", "/devices/claim", map[string]string{"code": code}), 200)
+	w = e.do(e.tv, "POST", "/api/v1/devices/exchange", map[string]string{"code": code, "deviceName": name}, withRemote("10.9.9.9:1"))
+	wantStatus(e.t, w, 200)
+	return decodeBody[map[string]string](e.t, w)["deviceToken"]
+}
+
+func (e *env) profile(name string, admin bool) int64 {
+	e.t.Helper()
+	r, err := e.db.Exec(`INSERT INTO profiles(name, is_admin) VALUES(?, ?)`, name, admin)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	id, _ := r.LastInsertId()
+	return id
+}
+
+func (e *env) selectProfile(deviceTok string, profileID int64) string {
+	e.t.Helper()
+	w := e.do(e.tv, "POST", "/api/v1/profiles/"+itoa(profileID)+"/select", map[string]string{}, withBearer(deviceTok))
+	wantStatus(e.t, w, 200)
+	return decodeBody[map[string]string](e.t, w)["sessionToken"]
+}
+
+// tvSession koppelt een tv, maakt een profiel en geeft het sessietoken.
+func (e *env) tvSession() (deviceTok, sessionTok string, profileID int64) {
+	e.t.Helper()
+	deviceTok = e.pair("Woonkamer")
+	profileID = e.profile("Anna", false)
+	return deviceTok, e.selectProfile(deviceTok, profileID), profileID
+}
+
+func (e *env) film(title, probe, problem string) (itemID, fileID int64) {
+	e.t.Helper()
+	r, err := e.db.Exec(`INSERT INTO items(kind, library_id, title, sort_title, added_at) VALUES('film', ?, ?, lower(?), 1)`, e.lib, title, title)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	itemID, _ = r.LastInsertId()
+	r, err = e.db.Exec(`INSERT INTO files(item_id, path, probe_json, problem) VALUES(?, ?, ?, ?)`,
+		itemID, "/media/films/"+title+".mkv", probe, problem)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	fileID, _ = r.LastInsertId()
+	return itemID, fileID
+}
+
+func itoa(n int64) string { return strconv.FormatInt(n, 10) }
