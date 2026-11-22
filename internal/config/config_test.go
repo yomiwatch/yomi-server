@@ -1,6 +1,7 @@
 package config
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -19,7 +20,7 @@ func TestStandaarden(t *testing.T) {
 		HTTPSPort: 8443, HTTPPort: 8096, ConnectURL: "https://connect.yomi.watch",
 		FFmpeg: "ffmpeg", FFprobe: "ffprobe", MaxTranscodes: 2,
 	}
-	if c != want {
+	if !reflect.DeepEqual(c, want) {
 		t.Fatalf("got %+v want %+v", c, want)
 	}
 }
@@ -64,6 +65,21 @@ func TestACMEStagingAlleenMet1(t *testing.T) {
 		c, err := Load(env(map[string]string{"YOMI_ACME_STAGING": v}))
 		if err != nil || c.ACMEStaging != want {
 			t.Errorf("%q: %v, %v", v, c.ACMEStaging, err)
+		}
+	}
+}
+
+func TestAdminHosts(t *testing.T) {
+	c, err := Load(env(map[string]string{"YOMI_ADMIN_HOSTS": " tower.local, Yomi.LAN ,,"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"tower.local", "Yomi.LAN"}; !reflect.DeepEqual(c.AdminHosts, want) {
+		t.Fatalf("AdminHosts = %q, wil %q", c.AdminHosts, want)
+	}
+	for _, bad := range []string{"tower:8096", "http://tower", "a b", "tower/x"} {
+		if _, err := Load(env(map[string]string{"YOMI_ADMIN_HOSTS": bad})); err == nil || !strings.Contains(err.Error(), "YOMI_ADMIN_HOSTS") {
+			t.Errorf("YOMI_ADMIN_HOSTS=%q: fout = %v, wil een fout over YOMI_ADMIN_HOSTS", bad, err)
 		}
 	}
 }

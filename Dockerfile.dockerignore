@@ -1,0 +1,10 @@
+# Paden ten opzichte van de bouwcontext (de map boven yomi-server).
+*
+!yomi-connect/
+!yomi-server/
+**/.git
+**/.superpowers
+**/*.db
+**/*.db-*
+yomi-server/yomi-server
+yomi-connect/deploy

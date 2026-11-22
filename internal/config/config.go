@@ -21,7 +21,8 @@ type Config struct {
 	FFmpeg, FFprobe                   string
 	MaxTranscodes                     int
 	BuiltinTMDBKey                    string
-	ACMEStaging                       bool // YOMI_ACME_STAGING=1: Let's Encrypt staging
+	ACMEStaging                       bool     // YOMI_ACME_STAGING=1: Let's Encrypt staging
+	AdminHosts                        []string // YOMI_ADMIN_HOSTS: extra hostnamen voor de beheer-API
 }
 
 // Load leest de configuratie via getenv en valideert die.
@@ -77,6 +78,16 @@ func Load(getenv func(string) string) (Config, error) {
 			return Config{}, fmt.Errorf("YOMI_CUSTOM_URL is ongeldig: %v", err)
 		}
 		c.CustomURL = u
+	}
+	for _, h := range strings.Split(str("YOMI_ADMIN_HOSTS", ""), ",") {
+		h = strings.TrimSpace(h)
+		if h == "" {
+			continue
+		}
+		if strings.ContainsAny(h, ":/ \t@") {
+			return Config{}, fmt.Errorf("YOMI_ADMIN_HOSTS moet hostnamen zonder poort of schema bevatten, gescheiden door komma's (kreeg %q)", h)
+		}
+		c.AdminHosts = append(c.AdminHosts, h)
 	}
 	return c, nil
 }

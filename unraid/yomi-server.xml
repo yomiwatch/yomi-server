@@ -1,0 +1,38 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>yomi-server</Name>
+  <Repository>ghcr.io/flowan/yomi-server:latest</Repository>
+  <Registry>https://github.com/flowan/yomi-server/pkgs/container/yomi-server</Registry>
+  <Network>host</Network>
+  <MyIP/>
+  <Shell>bash</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/flowan/yomi-server/issues</Support>
+  <Project>https://github.com/flowan/yomi-server</Project>
+  <Overview>Yomi Server is een mediaserver voor de Yomi-tv-app (Titan OS). Films en series uit je eigen mappen, met metadata van TMDB, koppelen via Yomi Connect en hardwareversnelling via Intel/AMD (/dev/dri) of NVIDIA.&#xD;
+&#xD;
+Netwerktype: kies Host (standaard). In een bridge-netwerk geeft de server een intern Docker-adres (172.x) door dat de tv niet kan bereiken; zet dan YOMI_ADVERTISE_IP op het IP-adres van je Unraid-server.&#xD;
+&#xD;
+Bij de eerste start wordt een certificaat aangevraagd; de tv kan pas na enkele minuten verbinden.</Overview>
+  <Category>MediaServer:Video</Category>
+  <WebUI/>
+  <TemplateURL>https://raw.githubusercontent.com/flowan/yomi-server/main/unraid/yomi-server.xml</TemplateURL>
+  <Icon/>
+  <ExtraParams>--device=/dev/dri</ExtraParams>
+  <PostArgs/>
+  <CPUset/>
+  <DonateText/>
+  <DonateLink/>
+  <Requires>Zonder Intel- of AMD-GPU: haal --device=/dev/dri weg bij Extra Parameters. NVIDIA: installeer de Nvidia-Driver-plugin en zet --runtime=nvidia bij Extra Parameters.</Requires>
+  <Config Name="Tv-API (https)" Target="8443" Default="8443" Mode="tcp" Description="Poort voor de tv-app (https). Alleen gebruikt in een bridge-netwerk; bij Host verander je de poort met YOMI_HTTPS_PORT." Type="Port" Display="always" Required="true" Mask="false">8443</Config>
+  <Config Name="Beheer (http)" Target="8096" Default="8096" Mode="tcp" Description="Poort voor het beheer (http). Alleen gebruikt in een bridge-netwerk; bij Host verander je de poort met YOMI_HTTP_PORT." Type="Port" Display="always" Required="true" Mask="false">8096</Config>
+  <Config Name="Configuratie" Target="/config" Default="/mnt/user/appdata/yomi-server" Mode="rw" Description="Database, sleutels, certificaten en afbeeldingen." Type="Path" Display="advanced" Required="true" Mask="false">/mnt/user/appdata/yomi-server</Config>
+  <Config Name="Media" Target="/media" Default="/mnt/user/media" Mode="ro" Description="Je films en series (alleen-lezen). Bibliotheken kies je later in het beheer, binnen /media." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/media</Config>
+  <Config Name="Transcode" Target="/transcode" Default="/tmp/yomi" Mode="rw" Description="Tijdelijke HLS-bestanden. /tmp staat op Unraid in het geheugen. Gebruik een lege map die alleen voor Yomi is: de inhoud wordt bij elke start gewist." Type="Path" Display="advanced" Required="true" Mask="false">/tmp/yomi</Config>
+  <Config Name="YOMI_ADVERTISE_IP" Target="YOMI_ADVERTISE_IP" Default="" Mode="" Description="IP-adres van je Unraid-server in het thuisnetwerk (bijv. 192.168.1.10). Leeg = automatisch; nodig in een bridge-netwerk." Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="YOMI_CUSTOM_URL" Target="YOMI_CUSTOM_URL" Default="" Mode="" Description="Eigen https-adres achter je eigen reverse proxy (bijv. https://yomi.example.com). Leeg = automatisch adres en certificaat via Yomi Connect." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="YOMI_ADMIN_HOSTS" Target="YOMI_ADMIN_HOSTS" Default="" Mode="" Description="Extra hostnamen voor het beheer, gescheiden door komma's (bijv. yomi.thuis.lan). IP-adressen, namen zonder punt (tower) en .local werken altijd." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="YOMI_MAX_TRANSCODES" Target="YOMI_MAX_TRANSCODES" Default="2" Mode="" Description="Maximaal aantal gelijktijdige video-omzettingen." Type="Variable" Display="advanced" Required="false" Mask="false">2</Config>
+  <Config Name="YOMI_HTTPS_PORT" Target="YOMI_HTTPS_PORT" Default="8443" Mode="" Description="Poort van de tv-API in de container." Type="Variable" Display="advanced" Required="false" Mask="false">8443</Config>
+  <Config Name="YOMI_HTTP_PORT" Target="YOMI_HTTP_PORT" Default="8096" Mode="" Description="Poort van het beheer in de container." Type="Variable" Display="advanced" Required="false" Mask="false">8096</Config>
+</Container>
