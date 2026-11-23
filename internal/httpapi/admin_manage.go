@@ -266,11 +266,18 @@ type deviceJSON struct {
 	CreatedAt    time.Time `json:"createdAt"`
 	LastSeen     time.Time `json:"lastSeen"`
 	Capabilities *capsJSON `json:"capabilities"`
+	// ActiveFailures is the number of failure signatures that count (as
+	// "active" in GET /devices/{id}/failures); LastFailedAt the latest
+	// failure of any signature, nil without one.
+	ActiveFailures int        `json:"activeFailures"`
+	LastFailedAt   *time.Time `json:"lastFailedAt"`
 }
 
 func (a *API) adminDevices(ctx context.Context, where string, args ...any) ([]deviceJSON, error) {
-	rows, err := a.db.QueryContext(ctx, `SELECT id, name, household_id, created_at, last_seen, capabilities_json
-		FROM devices `+where+` ORDER BY id`, args...)
+	rows, err := a.db.QueryContext(ctx, `SELECT id, name, household_id, created_at, last_seen, capabilities_json,
+		(SELECT COUNT(*) FROM play_failures f WHERE f.device_id = devices.id AND f.count >= ?),
+		(SELECT COALESCE(MAX(f.last_failed), 0) FROM play_failures f WHERE f.device_id = devices.id)
+		FROM devices `+where+` ORDER BY id`, append([]any{failureThreshold}, args...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -278,12 +285,16 @@ func (a *API) adminDevices(ctx context.Context, where string, args ...any) ([]de
 	out := []deviceJSON{}
 	for rows.Next() {
 		var d deviceJSON
-		var created, seen int64
+		var created, seen, lastFailed int64
 		var caps string
-		if err := rows.Scan(&d.ID, &d.Name, &d.HouseholdID, &created, &seen, &caps); err != nil {
+		if err := rows.Scan(&d.ID, &d.Name, &d.HouseholdID, &created, &seen, &caps, &d.ActiveFailures, &lastFailed); err != nil {
 			return nil, err
 		}
 		d.CreatedAt, d.LastSeen = time.Unix(created, 0).UTC(), time.Unix(seen, 0).UTC()
+		if lastFailed > 0 {
+			t := time.Unix(lastFailed, 0).UTC()
+			d.LastFailedAt = &t
+		}
 		if caps != "" {
 			var c capsJSON
 			if json.Unmarshal([]byte(caps), &c) == nil {
