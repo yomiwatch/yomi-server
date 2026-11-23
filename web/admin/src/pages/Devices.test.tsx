@@ -218,4 +218,27 @@ describe("Devices", () => {
     await waitFor(() => expect(within(tv).queryByText(/playback problem/)).toBeNull());
     expect(screen.queryByRole("dialog")).toBeNull();
   });
+
+  it("keeps the list and offers a retry when a reload fails", async () => {
+    start();
+    fireEvent.click(within(await row("Zolder")).getByRole("button", { name: "Unpair Zolder" }));
+    const confirm = await screen.findByRole("dialog", { name: "Unpair Zolder?" });
+    routes["GET /devices"] = () => [500, { error: "boom", code: "internal_error" }];
+    fireEvent.click(within(confirm).getByRole("button", { name: "Unpair" }));
+    expect(await screen.findByText(/^Couldn't refresh/)).toBeTruthy();
+    expect(within(screen.getByRole("list", { name: "Paired devices" })).getByText("Zolder")).toBeTruthy();
+    routes["GET /devices"] = () => [200, devices];
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(within(screen.getByRole("list", { name: "Paired devices" })).queryByText("Zolder")).toBeNull());
+    expect(screen.queryByText(/^Couldn't refresh/)).toBeNull();
+  });
+
+  it("says the playback problems are unknown when they can't be loaded", async () => {
+    routes["GET /devices/8/failures"] = () => [500, { error: "boom", code: "internal_error" }];
+    start();
+    const tv = await row("Zolder");
+    expect(await within(tv).findByText("Playback problems unknown")).toBeTruthy();
+    expect(within(tv).queryByRole("button", { name: /^Reset/ })).toBeNull();
+    expect(within(await row("Woonkamer")).queryByText(/[Pp]layback problem/)).toBeNull();
+  });
 });
