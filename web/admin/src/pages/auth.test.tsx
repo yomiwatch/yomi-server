@@ -2,9 +2,10 @@ import { cleanup, render, screen, waitFor, within } from "@solidjs/testing-libra
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
-import { safeAppPath } from "../auth";
+import { forgetServerInfo, safeAppPath } from "../auth";
 import { resetPageFocus } from "../components/page";
 import { setLang } from "../i18n";
+import { refreshStatus } from "../status";
 import type { Admin, Session } from "../api/types";
 
 type Reply = [number, unknown?];
@@ -64,6 +65,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  forgetServerInfo();
   setLang("en");
   localStorage.clear();
   resetPageFocus();
@@ -440,5 +442,41 @@ describe("my account", () => {
     await user.click(within(main).getByRole("button", { name: "Sign out" }));
     await at("/admin/signin");
     expect(called("POST", "/logout")).toHaveLength(1);
+  });
+});
+
+describe("server name in the navigation", () => {
+  const navServer = () => document.querySelector(".nav-server")?.firstElementChild?.textContent;
+
+  it("shows Yomi when the settings can't be loaded and retries on the next page", async () => {
+    routes["GET /settings"] = () => [500, { error: "boom", code: "internal_error" }];
+    const user = start("/admin/account");
+    await screen.findByRole("heading", { name: "My account" });
+    await waitFor(() => expect(called("GET", "/settings")).toHaveLength(1));
+    await waitFor(() => expect(navServer()).toBe("Yomi"));
+    routes["GET /settings"] = () => [200, { serverName: "Thuisserver", onboardingDone: true }];
+    await user.click(screen.getByRole("link", { name: "Administrators" }));
+    await waitFor(() => expect(navServer()).toBe("Thuisserver"));
+  });
+
+  it("retries the server name on the next status poll", async () => {
+    routes["GET /settings"] = () => [500, { error: "boom", code: "internal_error" }];
+    start("/admin/settings");
+    await screen.findByRole("heading", { name: "Settings" });
+    await waitFor(() => expect(navServer()).toBe("Yomi"));
+    const before = called("GET", "/settings").length;
+    routes["GET /settings"] = () => [200, { serverName: "Thuisserver", onboardingDone: true }];
+    routes["GET /status"] = () => [200, { version: "1.2.4" }];
+    await refreshStatus();
+    await waitFor(() => expect(navServer()).toBe("Thuisserver"));
+    expect(called("GET", "/settings").length).toBeGreaterThan(before);
+  });
+
+  it("does not load the server name again once it is known", async () => {
+    const user = start("/admin/account");
+    await waitFor(() => expect(navServer()).toBe("Thuisserver"));
+    await user.click(screen.getByRole("link", { name: "Administrators" }));
+    await screen.findByRole("heading", { name: "Administrators" });
+    expect(called("GET", "/settings")).toHaveLength(1);
   });
 });

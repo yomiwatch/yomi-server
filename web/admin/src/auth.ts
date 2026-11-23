@@ -41,30 +41,71 @@ export interface ServerInfo {
 const [serverInfoSignal, setServerInfo] = createSignal<ServerInfo>({ serverName: "", version: "" });
 /** Server name (GET /settings) and version (GET /status) (reactive). */
 export const serverInfo = serverInfoSignal;
-let serverInfoLoaded = false;
 
-/** Loads the server name and version once per sign-in (failures leave them empty). */
+/** Shown as the server name while GET /settings fails. */
+export const fallbackServerName = "Yomi";
+
+// Which parts are known, which are being asked for, and the sign-in they
+// belong to (an answer that arrives after a sign-out is dropped).
+let nameLoaded = false;
+let versionLoaded = false;
+let nameLoading = false;
+let versionLoading = false;
+let serverInfoGeneration = 0;
+
+/**
+ * Loads the server name and version unless they are known or on their way.
+ * Call it again after a failure (on the next page or status poll): only
+ * what is still missing is asked for. While GET /settings fails the name is
+ * "Yomi".
+ */
 export function loadServerInfo(): void {
-  if (serverInfoLoaded) return;
-  serverInfoLoaded = true;
-  api<Settings>("GET", "/settings").then(
-    (s) => setServerInfo((i) => ({ ...i, serverName: s.serverName })),
-    () => {},
-  );
-  api<Status>("GET", "/status").then(
-    (s) => setServerInfo((i) => ({ ...i, version: typeof s.version === "string" ? s.version : "" })),
-    () => {},
-  );
+  const gen = serverInfoGeneration;
+  if (!nameLoaded && !nameLoading) {
+    nameLoading = true;
+    api<Settings>("GET", "/settings").then(
+      (s) => {
+        if (gen !== serverInfoGeneration) return;
+        nameLoading = false;
+        // Settings saved a newer name meanwhile.
+        if (nameLoaded) return;
+        nameLoaded = true;
+        setServerInfo((i) => ({ ...i, serverName: s.serverName }));
+      },
+      () => {
+        if (gen !== serverInfoGeneration) return;
+        nameLoading = false;
+        setServerInfo((i) => ({ ...i, serverName: i.serverName || fallbackServerName }));
+      },
+    );
+  }
+  if (!versionLoaded && !versionLoading) {
+    versionLoading = true;
+    api<Status>("GET", "/status").then(
+      (s) => {
+        if (gen !== serverInfoGeneration) return;
+        versionLoading = false;
+        versionLoaded = true;
+        setServerInfo((i) => ({ ...i, version: typeof s.version === "string" ? s.version : "" }));
+      },
+      () => {
+        if (gen === serverInfoGeneration) versionLoading = false;
+      },
+    );
+  }
 }
 
 /** Updates the server name in the navigation (after Settings saved it). */
 export function setServerName(serverName: string): void {
+  nameLoaded = true;
   setServerInfo((i) => ({ ...i, serverName }));
 }
 
-function forgetServerInfo(): void {
+/** Forgets the server name, version and status (on sign-out; tests). */
+export function forgetServerInfo(): void {
   resetStatus();
-  serverInfoLoaded = false;
+  serverInfoGeneration++;
+  nameLoaded = versionLoaded = nameLoading = versionLoading = false;
   setServerInfo({ serverName: "", version: "" });
 }
 

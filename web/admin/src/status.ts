@@ -95,6 +95,12 @@ export function refreshStatus(): Promise<void> {
   return poll();
 }
 
+/**
+ * The latest GET /status without polling: for following the polls that
+ * other components run (e.g. to retry something after each one).
+ */
+export const latestStatus: Accessor<Status | undefined> = status;
+
 /** The error of the last poll, cleared by the next successful one (reactive). */
 export const statusError: Accessor<ApiError | undefined> = error;
 
