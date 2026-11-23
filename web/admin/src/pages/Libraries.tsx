@@ -386,13 +386,14 @@ export default function Libraries() {
   // "Edit title" for ?item=<id>, from that list or else fetched by itself.
   // A title that is gone (or no movie or series) gets a notice instead, and
   // ?item is dropped so a reload doesn't try again.
-  async function openDeepLink(list: UnmatchedItem[] | undefined) {
+  // `my`: editingSeq when the page opened; a title opened (or closed) since
+  // then wins over the deep link.
+  async function openDeepLink(list: UnmatchedItem[] | undefined, my: number) {
     if (location.hash === "#unmatched") unmatchedSection?.scrollIntoView?.({ block: "start" });
     if (params.item === undefined) return;
     const id = Number(params.item);
     let item: Item | UnmatchedItem | undefined;
     let failure: ApiError | undefined;
-    const my = editingSeq;
     if (Number.isInteger(id) && id > 0) {
       item = list?.find((i) => i.id === id);
       if (!item) {
@@ -416,7 +417,8 @@ export default function Libraries() {
   onMount(() => {
     void loadLibraries();
     void loadUnrated();
-    void loadUnmatched().then(openDeepLink);
+    const my = editingSeq;
+    void loadUnmatched().then((list) => openDeepLink(list, my));
   });
 
   // Keep "last scanned 2 minutes ago" current while the tab is visible.

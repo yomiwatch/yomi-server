@@ -34,6 +34,8 @@ const device = (id: number, name: string, householdId: number): Device => ({
   createdAt: "2026-01-02T10:00:00Z",
   lastSeen: "2026-11-20T10:00:00Z",
   capabilities: null,
+  activeFailures: 0,
+  lastFailedAt: null,
 });
 
 const devices: Device[] = [device(7, "Philips · De Vries", 2), device(8, "Woonkamer", 1), device(9, "Slaapkamer", 1)];

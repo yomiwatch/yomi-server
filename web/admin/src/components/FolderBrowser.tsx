@@ -27,6 +27,12 @@ export interface FolderBrowserProps {
   ignorePath?: string;
 }
 
+/** `path` without trailing slashes ("/" stays "/"). */
+export function trimSlash(path: string): string {
+  const t = path.replace(/\/+$/, "");
+  return t === "" && path !== "" ? "/" : t;
+}
+
 /** Whether `path` is `root` or a folder inside it. */
 export function isInside(path: string, root: string): boolean {
   if (path === root) return true;
@@ -154,7 +160,9 @@ export default function FolderBrowser(props: FolderBrowserProps) {
 
   /** Whether the folder `path` is, contains or is inside a library other than the edited one. */
   const overlaps = (path: string) =>
-    libraryPaths().some((lib) => lib !== props.ignorePath && (isInside(path, lib) || isInside(lib, path)));
+    libraryPaths()
+      .map(trimSlash)
+      .some((lib) => (props.ignorePath === undefined || lib !== trimSlash(props.ignorePath)) && (isInside(path, lib) || isInside(lib, path)));
 
   function choose(f: Folder) {
     props.onChange(f.path);

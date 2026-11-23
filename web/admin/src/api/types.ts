@@ -199,6 +199,10 @@ export interface Device {
   lastSeen: Time;
   /** null until the TV reports them. */
   capabilities: DeviceCapabilities | null;
+  /** Playback failures that count (the active ones of GET /devices/{id}/failures). */
+  activeFailures: number;
+  /** The latest failure of any kind; null without one (or only from before it was recorded). */
+  lastFailedAt: Time | null;
 }
 
 /** POST /devices/claim */

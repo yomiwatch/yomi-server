@@ -2,11 +2,12 @@
 // TVs. A row shows the name, what it can play ("4K · HDR10 · H.265"), its
 // household (hidden with one household), "Watching · <title>" from the status
 // or when it was last active, the number of active playback problems with
-// "Reset" (asks first) or "unknown" when they couldn't be loaded, "Change" (name, household) and "Unpair" (asks first).
+// "Reset" (asks first; from the device's activeFailures) or "unknown" while
+// the list couldn't be refreshed, "Change" (name, household) and "Unpair" (asks first).
 // The list reloads after pairing, Change, Unpair and Reset.
 import { createSignal, For, onMount, Show } from "solid-js";
 import { api, toApiError, type ApiError } from "../api/client";
-import type { Device, DeviceCapabilities, Failure, Household } from "../api/types";
+import type { Device, DeviceCapabilities, Household } from "../api/types";
 import Button from "../components/Button";
 import ConfirmDialog from "../components/ConfirmDialog";
 import Icon from "../components/Icon";
@@ -47,9 +48,6 @@ export default function Devices() {
   const status = useStatus();
   const [data, setData] = createSignal<Data>();
   const [loadError, setLoadError] = createSignal<ApiError>();
-  // Active playback problems per device id (null: couldn't be loaded;
-  // missing: not loaded yet).
-  const [problems, setProblems] = createSignal<Record<number, number | null>>({});
   const [editing, setEditing] = createSignal<Device>();
   const [confirmUnpair, setConfirmUnpair] = createSignal<Device>();
   const [confirmReset, setConfirmReset] = createSignal<Device>();
@@ -58,20 +56,6 @@ export default function Devices() {
   const [resetFailed, setResetFailed] = createSignal(false);
   let seq = 0;
 
-  /** The number of active playback problems of a device; null when unknown. */
-  function problemCount(d: Device): Promise<number | null> {
-    return api<Failure[]>("GET", `/devices/${d.id}/failures`).then(
-      (fs) => fs.filter((f) => f.active).length,
-      () => null,
-    );
-  }
-
-  async function loadProblems(devices: Device[], n: number) {
-    const counts = await Promise.all(devices.map(problemCount));
-    if (n !== seq) return;
-    setProblems(Object.fromEntries(devices.map((d, i) => [d.id, counts[i]])));
-  }
-
   async function load() {
     const n = ++seq;
     try {
@@ -79,7 +63,6 @@ export default function Devices() {
       if (n !== seq) return;
       setData({ devices, households });
       setLoadError(undefined);
-      void loadProblems(devices, n);
     } catch (e) {
       if (n === seq) setLoadError(toApiError(e));
     }
@@ -117,6 +100,11 @@ export default function Devices() {
   const households = () => data()?.households ?? [];
   const householdName = (id: number) => households().find((h) => h.id === id)?.name ?? "";
   const byId = (id: number) => data()?.devices.find((d) => d.id === id);
+  /**
+   * The active playback problems of a device; null (unknown) while the list
+   * couldn't be refreshed, as the counts may be outdated.
+   */
+  const problems = (d: Device): number | null => (loadError() ? null : d.activeFailures ?? 0);
   const watching = (id: number) => status()?.watching?.find((w) => w.deviceId === id);
 
   return (
@@ -179,16 +167,16 @@ export default function Devices() {
                               </span>
                             )}
                           </Show>
-                          <Show when={problems()[id] === null}>
+                          <Show when={problems(d()) === null}>
                             <span class="device-problems">
                               <Icon name="alert" size={16} />
                               <span>{t("devices.problemsUnknown")}</span>
                             </span>
                           </Show>
-                          <Show when={(problems()[id] ?? 0) > 0}>
+                          <Show when={(problems(d()) ?? 0) > 0}>
                             <span class="device-problems">
                               <Icon name="alert" size={16} />
-                              <span>{t("devices.problems", { count: problems()[id] ?? 0 })}</span>
+                              <span>{t("devices.problems", { count: problems(d()) ?? 0 })}</span>
                               <Button
                                 size="sm"
                                 variant="ghost"

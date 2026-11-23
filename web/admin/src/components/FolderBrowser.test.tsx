@@ -196,6 +196,27 @@ describe("FolderBrowser Use this folder", () => {
     expect(within(head()).queryByText("In use")).toBeNull();
   });
 
+  it("ignores the edited library's own folder whatever its trailing slash", async () => {
+    for (const [lib, ignore] of [
+      ["/media/kids", "/media/kids/"],
+      ["/media/kids/", "/media/kids"],
+    ]) {
+      libraryPaths = [lib];
+      renderBrowser("", ignore);
+      await screen.findByRole("button", { name: /^films/ });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(useThis().disabled).toBe(false);
+      cleanup();
+    }
+  });
+
+  it("sees a library stored with a trailing slash as the shown folder", async () => {
+    libraryPaths = ["/media/films/"];
+    renderBrowser("/media/films");
+    await screen.findByRole("button", { name: /Alien \(1979\)/ });
+    await waitFor(() => expect(useThis().disabled).toBe(true));
+  });
+
   it("compares whole folder names, not text prefixes", async () => {
     libraryPaths = ["/media/films2", "/media/film"];
     renderBrowser("/media/films");

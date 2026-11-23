@@ -9,7 +9,7 @@ type Reply = [number, unknown?];
 let routes: Record<string, () => Reply | Promise<Reply>>;
 let calls: string[];
 
-const tv: Device = { id: 9, name: "Philips", householdId: 1, createdAt: "2026-11-23T10:00:00Z", lastSeen: "2026-11-23T10:00:00Z", capabilities: null };
+const tv: Device = { id: 9, name: "Philips", householdId: 1, createdAt: "2026-11-23T10:00:00Z", lastSeen: "2026-11-23T10:00:00Z", capabilities: null, activeFailures: 0, lastFailedAt: null };
 
 beforeEach(() => {
   calls = [];

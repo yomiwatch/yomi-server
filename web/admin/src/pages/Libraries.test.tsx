@@ -474,6 +474,23 @@ describe("Libraries", () => {
     expect(within(noRating).queryByRole("button", { name: "Show more" })).toBeNull();
   });
 
+  it("ignores the deep link when a title was opened while the unrecognized list was loading", async () => {
+    let answer!: (r: Reply) => void;
+    routes["GET /unmatched"] = () => new Promise<Reply>((r) => (answer = r));
+    routes["GET /items/99"] = () => [200, { ...unrated[0], id: 99, title: "Old Film", path: "/media/films/old.mkv", status: "ok" }];
+    const user = userEvent.setup();
+    start("/admin/libraries?item=99#unmatched");
+    const noRating = await screen.findByRole("region", { name: "Without age rating" });
+    await user.click(await within(noRating).findByRole("button", { name: "Set rating" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit title" });
+    expect(within(dialog).getByText("/media/films/De Noorderlingen (1992).mkv")).toBeTruthy();
+    answer([200, unmatched]);
+    await new Promise((r) => setTimeout(r, 50));
+    const shown = screen.getByRole("dialog", { name: "Edit title" });
+    expect(within(shown).getByText("/media/films/De Noorderlingen (1992).mkv")).toBeTruthy();
+    expect(within(shown).queryByText("/media/films/old.mkv")).toBeNull();
+  });
+
   it("ignores a late deep-linked item when another title was opened meanwhile", async () => {
     let answer!: (r: Reply) => void;
     routes["GET /items/99"] = () => new Promise<Reply>((r) => (answer = r));
