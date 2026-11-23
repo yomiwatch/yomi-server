@@ -34,6 +34,20 @@ export function longDate(iso: string): string {
   return new Intl.DateTimeFormat(lang(), { dateStyle: "long" }).format(d);
 }
 
+/** "2 minutes ago" / "yesterday" in the current language; a date after a week. */
+export function relativeTime(iso: string, now: number): string {
+  const at = Date.parse(iso);
+  if (Number.isNaN(at)) return "";
+  const sec = Math.round((at - now) / 1000);
+  const abs = Math.abs(sec);
+  const rtf = new Intl.RelativeTimeFormat(lang(), { numeric: "auto" });
+  if (abs < 45) return rtf.format(0, "second");
+  if (abs < 3600) return rtf.format(Math.round(sec / 60), "minute");
+  if (abs < 86_400) return rtf.format(Math.round(sec / 3600), "hour");
+  if (abs < 7 * 86_400) return rtf.format(Math.round(sec / 86_400), "day");
+  return new Intl.DateTimeFormat(lang(), { dateStyle: "medium" }).format(at);
+}
+
 /** The translated name of a hardware kind (vaapi, qsv, nvenc, cpu). */
 export function hardwareName(kind: string): string {
   return hasKey(`hardware.kind.${kind}`) ? t(`hardware.kind.${kind}`) : kind;

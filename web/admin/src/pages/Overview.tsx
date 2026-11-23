@@ -9,7 +9,7 @@ import type { Event, Library, Settings, Status } from "../api/types";
 import Button from "../components/Button";
 import ErrorText from "../components/ErrorText";
 import Spinner from "../components/Spinner";
-import { eventText, hardwareName, libraryNamer, longDate } from "../events";
+import { eventText, hardwareName, libraryNamer, longDate, relativeTime } from "../events";
 import { errorText, hasKey, lang, t, tParts } from "../i18n";
 import { refreshStatus, statusError, useStatus } from "../status";
 import AppPage from "./AppPage";
@@ -18,20 +18,6 @@ import AppPage from "./AppPage";
 export const recentLimit = 20;
 /** The Recent list is reloaded at most this often. */
 export const recentMinIntervalMs = 15_000;
-
-/** "2 minutes ago" / "yesterday" in the current language; a date after a week. */
-export function relativeTime(iso: string, now: number): string {
-  const at = Date.parse(iso);
-  if (Number.isNaN(at)) return "";
-  const sec = Math.round((at - now) / 1000);
-  const abs = Math.abs(sec);
-  const rtf = new Intl.RelativeTimeFormat(lang(), { numeric: "auto" });
-  if (abs < 45) return rtf.format(0, "second");
-  if (abs < 3600) return rtf.format(Math.round(sec / 60), "minute");
-  if (abs < 86_400) return rtf.format(Math.round(sec / 3600), "hour");
-  if (abs < 7 * 86_400) return rtf.format(Math.round(sec / 86_400), "day");
-  return new Intl.DateTimeFormat(lang(), { dateStyle: "medium" }).format(at);
-}
 
 // What, in a status, means the Recent list may have news.
 function signature(s: Status): string {

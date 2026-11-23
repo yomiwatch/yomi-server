@@ -1,0 +1,519 @@
+// Libraries (canvas "BeheerBibliotheken"): a card per library with its scan
+// state and Scan now / Stop, Edit and Delete; the unrecognised files
+// (GET /unmatched) and the titles without an age rating
+// (GET /items?unrated=true, 50 at a time) with the "Edit title" dialog; and
+// the Unraid mapping hint. Scan progress comes from the shared GET /status
+// poller; while a scan runs the list is reloaded with each status, and when
+// a scan ends the two title lists are reloaded too.
+// Deep link from the Overview: /libraries?item=<id>#unmatched scrolls to the
+// unrecognised files and opens "Edit title" for that item.
+import { useLocation, useSearchParams } from "@solidjs/router";
+import { createEffect, createSignal, For, on, onMount, Show } from "solid-js";
+import { api, ApiError, toApiError } from "../api/client";
+import type { Item, ItemPage, Library, UnmatchedItem } from "../api/types";
+import Button from "../components/Button";
+import ConfirmDialog from "../components/ConfirmDialog";
+import ErrorText from "../components/ErrorText";
+import Icon from "../components/Icon";
+import Spinner from "../components/Spinner";
+import AddLibraryDialog from "../dialogs/AddLibraryDialog";
+import EditTitleDialog from "../dialogs/EditTitleDialog";
+import { libraryNamer, relativeTime } from "../events";
+import { createAction } from "../forms";
+import { errorText, hasKey, t, tParts } from "../i18n";
+import { refreshStatus, useStatus } from "../status";
+import AppPage from "./AppPage";
+
+/** Titles without a rating are loaded this many at a time. */
+export const unratedPageSize = 50;
+// The server's maximum page size.
+const maxPageSize = 200;
+
+function percent(p: number): number {
+  return Math.max(0, Math.min(100, Math.round(p * 100)));
+}
+
+/** A load whose failure is shown with Try again. */
+function LoadError(props: { error: ApiError | undefined; onRetry(): void }) {
+  return (
+    <Show when={props.error}>
+      {(e) => (
+        <div class="form-actions">
+          <ErrorText>{errorText(e())}</ErrorText>
+          <Button size="sm" onClick={() => props.onRetry()}>
+            {t("common.retry")}
+          </Button>
+        </div>
+      )}
+    </Show>
+  );
+}
+
+interface CardProps {
+  library: Library;
+  name: string;
+  /** 0..1 while scanning (null: no progress known yet), undefined when not. */
+  progress: number | null | undefined;
+  now: number;
+  onScanStarted(): void;
+  onStopped(): void;
+  onEdit(): void;
+  onDelete(): void;
+}
+
+function LibraryCard(props: CardProps) {
+  const headingId = `library-${props.library.id}`;
+
+  const scan = createAction(async () => {
+    try {
+      await api("POST", `/libraries/${props.library.id}/scan`);
+    } catch (e) {
+      // Already scanning is as good as started.
+      if (!(e instanceof ApiError && e.code === "library_scanning")) throw e;
+    }
+    return true;
+  });
+
+  const stop = createAction(async () => {
+    try {
+      await api("POST", `/libraries/${props.library.id}/scan/stop`);
+    } catch (e) {
+      // It ended by itself in the meantime.
+      if (!(e instanceof ApiError && e.code === "scan_not_running")) throw e;
+    }
+    return true;
+  });
+
+  async function startScan() {
+    if (await scan.run()) props.onScanStarted();
+  }
+
+  async function stopScan() {
+    if (await stop.run()) props.onStopped();
+  }
+
+  const scanning = () => props.progress !== undefined;
+
+  const countText = () => t(`libraries.count.${props.library.kind}`, { count: props.library.itemCount });
+
+  const lastScanText = () => {
+    const lib = props.library;
+    const r = lib.lastScanResult;
+    if (r && "error" in r) {
+      const reason =
+        r.error === "scan_stopped" ? t("library.scanStopped") : r.error !== "scan_failed" && hasKey(`errors.${r.error}`) ? t(`errors.${r.error}`) : t("library.scanFailed");
+      return `${countText()} · ${reason}`;
+    }
+    if (!lib.lastScanAt) return `${countText()} · ${t("library.notScanned")}`;
+    return `${countText()} · ${t("libraries.lastScanned", { time: relativeTime(lib.lastScanAt, props.now) })}`;
+  };
+
+  const error = () => scan.error() ?? stop.error();
+
+  return (
+    <section class="lib-card" aria-labelledby={headingId}>
+      <Icon name={props.library.kind === "series" ? "series" : "film"} size={36} strokeWidth={1.8} class="lib-card-icon" />
+      <div class="lib-card-main">
+        <h2 id={headingId} class="lib-card-name">
+          {props.name}
+        </h2>
+        <code class="lib-card-path">{props.library.path}</code>
+        <Show when={scanning()} fallback={<span class="lib-card-state">{lastScanText()}</span>}>
+          <div class="lib-card-progress">
+            <Show when={props.progress !== null}>
+              <span class="progress lib-card-bar" aria-hidden="true">
+                <span class="progress-bar" style={{ width: `${percent(props.progress ?? 0)}%` }} />
+              </span>
+            </Show>
+            <span class="lib-card-state">
+              {props.progress === null || props.progress === undefined
+                ? t("libraries.scanningNoProgress")
+                : t("libraries.scanning", { percent: percent(props.progress) })}
+            </span>
+          </div>
+        </Show>
+        <Show when={error()}>{(e) => <ErrorText>{errorText(e())}</ErrorText>}</Show>
+      </div>
+      <div class="row-actions">
+        {/* One button for both, so it keeps the focus when the scan starts or ends. */}
+        <Button
+          size="sm"
+          busy={scanning() ? stop.pending() : scan.pending()}
+          onClick={() => void (scanning() ? stopScan() : startScan())}
+        >
+          {scanning() ? t("libraries.stop") : t("libraries.scanNow")}
+        </Button>
+        <Button size="sm" onClick={() => props.onEdit()}>
+          {t("libraries.edit")}
+        </Button>
+        <Button size="sm" variant="danger" onClick={() => props.onDelete()}>
+          {t("libraries.delete")}
+        </Button>
+      </div>
+    </section>
+  );
+}
+
+function DeleteLibraryDialog(props: { library: Library; onClose(): void; onDeleted(): void }) {
+  const remove = createAction(() => api("DELETE", `/libraries/${props.library.id}`).then(() => true));
+  return (
+    <ConfirmDialog
+      open
+      danger
+      title={t("libraries.deleteTitle")}
+      message={t("libraries.deleteMessage", { path: props.library.path })}
+      confirmLabel={t("libraries.delete")}
+      busy={remove.pending()}
+      error={remove.error() ? errorText(remove.error()!) : undefined}
+      onClose={() => props.onClose()}
+      onConfirm={() => {
+        void remove.run().then((ok) => {
+          if (ok) props.onDeleted();
+        });
+      }}
+    />
+  );
+}
+
+export default function Libraries() {
+  const status = useStatus();
+  const location = useLocation();
+  const [params, setParams] = useSearchParams<{ item?: string }>();
+
+  const [libraries, setLibraries] = createSignal<Library[]>();
+  const [librariesError, setLibrariesError] = createSignal<ApiError>();
+  const [unmatched, setUnmatched] = createSignal<UnmatchedItem[]>();
+  const [unmatchedError, setUnmatchedError] = createSignal<ApiError>();
+  const [unrated, setUnrated] = createSignal<ItemPage>();
+  const [unratedError, setUnratedError] = createSignal<ApiError>();
+  const [moreError, setMoreError] = createSignal<ApiError>();
+  const [loadingMore, setLoadingMore] = createSignal(false);
+  const [now, setNow] = createSignal(Date.now());
+
+  // Dialogs: "add" or the library to edit; the library to delete; the item to edit.
+  const [libraryDialog, setLibraryDialog] = createSignal<{ existing?: Library }>();
+  const [deleting, setDeleting] = createSignal<Library>();
+  const [editing, setEditing] = createSignal<Item | UnmatchedItem>();
+
+  let unmatchedSection: HTMLElement | undefined;
+  // Bumped on every local change, so an older GET /libraries can't undo it.
+  let version = 0;
+  // Bumped on every reload of the unrated list (a late "Show more" is dropped).
+  let unratedVersion = 0;
+
+  async function loadLibraries() {
+    const v = version;
+    try {
+      const ls = await api<Library[]>("GET", "/libraries");
+      if (v === version) setLibraries(ls);
+      setLibrariesError(undefined);
+    } catch (e) {
+      if (!libraries()) setLibrariesError(toApiError(e));
+    }
+    setNow(Date.now());
+  }
+
+  async function loadUnmatched(): Promise<UnmatchedItem[] | undefined> {
+    try {
+      const list = await api<UnmatchedItem[]>("GET", "/unmatched");
+      setUnmatched(list);
+      setUnmatchedError(undefined);
+      return list;
+    } catch (e) {
+      if (!unmatched()) setUnmatchedError(toApiError(e));
+      return undefined;
+    }
+  }
+
+  // Reloads the unrated titles, as many as were shown (at least one page).
+  async function loadUnrated() {
+    const v = ++unratedVersion;
+    const limit = Math.min(maxPageSize, Math.max(unratedPageSize, unrated()?.items.length ?? 0));
+    try {
+      const page = await api<ItemPage>("GET", `/items?unrated=true&offset=0&limit=${limit}`);
+      if (v === unratedVersion) {
+        setUnrated(page);
+        setUnratedError(undefined);
+        setMoreError(undefined);
+      }
+    } catch (e) {
+      if (v === unratedVersion && !unrated()) setUnratedError(toApiError(e));
+    }
+  }
+
+  async function showMore() {
+    const cur = unrated();
+    if (!cur || loadingMore()) return;
+    const v = unratedVersion;
+    setLoadingMore(true);
+    setMoreError(undefined);
+    try {
+      const page = await api<ItemPage>("GET", `/items?unrated=true&offset=${cur.items.length}&limit=${unratedPageSize}`);
+      if (v === unratedVersion) {
+        const seen = new Set(cur.items.map((i) => i.id));
+        setUnrated({ items: [...cur.items, ...page.items.filter((i) => !seen.has(i.id))], total: page.total });
+      }
+    } catch (e) {
+      if (v === unratedVersion) setMoreError(toApiError(e));
+    } finally {
+      setLoadingMore(false);
+    }
+  }
+
+  function refreshTitles() {
+    void loadUnmatched();
+    void loadUnrated();
+    void loadLibraries();
+  }
+
+  function upsert(lib: Library) {
+    version++;
+    setLibraries((ls) => {
+      const list = ls ?? [];
+      return list.some((l) => l.id === lib.id) ? list.map((l) => (l.id === lib.id ? lib : l)) : [...list, lib];
+    });
+  }
+
+  function markScanning(id: number) {
+    const lib = libraries()?.find((l) => l.id === id);
+    if (lib) upsert({ ...lib, scanning: true, progress: null });
+    void refreshStatus();
+  }
+
+  // The deep link: open "Edit title" for ?item=<id>, from the unrecognised
+  // list or else fetched by itself.
+  async function openDeepLink(list: UnmatchedItem[] | undefined) {
+    const id = Number(params.item);
+    if (!Number.isInteger(id) || id <= 0) return;
+    if (location.hash === "#unmatched") unmatchedSection?.scrollIntoView?.({ block: "start" });
+    let item: Item | UnmatchedItem | undefined = list?.find((i) => i.id === id);
+    if (!item) {
+      try {
+        item = await api<Item>("GET", `/items/${id}`);
+      } catch {
+        // Gone or not a movie or series: the lists show what there is.
+      }
+    }
+    if (item) setEditing(item);
+  }
+
+  onMount(() => {
+    void loadLibraries();
+    void loadUnrated();
+    void loadUnmatched().then(openDeepLink);
+  });
+
+  // While a library scans, reload the list with each status (so a finished
+  // scan shows its result); when a scan ends, reload the title lists too.
+  let lastScanIds: string | undefined;
+  createEffect(
+    on(status, (s) => {
+      if (!s) return;
+      const ids = (s.scans ?? []).map((x) => x.libraryId);
+      const key = [...ids].sort((a, b) => a - b).join(",");
+      const prev = lastScanIds;
+      lastScanIds = key;
+      if (prev !== undefined && prev !== key) {
+        const ended = prev.split(",").some((id) => id !== "" && !ids.includes(Number(id)));
+        if (ended) refreshTitles();
+        else void loadLibraries();
+        return;
+      }
+      if (libraries()?.some((l) => l.scanning)) void loadLibraries();
+    }),
+  );
+
+  function progressOf(lib: Library): number | null | undefined {
+    const s = status()?.scans?.find((x) => x.libraryId === lib.id);
+    if (s) return s.progress;
+    return lib.scanning ? lib.progress : undefined;
+  }
+
+  const libraryName = (id: number) => libraryNamer(libraries() ?? [])(id);
+
+  function closeEditing() {
+    setEditing(undefined);
+    if (params.item !== undefined) setParams({ item: undefined }, { replace: true });
+  }
+
+  const unratedTitle = (i: Item) => (i.year === null ? i.title : t("libraries.titleYear", { title: i.title, year: i.year }));
+
+  return (
+    <AppPage nav="libraries">
+      <header class="page-header">
+        <div class="page-header-text">
+          <h1>{t("nav.libraries")}</h1>
+          <p class="page-intro">{t("libraries.intro")}</p>
+        </div>
+        <Button variant="primary" onClick={() => setLibraryDialog({})}>
+          {t("libraries.add")}
+        </Button>
+      </header>
+
+      <LoadError
+        error={librariesError()}
+        onRetry={() => {
+          setLibrariesError(undefined);
+          void loadLibraries();
+        }}
+      />
+      <Show when={!libraries() && !librariesError()}>
+        <Spinner label />
+      </Show>
+      <Show when={libraries()}>
+        {(list) => (
+          <Show when={list().length > 0} fallback={<p class="card-list lib-empty">{t("libraries.empty")}</p>}>
+            <div class="lib-cards">
+              {/* By id, so a reload while scanning keeps the cards (and the focus). */}
+              <For each={list().map((l) => l.id)}>
+                {(id) => (
+                  <Show when={list().find((l) => l.id === id)}>
+                    {(lib) => (
+                      <LibraryCard
+                        library={lib()}
+                        name={libraryName(id)}
+                        progress={progressOf(lib())}
+                        now={now()}
+                        onScanStarted={() => markScanning(id)}
+                        onStopped={() => {
+                          void loadLibraries();
+                          void refreshStatus();
+                        }}
+                        onEdit={() => setLibraryDialog({ existing: lib() })}
+                        onDelete={() => setDeleting(lib())}
+                      />
+                    )}
+                  </Show>
+                )}
+              </For>
+            </div>
+          </Show>
+        )}
+      </Show>
+
+      <section class="ov-section" id="unmatched" ref={unmatchedSection} aria-labelledby="lib-unmatched">
+        <div class="section-head">
+          <h2 id="lib-unmatched">{t("libraries.unmatchedTitle")}</h2>
+          <p class="section-intro">{t("libraries.unmatchedIntro")}</p>
+        </div>
+        <LoadError
+          error={unmatchedError()}
+          onRetry={() => {
+            setUnmatchedError(undefined);
+            void loadUnmatched();
+          }}
+        />
+        <Show when={!unmatched() && !unmatchedError()}>
+          <Spinner label />
+        </Show>
+        <Show when={unmatched()}>
+          {(list) => (
+            <Show when={list().length > 0} fallback={<p class="card-list lib-empty">{t("libraries.unmatchedEmpty")}</p>}>
+              <ul class="card-list lib-list">
+                <For each={list()}>
+                  {(item) => (
+                    <li class="row">
+                      <code class="lib-row-path">{item.path}</code>
+                      <button type="button" class="link-button lib-row-action" onClick={() => setEditing(item)}>
+                        {t("libraries.matchManually")}
+                      </button>
+                    </li>
+                  )}
+                </For>
+              </ul>
+            </Show>
+          )}
+        </Show>
+      </section>
+
+      <section class="ov-section" aria-labelledby="lib-unrated">
+        <div class="section-head">
+          <h2 id="lib-unrated">{t("libraries.unratedTitle")}</h2>
+          <p class="section-intro">{t("libraries.unratedIntro")}</p>
+        </div>
+        <LoadError
+          error={unratedError()}
+          onRetry={() => {
+            setUnratedError(undefined);
+            void loadUnrated();
+          }}
+        />
+        <Show when={!unrated() && !unratedError()}>
+          <Spinner label />
+        </Show>
+        <Show when={unrated()}>
+          {(page) => (
+            <Show when={page().items.length > 0} fallback={<p class="card-list lib-empty">{t("libraries.unratedEmpty")}</p>}>
+              <ul class="card-list lib-list">
+                <For each={page().items}>
+                  {(item) => (
+                    <li class="row">
+                      <span class="row-main">
+                        <span class="row-title">{unratedTitle(item)}</span>
+                        <span class="row-sub">{t(`libraries.itemKind.${item.kind}`)}</span>
+                      </span>
+                      <button type="button" class="link-button lib-row-action" onClick={() => setEditing(item)}>
+                        {t("libraries.setRating")}
+                      </button>
+                    </li>
+                  )}
+                </For>
+              </ul>
+              <ErrorText>{moreError() ? errorText(moreError()!) : undefined}</ErrorText>
+              <Show when={page().items.length < page().total}>
+                <div>
+                  <Button size="sm" busy={loadingMore()} onClick={() => void showMore()}>
+                    {t("libraries.showMore")}
+                  </Button>
+                </div>
+              </Show>
+            </Show>
+          )}
+        </Show>
+      </section>
+
+      <p class="hint-box">
+        {tParts("libraries.unraidHint", {
+          host: <code>{t("libraries.unraidHost")}</code>,
+          container: <code>{t("libraries.unraidContainer")}</code>,
+        })}
+      </p>
+
+      <Show when={libraryDialog()} keyed>
+        {(d) => (
+          <AddLibraryDialog
+            open
+            existing={d.existing}
+            onClose={() => setLibraryDialog(undefined)}
+            onSaved={(lib) => upsert(lib)}
+            onDone={(lib) => {
+              upsert({ ...lib, scanning: true, progress: null });
+              setLibraryDialog(undefined);
+              void refreshStatus();
+            }}
+          />
+        )}
+      </Show>
+
+      <Show when={deleting()} keyed>
+        {(lib) => (
+          <DeleteLibraryDialog
+            library={lib}
+            onClose={() => setDeleting(undefined)}
+            onDeleted={() => {
+              version++;
+              setLibraries((ls) => ls?.filter((l) => l.id !== lib.id));
+              setDeleting(undefined);
+              void loadUnmatched();
+              void loadUnrated();
+            }}
+          />
+        )}
+      </Show>
+
+      <Show when={editing()} keyed>
+        {(item) => <EditTitleDialog item={item} onClose={closeEditing} onChanged={refreshTitles} />}
+      </Show>
+    </AppPage>
+  );
+}

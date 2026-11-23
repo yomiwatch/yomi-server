@@ -1633,3 +1633,308 @@
   color: var(--muted);
   font-size: 15px;
 }
+
+/* --- libraries --- */
+
+.lib-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.lib-card {
+  background: var(--surface);
+  border-radius: var(--radius-card);
+  padding: 24px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px 24px;
+}
+
+.lib-card-icon {
+  color: var(--accent);
+  flex: 0 0 auto;
+}
+
+.lib-card-main {
+  flex: 1 1 300px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.lib-card-name {
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.lib-card-path,
+.lib-row-path {
+  font-family: var(--mono);
+  font-size: 14px;
+  color: var(--soft);
+  overflow-wrap: anywhere;
+}
+
+.lib-card-state {
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.lib-card-progress {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 4px;
+}
+
+.lib-card-bar {
+  flex: 0 1 220px;
+}
+
+.lib-empty {
+  margin: 0;
+  padding: 18px 24px;
+  color: var(--muted);
+  font-size: 15px;
+}
+
+.lib-list {
+  list-style: none;
+  margin: 0;
+}
+
+.lib-row-path {
+  flex: 1 1 320px;
+  color: #e5e7eb;
+}
+
+/* Amber text actions, as links on the canvas. */
+.lib-row-action,
+.title-head-status .link-button,
+.tmdb-error-link {
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.lib-row-action:hover,
+.title-head-status .link-button:hover,
+.tmdb-error-link:hover {
+  color: var(--accent-hover);
+  text-decoration: underline;
+}
+
+.section-head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.section-intro {
+  font-size: 15px;
+  color: var(--muted);
+}
+
+.hint-box {
+  font-size: 14px;
+  color: var(--muted);
+  background: var(--nav);
+  border-radius: 12px;
+  padding: 16px 20px;
+}
+
+.hint-box code {
+  font-family: var(--mono);
+  color: var(--soft);
+}
+
+@media (max-width: 759.98px) {
+  .lib-card {
+    padding: 20px 16px;
+  }
+
+  .lib-empty {
+    padding: 16px;
+  }
+}
+
+/* --- edit title dialog --- */
+
+.title-head {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+}
+
+.poster {
+  width: 84px;
+  height: 126px;
+  flex: 0 0 auto;
+  border-radius: var(--radius-sm);
+  background: var(--line);
+  color: #6b7280;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.poster img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.title-head-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.title-head-name {
+  font-size: 18px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.title-head-path {
+  font-family: var(--mono);
+  font-size: 13px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.title-head-status {
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.tmdb-search {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.tmdb-search-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.tmdb-search-query {
+  flex: 1 1 240px;
+}
+
+.tmdb-search-year {
+  flex: 0 1 140px;
+}
+
+/* Lines the button up with the inputs below their labels. */
+.tmdb-search-button {
+  margin-top: 28px;
+}
+
+.tmdb-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+
+.tmdb-empty {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.tmdb-results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.tmdb-result {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tmdb-result:hover {
+  border-color: var(--muted);
+}
+
+.tmdb-result[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: rgba(242, 181, 68, 0.08);
+}
+
+.tmdb-result-poster {
+  width: 46px;
+  height: 69px;
+  flex: 0 0 auto;
+  border-radius: 6px;
+  background: var(--line);
+  color: #6b7280;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.tmdb-result-poster img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.tmdb-result-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tmdb-result-title {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.tmdb-result-overview {
+  font-size: 13px;
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.tmdb-result-check {
+  color: var(--accent);
+  flex: 0 0 auto;
+}
+
+@media (max-width: 759.98px) {
+  .tmdb-search-year {
+    flex: 1 1 100px;
+  }
+}
