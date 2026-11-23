@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Folder, FolderListing } from "../api/types";
-import FolderBrowser from "./FolderBrowser";
+import FolderBrowser, { nextAnnouncement } from "./FolderBrowser";
 
 function folder(name: string, parent: string, over: Partial<Folder> = {}): Folder {
   return { name, path: `${parent}/${name}`, videoFiles: 0, videoFilesCapped: false, subfolders: 0, inUse: false, unreadable: false, ...over };
@@ -31,11 +31,19 @@ const films: FolderListing = {
 
 let listings: Record<string, FolderListing>;
 let requested: string[];
+// GET /libraries: the paths of the existing libraries (undefined: the call fails).
+let libraryPaths: string[] | undefined;
 
 beforeEach(() => {
   requested = [];
+  libraryPaths = [];
   listings = { "": root, "/media": root, "/media/films": films };
   vi.stubGlobal("fetch", async (url: string) => {
+    if (new URL(url, "http://x").pathname.endsWith("/libraries")) {
+      if (!libraryPaths) return new Response(JSON.stringify({ error: "boom", code: "internal_error" }), { status: 500 });
+      const libs = libraryPaths.map((path, i) => ({ id: i + 1, kind: "movies", path }));
+      return new Response(JSON.stringify(libs), { status: 200 });
+    }
     const q = new URL(url, "http://x").searchParams.get("path") ?? "";
     requested.push(q);
     const l = listings[q];
@@ -134,5 +142,87 @@ describe("FolderBrowser", () => {
     await screen.findByRole("button", { name: /films/ });
     await user.click(screen.getByRole("button", { name: "Use this folder" }));
     expect(onChange).toHaveBeenCalledWith("/media");
+  });
+
+  it("changes the live region text when the same announcement repeats", async () => {
+    // A server that answers a subfolder with the folder itself: the same
+    // announcement twice in a row.
+    listings["/media/films/Alien (1979)"] = films;
+    const { user } = renderBrowser();
+    await user.click(await screen.findByRole("button", { name: /^films/ }));
+    await screen.findByRole("button", { name: /Alien \(1979\)/ });
+    const live = await screen.findByText("Folder /media/films, 1 folder");
+    const first = live.textContent;
+    await user.click(screen.getByRole("button", { name: /Alien \(1979\)/ }));
+    await waitFor(() => expect(requested).toContain("/media/films/Alien (1979)"));
+    await waitFor(() => expect(live.textContent).not.toBe(first));
+    expect(live.textContent?.replace(/\u200b/g, "")).toBe("Folder /media/films, 1 folder");
+  });
+});
+
+describe("FolderBrowser Use this folder", () => {
+  const useThis = () => screen.getByRole("button", { name: "Use this folder" }) as HTMLButtonElement;
+  const head = () => useThis().parentElement!;
+
+  it("is disabled with the In use hint when the shown folder contains a library", async () => {
+    libraryPaths = ["/media/kids"];
+    const { user, onChange } = renderBrowser();
+    await screen.findByRole("button", { name: /^films/ });
+    await waitFor(() => expect(useThis().disabled).toBe(true));
+    expect(within(head()).getByText("In use")).toBeTruthy();
+    await user.click(useThis());
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("is disabled when the shown folder is a library or inside one", async () => {
+    libraryPaths = ["/media/films"];
+    renderBrowser("/media/films");
+    await screen.findByRole("button", { name: /Alien \(1979\)/ });
+    await waitFor(() => expect(useThis().disabled).toBe(true));
+    cleanup();
+    libraryPaths = ["/media"];
+    renderBrowser("/media/films");
+    await screen.findByRole("button", { name: /Alien \(1979\)/ });
+    await waitFor(() => expect(useThis().disabled).toBe(true));
+  });
+
+  it("ignores the edited library's own folder", async () => {
+    libraryPaths = ["/media/kids"];
+    renderBrowser("", "/media/kids");
+    await screen.findByRole("button", { name: /^films/ });
+    await waitFor(() => expect(requested).toContain(""));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(useThis().disabled).toBe(false);
+    expect(within(head()).queryByText("In use")).toBeNull();
+  });
+
+  it("compares whole folder names, not text prefixes", async () => {
+    libraryPaths = ["/media/films2", "/media/film"];
+    renderBrowser("/media/films");
+    await screen.findByRole("button", { name: /Alien \(1979\)/ });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(useThis().disabled).toBe(false);
+  });
+
+  it("stays enabled when the libraries can't be loaded (the server checks on save)", async () => {
+    libraryPaths = undefined;
+    renderBrowser();
+    await screen.findByRole("button", { name: /^films/ });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(useThis().disabled).toBe(false);
+  });
+});
+
+describe("nextAnnouncement", () => {
+  it("returns new text as it is", () => {
+    expect(nextAnnouncement("", "A")).toBe("A");
+    expect(nextAnnouncement("A", "B")).toBe("B");
+  });
+
+  it("makes a repeat differ from the text before it", () => {
+    const second = nextAnnouncement("A", "A");
+    expect(second).not.toBe("A");
+    expect(second.replace(/\u200b/g, "")).toBe("A");
+    expect(nextAnnouncement(second, "A")).toBe("A");
   });
 });
