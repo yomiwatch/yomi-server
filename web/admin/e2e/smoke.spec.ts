@@ -77,12 +77,16 @@ test("first start, profiles, pairing and a second administrator", async ({ page 
   await expect(added).toContainText(`${server.mediaDir}/Movies`);
   await expect(added).toContainText("1 title", { timeout: 30_000 });
 
-  // "Later" on the library step and "Set up later" on the address step
-  // (no TV step then) lead to the overview.
+  // "Later" on the library step leads to the address step. The test server
+  // runs with YOMI_CUSTOM_URL, so the address is fixed (read-only, the other
+  // choices disabled) and the step goes on to the TV step, which is skipped.
   await page.getByRole("link", { name: "Do this later" }).click();
   await expect(page).toHaveURL(/\/admin\/setup\/address$/);
-  await page.getByRole("radio", { name: /Set up later/ }).check();
-  await page.getByRole("button", { name: "Done, go to the overview" }).click();
+  await expect(page.getByRole("radio", { name: /Own address/ })).toBeChecked();
+  await expect(page.getByRole("radio", { name: /Set up later/ })).toBeDisabled();
+  await page.getByRole("button", { name: "Next: pair a TV" }).click();
+  await expect(page).toHaveURL(/\/admin\/setup\/tv$/);
+  await page.getByText("Do this later", { exact: true }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
   await expect(page.getByRole("region", { name: "Library", exact: true })).toContainText("1 movie", { timeout: 30_000 });
 
