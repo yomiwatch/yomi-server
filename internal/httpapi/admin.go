@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/yomiwatch/yomi-server/internal/admins"
+	"github.com/yomiwatch/yomi-server/internal/adminui"
 	"github.com/yomiwatch/yomi-server/internal/apierr"
 )
 
@@ -26,7 +27,8 @@ const (
 	maxUserAgentLen = 256 // bytes of the User-Agent kept with a session
 )
 
-// AdminHandler returns the handler of the admin API (/admin/api/v1/...).
+// AdminHandler returns the handler of the admin port: the admin API
+// (/admin/api/v1/...) and the web UI (/admin/, see package adminui).
 // Only its own session cookie gives access; device and session tokens of
 // the TV (even of an admin profile) are never accepted. No CORS headers.
 // Against CSRF: SameSite=Strict, and every changing request must have
@@ -98,9 +100,19 @@ func (a *API) AdminHandler() http.Handler {
 	mux.Handle("GET "+p+"/status", auth(a.status))
 	mux.Handle("GET "+p+"/events", auth(a.listEvents))
 
-	mux.HandleFunc(p+"/", func(w http.ResponseWriter, r *http.Request) {
+	// Unknown API paths, also of other versions, answer JSON.
+	mux.HandleFunc("/admin/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, apierr.CodeNotFound, "not found")
 	})
+
+	// The web UI: public (the API behind it is protected), but behind the
+	// Host check like everything on this port.
+	mux.Handle(adminui.Prefix, adminui.Handler())
+	toUI := func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, adminui.Prefix, http.StatusPermanentRedirect)
+	}
+	mux.HandleFunc("GET /{$}", toUI)
+	mux.HandleFunc("GET /admin", toUI)
 	return a.checkHost(requireJSONForChanges(mux))
 }
 

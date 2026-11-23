@@ -55,7 +55,21 @@ docker build -f yomi-server/Dockerfile -t yomi-server \
 `Dockerfile.dockerignore` lists the files that stay out of the build context (BuildKit
 reads that file next to the Dockerfile).
 
-Without Docker: `go build ./cmd/yomi-server` and run it with the environment variables
+The Docker build also builds the admin web UI (a Node stage); nothing else is needed.
+
+Without Docker: build the admin web UI first (Node 24), then the server:
+
+```sh
+cd web/admin && npm ci && npm run build && cd ../..   # writes internal/adminui/dist
+go build ./cmd/yomi-server
+```
+
+`go build` also works without Node: the server then embeds a placeholder page that says the UI
+has not been built, and the admin API works as usual. The build overwrites the committed
+placeholder `internal/adminui/dist/index.html`; do not commit that change (`git checkout
+internal/adminui/dist/index.html` restores it). For work on the UI, `npm run dev` in `web/admin`
+starts Vite with `/admin/api` proxied to a server on `127.0.0.1:8096`; `npm test` and
+`npm run typecheck` check it. Run the server with the environment variables
 below. ffmpeg and ffprobe (version ≥ 6.1) must then be in the `PATH` or be pointed to with
 `YOMI_FFMPEG` and `YOMI_FFPROBE`.
 
@@ -249,7 +263,7 @@ be checked on the real server:
 | Port | Protocol | Use |
 |------|----------|-----|
 | 8443 | https (http with a custom URL) | TV API `/api/v1/...` |
-| 8096 | http | admin API `/admin/api/v1/...` (only use it on your home network) |
+| 8096 | http | admin web UI `/admin/` and admin API `/admin/api/v1/...` (only use it on your home network) |
 
 | Path in the container | Content |
 |-----------------------|---------|

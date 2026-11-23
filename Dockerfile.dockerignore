@@ -8,3 +8,5 @@
 **/*.db-*
 yomi-server/yomi-server
 yomi-connect/deploy
+**/node_modules
+yomi-server/internal/adminui/dist/assets
