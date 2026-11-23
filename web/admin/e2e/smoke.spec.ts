@@ -1,0 +1,132 @@
+// The whole admin UI against the real server: first start, signing in and
+// out, a profile with an age limit, pairing a TV with a local code, and a
+// second administrator who must change the temporary password.
+import { expect, test, type Page } from "@playwright/test";
+import { skipReason, startServer, type RunningServer } from "./server";
+
+const reason = skipReason();
+test.skip(reason !== undefined, reason ?? "");
+test.describe.configure({ mode: "serial" });
+
+let server: RunningServer;
+
+test.beforeAll(async () => {
+  test.setTimeout(180_000);
+  server = await startServer();
+});
+
+test.afterAll(async () => {
+  await server?.stop();
+});
+
+async function signIn(page: Page, username: string, password: string) {
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+  await page.getByLabel("Username").fill(username);
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+}
+
+async function signOut(page: Page) {
+  await page.getByRole("navigation", { name: "Administration" }).getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/admin\/signin$/);
+}
+
+async function goTo(page: Page, section: string) {
+  await page.getByRole("navigation", { name: "Administration" }).getByRole("link", { name: section }).click();
+  await expect(page.getByRole("heading", { level: 1, name: section })).toBeVisible();
+}
+
+async function tvPost<T>(path: string, body: unknown): Promise<T> {
+  const res = await fetch(`${server.tvAPI}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  expect(res.status, `POST ${path}`).toBe(200);
+  return (await res.json()) as T;
+}
+
+test("first start, profiles, pairing and a second administrator", async ({ page }) => {
+  const password = "first-admin-password";
+
+  // First start: account.
+  await page.goto(server.adminURL);
+  await expect(page).toHaveURL(/\/admin\/setup$/);
+  await expect(page.getByRole("heading", { name: "Welcome to Yomi" })).toBeVisible();
+  await page.getByLabel("Server name").fill("Home");
+  await page.getByLabel("Username").fill("jesse");
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await page.getByLabel("Repeat password").fill(password);
+  await page.getByRole("button", { name: "Create account and continue" }).click();
+
+  // First start: a library, chosen in the folder browser.
+  await expect(page).toHaveURL(/\/admin\/setup\/library$/);
+  const folders = page.getByRole("group", { name: /^Folders in / });
+  await folders.getByRole("button", { name: /^Movies/ }).click();
+  await expect(page.getByLabel("Folder", { exact: true })).toHaveValue(`${server.mediaDir}/Movies`);
+  await page.getByRole("button", { name: "Add and scan" }).click();
+  const added = page.getByRole("region", { name: "Added" });
+  await expect(added).toContainText(`${server.mediaDir}/Movies`);
+  await expect(added).toContainText("1 title", { timeout: 30_000 });
+
+  // "Later" on the library and TV steps leads to the overview.
+  await page.getByRole("link", { name: "Do this later" }).click();
+  await expect(page).toHaveURL(/\/admin\/setup\/tv$/);
+  await page.getByRole("button", { name: "Do this later" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Library", exact: true })).toContainText("1 movie", { timeout: 30_000 });
+
+  // Sign out and in again.
+  await signOut(page);
+  await signIn(page, "jesse", password);
+  await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
+
+  // Profiles: one with age limit 12.
+  await goTo(page, "Profiles");
+  await page.getByRole("main").getByRole("button", { name: "Add profile" }).click();
+  const profileDialog = page.getByRole("dialog", { name: "Add profile" });
+  await profileDialog.getByLabel("Name").fill("Kids");
+  await profileDialog.getByLabel("Age limit").selectOption({ label: "Up to 12 years" });
+  await profileDialog.getByRole("button", { name: "Add profile" }).click();
+  await expect(profileDialog).toBeHidden();
+  const kids = page.getByRole("listitem").filter({ hasText: "Kids" });
+  await expect(kids).toContainText("up to 12");
+
+  // Devices: a TV asks for a local code, the admin claims it, the TV
+  // exchanges it for a token and shows up as paired.
+  const { code } = await tvPost<{ code: string }>("/devices/request", { deviceName: "Living room" });
+  await goTo(page, "Devices");
+  await page.getByLabel("Character 1 of 6").fill(code);
+  await page.getByRole("button", { name: "Pair", exact: true }).click();
+  await expect(page.getByText("Code accepted. Waiting for the TV to connect…")).toBeVisible();
+  const { deviceToken } = await tvPost<{ deviceToken: string }>("/devices/exchange", { code, deviceName: "Living room" });
+  expect(deviceToken).toBeTruthy();
+  await expect(page.getByText("Paired: Living room")).toBeVisible();
+  await expect(page.getByRole("list", { name: "Paired devices" })).toContainText("Living room");
+
+  // Administrators: add one and read the temporary password.
+  await goTo(page, "Administrators");
+  await page.getByRole("main").getByRole("button", { name: "Add administrator" }).click();
+  const addDialog = page.getByRole("dialog", { name: "Add administrator" });
+  await addDialog.getByLabel("Username").fill("anna");
+  await addDialog.getByRole("button", { name: "Add", exact: true }).click();
+  const tempDialog = page.getByRole("dialog", { name: "Temporary password" });
+  const tempPassword = await tempDialog.getByRole("textbox", { name: "Temporary password" }).inputValue();
+  expect(tempPassword.length).toBeGreaterThanOrEqual(8);
+  await tempDialog.getByRole("button", { name: "Done" }).click();
+  await expect(tempDialog).toBeHidden();
+  await expect(page.getByRole("main")).toContainText("anna");
+
+  // The new administrator signs in and must choose a password first.
+  await signOut(page);
+  await signIn(page, "anna", tempPassword);
+  await expect(page).toHaveURL(/\/admin\/password$/);
+  await expect(page.getByRole("heading", { name: "Choose a new password" })).toBeVisible();
+  await page.getByLabel("Temporary password").fill(tempPassword);
+  await page.getByLabel("New password", { exact: true }).fill("annas-own-password");
+  await page.getByLabel("Repeat new password").fill("annas-own-password");
+  await page.getByRole("button", { name: "Change password" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Administration" })).toContainText("anna");
+  await expect(page.getByRole("region", { name: "Library", exact: true })).toContainText("1 movie");
+});
