@@ -32,6 +32,15 @@ for dir in /config /transcode; do
 	fi
 done
 
+# The database holds password hashes and session tokens: owner only. umask
+# makes a new database (and its -wal/-shm files, which SQLite creates with
+# the database's mode) start that way; chmod fixes ones made by older
+# versions with 0644.
+umask 077
+for f in /config/yomi.db /config/yomi.db-wal /config/yomi.db-shm; do
+	if [ -e "$f" ]; then chmod 600 "$f"; fi
+done
+
 groups=""
 for dev in /dev/dri/renderD* /dev/dri/card*; do
 	[ -e "$dev" ] || continue
