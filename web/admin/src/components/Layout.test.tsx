@@ -137,6 +137,20 @@ describe("Layout at 1280 px", () => {
     expect(screen.getByRole("link", { name: "Skip to content" }).getAttribute("href")).toBe("#main");
     expect(document.getElementById("main")).toBeTruthy();
   });
+
+  it("moves focus to the content without a history entry when the skip link is used", async () => {
+    viewport(1280);
+    const user = userEvent.setup();
+    renderLayout();
+    const before = window.location.href;
+    const length = window.history.length;
+    const skip = screen.getByRole("link", { name: "Skip to content" });
+    skip.focus();
+    await user.keyboard("{Enter}");
+    expect(document.activeElement).toBe(document.getElementById("main"));
+    expect(window.location.href).toBe(before);
+    expect(window.history.length).toBe(length);
+  });
 });
 
 describe("page title and focus", () => {

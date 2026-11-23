@@ -1,10 +1,12 @@
 // Accessibility check with axe against the real server: SignIn, Overview,
 // Profiles (with the "Add profile" dialog open) and Settings, at desktop
 // (1280 px) and phone (390 px) width. Serious and critical violations fail,
-// and so does horizontal scrolling at phone width. All findings of a run are
+// and so do horizontal scrolling at phone width and any console error, page
+// error or CSP violation. All findings of a run are
 // collected (soft assertions), so one failure lists every problem.
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
+import { watchPage } from "./console";
 import { skipReason, startServer, type RunningServer } from "./server";
 
 const reason = skipReason();
@@ -78,6 +80,7 @@ for (const width of [1280, 390]) {
   test(`no serious accessibility problems at ${width} px`, async ({ browser }) => {
     const context = await browser.newContext({ viewport: { width, height: 800 }, locale: "en-US", reducedMotion: "reduce" });
     const page = await context.newPage();
+    const problems = await watchPage(page);
     const url = (path: string) => new URL(path, server.adminURL).toString();
 
     await page.goto(server.adminURL);
@@ -106,6 +109,7 @@ for (const width of [1280, 390]) {
     await expect(page.getByLabel("Server name")).toHaveValue("Home");
     await check(page, width, "Settings");
 
+    expect.soft(problems(), `console errors, page errors or CSP violations at ${width} px`).toEqual([]);
     await context.close();
   });
 }

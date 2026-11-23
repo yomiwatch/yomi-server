@@ -303,6 +303,12 @@ func TestSettingsAndTMDBKey(t *testing.T) {
 	if k := e.api.TMDBKey(); k != "from-connect" {
 		t.Fatalf("after clearing = %q", k)
 	}
+	// The stored custom URL only takes effect after a restart: the
+	// effective one stays the one from startup (none here).
+	s = decodeBody[settingsJSON](t, e.adminDo("GET", "/settings", nil))
+	if s.CustomURL != "https://media.example.com" || s.CustomURLEffective != "" || s.CustomURLSource != "" {
+		t.Fatalf("custom URL = %+v", s)
+	}
 	// The server name appears on the TV.
 	devTok := e.pair("Tv")
 	w = e.do(e.tv, "GET", "/api/v1/server", nil, withBearer(devTok))
@@ -333,5 +339,32 @@ func TestHardwareRetestAndStatus(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("status lacks %s: %s", want, body)
 		}
+	}
+}
+
+// GET /settings reports the custom URL in use since startup and where it
+// came from, next to the stored setting.
+func TestSettingsEffectiveCustomURL(t *testing.T) {
+	e := newEnv(t, func(c *Config) {
+		c.CustomURL, c.CustomURLSource = "https://env.example.org", "env"
+	})
+	s := decodeBody[settingsJSON](t, e.adminDo("GET", "/settings", nil))
+	if s.CustomURL != "" || s.CustomURLEffective != "https://env.example.org" || s.CustomURLSource != "env" {
+		t.Fatalf("env: %+v", s)
+	}
+	w := e.adminDo("GET", "/settings", nil)
+	for _, k := range []string{`"customUrlEffective":`, `"customUrlSource":`} {
+		if !strings.Contains(w.Body.String(), k) {
+			t.Fatalf("missing %s in %s", k, w.Body)
+		}
+	}
+
+	e = newEnv(t, func(c *Config) {
+		c.CustomURL, c.CustomURLSource = "https://tv.example.com", "setting"
+	})
+	wantStatus(t, e.adminDo("PUT", "/settings", map[string]any{"customUrl": "https://tv.example.com"}), 200)
+	s = decodeBody[settingsJSON](t, e.adminDo("GET", "/settings", nil))
+	if s.CustomURL != "https://tv.example.com" || s.CustomURLEffective != "https://tv.example.com" || s.CustomURLSource != "setting" {
+		t.Fatalf("setting: %+v", s)
 	}
 }

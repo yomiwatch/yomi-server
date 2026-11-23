@@ -64,29 +64,29 @@ func transcodeDirError(err error) error {
 	return err
 }
 
-// effectiveCustomURL returns the custom URL: YOMI_CUSTOM_URL (already
-// checked by config.Load) wins, otherwise the custom_url setting from the
-// database. An invalid setting gives "" and an error (to report).
-func effectiveCustomURL(ctx context.Context, d *sql.DB, env string) (string, error) {
+// effectiveCustomURL returns the custom URL and its source: YOMI_CUSTOM_URL
+// (already checked by config.Load, source "env") wins, otherwise the
+// custom_url setting from the database (source "setting"); none gives "", "".
+// An invalid setting gives "", "" and an error (to report).
+func effectiveCustomURL(ctx context.Context, d *sql.DB, env string) (u, source string, err error) {
 	if env != "" {
-		return env, nil
+		return env, "env", nil
 	}
-	var u string
-	err := d.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = 'custom_url'`).Scan(&u)
+	err = d.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = 'custom_url'`).Scan(&u)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
+		return "", "", nil
 	}
 	if err != nil {
-		return "", fmt.Errorf("read setting custom_url: %w", err)
+		return "", "", fmt.Errorf("read setting custom_url: %w", err)
 	}
 	u = strings.TrimSpace(u)
 	if u == "" {
-		return "", nil
+		return "", "", nil
 	}
 	if err := protocol.ValidCustomURL(u, connect.Zone); err != nil {
-		return "", fmt.Errorf("custom URL %q from the settings is invalid: %v", u, err)
+		return "", "", fmt.Errorf("custom URL %q from the settings is invalid: %v", u, err)
 	}
-	return u, nil
+	return u, "setting", nil
 }
 
 var dockerBridgeNet = netip.MustParsePrefix("172.16.0.0/12")

@@ -1,7 +1,9 @@
 // The whole admin UI against the real server: first start, signing in and
 // out, a profile with an age limit, pairing a TV with a local code, and a
-// second administrator who must change the temporary password.
+// second administrator who must change the temporary password, and the skip
+// link. Any console error, page error or CSP violation fails it.
 import { expect, test, type Page } from "@playwright/test";
+import { watchPage } from "./console";
 import { skipReason, startServer, type RunningServer } from "./server";
 
 const reason = skipReason();
@@ -48,6 +50,7 @@ async function tvPost<T>(path: string, body: unknown): Promise<T> {
 
 test("first start, profiles, pairing and a second administrator", async ({ page }) => {
   const password = "first-admin-password";
+  const problems = await watchPage(page);
 
   // First start: account.
   await page.goto(server.adminURL);
@@ -129,4 +132,13 @@ test("first start, profiles, pairing and a second administrator", async ({ page 
   await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Administration" })).toContainText("anna");
   await expect(page.getByRole("region", { name: "Library", exact: true })).toContainText("1 movie");
+
+  // The skip link moves focus to the content (the router alone would only scroll).
+  const before = page.url();
+  await page.getByRole("link", { name: "Skip to content" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#main")).toBeFocused();
+  expect(page.url()).toBe(before);
+
+  expect(problems(), "console errors, page errors or CSP violations").toEqual([]);
 });

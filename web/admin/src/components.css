@@ -1269,6 +1269,11 @@
   min-width: 0;
 }
 
+.folder-head > .btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .folder-crumbs ol {
   list-style: none;
   margin: 0;

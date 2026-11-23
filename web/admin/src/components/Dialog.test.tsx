@@ -120,3 +120,20 @@ describe("Dialog nested", () => {
     expect(document.activeElement).toBe(document.getElementById("main"));
   });
 });
+
+describe("Dialog footer", () => {
+  it("builds the footer once", () => {
+    let built = 0;
+    function Footer() {
+      built++;
+      return <button type="button">Save</button>;
+    }
+    render(() => (
+      <Dialog open title="Edit profile" onClose={() => {}} footer={<Footer />}>
+        <input aria-label="Name" />
+      </Dialog>
+    ));
+    expect(screen.getAllByRole("button", { name: "Save" })).toHaveLength(1);
+    expect(built).toBe(1);
+  });
+});

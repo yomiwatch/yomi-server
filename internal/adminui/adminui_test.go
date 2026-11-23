@@ -32,6 +32,10 @@ func wantSecurityHeaders(t *testing.T, path string, w *httptest.ResponseRecorder
 	if got := w.Header().Get("X-Content-Type-Options"); got != "nosniff" {
 		t.Errorf("%s: X-Content-Type-Options = %q", path, got)
 	}
+	// TMDB posters are loaded cross-origin: the LAN address must not leak.
+	if got := w.Header().Get("Referrer-Policy"); got != "no-referrer" {
+		t.Errorf("%s: Referrer-Policy = %q", path, got)
+	}
 }
 
 func TestUIServesIndexForAppRoutes(t *testing.T) {

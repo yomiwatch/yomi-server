@@ -49,10 +49,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function renderBrowser(initial = "") {
+function renderBrowser(initial = "", ignorePath?: string) {
   const [value, setValue] = createSignal(initial);
   const onChange = vi.fn((p: string) => setValue(p));
-  render(() => <FolderBrowser value={value()} onChange={onChange} />);
+  render(() => <FolderBrowser value={value()} onChange={onChange} ignorePath={ignorePath} />);
   return { value, onChange, user: userEvent.setup() };
 }
 
@@ -110,5 +110,29 @@ describe("FolderBrowser", () => {
     renderBrowser("/mnt/user/films");
     expect(await screen.findByRole("button", { name: /^films/ })).toBeTruthy();
     await waitFor(() => expect(requested).not.toContain("/mnt/user/films"));
+  });
+
+  it("does not mark the edited library's own folder or folders inside it as in use", async () => {
+    listings["/media/kids"] = {
+      path: "/media/kids",
+      parent: "/media",
+      folders: [folder("Cartoons", "/media/kids", { videoFiles: 3, inUse: true })],
+      truncated: false,
+    };
+    const { user, onChange } = renderBrowser("", "/media/kids");
+    const kids = await screen.findByRole("button", { name: /kids/ });
+    expect((kids as HTMLButtonElement).disabled).toBe(false);
+    expect(within(kids).queryByText("In use")).toBeNull();
+    await user.click(kids);
+    expect(onChange).toHaveBeenCalledWith("/media/kids");
+    const cartoons = await screen.findByRole("button", { name: /Cartoons/ });
+    expect((cartoons as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("chooses the shown folder with Use this folder", async () => {
+    const { user, onChange } = renderBrowser();
+    await screen.findByRole("button", { name: /films/ });
+    await user.click(screen.getByRole("button", { name: "Use this folder" }));
+    expect(onChange).toHaveBeenCalledWith("/media");
   });
 });

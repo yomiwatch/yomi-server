@@ -148,12 +148,13 @@ export default function Account() {
             <ul class="session-list">
               <For each={list()}>
                 {(s) => {
-                  const name = describeUserAgent(s.userAgent);
+                  // A function, so the text follows a language switch.
+                  const name = () => describeUserAgent(s.userAgent);
                   return (
                     <li class="row">
                       <span class="row-main row-title">
                         <span>
-                          {name}
+                          {name()}
                           <Show when={s.current}>
                             {" "}
                             <span class="badge">{t("account.thisDevice")}</span>
@@ -167,7 +168,7 @@ export default function Account() {
                         <Button
                           size="sm"
                           variant="danger"
-                          aria-label={t("account.signOutSession", { name })}
+                          aria-label={t("account.signOutSession", { name: name() })}
                           busy={endingId() === s.id}
                           onClick={() => void signOutSession(s.id)}
                         >

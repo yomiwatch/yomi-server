@@ -121,13 +121,50 @@ describe("Overview", () => {
     expect(screen.queryByText("Everything works")).toBeNull();
   });
 
-  it("shows Own address with the custom URL host when Yomi Connect is off", async () => {
+  it("shows the custom URL in effect with its host when Yomi Connect is off", async () => {
     status = { ...idle, connect: null };
-    routes["GET /settings"] = () => [200, { serverName: "Thuisserver", customUrl: "https://yomi.example.org/", onboardingDone: true }];
+    routes["GET /settings"] = () => [
+      200,
+      { serverName: "Thuisserver", customUrl: "", customUrlEffective: "https://yomi.example.org/", customUrlSource: "env", onboardingDone: true },
+    ];
     start();
     const connect = await screen.findByRole("region", { name: "Pairing service" });
-    expect(await within(connect).findByText("Own address")).toBeTruthy();
+    expect(await within(connect).findByText("Not used (own address)")).toBeTruthy();
     expect(await within(connect).findByText("yomi.example.org")).toBeTruthy();
+  });
+
+  it("ignores a stored custom URL that is not in effect yet", async () => {
+    status = { ...idle, connect: null };
+    routes["GET /settings"] = () => [
+      200,
+      { serverName: "Thuisserver", customUrl: "https://yomi.example.org/", customUrlEffective: "", customUrlSource: "", onboardingDone: true },
+    ];
+    start();
+    const connect = await screen.findByRole("region", { name: "Pairing service" });
+    await waitFor(() => expect(calls).toContain("GET /settings"));
+    expect(await within(connect).findByText("Not used")).toBeTruthy();
+    expect(within(connect).queryByText("yomi.example.org")).toBeNull();
+  });
+
+  it("does not show a missing registration as a problem while an own address is in effect", async () => {
+    status = { ...idle, connect: { ...idle.connect!, registered: false, hostname: "", lastError: "register_failed" } };
+    routes["GET /settings"] = () => [
+      200,
+      { serverName: "Thuisserver", customUrl: "https://yomi.example.org/", customUrlEffective: "https://yomi.example.org/", customUrlSource: "setting", onboardingDone: true },
+    ];
+    start();
+    const connect = await screen.findByRole("region", { name: "Pairing service" });
+    expect(await within(connect).findByText("Not used (own address)")).toBeTruthy();
+    expect(within(connect).getByText("yomi.example.org")).toBeTruthy();
+    expect(within(connect).queryByText("Connection problem")).toBeNull();
+  });
+
+  it("says the hardware is unknown until it is known", async () => {
+    status = { ...idle, hardware: { kind: "", h264: false, hevc: false, speed4K: 0, mode: "auto" } };
+    start();
+    const hw = await screen.findByRole("region", { name: "Transcoding" });
+    expect(within(hw).getByText("Unknown")).toBeTruthy();
+    expect(within(hw).queryByText("CPU")).toBeNull();
   });
 
   it("shows Not used without Yomi Connect and without a custom URL", async () => {
@@ -220,7 +257,7 @@ describe("Overview", () => {
     let settingsOk = false;
     routes["GET /settings"] = () =>
       settingsOk
-        ? [200, { serverName: "Thuisserver", customUrl: "https://yomi.example.org/", onboardingDone: true }]
+        ? [200, { serverName: "Thuisserver", customUrl: "", customUrlEffective: "https://yomi.example.org/", customUrlSource: "env", onboardingDone: true }]
         : [500, { error: "boom", code: "internal_error" }];
     start();
     const connect = await screen.findByRole("region", { name: "Pairing service" });

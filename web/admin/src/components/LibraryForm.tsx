@@ -127,6 +127,7 @@ export default function LibraryForm(props: LibraryFormProps) {
         />
         <FolderBrowser
           value={path()}
+          ignorePath={initial?.path}
           onChange={(p) => {
             setPath(p);
             setCheck(undefined);

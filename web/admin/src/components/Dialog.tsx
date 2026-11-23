@@ -7,7 +7,7 @@
 // With nested dialogs (a ConfirmDialog over a Dialog) only the topmost one
 // reacts to keys; when it closes, focus returns to its opener, or to #main
 // when the opener is gone.
-import { createUniqueId, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { children, createUniqueId, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
 import { t } from "../i18n";
 import Icon from "./Icon";
@@ -70,6 +70,9 @@ function Panel(props: DialogProps) {
     });
   }
 
+  // Resolved once: reading props.footer twice would build it twice.
+  const footer = children(() => props.footer);
+
   onMount(() => {
     stack.push(panel);
     if (stack.length === 1) document.body.classList.add("dialog-open");
@@ -111,8 +114,8 @@ function Panel(props: DialogProps) {
           <div ref={body} class="dialog-body">
             {props.children}
           </div>
-          <Show when={props.footer}>
-            <footer class="dialog-footer">{props.footer}</footer>
+          <Show when={footer()}>
+            <footer class="dialog-footer">{footer()}</footer>
           </Show>
         </section>
       </div>

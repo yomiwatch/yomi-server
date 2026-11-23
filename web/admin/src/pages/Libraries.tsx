@@ -294,8 +294,6 @@ export default function Libraries() {
     void refreshStatus();
   }
 
-  // The deep link: open "Edit title" for ?item=<id>, from the unrecognised
-  // list or else fetched by itself.
   // The deep link: scroll to the unrecognised files for #unmatched, and open
   // "Edit title" for ?item=<id>, from that list or else fetched by itself.
   // A title that is gone (or no movie or series) gets a notice instead, and

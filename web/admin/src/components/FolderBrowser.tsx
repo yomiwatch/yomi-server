@@ -2,7 +2,9 @@
 // library folder. It starts at `value` when that is inside the media
 // folder, else at the media folder itself. Clicking a folder opens it and
 // makes it the value; the breadcrumb leads back up. Folders that are (in or
-// around) a library already, or that the server can't read, can't be chosen.
+// around) a library already, or that the server can't read, can't be chosen;
+// when editing a library, `ignorePath` (its own folder) and the folders inside
+// it don't count as in use. "Use this folder" chooses the shown folder itself.
 // After a navigation by the user, the focus moves to the first folder of the
 // new listing (the list itself when none can be chosen) and the folder is
 // announced; the initial load leaves the focus alone.
@@ -19,6 +21,8 @@ export interface FolderBrowserProps {
   /** The chosen folder (absolute path). */
   value: string;
   onChange(path: string): void;
+  /** The folder of the library being edited: it and its subfolders are not "in use". */
+  ignorePath?: string;
 }
 
 /** Whether `path` is `root` or a folder inside it. */
@@ -48,9 +52,9 @@ function fetchListing(path?: string): Promise<FolderListing> {
   return api<FolderListing>("GET", path === undefined ? "/folders" : `/folders?path=${encodeURIComponent(path)}`);
 }
 
-function countText(f: Folder): string {
+function countText(f: Folder, inUse: boolean): string {
   if (f.unreadable) return t("folders.unreadable");
-  if (f.inUse) return t("folders.inUse");
+  if (inUse) return t("folders.inUse");
   if (f.videoFiles > 0) return t("folders.videoFiles", { count: f.videoFiles, n: f.videoFilesCapped ? `${f.videoFiles}+` : f.videoFiles });
   if (f.subfolders > 0) return t("folders.subfolders", { count: f.subfolders, n: f.subfolders });
   return t("folders.empty");
@@ -123,6 +127,9 @@ export default function FolderBrowser(props: FolderBrowserProps) {
     }
   });
 
+  /** Whether `f` is in use by a library other than the one being edited. */
+  const inUse = (f: Folder) => f.inUse && !(props.ignorePath && isInside(f.path, props.ignorePath));
+
   function choose(f: Folder) {
     props.onChange(f.path);
     void navigate(f.path);
@@ -154,6 +161,13 @@ export default function FolderBrowser(props: FolderBrowserProps) {
         <Show when={loading()}>
           <Spinner size={16} label={t("common.loading")} />
         </Show>
+        <Show when={listing()}>
+          {(l) => (
+            <Button size="sm" onClick={() => props.onChange(l().path)}>
+              {t("folders.useThis")}
+            </Button>
+          )}
+        </Show>
       </div>
       <Show when={error()}>
         {(e) => (
@@ -174,12 +188,12 @@ export default function FolderBrowser(props: FolderBrowserProps) {
                   type="button"
                   class="folder-row"
                   classList={{ "folder-row-chosen": f.path === props.value }}
-                  disabled={f.inUse || f.unreadable}
+                  disabled={inUse(f) || f.unreadable}
                   onClick={() => choose(f)}
                 >
                   <Icon name="folder" size={18} />
                   <span class="folder-name">{f.name}</span>
-                  <span class="folder-meta">{countText(f)}</span>
+                  <span class="folder-meta">{countText(f, inUse(f))}</span>
                 </button>
               )}
             </For>

@@ -1,7 +1,8 @@
 // Settings (canvas "BeheerInstellingen"): general, TMDB and transcoding
 // share one Save that sends only the changed fields; the address and
 // pairing service section saves on its own (it takes effect after a
-// restart) and shows the Yomi Connect status from GET /status.
+// restart) and shows the Yomi Connect status from GET /status. A custom URL
+// from YOMI_CUSTOM_URL wins over the setting and is shown read-only.
 import { createSignal, onMount, Show, type JSX } from "solid-js";
 import { api, ApiError, toApiError } from "../api/client";
 import type { HardwareKind, HardwareResult, Settings as SettingsData, StatusConnect } from "../api/types";
@@ -43,11 +44,18 @@ function RadioCard(props: {
   checked: boolean;
   title: string;
   hint: string;
+  disabled?: boolean;
   onSelect: () => void;
 }): JSX.Element {
   return (
     <label class="radio-row">
-      <input type="radio" name={props.name} checked={props.checked} onChange={() => props.onSelect()} />
+      <input
+        type="radio"
+        name={props.name}
+        checked={props.checked}
+        disabled={props.disabled}
+        onChange={() => props.onSelect()}
+      />
       <span class="radio-text">
         <span class="radio-title">{props.title}</span>
         <span class="radio-hint">{props.hint}</span>
@@ -70,6 +78,7 @@ export default function Settings() {
   const [maxText, setMaxText] = createSignal("");
   const [useDocker, setUseDocker] = createSignal(false);
   const [maxError, setMaxError] = createSignal("");
+  const [tmdbKeyEmpty, setTmdbKeyEmpty] = createSignal(false);
   const [saved, setSaved] = createSignal(false);
 
   // TMDB own key removal.
@@ -90,19 +99,38 @@ export default function Settings() {
     setLanguage(s.language);
     setTmdbChoice(s.hasOwnTmdbKey ? "own" : "default");
     setTmdbKey("");
+    setTmdbKeyEmpty(false);
     setHardwareMode(s.hardwareMode);
     setMaxText(String(s.maxTranscodes));
     setUseDocker(false);
     setMaxError("");
   }
 
+  /** Whether the custom URL comes from YOMI_CUSTOM_URL (not changeable here). */
+  const addressFromEnv = () => settings()?.customUrlSource === "env";
+
+  /** Puts the address section's state in the form. */
+  function fillAddress(s: SettingsData) {
+    const url = s.customUrlSource === "env" ? s.customUrlEffective : s.customUrl;
+    setOwnAddress(url !== "");
+    setCustomUrl(url);
+  }
+
+  /** The stored address differs from the one in use: a restart is pending. */
+  const restartPending = () => {
+    const s = settings();
+    return !!s && s.customUrlSource !== "env" && s.customUrl !== s.customUrlEffective;
+  };
+
+  /** A custom URL is in use, so Yomi Connect not being registered is expected. */
+  const ownAddressInEffect = () => (settings()?.customUrlEffective ?? "") !== "";
+
   async function load() {
     setLoadError(undefined);
     try {
       const s = await api<SettingsData>("GET", "/settings");
       fill(s);
-      setOwnAddress(s.customUrl !== "");
-      setCustomUrl(s.customUrl);
+      fillAddress(s);
     } catch (e) {
       setLoadError(toApiError(e));
     }
@@ -147,6 +175,12 @@ export default function Settings() {
       return;
     }
     setMaxError("");
+    // "Own key" with an empty field (and none saved) is a mistake, not a no-op.
+    if (tmdbChoice() === "own" && !s.hasOwnTmdbKey && tmdbKey().trim() === "") {
+      setTmdbKeyEmpty(true);
+      save.reset();
+      return;
+    }
     if (Object.keys(c).length === 0) {
       setSaved(true);
       return;
@@ -190,8 +224,14 @@ export default function Settings() {
     if (settings()?.hasOwnTmdbKey) setTmdbChoice("own");
   }
 
-  const tmdbDefaultTitle = () =>
-    settings()?.tmdbKeySource === "connect" ? t("settings.tmdbConnect") : t("settings.tmdbBuiltin");
+  /** The non-own choice: the key Yomi Connect or the build provides, or none. */
+  const tmdbDefault = () => {
+    const s = settings();
+    if (s?.tmdbKeySource === "connect") return { title: t("settings.tmdbConnect"), hint: t("settings.tmdbBuiltinHint") };
+    if (s?.tmdbKeySource === "") return { title: t("settings.tmdbNone"), hint: t("settings.tmdbNoneHint") };
+    // "builtin", or "own" (the fallback behind an own key isn't reported).
+    return { title: t("settings.tmdbBuiltin"), hint: t("settings.tmdbBuiltinHint") };
+  };
 
   const tmdbSourceText = () => {
     const src = settings()?.tmdbKeySource ?? "";
@@ -232,8 +272,7 @@ export default function Settings() {
   const saveAddress = createAction(async (url: string) => {
     const s = await api<SettingsData>("PUT", "/settings", { customUrl: url });
     setSettings(s);
-    setCustomUrl(s.customUrl);
-    setOwnAddress(s.customUrl !== "");
+    fillAddress(s);
     setAddressSaved(true);
     // The pairing status below depends on the address.
     void refreshStatus();
@@ -245,6 +284,7 @@ export default function Settings() {
 
   async function onSaveAddress(e: SubmitEvent) {
     e.preventDefault();
+    if (addressFromEnv()) return;
     setAddressSaved(false);
     const url = ownAddress() ? customUrl().trim() : "";
     setAddressEmpty(ownAddress() && url === "");
@@ -262,8 +302,12 @@ export default function Settings() {
     return e?.code === "invalid_custom_url" && e.message !== e.code ? e.message : undefined;
   };
 
+  /** Yomi Connect is off or unregistered while an own address is in use. */
+  const connectUnused = (c: StatusConnect | null) => (!c || !c.registered) && ownAddressInEffect();
+
   const connectState = (c: StatusConnect | null): { text: string; problem: boolean } => {
-    if (!c) return { text: settings()?.customUrl ? t("settings.ownAddressInUse") : t("settings.notUsed"), problem: false };
+    if (connectUnused(c)) return { text: t("settings.connectOwnAddress"), problem: false };
+    if (!c) return { text: t("settings.notUsed"), problem: false };
     if (c.lastError) return { text: t("settings.connectProblem"), problem: true };
     return c.registered ? { text: t("settings.connected"), problem: false } : { text: t("settings.notRegistered"), problem: true };
   };
@@ -322,8 +366,8 @@ export default function Settings() {
                   <RadioCard
                     name="tmdb"
                     checked={tmdbChoice() === "default"}
-                    title={tmdbDefaultTitle()}
-                    hint={t("settings.tmdbBuiltinHint")}
+                    title={tmdbDefault().title}
+                    hint={tmdbDefault().hint}
                     onSelect={() => chooseTmdb("default")}
                   />
                   <RadioCard
@@ -343,8 +387,11 @@ export default function Settings() {
                       label={t("settings.tmdbKey")}
                       hint={s().hasOwnTmdbKey ? t("settings.tmdbKeySaved") : undefined}
                       value={tmdbKey()}
-                      error={fieldError("tmdbKey")}
-                      onInput={(e) => setTmdbKey(e.currentTarget.value)}
+                      error={tmdbKeyEmpty() ? t("settings.tmdbKeyEmpty") : fieldError("tmdbKey")}
+                      onInput={(e) => {
+                        setTmdbKey(e.currentTarget.value);
+                        setTmdbKeyEmpty(false);
+                      }}
                     />
                     <Show when={s().hasOwnTmdbKey}>
                       <div>
@@ -446,6 +493,7 @@ export default function Settings() {
                   checked={!ownAddress()}
                   title={t("settings.addressAuto")}
                   hint={t("settings.addressAutoHint")}
+                  disabled={addressFromEnv()}
                   onSelect={() => {
                     setOwnAddress(false);
                     setAddressEmpty(false);
@@ -456,6 +504,7 @@ export default function Settings() {
                   checked={ownAddress()}
                   title={t("settings.addressOwn")}
                   hint={t("settings.addressOwnHint")}
+                  disabled={addressFromEnv()}
                   onSelect={() => setOwnAddress(true)}
                 />
               </div>
@@ -467,6 +516,8 @@ export default function Settings() {
                   placeholder={t("settings.customUrlPlaceholder")}
                   value={customUrl()}
                   disabled={!ownAddress()}
+                  readOnly={addressFromEnv()}
+                  hint={addressFromEnv() ? t("settings.customUrlFromEnv") : undefined}
                   error={addressEmpty() ? t("settings.customUrlEmpty") : saveAddress.error() && errorText(saveAddress.error()!)}
                   onInput={(e) => {
                     setCustomUrl(e.currentTarget.value);
@@ -478,12 +529,17 @@ export default function Settings() {
                 </Show>
               </div>
               <div class="form-actions">
-                <Button type="submit" busy={saveAddress.pending()}>
+                <Button type="submit" busy={saveAddress.pending()} disabled={addressFromEnv()}>
                   {t("settings.saveAddress")}
                 </Button>
-                <Show when={addressSaved() && !saveAddress.pending()}>
-                  <span class="success-text" role="status">
+                <Show when={!saveAddress.pending() && restartPending()}>
+                  <span class="field-hint" role="status">
                     {t("settings.addressRestart")}
+                  </span>
+                </Show>
+                <Show when={addressSaved() && !saveAddress.pending() && !restartPending()}>
+                  <span class="success-text" role="status">
+                    {t("settings.saved")}
                   </span>
                 </Show>
               </div>
@@ -492,9 +548,11 @@ export default function Settings() {
                 {(st) => {
                   const c = () => st().connect;
                   const state = () => connectState(c());
+                  const unused = () => connectUnused(c());
                   const address = () => {
                     const x = c();
-                    return x ? x.hostname || x.address : settings()?.customUrl ?? "";
+                    if (unused()) return settings()?.customUrlEffective ?? "";
+                    return x ? x.hostname || x.address : "";
                   };
                   return (
                     <dl class="settings-status">
@@ -509,7 +567,7 @@ export default function Settings() {
                           <code class="settings-code">{address()}</code>
                         </dd>
                       </Show>
-                      <Show when={c()}>
+                      <Show when={!unused() && c()}>
                         {(x) => (
                           <>
                             <dt>{t("settings.certificate")}</dt>

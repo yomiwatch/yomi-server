@@ -341,6 +341,14 @@ describe("my account", () => {
     expect(screen.getByRole("option", { name: "Nederlands" }).getAttribute("lang")).toBe("nl");
   });
 
+  it("describes the sessions in the language chosen on the page", async () => {
+    const user = start("/admin/account");
+    await screen.findByText("Chrome on Mac");
+    await user.selectOptions(screen.getByLabelText("Language of the admin pages"), "nl");
+    expect(await screen.findByText("Chrome op Mac")).toBeTruthy();
+    expect(screen.queryByText("Chrome on Mac")).toBeNull();
+  });
+
   it("signs out one other session", async () => {
     routes["DELETE /me/sessions/8"] = () => [204];
     const user = start("/admin/account");

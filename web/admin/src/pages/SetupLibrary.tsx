@@ -79,7 +79,7 @@ export default function SetupLibrary() {
       xwide
       title={t("setupLibrary.title")}
       intro={t("setupLibrary.intro")}
-      note={t("setupLibrary.note")}
+      note={libraries().length > 0 ? t("setupLibrary.note") : undefined}
       footer={
         <>
           <A href="/setup/tv" class="link-quiet">

@@ -457,7 +457,11 @@ type settingsJSON struct {
 	Language      string `json:"language"`
 	HasOwnTMDBKey bool   `json:"hasOwnTmdbKey"`
 	TMDBKeySource string `json:"tmdbKeySource"` // "own", "connect", "builtin" or ""
-	CustomURL     string `json:"customUrl"`
+	CustomURL     string `json:"customUrl"`     // stored setting (takes effect after a restart)
+	// CustomURLEffective is the custom URL in use since startup ("" if none);
+	// CustomURLSource says where it came from: "env", "setting" or "".
+	CustomURLEffective string `json:"customUrlEffective"`
+	CustomURLSource    string `json:"customUrlSource"`
 
 	HardwareMode        string `json:"hardwareMode"`        // "auto" or "cpu"
 	MaxTranscodes       int    `json:"maxTranscodes"`       // effective limit
@@ -495,7 +499,10 @@ func (a *API) effectiveMaxTranscodes(ctx context.Context) (int, string) {
 func (a *API) currentSettings(r *http.Request) settingsJSON {
 	ctx := r.Context()
 	s := settingsJSON{ServerName: a.serverName(ctx), Language: a.setting(ctx, "language"),
-		CustomURL: a.setting(ctx, "custom_url")}
+		CustomURL: a.setting(ctx, "custom_url"), CustomURLEffective: a.cfg.CustomURL}
+	if s.CustomURLEffective != "" {
+		s.CustomURLSource = a.cfg.CustomURLSource
+	}
 	if s.Language == "" {
 		s.Language = "nl-NL"
 	}

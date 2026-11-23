@@ -227,7 +227,12 @@ export interface Settings {
   language: string;
   hasOwnTmdbKey: boolean;
   tmdbKeySource: "own" | "connect" | "builtin" | "";
+  /** The stored setting; takes effect after a restart. */
   customUrl: string;
+  /** The custom URL in use since startup ("" if none). */
+  customUrlEffective: string;
+  /** Where customUrlEffective came from: YOMI_CUSTOM_URL ("env") or the setting. */
+  customUrlSource: "env" | "setting" | "";
   hardwareMode: HardwareMode;
   /** Effective limit. */
   maxTranscodes: number;
@@ -266,7 +271,8 @@ export interface Watching {
 }
 
 export interface StatusHardware {
-  kind: HardwareKind;
+  /** "" until the hardware has been detected. */
+  kind: HardwareKind | "";
   h264: boolean;
   hevc: boolean;
   speed4K: number;

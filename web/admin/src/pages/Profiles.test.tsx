@@ -152,7 +152,8 @@ describe("Profiles", () => {
     const pin = pinInput(dialog, "PIN");
     expect(pin.type).toBe("password");
     expect(pin.getAttribute("inputmode")).toBe("numeric");
-    expect(pin.getAttribute("autocomplete")).toBe("new-password");
+    expect(pin.getAttribute("autocomplete")).toBe("one-time-code");
+    expect(pinInput(dialog, "Repeat PIN").getAttribute("autocomplete")).toBe("one-time-code");
     expect(pin.getAttribute("maxlength")).toBe("4");
     fireEvent.input(pin, { target: { value: "1234" } });
     fireEvent.input(pinInput(dialog, "Repeat PIN"), { target: { value: "1234" } });

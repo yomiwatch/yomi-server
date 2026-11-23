@@ -100,6 +100,8 @@ describe("first start: library", () => {
     ];
     const user = start("/admin/setup/library");
     expect(await screen.findByRole("heading", { name: "Where are your movies and series?" })).toBeTruthy();
+    // Nothing added yet: nothing scans in the background.
+    expect(screen.queryByText("Scanning continues in the background. You can go ahead.")).toBeNull();
     expect((screen.getByLabelText(/Movies/) as HTMLInputElement).checked).toBe(true);
     await user.click(screen.getByLabelText(/Series/));
     await user.click(await screen.findByRole("button", { name: /^series/ }));
@@ -110,6 +112,7 @@ describe("first start: library", () => {
     const addedList = await screen.findByRole("region", { name: "Added" });
     expect(await within(addedList).findByText("Scanning 46%")).toBeTruthy();
     expect(within(addedList).getByText("/media/series")).toBeTruthy();
+    expect(screen.getByText("Scanning continues in the background. You can go ahead.")).toBeTruthy();
   });
 
   it("shows the translated text of path_outside_media and keeps the input", async () => {

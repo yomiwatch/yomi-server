@@ -18,6 +18,8 @@ const baseSettings: Settings = {
   hasOwnTmdbKey: false,
   tmdbKeySource: "builtin",
   customUrl: "",
+  customUrlEffective: "",
+  customUrlSource: "",
   hardwareMode: "auto",
   maxTranscodes: 2,
   maxTranscodesSource: "default",
@@ -275,5 +277,78 @@ describe("Settings", () => {
     start();
     await loaded();
     expect(document.querySelector(".field .field")).toBeNull();
+  });
+});
+
+describe("Settings custom URL in effect", () => {
+  it("shows a custom URL from the environment read-only and disables saving the address", async () => {
+    settings = { ...baseSettings, customUrlEffective: "https://env.example.org", customUrlSource: "env" };
+    routes["GET /status"] = () => [200, { ...status, connect: null }];
+    start();
+    await loaded();
+    expect((screen.getByRole("radio", { name: /Use your own address/ }) as HTMLInputElement).checked).toBe(true);
+    const field = screen.getByLabelText("HTTPS address") as HTMLInputElement;
+    expect(field.value).toBe("https://env.example.org");
+    expect(field.readOnly).toBe(true);
+    expect(screen.getByText("Set in the Docker/Unraid container settings (YOMI_CUSTOM_URL).")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Save address" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("radio", { name: /Automatic \(recommended\)/ }) as HTMLInputElement).disabled).toBe(true);
+    expect(await screen.findByText("Not used (own address)")).toBeTruthy();
+    expect(screen.queryByText("Takes effect after a restart of the server.")).toBeNull();
+  });
+
+  it("says a stored address that differs from the one in use takes effect after a restart", async () => {
+    settings = {
+      ...baseSettings,
+      customUrl: "https://new.example.com",
+      customUrlEffective: "https://old.example.com",
+      customUrlSource: "setting",
+    };
+    start();
+    await loaded();
+    expect((screen.getByLabelText("HTTPS address") as HTMLInputElement).value).toBe("https://new.example.com");
+    expect(screen.getByText("Takes effect after a restart of the server.")).toBeTruthy();
+  });
+
+  it("does not show a missing Yomi Connect registration as a problem while an own address is in effect", async () => {
+    settings = {
+      ...baseSettings,
+      customUrl: "https://tv.example.com",
+      customUrlEffective: "https://tv.example.com",
+      customUrlSource: "setting",
+    };
+    routes["GET /status"] = () => [
+      200,
+      { ...status, connect: { ...status.connect!, registered: false, hostname: "", lastError: "register_failed", lastErrorDetail: "HTTP 502" } },
+    ];
+    start();
+    await loaded();
+    expect(await screen.findByText("Not used (own address)")).toBeTruthy();
+    expect(screen.queryByText("Not registered")).toBeNull();
+    expect(screen.queryByText("Registering with Yomi Connect failed.")).toBeNull();
+    expect(screen.getByText("https://tv.example.com", { selector: "code" })).toBeTruthy();
+    expect(screen.queryByText("Takes effect after a restart of the server.")).toBeNull();
+  });
+});
+
+describe("Settings without a TMDB key", () => {
+  it("does not claim a built-in key works when there is none", async () => {
+    settings = { ...baseSettings, tmdbKeySource: "" };
+    start();
+    await loaded();
+    expect(screen.queryByText("Works right away, nothing to set up.")).toBeNull();
+    expect(screen.queryByRole("radio", { name: /Use the built-in key/ })).toBeNull();
+    expect((screen.getByRole("radio", { name: /No key/ }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByText("No TMDB key available: covers and descriptions are missing. Enter your own key.")).toBeTruthy();
+  });
+
+  it("asks for the key when Own key is chosen with an empty field", async () => {
+    start();
+    await loaded();
+    fireEvent.click(screen.getByRole("radio", { name: /Own key/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Enter your TMDB key.")).toBeTruthy();
+    expect(screen.getByLabelText("TMDB API key").getAttribute("aria-invalid")).toBe("true");
+    expect(calls).not.toContain("PUT /settings");
   });
 });

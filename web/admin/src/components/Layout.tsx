@@ -79,7 +79,16 @@ export default function Layout(props: LayoutProps) {
 
   return (
     <div class="layout" classList={{ "menu-open": menuOpen() }}>
-      <a class="skip-link" href="#main">
+      <a
+        class="skip-link"
+        href="#main"
+        onClick={(e) => {
+          // The router would only scroll to #main; move focus there instead,
+          // without a history entry.
+          e.preventDefault();
+          main.focus();
+        }}
+      >
         {t("nav.skipToContent")}
       </a>
       <Show when={phone()}>

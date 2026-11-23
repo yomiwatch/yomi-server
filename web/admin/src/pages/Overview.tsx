@@ -135,13 +135,14 @@ export default function Overview() {
       const sig = signature(s);
       if (lastSignature !== undefined && sig !== lastSignature) scheduleRecent();
       lastSignature = sig;
-      // Without Yomi Connect the pairing card shows the custom URL's host.
-      if (s.connect === null && !settingsAsked) {
+      // Without (a registered) Yomi Connect the pairing card shows the host
+      // of the custom URL in effect, if any.
+      if ((s.connect === null || !s.connect.registered) && !settingsAsked) {
         settingsAsked = true;
         api<Settings>("GET", "/settings").then(
           (st) => {
             try {
-              setCustomHost(st.customUrl ? new URL(st.customUrl).host : "");
+              setCustomHost(st.customUrlEffective ? new URL(st.customUrlEffective).host : "");
             } catch {
               setCustomHost("");
             }
@@ -181,16 +182,21 @@ export default function Overview() {
     return `${speedText} · ${mode}`;
   };
 
+  /** Yomi Connect is off or unregistered while an own address is in use: not a problem. */
+  const connectUnused = (s: Status) => (!s.connect || !s.connect.registered) && customHost() !== "";
+
   const connectValue = (s: Status) => {
     const c = s.connect;
-    if (!c) return customHost() ? t("overview.ownAddress") : t("overview.notUsed");
+    if (connectUnused(s)) return t("overview.notUsedOwnAddress");
+    if (!c) return t("overview.notUsed");
     if (c.lastError) return t("overview.connectProblem");
     return c.registered ? t("overview.connected") : t("overview.notRegistered");
   };
 
   const connectLines = (s: Status): string[] => {
     const c = s.connect;
-    if (!c) return customHost() ? [customHost()] : [];
+    if (connectUnused(s)) return [customHost()];
+    if (!c) return [];
     const lines: string[] = [];
     if (c.lastError) {
       const key = `overview.connectError.${c.lastError}`;
@@ -252,7 +258,7 @@ export default function Overview() {
               <Card id="ov-watching" title={t("overview.watching")} value={t("common.devices", { count: s().watching?.length ?? 0 })}>
                 <div class="ov-card-sub">{watchingLine(s())}</div>
               </Card>
-              <Card id="ov-hardware" title={t("overview.transcoding")} value={hardwareName(s().hardware?.kind ?? "cpu")}>
+              <Card id="ov-hardware" title={t("overview.transcoding")} value={s().hardware?.kind ? hardwareName(s().hardware.kind) : t("hardware.unknown")}>
                 <div class="ov-card-sub">{hardwareLine(s())}</div>
               </Card>
               <Card id="ov-connect" title={t("overview.pairing")} value={connectValue(s())}>
