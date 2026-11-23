@@ -49,6 +49,8 @@ function Panel(props: DialogProps) {
   // reach the outer one. Only the topmost dialog acts, and it stops the key.
   function onKeyDown(e: KeyboardEvent) {
     if (!isTop()) return;
+    // An element that handles Escape itself (the folder picker) gets it.
+    if (e.key === "Escape" && e.target instanceof Element && e.target.closest("[data-own-escape]")) return;
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();

@@ -5,7 +5,7 @@ import { serverNow } from "./clock";
 import { busyIntervalMs, ensureStatus, idleIntervalMs, latestStatus, refreshStatus, resetStatus, statusError, useStatus } from "./status";
 
 const idle = { version: "1", scans: [], enrichment: { running: false, done: 0, total: 0 } };
-const scanning = { ...idle, scans: [{ libraryId: 1, progress: 0.5 }] };
+const scanning = { ...idle, scans: [{ libraryId: 1, phase: "probing", done: 1, total: 2 }] };
 
 let reply: unknown;
 let polls: number;

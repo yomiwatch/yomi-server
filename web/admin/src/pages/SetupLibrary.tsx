@@ -1,12 +1,14 @@
 // First start, step 2 (canvas "BeheerInstellenBibliotheek"): add one or
-// more libraries. Added libraries are listed with their scan progress
-// (GET /status polling); "Later" and "Next" both go on to the address step.
+// more libraries. Added libraries are listed with their scan phase and
+// progress (GET /status polling, see ScanProgress); "Later" and "Next" both
+// go on to the address step.
 import { A } from "@solidjs/router";
 import { createEffect, createSignal, createUniqueId, For, on, onMount, Show } from "solid-js";
 import { api } from "../api/client";
 import type { Library } from "../api/types";
 import AuthFrame from "../components/AuthFrame";
 import LibraryForm from "../components/LibraryForm";
+import { ProgressBar, scanFraction, scanOf, scanText } from "../components/ScanProgress";
 import { t } from "../i18n";
 import { refreshStatus, useStatus } from "../status";
 
@@ -56,17 +58,9 @@ export default function SetupLibrary() {
     addedHeading?.focus();
   }
 
-  // 0..1 while scanning (null: no progress known yet), undefined when not.
-  function progressOf(lib: Library): number | null | undefined {
-    const s = status()?.scans?.find((x) => x.libraryId === lib.id);
-    if (s) return s.progress;
-    return lib.scanning ? lib.progress : undefined;
-  }
-
   function stateText(lib: Library): string {
-    const p = progressOf(lib);
-    if (p === null) return t("library.scanningNoProgress");
-    if (p !== undefined) return t("library.scanning", { percent: Math.round(p * 100) });
+    const scan = scanOf(status(), lib);
+    if (scan) return scanText(scan);
     const r = lib.lastScanResult;
     if (!r) return t("library.notScanned");
     if ("error" in r) return r.error === "scan_stopped" ? t("library.scanStopped") : t("library.scanFailed");
@@ -106,11 +100,7 @@ export default function SetupLibrary() {
                   <span class="added-kind">{t(`library.kind.${lib.kind}`)}</span>
                   <code class="added-path">{lib.path}</code>
                   <span class="added-state">
-                    <Show when={typeof progressOf(lib) === "number"}>
-                      <span class="progress added-progress" aria-hidden="true">
-                        <span class="progress-bar" style={{ width: `${Math.round((progressOf(lib) ?? 0) * 100)}%` }} />
-                      </span>
-                    </Show>
+                    <Show when={scanOf(status(), lib)}>{(scan) => <ProgressBar class="added-progress" fraction={scanFraction(scan())} />}</Show>
                     <span>{stateText(lib)}</span>
                   </span>
                 </li>

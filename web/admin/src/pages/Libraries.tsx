@@ -7,6 +7,8 @@
 // a scan ends the two title lists are reloaded too.
 // Deep link from the Overview: /libraries?item=<id>#unmatched scrolls to the
 // unrecognised files and opens "Edit title" for that item.
+// A running scan shows its phase (ScanProgress); from the click on Scan now
+// until the status lists the scan, the card shows it as queued.
 import { useLocation, useNavigate, useSearchParams } from "@solidjs/router";
 import { createEffect, createSignal, For, on, onCleanup, onMount, Show, type Accessor } from "solid-js";
 import { api, ApiError, toApiError } from "../api/client";
@@ -16,6 +18,7 @@ import ConfirmDialog from "../components/ConfirmDialog";
 import ErrorText from "../components/ErrorText";
 import Icon from "../components/Icon";
 import LoadError from "../components/LoadError";
+import { ProgressBar, scanFraction, scanOf, scanText, type ScanView } from "../components/ScanProgress";
 import Spinner from "../components/Spinner";
 import AddLibraryDialog from "../dialogs/AddLibraryDialog";
 import EditTitleDialog from "../dialogs/EditTitleDialog";
@@ -23,6 +26,7 @@ import { toServerTime } from "../clock";
 import { libraryNamer, relativeTime } from "../events";
 import { createAction } from "../forms";
 import { errorText, hasKey, t, tParts } from "../i18n";
+import { useRatingSystem } from "../ratings";
 import { refreshStatus, useStatus } from "../status";
 import AppPage from "./AppPage";
 
@@ -97,15 +101,14 @@ export function createSettle(actual: Accessor<boolean | undefined>, timeoutMs = 
   };
 }
 
-function percent(p: number): number {
-  return Math.max(0, Math.min(100, Math.round(p * 100)));
-}
+/** Shown from the click on Scan now until the status lists the scan. */
+const starting: ScanView = { phase: "queued", done: 0, total: null };
 
 interface CardProps {
   library: Library;
   name: string;
-  /** 0..1 while scanning (null: no progress known yet), undefined when not. */
-  progress: number | null | undefined;
+  /** The running scan (status, or the library while the status lags), undefined when none. */
+  scan: ScanView | undefined;
   /** Whether the latest status lists a scan of this library (undefined: no status yet). */
   statusScanning: boolean | undefined;
   now: number;
@@ -138,7 +141,7 @@ function LibraryCard(props: CardProps) {
     return true;
   });
 
-  const scanning = () => props.progress !== undefined;
+  const scanning = () => props.scan !== undefined;
 
   // After Scan now / Stop the button stays busy until the status (and the
   // library list) show the new state, so it doesn't flicker back meanwhile.
@@ -161,6 +164,9 @@ function LibraryCard(props: CardProps) {
       props.onStopped();
     }
   }
+
+  // The scan shown: also from the click on Scan now until the status has it.
+  const shownScan = () => props.scan ?? (scan.pending() || settle.target() === true ? starting : undefined);
 
   // What the button offers: while waiting, still the action that was clicked.
   const offersStop = () => {
@@ -192,19 +198,13 @@ function LibraryCard(props: CardProps) {
           {props.name}
         </h2>
         <code class="lib-card-path">{props.library.path}</code>
-        <Show when={scanning()} fallback={<span class="lib-card-state">{lastScanText()}</span>}>
-          <div class="lib-card-progress">
-            <Show when={props.progress !== null}>
-              <span class="progress lib-card-bar" aria-hidden="true">
-                <span class="progress-bar" style={{ width: `${percent(props.progress ?? 0)}%` }} />
-              </span>
-            </Show>
-            <span class="lib-card-state">
-              {props.progress === null || props.progress === undefined
-                ? t("libraries.scanningNoProgress")
-                : t("libraries.scanning", { percent: percent(props.progress) })}
-            </span>
-          </div>
+        <Show when={shownScan()} fallback={<span class="lib-card-state">{lastScanText()}</span>}>
+          {(s) => (
+            <div class="lib-card-progress">
+              <ProgressBar class="lib-card-bar" fraction={scanFraction(s())} />
+              <span class="lib-card-state">{scanText(s())}</span>
+            </div>
+          )}
         </Show>
         <Show when={error()}>{(e) => <ErrorText>{errorText(e())}</ErrorText>}</Show>
       </div>
@@ -251,6 +251,8 @@ function DeleteLibraryDialog(props: { library: Library; onClose(): void; onDelet
 
 export default function Libraries() {
   const status = useStatus();
+  // The rating labels, for the unrated list and the Edit title dialog.
+  const ratingSystem = useRatingSystem();
   const location = useLocation();
   const navigate = useNavigate();
   const [params] = useSearchParams<{ item?: string }>();
@@ -452,11 +454,6 @@ export default function Libraries() {
     }),
   );
 
-  function progressOf(lib: Library): number | null | undefined {
-    const s = status()?.scans?.find((x) => x.libraryId === lib.id);
-    if (s) return s.progress;
-    return lib.scanning ? lib.progress : undefined;
-  }
 
   const statusScanning = (id: number): boolean | undefined => {
     const s = status();
@@ -513,7 +510,7 @@ export default function Libraries() {
                       <LibraryCard
                         library={lib()}
                         name={libraryName(id)}
-                        progress={progressOf(lib())}
+                        scan={scanOf(status(), lib())}
                         statusScanning={statusScanning(id)}
                         now={toServerTime(now())}
                         onScanStarted={() => markScanning(id)}
@@ -578,7 +575,9 @@ export default function Libraries() {
       <section class="ov-section" aria-labelledby="lib-unrated">
         <div class="section-head">
           <h2 id="lib-unrated">{t("libraries.unratedTitle")}</h2>
-          <p class="section-intro">{t("libraries.unratedIntro")}</p>
+          <p class="section-intro">
+            {ratingSystem() ? t("libraries.unratedIntroSystem", { system: ratingSystem()!.name }) : t("libraries.unratedIntro")}
+          </p>
         </div>
         <LoadError
           error={unratedError()}

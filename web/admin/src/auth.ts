@@ -4,6 +4,7 @@
 import { createSignal } from "solid-js";
 import { api, ApiError, onAuthError } from "./api/client";
 import { resetServerTime } from "./clock";
+import { resetRatings } from "./ratings";
 import { forgetSettings, loadSettings } from "./settings";
 import { ensureStatus, latestStatus, resetStatus } from "./status";
 import type { Admin, LoginResponse, SessionState, SetupResponse } from "./api/types";
@@ -105,11 +106,12 @@ export function setServerName(serverName: string): void {
   setServerInfo((i) => ({ ...i, serverName }));
 }
 
-/** Forgets the server name, version, settings, status and server clock (on sign-out; tests). */
+/** Forgets the server name, version, settings, status, server clock and rating labels (on sign-out; tests). */
 export function forgetServerInfo(): void {
   resetStatus();
   forgetSettings();
   resetServerTime();
+  resetRatings();
   serverInfoGeneration++;
   nameLoaded = versionLoaded = nameLoading = versionLoading = false;
   setServerInfo({ serverName: "", version: "" });

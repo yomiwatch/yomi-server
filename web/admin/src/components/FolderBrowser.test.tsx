@@ -1,41 +1,49 @@
 import { cleanup, render, screen, waitFor, within } from "@solidjs/testing-library";
 import userEvent from "@testing-library/user-event";
-import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Folder, FolderListing } from "../api/types";
 import FolderBrowser, { nextAnnouncement } from "./FolderBrowser";
 
 function folder(name: string, parent: string, over: Partial<Folder> = {}): Folder {
-  return { name, path: `${parent}/${name}`, videoFiles: 0, videoFilesCapped: false, subfolders: 0, inUse: false, unreadable: false, ...over };
+  return { name, path: `${parent}/${name}`, hasSubfolders: false, inUse: false, ...over };
 }
 
 const root: FolderListing = {
   path: "/media",
   parent: null,
   folders: [
-    folder("films", "/media", { videoFiles: 412 }),
-    folder("series", "/media", { subfolders: 38 }),
-    folder("kids", "/media", { videoFiles: 64, inUse: true }),
-    folder("archive", "/media", { videoFiles: 10000, videoFilesCapped: true }),
-    folder("locked", "/media", { unreadable: true }),
+    folder("films", "/media", { hasSubfolders: true }),
+    folder("series", "/media", { hasSubfolders: true }),
+    folder("kids", "/media", { inUse: true }),
+    folder("archive", "/media"),
   ],
+  videoFiles: 0,
+  subfolders: 4,
   truncated: true,
 };
 
 const films: FolderListing = {
   path: "/media/films",
   parent: "/media",
-  folders: [folder("Alien (1979)", "/media/films", { videoFiles: 1 })],
+  folders: [folder("Alien (1979)", "/media/films")],
+  videoFiles: 3,
+  subfolders: 1,
   truncated: false,
 };
 
 let listings: Record<string, FolderListing>;
+// The path and q of every GET /folders.
 let requested: string[];
+let queries: { path: string; q: string }[];
 // GET /libraries: the paths of the existing libraries (undefined: the call fails).
 let libraryPaths: string[] | undefined;
+// GET /folders answers for these paths (with q "") wait until released.
+let gates: Record<string, Promise<void> | undefined>;
 
 beforeEach(() => {
   requested = [];
+  queries = [];
+  gates = {};
   libraryPaths = [];
   listings = { "": root, "/media": root, "/media/films": films };
   vi.stubGlobal("fetch", async (url: string) => {
@@ -44,11 +52,16 @@ beforeEach(() => {
       const libs = libraryPaths.map((path, i) => ({ id: i + 1, kind: "movies", path }));
       return new Response(JSON.stringify(libs), { status: 200 });
     }
-    const q = new URL(url, "http://x").searchParams.get("path") ?? "";
-    requested.push(q);
-    const l = listings[q];
+    const params = new URL(url, "http://x").searchParams;
+    const path = params.get("path") ?? "";
+    const q = params.get("q") ?? "";
+    requested.push(path);
+    queries.push({ path, q });
+    if (q === "" && gates[path]) await gates[path];
+    const l = listings[path];
     if (!l) return new Response(JSON.stringify({ error: "outside", code: "path_outside_media" }), { status: 400 });
-    return new Response(JSON.stringify(l), { status: 200 });
+    const folders = l.folders.filter((f) => f.name.toLowerCase().includes(q.toLowerCase()));
+    return new Response(JSON.stringify({ ...l, folders, truncated: q ? false : l.truncated }), { status: 200 });
   });
 });
 
@@ -57,24 +70,29 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function renderBrowser(initial = "", ignorePath?: string) {
-  const [value, setValue] = createSignal(initial);
-  const onChange = vi.fn((p: string) => setValue(p));
-  render(() => <FolderBrowser value={value()} onChange={onChange} ignorePath={ignorePath} />);
-  return { value, onChange, user: userEvent.setup() };
+function renderBrowser(initial = "", ignorePath?: string, extra: { onClose?: () => void; focusFilter?: boolean } = {}) {
+  const onChoose = vi.fn();
+  render(() => <FolderBrowser value={initial} onChoose={onChoose} ignorePath={ignorePath} {...extra} />);
+  return { onChoose, user: userEvent.setup() };
 }
 
 describe("FolderBrowser", () => {
-  it("navigates into a folder and back up via the breadcrumb", async () => {
-    const { value, onChange, user } = renderBrowser();
+  it("opens a folder on a click without choosing it, and goes back up via the breadcrumb", async () => {
+    const { onChoose, user } = renderBrowser();
     await user.click(await screen.findByRole("button", { name: /^films/ }));
-    expect(onChange).toHaveBeenCalledWith("/media/films");
-    expect(value()).toBe("/media/films");
     expect(await screen.findByRole("button", { name: /Alien \(1979\)/ })).toBeTruthy();
+    expect(onChoose).not.toHaveBeenCalled();
     const crumbs = screen.getByRole("navigation", { name: "Location" });
     await user.click(within(crumbs).getByRole("button", { name: "/media" }));
     expect(await screen.findByRole("button", { name: /^films/ })).toBeTruthy();
     expect(requested).toEqual(["", "/media/films", "/media"]);
+  });
+
+  it("shows what the shown folder itself holds", async () => {
+    const { user } = renderBrowser();
+    expect(await screen.findByText("4 folders · 0 video files here")).toBeTruthy();
+    await user.click(await screen.findByRole("button", { name: /^films/ }));
+    expect(await screen.findByText("1 folder · 3 video files here")).toBeTruthy();
   });
 
   it("moves focus into the new listing and announces it after navigating", async () => {
@@ -91,22 +109,82 @@ describe("FolderBrowser", () => {
     await user.click(within(crumbs).getByRole("button", { name: "/media" }));
     // The first enabled row of /media.
     await waitFor(() => expect(document.activeElement?.textContent).toMatch(/^films/));
-    expect(screen.getByText("Folder /media, 5 folders")).toBeTruthy();
+    expect(screen.getByText("Folder /media, 4 folders")).toBeTruthy();
   });
 
-  it("shows counts, in-use and unreadable folders and the truncated note", async () => {
+  it("shows in-use folders, which can't be opened, and the truncated note", async () => {
     renderBrowser();
-    const films = await screen.findByRole("button", { name: /^films/ });
-    expect(films.textContent).toContain("412 video files");
-    expect(screen.getByRole("button", { name: /^series/ }).textContent).toContain("38 folders");
+    await screen.findByRole("button", { name: /^films/ });
     const kids = screen.getByRole("button", { name: /^kids/ }) as HTMLButtonElement;
     expect(kids.disabled).toBe(true);
     expect(kids.textContent).toContain("In use");
-    expect(screen.getByRole("button", { name: /^archive/ }).textContent).toContain("10000+ video files");
-    const locked = screen.getByRole("button", { name: /^locked/ }) as HTMLButtonElement;
-    expect(locked.disabled).toBe(true);
-    expect(locked.textContent).toContain("Can't be read");
-    expect(screen.getByText("Only the first 500 folders are shown.")).toBeTruthy();
+    expect(screen.getByText("Only the first 1000 folders are shown. Type in the filter to find the others.")).toBeTruthy();
+  });
+
+  it("marks folders that have subfolders", async () => {
+    renderBrowser();
+    const films = await screen.findByRole("button", { name: /^films/ });
+    expect(films.querySelector(".folder-more")).not.toBeNull();
+    expect(screen.getByRole("button", { name: /^archive/ }).querySelector(".folder-more")).toBeNull();
+  });
+
+  it("filters the shown folder on the server", async () => {
+    const { user } = renderBrowser();
+    await screen.findByRole("button", { name: /^films/ });
+    await user.type(screen.getByRole("searchbox", { name: "Filter folders" }), "SER");
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^films/ })).toBeNull());
+    expect(screen.getByRole("button", { name: /^series/ })).toBeTruthy();
+    expect(queries.at(-1)).toEqual({ path: "/media", q: "SER" });
+    // Typing is debounced: one request for the whole word.
+    expect(queries.filter((x) => x.q !== "").length).toBe(1);
+    // The focus stays in the filter box.
+    expect(document.activeElement).toBe(screen.getByRole("searchbox", { name: "Filter folders" }));
+  });
+
+  it("says when nothing matches the filter, and clears it when another folder opens", async () => {
+    const { user } = renderBrowser();
+    await screen.findByRole("button", { name: /^films/ });
+    const box = screen.getByRole("searchbox", { name: "Filter folders" }) as HTMLInputElement;
+    await user.type(box, "zzz{Enter}");
+    expect(await screen.findByText("No folders match “zzz”.")).toBeTruthy();
+    await user.clear(box);
+    await user.type(box, "fil{Enter}");
+    await user.click(await screen.findByRole("button", { name: /^films/ }));
+    await screen.findByRole("button", { name: /Alien \(1979\)/ });
+    expect(box.value).toBe("");
+    expect(queries.at(-1)).toEqual({ path: "/media/films", q: "" });
+  });
+
+  it("filters the folder being opened, and drops the late answer of the navigation", async () => {
+    listings["/media/films"] = { ...films, folders: [folder("Alien (1979)", "/media/films"), folder("Blade Runner (1982)", "/media/films")], subfolders: 2 };
+    let release!: () => void;
+    gates["/media/films"] = new Promise<void>((r) => (release = r));
+    const { user } = renderBrowser();
+    await user.click(await screen.findByRole("button", { name: /^films/ }));
+    await waitFor(() => expect(requested).toContain("/media/films"));
+    // The navigation is still loading: the filter is for /media/films.
+    await user.type(screen.getByRole("searchbox", { name: "Filter folders" }), "blade{Enter}");
+    expect(await screen.findByRole("button", { name: /Blade Runner/ })).toBeTruthy();
+    expect(queries.filter((x) => x.q !== "").every((x) => x.path === "/media/films")).toBe(true);
+    // The unfiltered answer of the navigation arrives late and is dropped.
+    release();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByRole("button", { name: /Alien/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /Blade Runner/ })).toBeTruthy();
+  });
+
+  it("focuses the filter box when asked, and closes on Escape", async () => {
+    const onClose = vi.fn();
+    const { user } = renderBrowser("", undefined, { onClose, focusFilter: true });
+    await screen.findByRole("button", { name: /^films/ });
+    const box = screen.getByRole("searchbox", { name: "Filter folders" });
+    expect(document.activeElement).toBe(box);
+    const outer = vi.fn();
+    document.body.addEventListener("keydown", outer);
+    await user.keyboard("{Escape}");
+    document.body.removeEventListener("keydown", outer);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(outer).not.toHaveBeenCalled();
   });
 
   it("starts at the value when it is inside the media folder", async () => {
@@ -124,24 +202,26 @@ describe("FolderBrowser", () => {
     listings["/media/kids"] = {
       path: "/media/kids",
       parent: "/media",
-      folders: [folder("Cartoons", "/media/kids", { videoFiles: 3, inUse: true })],
+      folders: [folder("Cartoons", "/media/kids", { inUse: true })],
+      videoFiles: 0,
+      subfolders: 1,
       truncated: false,
     };
-    const { user, onChange } = renderBrowser("", "/media/kids");
+    const { user } = renderBrowser("", "/media/kids");
     const kids = await screen.findByRole("button", { name: /kids/ });
     expect((kids as HTMLButtonElement).disabled).toBe(false);
     expect(within(kids).queryByText("In use")).toBeNull();
     await user.click(kids);
-    expect(onChange).toHaveBeenCalledWith("/media/kids");
     const cartoons = await screen.findByRole("button", { name: /Cartoons/ });
     expect((cartoons as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("chooses the shown folder with Use this folder", async () => {
-    const { user, onChange } = renderBrowser();
-    await screen.findByRole("button", { name: /films/ });
+    const { user, onChoose } = renderBrowser();
+    await user.click(await screen.findByRole("button", { name: /^films/ }));
+    await screen.findByRole("button", { name: /Alien \(1979\)/ });
     await user.click(screen.getByRole("button", { name: "Use this folder" }));
-    expect(onChange).toHaveBeenCalledWith("/media");
+    expect(onChoose).toHaveBeenCalledWith("/media/films");
   });
 
   it("changes the live region text when the same announcement repeats", async () => {
@@ -166,12 +246,12 @@ describe("FolderBrowser Use this folder", () => {
 
   it("is disabled with the In use hint when the shown folder contains a library", async () => {
     libraryPaths = ["/media/kids"];
-    const { user, onChange } = renderBrowser();
+    const { user, onChoose } = renderBrowser();
     await screen.findByRole("button", { name: /^films/ });
     await waitFor(() => expect(useThis().disabled).toBe(true));
     expect(within(head()).getByText("In use")).toBeTruthy();
     await user.click(useThis());
-    expect(onChange).not.toHaveBeenCalled();
+    expect(onChoose).not.toHaveBeenCalled();
   });
 
   it("is disabled when the shown folder is a library or inside one", async () => {

@@ -887,9 +887,34 @@
 }
 
 .progress-bar {
+  display: block;
   height: 100%;
   border-radius: 3px;
   background: var(--accent);
+}
+
+/* No total known yet: a short bar moves back and forth. */
+.progress-indeterminate .progress-bar {
+  width: 35%;
+  animation: progress-slide 1.6s ease-in-out infinite alternate;
+}
+
+@keyframes progress-slide {
+  from {
+    transform: translateX(-10%);
+  }
+  to {
+    transform: translateX(195%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress-indeterminate .progress-bar {
+    width: 100%;
+    opacity: 0.4;
+    animation: none;
+    transform: none;
+  }
 }
 
 @media (max-width: 759.98px) {
@@ -1296,10 +1321,74 @@
   min-width: 0;
 }
 
-.folder-head > .btn,
-.folder-head > .folder-meta {
+.folder-pick {
+  display: flex;
+  gap: 10px;
+}
+
+.folder-pick .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.folder-pick .btn {
+  flex-shrink: 0;
+  min-height: 48px;
+}
+
+.folder-chosen {
+  font-size: 13px;
+  color: var(--ok);
+  overflow-wrap: anywhere;
+}
+
+.folder-chosen:empty {
+  display: none;
+}
+
+.folder-choose {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.folder-contents {
+  flex: 1 1 160px;
+}
+
+.folder-choose > .btn,
+.folder-choose > .folder-meta {
   flex-shrink: 0;
   white-space: nowrap;
+}
+
+.folder-filter {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.folder-filter-input {
+  min-height: 40px;
+  padding: 8px 12px;
+  font-size: 15px;
+}
+
+/* A fixed height that scrolls inside, so a huge folder doesn't push the form away. */
+.folder-list {
+  height: 360px;
+  max-height: 50vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.folder-more {
+  color: var(--muted);
+  flex: 0 0 auto;
 }
 
 .folder-crumbs ol {
