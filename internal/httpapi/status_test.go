@@ -155,6 +155,18 @@ func TestStatusProblems(t *testing.T) {
 			t.Fatalf("problems %v", s.Problems)
 		}
 	})
+	t.Run("custom URL: not registered is no problem", func(t *testing.T) {
+		e := newEnv(t, func(c *Config) { c.CustomURL, c.CustomURLSource = "https://tv.example.com", "env" })
+		e.connect.status = connect.ConnectStatus{LastError: connect.ErrCodeRegister}
+		s := e.status()
+		if !s.OK || len(s.Problems) != 0 {
+			t.Fatalf("ok %v problems %v", s.OK, s.Problems)
+		}
+		// The connect state itself is still reported.
+		if s.Connect == nil || s.Connect.Registered || s.Connect.LastError != "register_failed" {
+			t.Fatalf("connect %+v", s.Connect)
+		}
+	})
 	t.Run("transcode folder full", func(t *testing.T) {
 		e := newEnv(t)
 		e.player.diskFull = true

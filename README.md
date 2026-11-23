@@ -559,7 +559,7 @@ Problem codes, in this order:
 |------|---------|
 | `no_libraries` | no library has been added yet |
 | `no_tmdb_key` | no TMDB key (own, from Yomi Connect or built in): titles are not recognised |
-| `connect_not_registered` | the server is not registered with Yomi Connect (yet) |
+| `connect_not_registered` | the server is not registered with Yomi Connect (yet); not with a custom URL in effect |
 | `certificate_missing` | the server is registered but has no certificate for the TV API yet (not with a custom URL) |
 | `certificate_expiring` | the certificate expires within 14 days (or has expired) |
 | `transcode_dir_full` | the free space in the transcode folder is below the minimum playback needs |

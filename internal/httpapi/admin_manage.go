@@ -925,7 +925,9 @@ func (a *API) status(w http.ResponseWriter, r *http.Request) {
 			d := st.LastErrorDetail
 			out.Connect.LastErrorDetail = &d
 		}
-		if !st.Registered {
+		// With a custom URL in effect the TVs reach the server through the
+		// user's own proxy; the UI shows Connect as "not used (own address)".
+		if !st.Registered && a.cfg.CustomURL == "" {
 			out.Problems = append(out.Problems, problemConnectNotRegistered)
 		}
 		// With a custom URL the user's own proxy has the certificate; before
