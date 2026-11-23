@@ -138,6 +138,7 @@
   "pair.paired": "Paired: {name}",
   "pair.pairedBody": "The TV now asks who's watching. You manage profiles under Profiles.",
   "errors.network_error": "Can't reach the server. Check your connection and try again.",
+  "errors.aborted": "The request was cancelled.",
   "errors.timeout": "The server took too long to answer. Try again in a moment.",
   "errors.unexpected_response": "The server gave an unexpected answer. Try again in a moment.",
   "errors.not_found": "This doesn't exist (anymore).",

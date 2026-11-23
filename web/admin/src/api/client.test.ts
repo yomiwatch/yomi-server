@@ -114,6 +114,24 @@ describe("api", () => {
     }
   });
 
+  it("stops when the caller aborts, with code aborted", async () => {
+    vi.stubGlobal("fetch", (_url: string, init: RequestInit) =>
+      new Promise((_res, rej) => init.signal?.addEventListener("abort", () => rej(new DOMException("aborted", "AbortError")))),
+    );
+    const controller = new AbortController();
+    const p = api("POST", "/hardware/test", undefined, { signal: controller.signal }).catch((e: unknown) => e);
+    controller.abort();
+    expect(await p).toMatchObject({ status: 0, code: "aborted" });
+  });
+
+  it("does not start a call whose signal is already aborted", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const err = await api("GET", "/status", undefined, { signal: controller.signal }).catch((e: unknown) => e);
+    expect(err).toMatchObject({ code: "aborted" });
+    expect(calls).toHaveLength(0);
+  });
+
   it("calls the auth hook for 401 admin_unauthorized", async () => {
     const hook = vi.fn();
     onAuthError(hook);

@@ -11,6 +11,7 @@ let routes: Record<string, (body: unknown) => Reply | Promise<Reply>>;
 let calls: string[];
 let bodies: Record<string, unknown>;
 let settings: Settings;
+let signals: Record<string, AbortSignal | undefined>;
 
 const baseSettings: Settings = {
   serverName: "Thuisserver",
@@ -62,6 +63,7 @@ function applyChanges(b: Record<string, unknown>): Settings {
 beforeEach(() => {
   calls = [];
   bodies = {};
+  signals = {};
   settings = { ...baseSettings };
   routes = {
     "GET /setup": () => [200, { setUp: true, onboardingDone: true }],
@@ -70,6 +72,8 @@ beforeEach(() => {
     "GET /status": () => [200, status],
     "PUT /settings": (b) => [200, applyChanges(b as Record<string, unknown>)],
   };
+  // The router scrolls after navigating; jsdom does not implement it.
+  vi.stubGlobal("scrollTo", () => {});
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     const path = url.replace("/admin/api/v1", "");
     const method = init.method ?? "GET";
@@ -78,7 +82,13 @@ beforeEach(() => {
     const body = typeof init.body === "string" ? JSON.parse(init.body) : undefined;
     if (body !== undefined) bodies[key] = body;
     const handler = routes[key];
-    const [code, data] = handler ? await handler(body) : [404, { error: "not found", code: "not_found" }];
+    signals[key] = init.signal ?? undefined;
+    const reply = handler ? handler(body) : ([404, { error: "not found", code: "not_found" }] as Reply);
+    // Like fetch: an abort rejects the call.
+    const aborted = new Promise<never>((_res, rej) =>
+      init.signal?.addEventListener("abort", () => rej(new DOMException("aborted", "AbortError"))),
+    );
+    const [code, data] = await Promise.race([reply, aborted]);
     return new Response(code === 204 ? null : JSON.stringify(data), { status: code, headers: { "Content-Type": "application/json" } });
   });
 });
@@ -155,6 +165,25 @@ describe("Settings", () => {
     expect(await screen.findByRole("option", { name: "Automatic · found: Intel Quick Sync" })).toBeTruthy();
     expect(button.getAttribute("aria-busy")).toBeNull();
     expect(calls).toContain("POST /hardware/test");
+  });
+
+  it("stops the hardware test when leaving the page", async () => {
+    let finish!: (r: Reply) => void;
+    routes["POST /hardware/test"] = () => new Promise<Reply>((resolve) => (finish = resolve));
+    start();
+    await loaded();
+    fireEvent.click(screen.getByRole("button", { name: "Test hardware again" }));
+    await waitFor(() => expect(calls).toContain("POST /hardware/test"));
+    expect(signals["POST /hardware/test"]?.aborted).toBe(false);
+    const statusPolls = () => calls.filter((c) => c === "GET /status").length;
+    fireEvent.click(screen.getByRole("link", { name: "Administrators" }));
+    await screen.findByRole("heading", { name: "Administrators" });
+    expect(signals["POST /hardware/test"]?.aborted).toBe(true);
+    const before = statusPolls();
+    finish([200, { kind: "qsv", device: "", h264: true, hevc: true, tonemap: true, speed4K: 3 }]);
+    await new Promise((r) => setTimeout(r, 20));
+    // No refresh of the status that a finished test would ask for.
+    expect(statusPolls()).toBe(before);
   });
 
   it("translates a hardware test timeout", async () => {

@@ -138,6 +138,7 @@
   "pair.paired": "Gekoppeld: {name}",
   "pair.pairedBody": "De tv vraagt nu wie er kijkt. Profielen beheer je onder Profielen.",
   "errors.network_error": "De server is niet bereikbaar. Controleer je verbinding en probeer het opnieuw.",
+  "errors.aborted": "Het verzoek is afgebroken.",
   "errors.timeout": "De server reageerde niet op tijd. Probeer het zo nog eens.",
   "errors.unexpected_response": "De server gaf een onverwacht antwoord. Probeer het zo nog eens.",
   "errors.not_found": "Dit bestaat niet (meer).",

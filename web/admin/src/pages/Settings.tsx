@@ -3,7 +3,7 @@
 // pairing service section saves on its own (it takes effect after a
 // restart) and shows the Yomi Connect status from GET /status. A custom URL
 // from YOMI_CUSTOM_URL wins over the setting and is shown read-only.
-import { createSignal, onMount, Show, type JSX } from "solid-js";
+import { createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { api, ApiError, toApiError } from "../api/client";
 import type { HardwareKind, HardwareResult, Settings as SettingsData, StatusConnect } from "../api/types";
 import { setServerName } from "../auth";
@@ -238,8 +238,15 @@ export default function Settings() {
     return t(`settings.tmdbSource.${src === "" ? "none" : src}`);
   };
 
+  // Leaving the page stops a hardware test that is still running.
+  const hardwareAbort = new AbortController();
+  onCleanup(() => hardwareAbort.abort());
+
   const hardwareTest = createAction(async () => {
-    const r = await api<HardwareResult>("POST", "/hardware/test", undefined, { timeoutMs: hardwareTestTimeoutMs });
+    const r = await api<HardwareResult>("POST", "/hardware/test", undefined, {
+      timeoutMs: hardwareTestTimeoutMs,
+      signal: hardwareAbort.signal,
+    });
     setTestedKind(r.kind);
     void refreshStatus();
     return r;
