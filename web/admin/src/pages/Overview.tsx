@@ -137,7 +137,7 @@ export default function Overview() {
       lastSignature = sig;
       // Without (a registered) Yomi Connect the pairing card shows the host
       // of the custom URL in effect, if any.
-      if ((s.connect === null || !s.connect.registered) && !settingsAsked) {
+      if (!s.connect?.registered && !settingsAsked) {
         settingsAsked = true;
         api<Settings>("GET", "/settings").then(
           (st) => {
