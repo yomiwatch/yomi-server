@@ -1,0 +1,307 @@
+import { cleanup, render, screen, waitFor, within } from "@solidjs/testing-library";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import App from "../App";
+import { safeAppPath } from "../auth";
+import { setLang } from "../i18n";
+import type { Admin, Session } from "../api/types";
+
+type Reply = [number, unknown?];
+type Call = { method: string; path: string; body: unknown };
+
+let routes: Record<string, (body: unknown) => Reply>;
+let calls: Call[];
+
+const me: Admin = {
+  id: 1,
+  username: "jesse",
+  mustChangePassword: false,
+  createdAt: "2026-01-02T10:00:00Z",
+  lastLoginAt: "2026-11-20T10:00:00Z",
+};
+
+const sessions: Session[] = [
+  { id: 7, createdAt: "2026-11-01T10:00:00Z", lastSeenAt: "2026-11-23T10:00:00Z", userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36", staySignedIn: true, current: true },
+  { id: 8, createdAt: "2026-10-01T10:00:00Z", lastSeenAt: "2026-11-02T10:00:00Z", userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1", staySignedIn: false, current: false },
+];
+
+const unauthorized: Reply = [401, { error: "not signed in", code: "admin_unauthorized" }];
+
+/** A signed-in server with onboarding done; override routes per test. */
+function signedInRoutes(): Record<string, (body: unknown) => Reply> {
+  return {
+    "GET /setup": () => [200, { setUp: true, onboardingDone: true }],
+    "GET /me": () => [200, me],
+    "GET /settings": () => [200, { serverName: "Thuisserver", onboardingDone: true }],
+    "GET /status": () => [200, { version: "1.2.3" }],
+    "GET /me/sessions": () => [200, sessions],
+    "POST /logout": () => [204],
+  };
+}
+
+function signedOutRoutes(): Record<string, (body: unknown) => Reply> {
+  return { ...signedInRoutes(), "GET /me": () => unauthorized };
+}
+
+beforeEach(() => {
+  calls = [];
+  routes = signedInRoutes();
+  // The router scrolls after navigating; jsdom does not implement it.
+  vi.stubGlobal("scrollTo", () => {});
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    const path = url.replace("/admin/api/v1", "");
+    const method = init.method ?? "GET";
+    const body = typeof init.body === "string" ? JSON.parse(init.body) : undefined;
+    calls.push({ method, path, body });
+    const handler = routes[`${method} ${path}`];
+    const [status, data] = handler ? handler(body) : [404, { error: "not found", code: "not_found" }];
+    if (status === 204) return new Response(null, { status });
+    return new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  setLang("en");
+  localStorage.clear();
+});
+
+function start(path: string) {
+  window.history.replaceState(null, "", path);
+  const user = userEvent.setup();
+  render(() => <App />);
+  return user;
+}
+
+async function at(path: string) {
+  await waitFor(() => expect(window.location.pathname).toBe(path));
+}
+
+function called(method: string, path: string): Call[] {
+  return calls.filter((c) => c.method === method && c.path === path);
+}
+
+describe("first start", () => {
+  it("shows the setup screen on a fresh server and creates the account", async () => {
+    routes = {
+      "GET /setup": () => [200, { setUp: false, onboardingDone: false }],
+      "POST /setup": () => [201, { admin: me }],
+    };
+    const user = start("/admin/");
+    expect(await screen.findByRole("heading", { name: "Welcome to Yomi" })).toBeTruthy();
+    await at("/admin/setup");
+    const name = screen.getByLabelText("Server name") as HTMLInputElement;
+    expect(name.value).toBe("Yomi");
+    await user.type(screen.getByLabelText("Username"), "jesse");
+    await user.type(screen.getByLabelText("Password"), "geheim123");
+    await user.type(screen.getByLabelText("Repeat password"), "geheim123");
+    await user.click(screen.getByRole("button", { name: "Create account and continue" }));
+    await at("/admin/setup/library");
+    expect(called("POST", "/setup")[0].body).toEqual({ serverName: "Yomi", username: "jesse", password: "geheim123" });
+  });
+
+  it("checks the password before calling the server", async () => {
+    routes = { "GET /setup": () => [200, { setUp: false, onboardingDone: false }] };
+    const user = start("/admin/setup");
+    await screen.findByRole("heading", { name: "Welcome to Yomi" });
+    await user.type(screen.getByLabelText("Username"), "jesse");
+    await user.type(screen.getByLabelText("Password"), "short");
+    await user.type(screen.getByLabelText("Repeat password"), "short");
+    await user.click(screen.getByRole("button", { name: "Create account and continue" }));
+    expect(await screen.findByText("A password needs at least 8 characters.")).toBeTruthy();
+    await user.clear(screen.getByLabelText("Password"));
+    await user.type(screen.getByLabelText("Password"), "geheim123");
+    await user.click(screen.getByRole("button", { name: "Create account and continue" }));
+    expect(await screen.findByText("The passwords don't match.")).toBeTruthy();
+    expect(called("POST", "/setup")).toHaveLength(0);
+  });
+
+  it("shows a server error by code and keeps the input", async () => {
+    routes = {
+      "GET /setup": () => [200, { setUp: false, onboardingDone: false }],
+      "POST /setup": () => [400, { error: "bad username", code: "invalid_username" }],
+    };
+    const user = start("/admin/setup");
+    await screen.findByRole("heading", { name: "Welcome to Yomi" });
+    await user.type(screen.getByLabelText("Username"), "J!");
+    await user.type(screen.getByLabelText("Password"), "geheim123");
+    await user.type(screen.getByLabelText("Repeat password"), "geheim123");
+    await user.click(screen.getByRole("button", { name: "Create account and continue" }));
+    expect(await screen.findByText(/A username has 2 to 32 characters/)).toBeTruthy();
+    expect((screen.getByLabelText("Username") as HTMLInputElement).value).toBe("J!");
+  });
+});
+
+describe("sign-in", () => {
+  it("shows the sign-in screen when signed out and returns to the intended page", async () => {
+    routes = signedOutRoutes();
+    routes["POST /login"] = () => [200, { admin: me, mustChangePassword: false }];
+    const user = start("/admin/libraries");
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
+    await at("/admin/signin");
+    const stay = screen.getByLabelText("Stay signed in on this device") as HTMLInputElement;
+    expect(stay.checked).toBe(true);
+    routes["GET /me"] = () => [200, me];
+    await user.type(screen.getByLabelText("Username"), "jesse");
+    await user.type(screen.getByLabelText("Password"), "geheim123");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    await at("/admin/libraries");
+    expect(called("POST", "/login")[0].body).toEqual({ username: "jesse", password: "geheim123", staySignedIn: true });
+    expect(await screen.findByRole("heading", { name: "Libraries" })).toBeTruthy();
+    expect(await screen.findByText("Thuisserver")).toBeTruthy();
+    expect(await screen.findByText("Version 1.2.3")).toBeTruthy();
+  });
+
+  it("shows the translated error for a wrong password and keeps the username", async () => {
+    routes = signedOutRoutes();
+    routes["POST /login"] = () => [401, { error: "invalid credentials", code: "invalid_credentials" }];
+    const user = start("/admin/signin");
+    await screen.findByRole("heading", { name: "Sign in" });
+    await user.type(screen.getByLabelText("Username"), "jesse");
+    await user.type(screen.getByLabelText("Password"), "wrongpass");
+    await user.click(screen.getByLabelText("Stay signed in on this device"));
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(await screen.findByText("Wrong username or password.")).toBeTruthy();
+    expect((screen.getByLabelText("Username") as HTMLInputElement).value).toBe("jesse");
+    expect(called("POST", "/login")[0].body).toEqual({ username: "jesse", password: "wrongpass", staySignedIn: false });
+    expect(window.location.pathname).toBe("/admin/signin");
+  });
+
+  it("shows the rate limit message on 429", async () => {
+    routes = signedOutRoutes();
+    routes["POST /login"] = () => [429, { error: "too many", code: "rate_limited" }];
+    const user = start("/admin/signin");
+    await screen.findByRole("heading", { name: "Sign in" });
+    await user.type(screen.getByLabelText("Username"), "jesse");
+    await user.type(screen.getByLabelText("Password"), "geheim123");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(await screen.findByText("Too many attempts. Wait a while and try again.")).toBeTruthy();
+  });
+
+  it("explains a forgotten password", async () => {
+    routes = signedOutRoutes();
+    start("/admin/signin");
+    await screen.findByRole("heading", { name: "Sign in" });
+    expect(screen.getByText("Forgot your password?")).toBeTruthy();
+    expect(screen.getByText("yomi-server reset-password <username>")).toBeTruthy();
+  });
+
+  it("sends a signed-in admin with onboarding pending to the library step", async () => {
+    routes["GET /setup"] = () => [200, { setUp: true, onboardingDone: false }];
+    start("/admin/");
+    await at("/admin/setup/library");
+  });
+});
+
+describe("forced password change", () => {
+  it("goes to /password and back to the previous page after the change", async () => {
+    let changed = false;
+    routes["GET /me"] = () => [200, { ...me, mustChangePassword: !changed }];
+    routes["PUT /me/password"] = () => {
+      changed = true;
+      return [204];
+    };
+    const user = start("/admin/devices");
+    expect(await screen.findByRole("heading", { name: "Choose a new password" })).toBeTruthy();
+    await at("/admin/password");
+    await user.type(screen.getByLabelText("Temporary password"), "temp-pass");
+    await user.type(screen.getByLabelText("New password"), "geheim123");
+    await user.type(screen.getByLabelText("Repeat new password"), "geheim123");
+    await user.click(screen.getByRole("button", { name: "Change password" }));
+    await at("/admin/devices");
+    expect(called("PUT", "/me/password")[0].body).toEqual({ currentPassword: "temp-pass", newPassword: "geheim123" });
+    expect(await screen.findByRole("heading", { name: "Devices" })).toBeTruthy();
+  });
+
+  it("moves to /password when an API call answers password_change_required", async () => {
+    routes["GET /me/sessions"] = () => [403, { error: "change it", code: "password_change_required" }];
+    start("/admin/account");
+    await at("/admin/password");
+    expect(await screen.findByRole("heading", { name: "Choose a new password" })).toBeTruthy();
+  });
+});
+
+describe("session expiry", () => {
+  it("goes to sign-in on a 401 anywhere and comes back after signing in", async () => {
+    routes["GET /me/sessions"] = () => unauthorized;
+    routes["POST /login"] = () => [200, { admin: me, mustChangePassword: false }];
+    const user = start("/admin/account");
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
+    await at("/admin/signin");
+    routes["GET /me/sessions"] = () => [200, sessions];
+    await user.type(screen.getByLabelText("Username"), "jesse");
+    await user.type(screen.getByLabelText("Password"), "geheim123");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    await at("/admin/account");
+    expect(await screen.findByRole("heading", { name: "My account" })).toBeTruthy();
+  });
+
+  it("only remembers paths inside the app", () => {
+    expect(safeAppPath("/libraries?x=1")).toBe("/libraries?x=1");
+    expect(safeAppPath("//evil.example/")).toBeUndefined();
+    expect(safeAppPath("https://evil.example/")).toBeUndefined();
+    expect(safeAppPath("/\\evil.example")).toBeUndefined();
+    expect(safeAppPath("libraries")).toBeUndefined();
+    expect(safeAppPath("/signin")).toBeUndefined();
+  });
+});
+
+describe("my account", () => {
+  it("lists sessions, marks this device and signs out everywhere else after confirming", async () => {
+    routes["DELETE /me/sessions?others=true"] = () => [204];
+    const user = start("/admin/account");
+    expect(await screen.findByRole("heading", { name: "My account" })).toBeTruthy();
+    expect(await screen.findByText("Chrome on Mac")).toBeTruthy();
+    expect(screen.getByText("Safari on iPhone")).toBeTruthy();
+    expect(screen.getByText("This device")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Sign out everywhere else" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(called("DELETE", "/me/sessions?others=true")).toHaveLength(0);
+    await user.click(within(dialog).getByRole("button", { name: "Sign out everywhere else" }));
+    await waitFor(() => expect(called("DELETE", "/me/sessions?others=true")).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("signs out one other session", async () => {
+    routes["DELETE /me/sessions/8"] = () => [204];
+    const user = start("/admin/account");
+    await screen.findByText("Safari on iPhone");
+    await user.click(screen.getByRole("button", { name: "Sign out Safari on iPhone" }));
+    await waitFor(() => expect(called("DELETE", "/me/sessions/8")).toHaveLength(1));
+  });
+
+  it("changes the password with client-side checks first", async () => {
+    routes["PUT /me/password"] = () => [401, { error: "wrong", code: "invalid_credentials" }];
+    const user = start("/admin/account");
+    await screen.findByRole("heading", { name: "My account" });
+    await user.type(screen.getByLabelText("Current password"), "oldpass12");
+    await user.type(screen.getByLabelText("New password"), "geheim123");
+    await user.type(screen.getByLabelText("Repeat new password"), "geheim124");
+    await user.click(screen.getByRole("button", { name: "Change password" }));
+    expect(await screen.findByText("The passwords don't match.")).toBeTruthy();
+    expect(called("PUT", "/me/password")).toHaveLength(0);
+    await user.clear(screen.getByLabelText("Repeat new password"));
+    await user.type(screen.getByLabelText("Repeat new password"), "geheim123");
+    await user.click(screen.getByRole("button", { name: "Change password" }));
+    expect(await screen.findByText("The current password is wrong.")).toBeTruthy();
+    expect(window.location.pathname).toBe("/admin/account");
+  });
+
+  it("switches the language and remembers it", async () => {
+    const user = start("/admin/account");
+    await screen.findByRole("heading", { name: "My account" });
+    await user.selectOptions(screen.getByLabelText("Language of the admin pages"), "nl");
+    expect(await screen.findByRole("heading", { name: "Mijn account" })).toBeTruthy();
+    expect(localStorage.getItem("yomi.lang")).toBe("nl");
+  });
+
+  it("signs out", async () => {
+    const user = start("/admin/account");
+    await screen.findByRole("heading", { name: "My account" });
+    const main = screen.getByRole("main");
+    await user.click(within(main).getByRole("button", { name: "Sign out" }));
+    await at("/admin/signin");
+    expect(called("POST", "/logout")).toHaveLength(1);
+  });
+});

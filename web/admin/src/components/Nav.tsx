@@ -1,7 +1,7 @@
 // The left navigation from the canvas: brand, the sections, and at the
 // bottom the signed-in user (→ My account), "Sign out", server name and
 // version. Plain <a> links: the router (Task 3) handles them client-side.
-import { For } from "solid-js";
+import { For, Show } from "solid-js";
 import { t } from "../i18n";
 import Icon, { type IconName } from "./Icon";
 
@@ -46,6 +46,7 @@ export interface NavProps {
   /** Signed-in username. */
   user: string;
   serverName: string;
+  /** Server version; the line is left out when empty. */
   version: string;
   onSignOut: () => void;
   /** Called when a link is followed (Layout closes the phone menu). */
@@ -91,7 +92,9 @@ export default function Nav(props: NavProps) {
         </div>
         <div class="nav-server">
           <span>{props.serverName}</span>
-          <span>{t("nav.version", { version: props.version })}</span>
+          <Show when={props.version}>
+            <span>{t("nav.version", { version: props.version })}</span>
+          </Show>
         </div>
       </div>
     </nav>

@@ -1,7 +1,7 @@
 // Translations. en.json is the source catalog, nl.json the Dutch one; both
 // are flat maps of dotted keys. A unit test keeps them in step and checks
 // that every API error code has an `errors.<code>` entry.
-import { createSignal } from "solid-js";
+import { createSignal, type JSX } from "solid-js";
 import type { ApiError } from "../api/client";
 import en from "./en.json";
 import nl from "./nl.json";
@@ -63,6 +63,25 @@ export function t(key: string, params?: Record<string, string | number>): string
   }
   if (!params) return text;
   return text.replace(/\{(\w+)\}/g, (m, name: string) => (name in params ? String(params[name]) : m));
+}
+
+/**
+ * Translates `key` and puts elements in its `{name}` placeholders (e.g. a
+ * <strong> name or a <code> command), returning text and elements in order
+ * for use as JSX children. Placeholders not in `parts` stay as written.
+ */
+export function tParts(key: string, parts: Record<string, JSX.Element>): JSX.Element[] {
+  const text = t(key);
+  const out: JSX.Element[] = [];
+  let last = 0;
+  for (const m of text.matchAll(/\{(\w+)\}/g)) {
+    if (!(m[1] in parts)) continue;
+    if (m.index > last) out.push(text.slice(last, m.index));
+    out.push(parts[m[1]]);
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
 }
 
 /** The translated text for an API error, else the server's (English) message. */

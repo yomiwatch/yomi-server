@@ -1,0 +1,200 @@
+// Who is signed in, and the calls that change it. The router's guard
+// (router.tsx) sends every path to the screen that fits the state:
+// setup → /setup, signedOut → /signin, mustChange → /password.
+import { createSignal } from "solid-js";
+import { api, ApiError, onAuthError } from "./api/client";
+import type { Admin, LoginResponse, SetupResponse, SetupState, Settings, Status } from "./api/types";
+
+/** GET /me */
+export type Me = Admin;
+
+export type AuthState =
+  | { status: "loading" }
+  | { status: "setup" }
+  | { status: "signedOut" }
+  | { status: "mustChange"; me: Me }
+  | { status: "signedIn"; me: Me; onboardingDone: boolean };
+
+const [authSignal, setAuth] = createSignal<AuthState>({ status: "loading" });
+/** The current auth state (reactive). */
+export const auth = authSignal;
+
+const [loadErrorSignal, setLoadError] = createSignal<ApiError>();
+/** Why the last refreshAuth failed (server unreachable…), while still "loading". */
+export const loadError = loadErrorSignal;
+
+/** Server name and version for the navigation; empty until loaded. */
+export interface ServerInfo {
+  serverName: string;
+  version: string;
+}
+
+const [serverInfoSignal, setServerInfo] = createSignal<ServerInfo>({ serverName: "", version: "" });
+/** Server name (GET /settings) and version (GET /status) (reactive). */
+export const serverInfo = serverInfoSignal;
+let serverInfoLoaded = false;
+
+/** Loads the server name and version once per sign-in (failures leave them empty). */
+export function loadServerInfo(): void {
+  if (serverInfoLoaded) return;
+  serverInfoLoaded = true;
+  api<Settings>("GET", "/settings").then(
+    (s) => setServerInfo((i) => ({ ...i, serverName: s.serverName })),
+    () => {},
+  );
+  api<Status>("GET", "/status").then(
+    (s) => setServerInfo((i) => ({ ...i, version: typeof s.version === "string" ? s.version : "" })),
+    () => {},
+  );
+}
+
+/** Updates the server name in the navigation (after Settings saved it). */
+export function setServerName(serverName: string): void {
+  setServerInfo((i) => ({ ...i, serverName }));
+}
+
+function forgetServerInfo(): void {
+  serverInfoLoaded = false;
+  setServerInfo({ serverName: "", version: "" });
+}
+
+// The page to return to after signing in or the forced password change,
+// relative to the router base (/admin).
+let remembered: string | undefined;
+// Set by an explicit sign-out: the page you were on is not remembered.
+let signedOutOnPurpose = false;
+
+/** Paths of the screens before you are signed in; never remembered. */
+export const publicPaths = ["/setup", "/signin", "/password"];
+
+/**
+ * Returns `path` when it is a path inside this app (relative to /admin,
+ * e.g. "/libraries?x=1") worth returning to, else undefined. Rejects
+ * anything that could leave the app: scheme or protocol-relative URLs,
+ * backslashes, relative paths.
+ */
+export function safeAppPath(path: string): string | undefined {
+  if (!path.startsWith("/") || path.startsWith("//") || path.includes("\\")) return undefined;
+  if (/[\u0000-\u001f]/.test(path)) return undefined;
+  const pathname = path.split(/[?#]/)[0];
+  if (publicPaths.includes(pathname)) return undefined;
+  return path;
+}
+
+/** Remembers where to go after signing in (ignored after an explicit sign-out). */
+export function rememberPath(path: string): void {
+  if (signedOutOnPurpose) return;
+  const safe = safeAppPath(path);
+  if (safe) remembered = safe;
+}
+
+/** The remembered page (or "/"), forgetting it. */
+export function takeRememberedPath(): string {
+  const p = remembered ?? "/";
+  remembered = undefined;
+  return p;
+}
+
+/** Marks onboarding done or not (the setup steps of Task 4 call this). */
+export function setOnboardingDone(onboardingDone: boolean): void {
+  const s = auth();
+  if (s.status === "signedIn") setAuth({ ...s, onboardingDone });
+}
+
+// The client calls this for 401 admin_unauthorized and 403
+// password_change_required from any request.
+function handleAuthError(err: ApiError): void {
+  const s = auth();
+  if (err.status === 401) {
+    if (s.status === "setup") return;
+    forgetServerInfo();
+    setAuth({ status: "signedOut" });
+  } else if (s.status === "signedIn" || s.status === "mustChange") {
+    setAuth({ status: "mustChange", me: s.me });
+  }
+}
+onAuthError(handleAuthError);
+
+/**
+ * Finds out the state from the server: GET /setup (not set up → "setup"),
+ * then GET /me (→ signedIn or mustChange; 401 → signedOut). Any other
+ * failure stays "loading" with `loadError` set (the screen offers a retry).
+ */
+export async function refreshAuth(): Promise<void> {
+  setLoadError(undefined);
+  setAuth({ status: "loading" });
+  try {
+    const setup = await api<SetupState>("GET", "/setup");
+    if (!setup.setUp) {
+      setAuth({ status: "setup" });
+      return;
+    }
+    let me: Me;
+    try {
+      me = await api<Me>("GET", "/me");
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) {
+        setAuth({ status: "signedOut" });
+        return;
+      }
+      throw e;
+    }
+    setAuth(me.mustChangePassword ? { status: "mustChange", me } : { status: "signedIn", me, onboardingDone: setup.onboardingDone });
+  } catch (e) {
+    setLoadError(e instanceof ApiError ? e : new ApiError(0, "internal_error", String(e)));
+  }
+}
+
+async function enterSignedIn(me: Me): Promise<void> {
+  const setup = await api<SetupState>("GET", "/setup");
+  signedOutOnPurpose = false;
+  setAuth({ status: "signedIn", me: { ...me, mustChangePassword: false }, onboardingDone: setup.onboardingDone });
+}
+
+/** POST /login; rejects with the ApiError (invalid_credentials, rate_limited…). */
+export async function signIn(username: string, password: string, stay: boolean): Promise<void> {
+  const res = await api<LoginResponse>("POST", "/login", { username, password, staySignedIn: stay });
+  if (res.mustChangePassword) {
+    signedOutOnPurpose = false;
+    setAuth({ status: "mustChange", me: res.admin });
+    return;
+  }
+  await enterSignedIn(res.admin);
+}
+
+/** POST /logout, then signedOut (also when the call fails: the user wants out). */
+export async function signOut(): Promise<void> {
+  try {
+    await api("POST", "/logout");
+  } catch {
+    // Signed out locally anyway; an expired session is already gone.
+  }
+  signedOutOnPurpose = true;
+  remembered = undefined;
+  forgetServerInfo();
+  setAuth({ status: "signedOut" });
+}
+
+/** POST /setup: creates the first administrator and signs in (onboarding pending). */
+export async function completeSetup(serverName: string, username: string, password: string): Promise<void> {
+  let res: SetupResponse;
+  try {
+    res = await api<SetupResponse>("POST", "/setup", { serverName, username, password });
+  } catch (e) {
+    // Someone else finished the first start meanwhile: go to sign-in.
+    if (e instanceof ApiError && e.code === "already_set_up") setAuth({ status: "signedOut" });
+    throw e;
+  }
+  signedOutOnPurpose = false;
+  setAuth({ status: "signedIn", me: res.admin, onboardingDone: false });
+}
+
+/**
+ * PUT /me/password. After a forced change the state becomes signedIn; the
+ * other sessions of this administrator end on the server.
+ */
+export async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
+  await api("PUT", "/me/password", { currentPassword, newPassword });
+  const s = auth();
+  if (s.status === "mustChange") await enterSignedIn(s.me);
+}
