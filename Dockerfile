@@ -6,6 +6,18 @@
 #
 # What does not need to be included is listed in yomi-server/Dockerfile.dockerignore.
 
+# The admin web UI (web/admin). Vite writes the build to
+# ../../internal/adminui/dist, which is copied over the placeholder in the
+# Go stage and embedded. codes.go is read by the UI build (the error-code
+# list for the translation check).
+FROM node:24-bookworm-slim AS ui
+WORKDIR /src/yomi-server/web/admin
+COPY yomi-server/web/admin/package.json yomi-server/web/admin/package-lock.json ./
+RUN npm ci
+COPY yomi-server/internal/apierr/codes.go /src/yomi-server/internal/apierr/codes.go
+COPY yomi-server/web/admin/ ./
+RUN npm run build
+
 FROM golang:1.27-bookworm AS build
 ARG VERSION=dev
 ARG YOMI_TMDB_KEY=
@@ -15,6 +27,7 @@ COPY yomi-server/go.mod yomi-server/go.sum ./yomi-server/
 WORKDIR /src/yomi-server
 RUN go mod download
 COPY yomi-server/ ./
+COPY --from=ui /src/yomi-server/internal/adminui/dist/ ./internal/adminui/dist/
 RUN CGO_ENABLED=0 go build -trimpath \
       -ldflags "-s -w -X main.version=${VERSION} -X main.builtinTMDBKey=${YOMI_TMDB_KEY}" \
       -o /out/yomi-server ./cmd/yomi-server

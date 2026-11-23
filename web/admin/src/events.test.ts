@@ -1,0 +1,111 @@
+import { afterEach, describe, expect, it } from "vitest";
+import type { Event, Library } from "./api/types";
+import { eventText, libraryNamer } from "./events";
+import { setLang } from "./i18n";
+
+afterEach(() => setLang("en"));
+
+function ev(kind: string, data: Record<string, unknown> | null, ids: Partial<Event> = {}): Event {
+  return { id: 1, at: "2026-11-23T10:00:00Z", kind, itemId: null, libraryId: null, deviceId: null, data, ...ids };
+}
+
+const ctx = { libraryName: (id: number | null) => (id === 2 ? "Series" : "a library") };
+
+describe("eventText", () => {
+  it("items_added with a title, one and more", () => {
+    expect(eventText(ev("items_added", { count: 1, title: "Dune" }, { libraryId: 2 }), ctx)).toEqual({ text: "Added: Dune" });
+    expect(eventText(ev("items_added", { count: 2, title: "The Rings of Power" }, { libraryId: 2 }), ctx).text).toBe(
+      "2 new files added to The Rings of Power",
+    );
+  });
+
+  it("items_added without a title names the library", () => {
+    expect(eventText(ev("items_added", { count: 1 }, { libraryId: 2 }), ctx).text).toBe("1 new file added to Series");
+    expect(eventText(ev("items_added", { count: 14 }, { libraryId: 2 }), ctx).text).toBe("14 new files added to Series");
+  });
+
+  it("unrecognized by name and without a match, with Match manually", () => {
+    const byName = eventText(ev("unrecognized", { path: "/media/films/x/film_2019_final.mkv", reason: "name" }, { itemId: 12, libraryId: 2 }), ctx);
+    expect(byName.text).toBe("Couldn't make out the name of film_2019_final.mkv");
+    expect(byName.action).toEqual({ label: "Match manually", href: "/libraries?item=12#unmatched" });
+    const noMatch = eventText(ev("unrecognized", { path: "/media/films/film_2019_final.mkv", reason: "no_match" }, { itemId: 13 }), ctx);
+    expect(noMatch.text).toBe("No match found for film_2019_final.mkv");
+    expect(noMatch.action?.href).toBe("/libraries?item=13#unmatched");
+  });
+
+  it("unrecognized without an item (gone) has no action", () => {
+    expect(eventText(ev("unrecognized", { path: "/media/a.mkv", reason: "no_match" }), ctx)).toEqual({ text: "No match found for a.mkv" });
+  });
+
+  it("unrecognized summary counts the titles and links to the list", () => {
+    expect(eventText(ev("unrecognized", { count: 8 }, { libraryId: 2 }), ctx)).toEqual({
+      text: "8 new titles in Series weren't recognised",
+      action: { label: "Match manually", href: "/libraries#unmatched" },
+    });
+  });
+
+  it("scan_failed with the translated code", () => {
+    expect(eventText(ev("scan_failed", { code: "scan_failed" }, { libraryId: 2 }), ctx).text).toBe(
+      "Scanning Series failed: the folder couldn't be read or was empty",
+    );
+    expect(eventText(ev("scan_failed", { code: "something_new" }, { libraryId: 2 }), ctx).text).toBe("Scanning Series failed");
+  });
+
+  it("devices, hardware and administrators", () => {
+    expect(eventText(ev("device_paired", { name: "Philips · Living room" }, { deviceId: 4 }), ctx).text).toBe("TV paired: Philips · Living room");
+    expect(eventText(ev("device_removed", { name: "Bedroom" }), ctx).text).toBe("TV removed: Bedroom");
+    expect(eventText(ev("hardware_tested", { kind: "qsv" }), ctx).text).toBe("Hardware tested: Intel Quick Sync");
+    expect(eventText(ev("admin_added", { username: "anna" }), ctx).text).toBe("Administrator added: anna");
+    expect(eventText(ev("admin_removed", { username: "anna" }), ctx).text).toBe("Administrator removed: anna");
+  });
+
+  it("certificates", () => {
+    expect(eventText(ev("certificate_renewed", { expiresAt: "2027-02-21T10:00:00Z" }), ctx).text).toBe(
+      "Certificate renewed, valid until February 21, 2027",
+    );
+    expect(eventText(ev("certificate_renewed", {}), ctx).text).toBe("Certificate renewed");
+    expect(eventText(ev("certificate_failed", { code: "certificate_failed" }), ctx).text).toBe(
+      "Renewing the certificate failed. The TVs keep using the current one until it expires.",
+    );
+  });
+
+  it("an unknown kind still says something", () => {
+    expect(eventText(ev("new_kind", null), ctx).text).toBe("Event: new_kind");
+  });
+
+  it("speaks Dutch", () => {
+    setLang("nl");
+    expect(eventText(ev("items_added", { count: 2, title: "The Rings of Power" }, { libraryId: 2 }), ctx).text).toBe(
+      "2 nieuwe bestanden toegevoegd aan The Rings of Power",
+    );
+    const r = eventText(ev("unrecognized", { path: "/media/film_2019_final.mkv", reason: "no_match" }, { itemId: 12 }), ctx);
+    expect(r.text).toBe("Geen match gevonden voor film_2019_final.mkv");
+    expect(r.action?.label).toBe("Zelf koppelen");
+    expect(eventText(ev("device_paired", { name: "Woonkamer" }), ctx).text).toBe("Tv gekoppeld: Woonkamer");
+    expect(eventText(ev("certificate_renewed", { expiresAt: "2027-02-21T10:00:00Z" }), ctx).text).toBe(
+      "Certificaat vernieuwd, geldig tot 21 februari 2027",
+    );
+  });
+});
+
+describe("libraryNamer", () => {
+  const lib = (id: number, kind: Library["kind"], path: string): Library => ({
+    id,
+    kind,
+    path,
+    itemCount: 0,
+    scanning: false,
+    progress: null,
+    lastScanAt: null,
+    lastScanResult: null,
+  });
+
+  it("uses the kind, plus the folder when a kind has more than one library", () => {
+    const name = libraryNamer([lib(1, "movies", "/media/films"), lib(2, "series", "/media/series"), lib(3, "movies", "/media/kids/")]);
+    expect(name(2)).toBe("Series");
+    expect(name(1)).toBe("Movies (films)");
+    expect(name(3)).toBe("Movies (kids)");
+    expect(name(9)).toBe("a library");
+    expect(name(null)).toBe("a library");
+  });
+});

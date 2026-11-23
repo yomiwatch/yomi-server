@@ -123,6 +123,7 @@ type Config struct {
 	TranscodeDir     string // shown read-only in the settings
 	MediaDir         string // libraries must be inside this folder
 	CustomURL        string // custom URL at startup: TV API behind the user's own proxy
+	CustomURLSource  string // where CustomURL came from: "env", "setting" or "" (none)
 	BuiltinTMDBKey   string
 	FFmpeg           string
 	Version          string

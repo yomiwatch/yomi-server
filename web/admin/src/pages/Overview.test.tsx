@@ -1,0 +1,280 @@
+import { cleanup, render, screen, waitFor, within } from "@solidjs/testing-library";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import App from "../App";
+import type { Event, Library, Status } from "../api/types";
+import { setLang } from "../i18n";
+import { busyIntervalMs, idleIntervalMs } from "../status";
+import { recentRefreshMs } from "./Overview";
+
+type Reply = [number, unknown?];
+
+let routes: Record<string, () => Reply>;
+let calls: string[];
+
+const idle: Status = {
+  ok: true,
+  problems: [],
+  version: "1.2.3",
+  counts: { movies: 412, series: 38, episodes: 1204 },
+  watching: [{ deviceId: 4, deviceName: "Living room", profileName: "Anna", itemId: 7, title: "MobLand S1 E4", method: "remux" }],
+  hardware: { kind: "qsv", h264: true, hevc: true, speed4K: 2.5, mode: "auto" },
+  connect: {
+    registered: true,
+    address: "192.168.1.20:8096",
+    hostname: "abc.s.yomi.watch",
+    certificateExpiresAt: "2027-02-21T10:00:00Z",
+    lastError: "",
+    lastErrorDetail: null,
+  },
+  scans: [],
+  enrichment: { running: false, done: 0, total: 0 },
+};
+
+const scanning: Status = { ...idle, scans: [{ libraryId: 2, progress: 0.64 }], enrichment: { running: true, done: 12, total: 40 } };
+
+const libraries: Library[] = [
+  { id: 1, kind: "movies", path: "/media/films", itemCount: 412, scanning: false, progress: null, lastScanAt: null, lastScanResult: null },
+  { id: 2, kind: "series", path: "/media/series", itemCount: 38, scanning: false, progress: null, lastScanAt: null, lastScanResult: null },
+];
+
+function event(id: number, kind: string, data: Record<string, unknown>, ids: Partial<Event> = {}): Event {
+  return { id, at: new Date(Date.now() - 2 * 60_000).toISOString(), kind, itemId: null, libraryId: null, deviceId: null, data, ...ids };
+}
+
+const events: Event[] = [
+  event(3, "items_added", { count: 2, title: "The Rings of Power" }, { libraryId: 2 }),
+  event(2, "device_paired", { name: "Philips · Living room" }, { deviceId: 4 }),
+  event(1, "unrecognized", { path: "/media/films/film_2019_final.mkv", reason: "no_match" }, { itemId: 12, libraryId: 1 }),
+];
+
+let status: Status;
+
+beforeEach(() => {
+  calls = [];
+  status = idle;
+  routes = {
+    "GET /setup": () => [200, { setUp: true, onboardingDone: true }],
+    "GET /me": () => [200, { id: 1, username: "jesse", mustChangePassword: false, createdAt: "2026-01-02T10:00:00Z", lastLoginAt: null }],
+    "GET /settings": () => [200, { serverName: "Thuisserver", customUrl: "", onboardingDone: true }],
+    "GET /status": () => [200, status],
+    "GET /libraries": () => [200, libraries],
+    "GET /events?limit=20": () => [200, events],
+  };
+  vi.stubGlobal("scrollTo", () => {});
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    const path = url.replace("/admin/api/v1", "");
+    const method = init.method ?? "GET";
+    calls.push(`${method} ${path}`);
+    const handler = routes[`${method} ${path}`];
+    const [code, data] = handler ? handler() : [404, { error: "not found", code: "not_found" }];
+    return new Response(JSON.stringify(data), { status: code, headers: { "Content-Type": "application/json" } });
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  setLang("en");
+  localStorage.clear();
+});
+
+function start() {
+  window.history.replaceState(null, "", "/admin/");
+  render(() => <App />);
+}
+
+function card(name: string) {
+  return screen.getByRole("region", { name });
+}
+
+describe("Overview", () => {
+  it("shows the status pill and the four cards", async () => {
+    start();
+    expect(await screen.findByRole("heading", { level: 1, name: "Overview" })).toBeTruthy();
+    expect(await screen.findByText("Everything works")).toBeTruthy();
+
+    const lib = card("Library");
+    expect(within(lib).getByText("412 movies")).toBeTruthy();
+    expect(within(lib).getByText("38 series · 1,204 episodes")).toBeTruthy();
+
+    const watching = card("Now watching");
+    expect(within(watching).getByText("1 device")).toBeTruthy();
+    expect(within(watching).getByText("Living room · MobLand S1 E4 · remuxing")).toBeTruthy();
+
+    const hw = card("Transcoding");
+    expect(within(hw).getByText("Intel Quick Sync")).toBeTruthy();
+    expect(within(hw).getByText("4K: possible (2.5× real time) · hardware chosen automatically")).toBeTruthy();
+
+    const connect = card("Pairing service");
+    expect(within(connect).getByText("Connected")).toBeTruthy();
+    expect(within(connect).getByText("abc.s.yomi.watch")).toBeTruthy();
+    expect(within(connect).getByText("Certificate valid until February 21, 2027")).toBeTruthy();
+  });
+
+  it("shows the first problem translated with a count of the rest", async () => {
+    status = { ...idle, ok: false, problems: ["no_tmdb_key", "connect_not_registered", "transcode_dir_full"] };
+    start();
+    expect(await screen.findByText("No TMDB key: titles aren't recognised")).toBeTruthy();
+    expect(screen.getByText("+2 more")).toBeTruthy();
+    expect(screen.queryByText("Everything works")).toBeNull();
+  });
+
+  it("shows the custom URL in effect with its host when Yomi Connect is off", async () => {
+    status = { ...idle, connect: null };
+    routes["GET /settings"] = () => [
+      200,
+      { serverName: "Thuisserver", customUrl: "", customUrlEffective: "https://yomi.example.org/", customUrlSource: "env", onboardingDone: true },
+    ];
+    start();
+    const connect = await screen.findByRole("region", { name: "Pairing service" });
+    expect(await within(connect).findByText("Not used (own address)")).toBeTruthy();
+    expect(await within(connect).findByText("yomi.example.org")).toBeTruthy();
+  });
+
+  it("ignores a stored custom URL that is not in effect yet", async () => {
+    status = { ...idle, connect: null };
+    routes["GET /settings"] = () => [
+      200,
+      { serverName: "Thuisserver", customUrl: "https://yomi.example.org/", customUrlEffective: "", customUrlSource: "", onboardingDone: true },
+    ];
+    start();
+    const connect = await screen.findByRole("region", { name: "Pairing service" });
+    await waitFor(() => expect(calls).toContain("GET /settings"));
+    expect(await within(connect).findByText("Not used")).toBeTruthy();
+    expect(within(connect).queryByText("yomi.example.org")).toBeNull();
+  });
+
+  it("does not show a missing registration as a problem while an own address is in effect", async () => {
+    status = { ...idle, connect: { ...idle.connect!, registered: false, hostname: "", lastError: "register_failed" } };
+    routes["GET /settings"] = () => [
+      200,
+      { serverName: "Thuisserver", customUrl: "https://yomi.example.org/", customUrlEffective: "https://yomi.example.org/", customUrlSource: "setting", onboardingDone: true },
+    ];
+    start();
+    const connect = await screen.findByRole("region", { name: "Pairing service" });
+    expect(await within(connect).findByText("Not used (own address)")).toBeTruthy();
+    expect(within(connect).getByText("yomi.example.org")).toBeTruthy();
+    expect(within(connect).queryByText("Connection problem")).toBeNull();
+  });
+
+  it("says the hardware is unknown until it is known", async () => {
+    status = { ...idle, hardware: { kind: "", h264: false, hevc: false, speed4K: 0, mode: "auto" } };
+    start();
+    const hw = await screen.findByRole("region", { name: "Transcoding" });
+    expect(within(hw).getByText("Unknown")).toBeTruthy();
+    expect(within(hw).queryByText("CPU")).toBeNull();
+  });
+
+  it("shows Not used without Yomi Connect and without a custom URL", async () => {
+    status = { ...idle, connect: null };
+    start();
+    const connect = await screen.findByRole("region", { name: "Pairing service" });
+    expect(await within(connect).findByText("Not used")).toBeTruthy();
+  });
+
+  it("lists recent events with relative times and the Match manually link", async () => {
+    start();
+    const recent = await screen.findByRole("region", { name: "Recent" });
+    expect(await within(recent).findByText("2 new files added to The Rings of Power")).toBeTruthy();
+    expect(within(recent).getByText("TV paired: Philips · Living room")).toBeTruthy();
+    expect(within(recent).getByText("No match found for film_2019_final.mkv")).toBeTruthy();
+    expect(within(recent).getAllByText("2 minutes ago")).toHaveLength(3);
+    const link = within(recent).getByRole("link", { name: "Match manually" });
+    expect(link.getAttribute("href")).toBe("/admin/libraries?item=12#unmatched");
+  });
+
+  it("shows an empty Recent list", async () => {
+    routes["GET /events?limit=20"] = () => [200, []];
+    start();
+    const recent = await screen.findByRole("region", { name: "Recent" });
+    expect(await within(recent).findByText("Nothing has happened yet.")).toBeTruthy();
+  });
+
+  it("shows Busy only while scanning, switching the poll interval (fake timers)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    start();
+    await screen.findByText("Everything works");
+    expect(screen.queryByRole("region", { name: "Busy" })).toBeNull();
+    const polls = () => calls.filter((c) => c === "GET /status").length;
+
+    // The idle poll comes after 15 s and finds a scan.
+    status = scanning;
+    const before = polls();
+    await vi.advanceTimersByTimeAsync(idleIntervalMs);
+    expect(polls()).toBe(before + 1);
+    const busy = await screen.findByRole("region", { name: "Busy" });
+    expect(within(busy).getByText("64%")).toBeTruthy();
+    expect(within(busy).getByText(/Scanning/).textContent).toBe("Scanning Series");
+    expect(within(busy).getByText("Fetching covers and descriptions from TMDB")).toBeTruthy();
+    expect(within(busy).getByText("12/40")).toBeTruthy();
+
+    // While busy it polls every 2 s; the scan ends and Busy goes away.
+    status = idle;
+    await vi.advanceTimersByTimeAsync(busyIntervalMs);
+    expect(polls()).toBe(before + 2);
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Busy" })).toBeNull());
+    await vi.advanceTimersByTimeAsync(busyIntervalMs);
+    expect(polls()).toBe(before + 2);
+
+    // The scan finishing refreshes Recent.
+    expect(calls.filter((c) => c === "GET /events?limit=20").length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("puts the status pill in a live region", async () => {
+    start();
+    await screen.findByText("Everything works");
+    const live = screen.getAllByRole("status").find((el) => el.textContent?.includes("Everything works"));
+    expect(live).toBeTruthy();
+  });
+
+  it("reloads Recent every minute while the tab is visible (fake timers)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    start();
+    await screen.findByText("2 new files added to The Rings of Power");
+    const loads = () => calls.filter((c) => c === "GET /events?limit=20").length;
+    const before = loads();
+    await vi.advanceTimersByTimeAsync(recentRefreshMs);
+    await waitFor(() => expect(loads()).toBe(before + 1));
+
+    // Hidden tab: no reloads.
+    let visibility = "hidden";
+    vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility as DocumentVisibilityState);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(recentRefreshMs * 2);
+    expect(loads()).toBe(before + 1);
+
+    // Visible again after a while: reloads right away.
+    visibility = "visible";
+    document.dispatchEvent(new Event("visibilitychange"));
+    await waitFor(() => expect(loads()).toBe(before + 2));
+  });
+
+  it("asks for the settings again when they failed to load for the pairing card (fake timers)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    status = { ...idle, connect: null };
+    let settingsOk = false;
+    routes["GET /settings"] = () =>
+      settingsOk
+        ? [200, { serverName: "Thuisserver", customUrl: "", customUrlEffective: "https://yomi.example.org/", customUrlSource: "env", onboardingDone: true }]
+        : [500, { error: "boom", code: "internal_error" }];
+    start();
+    const connect = await screen.findByRole("region", { name: "Pairing service" });
+    expect(await within(connect).findByText("Not used")).toBeTruthy();
+    await waitFor(() => expect(calls.filter((c) => c === "GET /settings").length).toBeGreaterThanOrEqual(1));
+    settingsOk = true;
+    await vi.advanceTimersByTimeAsync(idleIntervalMs);
+    expect(await within(connect).findByText("yomi.example.org")).toBeTruthy();
+  });
+
+  it("speaks Dutch", async () => {
+    setLang("nl");
+    status = { ...idle, ok: false, problems: ["no_tmdb_key"] };
+    start();
+    expect(await screen.findByText("Geen TMDB-sleutel: titels worden niet herkend")).toBeTruthy();
+    expect(card("Bibliotheek")).toBeTruthy();
+    expect(within(card("Nu aan het kijken")).getByText("Living room · MobLand S1 E4 · ompakken")).toBeTruthy();
+    expect(await screen.findAllByText("2 minuten geleden")).toHaveLength(3);
+  });
+});

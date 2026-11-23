@@ -55,9 +55,48 @@ docker build -f yomi-server/Dockerfile -t yomi-server \
 `Dockerfile.dockerignore` lists the files that stay out of the build context (BuildKit
 reads that file next to the Dockerfile).
 
-Without Docker: `go build ./cmd/yomi-server` and run it with the environment variables
+The Docker build also builds the admin web UI (a Node stage); nothing else is needed.
+
+Without Docker: build the admin web UI first (Node 24), then the server:
+
+```sh
+cd web/admin && npm ci && npm run build && cd ../..   # writes internal/adminui/dist
+go build ./cmd/yomi-server
+```
+
+`go build` also works without Node: the server then embeds a placeholder page that says the UI
+has not been built, and the admin API works as usual. The build overwrites the committed
+placeholder `internal/adminui/dist/index.html`; do not commit that change (`git checkout
+internal/adminui/dist/index.html` restores it). Run the server with the environment variables
 below. ffmpeg and ffprobe (version ≥ 6.1) must then be in the `PATH` or be pointed to with
 `YOMI_FFMPEG` and `YOMI_FFPROBE`.
+
+### Developing the admin web UI
+
+The admin web UI lives in `web/admin` (Solid + TypeScript + Vite, Node 24). Start a server on
+port 8096 (for example `go run ./cmd/yomi-server` with the environment variables below), then:
+
+```sh
+cd web/admin && npm ci && npm run dev
+```
+
+Vite serves the UI at `http://localhost:5173/admin/` with hot reload and proxies `/admin/api`
+to the server on `127.0.0.1:8096`. Checks:
+
+```sh
+npm run typecheck   # TypeScript
+npm test            # unit tests (Vitest, jsdom)
+npx playwright install chromium   # once: the browser for the end-to-end tests
+npm run e2e         # builds the UI, then runs the Playwright specs in web/admin/e2e
+```
+
+`npm run e2e` builds the real server (`go build`) with the UI embedded and starts it with an
+empty database in temporary folders, a tiny test video made by ffmpeg and
+`YOMI_CUSTOM_URL=https://example.org` (so nothing is sent to Yomi Connect or Let's Encrypt).
+`smoke.spec.ts` walks through the first start, signing in and out, a profile, pairing a TV
+with a local code and a second administrator; `a11y.spec.ts` checks the main screens with
+axe at 1280 and 390 px wide. Both are skipped when `go`, `ffmpeg` or `ffprobe` is missing.
+`npm run e2e -- smoke` runs only the smoke test.
 
 ## First start
 
@@ -69,26 +108,30 @@ below. ffmpeg and ffprobe (version ≥ 6.1) must then be in the `PATH` or be poi
    start that can take a few minutes. After that the certificate is kept in `/config` and
    renewed automatically. The certificate library (CertMagic) also writes its own lines to
    the log.
-3. The admin API runs on `http://<server-ip>:8096`. There is no admin screen in the
-   browser yet. Until there is, you use the admin API (see [API overview](#api-overview)).
-   First create the first administrator, once (this also signs you in):
+3. Open the admin screen in a browser on your home network: `http://<server-ip>:8096/admin/`
+   (for example `http://192.168.1.10:8096/admin/`; `http://<server-ip>:8096/` leads there
+   too). On the first start it walks you through three steps:
+   1. **Account:** give the server a name (the TV shows it) and create the first
+      administrator with a username and a password of at least 8 characters. You are then
+      signed in.
+   2. **Libraries:** choose the type (movies or series) and click through the folders
+      inside `/media` to the folder with your files, then *Add and scan*. Add as many
+      libraries as you like; the scan continues in the background. *Do this later* skips
+      this step.
+   3. **Pair a TV:** open Yomi on the TV and enter the 6-character code it shows (see
+      [Pairing](#pairing)), or choose *Do this later*.
 
-   ```sh
-   S=http://192.168.1.10:8096/admin/api/v1
-   J='Content-Type: application/json'
-   curl -c jar -H "$J" -d '{"serverName":"Home","username":"jesse","password":"a-long-password"}' $S/setup
-   curl -c jar -b jar -H "$J" -d '{"username":"jesse","password":"a-long-password","staySignedIn":true}' $S/login
-   curl -b jar -H "$J" -d '{"kind":"movies","path":"/media/Movies"}' $S/libraries
-   curl -b jar -H "$J" -d '{"kind":"series","path":"/media/Series"}' $S/libraries
-   curl -b jar -H "$J" -X POST $S/libraries/1/scan
-   curl -b jar -H "$J" -d '{"name":"Jesse","color":"amber"}' $S/profiles
-   ```
+   After that you land on the overview. In the menu on the left (behind the menu button on
+   a phone) you manage libraries, profiles and households, administrators, devices and
+   settings; *My account* changes your password and the language of the admin screen.
+   Everything the admin screen does goes through the admin API (see
+   [API overview](#api-overview)), which you can also use directly, for example with curl.
 
    Administrators (who manage the server) and profiles (who watch on the TV) are separate:
-   a profile never gives access to the admin API. Add more administrators with
-   `POST /admins`; each gets a temporary password to change at the first sign-in.
-4. The server scans at startup, then every 15 minutes, and whenever you start a scan in
-   the admin API. After every scan new movies and series are looked up at TMDB.
+   a profile never gives access to the admin screen. Add more administrators under
+   *Administrators*; each gets a temporary password to change at the first sign-in.
+4. The server scans at startup, then every 15 minutes, and whenever you start a scan on
+   the *Libraries* page. After every scan new movies and series are looked up at TMDB.
 
 File names, inside the library folder: movies as `Title (2020).mkv` or
 `Title (2020)/Title (2020).mkv`, series as `Series/Season 1/Series S01E01.mkv` (Dutch
@@ -106,8 +149,8 @@ afterwards (`DELETE /admins/{id}`).
 Upgraded from an earlier version with a single admin password? Your username is `admin`
 (see [Upgrading from an earlier version](#upgrading-from-an-earlier-version)).
 
-First ask another administrator: they can reset your password in the admin API, and you
-then choose a new one at your next sign-in.
+First ask another administrator: they can give you a new temporary password under
+*Administrators* (*New password*), and you then choose your own at your next sign-in.
 
 If you are the only administrator (or none of them can sign in), open the console of the
 container in Unraid (Docker tab, click the container icon, **Console**) and run it there.
@@ -141,14 +184,16 @@ from limited profiles until they have one).
 ## Pairing
 
 1. The TV app shows a 6-character code.
-2. Enter that code in the admin API: `POST /admin/api/v1/devices/claim` with
+2. Enter that code on the *Devices* page of the admin screen (or during the first start).
+   That calls `POST /admin/api/v1/devices/claim` with
    `{"code":"ABC123"}` (add `"householdId"` when you have more than one household; the
    TV joins that household and only sees its profiles). The server first checks whether
    it is a local code (then the TV talked to the server directly). Otherwise the server
    claims the code at Yomi Connect.
 3. The TV gets the server address, fetches a device token and shows the profiles.
 
-You remove a paired device with `DELETE /admin/api/v1/devices/{id}`.
+You remove a paired device with *Unpair* on the *Devices* page
+(`DELETE /admin/api/v1/devices/{id}`).
 
 ## Custom URL
 
@@ -249,7 +294,7 @@ be checked on the real server:
 | Port | Protocol | Use |
 |------|----------|-----|
 | 8443 | https (http with a custom URL) | TV API `/api/v1/...` |
-| 8096 | http | admin API `/admin/api/v1/...` (only use it on your home network) |
+| 8096 | http | admin web UI `/admin/` and admin API `/admin/api/v1/...` (only use it on your home network) |
 
 | Path in the container | Content |
 |-----------------------|---------|
@@ -444,7 +489,7 @@ internal_error`.
 | `DELETE /devices/{id}` | | `204` | remove a TV |
 | `GET /devices/{id}/failures` | | `200 [{signature, count, lastFailedAt, active}]` | playback failures **Errors:** `404 device_not_found` |
 | `DELETE /devices/{id}/failures` | | `204` | clear a device's failures **Errors:** `404 device_not_found` |
-| `GET /settings` | | `200 {serverName, language, hasOwnTmdbKey, tmdbKeySource, customUrl, hardwareMode, maxTranscodes, maxTranscodesSource, transcodeDir, onboardingDone}` | settings; `onboardingDone` as in `GET /setup`; `tmdbKeySource` is `own`, `connect`, `builtin` or `""`; `hardwareMode` is `auto` or `cpu`; `maxTranscodesSource` is `setting`, `env` or `default`; `transcodeDir` is read-only |
+| `GET /settings` | | `200 {serverName, language, hasOwnTmdbKey, tmdbKeySource, customUrl, customUrlEffective, customUrlSource, hardwareMode, maxTranscodes, maxTranscodesSource, transcodeDir, onboardingDone}` | settings; `onboardingDone` as in `GET /setup`; `tmdbKeySource` is `own`, `connect`, `builtin` or `""`; `customUrl` is the stored setting (takes effect after a restart), `customUrlEffective` the custom URL in use since startup (`""` if none) and `customUrlSource` where that came from: `env` (`YOMI_CUSTOM_URL`, wins), `setting` or `""`; `hardwareMode` is `auto` or `cpu`; `maxTranscodesSource` is `setting`, `env` or `default`; `transcodeDir` is read-only |
 | `PUT /settings` | any of `{serverName, language, tmdbKey, customUrl, hardwareMode, maxTranscodes, onboardingDone}` | `200` (as `GET /settings`) | change settings; absent fields stay; `maxTranscodes` is 1 to 8 (`null` clears it); `onboardingDone` is `true` or `false` **Errors:** `400 invalid_server_name`, `400 invalid_language`, `400 invalid_tmdb_key`, `400 invalid_custom_url`, `400 invalid_hardware_mode`, `400 invalid_max_transcodes` |
 | `POST /hardware/test` | | `200` (the hardware result) | test the hardware again (max. 2 min; on timeout the previous result stays) **Errors:** `503 hardware_test_unavailable`, `504 hardware_test_timeout` |
 | `GET /status` | | `200` (see below) | everything the overview shows in one call |
@@ -514,7 +559,7 @@ Problem codes, in this order:
 |------|---------|
 | `no_libraries` | no library has been added yet |
 | `no_tmdb_key` | no TMDB key (own, from Yomi Connect or built in): titles are not recognised |
-| `connect_not_registered` | the server is not registered with Yomi Connect (yet) |
+| `connect_not_registered` | the server is not registered with Yomi Connect (yet); not with a custom URL in effect |
 | `certificate_missing` | the server is registered but has no certificate for the TV API yet (not with a custom URL) |
 | `certificate_expiring` | the certificate expires within 14 days (or has expired) |
 | `transcode_dir_full` | the free space in the transcode folder is below the minimum playback needs |

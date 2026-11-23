@@ -66,33 +66,33 @@ func TestEffectiveCustomURL(t *testing.T) {
 	ctx := context.Background()
 	d := testDB(t)
 	// Nothing set.
-	if u, err := effectiveCustomURL(ctx, d, ""); u != "" || err != nil {
-		t.Fatalf("empty: %q, %v", u, err)
+	if u, src, err := effectiveCustomURL(ctx, d, ""); u != "" || src != "" || err != nil {
+		t.Fatalf("empty: %q, %q, %v", u, src, err)
 	}
 	if _, err := d.Exec(`INSERT INTO settings(key, value) VALUES('custom_url', 'https://tv.example.com')`); err != nil {
 		t.Fatal(err)
 	}
 	// Setting from the database.
-	if u, err := effectiveCustomURL(ctx, d, ""); u != "https://tv.example.com" || err != nil {
-		t.Fatalf("setting: %q, %v", u, err)
+	if u, src, err := effectiveCustomURL(ctx, d, ""); u != "https://tv.example.com" || src != "setting" || err != nil {
+		t.Fatalf("setting: %q, %q, %v", u, src, err)
 	}
 	// Environment wins.
-	if u, err := effectiveCustomURL(ctx, d, "https://env.example.org"); u != "https://env.example.org" || err != nil {
-		t.Fatalf("environment: %q, %v", u, err)
+	if u, src, err := effectiveCustomURL(ctx, d, "https://env.example.org"); u != "https://env.example.org" || src != "env" || err != nil {
+		t.Fatalf("environment: %q, %q, %v", u, src, err)
 	}
 	// Invalid setting: ignored with an error.
 	if _, err := d.Exec(`UPDATE settings SET value = 'http://insecure.example.com' WHERE key = 'custom_url'`); err != nil {
 		t.Fatal(err)
 	}
-	if u, err := effectiveCustomURL(ctx, d, ""); u != "" || err == nil {
-		t.Fatalf("invalid: %q, %v (want empty and an error)", u, err)
+	if u, src, err := effectiveCustomURL(ctx, d, ""); u != "" || src != "" || err == nil {
+		t.Fatalf("invalid: %q, %q, %v (want empty and an error)", u, src, err)
 	}
 	// A name under the Yomi zone is invalid too.
 	if _, err := d.Exec(`UPDATE settings SET value = 'https://abc.s.yomi.watch' WHERE key = 'custom_url'`); err != nil {
 		t.Fatal(err)
 	}
-	if u, err := effectiveCustomURL(ctx, d, ""); u != "" || err == nil {
-		t.Fatalf("zone: %q, %v (want empty and an error)", u, err)
+	if u, src, err := effectiveCustomURL(ctx, d, ""); u != "" || src != "" || err == nil {
+		t.Fatalf("zone: %q, %q, %v (want empty and an error)", u, src, err)
 	}
 }
 

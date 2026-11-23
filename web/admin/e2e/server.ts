@@ -1,0 +1,160 @@
+// Starts the real yomi-server for the end-to-end specs: builds the Go binary
+// (with the admin UI from the last `npm run build` embedded), creates temp
+// config/media/transcode folders with one tiny MKV made by ffmpeg, and runs
+// it with a custom URL (so the TV API is plain http and no certificate is
+// requested) on two free ports. Yomi Connect points at a closed local port,
+// so nothing goes out to the network.
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+/** The repository root (web/admin/e2e → ../../..). */
+const repoRoot = resolve(here, "../../..");
+const builtIndex = join(repoRoot, "internal/adminui/dist/index.html");
+
+/** The tools the real server needs that are missing from the PATH. */
+export function missingTools(): string[] {
+  const probes: [string, string[]][] = [
+    ["go", ["version"]],
+    ["ffmpeg", ["-version"]],
+    ["ffprobe", ["-version"]],
+  ];
+  return probes.filter(([cmd, args]) => spawnSync(cmd, args, { stdio: "ignore" }).status !== 0).map(([cmd]) => cmd);
+}
+
+/** A reason to skip the real-server specs, or undefined when they can run. */
+export function skipReason(): string | undefined {
+  const missing = missingTools();
+  return missing.length > 0 ? `needs ${missing.join(", ")} in the PATH` : undefined;
+}
+
+export interface RunningServer {
+  /** The admin UI, e.g. http://127.0.0.1:12345/admin/. */
+  adminURL: string;
+  /** Base of the admin API, e.g. http://127.0.0.1:12345/admin/api/v1. */
+  adminAPI: string;
+  /** Base of the TV API, e.g. http://127.0.0.1:12346/api/v1. */
+  tvAPI: string;
+  /** The media folder (the container's /media). */
+  mediaDir: string;
+  stop(): Promise<void>;
+}
+
+function freePort(): Promise<number> {
+  return new Promise((ok, fail) => {
+    const s = createServer();
+    s.once("error", fail);
+    s.listen(0, "127.0.0.1", () => {
+      const addr = s.address();
+      const port = typeof addr === "object" && addr ? addr.port : 0;
+      s.close(() => ok(port));
+    });
+  });
+}
+
+function run(cmd: string, args: string[], cwd: string): void {
+  const r = spawnSync(cmd, args, { cwd, encoding: "utf8" });
+  if (r.status !== 0) {
+    throw new Error(`${cmd} ${args.join(" ")} failed (${r.status ?? r.signal}):\n${r.stderr || r.stdout}`);
+  }
+}
+
+/** Makes a one-second 160×120 MKV with a silent audio track. */
+function makeVideo(path: string, cwd: string): void {
+  run(
+    "ffmpeg",
+    [
+      "-hide_banner", "-loglevel", "error", "-y",
+      "-f", "lavfi", "-i", "color=c=black:s=160x120:r=10:d=1",
+      "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
+      "-t", "1", "-shortest",
+      path,
+    ],
+    cwd,
+  );
+}
+
+async function waitForSetup(adminAPI: string, child: ChildProcess, logPath: string): Promise<void> {
+  const until = Date.now() + 90_000;
+  while (Date.now() < until) {
+    if (child.exitCode !== null) break;
+    try {
+      const res = await fetch(`${adminAPI}/setup`);
+      if (res.ok) return;
+    } catch {
+      // Not listening yet.
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  const log = existsSync(logPath) ? readFileSync(logPath, "utf8").split("\n").slice(-40).join("\n") : "";
+  throw new Error(`yomi-server did not come up (exit code ${child.exitCode}). Last log lines:\n${log}`);
+}
+
+/**
+ * Builds and starts a fresh server with an empty database. The media folder
+ * holds Movies/Tiny (2020).mkv.
+ */
+export async function startServer(): Promise<RunningServer> {
+  if (!existsSync(builtIndex) || !readFileSync(builtIndex, "utf8").includes("/admin/assets/")) {
+    throw new Error("The admin UI has not been built: run `npm run build` in web/admin first (npm run e2e does that).");
+  }
+  // realpath: on macOS the temp folder is a symlink, and the server shows real paths.
+  const tmp = mkdtempSync(join(realpathSync(tmpdir()), "yomi-e2e-"));
+  const bin = join(tmp, "yomi-server");
+  run("go", ["build", "-o", bin, "./cmd/yomi-server"], repoRoot);
+
+  const configDir = join(tmp, "config");
+  const mediaDir = join(tmp, "media");
+  const transcodeDir = join(tmp, "transcode");
+  for (const d of [configDir, transcodeDir, join(mediaDir, "Movies")]) mkdirSync(d, { recursive: true });
+  makeVideo(join(mediaDir, "Movies", "Tiny (2020).mkv"), tmp);
+
+  const [httpPort, tvPort, deadPort] = await Promise.all([freePort(), freePort(), freePort()]);
+  const logPath = join(tmp, "server.log");
+  const logFd = openSync(logPath, "w");
+  const child = spawn(bin, [], {
+    cwd: tmp,
+    stdio: ["ignore", logFd, logFd],
+    env: {
+      PATH: process.env.PATH ?? "",
+      HOME: tmp,
+      YOMI_CONFIG_DIR: configDir,
+      YOMI_MEDIA_DIR: mediaDir,
+      YOMI_TRANSCODE_DIR: transcodeDir,
+      YOMI_HTTP_PORT: String(httpPort),
+      YOMI_HTTPS_PORT: String(tvPort),
+      YOMI_CUSTOM_URL: "https://example.org",
+      YOMI_CONNECT_URL: `http://127.0.0.1:${deadPort}`,
+    },
+  });
+  closeSync(logFd);
+
+  const adminAPI = `http://127.0.0.1:${httpPort}/admin/api/v1`;
+  const stop = async () => {
+    if (child.exitCode === null && child.signalCode === null) {
+      const exited = new Promise<void>((r) => child.once("exit", () => r()));
+      child.kill("SIGTERM");
+      const timer = setTimeout(() => child.kill("SIGKILL"), 15_000);
+      await exited;
+      clearTimeout(timer);
+    }
+    rmSync(tmp, { recursive: true, force: true });
+  };
+  try {
+    await waitForSetup(adminAPI, child, logPath);
+  } catch (e) {
+    await stop();
+    throw e;
+  }
+  return {
+    adminURL: `http://127.0.0.1:${httpPort}/admin/`,
+    adminAPI,
+    tvAPI: `http://127.0.0.1:${tvPort}/api/v1`,
+    mediaDir,
+    stop,
+  };
+}

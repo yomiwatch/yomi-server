@@ -1,0 +1,36 @@
+{
+  "name": "yomi-admin",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "vite",
+    "prebuild": "node scripts/gen-codes.mjs && node scripts/check-css.mjs",
+    "build": "vite build",
+    "pretest": "node scripts/gen-codes.mjs && node scripts/check-css.mjs",
+    "test": "vitest run src scripts",
+    "pretypecheck": "node scripts/gen-codes.mjs",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p e2e",
+    "e2e": "npm run build && playwright test"
+  },
+  "dependencies": {
+    "@fontsource/inter": "5.3.0",
+    "@solidjs/router": "0.15.4",
+    "solid-js": "1.9.20"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.0",
+    "@playwright/test": "1.65.1",
+    "@solidjs/testing-library": "0.8.10",
+    "@testing-library/user-event": "14.6.1",
+    "@types/node": "24.19.2",
+    "jsdom": "26.1.0",
+    "typescript": "5.8.3",
+    "vite": "6.4.6",
+    "vite-plugin-solid": "2.11.17",
+    "vitest": "3.2.7"
+  }
+}

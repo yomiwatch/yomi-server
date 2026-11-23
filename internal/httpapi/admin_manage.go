@@ -457,7 +457,11 @@ type settingsJSON struct {
 	Language      string `json:"language"`
 	HasOwnTMDBKey bool   `json:"hasOwnTmdbKey"`
 	TMDBKeySource string `json:"tmdbKeySource"` // "own", "connect", "builtin" or ""
-	CustomURL     string `json:"customUrl"`
+	CustomURL     string `json:"customUrl"`     // stored setting (takes effect after a restart)
+	// CustomURLEffective is the custom URL in use since startup ("" if none);
+	// CustomURLSource says where it came from: "env", "setting" or "".
+	CustomURLEffective string `json:"customUrlEffective"`
+	CustomURLSource    string `json:"customUrlSource"`
 
 	HardwareMode        string `json:"hardwareMode"`        // "auto" or "cpu"
 	MaxTranscodes       int    `json:"maxTranscodes"`       // effective limit
@@ -495,7 +499,10 @@ func (a *API) effectiveMaxTranscodes(ctx context.Context) (int, string) {
 func (a *API) currentSettings(r *http.Request) settingsJSON {
 	ctx := r.Context()
 	s := settingsJSON{ServerName: a.serverName(ctx), Language: a.setting(ctx, "language"),
-		CustomURL: a.setting(ctx, "custom_url")}
+		CustomURL: a.setting(ctx, "custom_url"), CustomURLEffective: a.cfg.CustomURL}
+	if s.CustomURLEffective != "" {
+		s.CustomURLSource = a.cfg.CustomURLSource
+	}
 	if s.Language == "" {
 		s.Language = "nl-NL"
 	}
@@ -918,7 +925,9 @@ func (a *API) status(w http.ResponseWriter, r *http.Request) {
 			d := st.LastErrorDetail
 			out.Connect.LastErrorDetail = &d
 		}
-		if !st.Registered {
+		// With a custom URL in effect the TVs reach the server through the
+		// user's own proxy; the UI shows Connect as "not used (own address)".
+		if !st.Registered && a.cfg.CustomURL == "" {
 			out.Problems = append(out.Problems, problemConnectNotRegistered)
 		}
 		// With a custom URL the user's own proxy has the certificate; before

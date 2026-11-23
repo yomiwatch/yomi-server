@@ -1,0 +1,390 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import App from "../App";
+import type { Device, Household, Profile } from "../api/types";
+import { setLang } from "../i18n";
+
+type Reply = [number, unknown?];
+
+let routes: Record<string, (body: unknown) => Reply>;
+let calls: string[];
+let bodies: Record<string, unknown>;
+let households: Household[];
+let profiles: Profile[];
+
+const thuis: Household = { id: 1, name: "Thuis", profileCount: 3, deviceCount: 2 };
+const deVries: Household = { id: 2, name: "Familie de Vries", profileCount: 2, deviceCount: 1 };
+const oma: Household = { id: 3, name: "Oma", profileCount: 0, deviceCount: 0 };
+
+const homeProfiles: Profile[] = [
+  { id: 1, name: "Jesse", color: "amber", hasPin: false, householdId: 1, maxAge: null },
+  { id: 2, name: "Daan", color: "blue", hasPin: true, householdId: 1, maxAge: null },
+  { id: 3, name: "Kinderen", color: "purple", hasPin: false, householdId: 1, maxAge: 9 },
+];
+
+const deVriesProfiles: Profile[] = [
+  { id: 4, name: "Mark", color: "green", hasPin: false, householdId: 2, maxAge: null },
+  { id: 5, name: "Lotte", color: "pink", hasPin: false, householdId: 2, maxAge: 12 },
+];
+
+const device = (id: number, name: string, householdId: number): Device => ({
+  id,
+  name,
+  householdId,
+  createdAt: "2026-01-02T10:00:00Z",
+  lastSeen: "2026-11-20T10:00:00Z",
+  capabilities: null,
+});
+
+const devices: Device[] = [device(7, "Philips · De Vries", 2), device(8, "Woonkamer", 1), device(9, "Slaapkamer", 1)];
+
+beforeEach(() => {
+  calls = [];
+  bodies = {};
+  households = [thuis, deVries];
+  profiles = [...homeProfiles, ...deVriesProfiles];
+  routes = {
+    "GET /setup": () => [200, { setUp: true, onboardingDone: true }],
+    "GET /me": () => [200, { id: 1, username: "jesse", mustChangePassword: false, createdAt: "2026-01-02T10:00:00Z", lastLoginAt: null }],
+    "GET /settings": () => [200, { serverName: "Thuisserver", customUrl: "", onboardingDone: true }],
+    "GET /households": () => [200, households],
+    "GET /profiles": () => [200, profiles],
+    "GET /devices": () => [200, devices],
+    "POST /profiles": (b) => [201, { id: 10, color: "amber", householdId: 1, maxAge: null, ...(b as object), hasPin: true }],
+    "PUT /profiles/1": () => [204],
+    "PUT /profiles/3": () => [204],
+    "PUT /profiles/2/pin": () => [204],
+    "DELETE /profiles/2/pin": () => [204],
+  };
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    const path = url.replace("/admin/api/v1", "");
+    const method = init.method ?? "GET";
+    const key = `${method} ${path}`;
+    calls.push(key);
+    const body = typeof init.body === "string" ? JSON.parse(init.body) : undefined;
+    if (body !== undefined) bodies[key] = body;
+    const handler = routes[key];
+    const [code, data] = handler ? handler(body) : [404, { error: "not found", code: "not_found" }];
+    return new Response(code === 204 ? null : JSON.stringify(data), { status: code, headers: { "Content-Type": "application/json" } });
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  setLang("en");
+  localStorage.clear();
+});
+
+function start() {
+  window.history.replaceState(null, "", "/admin/profiles");
+  render(() => <App />);
+}
+
+function oneHousehold() {
+  households = [{ ...thuis }];
+  profiles = [...homeProfiles];
+}
+
+/** The list row of a profile. */
+async function row(name: string): Promise<HTMLElement> {
+  const text = await screen.findByText(name);
+  const li = text.closest("li");
+  if (!li) throw new Error(`no row for ${name}`);
+  return li;
+}
+
+/** A PIN input (not the switch, which is also labelled "PIN"). */
+function pinInput(scope: HTMLElement, label: "PIN" | "Repeat PIN"): HTMLInputElement {
+  return within(scope).getByLabelText(label, { selector: "input" }) as HTMLInputElement;
+}
+
+async function openEdit(name: string): Promise<HTMLElement> {
+  fireEvent.click(within(await row(name)).getByRole("button", { name: `Edit ${name}` }));
+  return screen.findByRole("dialog", { name: "Edit profile" });
+}
+
+describe("Profiles", () => {
+  it("groups the profiles by household with two households", async () => {
+    start();
+    const home = await screen.findByRole("region", { name: "Thuis" });
+    expect(await within(home).findByText("Jesse")).toBeTruthy();
+    expect(within(home).getByText("Daan")).toBeTruthy();
+    expect(within(home).queryByText("Lotte")).toBeNull();
+    expect(within(home).getByText("2 TVs · 3 profiles")).toBeTruthy();
+
+    const other = screen.getByRole("region", { name: "Familie de Vries" });
+    expect(within(other).getByText("Lotte")).toBeTruthy();
+    expect(within(other).getByText("1 TV · 2 profiles")).toBeTruthy();
+    expect(within(other).getByRole("button", { name: "Edit household" })).toBeTruthy();
+
+    expect(screen.getByRole("button", { name: "Add household" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add profile" })).toBeTruthy();
+  });
+
+  it("shows no household headers with one household", async () => {
+    oneHousehold();
+    start();
+    expect(await row("Jesse")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Thuis" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Edit household" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Add household" })).toBeTruthy();
+  });
+
+  it("shows the age limit as a chip and the PIN with a lock", async () => {
+    start();
+    expect(within(await row("Lotte")).getByText("up to 12")).toBeTruthy();
+    expect(within(await row("Mark")).queryByText(/up to/)).toBeNull();
+    expect(within(await row("Daan")).getByRole("img", { name: "PIN on" })).toBeTruthy();
+    expect(within(await row("Jesse")).queryByRole("img", { name: "PIN on" })).toBeNull();
+  });
+
+  it("adds a profile with a PIN and posts the pin", async () => {
+    oneHousehold();
+    start();
+    await row("Jesse");
+    fireEvent.click(screen.getByRole("button", { name: "Add profile" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add profile" });
+    expect(within(dialog).queryByRole("combobox", { name: "Household" })).toBeNull();
+
+    fireEvent.input(within(dialog).getByRole("textbox", { name: "Name" }), { target: { value: "Noor" } });
+    fireEvent.click(within(dialog).getByRole("switch", { name: "PIN" }));
+    const pin = pinInput(dialog, "PIN");
+    expect(pin.type).toBe("password");
+    expect(pin.getAttribute("inputmode")).toBe("numeric");
+    expect(pin.getAttribute("autocomplete")).toBe("one-time-code");
+    expect(pinInput(dialog, "Repeat PIN").getAttribute("autocomplete")).toBe("one-time-code");
+    expect(pin.getAttribute("maxlength")).toBe("4");
+    fireEvent.input(pin, { target: { value: "1234" } });
+    fireEvent.input(pinInput(dialog, "Repeat PIN"), { target: { value: "1234" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add profile" }));
+
+    await waitFor(() => expect(calls).toContain("POST /profiles"));
+    // Green: the first colour no profile uses yet.
+    expect(bodies["POST /profiles"]).toEqual({ name: "Noor", color: "green", pin: "1234" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("does not add a profile with mismatched PINs", async () => {
+    oneHousehold();
+    start();
+    await row("Jesse");
+    fireEvent.click(screen.getByRole("button", { name: "Add profile" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add profile" });
+    fireEvent.input(within(dialog).getByRole("textbox", { name: "Name" }), { target: { value: "Noor" } });
+    fireEvent.click(within(dialog).getByRole("switch", { name: "PIN" }));
+    fireEvent.input(pinInput(dialog, "PIN"), { target: { value: "1234" } });
+    fireEvent.input(pinInput(dialog, "Repeat PIN"), { target: { value: "4321" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add profile" }));
+    expect(await within(dialog).findByText("The PINs don't match.")).toBeTruthy();
+    expect(calls).not.toContain("POST /profiles");
+  });
+
+  it("chooses the household when adding with several households", async () => {
+    start();
+    await row("Jesse");
+    fireEvent.click(screen.getByRole("button", { name: "Add profile" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add profile" });
+    fireEvent.input(within(dialog).getByRole("textbox", { name: "Name" }), { target: { value: "Noor" } });
+    fireEvent.change(within(dialog).getByRole("combobox", { name: "Household" }), { target: { value: "2" } });
+    fireEvent.change(within(dialog).getByRole("combobox", { name: "Age limit" }), { target: { value: "6" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add profile" }));
+    await waitFor(() => expect(calls).toContain("POST /profiles"));
+    expect(bodies["POST /profiles"]).toEqual({ name: "Noor", color: "coral", householdId: 2, maxAge: 6 });
+  });
+
+  it("edits maxAge to 9 and sends only that in PUT", async () => {
+    start();
+    const dialog = await openEdit("Jesse");
+    fireEvent.change(within(dialog).getByRole("combobox", { name: "Age limit" }), { target: { value: "9" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(calls).toContain("PUT /profiles/1"));
+    expect(bodies["PUT /profiles/1"]).toEqual({ maxAge: 9 });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("sends maxAge null when the limit is removed", async () => {
+    start();
+    const dialog = await openEdit("Kinderen");
+    fireEvent.change(within(dialog).getByRole("combobox", { name: "Age limit" }), { target: { value: "" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(calls).toContain("PUT /profiles/3"));
+    expect(bodies["PUT /profiles/3"]).toEqual({ maxAge: null });
+  });
+
+  it("moves the colour selection with the arrow keys", async () => {
+    start();
+    const dialog = await openEdit("Jesse");
+    const group = within(dialog).getByRole("radiogroup", { name: "Color" });
+    const radios = within(group).getAllByRole("radio");
+    expect(radios).toHaveLength(8);
+    const amber = within(group).getByRole("radio", { name: "Amber" });
+    expect(amber.getAttribute("aria-checked")).toBe("true");
+    expect(amber.getAttribute("tabindex")).toBe("0");
+    expect(within(group).getByRole("radio", { name: "Green" }).getAttribute("tabindex")).toBe("-1");
+
+    amber.focus();
+    fireEvent.keyDown(amber, { key: "ArrowRight" });
+    const green = within(group).getByRole("radio", { name: "Green" });
+    expect(green.getAttribute("aria-checked")).toBe("true");
+    expect(amber.getAttribute("aria-checked")).toBe("false");
+    expect(document.activeElement).toBe(green);
+
+    fireEvent.keyDown(green, { key: "ArrowLeft" });
+    fireEvent.keyDown(amber, { key: "ArrowLeft" });
+    const sand = within(group).getByRole("radio", { name: "Sand" });
+    expect(sand.getAttribute("aria-checked")).toBe("true");
+    expect(document.activeElement).toBe(sand);
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(calls).toContain("PUT /profiles/1"));
+    expect(bodies["PUT /profiles/1"]).toEqual({ color: "sand" });
+  });
+
+  it("asks before turning the PIN off, then deletes it", async () => {
+    start();
+    const dialog = await openEdit("Daan");
+    expect(within(dialog).getByText("PIN is set")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("switch", { name: "PIN" }));
+    const confirm = await screen.findByRole("dialog", { name: "Remove PIN?" });
+    expect(calls).not.toContain("DELETE /profiles/2/pin");
+    fireEvent.click(within(confirm).getByRole("button", { name: "Remove PIN" }));
+    await waitFor(() => expect(calls).toContain("DELETE /profiles/2/pin"));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Remove PIN?" })).toBeNull());
+    expect(within(dialog).getByRole("switch", { name: "PIN" }).getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("opens the PIN dialog when turning the PIN on for an existing profile", async () => {
+    routes["PUT /profiles/1/pin"] = () => [204];
+    start();
+    const dialog = await openEdit("Jesse");
+    fireEvent.click(within(dialog).getByRole("switch", { name: "PIN" }));
+    const pinDialog = await screen.findByRole("dialog", { name: "Set PIN" });
+    fireEvent.input(pinInput(pinDialog, "PIN"), { target: { value: "0000" } });
+    fireEvent.input(pinInput(pinDialog, "Repeat PIN"), { target: { value: "0000" } });
+    fireEvent.click(within(pinDialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(calls).toContain("PUT /profiles/1/pin"));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Set PIN" })).toBeNull());
+    expect(within(dialog).getByRole("switch", { name: "PIN" }).getAttribute("aria-checked")).toBe("true");
+    expect(within(dialog).getByText("PIN is set")).toBeTruthy();
+  });
+
+  it("validates the PIN change dialog: 4 digits and equal", async () => {
+    start();
+    const dialog = await openEdit("Daan");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Change PIN" }));
+    const pinDialog = await screen.findByRole("dialog", { name: "Change PIN" });
+    const pin = pinInput(pinDialog, "PIN");
+    const repeat = pinInput(pinDialog, "Repeat PIN");
+
+    fireEvent.input(pin, { target: { value: "12a" } });
+    fireEvent.input(repeat, { target: { value: "12a" } });
+    fireEvent.click(within(pinDialog).getByRole("button", { name: "Save" }));
+    expect(await within(pinDialog).findByText("Enter exactly 4 digits.")).toBeTruthy();
+
+    fireEvent.input(pin, { target: { value: "1234" } });
+    fireEvent.input(repeat, { target: { value: "1235" } });
+    fireEvent.click(within(pinDialog).getByRole("button", { name: "Save" }));
+    expect(await within(pinDialog).findByText("The PINs don't match.")).toBeTruthy();
+    expect(calls).not.toContain("PUT /profiles/2/pin");
+
+    fireEvent.input(repeat, { target: { value: "1234" } });
+    fireEvent.click(within(pinDialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(calls).toContain("PUT /profiles/2/pin"));
+    expect(bodies["PUT /profiles/2/pin"]).toEqual({ pin: "1234" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Change PIN" })).toBeNull());
+  });
+
+  it("deletes a profile after confirming", async () => {
+    routes["DELETE /profiles/1"] = () => [204];
+    start();
+    const dialog = await openEdit("Jesse");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    const confirm = await screen.findByRole("dialog", { name: "Delete profile?" });
+    expect(calls).not.toContain("DELETE /profiles/1");
+    fireEvent.click(within(confirm).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(calls).toContain("DELETE /profiles/1"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+});
+
+describe("Households", () => {
+  it("disables deleting a household that is not empty and lists its TVs and profiles", async () => {
+    start();
+    const other = await screen.findByRole("region", { name: "Familie de Vries" });
+    fireEvent.click(within(other).getByRole("button", { name: "Edit household" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit household" });
+    expect((within(dialog).getByRole("textbox", { name: "Household name" }) as HTMLInputElement).value).toBe("Familie de Vries");
+    expect(await within(dialog).findByText("Philips · De Vries")).toBeTruthy();
+    expect(within(dialog).queryByText(/Woonkamer/)).toBeNull();
+    expect(within(dialog).getByText("Mark, Lotte")).toBeTruthy();
+    expect(within(dialog).getByText("A household can only be deleted when it has no profiles or TVs left.")).toBeTruthy();
+    const del = within(dialog).getByRole("button", { name: "Delete" }) as HTMLButtonElement;
+    expect(del.disabled).toBe(true);
+    expect(document.getElementById(del.getAttribute("aria-describedby") ?? "")?.textContent).toBe(
+      "A household can only be deleted when it has no profiles or TVs left.",
+    );
+  });
+
+  it("keeps Delete disabled and explains it when the TVs can't be loaded", async () => {
+    households = [thuis, deVries, oma];
+    routes["GET /devices"] = () => [500, { error: "boom", code: "internal_error" }];
+    start();
+    const region = await screen.findByRole("region", { name: "Oma" });
+    fireEvent.click(within(region).getByRole("button", { name: "Edit household" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit household" });
+    const text = await within(dialog).findByText("Can't check the TVs in this household right now.");
+    const del = within(dialog).getByRole("button", { name: "Delete" }) as HTMLButtonElement;
+    expect(del.disabled).toBe(true);
+    expect(del.getAttribute("aria-describedby")).toBe(text.id);
+    expect(within(dialog).getByRole("button", { name: "Try again" })).toBeTruthy();
+  });
+
+  it("deletes an empty household after confirming and translates last_household", async () => {
+    households = [thuis, deVries, oma];
+    routes["DELETE /households/3"] = () => [409, { error: "the last household cannot be deleted", code: "last_household" }];
+    start();
+    const region = await screen.findByRole("region", { name: "Oma" });
+    fireEvent.click(within(region).getByRole("button", { name: "Edit household" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit household" });
+    const del = within(dialog).getByRole("button", { name: "Delete" }) as HTMLButtonElement;
+    await waitFor(() => expect(del.disabled).toBe(false));
+    fireEvent.click(del);
+    const confirm = await screen.findByRole("dialog", { name: "Delete household?" });
+    fireEvent.click(within(confirm).getByRole("button", { name: "Delete" }));
+    expect(await within(confirm).findByText("The last household can't be deleted.")).toBeTruthy();
+
+    // Closing and reopening the confirmation drops the old error.
+    fireEvent.click(within(confirm).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Delete household?" })).toBeNull());
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    const again = await screen.findByRole("dialog", { name: "Delete household?" });
+    expect(within(again).queryByText("The last household can't be deleted.")).toBeNull();
+  });
+
+  it("renames a household", async () => {
+    routes["PUT /households/2"] = (b) => [200, { ...deVries, ...(b as object) }];
+    start();
+    const other = await screen.findByRole("region", { name: "Familie de Vries" });
+    fireEvent.click(within(other).getByRole("button", { name: "Edit household" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit household" });
+    fireEvent.input(within(dialog).getByRole("textbox", { name: "Household name" }), { target: { value: "De Vries" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(calls).toContain("PUT /households/2"));
+    expect(bodies["PUT /households/2"]).toEqual({ name: "De Vries" });
+  });
+
+  it("adds a household", async () => {
+    oneHousehold();
+    routes["POST /households"] = (b) => [201, { id: 4, ...(b as object) }];
+    start();
+    await row("Jesse");
+    fireEvent.click(screen.getByRole("button", { name: "Add household" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add household" });
+    expect(within(dialog).queryByRole("button", { name: "Delete" })).toBeNull();
+    fireEvent.input(within(dialog).getByRole("textbox", { name: "Household name" }), { target: { value: "Oma" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add household" }));
+    await waitFor(() => expect(calls).toContain("POST /households"));
+    expect(bodies["POST /households"]).toEqual({ name: "Oma" });
+  });
+});

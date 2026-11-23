@@ -1,0 +1,124 @@
+import { createRoot } from "solid-js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Status } from "./api/types";
+import { busyIntervalMs, idleIntervalMs, resetStatus, statusError, useStatus } from "./status";
+
+const idle = { version: "1", scans: [], enrichment: { running: false, done: 0, total: 0 } };
+const scanning = { ...idle, scans: [{ libraryId: 1, progress: 0.5 }] };
+
+let reply: unknown;
+let polls: number;
+let visibility: DocumentVisibilityState;
+const roots: (() => void)[] = [];
+
+function subscribe() {
+  let status!: () => Status | undefined;
+  createRoot((dispose) => {
+    status = useStatus();
+    roots.push(dispose);
+  });
+  return status;
+}
+
+function setVisibility(v: DocumentVisibilityState) {
+  visibility = v;
+  document.dispatchEvent(new Event("visibilitychange"));
+}
+
+// Lets pending fetches settle without moving the clock.
+const flush = () => vi.advanceTimersByTimeAsync(0);
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  reply = idle;
+  polls = 0;
+  visibility = "visible";
+  Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility });
+  vi.stubGlobal("fetch", async () => {
+    polls++;
+    return new Response(JSON.stringify(reply), { status: 200 });
+  });
+});
+
+afterEach(() => {
+  roots.splice(0).forEach((d) => d());
+  resetStatus();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+describe("useStatus", () => {
+  it("shares one poller between subscribers and polls every 15 s when idle", async () => {
+    const a = subscribe();
+    const b = subscribe();
+    await flush();
+    expect(polls).toBe(1);
+    expect(a()).toEqual(idle);
+    expect(b()).toBe(a());
+    await vi.advanceTimersByTimeAsync(idleIntervalMs - 1);
+    expect(polls).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(polls).toBe(2);
+  });
+
+  it("polls every 2 s while a scan runs and slows down after it", async () => {
+    reply = scanning;
+    subscribe();
+    await flush();
+    await vi.advanceTimersByTimeAsync(busyIntervalMs);
+    expect(polls).toBe(2);
+    reply = idle;
+    await vi.advanceTimersByTimeAsync(busyIntervalMs);
+    expect(polls).toBe(3);
+    await vi.advanceTimersByTimeAsync(busyIntervalMs);
+    expect(polls).toBe(3);
+    await vi.advanceTimersByTimeAsync(idleIntervalMs - busyIntervalMs);
+    expect(polls).toBe(4);
+  });
+
+  it("pauses while the tab is hidden and polls on return", async () => {
+    subscribe();
+    await flush();
+    setVisibility("hidden");
+    await vi.advanceTimersByTimeAsync(idleIntervalMs * 3);
+    expect(polls).toBe(1);
+    setVisibility("visible");
+    await flush();
+    expect(polls).toBe(2);
+  });
+
+  it("stops when the last subscriber is gone", async () => {
+    subscribe();
+    subscribe();
+    await flush();
+    roots.splice(0, 1)[0]();
+    await vi.advanceTimersByTimeAsync(idleIntervalMs);
+    expect(polls).toBe(2);
+    roots.splice(0, 1)[0]();
+    await vi.advanceTimersByTimeAsync(idleIntervalMs * 3);
+    expect(polls).toBe(2);
+  });
+
+  it("reports a failed poll until the next one succeeds", async () => {
+    vi.stubGlobal("fetch", async () => {
+      polls++;
+      if (polls === 1) throw new TypeError("offline");
+      return new Response(JSON.stringify(reply), { status: 200 });
+    });
+    const s = subscribe();
+    await flush();
+    expect(s()).toBeUndefined();
+    expect(statusError()?.code).toBe("network_error");
+    await vi.advanceTimersByTimeAsync(idleIntervalMs);
+    expect(s()).toEqual(idle);
+    expect(statusError()).toBeUndefined();
+  });
+
+  it("forgets the status on reset (sign-out)", async () => {
+    const s = subscribe();
+    await flush();
+    expect(s()).toBeDefined();
+    resetStatus();
+    expect(s()).toBeUndefined();
+  });
+});

@@ -1,3 +1,9 @@
 /yomi-server
 *.db
 .superpowers/
+# The built admin UI; only the placeholder (for go build without Node) is committed.
+internal/adminui/dist/*
+!internal/adminui/dist/index.html
+# Playwright output of the admin UI end-to-end specs.
+/web/admin/test-results/
+/web/admin/playwright-report/

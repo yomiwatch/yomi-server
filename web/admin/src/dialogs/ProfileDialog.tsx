@@ -1,0 +1,361 @@
+// "Add profile" / "Edit profile" (canvas "BeheerProfielenToevoegen" and
+// "BeheerProfielenBewerken"): name, household (only with several), age
+// limit, colour and PIN.
+// Adding: with the PIN switch on, the PIN is typed here and sent along in
+// POST /profiles {…, pin}.
+// Editing: Save sends PUT /profiles/{id} with only the changed fields
+// (maxAge null = no limit). The PIN is changed at once, outside Save:
+// switching it on or "Change PIN" opens PinDialog, switching it off asks
+// first and then sends DELETE /profiles/{id}/pin. "Delete" asks first.
+// Mount it while it should be open (it reads `existing` once).
+import { createSignal, createUniqueId, For, Show } from "solid-js";
+import { api } from "../api/client";
+import type { Household, MaxAge, Profile } from "../api/types";
+import { colorHex, firstFreeColor, profileColors, type ColorKey } from "../colors";
+import Button from "../components/Button";
+import ConfirmDialog from "../components/ConfirmDialog";
+import Dialog from "../components/Dialog";
+import ErrorText from "../components/ErrorText";
+import Field from "../components/Field";
+import Select from "../components/Select";
+import Switch from "../components/Switch";
+import { createAction } from "../forms";
+import { errorText, t } from "../i18n";
+import PinDialog, { checkPin, PinFields } from "./PinDialog";
+
+const maxAges: MaxAge[] = [6, 9, 12, 14, 16];
+
+export interface ColorPickerProps {
+  value: ColorKey;
+  onChange(key: ColorKey): void;
+  labelledBy: string;
+}
+
+/**
+ * The 8 colour swatches as a radio group: one tab stop (the chosen swatch),
+ * arrow keys move and choose, Home / End the first / last.
+ */
+export function ColorPicker(props: ColorPickerProps) {
+  const buttons: HTMLButtonElement[] = [];
+
+  function onKeyDown(e: KeyboardEvent, i: number) {
+    const n = profileColors.length;
+    let next: number;
+    switch (e.key) {
+      case "ArrowRight":
+      case "ArrowDown":
+        next = (i + 1) % n;
+        break;
+      case "ArrowLeft":
+      case "ArrowUp":
+        next = (i - 1 + n) % n;
+        break;
+      case "Home":
+        next = 0;
+        break;
+      case "End":
+        next = n - 1;
+        break;
+      default:
+        return;
+    }
+    e.preventDefault();
+    props.onChange(profileColors[next].key);
+    buttons[next]?.focus();
+  }
+
+  return (
+    <div class="color-picker" role="radiogroup" aria-labelledby={props.labelledBy}>
+      <For each={profileColors}>
+        {(c, i) => (
+          <button
+            ref={(el) => (buttons[i()] = el)}
+            type="button"
+            role="radio"
+            class="color-swatch"
+            style={{ "background-color": c.hex }}
+            aria-checked={props.value === c.key ? "true" : "false"}
+            aria-label={t(`colors.${c.key}`)}
+            tabindex={props.value === c.key ? 0 : -1}
+            onClick={() => props.onChange(c.key)}
+            onKeyDown={(e) => onKeyDown(e, i())}
+          />
+        )}
+      </For>
+    </div>
+  );
+}
+
+/** The first letter of a name, for the avatar. */
+export function initial(name: string): string {
+  return (Array.from(name.trim())[0] ?? "?").toUpperCase();
+}
+
+/** A round avatar in the profile's colour with its first letter. */
+export function ProfileAvatar(props: { profile: Pick<Profile, "name" | "color"> }) {
+  return (
+    <span class="profile-avatar" style={{ "background-color": colorHex(props.profile.color) }} aria-hidden="true">
+      {initial(props.profile.name)}
+    </span>
+  );
+}
+
+export interface ProfileDialogProps {
+  /** The profile to change; without it a new one is added. */
+  existing?: Profile;
+  households: Household[];
+  /** All profiles (a new profile gets the first colour none of them has). */
+  profiles: Profile[];
+  onClose(): void;
+  /** Something was saved (also a PIN change while the dialog stays open). */
+  onChanged(): void;
+}
+
+type Draft = { name: string; householdId: number; maxAge: MaxAge | null; color: ColorKey };
+
+export default function ProfileDialog(props: ProfileDialogProps) {
+  const existing = props.existing;
+  const start: Draft = existing
+    ? { name: existing.name, householdId: existing.householdId, maxAge: existing.maxAge, color: existing.color }
+    : {
+        name: "",
+        householdId: props.households[0]?.id ?? 0,
+        maxAge: null,
+        color: firstFreeColor(props.profiles.map((p) => p.color)),
+      };
+
+  const [name, setName] = createSignal(start.name);
+  const [householdId, setHouseholdId] = createSignal(start.householdId);
+  const [maxAge, setMaxAge] = createSignal<MaxAge | null>(start.maxAge);
+  const [color, setColor] = createSignal<ColorKey>(start.color);
+  const [nameError, setNameError] = createSignal<string>();
+
+  // Adding: the PIN switch and the two fields.
+  const [pinOn, setPinOn] = createSignal(false);
+  const [pin, setPin] = createSignal("");
+  const [repeat, setRepeat] = createSignal("");
+  const [pinErrors, setPinErrors] = createSignal<{ pin?: string; repeat?: string }>();
+
+  // Editing: whether the server has a PIN, and the PIN dialogs.
+  const [hasPin, setHasPin] = createSignal(existing?.hasPin ?? false);
+  const [pinDialog, setPinDialog] = createSignal<"set" | "change">();
+  const [confirmRemovePin, setConfirmRemovePin] = createSignal(false);
+  const [confirmDelete, setConfirmDelete] = createSignal(false);
+
+  const formId = createUniqueId();
+  const colorLabelId = createUniqueId();
+  const pinLabelId = createUniqueId();
+  const pinHintId = createUniqueId();
+
+  const chooseHousehold = () => props.households.length > 1;
+
+  const save = createAction(async (body: Record<string, unknown>) => {
+    if (existing) await api("PUT", `/profiles/${existing.id}`, body);
+    else await api("POST", "/profiles", body);
+    return true;
+  });
+
+  const removePin = createAction(() => api("DELETE", `/profiles/${existing!.id}/pin`).then(() => true));
+  const remove = createAction(() => api("DELETE", `/profiles/${existing!.id}`).then(() => true));
+
+  /** The body of POST /profiles, or of PUT with only the changed fields. */
+  function body(): Record<string, unknown> {
+    const b: Record<string, unknown> = {};
+    const n = name().trim();
+    if (!existing) {
+      b.name = n;
+      b.color = color();
+      if (chooseHousehold()) b.householdId = householdId();
+      if (maxAge() !== null) b.maxAge = maxAge();
+      if (pinOn()) b.pin = pin();
+      return b;
+    }
+    if (n !== existing.name) b.name = n;
+    if (color() !== existing.color) b.color = color();
+    if (householdId() !== existing.householdId) b.householdId = householdId();
+    if (maxAge() !== existing.maxAge) b.maxAge = maxAge();
+    return b;
+  }
+
+  async function submit(e?: Event) {
+    e?.preventDefault();
+    const nameProblem = name().trim() === "" ? t("errors.profile_name_required") : undefined;
+    setNameError(nameProblem);
+    const pinProblem = !existing && pinOn() ? checkPin(pin(), repeat()) : undefined;
+    setPinErrors(pinProblem);
+    if (nameProblem || pinProblem) return;
+
+    const b = body();
+    if (existing && Object.keys(b).length === 0) {
+      props.onClose();
+      return;
+    }
+    if (await save.run(b)) {
+      props.onChanged();
+      props.onClose();
+    }
+  }
+
+  function togglePin(on: boolean) {
+    if (!existing) {
+      setPinOn(on);
+      if (!on) setPinErrors(undefined);
+      return;
+    }
+    if (on) setPinDialog("set");
+    else setConfirmRemovePin(true);
+  }
+
+  const householdOptions = () => props.households.map((h) => ({ value: String(h.id), label: h.name }));
+  const ageOptions = () => [
+    { value: "", label: t("profileDialog.maxAge.none") },
+    ...maxAges.map((a) => ({ value: String(a), label: t("profileDialog.maxAge.age", { age: a }) })),
+  ];
+
+  return (
+    <>
+      <Dialog
+        open
+        title={existing ? t("profileDialog.editTitle") : t("profiles.add")}
+        onClose={() => props.onClose()}
+        footer={
+          <>
+            <Show when={existing}>
+              <Button variant="danger" onClick={() => setConfirmDelete(true)}>
+                {t("common.delete")}
+              </Button>
+              <span class="spacer" />
+            </Show>
+            <Button variant="secondary" onClick={() => props.onClose()}>
+              {t("common.cancel")}
+            </Button>
+            <Button variant="primary" type="submit" form={formId} busy={save.pending()}>
+              {existing ? t("common.save") : t("profiles.add")}
+            </Button>
+          </>
+        }
+      >
+        <form id={formId} class="form" onSubmit={(e) => void submit(e)} novalidate>
+          <Field
+            data-autofocus
+            label={t("profileDialog.name")}
+            value={name()}
+            maxlength={64}
+            autocomplete="off"
+            error={nameError()}
+            onInput={(e) => setName(e.currentTarget.value)}
+          />
+          <Show when={chooseHousehold()}>
+            <Select
+              label={t("profileDialog.household")}
+              options={householdOptions()}
+              value={String(householdId())}
+              onChange={(v) => setHouseholdId(Number(v))}
+              hint={t("profileDialog.householdHint")}
+            />
+          </Show>
+          <Select
+            label={t("profileDialog.maxAge")}
+            options={ageOptions()}
+            value={maxAge() === null ? "" : String(maxAge())}
+            onChange={(v) => setMaxAge(v === "" ? null : (Number(v) as MaxAge))}
+            hint={t("profileDialog.maxAgeHint")}
+          />
+          <div class="field">
+            <span class="field-label" id={colorLabelId}>
+              {t("profileDialog.color")}
+            </span>
+            <ColorPicker value={color()} onChange={setColor} labelledBy={colorLabelId} />
+          </div>
+          <div class="switch-row">
+            <div class="switch-row-text">
+              <span class="text-strong switch-row-title" id={pinLabelId}>
+                {t("profileDialog.pin")}
+              </span>
+              <span class="field-hint" id={pinHintId}>
+                {t("profileDialog.pinHint")}
+              </span>
+            </div>
+            <Switch
+              checked={existing ? hasPin() : pinOn()}
+              onChange={togglePin}
+              labelledBy={pinLabelId}
+              describedBy={pinHintId}
+            />
+          </div>
+          <Show when={!existing && pinOn()}>
+            <PinFields pin={pin()} repeat={repeat()} onPin={setPin} onRepeat={setRepeat} errors={pinErrors()} />
+          </Show>
+          <Show when={existing && hasPin()}>
+            <div class="pin-set">
+              <span class="pin-set-text">{t("profileDialog.pinSet")}</span>
+              <Button size="sm" onClick={() => setPinDialog("change")}>
+                {t("profileDialog.changePin")}
+              </Button>
+            </div>
+          </Show>
+          <ErrorText>{save.error() ? errorText(save.error()!) : undefined}</ErrorText>
+        </form>
+      </Dialog>
+
+      <Show when={existing && pinDialog()}>
+        {(mode) => (
+          <PinDialog
+            profile={existing!}
+            change={mode() === "change"}
+            onClose={() => setPinDialog(undefined)}
+            onSaved={() => {
+              setHasPin(true);
+              setPinDialog(undefined);
+              props.onChanged();
+            }}
+          />
+        )}
+      </Show>
+
+      <ConfirmDialog
+        open={confirmRemovePin()}
+        title={t("profileDialog.removePinTitle")}
+        message={t("profileDialog.removePinMessage", { name: existing?.name ?? "" })}
+        confirmLabel={t("profileDialog.removePin")}
+        danger
+        busy={removePin.pending()}
+        error={removePin.error() ? errorText(removePin.error()!) : undefined}
+        onClose={() => {
+          setConfirmRemovePin(false);
+          removePin.reset();
+        }}
+        onConfirm={() => {
+          void removePin.run().then((ok) => {
+            if (!ok) return;
+            setHasPin(false);
+            setConfirmRemovePin(false);
+            props.onChanged();
+          });
+        }}
+      />
+
+      <ConfirmDialog
+        open={confirmDelete()}
+        title={t("profileDialog.deleteTitle")}
+        message={t("profileDialog.deleteMessage", { name: existing?.name ?? "" })}
+        confirmLabel={t("common.delete")}
+        danger
+        busy={remove.pending()}
+        error={remove.error() ? errorText(remove.error()!) : undefined}
+        onClose={() => {
+          setConfirmDelete(false);
+          remove.reset();
+        }}
+        onConfirm={() => {
+          void remove.run().then((ok) => {
+            if (!ok) return;
+            setConfirmDelete(false);
+            props.onChanged();
+            props.onClose();
+          });
+        }}
+      />
+    </>
+  );
+}
