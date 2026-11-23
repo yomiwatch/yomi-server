@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
-import type { HardwareResult, Settings, Status } from "../api/types";
+import type { HardwareResult, RatingSystem, Settings, Status } from "../api/types";
 import { setLang } from "../i18n";
 import { resetStatus } from "../status";
 
@@ -21,6 +21,8 @@ const baseSettings: Settings = {
   customUrl: "",
   customUrlEffective: "",
   customUrlSource: "",
+  addressMode: "connect",
+  ratingCountry: "NL",
   hardwareMode: "auto",
   maxTranscodes: 2,
   maxTranscodesSource: "default",
@@ -36,6 +38,7 @@ const status: Status = {
   watching: [],
   hardware: { kind: "cpu", h264: true, hevc: false, speed4K: 0.5, mode: "auto" },
   connect: {
+    state: "registered",
     registered: true,
     address: "192.168.1.20:8443",
     hostname: "abc.s.yomi.watch",
@@ -46,6 +49,11 @@ const status: Status = {
   scans: [],
   enrichment: { running: false, done: 0, total: 0 },
 };
+
+const ratingSystems: RatingSystem[] = [
+  { country: "NL", name: "Kijkwijzer", levels: [{ label: "AL", age: 0 }, { label: "6", age: 6 }] },
+  { country: "US", name: "MPA", levels: [{ label: "G", age: 0 }, { label: "PG-13", age: 13 }] },
+];
 
 /** What the server does with a PUT /settings body (roughly). */
 function applyChanges(b: Record<string, unknown>): Settings {
@@ -71,6 +79,7 @@ beforeEach(() => {
     "GET /settings": () => [200, settings],
     "GET /status": () => [200, status],
     "PUT /settings": (b) => [200, applyChanges(b as Record<string, unknown>)],
+    "GET /rating-systems": () => [200, ratingSystems],
   };
   // The router scrolls after navigating; jsdom does not implement it.
   vi.stubGlobal("scrollTo", () => {});
@@ -119,9 +128,13 @@ describe("Settings", () => {
     expect((screen.getByLabelText("Temporary folder") as HTMLInputElement).value).toBe("/transcode");
     expect((screen.getByLabelText("Temporary folder") as HTMLInputElement).readOnly).toBe(true);
     expect((screen.getByRole("radio", { name: /Use the built-in key/ }) as HTMLInputElement).checked).toBe(true);
-    expect((screen.getByRole("radio", { name: /Automatic \(recommended\)/ }) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByRole("radio", { name: /Automatic via Yomi Connect/ }) as HTMLInputElement).checked).toBe(true);
     expect(await screen.findByText("abc.s.yomi.watch")).toBeTruthy();
     expect(screen.getByText("Connected")).toBeTruthy();
+    // Nothing changed: no save bar.
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(screen.queryByText("You have unsaved changes")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save address" })).toBeNull();
   });
 
   it("sends only maxTranscodes when only that changed", async () => {
@@ -198,21 +211,89 @@ describe("Settings", () => {
     routes["PUT /settings"] = () => [400, { error: "custom URL is invalid: must use https", code: "invalid_custom_url" }];
     start();
     await loaded();
-    fireEvent.click(screen.getByRole("radio", { name: /Use your own address/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /Own address/ }));
     fireEvent.input(screen.getByLabelText("HTTPS address"), { target: { value: "http://media.example.com" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save address" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText("This address isn't valid.")).toBeTruthy();
     expect(screen.getByText("custom URL is invalid: must use https")).toBeTruthy();
-    expect(bodies["PUT /settings"]).toEqual({ customUrl: "http://media.example.com" });
+    expect(screen.getByLabelText("HTTPS address").getAttribute("aria-invalid")).toBe("true");
+    expect(bodies["PUT /settings"]).toEqual({ addressMode: "custom", customUrl: "http://media.example.com" });
+    // Still unsaved: the bar stays.
+    expect(screen.getByText("You have unsaved changes")).toBeTruthy();
   });
 
-  it("says a saved custom URL takes effect after a restart", async () => {
+  it("saves an own address with the one Save, together with other changes", async () => {
+    start();
+    fireEvent.input(await loaded(), { target: { value: "Zolder" } });
+    fireEvent.click(screen.getByRole("radio", { name: /Own address/ }));
+    fireEvent.input(screen.getByLabelText("HTTPS address"), { target: { value: " https://media.example.com " } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(bodies["PUT /settings"]).toEqual({ serverName: "Zolder", addressMode: "custom", customUrl: "https://media.example.com" }),
+    );
+    expect(await screen.findByText("Settings saved.")).toBeTruthy();
+    expect(screen.queryByText("Takes effect after a restart of the server.")).toBeNull();
+    expect((screen.getByRole("radio", { name: /Own address/ }) as HTMLInputElement).checked).toBe(true);
+  });
+
+  it("sends only the address mode when switching to Automatic", async () => {
+    settings = { ...baseSettings, addressMode: "custom", customUrl: "https://tv.example.com", customUrlEffective: "https://tv.example.com", customUrlSource: "setting" };
     start();
     await loaded();
-    fireEvent.click(screen.getByRole("radio", { name: /Use your own address/ }));
-    fireEvent.input(screen.getByLabelText("HTTPS address"), { target: { value: "https://media.example.com" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save address" }));
-    expect(await screen.findByText("Takes effect after a restart of the server.")).toBeTruthy();
+    expect((screen.getByRole("radio", { name: /Own address/ }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(screen.getByRole("radio", { name: /Automatic via Yomi Connect/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(bodies["PUT /settings"]).toEqual({ addressMode: "connect" }));
+  });
+
+  it("asks before switching to Not set up and goes back on Cancel", async () => {
+    start();
+    await loaded();
+    fireEvent.click(screen.getByRole("radio", { name: /Not set up/ }));
+    let dialog = await screen.findByRole("dialog", { name: "Turn off the address?" });
+    expect(within(dialog).getByText(/Paired TVs can't connect/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect((screen.getByRole("radio", { name: /Automatic via Yomi Connect/ }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.queryByText("You have unsaved changes")).toBeNull();
+
+    fireEvent.click(screen.getByRole("radio", { name: /Not set up/ }));
+    dialog = await screen.findByRole("dialog", { name: "Turn off the address?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Turn off" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect((screen.getByRole("radio", { name: /Not set up/ }) as HTMLInputElement).checked).toBe(true);
+    expect(calls).not.toContain("PUT /settings");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(bodies["PUT /settings"]).toEqual({ addressMode: "unset" }));
+  });
+
+  it("shows Not set up and sets up an address without asking", async () => {
+    settings = { ...baseSettings, addressMode: "unset" };
+    routes["GET /status"] = () => [
+      200,
+      { ...status, connect: { ...status.connect!, state: "not_set_up", registered: false, hostname: "", address: "", certificateExpiresAt: null } },
+    ];
+    start();
+    await loaded();
+    expect((screen.getByRole("radio", { name: /Not set up/ }) as HTMLInputElement).checked).toBe(true);
+    expect(await screen.findByText("Not set up", { selector: ".settings-status-value" })).toBeTruthy();
+    expect(screen.queryByText("Not registered")).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: /Automatic via Yomi Connect/ }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(bodies["PUT /settings"]).toEqual({ addressMode: "connect" }));
+  });
+
+  it("shows the setup progress while Yomi Connect starts", async () => {
+    routes["GET /status"] = () => [
+      200,
+      { ...status, connect: { ...status.connect!, state: "starting", registered: false, hostname: "", certificateExpiresAt: null } },
+    ];
+    start();
+    await loaded();
+    expect(await screen.findByText("Setting up…")).toBeTruthy();
+    expect(screen.getByText("Requesting certificate…")).toBeTruthy();
+    expect(screen.queryByText("Not registered")).toBeNull();
   });
 
   it("shows the TMDB attribution", async () => {
@@ -255,20 +336,21 @@ describe("Settings", () => {
   it("translates a Yomi Connect error and shows the detail", async () => {
     routes["GET /status"] = () => [
       200,
-      { ...status, connect: { ...status.connect!, registered: false, lastError: "register_failed", lastErrorDetail: "HTTP 502" } },
+      { ...status, connect: { ...status.connect!, state: "error", registered: false, lastError: "register_failed", lastErrorDetail: "HTTP 502" } },
     ];
     start();
     await loaded();
     expect(await screen.findByText("Registering with Yomi Connect failed.")).toBeTruthy();
     expect(screen.getByText("HTTP 502")).toBeTruthy();
+    expect(screen.getByText("Connection problem")).toBeTruthy();
   });
 
   it("asks for an address instead of clearing it when Own address is chosen with an empty field", async () => {
     start();
     await loaded();
-    fireEvent.click(screen.getByRole("radio", { name: /Use your own address/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Save address" }));
-    expect(await screen.findByText("Enter the HTTPS address, or choose Automatic.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: /Own address/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Enter the HTTPS address, or choose another option.")).toBeTruthy();
     expect(screen.getByLabelText("HTTPS address").getAttribute("aria-invalid")).toBe("true");
     expect(calls).not.toContain("PUT /settings");
   });
@@ -279,10 +361,10 @@ describe("Settings", () => {
     await waitFor(() => expect(calls).toContain("GET /status"));
     const polls = () => calls.filter((c) => c === "GET /status").length;
     const before = polls();
-    fireEvent.click(screen.getByRole("radio", { name: /Use your own address/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /Own address/ }));
     fireEvent.input(screen.getByLabelText("HTTPS address"), { target: { value: "https://media.example.com" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save address" }));
-    await screen.findByText("Takes effect after a restart of the server.");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("Settings saved.");
     await waitFor(() => expect(polls()).toBe(before + 1));
   });
 
@@ -310,38 +392,29 @@ describe("Settings", () => {
 });
 
 describe("Settings custom URL in effect", () => {
-  it("shows a custom URL from the environment read-only and disables saving the address", async () => {
-    settings = { ...baseSettings, customUrlEffective: "https://env.example.org", customUrlSource: "env" };
+  it("shows a custom URL from the environment read-only and never sends the address", async () => {
+    settings = { ...baseSettings, addressMode: "custom", customUrlEffective: "https://env.example.org", customUrlSource: "env" };
     routes["GET /status"] = () => [200, { ...status, connect: null }];
     start();
-    await loaded();
-    expect((screen.getByRole("radio", { name: /Use your own address/ }) as HTMLInputElement).checked).toBe(true);
+    const name = await loaded();
+    expect((screen.getByRole("radio", { name: /Own address/ }) as HTMLInputElement).checked).toBe(true);
     const field = screen.getByLabelText("HTTPS address") as HTMLInputElement;
     expect(field.value).toBe("https://env.example.org");
     expect(field.readOnly).toBe(true);
     expect(screen.getByText("Set in the Docker/Unraid container settings (YOMI_CUSTOM_URL).")).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Save address" }) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole("radio", { name: /Automatic \(recommended\)/ }) as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByRole("radio", { name: /Automatic via Yomi Connect/ }) as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByRole("radio", { name: /Not set up/ }) as HTMLInputElement).disabled).toBe(true);
     expect(await screen.findByText("Not used (own address)")).toBeTruthy();
-    expect(screen.queryByText("Takes effect after a restart of the server.")).toBeNull();
-  });
-
-  it("says a stored address that differs from the one in use takes effect after a restart", async () => {
-    settings = {
-      ...baseSettings,
-      customUrl: "https://new.example.com",
-      customUrlEffective: "https://old.example.com",
-      customUrlSource: "setting",
-    };
-    start();
-    await loaded();
-    expect((screen.getByLabelText("HTTPS address") as HTMLInputElement).value).toBe("https://new.example.com");
-    expect(screen.getByText("Takes effect after a restart of the server.")).toBeTruthy();
+    expect(screen.queryByText("You have unsaved changes")).toBeNull();
+    fireEvent.input(name, { target: { value: "Zolder" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(bodies["PUT /settings"]).toEqual({ serverName: "Zolder" }));
   });
 
   it("says a stored address rejected at startup is invalid instead of promising a restart", async () => {
     settings = {
       ...baseSettings,
+      addressMode: "custom",
       customUrl: "http://insecure.example.com",
       customUrlEffective: "",
       customUrlSource: "",
@@ -355,19 +428,20 @@ describe("Settings custom URL in effect", () => {
       screen.getByText("This address was refused at startup because it is invalid, so Yomi isn't using it. Enter a valid https address and save it."),
     ).toBeTruthy();
     expect(field.getAttribute("aria-invalid")).toBe("true");
-    expect(screen.queryByText("Takes effect after a restart of the server.")).toBeNull();
+    expect(screen.queryByText("You have unsaved changes")).toBeNull();
   });
 
   it("does not show a missing Yomi Connect registration as a problem while an own address is in effect", async () => {
     settings = {
       ...baseSettings,
+      addressMode: "custom",
       customUrl: "https://tv.example.com",
       customUrlEffective: "https://tv.example.com",
       customUrlSource: "setting",
     };
     routes["GET /status"] = () => [
       200,
-      { ...status, connect: { ...status.connect!, registered: false, hostname: "", lastError: "register_failed", lastErrorDetail: "HTTP 502" } },
+      { ...status, connect: { ...status.connect!, state: "error", registered: false, hostname: "", lastError: "register_failed", lastErrorDetail: "HTTP 502" } },
     ];
     start();
     await loaded();
@@ -375,7 +449,81 @@ describe("Settings custom URL in effect", () => {
     expect(screen.queryByText("Not registered")).toBeNull();
     expect(screen.queryByText("Registering with Yomi Connect failed.")).toBeNull();
     expect(screen.getByText("https://tv.example.com", { selector: "code" })).toBeTruthy();
-    expect(screen.queryByText("Takes effect after a restart of the server.")).toBeNull();
+  });
+});
+
+describe("Settings save bar", () => {
+  it("appears only when something changed, and Discard puts the saved values back", async () => {
+    start();
+    const name = await loaded();
+    expect(screen.queryByRole("region", { name: "You have unsaved changes" })).toBeNull();
+    fireEvent.input(name, { target: { value: "Zolder" } });
+    const bar = await screen.findByRole("region", { name: "You have unsaved changes" });
+    expect(within(bar).getByText("You have unsaved changes")).toBeTruthy();
+    expect(within(bar).getByRole("button", { name: "Save" })).toBeTruthy();
+    fireEvent.click(within(bar).getByRole("button", { name: "Discard" }));
+    expect((screen.getByLabelText("Server name") as HTMLInputElement).value).toBe("Thuisserver");
+    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1, name: "Settings" }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "You have unsaved changes" })).toBeNull());
+    expect(calls).not.toContain("PUT /settings");
+    // Back as it was: leaving doesn't ask.
+    fireEvent.click(screen.getByRole("link", { name: "Administrators" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Administrators" })).toBeTruthy();
+  });
+
+  it("disappears when the change is undone by hand", async () => {
+    start();
+    const name = await loaded();
+    fireEvent.input(name, { target: { value: "Zolder" } });
+    await screen.findByText("You have unsaved changes");
+    fireEvent.input(name, { target: { value: "Thuisserver" } });
+    await waitFor(() => expect(screen.queryByText("You have unsaved changes")).toBeNull());
+  });
+
+  it("discards an unsaved address too", async () => {
+    start();
+    await loaded();
+    fireEvent.click(screen.getByRole("radio", { name: /Own address/ }));
+    fireEvent.input(screen.getByLabelText("HTTPS address"), { target: { value: "https://yomi.example.org" } });
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+    expect((screen.getByRole("radio", { name: /Automatic via Yomi Connect/ }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.queryByText("You have unsaved changes")).toBeNull();
+  });
+
+  it("says it saved and hides Save afterwards", async () => {
+    start();
+    fireEvent.input(await loaded(), { target: { value: "Zolder" } });
+    const save = screen.getByRole("button", { name: "Save" });
+    save.focus();
+    fireEvent.click(save);
+    const notice = await screen.findByText("Settings saved.");
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    // The focus doesn't get lost with the button.
+    expect(document.activeElement).toBe(notice);
+    expect(screen.queryByText("You have unsaved changes")).toBeNull();
+  });
+});
+
+describe("Settings rating country", () => {
+  it("offers the rating systems and sends the chosen country", async () => {
+    start();
+    await loaded();
+    const select = (await screen.findByLabelText("Age ratings")) as HTMLSelectElement;
+    await screen.findByRole("option", { name: "United States (MPA)" });
+    expect(select.value).toBe("NL");
+    expect(screen.getByRole("option", { name: "Netherlands (Kijkwijzer)" })).toBeTruthy();
+    fireEvent.change(select, { target: { value: "US" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(bodies["PUT /settings"]).toEqual({ ratingCountry: "US" }));
+  });
+
+  it("still shows the current country when the rating systems can't be loaded", async () => {
+    routes["GET /rating-systems"] = () => [500, { error: "boom", code: "internal_error" }];
+    start();
+    await loaded();
+    const select = (await screen.findByLabelText("Age ratings")) as HTMLSelectElement;
+    expect(select.value).toBe("NL");
+    expect(screen.getByRole("option", { name: "Netherlands" })).toBeTruthy();
   });
 });
 
@@ -423,7 +571,7 @@ describe("Settings unsaved changes", () => {
   it("asks for an unsaved address too", async () => {
     start();
     await loaded();
-    fireEvent.click(screen.getByRole("radio", { name: /Use your own address/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /Own address/ }));
     fireEvent.input(screen.getByLabelText("HTTPS address"), { target: { value: "https://yomi.example.org" } });
     fireEvent.click(screen.getByRole("link", { name: "Administrators" }));
     expect(await screen.findByRole("dialog", { name: "Discard changes?" })).toBeTruthy();

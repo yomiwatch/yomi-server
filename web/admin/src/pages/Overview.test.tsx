@@ -307,3 +307,57 @@ describe("Overview", () => {
     expect(await screen.findAllByText("2 minuten geleden")).toHaveLength(3);
   });
 });
+
+describe("Overview pairing card", () => {
+  const notSetUp: Status = {
+    ...idle,
+    connect: { state: "not_set_up", registered: false, address: "", hostname: "", certificateExpiresAt: null, lastError: "", lastErrorDetail: null },
+  };
+
+  it("says Not set up with a link to Settings when no address is chosen", async () => {
+    status = notSetUp;
+    routes["GET /settings"] = () => [200, { serverName: "Thuisserver", customUrl: "", customUrlEffective: "", customUrlSource: "", addressMode: "unset", onboardingDone: true }];
+    start();
+    const connect = await screen.findByRole("region", { name: "Pairing service" });
+    expect(await within(connect).findByText("Not set up")).toBeTruthy();
+    const link = within(connect).getByRole("link", { name: "Set up an address in Settings" });
+    expect(link.getAttribute("href")).toBe("/admin/settings");
+    expect(within(connect).queryByText("Not registered")).toBeNull();
+    expect(within(connect).queryByText("Waiting for the certificate")).toBeNull();
+  });
+
+  it("says Not set up from the settings when the status has no Yomi Connect", async () => {
+    status = { ...idle, connect: null };
+    routes["GET /settings"] = () => [200, { serverName: "Thuisserver", customUrl: "", customUrlEffective: "", customUrlSource: "", addressMode: "unset", onboardingDone: true }];
+    start();
+    const connect = await screen.findByRole("region", { name: "Pairing service" });
+    expect(await within(connect).findByText("Not set up")).toBeTruthy();
+    expect(within(connect).queryByText("Not used")).toBeNull();
+  });
+
+  it("shows the progress while Yomi Connect starts", async () => {
+    status = { ...notSetUp, connect: { ...notSetUp.connect!, state: "starting" } };
+    routes["GET /settings"] = () => [200, { serverName: "Thuisserver", customUrl: "", customUrlEffective: "", customUrlSource: "", addressMode: "connect", onboardingDone: true }];
+    start();
+    const connect = await screen.findByRole("region", { name: "Pairing service" });
+    expect(await within(connect).findByText("Setting up…")).toBeTruthy();
+    expect(within(connect).getByText("Requesting certificate…")).toBeTruthy();
+    expect(within(connect).queryByRole("link")).toBeNull();
+  });
+
+  it("shows a Yomi Connect error by state", async () => {
+    status = { ...notSetUp, connect: { ...notSetUp.connect!, state: "error", lastError: "register_failed" } };
+    routes["GET /settings"] = () => [200, { serverName: "Thuisserver", customUrl: "", customUrlEffective: "", customUrlSource: "", addressMode: "connect", onboardingDone: true }];
+    start();
+    const connect = await screen.findByRole("region", { name: "Pairing service" });
+    expect(await within(connect).findByText("Connection problem")).toBeTruthy();
+    expect(within(connect).getByText("Registering with Yomi Connect failed")).toBeTruthy();
+  });
+
+  it("shows Connected by state", async () => {
+    status = { ...idle, connect: { ...idle.connect!, state: "registered" } };
+    start();
+    const connect = await screen.findByRole("region", { name: "Pairing service" });
+    expect(await within(connect).findByText("Connected")).toBeTruthy();
+  });
+});

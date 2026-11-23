@@ -72,10 +72,12 @@ test("first start, profiles, pairing and a second administrator", async ({ page 
   await expect(added).toContainText(`${server.mediaDir}/Movies`);
   await expect(added).toContainText("1 title", { timeout: 30_000 });
 
-  // "Later" on the library and TV steps leads to the overview.
+  // "Later" on the library step and "Set up later" on the address step
+  // (no TV step then) lead to the overview.
   await page.getByRole("link", { name: "Do this later" }).click();
-  await expect(page).toHaveURL(/\/admin\/setup\/tv$/);
-  await page.getByRole("button", { name: "Do this later" }).click();
+  await expect(page).toHaveURL(/\/admin\/setup\/address$/);
+  await page.getByRole("radio", { name: /Set up later/ }).check();
+  await page.getByRole("button", { name: "Done, go to the overview" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
   await expect(page.getByRole("region", { name: "Library", exact: true })).toContainText("1 movie", { timeout: 30_000 });
 

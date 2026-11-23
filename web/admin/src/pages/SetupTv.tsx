@@ -1,4 +1,5 @@
-// First start, step 3 (canvas "BeheerInstellenTv"): pair a TV. "Done" and
+// First start, step 4 (canvas "BeheerInstellenTv"), only after an address
+// was chosen in step 3: pair a TV. "Done" and
 // "Later" both finish the first start (PUT /settings {onboardingDone: true})
 // and go to the overview.
 import { useNavigate } from "@solidjs/router";
@@ -37,7 +38,7 @@ export default function SetupTv() {
 
   return (
     <AuthFrame
-      step={3}
+      step={4}
       xwide
       title={t("setupTv.title")}
       intro={t("setupTv.intro")}

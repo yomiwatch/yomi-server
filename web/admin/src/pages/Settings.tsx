@@ -1,23 +1,26 @@
-// Settings (canvas "BeheerInstellingen"): general, TMDB and transcoding
-// share one Save that sends only the changed fields; the address and
-// pairing service section saves on its own (it takes effect after a
-// restart) and shows the Yomi Connect status from GET /status. A custom URL
-// from YOMI_CUSTOM_URL wins over the setting and is shown read-only.
-// Leaving the page with unsaved input asks first (DiscardGuard).
-import { createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
+// Settings (canvas "BeheerInstellingen"): general (with the rating
+// country), TMDB, transcoding and the address and pairing section share one
+// Save that sends only the changed fields. Save and Discard sit in a bar at
+// the bottom that only shows while something changed. The address applies
+// at once (no restart); its section shows the Yomi Connect status from GET
+// /status. A custom URL from YOMI_CUSTOM_URL wins over the setting and is
+// shown read-only. Leaving the page with unsaved input asks first
+// (DiscardGuard).
+import { createSignal, createUniqueId, onCleanup, onMount, Show } from "solid-js";
 import { api, ApiError, toApiError } from "../api/client";
-import type { HardwareKind, HardwareResult, Settings as SettingsData, StatusConnect } from "../api/types";
+import type { AddressMode, HardwareKind, HardwareResult, RatingSystem, Settings as SettingsData, StatusConnect } from "../api/types";
 import { setServerName } from "../auth";
 import Button from "../components/Button";
 import ConfirmDialog from "../components/ConfirmDialog";
 import { createDiscardGuard } from "../components/DiscardGuard";
 import ErrorText from "../components/ErrorText";
 import Field from "../components/Field";
+import RadioCard from "../components/RadioCard";
 import Select from "../components/Select";
 import Spinner from "../components/Spinner";
 import { hardwareName, longDate } from "../events";
 import { createAction } from "../forms";
-import { errorText, hasKey, t } from "../i18n";
+import { errorText, hasKey, lang, t } from "../i18n";
 import { refreshStatus, useStatus } from "../status";
 import AppPage from "./AppPage";
 
@@ -31,7 +34,9 @@ const languages = [
 export interface SettingsChanges {
   serverName?: string;
   language?: string;
+  ratingCountry?: string;
   tmdbKey?: string;
+  addressMode?: AddressMode;
   customUrl?: string;
   hardwareMode?: string;
   maxTranscodes?: number | null;
@@ -40,30 +45,16 @@ export interface SettingsChanges {
 /** Hardware test: allow its 2 minutes plus some slack before giving up. */
 const hardwareTestTimeoutMs = 130_000;
 
-/** A radio choice with a title and a hint, as in the canvas. */
-function RadioCard(props: {
-  name: string;
-  checked: boolean;
-  title: string;
-  hint: string;
-  disabled?: boolean;
-  onSelect: () => void;
-}): JSX.Element {
-  return (
-    <label class="radio-row">
-      <input
-        type="radio"
-        name={props.name}
-        checked={props.checked}
-        disabled={props.disabled}
-        onChange={() => props.onSelect()}
-      />
-      <span class="radio-text">
-        <span class="radio-title">{props.title}</span>
-        <span class="radio-hint">{props.hint}</span>
-      </span>
-    </label>
-  );
+/** How long "Settings saved." stays in the bar. */
+export const savedNoticeMs = 4_000;
+
+/** The country's name in the UI language, else its code. */
+function regionName(code: string): string {
+  try {
+    return new Intl.DisplayNames([lang()], { type: "region" }).of(code) ?? code;
+  } catch {
+    return code;
+  }
 }
 
 export default function Settings() {
@@ -74,6 +65,8 @@ export default function Settings() {
   // The main form.
   const [serverName, setServerNameInput] = createSignal("");
   const [language, setLanguage] = createSignal("");
+  const [ratingCountry, setRatingCountry] = createSignal("");
+  const [ratingSystems, setRatingSystems] = createSignal<RatingSystem[]>([]);
   const [tmdbChoice, setTmdbChoice] = createSignal<"default" | "own">("default");
   const [tmdbKey, setTmdbKey] = createSignal("");
   const [hardwareMode, setHardwareMode] = createSignal("auto");
@@ -90,15 +83,26 @@ export default function Settings() {
   const [testedKind, setTestedKind] = createSignal<HardwareKind>();
 
   // The address section.
-  const [ownAddress, setOwnAddress] = createSignal(false);
+  const [addressMode, setAddressMode] = createSignal<AddressMode>("unset");
   const [customUrl, setCustomUrl] = createSignal("");
-  const [addressSaved, setAddressSaved] = createSignal(false);
+  // "Own address" with an empty field is a mistake, not "clear the address".
+  const [addressEmpty, setAddressEmpty] = createSignal(false);
+  // Switching to "Not set up": the choice to go back to on Cancel.
+  const [unsetFrom, setUnsetFrom] = createSignal<AddressMode>();
+
+  let heading: HTMLHeadingElement | undefined;
+  let savedNotice: HTMLSpanElement | undefined;
+  let bar: HTMLDivElement | undefined;
+  const barTextId = createUniqueId();
+  let savedTimer: ReturnType<typeof setTimeout> | undefined;
+  onCleanup(() => clearTimeout(savedTimer));
 
   /** Puts the server's settings in the form (after loading or saving). */
   function fill(s: SettingsData) {
     setSettings(s);
     setServerNameInput(s.serverName);
     setLanguage(s.language);
+    setRatingCountry(s.ratingCountry ?? "");
     setTmdbChoice(s.hasOwnTmdbKey ? "own" : "default");
     setTmdbKey("");
     setTmdbKeyEmpty(false);
@@ -111,23 +115,24 @@ export default function Settings() {
   /** Whether the custom URL comes from YOMI_CUSTOM_URL (not changeable here). */
   const addressFromEnv = () => settings()?.customUrlSource === "env";
 
+  /** The address mode the server has (YOMI_CUSTOM_URL forces "custom"). */
+  const savedMode = (s: SettingsData): AddressMode => {
+    if (s.customUrlSource === "env") return "custom";
+    // Older servers don't report it: an own address, else Yomi Connect.
+    return s.addressMode ?? (s.customUrl !== "" ? "custom" : "connect");
+  };
+
   /** Puts the address section's state in the form. */
   function fillAddress(s: SettingsData) {
-    const url = s.customUrlSource === "env" ? s.customUrlEffective : s.customUrl;
-    setOwnAddress(url !== "");
-    setCustomUrl(url);
+    setAddressMode(savedMode(s));
+    setCustomUrl(s.customUrlSource === "env" ? s.customUrlEffective : s.customUrl);
+    setAddressEmpty(false);
   }
 
   /** The stored address was refused at startup as invalid: no restart will apply it. */
   const addressRejected = () => {
     const s = settings();
     return !!s && s.customUrlSource !== "env" && !!s.customUrlRejected;
-  };
-
-  /** The stored address differs from the one in use: a restart is pending. */
-  const restartPending = () => {
-    const s = settings();
-    return !!s && s.customUrlSource !== "env" && !s.customUrlRejected && s.customUrl !== s.customUrlEffective;
   };
 
   /** A custom URL is in use, so Yomi Connect not being registered is expected. */
@@ -145,11 +150,25 @@ export default function Settings() {
   }
   onMount(() => void load());
 
+  // The rating countries offered; without them the current one stays.
+  onMount(() => {
+    api<RatingSystem[]>("GET", "/rating-systems").then(setRatingSystems, () => {});
+  });
+
   /** The changed fields, or undefined when the max field is invalid. */
   function changes(s: SettingsData): SettingsChanges | undefined {
     const c: SettingsChanges = {};
     if (serverName() !== s.serverName) c.serverName = serverName();
     if (language() !== s.language) c.language = language();
+    if (ratingCountry() !== (s.ratingCountry ?? "")) c.ratingCountry = ratingCountry();
+    if (!addressFromEnv()) {
+      const mode = addressMode();
+      const url = customUrl().trim();
+      if (mode !== savedMode(s) || (mode === "custom" && url !== s.customUrl)) {
+        c.addressMode = mode;
+        if (mode === "custom") c.customUrl = url;
+      }
+    }
     const key = tmdbKey().trim();
     if (tmdbChoice() === "own" && key !== "") c.tmdbKey = key;
     if (hardwareMode() !== s.hardwareMode) c.hardwareMode = hardwareMode();
@@ -163,24 +182,29 @@ export default function Settings() {
     return c;
   }
 
-  /** Input that Save or Save address would still send. */
+  /** Input that Save would still send (the save bar shows while true). */
   const dirty = () => {
     const s = settings();
     if (!s) return false;
     const c = changes(s);
     if (!c || Object.keys(c).length > 0) return true;
-    if (tmdbChoice() !== (s.hasOwnTmdbKey ? "own" : "default")) return true;
-    if (addressFromEnv()) return false;
-    return (ownAddress() ? customUrl().trim() : "") !== s.customUrl;
+    return tmdbChoice() !== (s.hasOwnTmdbKey ? "own" : "default");
   };
   const guard = createDiscardGuard(dirty);
+
+  function showSaved() {
+    setSaved(true);
+    clearTimeout(savedTimer);
+    savedTimer = setTimeout(() => setSaved(false), savedNoticeMs);
+  }
 
   const save = createAction(async (c: SettingsChanges) => {
     const s = await api<SettingsData>("PUT", "/settings", c);
     fill(s);
+    fillAddress(s);
     if (c.serverName !== undefined) setServerName(s.serverName);
-    if (c.hardwareMode !== undefined) void refreshStatus();
-    setSaved(true);
+    // The pairing status depends on the address.
+    if (c.hardwareMode !== undefined || c.addressMode !== undefined) void refreshStatus();
     return s;
   });
 
@@ -201,18 +225,40 @@ export default function Settings() {
       save.reset();
       return;
     }
-    if (Object.keys(c).length === 0) {
-      setSaved(true);
+    if (c.addressMode === "custom" && c.customUrl === "") {
+      setAddressEmpty(true);
+      save.reset();
       return;
     }
+    if (Object.keys(c).length === 0) {
+      showSaved();
+      return;
+    }
+    // Save disappears with the bar: the focus goes on to "Settings saved.".
+    const focusInBar = !!bar && bar.contains(document.activeElement);
     await save.run(c);
+    if (save.error()) return;
+    showSaved();
+    if (focusInBar) savedNotice?.focus();
   }
 
-  // Errors of the main Save shown at their field; the rest at the button.
+  /** Puts the saved settings back in the form. */
+  function discard() {
+    const s = settings();
+    if (!s) return;
+    fill(s);
+    fillAddress(s);
+    save.reset();
+    setSaved(false);
+    heading?.focus();
+  }
+
+  // Errors of Save shown at their field; the rest in the save bar.
   const fieldOf: Record<string, string> = {
     invalid_server_name: "serverName",
     invalid_tmdb_key: "tmdbKey",
     invalid_max_transcodes: "maxTranscodes",
+    invalid_custom_url: "customUrl",
   };
   const fieldError = (field: string) => {
     const e = save.error();
@@ -282,6 +328,16 @@ export default function Settings() {
     ];
   };
 
+  const ratingOptions = () => {
+    const opts = ratingSystems().map((r) => ({
+      value: r.country,
+      label: t("settings.ratingCountryOption", { country: regionName(r.country), system: r.name }),
+    }));
+    const cur = ratingCountry();
+    if (cur && !opts.some((o) => o.value === cur)) opts.push({ value: cur, label: regionName(cur) });
+    return opts;
+  };
+
   const languageOptions = () => {
     const opts = languages.map((l) => ({ value: l.value, label: t(l.key) }));
     const cur = language();
@@ -296,46 +352,52 @@ export default function Settings() {
     return undefined;
   };
 
-  const saveAddress = createAction(async (url: string) => {
-    const s = await api<SettingsData>("PUT", "/settings", { customUrl: url });
-    setSettings(s);
-    fillAddress(s);
-    setAddressSaved(true);
-    // The pairing status below depends on the address.
-    void refreshStatus();
-    return s;
-  });
+  function chooseAddress(mode: AddressMode) {
+    const before = addressMode();
+    setAddressMode(mode);
+    setAddressEmpty(false);
+    // Turning a saved address off cuts off the paired TVs: ask first.
+    const s = settings();
+    if (mode === "unset" && before !== "unset" && s && savedMode(s) !== "unset") setUnsetFrom(before);
+  }
 
-  // "Own address" with an empty field is a mistake, not "clear the address".
-  const [addressEmpty, setAddressEmpty] = createSignal(false);
-
-  async function onSaveAddress(e: SubmitEvent) {
-    e.preventDefault();
-    if (addressFromEnv()) return;
-    setAddressSaved(false);
-    const url = ownAddress() ? customUrl().trim() : "";
-    setAddressEmpty(ownAddress() && url === "");
-    if (addressEmpty()) {
-      saveAddress.reset();
-      return;
-    }
-    await saveAddress.run(url);
+  function cancelUnset() {
+    const before = unsetFrom();
+    setUnsetFrom(undefined);
+    if (before) setAddressMode(before);
   }
 
   // The server's English reason for an invalid custom URL (the translation
   // alone doesn't say what's wrong).
   const addressDetail = () => {
-    const e = saveAddress.error();
+    const e = save.error();
     return e?.code === "invalid_custom_url" && e.message !== e.code ? e.message : undefined;
+  };
+
+  const addressError = () => {
+    if (addressEmpty()) return t("address.customUrlEmpty");
+    const e = fieldError("customUrl");
+    if (e) return e;
+    return addressRejected() && customUrl() === settings()?.customUrl ? t("settings.customUrlRejected") : undefined;
+  };
+
+  /** No address is chosen (saved): Yomi Connect isn't contacted. */
+  const notSetUp = (c: StatusConnect | null) => {
+    const s = settings();
+    if (s && savedMode(s) === "unset") return true;
+    return c?.state === "not_set_up" && !ownAddressInEffect();
   };
 
   /** Yomi Connect is off or unregistered while an own address is in use. */
   const connectUnused = (c: StatusConnect | null) => (!c || !c.registered) && ownAddressInEffect();
 
   const connectState = (c: StatusConnect | null): { text: string; problem: boolean } => {
+    if (notSetUp(c)) return { text: t("settings.notSetUp"), problem: false };
     if (connectUnused(c)) return { text: t("settings.connectOwnAddress"), problem: false };
     if (!c) return { text: t("settings.notUsed"), problem: false };
-    if (c.lastError) return { text: t("settings.connectProblem"), problem: true };
+    if (c.state === "starting") return { text: t("settings.connectStarting"), problem: false };
+    if (c.state === "registered") return { text: t("settings.connected"), problem: false };
+    if (c.lastError || c.state === "error") return { text: t("settings.connectProblem"), problem: true };
     return c.registered ? { text: t("settings.connected"), problem: false } : { text: t("settings.notRegistered"), problem: true };
   };
 
@@ -347,7 +409,9 @@ export default function Settings() {
   return (
     <AppPage nav="settings">
       <header class="page-header">
-        <h1>{t("settings.title")}</h1>
+        <h1 ref={heading} tabindex="-1">
+          {t("settings.title")}
+        </h1>
       </header>
 
       <Show when={loadError()}>
@@ -384,6 +448,15 @@ export default function Settings() {
                   options={languageOptions()}
                   onChange={setLanguage}
                 />
+                <Show when={ratingOptions().length > 0}>
+                  <Select
+                    label={t("settings.ratingCountry")}
+                    hint={t("settings.ratingCountryHint")}
+                    value={ratingCountry()}
+                    options={ratingOptions()}
+                    onChange={setRatingCountry}
+                  />
+                </Show>
               </section>
 
               <section class="card" aria-labelledby="settings-tmdb">
@@ -499,133 +572,134 @@ export default function Settings() {
                 </div>
               </section>
 
-              <div class="form-actions settings-save">
-                <Show when={saved() && !save.pending()}>
-                  <span class="success-text" role="status">
-                    {t("settings.saved")}
-                  </span>
-                </Show>
-                <ErrorText>{generalError()}</ErrorText>
-                <Button type="submit" variant="primary" busy={save.pending()}>
-                  {t("common.save")}
-                </Button>
-              </div>
-            </form>
-
-            <form class="card" aria-labelledby="settings-address" onSubmit={(e) => void onSaveAddress(e)} novalidate>
-              <h2 id="settings-address">{t("settings.addressTitle")}</h2>
-              <div class="radio-group" role="radiogroup" aria-labelledby="settings-address">
-                <RadioCard
-                  name="address"
-                  checked={!ownAddress()}
-                  title={t("settings.addressAuto")}
-                  hint={t("settings.addressAutoHint")}
-                  disabled={addressFromEnv()}
-                  onSelect={() => {
-                    setOwnAddress(false);
-                    setAddressEmpty(false);
-                  }}
-                />
-                <RadioCard
-                  name="address"
-                  checked={ownAddress()}
-                  title={t("settings.addressOwn")}
-                  hint={t("settings.addressOwnHint")}
-                  disabled={addressFromEnv()}
-                  onSelect={() => setOwnAddress(true)}
-                />
-              </div>
-              <div class="radio-indent">
-                <Field
-                  class="field-mono"
-                  type="url"
-                  label={t("settings.customUrl")}
-                  placeholder={t("settings.customUrlPlaceholder")}
-                  value={customUrl()}
-                  disabled={!ownAddress()}
-                  readOnly={addressFromEnv()}
-                  hint={addressFromEnv() ? t("settings.customUrlFromEnv") : undefined}
-                  error={
-                    addressEmpty()
-                      ? t("settings.customUrlEmpty")
-                      : saveAddress.error()
-                        ? errorText(saveAddress.error()!)
-                        : addressRejected() && customUrl() === settings()?.customUrl
-                          ? t("settings.customUrlRejected")
-                          : undefined
-                  }
-                  onInput={(e) => {
-                    setCustomUrl(e.currentTarget.value);
-                    setAddressEmpty(false);
-                  }}
-                />
-                <Show when={addressDetail()}>
-                  <span class="settings-detail">{addressDetail()}</span>
-                </Show>
-              </div>
-              <div class="form-actions">
-                <Button type="submit" busy={saveAddress.pending()} disabled={addressFromEnv()}>
-                  {t("settings.saveAddress")}
-                </Button>
-                <Show when={!saveAddress.pending() && restartPending()}>
-                  <span class="field-hint" role="status">
-                    {t("settings.addressRestart")}
-                  </span>
-                </Show>
-                <Show when={addressSaved() && !saveAddress.pending() && !restartPending()}>
-                  <span class="success-text" role="status">
-                    {t("settings.saved")}
-                  </span>
-                </Show>
-              </div>
-
-              <Show when={status()}>
-                {(st) => {
-                  const c = () => st().connect;
-                  const state = () => connectState(c());
-                  const unused = () => connectUnused(c());
-                  const address = () => {
-                    const x = c();
-                    if (unused()) return settings()?.customUrlEffective ?? "";
-                    return x ? x.hostname || x.address : "";
-                  };
-                  return (
-                    <dl class="settings-status">
-                      <dt>{t("settings.status")}</dt>
-                      <dd class="settings-status-value">
-                        <span class="dot" classList={{ "dot-problem": state().problem }} aria-hidden="true" />
-                        {state().text}
-                      </dd>
-                      <Show when={address()}>
-                        <dt>{t("settings.address")}</dt>
-                        <dd>
-                          <code class="settings-code">{address()}</code>
+              <section class="card" aria-labelledby="settings-address">
+                <h2 id="settings-address">{t("settings.addressTitle")}</h2>
+                <div class="radio-group" role="radiogroup" aria-labelledby="settings-address">
+                  <RadioCard
+                    name="address"
+                    checked={addressMode() === "connect"}
+                    title={t("address.connect")}
+                    hint={t("address.connectHint")}
+                    disabled={addressFromEnv()}
+                    onSelect={() => chooseAddress("connect")}
+                  />
+                  <RadioCard
+                    name="address"
+                    checked={addressMode() === "custom"}
+                    title={t("address.custom")}
+                    hint={t("address.customHint")}
+                    disabled={addressFromEnv()}
+                    onSelect={() => chooseAddress("custom")}
+                  />
+                  <Show when={addressMode() === "custom"}>
+                    <div class="radio-indent">
+                      <Field
+                        class="field-mono"
+                        type="url"
+                        autocomplete="off"
+                        label={t("address.customUrl")}
+                        placeholder={t("address.customUrlPlaceholder")}
+                        value={customUrl()}
+                        readOnly={addressFromEnv()}
+                        hint={addressFromEnv() ? t("address.customUrlFromEnv") : undefined}
+                        error={addressError()}
+                        onInput={(e) => {
+                          setCustomUrl(e.currentTarget.value);
+                          setAddressEmpty(false);
+                        }}
+                      />
+                      <Show when={addressDetail()}>
+                        <span class="settings-detail">{addressDetail()}</span>
+                      </Show>
+                    </div>
+                  </Show>
+                  <RadioCard
+                    name="address"
+                    checked={addressMode() === "unset"}
+                    title={t("settings.addressUnset")}
+                    hint={t("settings.addressUnsetHint")}
+                    disabled={addressFromEnv()}
+                    onSelect={() => chooseAddress("unset")}
+                  />
+                </div>
+  
+                <Show when={status()}>
+                  {(st) => {
+                    const c = () => st().connect;
+                    const state = () => connectState(c());
+                    const unused = () => connectUnused(c());
+                    const address = () => {
+                      const x = c();
+                      if (notSetUp(x)) return "";
+                      if (unused()) return settings()?.customUrlEffective ?? "";
+                      return x ? x.hostname || x.address : "";
+                    };
+                    return (
+                      <dl class="settings-status">
+                        <dt>{t("settings.status")}</dt>
+                        <dd class="settings-status-value">
+                          <span class="dot" classList={{ "dot-problem": state().problem }} aria-hidden="true" />
+                          {state().text}
                         </dd>
-                      </Show>
-                      <Show when={!unused() && c()}>
-                        {(x) => (
-                          <>
-                            <dt>{t("settings.certificate")}</dt>
-                            <dd>
-                              {x().certificateExpiresAt
-                                ? t("settings.certificateUntil", { date: longDate(x().certificateExpiresAt!) })
-                                : t("settings.certificateWaiting")}
-                            </dd>
-                            <Show when={x().lastError}>
-                              <dt>{t("settings.lastError")}</dt>
-                              <dd class="settings-error">
-                                <span>{connectErrorText(x().lastError)}</span>
-                                <Show when={x().lastErrorDetail}>
-                                  <span class="settings-detail">{x().lastErrorDetail}</span>
-                                </Show>
+                        <Show when={address()}>
+                          <dt>{t("settings.address")}</dt>
+                          <dd>
+                            <code class="settings-code">{address()}</code>
+                          </dd>
+                        </Show>
+                        <Show when={!unused() && !notSetUp(c()) && c()}>
+                          {(x) => (
+                            <>
+                              <dt>{t("settings.certificate")}</dt>
+                              <dd>
+                                {x().certificateExpiresAt
+                                  ? t("settings.certificateUntil", { date: longDate(x().certificateExpiresAt!) })
+                                  : x().state === "starting"
+                                    ? t("settings.certificateRequesting")
+                                    : t("settings.certificateWaiting")}
                               </dd>
-                            </Show>
-                          </>
-                        )}
-                      </Show>
-                    </dl>
-                  );
-                }}
+                              <Show when={x().lastError}>
+                                <dt>{t("settings.lastError")}</dt>
+                                <dd class="settings-error">
+                                  <span>{connectErrorText(x().lastError)}</span>
+                                  <Show when={x().lastErrorDetail}>
+                                    <span class="settings-detail">{x().lastErrorDetail}</span>
+                                  </Show>
+                                </dd>
+                              </Show>
+                            </>
+                          )}
+                        </Show>
+                      </dl>
+                    );
+                  }}
+                </Show>
+              </section>
+
+              <Show when={dirty() || save.pending() || saved()}>
+                <div class="save-bar" ref={bar} role="region" aria-labelledby={barTextId}>
+                  <Show
+                    when={dirty() || save.pending()}
+                    fallback={
+                      <span class="save-bar-text success-text" id={barTextId} ref={savedNotice} tabindex="-1" role="status">
+                        {t("settings.saved")}
+                      </span>
+                    }
+                  >
+                    <span class="save-bar-text" id={barTextId}>
+                      {t("settings.unsaved")}
+                    </span>
+                    <ErrorText class="save-bar-error">{generalError()}</ErrorText>
+                    <div class="save-bar-actions">
+                      <Button disabled={save.pending()} onClick={discard}>
+                        {t("settings.discard")}
+                      </Button>
+                      <Button type="submit" variant="primary" busy={save.pending()}>
+                        {t("common.save")}
+                      </Button>
+                    </div>
+                  </Show>
+                </div>
               </Show>
             </form>
           </>
@@ -642,6 +716,15 @@ export default function Settings() {
         error={removeKey.error() && errorText(removeKey.error()!)}
         onConfirm={() => void removeKey.run()}
         onClose={closeRemove}
+      />
+      <ConfirmDialog
+        open={unsetFrom() !== undefined}
+        title={t("settings.addressUnsetTitle")}
+        message={t("settings.addressUnsetMessage")}
+        confirmLabel={t("settings.addressUnsetConfirm")}
+        danger
+        onConfirm={() => setUnsetFrom(undefined)}
+        onClose={cancelUnset}
       />
       {guard.confirm}
     </AppPage>

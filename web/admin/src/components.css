@@ -1141,6 +1141,11 @@
   flex: 1 1 100%;
 }
 
+/* A footer with only a forward action: keep it on the right. */
+.auth-footer-end {
+  margin-left: auto;
+}
+
 /* A quiet link or link-like button ("Do this later"). */
 .link-quiet {
   border: 0;
@@ -2291,8 +2296,42 @@
   min-width: 0;
 }
 
-.settings-save {
-  justify-content: flex-end;
+/* The save bar: shown only while something changed; sticks to the bottom
+   of the window while the form goes on below it. */
+.save-bar {
+  position: sticky;
+  bottom: 16px;
+  z-index: 10;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+  padding: 14px 16px 14px 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+}
+
+.save-bar-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: 600;
+}
+
+.save-bar-text:focus {
+  outline: none;
+}
+
+.save-bar-error {
+  flex: 1 1 100%;
+  order: 1;
+}
+
+.save-bar-actions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
 }
 
 .settings-note {
@@ -2407,5 +2446,22 @@
 
   .settings-status dd + dt {
     margin-top: 8px;
+  }
+
+  .save-bar {
+    bottom: 8px;
+    padding: 12px;
+  }
+
+  .save-bar-text {
+    flex-basis: 100%;
+  }
+
+  .save-bar-actions {
+    flex: 1 1 100%;
+  }
+
+  .save-bar-actions .btn {
+    flex: 1 1 0;
   }
 }

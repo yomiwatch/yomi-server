@@ -7,7 +7,7 @@
 import { A } from "@solidjs/router";
 import { createEffect, createSignal, For, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { api, ApiError, toApiError } from "../api/client";
-import type { Event, Library, Settings, Status } from "../api/types";
+import type { AddressMode, Event, Library, Settings, Status } from "../api/types";
 import Button from "../components/Button";
 import ErrorText from "../components/ErrorText";
 import Spinner from "../components/Spinner";
@@ -32,6 +32,7 @@ function signature(s: Status): string {
     s.problems,
     s.hardware?.kind,
     s.connect?.registered,
+    s.connect?.state,
     s.connect?.certificateExpiresAt,
   ]);
 }
@@ -70,6 +71,8 @@ export default function Overview() {
   const [events, setEvents] = createSignal<Event[]>();
   const [eventsError, setEventsError] = createSignal<ApiError>();
   const [customHost, setCustomHost] = createSignal("");
+  // From GET /settings, with the custom host; undefined from older servers.
+  const [addressMode, setAddressMode] = createSignal<AddressMode>();
   const [now, setNow] = createSignal(Date.now());
 
   let lastLoad = 0;
@@ -150,11 +153,12 @@ export default function Overview() {
       if (lastSignature !== undefined && (s.scans?.length ?? 0) > 0) void loadLibraries();
       lastSignature = sig;
       // Without (a registered) Yomi Connect the pairing card shows the host
-      // of the custom URL in effect, if any.
+      // of the custom URL in effect, if any, or that no address is set up.
       if (!s.connect?.registered && !settingsAsked) {
         settingsAsked = true;
         api<Settings>("GET", "/settings").then(
           (st) => {
+            setAddressMode(st.addressMode);
             try {
               setCustomHost(st.customUrlEffective ? new URL(st.customUrlEffective).host : "");
             } catch {
@@ -199,16 +203,24 @@ export default function Overview() {
   /** Yomi Connect is off or unregistered while an own address is in use: not a problem. */
   const connectUnused = (s: Status) => (!s.connect || !s.connect.registered) && customHost() !== "";
 
+  /** No address chosen yet: Yomi Connect isn't contacted and TVs can't pair. */
+  const notSetUp = (s: Status) =>
+    customHost() === "" && (addressMode() === "unset" || s.connect?.state === "not_set_up");
+
   const connectValue = (s: Status) => {
     const c = s.connect;
+    if (notSetUp(s)) return t("overview.notSetUp");
     if (connectUnused(s)) return t("overview.notUsedOwnAddress");
     if (!c) return t("overview.notUsed");
-    if (c.lastError) return t("overview.connectProblem");
+    if (c.state === "starting") return t("overview.connectStarting");
+    if (c.state === "registered") return t("overview.connected");
+    if (c.lastError || c.state === "error") return t("overview.connectProblem");
     return c.registered ? t("overview.connected") : t("overview.notRegistered");
   };
 
   const connectLines = (s: Status): string[] => {
     const c = s.connect;
+    if (notSetUp(s)) return [];
     if (connectUnused(s)) return [customHost()];
     if (!c) return [];
     const lines: string[] = [];
@@ -219,6 +231,7 @@ export default function Overview() {
     if (c.hostname || c.address) lines.push(c.hostname || c.address);
     const until = c.certificateExpiresAt ? longDate(c.certificateExpiresAt) : "";
     if (until) lines.push(t("overview.certificateUntil", { date: until }));
+    else if (c.state === "starting") lines.push(t("overview.certificateRequesting"));
     else if (problems(s).includes("certificate_missing")) lines.push(t("overview.certificateWaiting"));
     return lines;
   };
@@ -277,6 +290,11 @@ export default function Overview() {
               </Card>
               <Card id="ov-connect" title={t("overview.pairing")} value={connectValue(s())}>
                 <For each={connectLines(s())}>{(line) => <div class="ov-card-sub">{line}</div>}</For>
+                <Show when={notSetUp(s())}>
+                  <div class="ov-card-sub">
+                    <A href="/settings">{t("overview.setUpInSettings")}</A>
+                  </div>
+                </Show>
               </Card>
             </div>
 
