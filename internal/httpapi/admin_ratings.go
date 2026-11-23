@@ -54,6 +54,10 @@ func agesText(ages []int) string {
 // key, TMDB unreachable) resumes; see ResumeRatingRefetch.
 const settingRatingRefetch = "rating_refetch"
 
+// resumeTestHook, when set, runs in ResumeRatingRefetch after the marker
+// has been read (tests).
+var resumeTestHook func()
+
 type refetchMarker struct {
 	Country string `json:"country"`
 	After   int64  `json:"after"`
@@ -62,45 +66,58 @@ type refetchMarker struct {
 // ResumeRatingRefetch continues an unfinished re-fetch of ratings (see
 // settingRatingRefetch) in the background, unless one is running. A marker
 // for another country than the current one starts over. Called at
-// startup, after an enrichment and when a TMDB key is set.
+// startup, after an enrichment and when a TMDB key is set. The decision is
+// made under refetchMu, so it cannot replace a re-fetch that a country
+// change starts meanwhile.
 func (a *API) ResumeRatingRefetch() {
-	ctx := context.Background()
-	raw := a.setting(ctx, settingRatingRefetch)
-	if raw == "" || a.cfg.Matcher == nil {
-		return
-	}
-	a.refetchMu.Lock()
-	running := a.refetchCancel != nil
-	a.refetchMu.Unlock()
-	if running {
-		return
-	}
-	var m refetchMarker
-	if err := json.Unmarshal([]byte(raw), &m); err != nil || m.Country != a.ratingCountry(ctx) {
-		m = refetchMarker{Country: a.ratingCountry(ctx)}
-	}
-	a.refetchRatings(m)
-}
-
-// refetchRatings starts looking up the TMDB ratings of the matched titles
-// after m.After again in the background, for m.Country (the current
-// rating country); a re-fetch that is still running is stopped first and
-// its marker replaced. Playback that is no longer allowed afterwards stops.
-func (a *API) refetchRatings(m refetchMarker) {
 	if a.cfg.Matcher == nil {
 		return
 	}
-	ctx, cancel := context.WithCancel(a.bgContext())
 	a.refetchMu.Lock()
+	defer a.refetchMu.Unlock()
+	if a.refetchCancel != nil {
+		return
+	}
+	ctx := context.Background()
+	raw := a.setting(ctx, settingRatingRefetch)
+	if raw == "" {
+		return
+	}
+	cur := a.ratingCountry(ctx)
+	var m refetchMarker
+	if err := json.Unmarshal([]byte(raw), &m); err != nil || m.Country != cur {
+		m = refetchMarker{Country: cur}
+	}
+	if resumeTestHook != nil {
+		resumeTestHook()
+	}
+	a.startRefetchLocked(m)
+}
+
+// restartRatingRefetch starts looking up all ratings again for the rating
+// country as stored now (after it changed), replacing a running re-fetch.
+func (a *API) restartRatingRefetch() {
+	if a.cfg.Matcher == nil {
+		return
+	}
+	a.refetchMu.Lock()
+	defer a.refetchMu.Unlock()
+	a.startRefetchLocked(refetchMarker{Country: a.ratingCountry(context.Background())})
+}
+
+// startRefetchLocked starts looking up the TMDB ratings of the matched
+// titles after m.After again in the background, for m.Country; a re-fetch
+// that is still running is stopped first and its marker replaced.
+// Playback that is no longer allowed afterwards stops. refetchMu is held.
+func (a *API) startRefetchLocked(m refetchMarker) {
+	ctx, cancel := context.WithCancel(a.bgContext())
 	if a.refetchCancel != nil {
 		a.refetchCancel()
 	}
 	a.refetchCancel = cancel
 	a.refetchGen++
 	gen := a.refetchGen
-	err := a.writeRefetchMarker(&m)
-	a.refetchMu.Unlock()
-	if err != nil {
+	if err := a.writeRefetchMarker(&m); err != nil {
 		a.log.Warn("storing the rating re-fetch marker failed", "err", err)
 	}
 	// save stores the marker, unless a newer re-fetch has taken over.

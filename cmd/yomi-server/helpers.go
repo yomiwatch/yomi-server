@@ -202,13 +202,13 @@ func scanAll(ctx context.Context, d *sql.DB, sc libraryScanner, m enricher, ev *
 		return
 	}
 	enrich(ctx, m, l)
-	// After the enrichment, so titles TMDB could not match count too.
 	if ctx.Err() != nil {
 		return
 	}
 	if r, ok := sc.(ratingRefetchResumer); ok {
 		r.ResumeRatingRefetch()
 	}
+	// After the enrichment, so titles TMDB could not match count too.
 	for _, f := range follow {
 		if err := ev.RecordUnrecognized(ctx, f); err != nil {
 			l.Warn("writing unrecognized events failed", "err", err)

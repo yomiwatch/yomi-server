@@ -2,11 +2,13 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/yomiwatch/yomi-server/internal/tmdb"
 )
@@ -289,5 +291,65 @@ func TestRatingRefetchResumesWithKey(t *testing.T) {
 	e.api.Wait()
 	if got := fmt.Sprint(e.matcher.refetchAfter); got != "[3]" {
 		t.Fatalf("refetch calls after %s", got)
+	}
+}
+
+// A resume that races with a country change never replaces the newer
+// re-fetch: afterwards the marker is for the current country.
+func TestRatingRefetchResumeRacesCountryChange(t *testing.T) {
+	e := newEnv(t)
+	e.setupAdmin()
+	// Every re-fetch fails, so its marker stays.
+	e.matcher.refetchHook = func(ctx context.Context, after int64, save func(int64) error) error {
+		return errors.New("TMDB down")
+	}
+	countries := []string{"DE", "FR", "GB", "BE"}
+	for i := range 40 {
+		c := countries[i%len(countries)]
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			e.adminDo("PUT", "/settings", map[string]any{"ratingCountry": c})
+		}()
+		go func() {
+			defer wg.Done()
+			e.api.ResumeRatingRefetch()
+		}()
+		wg.Wait()
+		e.api.Wait()
+		var m refetchMarker
+		json.Unmarshal([]byte(e.refetchMarker()), &m)
+		if cur := e.api.RatingCountry(); m.Country != cur {
+			t.Fatalf("round %d: marker for %q, current country %q", i, m.Country, cur)
+		}
+	}
+}
+
+// The same, deterministic: the country changes while a resume has read the
+// old marker.
+func TestRatingRefetchStaleResume(t *testing.T) {
+	e := newEnv(t)
+	e.setupAdmin()
+	e.matcher.refetchHook = func(ctx context.Context, after int64, save func(int64) error) error {
+		return errors.New("TMDB down")
+	}
+	wantStatus(t, e.adminDo("PUT", "/settings", map[string]any{"ratingCountry": "DE"}), http.StatusOK)
+	e.api.Wait()
+	put := make(chan struct{})
+	resumeTestHook = func() {
+		resumeTestHook = nil
+		go func() {
+			defer close(put)
+			e.adminDo("PUT", "/settings", map[string]any{"ratingCountry": "FR"})
+		}()
+		time.Sleep(200 * time.Millisecond) // the change goes through now, unless it waits for the resume
+	}
+	t.Cleanup(func() { resumeTestHook = nil })
+	e.api.ResumeRatingRefetch()
+	<-put
+	e.api.Wait()
+	if m := e.refetchMarker(); m != `{"country":"FR","after":0}` {
+		t.Fatalf("marker %q, want the FR re-fetch's", m)
 	}
 }

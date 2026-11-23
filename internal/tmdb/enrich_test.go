@@ -3,12 +3,14 @@ package tmdb
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/yomiwatch/yomi-server/internal/db"
 	"github.com/yomiwatch/yomi-server/internal/images"
@@ -782,5 +784,88 @@ func TestRefetchRatingsStopsWhenCancelled(t *testing.T) {
 	e.fake.mu.Unlock()
 	if n > 1 {
 		t.Fatalf("%d requests after cancelling", n)
+	}
+}
+
+// A cancelled re-fetch that ends after a newer one started does not touch
+// the newer one's progress.
+func TestRefetchProgressOfNewerRunStays(t *testing.T) {
+	e := newMenv(t)
+	var ids []int64
+	for i := range 3 {
+		id := e.insert("movie", nil, fmt.Sprint("M", i), nil, nil, nil, "ok")
+		e.db.Exec(`UPDATE items SET tmdb_id = 1000 + id WHERE id = ?`, id)
+		e.setMovieRating(1000+id, "12")
+		ids = append(ids, id)
+	}
+	ctxA, cancelA := context.WithCancel(context.Background())
+	release := make(chan struct{})
+	bDone := make(chan error, 1)
+	var mu sync.Mutex
+	n := 0
+	e.fake.hook = func(r *http.Request) {
+		mu.Lock()
+		n++
+		call := n
+		mu.Unlock()
+		switch call {
+		case 1: // run A's first lookup: run B starts, then A is cancelled
+			go func() {
+				_, err := e.m.RefetchRatings(context.Background(), ids[1], func(int64) error { return nil })
+				bDone <- err
+			}()
+			for {
+				if _, total, running := e.m.RefetchProgress(); running && total == 1 {
+					break
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			cancelA()
+		case 2: // run B's lookup
+			<-release
+		}
+	}
+	if _, err := e.m.RefetchRatings(ctxA, 0, func(int64) error { return nil }); err == nil {
+		t.Fatal("run A: expected an error")
+	}
+	if done, total, running := e.m.RefetchProgress(); !running || total != 1 || done != 0 {
+		t.Fatalf("after run A ended: %d/%d running %v; want run B's 0/1 running", done, total, running)
+	}
+	close(release)
+	if err := <-bDone; err != nil {
+		t.Fatal(err)
+	}
+	if done, total, running := e.m.RefetchProgress(); running || total != 1 || done != 1 {
+		t.Fatalf("after run B: %d/%d running %v", done, total, running)
+	}
+}
+
+// A single lookup that times out is transient: the rating stays and is
+// retried; the pass goes on.
+func TestRefetchRatingsTimeoutIsTransient(t *testing.T) {
+	e := newMenv(t)
+	e.m.c.http.Timeout = 300 * time.Millisecond
+	var ids []int64
+	for i := range 2 {
+		id := e.insert("movie", nil, fmt.Sprint("M", i), nil, nil, nil, "ok")
+		e.db.Exec(`UPDATE items SET tmdb_id = 1000 + id, rating = 9 WHERE id = ?`, id)
+		e.setMovieRating(1000+id, "16")
+		ids = append(ids, id)
+	}
+	slow := fmt.Sprintf("/movie/%d/release_dates", 1000+ids[0])
+	e.fake.hook = func(r *http.Request) {
+		if r.URL.Path == slow {
+			time.Sleep(600 * time.Millisecond)
+		}
+	}
+	_, err := e.m.RefetchRatings(context.Background(), 0, func(int64) error { return nil })
+	if !errors.Is(err, ErrRefetchIncomplete) {
+		t.Fatalf("err %v, want ErrRefetchIncomplete", err)
+	}
+	if r, _ := e.rating(ids[0]); r != 9 {
+		t.Fatalf("timed-out item rating %d, want the old 9", r)
+	}
+	if r, _ := e.rating(ids[1]); r != 16 {
+		t.Fatalf("next item rating %d, want 16", r)
 	}
 }

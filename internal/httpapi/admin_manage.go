@@ -649,7 +649,7 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case refetch:
-		a.refetchRatings(refetchMarker{Country: set[settingRatingCountry]})
+		a.restartRatingRefetch() // after storing the country, under the re-fetch lock
 	case set["tmdb_key"] != "":
 		a.ResumeRatingRefetch()
 	}

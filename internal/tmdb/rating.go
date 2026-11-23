@@ -250,6 +250,8 @@ func (m *Matcher) lookupRating(ctx context.Context, kind string, tmdbID int64) (
 	switch {
 	case err == nil:
 		return r, false, nil
+	case errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil:
+		return nil, true, nil // this request timed out, not the caller's context
 	case fatal(err):
 		return nil, false, err
 	case IsNotFound(err):
@@ -373,12 +375,29 @@ func (m *Matcher) RefetchRatings(ctx context.Context, after int64, save func(aft
 		WHERE kind IN ('movie', 'series') AND tmdb_id IS NOT NULL AND id > ?`, after).Scan(&total); err != nil {
 		return 0, fmt.Errorf("count matched items: %w", err)
 	}
-	m.setProgress(func() { m.refDone, m.refTotal, m.refRunning = 0, total, true })
-	defer m.setProgress(func() { m.refRunning = false })
+	var gen int
+	m.setProgress(func() {
+		m.refGen++
+		gen = m.refGen
+		m.refDone, m.refTotal, m.refRunning = 0, total, true
+	})
+	// A run that ends after a newer one started leaves its progress alone.
+	defer m.setProgress(func() {
+		if m.refGen == gen {
+			m.refRunning = false
+		}
+	})
+	step := func() {
+		m.setProgress(func() {
+			if m.refGen == gen {
+				m.refDone++
+			}
+		})
+	}
 	done := 0
 	var firstFailed int64 // 0: none
 	for {
-		n, last, failed, err := m.refetchBatch(ctx, after)
+		n, last, failed, err := m.refetchBatch(ctx, after, step)
 		done += n
 		if failed != 0 && firstFailed == 0 {
 			firstFailed = failed
@@ -418,7 +437,7 @@ func (m *Matcher) RefetchProgress() (done, total int, running bool) {
 // refetchBatch looks up the ratings of at most backfillBatchSize matched
 // items after id after; last is the highest id looked up, failed the
 // first id whose lookup failed without an answer (0: none).
-func (m *Matcher) refetchBatch(ctx context.Context, after int64) (done int, last, failed int64, err error) {
+func (m *Matcher) refetchBatch(ctx context.Context, after int64, step func()) (done int, last, failed int64, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if !m.c.HasKey() {
@@ -462,7 +481,7 @@ func (m *Matcher) refetchBatch(ctx context.Context, after int64) (done int, last
 		}
 		done++
 		last = it.id
-		m.setProgress(func() { m.refDone++ })
+		step()
 	}
 	return done, last, failed, nil
 }

@@ -45,6 +45,7 @@ type Matcher struct {
 	// RefetchRatings' own progress, so it and EnrichPending do not mix.
 	refDone, refTotal int
 	refRunning        bool
+	refGen            int // counts RefetchRatings runs; only the newest updates the progress
 }
 
 // Progress reports the current (or last) EnrichPending run: how many of its
