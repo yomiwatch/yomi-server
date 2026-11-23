@@ -233,6 +233,11 @@ export interface Settings {
   customUrlEffective: string;
   /** Where customUrlEffective came from: YOMI_CUSTOM_URL ("env") or the setting. */
   customUrlSource: "env" | "setting" | "";
+  /**
+   * The stored customUrl was rejected as invalid at startup (and not changed
+   * since): a restart will not apply it. Optional only for older servers.
+   */
+  customUrlRejected?: boolean;
   hardwareMode: HardwareMode;
   /** Effective limit. */
   maxTranscodes: number;

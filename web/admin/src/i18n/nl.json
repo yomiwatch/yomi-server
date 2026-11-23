@@ -533,6 +533,7 @@
   "settings.customUrlFromEnv": "Ingesteld in de Docker/Unraid-containerinstellingen (YOMI_CUSTOM_URL).",
   "settings.saveAddress": "Adres opslaan",
   "settings.addressRestart": "Werkt na een herstart van de server.",
+  "settings.customUrlRejected": "Dit adres is bij het opstarten geweigerd omdat het ongeldig is, dus Yomi gebruikt het niet. Vul een geldig https-adres in en sla het op.",
   "settings.status": "Status",
   "settings.address": "Adres",
   "settings.certificate": "Certificaat",

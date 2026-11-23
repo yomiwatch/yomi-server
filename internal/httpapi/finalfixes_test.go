@@ -316,3 +316,65 @@ func TestPlayReadyTimeoutIsNotAFailure(t *testing.T) {
 		t.Fatalf("failure signatures = %v, want none", got)
 	}
 }
+
+// GET /devices carries each device's failure summary, so the Devices page
+// needs no request per device: activeFailures counts the signatures that
+// have reached the threshold (as "active" in /devices/{id}/failures) and
+// lastFailedAt is the latest failure of any signature (null without one).
+func TestAdminDevicesFailureSummary(t *testing.T) {
+	e := newEnv(t)
+	e.pair("Woonkamer")
+	e.pair("Slaapkamer")
+	var first, second int64
+	if err := e.db.QueryRow(`SELECT MIN(id), MAX(id) FROM devices`).Scan(&first, &second); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []struct {
+		sig   string
+		count int
+		last  int64
+	}{
+		{"audio-aac", failureThreshold, 1_800_000_100},
+		{"video-hevc", failureThreshold + 3, 1_800_000_300},
+		{"subs-pgs", failureThreshold - 1, 1_800_000_500}, // not active, but the latest
+	} {
+		if _, err := e.db.Exec(`INSERT INTO play_failures(device_id, signature, count, last_failed) VALUES(?, ?, ?, ?)`,
+			first, q.sig, q.count, q.last); err != nil {
+			t.Fatal(err)
+		}
+	}
+	type dev struct {
+		ID             int64      `json:"id"`
+		ActiveFailures *int       `json:"activeFailures"`
+		LastFailedAt   *time.Time `json:"lastFailedAt"`
+	}
+	w := e.adminDo("GET", "/devices", nil)
+	wantStatus(t, w, 200)
+	if !strings.Contains(w.Body.String(), `"lastFailedAt":null`) {
+		t.Fatalf("lastFailedAt must be null for a device without failures: %s", w.Body)
+	}
+	ds := decodeBody[[]dev](t, w)
+	if len(ds) != 2 {
+		t.Fatalf("devices = %s", w.Body)
+	}
+	for _, d := range ds {
+		if d.ActiveFailures == nil {
+			t.Fatalf("device %d: no activeFailures in %s", d.ID, w.Body)
+		}
+		switch d.ID {
+		case first:
+			if *d.ActiveFailures != 2 || d.LastFailedAt == nil || !d.LastFailedAt.Equal(time.Unix(1_800_000_500, 0)) {
+				t.Errorf("first device: %d, %v", *d.ActiveFailures, d.LastFailedAt)
+			}
+		case second:
+			if *d.ActiveFailures != 0 || d.LastFailedAt != nil {
+				t.Errorf("second device: %d, %v", *d.ActiveFailures, d.LastFailedAt)
+			}
+		}
+	}
+	// The per-device endpoint keeps working.
+	list := decodeBody[[]map[string]any](t, e.adminDo("GET", "/devices/"+itoa(first)+"/failures", nil))
+	if len(list) != 3 {
+		t.Fatalf("per-device failures = %v", list)
+	}
+}

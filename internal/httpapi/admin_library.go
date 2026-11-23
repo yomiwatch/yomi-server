@@ -569,7 +569,7 @@ func suggestSearch(it adminItemJSON) (string, *int) {
 
 func (a *API) listUnmatched(w http.ResponseWriter, r *http.Request) {
 	items, err := a.queryAdminItems(r.Context(),
-		`WHERE i.status = 'unrecognized' AND i.kind IN ('movie', 'series') ORDER BY i.sort_title, i.id`)
+		`WHERE i.status = 'unrecognized' AND i.tmdb_id IS NULL AND i.kind IN ('movie', 'series') ORDER BY i.sort_title, i.id`)
 	if err != nil {
 		a.internal(w, err)
 		return
