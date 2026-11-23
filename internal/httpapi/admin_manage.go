@@ -784,9 +784,14 @@ type statusConnectJSON struct {
 	LastErrorDetail      *string    `json:"lastErrorDetail"` // Yomi Connect's machine code, or null
 }
 
+// statusScanJSON is a started scan: phase "queued", "walking" (done:
+// video files found so far, total null), "probing" (done of total files)
+// or "matching" (TMDB enrichment: done of total, total null while unknown).
 type statusScanJSON struct {
-	LibraryID int64   `json:"libraryId"`
-	Progress  float64 `json:"progress"`
+	LibraryID int64  `json:"libraryId"`
+	Phase     string `json:"phase"`
+	Done      int    `json:"done"`
+	Total     *int   `json:"total"`
 }
 
 type statusEnrichmentJSON struct {
@@ -915,12 +920,7 @@ func (a *API) status(w http.ResponseWriter, r *http.Request) {
 		out.Hardware.Mode = "cpu"
 	}
 
-	if a.cfg.Scanner != nil {
-		for id, p := range a.cfg.Scanner.Progress() {
-			out.Scans = append(out.Scans, statusScanJSON{id, p})
-		}
-		slices.SortFunc(out.Scans, func(x, y statusScanJSON) int { return cmp.Compare(x.LibraryID, y.LibraryID) })
-	}
+	out.Scans = a.scanStates()
 	if a.cfg.Matcher != nil {
 		e := &out.Enrichment
 		e.Done, e.Total, e.Running = a.cfg.Matcher.Progress()

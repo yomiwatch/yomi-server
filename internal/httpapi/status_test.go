@@ -3,8 +3,11 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -44,10 +47,7 @@ type statusResp struct {
 		LastError            string     `json:"lastError"`
 		LastErrorDetail      *string    `json:"lastErrorDetail"`
 	} `json:"connect"`
-	Scans []struct {
-		LibraryID int64   `json:"libraryId"`
-		Progress  float64 `json:"progress"`
-	} `json:"scans"`
+	Scans      []statusScan `json:"scans"`
 	Enrichment struct {
 		Running bool `json:"running"`
 		Done    int  `json:"done"`
@@ -257,6 +257,106 @@ func TestStatusWatchingStopsIdleSessions(t *testing.T) {
 	if !stopped {
 		t.Fatal("idle session not stopped")
 	}
+}
+
+type statusScan struct {
+	LibraryID int64  `json:"libraryId"`
+	Phase     string `json:"phase"`
+	Done      int    `json:"done"`
+	Total     *int   `json:"total"`
+}
+
+func (s statusScan) String() string {
+	total := "null"
+	if s.Total != nil {
+		total = strconv.Itoa(*s.Total)
+	}
+	return fmt.Sprintf("%d:%s:%d/%s", s.LibraryID, s.Phase, s.Done, total)
+}
+
+func (e *env) scanStates() string {
+	e.t.Helper()
+	w := e.adminDo("GET", "/status", nil)
+	if !strings.Contains(w.Body.String(), `"scans":[`) {
+		e.t.Fatalf("status = %s", w.Body)
+	}
+	return fmt.Sprint(decodeBody[statusResp](e.t, w).Scans)
+}
+
+// Every started scan is in /status.scans with its phase: queued while it
+// waits, walking and probing from the scanner, matching during the TMDB
+// enrichment after an admin scan.
+func TestStatusScanPhases(t *testing.T) {
+	e := newEnv(t)
+	res, err := e.db.Exec(`INSERT INTO libraries(kind, path) VALUES('series', ?)`, filepath.Join(e.media, "series"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib2, _ := res.LastInsertId()
+	if got := e.scanStates(); got != "[]" {
+		t.Fatalf("idle: %s", got)
+	}
+
+	step := make(chan struct{})
+	e.scanner.scan = func(ctx context.Context, id int64) (scan.Result, error) {
+		if id != e.lib {
+			return scan.Result{}, nil
+		}
+		e.scanner.setProgress(id, &scan.Progress{Phase: scan.PhaseWalking, Done: 7})
+		<-step
+		e.scanner.setProgress(id, &scan.Progress{Phase: scan.PhaseProbing, Done: 3, Total: 9})
+		<-step
+		e.scanner.setProgress(id, nil)
+		return scan.Result{}, nil
+	}
+	enriching := make(chan struct{})
+	e.matcher.enrichHook = func(ctx context.Context) {
+		e.matcher.setProgress(2, 5, true)
+		<-enriching
+		e.matcher.setProgress(5, 5, false)
+	}
+	wantStatus(t, e.adminDo("POST", "/libraries/"+itoa(e.lib)+"/scan", map[string]string{}), http.StatusAccepted)
+	l1 := itoa(e.lib)
+	eventually(t, "walking", func() bool { return e.scanStates() == "["+l1+":walking:7/null]" })
+
+	// A scan the scanner reports as queued (waiting for the first one).
+	e.scanner.setProgress(lib2, &scan.Progress{Phase: scan.PhaseQueued})
+	if got, want := e.scanStates(), "["+l1+":walking:7/null "+itoa(lib2)+":queued:0/null]"; got != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+	e.scanner.setProgress(lib2, nil)
+
+	step <- struct{}{}
+	eventually(t, "probing", func() bool { return e.scanStates() == "["+l1+":probing:3/9]" })
+	step <- struct{}{}
+	eventually(t, "matching", func() bool { return e.scanStates() == "["+l1+":matching:2/5]" })
+	close(enriching)
+	e.api.Wait()
+	if got := e.scanStates(); got != "[]" {
+		t.Fatalf("after the scan: %s", got)
+	}
+}
+
+// A scan that is registered but has not reached the scanner yet is queued;
+// during matching without enrichment progress the total is unknown.
+func TestStatusScanQueuedAndMatchingWithoutTotal(t *testing.T) {
+	e := newEnv(t)
+	gate := make(chan struct{})
+	e.scanner.scan = func(ctx context.Context, id int64) (scan.Result, error) {
+		<-gate
+		return scan.Result{}, nil
+	}
+	backfill := make(chan struct{})
+	e.matcher.enrichHook = func(ctx context.Context) { <-backfill }
+	wantStatus(t, e.adminDo("POST", "/libraries/"+itoa(e.lib)+"/scan", map[string]string{}), http.StatusAccepted)
+	l1 := itoa(e.lib)
+	if got := e.scanStates(); got != "["+l1+":queued:0/null]" {
+		t.Fatalf("got %s", got)
+	}
+	close(gate)
+	eventually(t, "matching", func() bool { return e.scanStates() == "["+l1+":matching:0/null]" })
+	close(backfill)
+	e.api.Wait()
 }
 
 func TestStatusEnrichment(t *testing.T) {

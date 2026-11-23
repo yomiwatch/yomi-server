@@ -26,7 +26,7 @@ type libraryJSON struct {
 	Path      string   `json:"path"`
 	ItemCount int      `json:"itemCount"`
 	Scanning  bool     `json:"scanning"`
-	Progress  *float64 `json:"progress"` // 0..1 while the files are walked, else null
+	Progress  *float64 `json:"progress"` // 0..1 while the files are walked and probed, else null
 	// LastScanAt and LastScanResult describe the last finished scan (null
 	// before the first one).
 	LastScanAt     *time.Time      `json:"lastScanAt"`
@@ -43,7 +43,7 @@ func (a *API) listLibraries(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rows.Close()
-	prog := map[int64]float64{}
+	prog := map[int64]scan.Progress{}
 	if a.cfg.Scanner != nil {
 		prog = a.cfg.Scanner.Progress()
 	}
@@ -56,8 +56,12 @@ func (a *API) listLibraries(w http.ResponseWriter, r *http.Request) {
 			a.internal(w, err)
 			return
 		}
-		if p, ok := prog[l.ID]; ok {
-			l.Progress = &p
+		if p, ok := prog[l.ID]; ok && (p.Phase == scan.PhaseWalking || p.Phase == scan.PhaseProbing) {
+			f := 0.0
+			if p.Phase == scan.PhaseProbing && p.Total > 0 {
+				f = float64(p.Done) / float64(p.Total)
+			}
+			l.Progress = &f
 		}
 		if at.Valid {
 			t := time.Unix(at.Int64, 0).UTC()
@@ -261,9 +265,67 @@ func (a *API) claimScan(parent context.Context, id int64) (ctx context.Context, 
 	return ctx, func() {
 		a.mu.Lock()
 		delete(a.scans, id)
+		delete(a.matching, id)
 		a.mu.Unlock()
 		cancel(nil)
 	}, true
+}
+
+// setMatching marks the claimed scan of library id as being in its TMDB
+// matching phase.
+func (a *API) setMatching(id int64) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if _, ok := a.scans[id]; ok {
+		a.matching[id] = true
+	}
+}
+
+// Scan phases in GET /status beyond the scanner's own (scan.Phase*).
+const scanPhaseMatching = "matching" // TMDB enrichment after the scan
+
+// scanStates lists every started scan (claimed, or known to the scanner)
+// with its phase, by library id.
+func (a *API) scanStates() []statusScanJSON {
+	prog := map[int64]scan.Progress{}
+	if a.cfg.Scanner != nil {
+		prog = a.cfg.Scanner.Progress()
+	}
+	a.mu.Lock()
+	ids := make([]int64, 0, len(a.scans)+len(prog))
+	matching := map[int64]bool{}
+	for id := range a.scans {
+		ids = append(ids, id)
+		matching[id] = a.matching[id]
+	}
+	a.mu.Unlock()
+	for id := range prog {
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	out := make([]statusScanJSON, 0, len(ids))
+	for _, id := range ids {
+		st := statusScanJSON{LibraryID: id, Phase: scan.PhaseQueued}
+		p, ok := prog[id]
+		switch {
+		case matching[id]:
+			st.Phase = scanPhaseMatching
+			if a.cfg.Matcher != nil {
+				if done, total, running := a.cfg.Matcher.Progress(); running {
+					st.Done, st.Total = done, &total
+				}
+			}
+		case ok && p.Phase == scan.PhaseProbing:
+			total := p.Total
+			st.Phase, st.Done, st.Total = p.Phase, p.Done, &total
+		case ok:
+			st.Phase, st.Done = p.Phase, p.Done
+		}
+		out = append(out, st)
+	}
+	return out
 }
 
 func (a *API) isScanning(id int64) bool {
@@ -365,6 +427,9 @@ func (a *API) scanLibrary(w http.ResponseWriter, r *http.Request) {
 		}
 		a.log.Info("scan done", "library", id, "added", res.Added, "updated", res.Updated,
 			"removed", res.Removed, "problems", res.Problems)
+		if a.cfg.Matcher != nil {
+			a.setMatching(id)
+		}
 		a.enrichAfterScan(ctx)
 		// After the enrichment, so titles TMDB could not match count too.
 		if ctx.Err() == nil {

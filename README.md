@@ -513,7 +513,8 @@ internal_error`.
 
 `itemCount` counts movies and series. `scanning` is true while a scan (from the admin API
 or the scan loop that runs every 15 minutes) is running, including the TMDB matching after
-an admin scan; `progress` (0..1) is set while the files are being walked, else `null`.
+an admin scan; `progress` (0..1) is set while the files are being walked (`0`) and probed,
+else `null`. `GET /status` has the phase of every scan (see [Status](#status)).
 `lastScanAt` (RFC 3339) and `lastScanResult` describe the last finished scan and are
 `null` before the first one. A scan cut off because the server stops is not recorded (the
 previous result stays). `lastScanResult` is `{added, updated, removed, problems}`
@@ -535,7 +536,7 @@ previous result stays). `lastScanResult` is `{added, updated, removed, problems}
  watching: [{deviceId, deviceName, profileName, itemId, title, method}],
  hardware: {kind, h264, hevc, speed4K, mode},
  connect: {registered, address, hostname, certificateExpiresAt, lastError, lastErrorDetail} | null,
- scans: [{libraryId, progress}],
+ scans: [{libraryId, phase, done, total}],
  enrichment: {running, done, total}}
 ```
 
@@ -563,7 +564,17 @@ previous result stays). `lastScanResult` is `{added, updated, removed, problems}
   | `lan_address_failed` | no LAN address could be found to hand to Yomi Connect (set `YOMI_ADVERTISE_IP`) |
   | `address_failed` | setting the address at Yomi Connect failed |
   | `config_failed` | fetching the configuration (TMDB key) from Yomi Connect failed |
-- `scans` are the libraries whose files are being walked, with their progress (0..1).
+- `scans` lists every started scan (admin scans and the scan loop's), by library id, with
+  its `phase`:
+
+  | `phase` | Meaning | `done` / `total` |
+  |---------|---------|------------------|
+  | `queued` | waiting for another library's scan (one scan runs at a time) | `0` / `null` |
+  | `walking` | looking for video files | files found so far / `null` |
+  | `probing` | comparing the found files with the database and probing new and changed ones | files handled / files found |
+  | `matching` | TMDB matching after an admin scan (the scan loop matches once after all libraries; see `enrichment`) | as `enrichment` while it runs, else `0` / `null` |
+
+  `total: null` means the end is not known yet (show an indeterminate bar).
 - `enrichment` is the current or last TMDB matching round: `done` of `total` movies, series
   and series with new episodes.
 

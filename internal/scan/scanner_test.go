@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -415,28 +416,76 @@ func TestProgress(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	root := t.TempDir()
+	root, root2 := t.TempDir(), t.TempDir()
 	for _, n := range []string{"A (2001).mkv", "B (2002).mkv"} {
 		os.WriteFile(filepath.Join(root, n), []byte("a"), 0o644)
 	}
+	os.WriteFile(filepath.Join(root2, "C (2003).mkv"), []byte("a"), 0o644)
 	res, _ := d.Exec(`INSERT INTO libraries(kind, path) VALUES('movies', ?)`, root)
 	lib, _ := res.LastInsertId()
+	res, _ = d.Exec(`INSERT INTO libraries(kind, path) VALUES('movies', ?)`, root2)
+	lib2, _ := res.LastInsertId()
 
 	var s *Scanner
-	var seen []float64
+	var mu sync.Mutex
+	var seen []Progress
+	release := make(chan struct{})
 	prober := func(ctx context.Context, path string) (probe.Info, []byte, error) {
-		seen = append(seen, s.Progress()[lib])
+		if filepath.Dir(path) == root {
+			mu.Lock()
+			seen = append(seen, s.Progress()[lib])
+			mu.Unlock()
+			<-release
+		}
 		return probe.Info{Video: probe.Video{Codec: "h264"}}, []byte(`{}`), nil
 	}
 	s = New(d, prober, time.Now)
-	if _, err := s.ScanLibrary(context.Background(), lib); err != nil {
+	done := make(chan error, 2)
+	go func() { _, err := s.ScanLibrary(context.Background(), lib); done <- err }()
+	waitFor(t, func() bool { mu.Lock(); defer mu.Unlock(); return len(seen) == 1 })
+	// A second scan waits for the first one: queued.
+	go func() { _, err := s.ScanLibrary(context.Background(), lib2); done <- err }()
+	waitFor(t, func() bool { return s.Progress()[lib2] == Progress{Phase: PhaseQueued} })
+	close(release)
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []Progress{{PhaseProbing, 0, 2}, {PhaseProbing, 1, 2}}
+	if len(seen) != 2 || seen[0] != want[0] || seen[1] != want[1] {
+		t.Errorf("progress during scan: %v, want %v", seen, want)
+	}
+	if len(s.Progress()) != 0 {
+		t.Errorf("progress not cleared after scan: %v", s.Progress())
+	}
+}
+
+func TestWalkReportsFoundFiles(t *testing.T) {
+	root := t.TempDir()
+	for _, n := range []string{"a.mkv", "notes.txt", "sub/b.mp4", "sub/c.avi", ".hid/d.mkv"} {
+		p := filepath.Join(root, n)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, []byte("a"), 0o644)
+	}
+	var counts []int
+	found, err := walk(root, func(n int) { counts = append(counts, n) })
+	if err != nil {
 		t.Fatal(err)
 	}
-	if len(seen) != 2 || seen[0] != 0 || seen[1] != 0.5 {
-		t.Errorf("progress during scan: %v", seen)
+	if len(found) != 3 || fmt.Sprint(counts) != "[1 2 3]" {
+		t.Fatalf("found %d files, counts %v", len(found), counts)
 	}
-	if _, ok := s.Progress()[lib]; ok {
-		t.Error("progress not cleared after scan")
+}
+
+func waitFor(t *testing.T, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatal("condition not reached")
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 
