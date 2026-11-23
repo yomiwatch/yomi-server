@@ -463,7 +463,8 @@ describe("Settings save bar", () => {
     expect(within(bar).getByRole("button", { name: "Save" })).toBeTruthy();
     fireEvent.click(within(bar).getByRole("button", { name: "Discard" }));
     expect((screen.getByLabelText("Server name") as HTMLInputElement).value).toBe("Thuisserver");
-    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1, name: "Settings" }));
+    // The focus goes back to the changed control, not to the top of the page.
+    expect(document.activeElement).toBe(name);
     await waitFor(() => expect(screen.queryByRole("region", { name: "You have unsaved changes" })).toBeNull());
     expect(calls).not.toContain("PUT /settings");
     // Back as it was: leaving doesn't ask.
@@ -504,6 +505,32 @@ describe("Settings save bar", () => {
   });
 });
 
+describe("Settings save bar field errors", () => {
+  it("focuses the first invalid field and says so in the bar", async () => {
+    start();
+    await loaded();
+    fireEvent.click(screen.getByRole("radio", { name: /Own address/ }));
+    const save = screen.getByRole("button", { name: "Save" });
+    save.focus();
+    fireEvent.click(save);
+    expect(await screen.findByText("Enter the HTTPS address, or choose another option.")).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByLabelText("HTTPS address"));
+    const bar = screen.getByRole("region", { name: "You have unsaved changes" });
+    expect(within(bar).getByText("Check the highlighted fields.")).toBeTruthy();
+  });
+
+  it("focuses a field the server refused", async () => {
+    routes["PUT /settings"] = () => [400, { error: "bad name", code: "invalid_server_name" }];
+    start();
+    const name = await loaded();
+    fireEvent.input(name, { target: { value: "x" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(name.getAttribute("aria-invalid")).toBe("true"));
+    expect(document.activeElement).toBe(name);
+    expect(screen.getByText("Check the highlighted fields.")).toBeTruthy();
+  });
+});
+
 describe("Settings rating country", () => {
   it("offers the rating systems and sends the chosen country", async () => {
     start();
@@ -524,6 +551,11 @@ describe("Settings rating country", () => {
     const select = (await screen.findByLabelText("Age ratings")) as HTMLSelectElement;
     expect(select.value).toBe("NL");
     expect(screen.getByRole("option", { name: "Netherlands" })).toBeTruthy();
+    expect(screen.getByText("The list of countries couldn't be loaded.")).toBeTruthy();
+    routes["GET /rating-systems"] = () => [200, ratingSystems];
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("option", { name: "United States (MPA)" })).toBeTruthy();
+    expect(screen.queryByText("The list of countries couldn't be loaded.")).toBeNull();
   });
 });
 

@@ -73,6 +73,8 @@ export default function Overview() {
   const [customHost, setCustomHost] = createSignal("");
   // From GET /settings, with the custom host; undefined from older servers.
   const [addressMode, setAddressMode] = createSignal<AddressMode>();
+  // Whether GET /settings has answered (or failed) at least once.
+  const [settingsSettled, setSettingsSettled] = createSignal(false);
   const [now, setNow] = createSignal(Date.now());
 
   let lastLoad = 0;
@@ -159,6 +161,7 @@ export default function Overview() {
         api<Settings>("GET", "/settings").then(
           (st) => {
             setAddressMode(st.addressMode);
+            setSettingsSettled(true);
             try {
               setCustomHost(st.customUrlEffective ? new URL(st.customUrlEffective).host : "");
             } catch {
@@ -168,6 +171,7 @@ export default function Overview() {
           // Ask again with the next status.
           () => {
             settingsAsked = false;
+            setSettingsSettled(true);
           },
         );
       }
@@ -203,12 +207,25 @@ export default function Overview() {
   /** Yomi Connect is off or unregistered while an own address is in use: not a problem. */
   const connectUnused = (s: Status) => (!s.connect || !s.connect.registered) && customHost() !== "";
 
-  /** No address chosen yet: Yomi Connect isn't contacted and TVs can't pair. */
-  const notSetUp = (s: Status) =>
-    customHost() === "" && (addressMode() === "unset" || s.connect?.state === "not_set_up");
+  /**
+   * No address chosen yet: Yomi Connect isn't contacted and TVs can't pair.
+   * The live state wins; the settings (read once) only count without it.
+   */
+  const notSetUp = (s: Status) => {
+    if (customHost() !== "") return false;
+    const state = s.connect?.state;
+    return state !== undefined ? state === "not_set_up" : addressMode() === "unset";
+  };
+
+  /**
+   * An older server (no state) without a registration: what to show depends
+   * on the settings (own address or not), so wait for them.
+   */
+  const waitingForSettings = (s: Status) => s.connect?.state === undefined && !s.connect?.registered && !settingsSettled();
 
   const connectValue = (s: Status) => {
     const c = s.connect;
+    if (waitingForSettings(s)) return t("common.loading");
     if (notSetUp(s)) return t("overview.notSetUp");
     if (connectUnused(s)) return t("overview.notUsedOwnAddress");
     if (!c) return t("overview.notUsed");
@@ -220,7 +237,7 @@ export default function Overview() {
 
   const connectLines = (s: Status): string[] => {
     const c = s.connect;
-    if (notSetUp(s)) return [];
+    if (waitingForSettings(s) || notSetUp(s)) return [];
     if (connectUnused(s)) return [customHost()];
     if (!c) return [];
     const lines: string[] = [];

@@ -179,6 +179,16 @@ describe("first start: library", () => {
   });
 });
 
+/** PUT /settings stores the changes; GET /settings returns them. */
+function persistSettings(start: Settings = freshSettings) {
+  let stored = start;
+  routes["GET /settings"] = () => [200, stored];
+  routes["PUT /settings"] = (b) => {
+    stored = { ...stored, ...(b as Partial<Settings>) };
+    return [200, stored];
+  };
+}
+
 function stepTexts(): string[] {
   return within(screen.getByRole("list", { name: "Steps" }))
     .getAllByRole("listitem")
@@ -187,7 +197,7 @@ function stepTexts(): string[] {
 
 describe("first start: address", () => {
   it("pre-selects Automatic and goes on to the TV step after saving it", async () => {
-    routes["PUT /settings"] = (b) => [200, { ...freshSettings, ...(b as Partial<Settings>) }];
+    persistSettings();
     const user = start("/admin/setup/address");
     await screen.findByRole("heading", { name: "How does your TV reach the server?" });
     expect((screen.getByRole("radio", { name: /Automatic via Yomi Connect/ }) as HTMLInputElement).checked).toBe(true);
@@ -201,7 +211,7 @@ describe("first start: address", () => {
   });
 
   it("saves an own address and asks for one when the field is empty", async () => {
-    routes["PUT /settings"] = (b) => [200, { ...freshSettings, ...(b as Partial<Settings>) }];
+    persistSettings();
     const user = start("/admin/setup/address");
     await user.click(await screen.findByRole("radio", { name: /Own address/ }));
     await user.click(screen.getByRole("button", { name: "Next: pair a TV" }));
@@ -244,14 +254,24 @@ describe("first start: address", () => {
   });
 
   it("goes back to not set up with Set up later after an address was chosen earlier", async () => {
-    routes["GET /settings"] = () => [200, { ...freshSettings, addressMode: "connect" }];
-    routes["PUT /settings"] = (b) => [200, { ...freshSettings, ...(b as Partial<Settings>) }];
+    persistSettings({ ...freshSettings, addressMode: "connect" });
     const user = start("/admin/setup/address");
     await waitFor(() => expect(called("GET", "/settings").length).toBeGreaterThan(0));
     await user.click(await screen.findByRole("radio", { name: /Set up later/ }));
     await user.click(screen.getByRole("button", { name: "Done, go to the overview" }));
     await at("/admin");
     expect(called("PUT", "/settings")[0].body).toEqual({ addressMode: "unset", onboardingDone: true });
+  });
+
+  it("shows a load error with Retry when the settings can't be loaded", async () => {
+    routes["GET /settings"] = () => [500, { error: "boom", code: "internal_error" }];
+    const user = start("/admin/setup/address");
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    expect(screen.getByRole("alert")).toBeTruthy();
+    routes["GET /settings"] = () => [200, { ...freshSettings, addressMode: "custom", customUrl: "https://tv.example.com" }];
+    await user.click(retry);
+    await waitFor(() => expect((screen.getByRole("radio", { name: /Own address/ }) as HTMLInputElement).checked).toBe(true));
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 
   it("shows an address from the environment read-only and goes on without saving it", async () => {
@@ -272,7 +292,28 @@ describe("first start: address", () => {
   });
 });
 
+describe("first start: TV without an address", () => {
+  it("leads back to the address step while no address is set up", async () => {
+    start("/admin/setup/tv");
+    await at("/admin/setup/address");
+    expect(await screen.findByRole("heading", { name: "How does your TV reach the server?" })).toBeTruthy();
+  });
+
+  it("stays with an address from the environment", async () => {
+    routes["GET /settings"] = () => [200, { ...freshSettings, addressMode: "unset", customUrlEffective: "https://env.example.org", customUrlSource: "env" }];
+    start("/admin/setup/tv");
+    expect(await screen.findByRole("heading", { name: "Pair your TV" })).toBeTruthy();
+    await waitFor(() => expect(called("GET", "/settings").length).toBeGreaterThan(0));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(window.location.pathname).toBe("/admin/setup/tv");
+  });
+});
+
 describe("first start: TV", () => {
+  beforeEach(() => {
+    routes["GET /settings"] = () => [200, { ...freshSettings, addressMode: "connect" }];
+  });
+
   it("pairs with a pasted code and shows the success box", async () => {
     let claimed = false;
     routes["POST /devices/claim"] = () => {

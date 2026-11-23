@@ -5,7 +5,7 @@
 // address from YOMI_CUSTOM_URL is shown read-only and can't be changed here.
 import { useNavigate } from "@solidjs/router";
 import { createSignal, onMount, Show } from "solid-js";
-import { api } from "../api/client";
+import { api, ApiError, toApiError } from "../api/client";
 import type { AddressMode, Settings } from "../api/types";
 import { setOnboardingDone } from "../auth";
 import AuthFrame from "../components/AuthFrame";
@@ -29,12 +29,14 @@ export default function SetupAddress() {
   const [mode, setMode] = createSignal<AddressMode>("connect");
   const [customUrl, setCustomUrl] = createSignal("");
   const [urlEmpty, setUrlEmpty] = createSignal(false);
+  const [loadError, setLoadError] = createSignal<ApiError>();
   // A choice made before the settings arrived is kept.
   let touched = false;
 
   const fromEnv = () => settings()?.customUrlSource === "env";
 
-  onMount(async () => {
+  async function load() {
+    setLoadError(undefined);
     try {
       const s = await api<Settings>("GET", "/settings");
       setSettings(s);
@@ -46,10 +48,12 @@ export default function SetupAddress() {
         setMode(s.addressMode);
         setCustomUrl(s.customUrl);
       }
-    } catch {
-      // Not needed to go on: the defaults stay and the PUT says what's wrong.
+    } catch (e) {
+      // Going on works without them (the defaults stay), but say so.
+      setLoadError(toApiError(e));
     }
-  });
+  }
+  onMount(() => void load());
 
   function choose(m: AddressMode) {
     touched = true;
@@ -132,6 +136,16 @@ export default function SetupAddress() {
           void next();
         }}
       >
+        <Show when={loadError()}>
+          {(e) => (
+            <div class="form-actions">
+              <ErrorText>{errorText(e())}</ErrorText>
+              <Button size="sm" onClick={() => void load()}>
+                {t("common.retry")}
+              </Button>
+            </div>
+          )}
+        </Show>
         <div class="radio-group" role="radiogroup" aria-label={t("setupAddress.title")}>
           <RadioCard
             name="address"

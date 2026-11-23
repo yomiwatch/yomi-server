@@ -91,6 +91,10 @@ export default function Settings() {
   const [unsetFrom, setUnsetFrom] = createSignal<AddressMode>();
 
   let heading: HTMLHeadingElement | undefined;
+  let form: HTMLFormElement | undefined;
+  // The control last changed: Discard gives it the focus back.
+  let lastEdited: HTMLElement | undefined;
+  const [ratingSystemsError, setRatingSystemsError] = createSignal(false);
   let savedNotice: HTMLSpanElement | undefined;
   let bar: HTMLDivElement | undefined;
   const barTextId = createUniqueId();
@@ -151,9 +155,15 @@ export default function Settings() {
   onMount(() => void load());
 
   // The rating countries offered; without them the current one stays.
-  onMount(() => {
-    api<RatingSystem[]>("GET", "/rating-systems").then(setRatingSystems, () => {});
-  });
+  async function loadRatingSystems() {
+    setRatingSystemsError(false);
+    try {
+      setRatingSystems(await api<RatingSystem[]>("GET", "/rating-systems"));
+    } catch {
+      setRatingSystemsError(true);
+    }
+  }
+  onMount(() => void loadRatingSystems());
 
   /** The changed fields, or undefined when the max field is invalid. */
   function changes(s: SettingsData): SettingsChanges | undefined {
@@ -216,6 +226,7 @@ export default function Settings() {
     const c = changes(s);
     if (!c) {
       setMaxError(t("errors.invalid_max_transcodes"));
+      focusFirstInvalid();
       return;
     }
     setMaxError("");
@@ -223,11 +234,13 @@ export default function Settings() {
     if (tmdbChoice() === "own" && !s.hasOwnTmdbKey && tmdbKey().trim() === "") {
       setTmdbKeyEmpty(true);
       save.reset();
+      focusFirstInvalid();
       return;
     }
     if (c.addressMode === "custom" && c.customUrl === "") {
       setAddressEmpty(true);
       save.reset();
+      focusFirstInvalid();
       return;
     }
     if (Object.keys(c).length === 0) {
@@ -237,7 +250,10 @@ export default function Settings() {
     // Save disappears with the bar: the focus goes on to "Settings saved.".
     const focusInBar = !!bar && bar.contains(document.activeElement);
     await save.run(c);
-    if (save.error()) return;
+    if (save.error()) {
+      if (hasFieldError()) focusFirstInvalid();
+      return;
+    }
     showSaved();
     if (focusInBar) savedNotice?.focus();
   }
@@ -250,7 +266,18 @@ export default function Settings() {
     fillAddress(s);
     save.reset();
     setSaved(false);
-    heading?.focus();
+    // Discard goes with the bar: the focus goes back to where the change
+    // was, without scrolling.
+    const target = lastEdited?.isConnected ? lastEdited : heading;
+    target?.focus({ preventScroll: true });
+  }
+
+  /** Moves the focus (and the view) to the first field marked invalid. */
+  function focusFirstInvalid() {
+    const el = form?.querySelector<HTMLElement>('[aria-invalid="true"]');
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    el.scrollIntoView?.({ block: "center" });
   }
 
   // Errors of Save shown at their field; the rest in the save bar.
@@ -267,6 +294,11 @@ export default function Settings() {
   const generalError = () => {
     const e = save.error();
     return e && !fieldOf[e.code] ? errorText(e) : undefined;
+  };
+  /** An error of Save is shown at a field (the bar points there). */
+  const hasFieldError = () => {
+    const e = save.error();
+    return !!(maxError() || tmdbKeyEmpty() || addressEmpty() || (e && fieldOf[e.code]));
   };
 
   const removeKey = createAction(async () => {
@@ -431,7 +463,14 @@ export default function Settings() {
       <Show when={settings()}>
         {(s) => (
           <>
-            <form class="settings-form" onSubmit={(e) => void onSave(e)} novalidate>
+            <form
+              class="settings-form"
+              ref={form}
+              onSubmit={(e) => void onSave(e)}
+              onInput={(e) => (lastEdited = e.target as HTMLElement)}
+              onChange={(e) => (lastEdited = e.target as HTMLElement)}
+              novalidate
+            >
               <section class="card" aria-labelledby="settings-general">
                 <h2 id="settings-general">{t("settings.general")}</h2>
                 <Field
@@ -456,6 +495,14 @@ export default function Settings() {
                     options={ratingOptions()}
                     onChange={setRatingCountry}
                   />
+                </Show>
+                <Show when={ratingSystemsError()}>
+                  <div class="form-actions">
+                    <span class="field-hint">{t("settings.ratingSystemsFailed")}</span>
+                    <Button size="sm" onClick={() => void loadRatingSystems()}>
+                      {t("common.retry")}
+                    </Button>
+                  </div>
                 </Show>
               </section>
 
@@ -689,7 +736,7 @@ export default function Settings() {
                     <span class="save-bar-text" id={barTextId}>
                       {t("settings.unsaved")}
                     </span>
-                    <ErrorText class="save-bar-error">{generalError()}</ErrorText>
+                    <ErrorText class="save-bar-error">{generalError() ?? (hasFieldError() ? t("settings.checkFields") : undefined)}</ErrorText>
                     <div class="save-bar-actions">
                       <Button disabled={save.pending()} onClick={discard}>
                         {t("settings.discard")}

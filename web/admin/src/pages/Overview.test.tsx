@@ -66,7 +66,7 @@ beforeEach(() => {
     const method = init.method ?? "GET";
     calls.push(`${method} ${path}`);
     const handler = routes[`${method} ${path}`];
-    const [code, data] = handler ? handler() : [404, { error: "not found", code: "not_found" }];
+    const [code, data] = handler ? await handler() : [404, { error: "not found", code: "not_found" }];
     return new Response(JSON.stringify(data), { status: code, headers: { "Content-Type": "application/json" } });
   });
 });
@@ -352,6 +352,32 @@ describe("Overview pairing card", () => {
     const connect = await screen.findByRole("region", { name: "Pairing service" });
     expect(await within(connect).findByText("Connection problem")).toBeTruthy();
     expect(within(connect).getByText("Registering with Yomi Connect failed")).toBeTruthy();
+  });
+
+  it("goes by the state, not by an older settings answer", async () => {
+    status = { ...notSetUp, connect: { ...notSetUp.connect!, state: "starting" } };
+    // The settings still say unset (read before the address was chosen).
+    routes["GET /settings"] = () => [200, { serverName: "Thuisserver", customUrl: "", customUrlEffective: "", customUrlSource: "", addressMode: "unset", onboardingDone: true }];
+    start();
+    const connect = await screen.findByRole("region", { name: "Pairing service" });
+    expect(await within(connect).findByText("Setting up…")).toBeTruthy();
+    await waitFor(() => expect(calls).toContain("GET /settings"));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(within(connect).queryByText("Not set up")).toBeNull();
+  });
+
+  it("doesn't flash Not registered on an older server before the settings answer", async () => {
+    status = { ...idle, connect: { ...idle.connect!, registered: false, hostname: "", certificateExpiresAt: null } };
+    let answer!: (r: Reply) => void;
+    const pending = new Promise<Reply>((resolve) => (answer = resolve));
+    routes["GET /settings"] = () => pending as unknown as Reply;
+    start();
+    const connect = await screen.findByRole("region", { name: "Pairing service" });
+    await waitFor(() => expect(calls).toContain("GET /settings"));
+    expect(within(connect).queryByText("Not registered")).toBeNull();
+    answer([200, { serverName: "Thuisserver", customUrl: "", customUrlEffective: "https://yomi.example.org/", customUrlSource: "env", onboardingDone: true }]);
+    expect(await within(connect).findByText("Not used (own address)")).toBeTruthy();
+    expect(within(connect).queryByText("Not registered")).toBeNull();
   });
 
   it("shows Connected by state", async () => {
