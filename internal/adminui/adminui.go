@@ -29,8 +29,8 @@ const (
 // a year) and dist/index.html (revalidated every time) for every other path
 // under /admin/ without a file extension, so the app's client-side routes
 // work on reload. A path with an extension is a file: served from the top
-// of dist when it is there, a 404 otherwise (no index page for a missing
-// favicon.ico). Paths with dot segments (also percent-encoded ones, which
+// of dist when it is there (never a name starting with a dot), a 404
+// otherwise (no index page for a missing favicon.ico). Paths with dot segments (also percent-encoded ones, which
 // the mux does not clean) are a 404. The caller keeps /admin/api/ away
 // from it.
 func Handler() http.Handler {
@@ -62,8 +62,9 @@ func newHandler(fsys fs.FS) http.Handler {
 			return
 		}
 		if path.Ext(rel) != "" {
-			// A file. Only the top of dist: anything deeper is an asset.
-			if strings.Contains(rel, "/") {
+			// A file. Only the top of dist (anything deeper is an asset),
+			// and never a name starting with a dot.
+			if strings.Contains(rel, "/") || strings.HasPrefix(rel, ".") {
 				http.NotFound(w, r)
 				return
 			}

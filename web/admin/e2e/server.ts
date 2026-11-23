@@ -81,6 +81,12 @@ function makeVideo(path: string, cwd: string): void {
 /** The server could not bind one of its ports (taken since freePort checked it). */
 class PortInUseError extends Error {}
 
+const bindFailed = /address already in use/i;
+
+function readLog(logPath: string): string {
+  return existsSync(logPath) ? readFileSync(logPath, "utf8") : "";
+}
+
 async function waitForSetup(adminAPI: string, child: ChildProcess, logPath: string): Promise<void> {
   const until = Date.now() + 90_000;
   while (Date.now() < until) {
@@ -88,27 +94,33 @@ async function waitForSetup(adminAPI: string, child: ChildProcess, logPath: stri
     try {
       // A timeout: something else on the port may accept and never answer.
       const res = await fetch(`${adminAPI}/setup`, { signal: AbortSignal.timeout(2_000) });
-      // Still running: otherwise another process answered on a port this
-      // server failed to bind.
-      if (res.ok && child.exitCode === null) return;
+      if (res.ok) {
+        // An answer is only ours if this server bound its ports and still
+        // runs: otherwise another process answered on a port it failed to
+        // bind.
+        if (bindFailed.test(readLog(logPath))) break;
+        if (child.exitCode === null && child.signalCode === null) return;
+      }
     } catch {
       // Not listening yet.
     }
     await new Promise((r) => setTimeout(r, 250));
   }
-  const log = existsSync(logPath) ? readFileSync(logPath, "utf8") : "";
+  const log = readLog(logPath);
   const tail = log.split("\n").slice(-40).join("\n");
   const message = `yomi-server did not come up (exit code ${child.exitCode}). Last log lines:\n${tail}`;
-  throw /address already in use/i.test(log) ? new PortInUseError(message) : new Error(message);
+  throw bindFailed.test(log) ? new PortInUseError(message) : new Error(message);
 }
 
 /**
  * Children still running and temp folders still there: when this process
  * exits without stop() (a crash, or a worker that is torn down), the
- * children are killed and the folders removed. SIGTERM and SIGHUP do not
- * run "exit" handlers by themselves, so they clean up and then re-raise the
- * signal. SIGINT is left alone: on Ctrl+C Playwright lets the workers run
- * their afterAll hooks, which call stop().
+ * children are killed and the folders removed. SIGHUP does not run "exit"
+ * handlers by itself, so it cleans up and then re-raises the signal.
+ * SIGTERM and SIGINT are left alone: Playwright workers handle both
+ * themselves and keep running their tests and afterAll hooks (which call
+ * stop()), so killing the server there would leave them talking to a dead
+ * one.
  */
 const running = new Set<ChildProcess>();
 const tempDirs = new Set<string>();
@@ -119,12 +131,10 @@ function cleanUpNow(): void {
   tempDirs.clear();
 }
 process.once("exit", cleanUpNow);
-for (const sig of ["SIGTERM", "SIGHUP"] as const) {
-  process.once(sig, () => {
-    cleanUpNow();
-    process.kill(process.pid, sig);
-  });
-}
+process.once("SIGHUP", () => {
+  cleanUpNow();
+  process.kill(process.pid, "SIGHUP");
+});
 
 /** Ends child (SIGTERM, SIGKILL after 15 s) and waits for it. */
 async function kill(child: ChildProcess): Promise<void> {
