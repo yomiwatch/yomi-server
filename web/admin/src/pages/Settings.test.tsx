@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
 import type { HardwareResult, Settings, Status } from "../api/types";
 import { setLang } from "../i18n";
-import { resetStatus } from "../status";
+import { forgetServerInfo } from "../auth";
 
 type Reply = [number, unknown?];
 
@@ -95,7 +95,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
-  resetStatus();
+  forgetServerInfo();
   setLang("en");
   localStorage.clear();
 });
@@ -110,6 +110,14 @@ async function loaded(): Promise<HTMLInputElement> {
 }
 
 describe("Settings", () => {
+  it("asks GET /settings and GET /status once on a full load", async () => {
+    start();
+    await loaded();
+    expect(await screen.findByText("Version 1.2.3")).toBeTruthy();
+    expect(calls.filter((c) => c === "GET /settings")).toHaveLength(1);
+    expect(calls.filter((c) => c === "GET /status")).toHaveLength(1);
+  });
+
   it("loads the settings", async () => {
     start();
     expect((await loaded()).value).toBe("Thuisserver");

@@ -1,7 +1,8 @@
 import { createRoot } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Status } from "./api/types";
-import { busyIntervalMs, idleIntervalMs, resetStatus, statusError, useStatus } from "./status";
+import { serverNow } from "./clock";
+import { busyIntervalMs, ensureStatus, idleIntervalMs, latestStatus, refreshStatus, resetStatus, statusError, useStatus } from "./status";
 
 const idle = { version: "1", scans: [], enrichment: { running: false, done: 0, total: 0 } };
 const scanning = { ...idle, scans: [{ libraryId: 1, progress: 0.5 }] };
@@ -150,5 +151,57 @@ describe("useStatus", () => {
     fail(new TypeError("offline"));
     await flush();
     expect(statusError()).toBeUndefined();
+  });
+
+  it("joins a request that is on its way instead of asking twice", async () => {
+    void ensureStatus();
+    subscribe();
+    await flush();
+    expect(polls).toBe(1);
+    expect(latestStatus()).toEqual(idle);
+    // …and goes on polling on the usual schedule.
+    await vi.advanceTimersByTimeAsync(idleIntervalMs);
+    expect(polls).toBe(2);
+  });
+
+  it("refreshStatus asks again after a request on its way (that may predate a change)", async () => {
+    subscribe();
+    void refreshStatus();
+    await flush();
+    expect(polls).toBe(2);
+  });
+
+  it("ensureStatus asks once without a subscriber, and not at all once a status is known", async () => {
+    await ensureStatus();
+    expect(polls).toBe(1);
+    await ensureStatus();
+    expect(polls).toBe(1);
+    await vi.advanceTimersByTimeAsync(idleIntervalMs);
+    expect(polls).toBe(1);
+  });
+
+  it("does not join a request from before a sign-out", async () => {
+    let answer!: (r: Response) => void;
+    vi.stubGlobal("fetch", () => {
+      polls++;
+      return new Promise<Response>((r) => (answer = r));
+    });
+    subscribe();
+    await flush();
+    resetStatus();
+    void ensureStatus();
+    await flush();
+    expect(polls).toBe(2);
+    answer(new Response(JSON.stringify(idle), { status: 200 }));
+    await flush();
+    expect(latestStatus()).toEqual(idle);
+  });
+
+  it("takes the server's clock from now", async () => {
+    vi.setSystemTime(Date.parse("2026-11-24T12:00:00Z"));
+    reply = { ...idle, now: "2026-11-24T11:00:00Z" };
+    subscribe();
+    await flush();
+    expect(serverNow()).toBe(Date.parse("2026-11-24T11:00:00Z"));
   });
 });

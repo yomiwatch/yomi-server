@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
 import type { Event, Library, Status } from "../api/types";
 import { setLang } from "../i18n";
+import { forgetServerInfo } from "../auth";
 import { busyIntervalMs, idleIntervalMs } from "../status";
 import { recentRefreshMs } from "./Overview";
 
@@ -72,6 +73,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  forgetServerInfo();
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -182,6 +184,34 @@ describe("Overview", () => {
     expect(within(recent).getAllByText("2 minutes ago")).toHaveLength(3);
     const link = within(recent).getByRole("link", { name: "Match manually" });
     expect(link.getAttribute("href")).toBe("/admin/libraries?item=12#unmatched");
+  });
+
+  it("computes the relative times against the server's clock", async () => {
+    // The server's clock is an hour behind: its events and its now both are.
+    const serverNow = Date.now() - 3_600_000;
+    status = { ...idle, now: new Date(serverNow).toISOString() };
+    const at = (minutes: number) => new Date(serverNow - minutes * 60_000).toISOString();
+    routes["GET /events?limit=20"] = () => [
+      200,
+      { now: new Date(serverNow).toISOString(), events: [{ ...events[0], at: at(2) }, { ...events[1], at: at(-10) }] },
+    ];
+    start();
+    const recent = await screen.findByRole("region", { name: "Recent" });
+    expect(await within(recent).findByText("2 minutes ago")).toBeTruthy();
+    // Ahead of the server's clock: just now, never "in 10 minutes".
+    expect(within(recent).getByText("now")).toBeTruthy();
+    expect(within(recent).queryByText(/hour/)).toBeNull();
+  });
+
+  it("asks GET /status and GET /settings once on a full load", async () => {
+    status = { ...idle, connect: null };
+    start();
+    const connect = await screen.findByRole("region", { name: "Pairing service" });
+    expect(await within(connect).findByText("Not used")).toBeTruthy();
+    expect(await screen.findByText("Version 1.2.3")).toBeTruthy();
+    expect(await screen.findByText("Thuisserver")).toBeTruthy();
+    expect(calls.filter((c) => c === "GET /status")).toHaveLength(1);
+    expect(calls.filter((c) => c === "GET /settings")).toHaveLength(1);
   });
 
   it("shows an empty Recent list", async () => {

@@ -3,8 +3,10 @@
 // setup → /setup, signedOut → /signin, mustChange → /password.
 import { createSignal } from "solid-js";
 import { api, ApiError, onAuthError } from "./api/client";
-import { resetStatus } from "./status";
-import type { Admin, LoginResponse, SessionState, SetupResponse, Settings, Status } from "./api/types";
+import { resetServerTime } from "./clock";
+import { forgetSettings, loadSettings } from "./settings";
+import { ensureStatus, latestStatus, resetStatus } from "./status";
+import type { Admin, LoginResponse, SessionState, SetupResponse } from "./api/types";
 
 /** GET /me */
 export type Me = Admin;
@@ -39,7 +41,11 @@ export interface ServerInfo {
 }
 
 const [serverInfoSignal, setServerInfo] = createSignal<ServerInfo>({ serverName: "", version: "" });
-/** Server name (GET /settings) and version (GET /status) (reactive). */
+/**
+ * Server name (GET /settings) and version (GET /status) (reactive). Both
+ * come from the shared requests (settings.ts, status.ts), so a page that
+ * needs them too does not ask again.
+ */
 export const serverInfo = serverInfoSignal;
 
 /** Shown as the server name while GET /settings fails. */
@@ -63,7 +69,7 @@ export function loadServerInfo(): void {
   const gen = serverInfoGeneration;
   if (!nameLoaded && !nameLoading) {
     nameLoading = true;
-    api<Settings>("GET", "/settings").then(
+    loadSettings().then(
       (s) => {
         if (gen !== serverInfoGeneration) return;
         nameLoading = false;
@@ -81,17 +87,15 @@ export function loadServerInfo(): void {
   }
   if (!versionLoaded && !versionLoading) {
     versionLoading = true;
-    api<Status>("GET", "/status").then(
-      (s) => {
-        if (gen !== serverInfoGeneration) return;
-        versionLoading = false;
-        versionLoaded = true;
-        setServerInfo((i) => ({ ...i, version: typeof s.version === "string" ? s.version : "" }));
-      },
-      () => {
-        if (gen === serverInfoGeneration) versionLoading = false;
-      },
-    );
+    void ensureStatus().then(() => {
+      if (gen !== serverInfoGeneration) return;
+      versionLoading = false;
+      // Unknown after a failed request: the next page or status poll tries again.
+      const s = latestStatus();
+      if (!s) return;
+      versionLoaded = true;
+      setServerInfo((i) => ({ ...i, version: typeof s.version === "string" ? s.version : "" }));
+    });
   }
 }
 
@@ -101,9 +105,11 @@ export function setServerName(serverName: string): void {
   setServerInfo((i) => ({ ...i, serverName }));
 }
 
-/** Forgets the server name, version and status (on sign-out; tests). */
+/** Forgets the server name, version, settings, status and server clock (on sign-out; tests). */
 export function forgetServerInfo(): void {
   resetStatus();
+  forgetSettings();
+  resetServerTime();
   serverInfoGeneration++;
   nameLoaded = versionLoaded = nameLoading = versionLoading = false;
   setServerInfo({ serverName: "", version: "" });
