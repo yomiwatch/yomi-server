@@ -16,6 +16,7 @@ import Overview from "./pages/Overview";
 import Profiles from "./pages/Profiles";
 import SetupAccount from "./pages/SetupAccount";
 import SetupLibrary from "./pages/SetupLibrary";
+import Settings from "./pages/Settings";
 import SetupTv from "./pages/SetupTv";
 import SignIn from "./pages/SignIn";
 
@@ -127,7 +128,7 @@ export default function AppRouter() {
       <Route path="/profiles" component={Profiles} />
       <Route path="/administrators" component={() => <Placeholder nav="administrators" />} />
       <Route path="/devices" component={() => <Placeholder nav="devices" />} />
-      <Route path="/settings" component={() => <Placeholder nav="settings" />} />
+      <Route path="/settings" component={Settings} />
       <Route path="/account" component={Account} />
       <Route path="*" component={() => <Navigate href="/" />} />
     </Router>
