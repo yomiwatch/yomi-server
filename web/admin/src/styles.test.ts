@@ -97,6 +97,12 @@ describe("form layout (F8)", () => {
   it("the error line under a field has a reserved height", () => {
     expect(value(".field-error", "min-height")).toBeDefined();
   });
+
+  it("an error of the save bar sits above it, so the bar keeps its height under the pointer", () => {
+    expect(value(".save-bar-error", "position")).toBe("absolute");
+    expect(value(".save-bar-error", "bottom")).toMatch(/^calc\(100% \+ /);
+    expect(value(".save-bar-error", "order")).toBeUndefined();
+  });
 });
 
 describe("fonts (F9)", () => {

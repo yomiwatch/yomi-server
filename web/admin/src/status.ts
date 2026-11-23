@@ -1,16 +1,16 @@
 // The shared GET /status poller. Every screen that shows status calls
-// useStatus(); one poller serves them all. It polls every 2 s while a scan
-// or the TMDB enrichment runs, else every 15 s, only while at least one
-// component uses it and the tab is visible. A request on its way is shared:
-// whoever asks meanwhile (another screen, the navigation's version) gets
-// its answer instead of a second request. Each answer's `now` sets the
+// useStatus(); one poller serves them all. It polls every 2 s while a scan,
+// the TMDB enrichment or the re-fetch of age ratings runs, else every 15 s,
+// only while at least one component uses it and the tab is visible. A
+// request on its way is shared: whoever asks meanwhile (another screen, the
+// navigation's version) gets its answer instead of a second request. Each answer's `now` sets the
 // server clock (clock.ts).
 import { createSignal, getOwner, onCleanup, type Accessor } from "solid-js";
 import { api, toApiError, type ApiError } from "./api/client";
 import type { Status } from "./api/types";
 import { noteServerTime } from "./clock";
 
-/** Poll interval while scans or enrichment run. */
+/** Poll interval while scans, enrichment or the re-fetch of ratings run. */
 export const busyIntervalMs = 2_000;
 /** Poll interval otherwise. */
 export const idleIntervalMs = 15_000;
@@ -28,7 +28,7 @@ let again = false;
 let generation = 0;
 
 function busy(s: Status | undefined): boolean {
-  return (s?.scans?.length ?? 0) > 0 || s?.enrichment?.running === true;
+  return (s?.scans?.length ?? 0) > 0 || s?.enrichment?.running === true || s?.ratingRefetch?.running === true;
 }
 
 function hidden(): boolean {

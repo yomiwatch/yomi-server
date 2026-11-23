@@ -195,6 +195,25 @@ describe("first start", () => {
     expect((screen.getByLabelText("Username") as HTMLInputElement).value).toBe("J!");
   });
 
+  it("reserves the line of a form error above the button, so the button doesn't move", async () => {
+    routes = {
+      "GET /session": freshServer,
+      "POST /setup": () => [500, { error: "boom", code: "internal_error" }],
+    };
+    const user = start("/admin/setup");
+    await screen.findByRole("heading", { name: "Welcome to Yomi" });
+    const submit = screen.getByRole("button", { name: "Create account and continue" });
+    const slot = submit.previousElementSibling as HTMLElement;
+    expect(slot.classList.contains("field-error")).toBe(true);
+    expect(slot.textContent).toBe("");
+    await user.type(screen.getByLabelText("Username"), "jesse");
+    await user.type(screen.getByLabelText("Password"), "geheim123");
+    await user.type(screen.getByLabelText("Repeat password"), "geheim123");
+    await user.click(submit);
+    await waitFor(() => expect(within(slot).getByRole("alert")).toBeTruthy());
+    expect(submit.previousElementSibling).toBe(slot);
+  });
+
   it("mentions the underscore in the username hint", async () => {
     routes = { "GET /session": freshServer };
     start("/admin/setup");

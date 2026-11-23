@@ -313,6 +313,8 @@ describe("Settings", () => {
     start();
     await loaded();
     fireEvent.click(screen.getByRole("radio", { name: /Own key/ }));
+    // Not a sign-in password: browsers mustn't offer the admin's password here.
+    expect(screen.getByLabelText("TMDB API key").getAttribute("autocomplete")).toBe("new-password");
     fireEvent.input(screen.getByLabelText("TMDB API key"), { target: { value: "abc123" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(bodies["PUT /settings"]).toEqual({ tmdbKey: "abc123" }));
@@ -549,6 +551,23 @@ describe("Settings rating country", () => {
     fireEvent.change(select, { target: { value: "US" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(bodies["PUT /settings"]).toEqual({ ratingCountry: "US" }));
+  });
+
+  it("shares the rating systems another page is loading instead of asking again", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    routes["GET /rating-systems"] = async () => {
+      await gate;
+      return [200, ratingSystems] as Reply;
+    };
+    window.history.replaceState(null, "", "/admin/profiles");
+    render(() => <App />);
+    await waitFor(() => expect(calls).toContain("GET /rating-systems"));
+    fireEvent.click(await screen.findByRole("link", { name: "Settings" }));
+    await loaded();
+    release();
+    expect(await screen.findByRole("option", { name: "United States (MPA)" })).toBeTruthy();
+    expect(calls.filter((c) => c === "GET /rating-systems")).toHaveLength(1);
   });
 
   it("still shows the current country when the rating systems can't be loaded", async () => {

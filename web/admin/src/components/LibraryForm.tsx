@@ -203,7 +203,7 @@ export default function LibraryForm(props: LibraryFormProps) {
         </details>
       </div>
 
-      <ErrorText>{otherError()}</ErrorText>
+      <ErrorText reserve>{otherError()}</ErrorText>
       <div class="form-actions">
         <Button type="submit" variant="primary" busy={action.pending()}>
           {initial ? t("library.submitEdit") : t("library.submit")}

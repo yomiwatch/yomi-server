@@ -77,6 +77,19 @@ describe("useStatus", () => {
     expect(polls).toBe(4);
   });
 
+  it("polls every 2 s while the age ratings are fetched again", async () => {
+    reply = { ...idle, ratingRefetch: { running: true, done: 1, total: 4 } };
+    subscribe();
+    await flush();
+    await vi.advanceTimersByTimeAsync(busyIntervalMs);
+    expect(polls).toBe(2);
+    reply = { ...idle, ratingRefetch: { running: false, done: 4, total: 4 } };
+    await vi.advanceTimersByTimeAsync(busyIntervalMs);
+    expect(polls).toBe(3);
+    await vi.advanceTimersByTimeAsync(busyIntervalMs);
+    expect(polls).toBe(3);
+  });
+
   it("pauses while the tab is hidden and polls on return", async () => {
     subscribe();
     await flush();

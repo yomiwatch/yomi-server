@@ -253,9 +253,9 @@ export interface Settings {
   language: string;
   hasOwnTmdbKey: boolean;
   tmdbKeySource: "own" | "connect" | "builtin" | "";
-  /** The stored setting; takes effect after a restart. */
+  /** The stored setting; with addressMode "custom" it is applied right away. */
   customUrl: string;
-  /** The custom URL in use since startup ("" if none). */
+  /** The custom URL in use now ("" if none): YOMI_CUSTOM_URL, or the setting in "custom" mode. */
   customUrlEffective: string;
   /** Where customUrlEffective came from: YOMI_CUSTOM_URL ("env") or the setting. */
   customUrlSource: "env" | "setting" | "";
@@ -369,12 +369,21 @@ export interface Status {
   version: string;
   counts: { movies: number; series: number; episodes: number };
   watching: Watching[];
-  hardware: StatusHardware;
+  /** null while the first hardware test at startup runs (see hardwareTesting). */
+  hardware: StatusHardware | null;
+  /** The hardware test at startup still runs. Optional only for older servers. */
+  hardwareTesting?: boolean;
   /** null without Yomi Connect. */
   connect: StatusConnect | null;
   /** Every started scan, also the queued ones. */
   scans: ScanStatus[];
   enrichment: { running: boolean; done: number; total: number };
+  /**
+   * The current or last round of looking up all age ratings again (after
+   * the rating country changed): done of total movies and series. Optional
+   * only for older servers.
+   */
+  ratingRefetch?: { running: boolean; done: number; total: number };
 }
 
 export type EventKind =

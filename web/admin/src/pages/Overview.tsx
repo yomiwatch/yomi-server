@@ -1,8 +1,9 @@
 // Overview (canvas "BeheerOverzicht"): the status pill, four cards
-// (library, now watching, transcoding, pairing service), what is busy and
-// the recent events (a scan with its phase, see ScanProgress). Everything
-// comes from the shared GET /status poller;
-// the Recent list is reloaded when the status changes (at most every 15 s)
+// (library, now watching, transcoding, pairing service), what is busy (a
+// scan with its phase, see ScanProgress; the TMDB enrichment unless a scan
+// shows it as its matching phase; the re-fetch of age ratings) and the
+// recent events. Everything comes from the shared GET /status poller; the
+// Recent list is reloaded when the status changes (at most every 15 s)
 // and every minute while the tab is visible. While scans run, the libraries
 // are reloaded with each status, so the Busy list names them as they are now.
 import { A } from "@solidjs/router";
@@ -32,9 +33,11 @@ function signature(s: Status): string {
   return JSON.stringify([
     s.scans?.map((x) => x.libraryId),
     s.enrichment?.running,
+    s.ratingRefetch?.running,
     s.counts,
     s.problems,
     s.hardware?.kind,
+    s.hardwareTesting,
     s.connect?.registered,
     s.connect?.state,
     s.connect?.certificateExpiresAt,
@@ -197,6 +200,12 @@ export default function Overview() {
     return [w.deviceName, w.title, method].join(" · ");
   };
 
+  const hardwareValue = (s: Status) => {
+    if (s.hardwareTesting) return t("overview.hardwareTesting");
+    const kind = s.hardware?.kind;
+    return kind ? hardwareName(kind) : t("hardware.unknown");
+  };
+
   const hardwareLine = (s: Status) => {
     const speed = s.hardware?.speed4K ?? 0;
     const n = new Intl.NumberFormat(lang(), { maximumFractionDigits: 1 }).format(speed);
@@ -255,7 +264,20 @@ export default function Overview() {
     return lines;
   };
 
-  const busy = (s: Status) => (s.scans?.length ?? 0) > 0 || s.enrichment?.running === true;
+  /**
+   * The enrichment as its own row: not while a scan is in its matching
+   * phase, whose row shows that same round.
+   */
+  const enrichmentRow = (s: Status) => s.enrichment?.running === true && !(s.scans ?? []).some((x) => x.phase === "matching");
+
+  const refetchText = (s: Status) => {
+    const r = s.ratingRefetch;
+    if (!r || r.total <= 0) return "";
+    const n = new Intl.NumberFormat(lang());
+    return t("scan.of", { done: n.format(r.done), total: n.format(r.total) });
+  };
+
+  const busy = (s: Status) => (s.scans?.length ?? 0) > 0 || s.enrichment?.running === true || s.ratingRefetch?.running === true;
 
   return (
     <AppPage nav="overview">
@@ -304,8 +326,10 @@ export default function Overview() {
               <Card id="ov-watching" title={t("overview.watching")} value={t("common.devices", { count: s().watching?.length ?? 0 })}>
                 <div class="ov-card-sub">{watchingLine(s())}</div>
               </Card>
-              <Card id="ov-hardware" title={t("overview.transcoding")} value={s().hardware?.kind ? hardwareName(s().hardware.kind) : t("hardware.unknown")}>
-                <div class="ov-card-sub">{hardwareLine(s())}</div>
+              <Card id="ov-hardware" title={t("overview.transcoding")} value={hardwareValue(s())}>
+                <Show when={s().hardware}>
+                  <div class="ov-card-sub">{hardwareLine(s())}</div>
+                </Show>
               </Card>
               <Card id="ov-connect" title={t("overview.pairing")} value={connectValue(s())}>
                 <For each={connectLines(s())}>{(line) => <div class="ov-card-sub">{line}</div>}</For>
@@ -330,11 +354,18 @@ export default function Overview() {
                       />
                     )}
                   </For>
-                  <Show when={s().enrichment?.running}>
+                  <Show when={enrichmentRow(s())}>
                     <BusyRow
                       label={t("overview.enrichment")}
                       fraction={s().enrichment.total > 0 ? s().enrichment.done / s().enrichment.total : 0}
                       value={`${s().enrichment.done}/${s().enrichment.total}`}
+                    />
+                  </Show>
+                  <Show when={s().ratingRefetch?.running}>
+                    <BusyRow
+                      label={t("overview.ratingRefetch")}
+                      fraction={s().ratingRefetch!.total > 0 ? Math.min(1, s().ratingRefetch!.done / s().ratingRefetch!.total) : null}
+                      value={refetchText(s())}
                     />
                   </Show>
                 </ul>

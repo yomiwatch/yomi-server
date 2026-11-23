@@ -6,9 +6,12 @@
 // here") and "Use this folder", which chooses it (onChoose). That is
 // disabled ("In use") when the shown folder is, contains or is inside
 // another library (from GET /libraries; when that fails the server checks on
-// save); folders that are (in or around) a library can't be opened. When
-// editing a library, `ignorePath` (its own folder) and the folders inside it
-// don't count as in use.
+// save). A folder that is a library or inside one can't be opened ("In
+// use"); one that only contains a library can, to reach the folders beside
+// it. That is decided from GET /libraries; until it answers (or when it
+// failed) the server's inUse (is, contains or is inside) counts instead.
+// When editing a library, `ignorePath` (its own folder) and the folders
+// inside it don't count as in use.
 // The list has a fixed height and scrolls; the filter box asks the server
 // for the folders whose name contains the text (GET /folders?q=), so a huge
 // folder stays usable. The server sends at most 1000; beyond that a note
@@ -112,8 +115,8 @@ export default function FolderBrowser(props: FolderBrowserProps) {
   const [shownFilter, setShownFilter] = createSignal("");
   // Text of the polite live region, set after a navigation by the user.
   const [announcement, setAnnouncement] = createSignal("");
-  // Folders of the other libraries (empty until loaded or when that failed).
-  const [libraryPaths, setLibraryPaths] = createSignal<string[]>([]);
+  // Folders of all libraries (undefined until loaded or when that failed).
+  const [libraryPaths, setLibraryPaths] = createSignal<string[]>();
   const inUseId = createUniqueId();
   const filterId = createUniqueId();
   let listEl: HTMLDivElement | undefined;
@@ -226,14 +229,26 @@ export default function FolderBrowser(props: FolderBrowserProps) {
     props.onClose();
   }
 
-  /** Whether `f` is in use by a library other than the one being edited. */
-  const inUse = (f: Folder) => f.inUse && !(props.ignorePath && isInside(f.path, props.ignorePath));
+  /** The folders of the libraries other than the edited one (undefined: not known). */
+  const otherLibraries = () => {
+    const ignore = props.ignorePath === undefined ? undefined : trimSlash(props.ignorePath);
+    return libraryPaths()
+      ?.map(trimSlash)
+      .filter((lib) => lib !== ignore);
+  };
+
+  /**
+   * Whether the row `f` can't be opened: it is or is inside a library other
+   * than the edited one. Without the libraries, the server's inUse counts.
+   */
+  const inUse = (f: Folder) => {
+    const libs = otherLibraries();
+    if (libs) return libs.some((lib) => isInside(f.path, lib));
+    return f.inUse && !(props.ignorePath && isInside(f.path, trimSlash(props.ignorePath)));
+  };
 
   /** Whether the folder `path` is, contains or is inside a library other than the edited one. */
-  const overlaps = (path: string) =>
-    libraryPaths()
-      .map(trimSlash)
-      .some((lib) => (props.ignorePath === undefined || lib !== trimSlash(props.ignorePath)) && (isInside(path, lib) || isInside(lib, path)));
+  const overlaps = (path: string) => (otherLibraries() ?? []).some((lib) => isInside(path, lib) || isInside(lib, path));
 
   const crumbs = () => {
     const l = listing();
