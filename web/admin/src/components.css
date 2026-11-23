@@ -474,9 +474,9 @@
   font-size: 16px;
 }
 
+/* The global outline is the focus indicator; the border follows it. */
 .input:focus-visible {
   border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent);
 }
 
 .input[aria-invalid="true"] {
@@ -528,12 +528,8 @@
 }
 
 .form-row > .field,
-.form-row > /* The max transcodes field with its "Use Docker setting" button below. */
-.settings-max {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
+.form-row > .settings-max {
+  flex: 1 1 200px;
 }
 
 .form-actions {
@@ -1219,8 +1215,13 @@
   color: var(--accent);
 }
 
+/* The whole card shows the focus of its radio (one indicator, not two). */
 .kind-card:has(input:focus-visible) {
   box-shadow: var(--focus-ring);
+}
+
+.kind-card input:focus-visible {
+  outline: none;
 }
 
 .kind-text {
@@ -2276,8 +2277,12 @@
   align-items: flex-start;
 }
 
+/* The max transcodes field with its "Use Docker setting" button below. */
 .settings-max {
-  flex: 1 1 200px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
 }
 
 .settings-save {
@@ -2324,10 +2329,6 @@
   margin: 2px 0 0;
   accent-color: var(--accent);
   flex: 0 0 auto;
-}
-
-.radio-row input:focus-visible {
-  box-shadow: var(--focus-ring);
 }
 
 .radio-text {

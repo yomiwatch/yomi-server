@@ -89,6 +89,40 @@ describe("phone menu focus", () => {
   });
 });
 
+describe("phone menu sheet", () => {
+  it("moves focus to the first link and makes the page inert while open", async () => {
+    viewport(390);
+    const user = userEvent.setup();
+    renderLayout();
+    const menu = screen.getByRole("button", { name: "Menu" });
+    const main = document.getElementById("main")!;
+    expect(main.hasAttribute("inert")).toBe(false);
+    await user.click(menu);
+    expect(document.activeElement).toBe(screen.getByRole("link", { name: "Overview" }));
+    expect(main.hasAttribute("inert")).toBe(true);
+    await user.click(menu);
+    expect(menu.getAttribute("aria-expanded")).toBe("false");
+    expect(main.hasAttribute("inert")).toBe(false);
+    expect(document.activeElement).toBe(menu);
+  });
+
+  it("handles Escape and Tab when focus fell back to the body", async () => {
+    viewport(390);
+    const user = userEvent.setup();
+    renderLayout();
+    const menu = screen.getByRole("button", { name: "Menu" });
+    await user.click(menu);
+    (document.activeElement as HTMLElement).blur();
+    expect(document.activeElement).toBe(document.body);
+    await user.tab();
+    expect(document.activeElement).toBe(menu);
+    (document.activeElement as HTMLElement).blur();
+    await user.keyboard("{Escape}");
+    expect(menu.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(menu);
+  });
+});
+
 describe("Layout at 1280 px", () => {
   it("shows the side nav and no menu button", () => {
     viewport(1280);

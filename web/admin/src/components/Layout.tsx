@@ -1,8 +1,9 @@
 // The page frame: the navigation on the left and the screen in <main>.
 // Below 760 px the navigation becomes a top bar (Yomi mark, page title, menu
-// button) whose menu button opens it as a sheet, closed again by a link,
-// Escape or the button. While it is open, Tab cycles through the menu button
-// and the navigation. The frame also sets the document title and, after a
+// button) whose menu button opens it as a sheet (focus to its first link,
+// the page behind inert), closed again by a link, Escape or the button
+// (focus back to the button). While it is open, Tab cycles through the menu
+// button and the navigation. The frame also sets the document title and, after a
 // page change, focuses the page's h1 (see page.ts).
 import { createEffect, createSignal, onCleanup, Show, type Accessor, type JSX } from "solid-js";
 import { t } from "../i18n";
@@ -38,8 +39,8 @@ export default function Layout(props: LayoutProps) {
   const [menuOpen, setMenuOpen] = createSignal(false);
   const phone = createMediaQuery(phoneQuery);
   let menuButton: HTMLButtonElement | undefined;
-  let root!: HTMLDivElement;
   let main!: HTMLElement;
+  let nav!: HTMLElement;
 
   const pageName = () => t(`nav.${props.current}`);
   usePage(pageName, () => main.querySelector("h1"));
@@ -49,19 +50,35 @@ export default function Layout(props: LayoutProps) {
     if (!phone()) setMenuOpen(false);
   });
 
+  function closeMenu(focusButton: boolean) {
+    setMenuOpen(false);
+    if (focusButton) menuButton?.focus();
+  }
+
+  // On the document (capture) while open, like Dialog: keys work wherever
+  // focus is, also when it fell back to <body>.
   function onKeyDown(e: KeyboardEvent) {
-    if (!menuOpen() || !menuButton) return;
     if (e.key === "Escape") {
-      setMenuOpen(false);
-      menuButton.focus();
-    } else if (e.key === "Tab") {
-      const nav = root.querySelector(".nav");
-      trapTab(e, [menuButton, ...(nav ? focusables(nav) : [])]);
+      e.preventDefault();
+      closeMenu(true);
+    } else if (e.key === "Tab" && menuButton) {
+      trapTab(e, [menuButton, ...focusables(nav)]);
     }
   }
 
+  // While the sheet is open the page behind it is inert and keys go to the
+  // menu; opening moves focus to the first link.
+  createEffect(() => {
+    const open = menuOpen();
+    main.toggleAttribute("inert", open);
+    if (!open) return;
+    document.addEventListener("keydown", onKeyDown, true);
+    onCleanup(() => document.removeEventListener("keydown", onKeyDown, true));
+    nav.querySelector<HTMLElement>("a[href]")?.focus();
+  });
+
   return (
-    <div ref={root} class="layout" classList={{ "menu-open": menuOpen() }} onKeyDown={onKeyDown}>
+    <div class="layout" classList={{ "menu-open": menuOpen() }}>
       <a class="skip-link" href="#main">
         {t("nav.skipToContent")}
       </a>
@@ -78,13 +95,14 @@ export default function Layout(props: LayoutProps) {
             aria-label={t("nav.menu")}
             aria-expanded={menuOpen() ? "true" : "false"}
             aria-controls="main-nav"
-            onClick={() => setMenuOpen(!menuOpen())}
+            onClick={() => (menuOpen() ? closeMenu(true) : setMenuOpen(true))}
           >
             <Icon name={menuOpen() ? "close" : "menu"} size={22} />
           </button>
         </header>
       </Show>
       <Nav
+        ref={nav}
         id="main-nav"
         hidden={phone() && !menuOpen()}
         current={props.current}
@@ -92,7 +110,7 @@ export default function Layout(props: LayoutProps) {
         serverName={props.serverName}
         version={props.version}
         onSignOut={props.onSignOut}
-        onNavigate={() => setMenuOpen(false)}
+        onNavigate={() => closeMenu(false)}
       />
       <main ref={main} id="main" class="main" tabindex="-1">
         <div class="main-inner">{props.children}</div>
