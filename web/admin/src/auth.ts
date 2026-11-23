@@ -4,7 +4,7 @@
 import { createSignal } from "solid-js";
 import { api, ApiError, onAuthError } from "./api/client";
 import { resetStatus } from "./status";
-import type { Admin, LoginResponse, SetupResponse, SetupState, Settings, Status } from "./api/types";
+import type { Admin, LoginResponse, SessionState, SetupResponse, Settings, Status } from "./api/types";
 
 /** GET /me */
 export type Me = Admin;
@@ -167,39 +167,36 @@ function handleAuthError(err: ApiError): void {
 onAuthError(handleAuthError);
 
 /**
- * Finds out the state from the server: GET /setup (not set up → "setup"),
- * then GET /me (→ signedIn or mustChange; 401 → signedOut). Any other
- * failure stays "loading" with `loadError` set (the screen offers a retry).
+ * Finds out the state from the server in one call, GET /session: not set
+ * up → "setup", no admin (or 401) → signedOut, else signedIn or mustChange.
+ * Any other failure stays "loading" with `loadError` set (the screen offers
+ * a retry).
  */
 export async function refreshAuth(): Promise<void> {
   setLoadError(undefined);
   setAuth({ status: "loading" });
+  let s: SessionState;
   try {
-    const setup = await api<SetupState>("GET", "/setup");
-    if (!setup.setUp) {
-      setAuth({ status: "setup" });
+    s = await api<SessionState>("GET", "/session");
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 401) {
+      setAuth({ status: "signedOut" });
       return;
     }
-    let me: Me;
-    try {
-      me = await api<Me>("GET", "/me");
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 401) {
-        setAuth({ status: "signedOut" });
-        return;
-      }
-      throw e;
-    }
-    setAuth(me.mustChangePassword ? { status: "mustChange", me } : { status: "signedIn", me, onboardingDone: setup.onboardingDone });
-  } catch (e) {
     setLoadError(e instanceof ApiError ? e : new ApiError(0, "internal_error", String(e)));
+    return;
   }
+  if (!s.setUp) setAuth({ status: "setup" });
+  else if (!s.admin) setAuth({ status: "signedOut" });
+  else if (s.mustChangePassword || s.admin.mustChangePassword) setAuth({ status: "mustChange", me: s.admin });
+  else setAuth({ status: "signedIn", me: s.admin, onboardingDone: s.onboardingDone });
 }
 
+/** After signing in or the forced change: GET /session for whether onboarding is done. */
 async function enterSignedIn(me: Me): Promise<void> {
-  const setup = await api<SetupState>("GET", "/setup");
+  const s = await api<SessionState>("GET", "/session");
   signedOutOnPurpose = false;
-  setAuth({ status: "signedIn", me: { ...me, mustChangePassword: false }, onboardingDone: setup.onboardingDone });
+  setAuth({ status: "signedIn", me: { ...me, mustChangePassword: false }, onboardingDone: s.onboardingDone });
 }
 
 /** POST /login; rejects with the ApiError (invalid_credentials, rate_limited…). */
@@ -247,7 +244,7 @@ export async function completeSetup(serverName: string, username: string, passwo
 /**
  * PUT /me/password. After a forced change the state becomes signedIn; the
  * other sessions of this administrator end on the server. Once the PUT
- * succeeded it never rejects: when the follow-up GET /setup fails, the whole
+ * succeeded it never rejects: when the follow-up GET /session fails, the whole
  * state is loaded again (the loading screen offers a retry if that fails too).
  */
 export async function changePassword(currentPassword: string, newPassword: string): Promise<void> {

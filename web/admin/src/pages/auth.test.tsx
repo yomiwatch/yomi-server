@@ -6,7 +6,7 @@ import { forgetServerInfo, safeAppPath } from "../auth";
 import { resetPageFocus } from "../components/page";
 import { setLang } from "../i18n";
 import { refreshStatus } from "../status";
-import type { Admin, Session } from "../api/types";
+import type { Admin, Session, SessionState } from "../api/types";
 
 type Reply = [number, unknown?];
 type Call = { method: string; path: string; body: unknown };
@@ -29,11 +29,19 @@ const sessions: Session[] = [
 
 const unauthorized: Reply = [401, { error: "not signed in", code: "admin_unauthorized" }];
 
+/** A GET /session answer: set up, onboarding done, signed in as `me` unless overridden. */
+function session(over: Partial<SessionState> = {}): Reply {
+  const s: SessionState = { setUp: true, onboardingDone: true, admin: me, mustChangePassword: false, ...over };
+  return [200, s];
+}
+
+const signedOutSession = () => session({ admin: null });
+const freshServer = () => session({ setUp: false, onboardingDone: false, admin: null });
+
 /** A signed-in server with onboarding done; override routes per test. */
 function signedInRoutes(): Record<string, (body: unknown) => Reply> {
   return {
-    "GET /setup": () => [200, { setUp: true, onboardingDone: true }],
-    "GET /me": () => [200, me],
+    "GET /session": () => session(),
     "GET /settings": () => [200, { serverName: "Thuisserver", onboardingDone: true }],
     "GET /status": () => [200, { version: "1.2.3" }],
     "GET /me/sessions": () => [200, sessions],
@@ -42,7 +50,7 @@ function signedInRoutes(): Record<string, (body: unknown) => Reply> {
 }
 
 function signedOutRoutes(): Record<string, (body: unknown) => Reply> {
-  return { ...signedInRoutes(), "GET /me": () => unauthorized };
+  return { ...signedInRoutes(), "GET /session": signedOutSession };
 }
 
 beforeEach(() => {
@@ -87,10 +95,59 @@ function called(method: string, path: string): Call[] {
   return calls.filter((c) => c.method === method && c.path === path);
 }
 
+describe("startup", () => {
+  it("asks GET /session once, not GET /setup and GET /me one after the other", async () => {
+    start("/admin/account");
+    expect(await screen.findByRole("heading", { name: "My account" })).toBeTruthy();
+    expect(await screen.findByText("Version 1.2.3")).toBeTruthy();
+    expect(called("GET", "/session")).toHaveLength(1);
+    expect(called("GET", "/setup")).toHaveLength(0);
+    expect(called("GET", "/me")).toHaveLength(0);
+    expect(called("GET", "/settings")).toHaveLength(1);
+    expect(called("GET", "/status")).toHaveLength(1);
+  });
+
+  it("treats a 401 from GET /session as signed out", async () => {
+    routes["GET /session"] = () => unauthorized;
+    start("/admin/");
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
+  });
+});
+
+describe("autocomplete", () => {
+  const ac = (label: string) => screen.getByLabelText(label).getAttribute("autocomplete");
+
+  it("is off in the first start form, except new-password for the new passwords", async () => {
+    routes = { "GET /session": freshServer };
+    start("/admin/setup");
+    await screen.findByRole("heading", { name: "Welcome to Yomi" });
+    expect(ac("Server name")).toBe("off");
+    expect(ac("Username")).toBe("off");
+    expect(ac("Password")).toBe("new-password");
+    expect(ac("Repeat password")).toBe("new-password");
+  });
+
+  it("stays on in the sign-in form, for password managers", async () => {
+    routes = signedOutRoutes();
+    start("/admin/signin");
+    await screen.findByRole("heading", { name: "Sign in" });
+    expect(ac("Username")).toBe("username");
+    expect(ac("Password")).toBe("current-password");
+  });
+
+  it("is off for the current password when changing it; new-password for the new ones", async () => {
+    start("/admin/account");
+    await screen.findByRole("heading", { name: "My account" });
+    expect(ac("Current password")).toBe("off");
+    expect(ac("New password")).toBe("new-password");
+    expect(ac("Repeat new password")).toBe("new-password");
+  });
+});
+
 describe("first start", () => {
   it("shows the setup screen on a fresh server and creates the account", async () => {
     routes = {
-      "GET /setup": () => [200, { setUp: false, onboardingDone: false }],
+      "GET /session": freshServer,
       "POST /setup": () => [201, { admin: me }],
     };
     const user = start("/admin/");
@@ -107,7 +164,7 @@ describe("first start", () => {
   });
 
   it("checks the password before calling the server", async () => {
-    routes = { "GET /setup": () => [200, { setUp: false, onboardingDone: false }] };
+    routes = { "GET /session": freshServer };
     const user = start("/admin/setup");
     await screen.findByRole("heading", { name: "Welcome to Yomi" });
     await user.type(screen.getByLabelText("Username"), "jesse");
@@ -124,7 +181,7 @@ describe("first start", () => {
 
   it("shows a server error by code and keeps the input", async () => {
     routes = {
-      "GET /setup": () => [200, { setUp: false, onboardingDone: false }],
+      "GET /session": freshServer,
       "POST /setup": () => [400, { error: "bad username", code: "invalid_username" }],
     };
     const user = start("/admin/setup");
@@ -138,7 +195,7 @@ describe("first start", () => {
   });
 
   it("mentions the underscore in the username hint", async () => {
-    routes = { "GET /setup": () => [200, { setUp: false, onboardingDone: false }] };
+    routes = { "GET /session": freshServer };
     start("/admin/setup");
     await screen.findByRole("heading", { name: "Welcome to Yomi" });
     expect(screen.getByText(/digits, dot, underscore or hyphen/)).toBeTruthy();
@@ -146,10 +203,9 @@ describe("first start", () => {
 
   it("goes to sign-in with a notice when someone else finished the first start", async () => {
     routes = {
-      "GET /setup": () => [200, { setUp: false, onboardingDone: false }],
-      "GET /me": () => unauthorized,
+      "GET /session": freshServer,
       "POST /setup": () => {
-        routes["GET /setup"] = () => [200, { setUp: true, onboardingDone: true }];
+        routes["GET /session"] = signedOutSession;
         return [409, { error: "already set up", code: "already_set_up" }];
       },
     };
@@ -176,7 +232,7 @@ describe("sign-in", () => {
     expect(document.activeElement).not.toBe(signInHeading);
     const stay = screen.getByLabelText("Stay signed in on this device") as HTMLInputElement;
     expect(stay.checked).toBe(true);
-    routes["GET /me"] = () => [200, me];
+    routes["GET /session"] = () => session();
     await user.type(screen.getByLabelText("Username"), "jesse");
     await user.type(screen.getByLabelText("Password"), "geheim123");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
@@ -225,7 +281,7 @@ describe("sign-in", () => {
   });
 
   it("sends a signed-in admin with onboarding pending to the library step", async () => {
-    routes["GET /setup"] = () => [200, { setUp: true, onboardingDone: false }];
+    routes["GET /session"] = () => session({ onboardingDone: false });
     start("/admin/");
     await at("/admin/setup/library");
   });
@@ -234,7 +290,7 @@ describe("sign-in", () => {
 describe("forced password change", () => {
   it("goes to /password and back to the previous page after the change", async () => {
     let changed = false;
-    routes["GET /me"] = () => [200, { ...me, mustChangePassword: !changed }];
+    routes["GET /session"] = () => session({ admin: { ...me, mustChangePassword: !changed }, mustChangePassword: !changed });
     routes["PUT /me/password"] = () => {
       changed = true;
       return [204];
@@ -254,9 +310,10 @@ describe("forced password change", () => {
   it("continues without an error when the refresh after a successful change fails once", async () => {
     let changed = false;
     let failSetup = 0;
-    routes["GET /me"] = () => [200, { ...me, mustChangePassword: !changed }];
-    const getSetup = routes["GET /setup"];
-    routes["GET /setup"] = (b) => (failSetup-- > 0 ? [503, { error: "down", code: "internal_error" }] : getSetup(b));
+    routes["GET /session"] = () =>
+      failSetup-- > 0
+        ? [503, { error: "down", code: "internal_error" }]
+        : session({ admin: { ...me, mustChangePassword: !changed }, mustChangePassword: !changed });
     routes["PUT /me/password"] = () => {
       changed = true;
       failSetup = 1;

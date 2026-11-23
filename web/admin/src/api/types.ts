@@ -13,6 +13,17 @@ export interface SetupState {
   onboardingDone: boolean;
 }
 
+/**
+ * GET /session: everything the start of the app needs in one call (instead
+ * of GET /setup, then GET /me). `admin` is null when not signed in.
+ */
+export interface SessionState {
+  setUp: boolean;
+  onboardingDone: boolean;
+  admin: Admin | null;
+  mustChangePassword: boolean;
+}
+
 /** An administrator; also GET /me. */
 export interface Admin {
   id: number;

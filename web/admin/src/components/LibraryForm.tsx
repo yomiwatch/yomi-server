@@ -112,7 +112,7 @@ export default function LibraryForm(props: LibraryFormProps) {
           <For each={kinds}>
             {(k) => (
               <label class="kind-card" classList={{ "kind-card-checked": kind() === k.kind }}>
-                <input type="radio" name={radioName} value={k.kind} checked={kind() === k.kind} onChange={() => setKind(k.kind)} />
+                <input type="radio" autocomplete="off" name={radioName} value={k.kind} checked={kind() === k.kind} onChange={() => setKind(k.kind)} />
                 <Icon name={k.icon} size={24} />
                 <span class="kind-text">
                   <span class="kind-title">{t(`library.kind.${k.kind}`)}</span>

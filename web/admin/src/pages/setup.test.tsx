@@ -35,8 +35,7 @@ const oneHousehold: Household[] = [{ id: 1, name: "Home", profileCount: 2, devic
 
 function baseRoutes(): Record<string, (body: unknown) => Reply | Promise<Reply>> {
   return {
-    "GET /setup": () => [200, { setUp: true, onboardingDone: false }],
-    "GET /me": () => [200, me],
+    "GET /session": () => [200, { setUp: true, onboardingDone: false, admin: me, mustChangePassword: false }],
     "GET /settings": () => [200, { serverName: "Thuisserver", onboardingDone: false }],
     "GET /status": () => [200, { version: "1.2.3", scans: [], enrichment: { running: false, done: 0, total: 0 } }],
     "GET /libraries": () => [200, []],
@@ -205,7 +204,7 @@ describe("first start: TV", () => {
       done = true;
       return [200, { serverName: "Thuisserver", onboardingDone: true }];
     };
-    routes["GET /setup"] = () => [200, { setUp: true, onboardingDone: done }];
+    routes["GET /session"] = () => [200, { setUp: true, onboardingDone: done, admin: me, mustChangePassword: false }];
     const user = start("/admin/setup/tv");
     await user.click(await screen.findByRole("button", { name: "Done, go to the overview" }));
     await at("/admin");

@@ -62,7 +62,6 @@ export default function SetupAccount() {
         <Field
           label={t("setup.username")}
           hint={t("setup.usernameHint")}
-          autocomplete="username"
           autocapitalize="none"
           spellcheck={false}
           required

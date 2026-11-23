@@ -69,11 +69,12 @@ export default function PasswordChangeForm(props: PasswordChangeFormProps) {
 
   return (
     <form class="form" onSubmit={submit} novalidate>
+      {/* Not filled in by anyone: tells a password manager whose new password this is. */}
       <input type="text" name="username" autocomplete="username" value={props.username} readOnly hidden />
+      {/* Autocomplete is off here like everywhere but the sign-in form (Field's default). */}
       <Field
         label={props.currentLabel}
         type="password"
-        autocomplete="current-password"
         required
         value={current()}
         onInput={(e) => setCurrent(e.currentTarget.value)}

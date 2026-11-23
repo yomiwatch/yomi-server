@@ -53,6 +53,7 @@ function RadioCard(props: {
     <label class="radio-row">
       <input
         type="radio"
+        autocomplete="off"
         name={props.name}
         checked={props.checked}
         disabled={props.disabled}
