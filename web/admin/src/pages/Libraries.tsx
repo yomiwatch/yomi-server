@@ -4,7 +4,8 @@
 // (GET /items?unrated=true, 50 at a time) with the "Edit title" dialog; and
 // the Unraid mapping hint. Scan progress comes from the shared GET /status
 // poller; while a scan runs the list is reloaded with each status, and when
-// a scan ends the two title lists are reloaded too.
+// a scan ends the two title lists are reloaded too (the unrated one also when
+// a re-fetch of age ratings ends).
 // Deep link from the Overview: /libraries?item=<id>#unmatched scrolls to the
 // unrecognised files and opens "Edit title" for that item.
 // A running scan shows its phase (ScanProgress); from the click on Scan now
@@ -436,10 +437,15 @@ export default function Libraries() {
 
   // While a library scans, reload the list with each status (so a finished
   // scan shows its result); when a scan ends, reload the title lists too.
+  // When a re-fetch of age ratings ends, the titles without one may have changed.
   let lastScanIds: string | undefined;
+  let lastRefetching: boolean | undefined;
   createEffect(
     on(status, (s) => {
       if (!s) return;
+      const refetching = s.ratingRefetch?.running === true;
+      if (lastRefetching === true && !refetching) void loadUnrated();
+      lastRefetching = refetching;
       const ids = (s.scans ?? []).map((x) => x.libraryId);
       const key = [...ids].sort((a, b) => a - b).join(",");
       const prev = lastScanIds;

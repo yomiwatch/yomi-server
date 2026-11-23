@@ -241,8 +241,9 @@ describe("Overview", () => {
     expect(within(busy).getByText("Matching with TMDB · 16 of 25")).toBeTruthy();
     expect((busy.querySelector(".progress-bar") as HTMLElement).style.width).toBe("64%");
     expect(within(busy).getByText(/Scanning/).textContent).toBe("Scanning Series");
-    expect(within(busy).getByText("Fetching covers and descriptions from TMDB")).toBeTruthy();
-    expect(within(busy).getByText("12/40")).toBeTruthy();
+    // The scan's matching phase is that enrichment: no second row for it.
+    expect(within(busy).queryByText("Fetching covers and descriptions from TMDB")).toBeNull();
+    expect(within(busy).getAllByRole("listitem")).toHaveLength(1);
 
     // While busy it polls every 2 s; the scan ends and Busy goes away.
     status = idle;
@@ -290,6 +291,58 @@ describe("Overview", () => {
       .closest("li")!;
     expect(within(queued).getByText("Queued")).toBeTruthy();
     expect(queued.querySelector(".progress-indeterminate")).not.toBeNull();
+  });
+
+  it("shows the enrichment of the scan loop (no scan matching) as its own Busy row", async () => {
+    status = { ...idle, enrichment: { running: true, done: 12, total: 40 } };
+    start();
+    const busy = await screen.findByRole("region", { name: "Busy" });
+    expect(within(busy).getByText("Fetching covers and descriptions from TMDB")).toBeTruthy();
+    expect(within(busy).getByText("12/40")).toBeTruthy();
+  });
+
+  it("shows the re-fetch of age ratings in Busy and polls every 2 s while it runs (fake timers)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    status = { ...idle, ratingRefetch: { running: true, done: 120, total: 400 } };
+    start();
+    const busy = await screen.findByRole("region", { name: "Busy" });
+    const row = within(busy).getByText("Fetching age ratings again").closest("li")!;
+    expect(within(row).getByText("120 of 400")).toBeTruthy();
+    expect((row.querySelector(".progress-bar") as HTMLElement).style.width).toBe("30%");
+    const polls = () => calls.filter((c) => c === "GET /status").length;
+    const before = polls();
+    // Total not known yet: an indeterminate bar.
+    status = { ...idle, ratingRefetch: { running: true, done: 0, total: 0 } };
+    await vi.advanceTimersByTimeAsync(busyIntervalMs);
+    expect(polls()).toBe(before + 1);
+    await waitFor(() => expect(within(busy).getByText("Fetching age ratings again").closest("li")!.querySelector(".progress-indeterminate")).not.toBeNull());
+    const loads = () => calls.filter((c) => c === "GET /events?limit=20").length;
+    const recentBefore = loads();
+    // It ends: Busy goes away and Recent reloads.
+    status = idle;
+    await vi.advanceTimersByTimeAsync(busyIntervalMs);
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Busy" })).toBeNull());
+    await vi.advanceTimersByTimeAsync(15_000);
+    await waitFor(() => expect(loads()).toBeGreaterThan(recentBefore));
+  });
+
+  it("speaks Dutch about the re-fetch of age ratings", async () => {
+    setLang("nl");
+    status = { ...idle, ratingRefetch: { running: true, done: 1200, total: 4000 } };
+    start();
+    expect(await screen.findByText("Leeftijdskeuringen opnieuw ophalen")).toBeTruthy();
+    expect(screen.getByText("1.200 van 4.000")).toBeTruthy();
+  });
+
+  it("says Testing while the first hardware test runs", async () => {
+    status = { ...idle, hardware: null, hardwareTesting: true };
+    start();
+    const hw = await screen.findByRole("region", { name: "Transcoding" });
+    expect(within(hw).getByText("Testing…")).toBeTruthy();
+    expect(within(hw).queryByText("Unknown")).toBeNull();
+    status = { ...idle, hardwareTesting: false };
+    await refreshStatus();
+    expect(await within(hw).findByText("Intel Quick Sync")).toBeTruthy();
   });
 
   it("shows the phase of each scan in Busy", async () => {
