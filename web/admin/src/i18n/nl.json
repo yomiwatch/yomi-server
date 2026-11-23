@@ -129,7 +129,7 @@
   "scan.phase.walking": "Bestanden zoeken",
   "scan.phase.probing": "Bestanden lezen",
   "scan.phase.matching": "Koppelen met TMDB",
-  "scan.found": "{count} gevonden",
+  "scan.found": "{n} gevonden",
   "scan.of": "{done} van {total}",
   "setupTv.title": "Koppel je tv",
   "setupTv.intro": "Daarna zie je je films en series op de tv.",

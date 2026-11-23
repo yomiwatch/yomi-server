@@ -115,9 +115,18 @@ describe("first start: library", () => {
     expect(screen.getByText("Chosen: /media/series")).toBeTruthy();
     expect(screen.queryByRole("group", { name: /^Folders in / })).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add and scan" }));
-    // Typing another folder drops the note.
-    await user.type(screen.getByLabelText("Folder"), "x");
-    expect(screen.queryByText("Chosen: /media/series")).toBeNull();
+  });
+
+  it("drops the Chosen note when another path is typed", async () => {
+    routes["GET /folders?path=%2Fmedia%2Fseries"] = () => [200, listing("/media/series")];
+    const user = start("/admin/setup/library");
+    await pickFolder(user, "series");
+    expect(screen.getByText("Chosen: /media/series")).toBeTruthy();
+    const field = screen.getByLabelText("Folder") as HTMLInputElement;
+    await user.clear(field);
+    await user.type(field, "/media/other");
+    expect(screen.queryByText(/^Chosen:/)).toBeNull();
+    expect(field.getAttribute("aria-describedby")).toBeNull();
   });
 
   it("adds a library, starts its scan and shows it under Added with its phase", async () => {

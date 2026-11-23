@@ -13,9 +13,13 @@
 // for the folders whose name contains the text (GET /folders?q=), so a huge
 // folder stays usable. The server sends at most 1000; beyond that a note
 // says to filter.
+// The filter applies to the folder last asked for (also while it is still
+// loading); only the answer to the latest request is shown.
 // After a navigation by the user, the focus moves to the first folder of the
 // new listing (the list itself when none can be opened) and the folder is
-// announced; the initial load and filtering leave the focus alone.
+// announced; the initial load and filtering leave the focus alone. With
+// `focusFilter` the filter box takes the focus when the picker opens; with
+// `onClose`, Escape inside the picker closes it (and not a dialog around it).
 import { createSignal, createUniqueId, For, onCleanup, onMount, Show, untrack } from "solid-js";
 import { api, toApiError, type ApiError } from "../api/client";
 import type { Folder, FolderListing, Library } from "../api/types";
@@ -37,6 +41,10 @@ export interface FolderBrowserProps {
   ignorePath?: string;
   /** Id of the picker's root element (for aria-controls). */
   id?: string;
+  /** Focus the filter box when the picker opens. */
+  focusFilter?: boolean;
+  /** Escape inside the picker: close it. */
+  onClose?(): void;
 }
 
 /** `path` without trailing slashes ("/" stays "/"). */
@@ -109,6 +117,7 @@ export default function FolderBrowser(props: FolderBrowserProps) {
   const inUseId = createUniqueId();
   const filterId = createUniqueId();
   let listEl: HTMLDivElement | undefined;
+  let filterEl: HTMLInputElement | undefined;
   let filterTimer: ReturnType<typeof setTimeout> | undefined;
   // Only the answer to the latest request is shown.
   let seq = 0;
@@ -151,6 +160,7 @@ export default function FolderBrowser(props: FolderBrowserProps) {
     try {
       const l = await fetchListing(path, q);
       if (my !== seq) return undefined;
+      requested = l.path;
       accept(l, q);
       return l;
     } catch (e) {
@@ -169,10 +179,10 @@ export default function FolderBrowser(props: FolderBrowserProps) {
     if (l) focusListing(l);
   }
 
-  /** Lists the shown folder again with the typed filter. */
+  /** Lists the folder last asked for (shown or still loading) with the typed filter. */
   async function applyFilter() {
     cancelFilter();
-    const l = await open(listing()?.path ?? requested, filter().trim());
+    const l = await open(requested, filter().trim());
     if (l) announce(l);
   }
 
@@ -191,23 +201,30 @@ export default function FolderBrowser(props: FolderBrowserProps) {
   });
 
   onMount(async () => {
+    if (untrack(() => props.focusFilter)) filterEl?.focus();
     const initial = untrack(() => props.value.trim());
     const media = await open(undefined, "");
     if (!media || initial === "" || initial === media.path || !isInside(initial, media.path)) return;
     const my = ++seq;
+    requested = initial;
     setLoading(true);
     try {
       const l = await fetchListing(initial, "");
-      if (my === seq) {
-        requested = initial;
-        accept(l, "");
-      }
+      if (my === seq) accept(l, "");
     } catch {
       // Gone or unreadable: stay at the media folder.
+      if (my === seq) requested = media.path;
     } finally {
       if (my === seq) setLoading(false);
     }
   });
+
+  function onKeyDown(e: KeyboardEvent) {
+    if (e.key !== "Escape" || !props.onClose) return;
+    e.preventDefault();
+    e.stopPropagation();
+    props.onClose();
+  }
 
   /** Whether `f` is in use by a library other than the one being edited. */
   const inUse = (f: Folder) => f.inUse && !(props.ignorePath && isInside(f.path, props.ignorePath));
@@ -224,7 +241,7 @@ export default function FolderBrowser(props: FolderBrowserProps) {
   };
 
   return (
-    <div class="folder-browser" id={props.id}>
+    <div class="folder-browser" id={props.id} data-own-escape={props.onClose ? "" : undefined} on:keydown={onKeyDown}>
       <div class="folder-head">
         <nav class="folder-crumbs" aria-label={t("folders.location")}>
           <ol>
@@ -271,6 +288,7 @@ export default function FolderBrowser(props: FolderBrowserProps) {
           {t("folders.filter")}
         </label>
         <input
+          ref={filterEl}
           id={filterId}
           class="input folder-filter-input"
           type="search"

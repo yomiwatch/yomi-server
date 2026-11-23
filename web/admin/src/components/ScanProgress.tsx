@@ -34,7 +34,7 @@ function num(n: number): string {
 export function scanText(s: ScanView): string {
   const phase = t(`scan.phase.${s.phase}`);
   if (s.phase === "queued") return phase;
-  if (s.phase === "walking") return `${phase} · ${t("scan.found", { count: s.done })}`;
+  if (s.phase === "walking") return `${phase} · ${t("scan.found", { count: s.done, n: num(s.done) })}`;
   if (s.total === null) return phase;
   return `${phase} · ${t("scan.of", { done: num(s.done), total: num(s.total) })}`;
 }

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
 import type { Event, Library, Status } from "../api/types";
 import { setLang } from "../i18n";
-import { busyIntervalMs, idleIntervalMs } from "../status";
+import { busyIntervalMs, idleIntervalMs, refreshStatus } from "../status";
 import { recentRefreshMs } from "./Overview";
 
 type Reply = [number, unknown?];
@@ -261,6 +261,19 @@ describe("Overview", () => {
       .closest("li")!;
     expect(within(queued).getByText("Queued")).toBeTruthy();
     expect(queued.querySelector(".progress-indeterminate")).not.toBeNull();
+  });
+
+  it("shows the phase of each scan in Busy", async () => {
+    status = { ...idle, scans: [{ libraryId: 2, phase: "walking", done: 1204, total: null }] };
+    start();
+    const busy = await screen.findByRole("region", { name: "Busy" });
+    const row = async () => (await within(busy).findByText("Looking for files · 1,204 found")).closest("li")!;
+    await waitFor(async () => expect((await row()).textContent).toContain("Scanning Series"));
+    expect((await row()).querySelector(".progress-indeterminate")).not.toBeNull();
+    status = { ...idle, scans: [{ libraryId: 2, phase: "probing", done: 300, total: 1204 }] };
+    await refreshStatus();
+    expect(await within(busy).findByText("Reading files · 300 of 1,204")).toBeTruthy();
+    expect(busy.querySelector(".progress-indeterminate")).toBeNull();
   });
 
   it("puts the status pill in a live region", async () => {

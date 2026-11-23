@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { createRoot, createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
-import type { Item, Library, RatingSystem, Status, TmdbResult, UnmatchedItem } from "../api/types";
+import type { FolderListing, Item, Library, RatingSystem, Status, TmdbResult, UnmatchedItem } from "../api/types";
 import { setLang } from "../i18n";
 import { resetRatings } from "../ratings";
 import { createSettle, fetchPages, scanSettleMs } from "./Libraries";
@@ -662,6 +662,38 @@ describe("Libraries unsaved changes", () => {
     fireEvent.click(within(ask).getByRole("button", { name: "Keep editing" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Discard changes?" })).toBeNull());
     expect((within(dialog).getByRole("textbox", { name: "Folder" }) as HTMLInputElement).value).toBe("/media/andere");
+  });
+
+  it("Escape in the folder picker closes only the picker, and Use this folder keeps an unchanged path", async () => {
+    const films: FolderListing = { path: "/media/films", parent: "/media", folders: [], videoFiles: 412, subfolders: 0, truncated: false };
+    routes["GET /folders"] = () => [200, { path: "/media", parent: null, folders: [], videoFiles: 0, subfolders: 3, truncated: false }];
+    routes["GET /folders?path=%2Fmedia%2Ffilms"] = () => [200, films];
+    const user = userEvent.setup();
+    start();
+    const card = await screen.findByRole("region", { name: "Movies (films)" });
+    await user.click(within(card).getByRole("button", { name: "Edit" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit library" });
+    const browse = within(dialog).getByRole("button", { name: "Browse" });
+    await user.click(browse);
+    // Browse moves the focus into the picker.
+    const box = await within(dialog).findByRole("searchbox", { name: "Filter folders" });
+    expect(document.activeElement).toBe(box);
+    await user.keyboard("{Escape}");
+    expect(within(dialog).queryByRole("searchbox", { name: "Filter folders" })).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Edit library" })).toBe(dialog);
+    expect(screen.queryByRole("dialog", { name: "Discard changes?" })).toBeNull();
+    expect(document.activeElement).toBe(browse);
+
+    // The picker starts at the library's own folder; choosing it again
+    // confirms it without changing anything.
+    await user.click(browse);
+    await within(dialog).findByText("0 folders · 412 video files here");
+    await user.click(within(dialog).getByRole("button", { name: "Use this folder" }));
+    expect((within(dialog).getByRole("textbox", { name: "Folder" }) as HTMLInputElement).value).toBe("/media/films");
+    expect(within(dialog).getByText("Chosen: /media/films")).toBeTruthy();
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Save and scan" }));
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   it("closes the library dialog at once when nothing changed", async () => {

@@ -129,7 +129,7 @@
   "scan.phase.walking": "Looking for files",
   "scan.phase.probing": "Reading files",
   "scan.phase.matching": "Matching with TMDB",
-  "scan.found": "{count} found",
+  "scan.found": "{n} found",
   "scan.of": "{done} of {total}",
   "setupTv.title": "Pair your TV",
   "setupTv.intro": "Then you'll see your movies and series on the TV.",

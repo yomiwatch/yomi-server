@@ -1,9 +1,10 @@
 // Adds a library (or changes `existing`) and starts its scan: kind cards
 // (movies / series), the folder as text with a Browse button that opens the
 // folder picker (FolderBrowser) below it, and a disclosure on mapping
-// folders into the container. "Use this folder" in the picker fills the
-// field, closes the picker, says "Chosen: <path>" and moves the focus to the
-// submit button. Submit sends
+// folders into the container. Browse moves the focus into the picker (its
+// filter box); Escape there closes it and returns to Browse. "Use this
+// folder" in the picker fills the field, closes the picker, says
+// "Chosen: <path>" and moves the focus to the submit button. Submit sends
 // POST /libraries (PUT /libraries/{id} when editing), then
 // POST /libraries/{id}/scan. When the library was saved but the scan could
 // not start, the library stays (onSaved tells the caller) and the error is
@@ -64,6 +65,7 @@ export default function LibraryForm(props: LibraryFormProps) {
   const radioName = createUniqueId();
   const folderId = createUniqueId();
   const pickerId = createUniqueId();
+  const browseId = `${folderId}-browse`;
   const chosenId = `${folderId}-chosen`;
   const errorId = `${folderId}-error`;
   let formEl: HTMLFormElement | undefined;
@@ -165,7 +167,7 @@ export default function LibraryForm(props: LibraryFormProps) {
               aria-describedby={[chosenText() ? chosenId : "", folderError() ? errorId : ""].filter(Boolean).join(" ") || undefined}
               aria-invalid={folderError() ? "true" : undefined}
             />
-            <Button aria-expanded={browsing() ? "true" : "false"} aria-controls={pickerId} onClick={() => setBrowsing((b) => !b)}>
+            <Button id={browseId} aria-expanded={browsing() ? "true" : "false"} aria-controls={pickerId} onClick={() => setBrowsing((b) => !b)}>
               {t("library.browse")}
             </Button>
           </div>
@@ -175,7 +177,17 @@ export default function LibraryForm(props: LibraryFormProps) {
           <ErrorText id={errorId}>{folderError()}</ErrorText>
         </div>
         <Show when={browsing()}>
-          <FolderBrowser id={pickerId} value={path().trim()} ignorePath={initial?.path} onChoose={choose} />
+          <FolderBrowser
+            id={pickerId}
+            value={path().trim()}
+            ignorePath={initial?.path}
+            onChoose={choose}
+            focusFilter
+            onClose={() => {
+              setBrowsing(false);
+              document.getElementById(browseId)?.focus();
+            }}
+          />
         </Show>
         <span class="field-hint">{t("library.inUseHint")}</span>
         <details class="disclosure">

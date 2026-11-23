@@ -37,10 +37,13 @@ let requested: string[];
 let queries: { path: string; q: string }[];
 // GET /libraries: the paths of the existing libraries (undefined: the call fails).
 let libraryPaths: string[] | undefined;
+// GET /folders answers for these paths (with q "") wait until released.
+let gates: Record<string, Promise<void> | undefined>;
 
 beforeEach(() => {
   requested = [];
   queries = [];
+  gates = {};
   libraryPaths = [];
   listings = { "": root, "/media": root, "/media/films": films };
   vi.stubGlobal("fetch", async (url: string) => {
@@ -54,6 +57,7 @@ beforeEach(() => {
     const q = params.get("q") ?? "";
     requested.push(path);
     queries.push({ path, q });
+    if (q === "" && gates[path]) await gates[path];
     const l = listings[path];
     if (!l) return new Response(JSON.stringify({ error: "outside", code: "path_outside_media" }), { status: 400 });
     const folders = l.folders.filter((f) => f.name.toLowerCase().includes(q.toLowerCase()));
@@ -66,9 +70,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function renderBrowser(initial = "", ignorePath?: string) {
+function renderBrowser(initial = "", ignorePath?: string, extra: { onClose?: () => void; focusFilter?: boolean } = {}) {
   const onChoose = vi.fn();
-  render(() => <FolderBrowser value={initial} onChoose={onChoose} ignorePath={ignorePath} />);
+  render(() => <FolderBrowser value={initial} onChoose={onChoose} ignorePath={ignorePath} {...extra} />);
   return { onChoose, user: userEvent.setup() };
 }
 
@@ -149,6 +153,38 @@ describe("FolderBrowser", () => {
     await screen.findByRole("button", { name: /Alien \(1979\)/ });
     expect(box.value).toBe("");
     expect(queries.at(-1)).toEqual({ path: "/media/films", q: "" });
+  });
+
+  it("filters the folder being opened, and drops the late answer of the navigation", async () => {
+    listings["/media/films"] = { ...films, folders: [folder("Alien (1979)", "/media/films"), folder("Blade Runner (1982)", "/media/films")], subfolders: 2 };
+    let release!: () => void;
+    gates["/media/films"] = new Promise<void>((r) => (release = r));
+    const { user } = renderBrowser();
+    await user.click(await screen.findByRole("button", { name: /^films/ }));
+    await waitFor(() => expect(requested).toContain("/media/films"));
+    // The navigation is still loading: the filter is for /media/films.
+    await user.type(screen.getByRole("searchbox", { name: "Filter folders" }), "blade{Enter}");
+    expect(await screen.findByRole("button", { name: /Blade Runner/ })).toBeTruthy();
+    expect(queries.filter((x) => x.q !== "").every((x) => x.path === "/media/films")).toBe(true);
+    // The unfiltered answer of the navigation arrives late and is dropped.
+    release();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByRole("button", { name: /Alien/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /Blade Runner/ })).toBeTruthy();
+  });
+
+  it("focuses the filter box when asked, and closes on Escape", async () => {
+    const onClose = vi.fn();
+    const { user } = renderBrowser("", undefined, { onClose, focusFilter: true });
+    await screen.findByRole("button", { name: /^films/ });
+    const box = screen.getByRole("searchbox", { name: "Filter folders" });
+    expect(document.activeElement).toBe(box);
+    const outer = vi.fn();
+    document.body.addEventListener("keydown", outer);
+    await user.keyboard("{Escape}");
+    document.body.removeEventListener("keydown", outer);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(outer).not.toHaveBeenCalled();
   });
 
   it("starts at the value when it is inside the media folder", async () => {

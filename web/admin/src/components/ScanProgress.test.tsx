@@ -1,6 +1,7 @@
 import { cleanup, render } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Status } from "../api/types";
+import { setLang } from "../i18n";
 import { ProgressBar, scanFraction, scanOf, scanText } from "./ScanProgress";
 
 afterEach(cleanup);
@@ -40,6 +41,16 @@ describe("scanFraction and scanText", () => {
     expect(scanText({ phase: "walking", done: 1204, total: null })).toBe("Looking for files · 1,204 found");
     expect(scanText({ phase: "probing", done: 120, total: 1400 })).toBe("Reading files · 120 of 1,400");
     expect(scanText({ phase: "matching", done: 3, total: 9 })).toBe("Matching with TMDB · 3 of 9");
+  });
+
+  it("formats the found count in the UI language", () => {
+    setLang("nl");
+    try {
+      expect(scanText({ phase: "walking", done: 1204, total: null })).toBe("Bestanden zoeken · 1.204 gevonden");
+      expect(scanText({ phase: "probing", done: 1204, total: 2000 })).toBe("Bestanden lezen · 1.204 van 2.000");
+    } finally {
+      setLang("en");
+    }
   });
 });
 
