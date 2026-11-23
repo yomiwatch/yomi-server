@@ -68,6 +68,8 @@
   "account.signOutOthersTitle": "Overal anders uitloggen?",
   "account.signOutOthersMessage": "In elke andere browser waar je bent ingelogd, moet je opnieuw inloggen. Op dit apparaat blijf je ingelogd.",
   "account.signOutSession": "{name} uitloggen",
+  "account.signOutSessionTitle": "{name} uitloggen?",
+  "account.signOutSessionMessage": "In die browser moet je daarna opnieuw inloggen.",
   "account.thisDevice": "Dit apparaat",
   "account.activeNow": "Nu actief",
   "account.lastActive": "Laatst actief {date}",

@@ -68,6 +68,8 @@
   "account.signOutOthersTitle": "Sign out everywhere else?",
   "account.signOutOthersMessage": "Every other browser where you're signed in will have to sign in again. This device stays signed in.",
   "account.signOutSession": "Sign out {name}",
+  "account.signOutSessionTitle": "Sign out {name}?",
+  "account.signOutSessionMessage": "You will have to sign in again in that browser.",
   "account.thisDevice": "This device",
   "account.activeNow": "Active now",
   "account.lastActive": "Last active {date}",

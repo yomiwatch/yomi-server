@@ -349,12 +349,63 @@ describe("my account", () => {
     expect(screen.queryByText("Chrome on Mac")).toBeNull();
   });
 
-  it("signs out one other session", async () => {
+  it("signs out one other session after confirming", async () => {
+    routes["DELETE /me/sessions/8"] = () => {
+      routes["GET /me/sessions"] = () => [200, [sessions[0]]];
+      return [204];
+    };
+    const user = start("/admin/account");
+    await screen.findByText("Safari on iPhone");
+    await user.click(screen.getByRole("button", { name: "Sign out Safari on iPhone" }));
+    const dialog = await screen.findByRole("dialog", { name: "Sign out Safari on iPhone?" });
+    expect(called("DELETE", "/me/sessions/8")).toHaveLength(0);
+    await user.click(within(dialog).getByRole("button", { name: "Sign out" }));
+    await waitFor(() => expect(called("DELETE", "/me/sessions/8")).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("Safari on iPhone")).toBeNull());
+  });
+
+  it("keeps the session when signing it out is cancelled", async () => {
     routes["DELETE /me/sessions/8"] = () => [204];
     const user = start("/admin/account");
     await screen.findByText("Safari on iPhone");
     await user.click(screen.getByRole("button", { name: "Sign out Safari on iPhone" }));
-    await waitFor(() => expect(called("DELETE", "/me/sessions/8")).toHaveLength(1));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(called("DELETE", "/me/sessions/8")).toHaveLength(0);
+  });
+
+  it("shows a failed sign-out of one session in the confirmation", async () => {
+    routes["DELETE /me/sessions/8"] = () => [500, { error: "boom", code: "internal_error" }];
+    const user = start("/admin/account");
+    await screen.findByText("Safari on iPhone");
+    await user.click(screen.getByRole("button", { name: "Sign out Safari on iPhone" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Sign out" }));
+    expect(await within(dialog).findByRole("alert")).toBeTruthy();
+  });
+
+  it("shows a failed session list with a retry", async () => {
+    routes["GET /me/sessions"] = () => [500, { error: "boom", code: "internal_error" }];
+    const user = start("/admin/account");
+    await screen.findByRole("heading", { name: "My account" });
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.queryByText("Chrome on Mac")).toBeNull();
+    routes["GET /me/sessions"] = () => [200, sessions];
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Chrome on Mac")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("sets the page language on <html> when the language is switched", async () => {
+    const user = start("/admin/account");
+    await screen.findByRole("heading", { name: "My account" });
+    expect(document.documentElement.lang).toBe("en");
+    await user.selectOptions(screen.getByLabelText("Language of the admin pages"), "nl");
+    await waitFor(() => expect(document.documentElement.lang).toBe("nl"));
+    await user.selectOptions(screen.getByLabelText("Taal van het beheer"), "en");
+    await waitFor(() => expect(document.documentElement.lang).toBe("en"));
   });
 
   it("changes the password with client-side checks first", async () => {

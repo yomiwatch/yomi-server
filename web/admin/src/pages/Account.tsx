@@ -61,7 +61,8 @@ export default function Account() {
   const [sessions, setSessions] = createSignal<Session[]>();
   const [loadError, setLoadError] = createSignal<ApiError>();
   const [confirmOpen, setConfirmOpen] = createSignal(false);
-  const [endingId, setEndingId] = createSignal<number>();
+  // The other session to sign out, while its confirmation is open.
+  const [ending, setEnding] = createSignal<{ id: number; name: string }>();
 
   async function load() {
     setLoadError(undefined);
@@ -77,11 +78,20 @@ export default function Account() {
   const endOthers = createAction(() => api<void>("DELETE", "/me/sessions?others=true"));
   const others = () => (sessions() ?? []).filter((s) => !s.current);
 
-  async function signOutSession(id: number) {
-    setEndingId(id);
-    await endOne.run(id);
-    setEndingId(undefined);
-    if (!endOne.error() || endOne.error()?.code === "admin_session_not_found") await load();
+  async function signOutSession() {
+    const s = ending();
+    if (!s) return;
+    await endOne.run(s.id);
+    const err = endOne.error();
+    // Already gone is as good as signed out.
+    if (err && err.code !== "admin_session_not_found") return;
+    closeEnding();
+    await load();
+  }
+
+  function closeEnding() {
+    setEnding(undefined);
+    endOne.reset();
   }
 
   async function signOutOthers() {
@@ -169,8 +179,7 @@ export default function Account() {
                           size="sm"
                           variant="danger"
                           aria-label={t("account.signOutSession", { name: name() })}
-                          busy={endingId() === s.id}
-                          onClick={() => void signOutSession(s.id)}
+                          onClick={() => setEnding({ id: s.id, name: name() })}
                         >
                           {t("nav.signOut")}
                         </Button>
@@ -182,7 +191,6 @@ export default function Account() {
             </ul>
           )}
         </Show>
-        <ErrorText>{endOne.error() && errorText(endOne.error()!)}</ErrorText>
       </section>
 
       <section class="card" aria-labelledby="account-language">
@@ -201,6 +209,18 @@ export default function Account() {
           {t("nav.signOut")}
         </Button>
       </div>
+
+      <ConfirmDialog
+        open={ending() !== undefined}
+        title={t("account.signOutSessionTitle", { name: ending()?.name ?? "" })}
+        message={t("account.signOutSessionMessage")}
+        confirmLabel={t("nav.signOut")}
+        danger
+        busy={endOne.pending()}
+        error={endOne.error() && errorText(endOne.error()!)}
+        onConfirm={() => void signOutSession()}
+        onClose={closeEnding}
+      />
 
       <ConfirmDialog
         open={confirmOpen()}
