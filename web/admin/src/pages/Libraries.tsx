@@ -7,7 +7,7 @@
 // a scan ends the two title lists are reloaded too.
 // Deep link from the Overview: /libraries?item=<id>#unmatched scrolls to the
 // unrecognised files and opens "Edit title" for that item.
-import { useLocation, useSearchParams } from "@solidjs/router";
+import { useLocation, useNavigate, useSearchParams } from "@solidjs/router";
 import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
 import { api, ApiError, toApiError } from "../api/client";
 import type { Item, ItemPage, Library, UnmatchedItem } from "../api/types";
@@ -178,7 +178,19 @@ function DeleteLibraryDialog(props: { library: Library; onClose(): void; onDelet
 export default function Libraries() {
   const status = useStatus();
   const location = useLocation();
-  const [params, setParams] = useSearchParams<{ item?: string }>();
+  const navigate = useNavigate();
+  const [params] = useSearchParams<{ item?: string }>();
+
+  // Removes ?item from the URL, keeping the page, other parameters and the
+  // hash. (setSearchParams would navigate to a bare "#unmatched" when item
+  // is the only parameter, which the router takes as "/": the Overview.)
+  function dropItemParam() {
+    const search = new URLSearchParams(location.search);
+    if (!search.has("item")) return;
+    search.delete("item");
+    const qs = search.toString();
+    navigate(`${location.pathname}${qs ? `?${qs}` : ""}${location.hash}`, { replace: true, scroll: false, resolve: false });
+  }
 
   const [libraries, setLibraries] = createSignal<Library[]>();
   const [librariesError, setLibrariesError] = createSignal<ApiError>();
@@ -309,7 +321,7 @@ export default function Libraries() {
       return;
     }
     setNotice(failure && failure.code !== "item_not_found" && failure.code !== "not_found" ? errorText(failure) : t("libraries.itemGone"));
-    setParams({ item: undefined }, { replace: true });
+    dropItemParam();
   }
 
   onMount(() => {
@@ -354,7 +366,7 @@ export default function Libraries() {
 
   function closeEditing() {
     setEditing(undefined);
-    if (params.item !== undefined) setParams({ item: undefined }, { replace: true });
+    dropItemParam();
   }
 
   const unratedTitle = (i: Item) => (i.year === null ? i.title : t("libraries.titleYear", { title: i.title, year: i.year }));

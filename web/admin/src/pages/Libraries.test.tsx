@@ -297,10 +297,28 @@ describe("Libraries", () => {
     expect(calls).toContain("GET /items/99");
     expect(screen.queryByRole("dialog")).toBeNull();
     await waitFor(() => expect(window.location.search).not.toContain("item="));
+    // Dropping ?item keeps the page (and the hash).
+    await new Promise((r) => setTimeout(r, 50));
+    expect(window.location.pathname).toBe("/admin/libraries");
+    expect(window.location.hash).toBe("#unmatched");
+    expect(screen.getByRole("heading", { level: 1, name: "Libraries" })).toBeTruthy();
+  });
+
+  it("drops ?item but stays on Libraries when the deep-linked dialog closes", async () => {
+    const user = userEvent.setup();
+    start("/admin/libraries?item=12#unmatched");
+    const dialog = await screen.findByRole("dialog", { name: "Edit title" });
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(window.location.search).toBe(""));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(window.location.pathname).toBe("/admin/libraries");
+    expect(screen.getByRole("heading", { level: 1, name: "Libraries" })).toBeTruthy();
   });
 
   it("scrolls to the unrecognized files for a hash-only link", async () => {
     const scrolled: Element[] = [];
+    const original = Element.prototype.scrollIntoView;
     Element.prototype.scrollIntoView = function (this: Element) {
       scrolled.push(this);
     };
@@ -310,7 +328,7 @@ describe("Libraries", () => {
       await waitFor(() => expect(scrolled).toContain(unrec));
       expect(screen.queryByRole("dialog")).toBeNull();
     } finally {
-      delete (Element.prototype as Partial<Element>).scrollIntoView;
+      Element.prototype.scrollIntoView = original;
     }
   });
 
