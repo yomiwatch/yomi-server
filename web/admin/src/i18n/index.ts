@@ -43,10 +43,16 @@ function lookup(key: string): string | undefined {
   return catalogs[lang()][key] ?? catalogs.en[key];
 }
 
+/** Whether `key` has a translation (in the current language or English). */
+export function hasKey(key: string): boolean {
+  return lookup(key) !== undefined;
+}
+
 /**
  * Translates `key`, filling `{name}` placeholders from `params`. With a
  * numeric `params.count` it uses the plural keys `key.one` / `key.other`
- * (by the language's plural rules) when they exist. Unknown keys come back
+ * (by the language's plural rules) when they exist, and is written with the
+ * language's digit grouping. Unknown keys come back
  * as the key itself, so a gap is visible rather than blank.
  */
 export function t(key: string, params?: Record<string, string | number>): string {
@@ -62,7 +68,12 @@ export function t(key: string, params?: Record<string, string | number>): string
     return key;
   }
   if (!params) return text;
-  return text.replace(/\{(\w+)\}/g, (m, name: string) => (name in params ? String(params[name]) : m));
+  return text.replace(/\{(\w+)\}/g, (m, name: string) => {
+    if (!(name in params)) return m;
+    const v = params[name];
+    // Counts get the language's digit grouping ("1,204" / "1.204").
+    return name === "count" && typeof v === "number" ? new Intl.NumberFormat(lang()).format(v) : String(v);
+  });
 }
 
 /**

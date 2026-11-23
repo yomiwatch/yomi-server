@@ -3,7 +3,7 @@
 // or the TMDB enrichment runs, else every 15 s, only while at least one
 // component uses it and the tab is visible.
 import { createSignal, getOwner, onCleanup, type Accessor } from "solid-js";
-import { api } from "./api/client";
+import { api, toApiError, type ApiError } from "./api/client";
 import type { Status } from "./api/types";
 
 /** Poll interval while scans or enrichment run. */
@@ -12,6 +12,7 @@ export const busyIntervalMs = 2_000;
 export const idleIntervalMs = 15_000;
 
 const [status, setStatus] = createSignal<Status>();
+const [error, setError] = createSignal<ApiError>();
 let users = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let inFlight = false;
@@ -47,9 +48,11 @@ async function poll(): Promise<void> {
   inFlight = true;
   try {
     setStatus(await api<Status>("GET", "/status"));
-  } catch {
+    setError(undefined);
+  } catch (e) {
     // Keep the last status; the next poll tries again. Auth errors are
     // handled by the API client (sign-in / password screen).
+    setError(toApiError(e));
   } finally {
     inFlight = false;
   }
@@ -92,7 +95,11 @@ export function refreshStatus(): Promise<void> {
   return poll();
 }
 
+/** The error of the last poll, cleared by the next successful one (reactive). */
+export const statusError: Accessor<ApiError | undefined> = error;
+
 /** Forgets the last status (on sign-out, so the next admin starts empty). */
 export function resetStatus(): void {
   setStatus(undefined);
+  setError(undefined);
 }

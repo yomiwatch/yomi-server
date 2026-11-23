@@ -1,7 +1,7 @@
 import { createRoot } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Status } from "./api/types";
-import { busyIntervalMs, idleIntervalMs, resetStatus, useStatus } from "./status";
+import { busyIntervalMs, idleIntervalMs, resetStatus, statusError, useStatus } from "./status";
 
 const idle = { version: "1", scans: [], enrichment: { running: false, done: 0, total: 0 } };
 const scanning = { ...idle, scans: [{ libraryId: 1, progress: 0.5 }] };
@@ -97,6 +97,21 @@ describe("useStatus", () => {
     roots.splice(0, 1)[0]();
     await vi.advanceTimersByTimeAsync(idleIntervalMs * 3);
     expect(polls).toBe(2);
+  });
+
+  it("reports a failed poll until the next one succeeds", async () => {
+    vi.stubGlobal("fetch", async () => {
+      polls++;
+      if (polls === 1) throw new TypeError("offline");
+      return new Response(JSON.stringify(reply), { status: 200 });
+    });
+    const s = subscribe();
+    await flush();
+    expect(s()).toBeUndefined();
+    expect(statusError()?.code).toBe("network_error");
+    await vi.advanceTimersByTimeAsync(idleIntervalMs);
+    expect(s()).toEqual(idle);
+    expect(statusError()).toBeUndefined();
   });
 
   it("forgets the status on reset (sign-out)", async () => {

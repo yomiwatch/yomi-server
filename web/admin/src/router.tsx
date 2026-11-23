@@ -11,6 +11,7 @@ import { errorText, t } from "./i18n";
 import Account from "./pages/Account";
 import AppPage from "./pages/AppPage";
 import ForcePassword from "./pages/ForcePassword";
+import Overview from "./pages/Overview";
 import SetupAccount from "./pages/SetupAccount";
 import SetupLibrary from "./pages/SetupLibrary";
 import SetupTv from "./pages/SetupTv";
@@ -119,7 +120,7 @@ export default function AppRouter() {
       <Route path="/setup/tv" component={SetupTv} />
       <Route path="/signin" component={SignIn} />
       <Route path="/password" component={ForcePassword} />
-      <Route path="/" component={() => <Placeholder nav="overview" />} />
+      <Route path="/" component={Overview} />
       <Route path="/libraries" component={() => <Placeholder nav="libraries" />} />
       <Route path="/profiles" component={() => <Placeholder nav="profiles" />} />
       <Route path="/administrators" component={() => <Placeholder nav="administrators" />} />

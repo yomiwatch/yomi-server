@@ -1,0 +1,331 @@
+// Overview (canvas "BeheerOverzicht"): the status pill, four cards
+// (library, now watching, transcoding, pairing service), what is busy and
+// the recent events. Everything comes from the shared GET /status poller;
+// the Recent list is reloaded when the status changes (at most every 15 s).
+import { A } from "@solidjs/router";
+import { createEffect, createSignal, For, on, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { api, ApiError, toApiError } from "../api/client";
+import type { Event, Library, Settings, Status } from "../api/types";
+import Button from "../components/Button";
+import ErrorText from "../components/ErrorText";
+import Spinner from "../components/Spinner";
+import { eventText, hardwareName, libraryNamer, longDate } from "../events";
+import { errorText, hasKey, lang, t, tParts } from "../i18n";
+import { refreshStatus, statusError, useStatus } from "../status";
+import AppPage from "./AppPage";
+
+/** How many events the Recent list shows. */
+export const recentLimit = 20;
+/** The Recent list is reloaded at most this often. */
+export const recentMinIntervalMs = 15_000;
+
+/** "2 minutes ago" / "yesterday" in the current language; a date after a week. */
+export function relativeTime(iso: string, now: number): string {
+  const at = Date.parse(iso);
+  if (Number.isNaN(at)) return "";
+  const sec = Math.round((at - now) / 1000);
+  const abs = Math.abs(sec);
+  const rtf = new Intl.RelativeTimeFormat(lang(), { numeric: "auto" });
+  if (abs < 45) return rtf.format(0, "second");
+  if (abs < 3600) return rtf.format(Math.round(sec / 60), "minute");
+  if (abs < 86_400) return rtf.format(Math.round(sec / 3600), "hour");
+  if (abs < 7 * 86_400) return rtf.format(Math.round(sec / 86_400), "day");
+  return new Intl.DateTimeFormat(lang(), { dateStyle: "medium" }).format(at);
+}
+
+// What, in a status, means the Recent list may have news.
+function signature(s: Status): string {
+  return JSON.stringify([
+    s.scans?.map((x) => x.libraryId),
+    s.enrichment?.running,
+    s.counts,
+    s.problems,
+    s.hardware?.kind,
+    s.connect?.registered,
+    s.connect?.certificateExpiresAt,
+  ]);
+}
+
+function percent(p: number): number {
+  return Math.max(0, Math.min(100, Math.round(p * 100)));
+}
+
+function Card(props: { id: string; title: string; value: string; children?: JSX.Element }) {
+  return (
+    <section class="ov-card" aria-labelledby={props.id}>
+      <h2 id={props.id} class="ov-card-title">
+        {props.title}
+      </h2>
+      <div class="ov-card-value">{props.value}</div>
+      {props.children}
+    </section>
+  );
+}
+
+function BusyRow(props: { label: JSX.Element; fraction: number; value: string }) {
+  return (
+    <li class="ov-busy-row">
+      <span class="ov-busy-label">{props.label}</span>
+      <span class="progress ov-busy-bar" aria-hidden="true">
+        <span class="progress-bar" style={{ width: `${percent(props.fraction)}%` }} />
+      </span>
+      <span class="ov-busy-value">{props.value}</span>
+    </li>
+  );
+}
+
+export default function Overview() {
+  const status = useStatus();
+  const [libraries, setLibraries] = createSignal<Library[]>([]);
+  const [events, setEvents] = createSignal<Event[]>();
+  const [eventsError, setEventsError] = createSignal<ApiError>();
+  const [customHost, setCustomHost] = createSignal("");
+  const [now, setNow] = createSignal(Date.now());
+
+  let lastLoad = 0;
+  let pending: ReturnType<typeof setTimeout> | undefined;
+  let lastSignature: string | undefined;
+  let settingsAsked = false;
+
+  async function loadRecent() {
+    lastLoad = Date.now();
+    const [libs, evs] = await Promise.allSettled([
+      api<Library[]>("GET", "/libraries"),
+      api<Event[]>("GET", `/events?limit=${recentLimit}`),
+    ]);
+    if (libs.status === "fulfilled") setLibraries(libs.value);
+    if (evs.status === "fulfilled") {
+      setEvents(evs.value.slice(0, recentLimit));
+      setEventsError(undefined);
+    } else if (!events()) {
+      setEventsError(toApiError(evs.reason));
+    }
+    setNow(Date.now());
+  }
+
+  function retry() {
+    setEventsError(undefined);
+    void loadRecent();
+  }
+
+  // Reload soon, but not more often than every 15 s.
+  function scheduleRecent() {
+    if (pending !== undefined) return;
+    const wait = Math.max(0, lastLoad + recentMinIntervalMs - Date.now());
+    pending = setTimeout(() => {
+      pending = undefined;
+      void loadRecent();
+    }, wait);
+  }
+
+  onMount(() => void loadRecent());
+
+  const clock = setInterval(() => setNow(Date.now()), 30_000);
+  onCleanup(() => {
+    clearInterval(clock);
+    if (pending !== undefined) clearTimeout(pending);
+  });
+
+  createEffect(
+    on(status, (s) => {
+      if (!s) return;
+      const sig = signature(s);
+      if (lastSignature !== undefined && sig !== lastSignature) scheduleRecent();
+      lastSignature = sig;
+      // Without Yomi Connect the pairing card shows the custom URL's host.
+      if (s.connect === null && !settingsAsked) {
+        settingsAsked = true;
+        api<Settings>("GET", "/settings").then(
+          (st) => {
+            try {
+              setCustomHost(st.customUrl ? new URL(st.customUrl).host : "");
+            } catch {
+              setCustomHost("");
+            }
+          },
+          () => {},
+        );
+      }
+    }),
+  );
+
+  const libraryName = (id: number | null) => libraryNamer(libraries())(id);
+
+  // --- the pill ---
+  const problems = (s: Status) => s.problems ?? [];
+  const problemText = (s: Status) => {
+    const first = problems(s)[0];
+    return hasKey(`status.problems.${first}`) ? t(`status.problems.${first}`) : first;
+  };
+
+  // --- the cards ---
+  const watchingLine = (s: Status) => {
+    const w = s.watching?.[0];
+    if (!w) return t("overview.nothingPlaying");
+    const method = hasKey(`overview.method.${w.method}`) ? t(`overview.method.${w.method}`) : w.method;
+    return [w.deviceName, w.title, method].join(" · ");
+  };
+
+  const hardwareLine = (s: Status) => {
+    const speed = s.hardware?.speed4K ?? 0;
+    const n = new Intl.NumberFormat(lang(), { maximumFractionDigits: 1 }).format(speed);
+    const speedText =
+      speed <= 0 ? t("overview.speedUnknown") : speed >= 1 ? t("overview.speedPossible", { speed: n }) : t("overview.speedTooSlow", { speed: n });
+    const mode = s.hardware?.mode === "cpu" ? t("overview.modeCpu") : t("overview.modeAuto");
+    return `${speedText} · ${mode}`;
+  };
+
+  const connectValue = (s: Status) => {
+    const c = s.connect;
+    if (!c) return customHost() ? t("overview.ownAddress") : t("overview.notUsed");
+    if (c.lastError) return t("overview.connectProblem");
+    return c.registered ? t("overview.connected") : t("overview.notRegistered");
+  };
+
+  const connectLines = (s: Status): string[] => {
+    const c = s.connect;
+    if (!c) return customHost() ? [customHost()] : [];
+    const lines: string[] = [];
+    if (c.lastError) {
+      const key = `overview.connectError.${c.lastError}`;
+      lines.push(hasKey(key) ? t(key) : t("overview.connectError.other"));
+    }
+    if (c.hostname || c.address) lines.push(c.hostname || c.address);
+    const until = c.certificateExpiresAt ? longDate(c.certificateExpiresAt) : "";
+    if (until) lines.push(t("overview.certificateUntil", { date: until }));
+    else if (problems(s).includes("certificate_missing")) lines.push(t("overview.certificateWaiting"));
+    return lines;
+  };
+
+  const busy = (s: Status) => (s.scans?.length ?? 0) > 0 || s.enrichment?.running === true;
+
+  return (
+    <AppPage nav="overview">
+      <header class="page-header">
+        <h1>{t("nav.overview")}</h1>
+        <Show when={status()}>
+          {(s) => (
+            <span class="ov-pill">
+              <span class="dot" classList={{ "dot-problem": problems(s()).length > 0 }} />
+              <Show when={problems(s()).length === 0} fallback={<span>{problemText(s())}</span>}>
+                <span>{t("overview.allGood")}</span>
+              </Show>
+              <Show when={problems(s()).length > 1}>
+                <span class="ov-pill-more">{t("overview.moreProblems", { count: problems(s()).length - 1 })}</span>
+              </Show>
+            </span>
+          )}
+        </Show>
+      </header>
+
+      <Show
+        when={status()}
+        fallback={
+          <Show when={statusError()} fallback={<Spinner label />}>
+            {(e) => (
+              <div class="form-actions">
+                <ErrorText>{errorText(e())}</ErrorText>
+                <Button size="sm" onClick={() => void refreshStatus()}>
+                  {t("common.retry")}
+                </Button>
+              </div>
+            )}
+          </Show>
+        }
+      >
+        {(s) => (
+          <>
+            <div class="ov-cards">
+              <Card id="ov-library" title={t("overview.library")} value={t("overview.movies", { count: s().counts?.movies ?? 0 })}>
+                <div class="ov-card-sub">
+                  {`${t("overview.series", { count: s().counts?.series ?? 0 })} · ${t("overview.episodes", { count: s().counts?.episodes ?? 0 })}`}
+                </div>
+              </Card>
+              <Card id="ov-watching" title={t("overview.watching")} value={t("common.devices", { count: s().watching?.length ?? 0 })}>
+                <div class="ov-card-sub">{watchingLine(s())}</div>
+              </Card>
+              <Card id="ov-hardware" title={t("overview.transcoding")} value={hardwareName(s().hardware?.kind ?? "cpu")}>
+                <div class="ov-card-sub">{hardwareLine(s())}</div>
+              </Card>
+              <Card id="ov-connect" title={t("overview.pairing")} value={connectValue(s())}>
+                <For each={connectLines(s())}>{(line) => <div class="ov-card-sub">{line}</div>}</For>
+              </Card>
+            </div>
+
+            <Show when={busy(s())}>
+              <section class="ov-section" aria-labelledby="ov-busy">
+                <h2 id="ov-busy">{t("overview.busy")}</h2>
+                <ul class="card-list ov-busy-list">
+                  <For each={s().scans ?? []}>
+                    {(scan) => (
+                      <BusyRow
+                        label={tParts("overview.scanning", { library: <strong class="text-strong">{libraryName(scan.libraryId)}</strong> })}
+                        fraction={scan.progress}
+                        value={`${percent(scan.progress)}%`}
+                      />
+                    )}
+                  </For>
+                  <Show when={s().enrichment?.running}>
+                    <BusyRow
+                      label={t("overview.enrichment")}
+                      fraction={s().enrichment.total > 0 ? s().enrichment.done / s().enrichment.total : 0}
+                      value={`${s().enrichment.done}/${s().enrichment.total}`}
+                    />
+                  </Show>
+                </ul>
+              </section>
+            </Show>
+          </>
+        )}
+      </Show>
+
+      <section class="ov-section" aria-labelledby="ov-recent">
+        <h2 id="ov-recent">{t("overview.recent")}</h2>
+        <Show when={eventsError()}>
+          {(e) => (
+            <div class="form-actions">
+              <ErrorText>{errorText(e())}</ErrorText>
+              <Button size="sm" onClick={retry}>
+                {t("common.retry")}
+              </Button>
+            </div>
+          )}
+        </Show>
+        <Show when={!events() && !eventsError()}>
+          <Spinner label />
+        </Show>
+        <Show when={events()}>
+          {(list) => (
+            <Show when={list().length > 0} fallback={<p class="card-list ov-empty">{t("overview.recentEmpty")}</p>}>
+              <ul class="card-list ov-recent-list">
+                <For each={list()}>
+                  {(e) => {
+                    const r = () => eventText(e, { libraryName });
+                    return (
+                      <li class="ov-recent-row">
+                        <time class="ov-time" datetime={e.at}>
+                          {relativeTime(e.at, now())}
+                        </time>
+                        <span class="ov-recent-text">
+                          <span>{r().text}</span>
+                          <Show when={r().action}>
+                            {(a) => (
+                              <>
+                                {" · "}
+                                <A href={a().href}>{a().label}</A>
+                              </>
+                            )}
+                          </Show>
+                        </span>
+                      </li>
+                    );
+                  }}
+                </For>
+              </ul>
+            </Show>
+          )}
+        </Show>
+      </section>
+    </AppPage>
+  );
+}
