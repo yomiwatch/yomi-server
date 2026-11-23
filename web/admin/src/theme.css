@@ -1,0 +1,138 @@
+/* Design tokens and base styles of the admin UI (colours from the canvas).
+   Component classes are in components.css. */
+
+:root {
+  --bg: #0b0d10;
+  --nav: #101317;
+  --surface: #15181e;
+  --line: #22262e;
+  --border: #2a2f3a;
+  --text: #f3f4f6;
+  --muted: #a3a8b3;
+  --soft: #c9cdd5;
+  --accent: #f2b544;
+  --accent-hover: #ffd27a;
+  --accent-tint: rgba(242, 181, 68, 0.14);
+  --danger: #f08a8a;
+  --danger-soft: #fca5a5;
+  --ok: #4ade80;
+  --on-accent: #0b0d10;
+  --overlay: rgba(5, 6, 8, 0.74);
+
+  /* Profile colour keys. */
+  --profile-amber: #f2b544;
+  --profile-green: #7cc8b8;
+  --profile-blue: #8fb3f0;
+  --profile-purple: #c3a8f0;
+  --profile-pink: #f0a8c0;
+  --profile-coral: #f29b7e;
+  --profile-lime: #b9d77e;
+  --profile-sand: #d8c8a4;
+
+  --radius-card: 16px;
+  --radius: 10px;
+  --radius-sm: 8px;
+  --focus-ring: 0 0 0 3px var(--accent);
+
+  --font: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: ui-monospace, Menlo, Consolas, monospace;
+
+  color-scheme: dark;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+body.dialog-open {
+  overflow: hidden;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+h1 {
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+h2 {
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+a {
+  color: var(--accent);
+}
+
+a:hover {
+  color: var(--accent-hover);
+}
+
+code {
+  font-family: var(--mono);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+/* One visible focus ring for everything keyboard-focusable. */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

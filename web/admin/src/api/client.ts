@@ -1,0 +1,97 @@
+// The admin API client: same origin, cookie session, JSON in and out.
+// See the "Admin API" table in the README for routes and error codes.
+
+/** The base of every admin API path. */
+export const apiBase = "/admin/api/v1";
+
+export type Method = "GET" | "POST" | "PUT" | "DELETE";
+
+/**
+ * An error from the admin API (`{error, code}`), or one the client made up:
+ * `network_error` (status 0, server unreachable) and `unexpected_response`
+ * (a reply that is not the expected JSON, e.g. from a proxy). `message` is
+ * the server's English text; show `errorText(err)` from i18n instead.
+ */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
+/** Converts anything thrown into an ApiError (non-API errors become `internal_error`). */
+export function toApiError(e: unknown): ApiError {
+  if (e instanceof ApiError) return e;
+  const message = e instanceof Error ? e.message : String(e);
+  return new ApiError(0, "internal_error", message);
+}
+
+type AuthHandler = (err: ApiError) => void;
+let authHandler: AuthHandler | undefined;
+
+/**
+ * Sets the handler for 401 `admin_unauthorized` (go to sign-in) and
+ * 403 `password_change_required` (go to the forced password change).
+ * The request still rejects with the ApiError after the handler ran.
+ * Pass undefined to remove it.
+ */
+export function onAuthError(handler: AuthHandler | undefined): void {
+  authHandler = handler;
+}
+
+function isAuthError(err: ApiError): boolean {
+  return (
+    (err.status === 401 && err.code === "admin_unauthorized") ||
+    (err.status === 403 && err.code === "password_change_required")
+  );
+}
+
+/**
+ * Calls the admin API. `path` is relative to `/admin/api/v1` and may carry a
+ * query string (`/folders?path=…`; encode values yourself). `body` is sent as
+ * JSON. Every non-GET request carries `Content-Type: application/json`, even
+ * without a body (the server answers 415 otherwise). Resolves with the parsed
+ * JSON, or `undefined` for 204 / an empty body; rejects with an ApiError.
+ */
+export async function api<T>(method: Method, path: string, body?: unknown): Promise<T> {
+  const headers: Record<string, string> = { Accept: "application/json" };
+  if (method !== "GET") headers["Content-Type"] = "application/json";
+
+  let res: Response;
+  try {
+    res = await fetch(apiBase + path, {
+      method,
+      headers,
+      credentials: "same-origin",
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch (e) {
+    throw new ApiError(0, "network_error", e instanceof Error ? e.message : "network error");
+  }
+
+  const text = res.status === 204 ? "" : await res.text().catch(() => "");
+  let data: unknown;
+  if (text !== "") {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      throw new ApiError(res.status, "unexpected_response", `unexpected response (HTTP ${res.status})`);
+    }
+  }
+
+  if (!res.ok) {
+    const e = data as { error?: unknown; code?: unknown } | undefined;
+    const err =
+      e && typeof e.code === "string"
+        ? new ApiError(res.status, e.code, typeof e.error === "string" ? e.error : e.code)
+        : new ApiError(res.status, "unexpected_response", `unexpected response (HTTP ${res.status})`);
+    if (isAuthError(err)) authHandler?.(err);
+    throw err;
+  }
+  return data as T;
+}

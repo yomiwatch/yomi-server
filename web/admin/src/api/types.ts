@@ -1,0 +1,333 @@
+// Response types of the admin API, field names exactly as the server sends
+// them (README "Admin API"; json tags in internal/httpapi/admin*.go).
+// Times are RFC 3339 strings in UTC.
+
+/** RFC 3339 timestamp. */
+export type Time = string;
+
+// --- setup, sign-in, administrators ---
+
+/** GET /setup */
+export interface SetupState {
+  setUp: boolean;
+  onboardingDone: boolean;
+}
+
+/** An administrator; also GET /me. */
+export interface Admin {
+  id: number;
+  username: string;
+  mustChangePassword: boolean;
+  createdAt: Time;
+  lastLoginAt: Time | null;
+}
+
+/** POST /setup (201) */
+export interface SetupResponse {
+  admin: Admin;
+}
+
+/** POST /login */
+export interface LoginResponse {
+  admin: Admin;
+  mustChangePassword: boolean;
+}
+
+/** An entry of GET /admins; `you` marks the caller. */
+export interface AdminListEntry extends Admin {
+  you: boolean;
+}
+
+/** POST /admins (201) */
+export interface AdminCreated {
+  admin: Admin;
+  temporaryPassword: string;
+}
+
+/** POST /admins/{id}/reset-password */
+export interface TemporaryPassword {
+  temporaryPassword: string;
+}
+
+/** An entry of GET /me/sessions. */
+export interface Session {
+  id: number;
+  createdAt: Time;
+  lastSeenAt: Time;
+  userAgent: string;
+  staySignedIn: boolean;
+  current: boolean;
+}
+
+// --- libraries, folders, items ---
+
+export type LibraryKind = "movies" | "series";
+
+/** `lastScanResult` of a library: counts, or an error code. */
+export type ScanResult =
+  | { added: number; updated: number; removed: number; problems: number }
+  | { error: "scan_stopped" | "scan_failed" | (string & {}) };
+
+/** GET /libraries entry; also POST/PUT /libraries responses. */
+export interface Library {
+  id: number;
+  kind: LibraryKind;
+  path: string;
+  itemCount: number;
+  scanning: boolean;
+  /** 0..1 while the files are walked, else null. */
+  progress: number | null;
+  lastScanAt: Time | null;
+  lastScanResult: ScanResult | null;
+}
+
+/** POST /libraries/{id}/scan (202) */
+export interface ScanStarted {
+  status: "started";
+}
+
+/** A folder in GET /folders. */
+export interface Folder {
+  name: string;
+  path: string;
+  videoFiles: number;
+  videoFilesCapped: boolean;
+  subfolders: number;
+  inUse: boolean;
+  unreadable: boolean;
+}
+
+/** GET /folders?path= */
+export interface FolderListing {
+  path: string;
+  /** null at the media folder. */
+  parent: string | null;
+  folders: Folder[];
+  truncated: boolean;
+}
+
+export type ItemKind = "movie" | "series";
+
+/** Kijkwijzer age: 0 = AL. */
+export type Rating = 0 | 6 | 9 | 12 | 14 | 16 | 18;
+
+/** A movie or series: GET /items/{id}, PUT /items/{id}/rating, GET /items?unrated=true items. */
+export interface Item {
+  id: number;
+  kind: ItemKind;
+  title: string;
+  year: number | null;
+  libraryId: number;
+  /** First file of a movie, folder of a series. */
+  path: string;
+  tmdbId: number | null;
+  rating: Rating | null;
+  ratingSource: "manual" | "tmdb" | null;
+  /** "ok", "unrecognized" or "problem". */
+  status: string;
+}
+
+/** GET /unmatched entry: an item with a pre-filled TMDB search. */
+export interface UnmatchedItem extends Item {
+  suggestedQuery: string;
+  suggestedYear: number | null;
+}
+
+/** GET /items?unrated=true */
+export interface ItemPage {
+  items: Item[];
+  total: number;
+}
+
+/** GET /tmdb/search entry. */
+export interface TmdbResult {
+  tmdbId: number;
+  title: string;
+  year: number | null;
+  overview: string;
+  posterUrl: string | null;
+}
+
+// --- households, profiles, devices ---
+
+/** GET /households entry; PUT /households/{id}. */
+export interface Household {
+  id: number;
+  name: string;
+  profileCount: number;
+  deviceCount: number;
+}
+
+/** POST /households (201) */
+export interface HouseholdCreated {
+  id: number;
+  name: string;
+}
+
+export type ProfileColor = "amber" | "green" | "blue" | "purple" | "pink" | "coral" | "lime" | "sand";
+
+/** Hex value of each profile colour key. */
+export const profileColors: Record<ProfileColor, string> = {
+  amber: "#F2B544",
+  green: "#7CC8B8",
+  blue: "#8FB3F0",
+  purple: "#C3A8F0",
+  pink: "#F0A8C0",
+  coral: "#F29B7E",
+  lime: "#B9D77E",
+  sand: "#D8C8A4",
+};
+
+export type MaxAge = 6 | 9 | 12 | 14 | 16;
+
+/** GET /profiles entry; POST /profiles (201). */
+export interface Profile {
+  id: number;
+  name: string;
+  color: ProfileColor;
+  hasPin: boolean;
+  householdId: number;
+  /** null: no limit. */
+  maxAge: MaxAge | null;
+}
+
+/** What a TV reported it can play. */
+export interface DeviceCapabilities {
+  video: string[];
+  audio: string[];
+  hdr10: boolean;
+  hlg: boolean;
+  dolbyVision: boolean;
+  maxWidth: number;
+}
+
+/** GET /devices entry; PUT /devices/{id}. */
+export interface Device {
+  id: number;
+  name: string;
+  householdId: number;
+  createdAt: Time;
+  lastSeen: Time;
+  /** null until the TV reports them. */
+  capabilities: DeviceCapabilities | null;
+}
+
+/** POST /devices/claim */
+export interface ClaimResult {
+  source: "local" | "connect";
+}
+
+/** GET /devices/{id}/failures entry. */
+export interface Failure {
+  signature: string;
+  count: number;
+  /** null: from before this was recorded. */
+  lastFailedAt: Time | null;
+  /** Counts in the playback decision. */
+  active: boolean;
+}
+
+// --- settings, hardware, status, events ---
+
+export type HardwareMode = "auto" | "cpu";
+export type HardwareKind = "vaapi" | "qsv" | "nvenc" | "cpu";
+
+/** GET /settings; PUT /settings. */
+export interface Settings {
+  serverName: string;
+  language: string;
+  hasOwnTmdbKey: boolean;
+  tmdbKeySource: "own" | "connect" | "builtin" | "";
+  customUrl: string;
+  hardwareMode: HardwareMode;
+  /** Effective limit. */
+  maxTranscodes: number;
+  maxTranscodesSource: "setting" | "env" | "default";
+  /** Read-only. */
+  transcodeDir: string;
+  onboardingDone: boolean;
+}
+
+/** POST /hardware/test: the hardware test result. */
+export interface HardwareResult {
+  kind: HardwareKind;
+  device: string;
+  h264: boolean;
+  hevc: boolean;
+  tonemap: boolean;
+  /** × realtime; 0 = unknown. */
+  speed4K: number;
+}
+
+export type StatusProblem =
+  | "no_libraries"
+  | "no_tmdb_key"
+  | "connect_not_registered"
+  | "certificate_missing"
+  | "certificate_expiring"
+  | "transcode_dir_full";
+
+export interface Watching {
+  deviceId: number;
+  deviceName: string;
+  profileName: string;
+  itemId: number;
+  title: string;
+  method: "remux" | "audio" | "video";
+}
+
+export interface StatusHardware {
+  kind: HardwareKind;
+  h264: boolean;
+  hevc: boolean;
+  speed4K: number;
+  mode: HardwareMode;
+}
+
+export interface StatusConnect {
+  registered: boolean;
+  address: string;
+  /** "" while not registered. */
+  hostname: string;
+  certificateExpiresAt: Time | null;
+  /** "register_failed", "lan_address_failed", "address_failed", "config_failed" or "". */
+  lastError: string;
+  lastErrorDetail: string | null;
+}
+
+/** GET /status */
+export interface Status {
+  ok: boolean;
+  problems: StatusProblem[];
+  version: string;
+  counts: { movies: number; series: number; episodes: number };
+  watching: Watching[];
+  hardware: StatusHardware;
+  /** null without Yomi Connect. */
+  connect: StatusConnect | null;
+  scans: { libraryId: number; progress: number }[];
+  enrichment: { running: boolean; done: number; total: number };
+}
+
+export type EventKind =
+  | "items_added"
+  | "unrecognized"
+  | "scan_failed"
+  | "device_paired"
+  | "device_removed"
+  | "hardware_tested"
+  | "certificate_renewed"
+  | "certificate_failed"
+  | "admin_added"
+  | "admin_removed";
+
+/** GET /events entry. `data` depends on `kind` (README "Events"). */
+export interface Event {
+  id: number;
+  at: Time;
+  kind: EventKind | (string & {});
+  itemId: number | null;
+  libraryId: number | null;
+  deviceId: number | null;
+  data: Record<string, unknown> | null;
+}
