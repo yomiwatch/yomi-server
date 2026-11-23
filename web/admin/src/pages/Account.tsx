@@ -190,7 +190,7 @@ export default function Account() {
           class="field-narrow"
           label={t("account.language")}
           value={lang()}
-          options={languages.map((l) => ({ value: l.value, label: t(l.key) }))}
+          options={languages.map((l) => ({ value: l.value, label: t(l.key), lang: l.value }))}
           onChange={(v) => setLang(v as Lang)}
         />
       </section>
@@ -210,7 +210,10 @@ export default function Account() {
         busy={endOthers.pending()}
         error={endOthers.error() && errorText(endOthers.error()!)}
         onConfirm={() => void signOutOthers()}
-        onClose={() => setConfirmOpen(false)}
+        onClose={() => {
+          setConfirmOpen(false);
+          endOthers.reset();
+        }}
       />
     </AppPage>
   );

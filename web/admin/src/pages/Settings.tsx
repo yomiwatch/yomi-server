@@ -186,6 +186,7 @@ export default function Settings() {
 
   function closeRemove() {
     setRemoveOpen(false);
+    removeKey.reset();
     if (settings()?.hasOwnTmdbKey) setTmdbChoice("own");
   }
 
@@ -234,13 +235,24 @@ export default function Settings() {
     setCustomUrl(s.customUrl);
     setOwnAddress(s.customUrl !== "");
     setAddressSaved(true);
+    // The pairing status below depends on the address.
+    void refreshStatus();
     return s;
   });
+
+  // "Own address" with an empty field is a mistake, not "clear the address".
+  const [addressEmpty, setAddressEmpty] = createSignal(false);
 
   async function onSaveAddress(e: SubmitEvent) {
     e.preventDefault();
     setAddressSaved(false);
-    await saveAddress.run(ownAddress() ? customUrl().trim() : "");
+    const url = ownAddress() ? customUrl().trim() : "";
+    setAddressEmpty(ownAddress() && url === "");
+    if (addressEmpty()) {
+      saveAddress.reset();
+      return;
+    }
+    await saveAddress.run(url);
   }
 
   // The server's English reason for an invalid custom URL (the translation
@@ -355,7 +367,7 @@ export default function Settings() {
                   onChange={setHardwareMode}
                 />
                 <div class="form-row settings-row">
-                  <div class="field settings-max">
+                  <div class="settings-max">
                     <Field
                       type="number"
                       inputmode="numeric"
@@ -434,7 +446,10 @@ export default function Settings() {
                   checked={!ownAddress()}
                   title={t("settings.addressAuto")}
                   hint={t("settings.addressAutoHint")}
-                  onSelect={() => setOwnAddress(false)}
+                  onSelect={() => {
+                    setOwnAddress(false);
+                    setAddressEmpty(false);
+                  }}
                 />
                 <RadioCard
                   name="address"
@@ -452,8 +467,11 @@ export default function Settings() {
                   placeholder={t("settings.customUrlPlaceholder")}
                   value={customUrl()}
                   disabled={!ownAddress()}
-                  error={saveAddress.error() && errorText(saveAddress.error()!)}
-                  onInput={(e) => setCustomUrl(e.currentTarget.value)}
+                  error={addressEmpty() ? t("settings.customUrlEmpty") : saveAddress.error() && errorText(saveAddress.error()!)}
+                  onInput={(e) => {
+                    setCustomUrl(e.currentTarget.value);
+                    setAddressEmpty(false);
+                  }}
                 />
                 <Show when={addressDetail()}>
                   <span class="settings-detail">{addressDetail()}</span>

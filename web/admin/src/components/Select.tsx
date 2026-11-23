@@ -5,6 +5,8 @@ import ErrorText from "./ErrorText";
 export interface SelectOption {
   value: string;
   label: string;
+  /** Language of the label when it differs from the page (e.g. "Nederlands"). */
+  lang?: string;
 }
 
 export interface SelectProps extends Omit<JSX.SelectHTMLAttributes<HTMLSelectElement>, "onChange" | "value"> {
@@ -38,7 +40,7 @@ export default function Select(props: SelectProps) {
       >
         <For each={local.options}>
           {(o) => (
-            <option value={o.value} selected={o.value === local.value}>
+            <option value={o.value} lang={o.lang} selected={o.value === local.value}>
               {o.label}
             </option>
           )}

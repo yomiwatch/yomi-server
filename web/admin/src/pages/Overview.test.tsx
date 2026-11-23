@@ -4,6 +4,7 @@ import App from "../App";
 import type { Event, Library, Status } from "../api/types";
 import { setLang } from "../i18n";
 import { busyIntervalMs, idleIntervalMs } from "../status";
+import { recentRefreshMs } from "./Overview";
 
 type Reply = [number, unknown?];
 
@@ -73,6 +74,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   setLang("en");
   localStorage.clear();
@@ -181,6 +183,52 @@ describe("Overview", () => {
 
     // The scan finishing refreshes Recent.
     expect(calls.filter((c) => c === "GET /events?limit=20").length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("puts the status pill in a live region", async () => {
+    start();
+    await screen.findByText("Everything works");
+    const live = screen.getAllByRole("status").find((el) => el.textContent?.includes("Everything works"));
+    expect(live).toBeTruthy();
+  });
+
+  it("reloads Recent every minute while the tab is visible (fake timers)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    start();
+    await screen.findByText("2 new files added to The Rings of Power");
+    const loads = () => calls.filter((c) => c === "GET /events?limit=20").length;
+    const before = loads();
+    await vi.advanceTimersByTimeAsync(recentRefreshMs);
+    await waitFor(() => expect(loads()).toBe(before + 1));
+
+    // Hidden tab: no reloads.
+    let visibility = "hidden";
+    vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility as DocumentVisibilityState);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(recentRefreshMs * 2);
+    expect(loads()).toBe(before + 1);
+
+    // Visible again after a while: reloads right away.
+    visibility = "visible";
+    document.dispatchEvent(new Event("visibilitychange"));
+    await waitFor(() => expect(loads()).toBe(before + 2));
+  });
+
+  it("asks for the settings again when they failed to load for the pairing card (fake timers)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    status = { ...idle, connect: null };
+    let settingsOk = false;
+    routes["GET /settings"] = () =>
+      settingsOk
+        ? [200, { serverName: "Thuisserver", customUrl: "https://yomi.example.org/", onboardingDone: true }]
+        : [500, { error: "boom", code: "internal_error" }];
+    start();
+    const connect = await screen.findByRole("region", { name: "Pairing service" });
+    expect(await within(connect).findByText("Not used")).toBeTruthy();
+    await waitFor(() => expect(calls.filter((c) => c === "GET /settings").length).toBeGreaterThanOrEqual(1));
+    settingsOk = true;
+    await vi.advanceTimersByTimeAsync(idleIntervalMs);
+    expect(await within(connect).findByText("yomi.example.org")).toBeTruthy();
   });
 
   it("speaks Dutch", async () => {

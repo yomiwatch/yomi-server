@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
 import type { AdminListEntry } from "../api/types";
@@ -196,5 +197,35 @@ describe("Administrators", () => {
     const shown = await screen.findByRole("dialog", { name: "Temporary password" });
     expect((within(shown).getByRole("textbox", { name: "Temporary password" }) as HTMLInputElement).value).toBe("boom-zee-42");
     expect(screen.queryByRole("dialog", { name: "New password for sanne?" })).toBeNull();
+  });
+
+  it("returns focus to Add administrator after the temporary password is closed", async () => {
+    stubClipboard(async () => {});
+    const user = userEvent.setup();
+    start();
+    await row("sanne");
+    const addButton = screen.getByRole("button", { name: "Add administrator" });
+    await user.click(addButton);
+    const add = await screen.findByRole("dialog", { name: "Add administrator" });
+    await user.type(within(add).getByRole("textbox", { name: "Username" }), "daan");
+    await user.click(within(add).getByRole("button", { name: "Add" }));
+    const shown = await screen.findByRole("dialog", { name: "Temporary password" });
+    await row("daan");
+    await user.click(within(shown).getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add administrator" }));
+  });
+
+  it("returns focus to the row's New password button after the temporary password is closed", async () => {
+    stubClipboard(async () => {});
+    const user = userEvent.setup();
+    start();
+    await user.click(within(await row("sanne")).getByRole("button", { name: "New password for sanne" }));
+    const confirm = await screen.findByRole("dialog", { name: "New password for sanne?" });
+    await user.click(within(confirm).getByRole("button", { name: "New password" }));
+    const shown = await screen.findByRole("dialog", { name: "Temporary password" });
+    await user.click(within(shown).getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(document.activeElement).toBe(within(await row("sanne")).getByRole("button", { name: "New password for sanne" }));
   });
 });

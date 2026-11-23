@@ -1,7 +1,8 @@
 // Overview (canvas "BeheerOverzicht"): the status pill, four cards
 // (library, now watching, transcoding, pairing service), what is busy and
 // the recent events. Everything comes from the shared GET /status poller;
-// the Recent list is reloaded when the status changes (at most every 15 s).
+// the Recent list is reloaded when the status changes (at most every 15 s)
+// and every minute while the tab is visible.
 import { A } from "@solidjs/router";
 import { createEffect, createSignal, For, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { api, ApiError, toApiError } from "../api/client";
@@ -18,6 +19,8 @@ import AppPage from "./AppPage";
 export const recentLimit = 20;
 /** The Recent list is reloaded at most this often. */
 export const recentMinIntervalMs = 15_000;
+/** The Recent list is reloaded at least this often while the tab is visible. */
+export const recentRefreshMs = 60_000;
 
 // What, in a status, means the Recent list may have news.
 function signature(s: Status): string {
@@ -106,9 +109,23 @@ export default function Overview() {
 
   onMount(() => void loadRecent());
 
+  const visible = () => document.visibilityState !== "hidden";
+
+  // Events that don't change the status (a TV paired, a title edited) still
+  // show up within a minute; a tab coming back after a while reloads at once.
+  const refresh = setInterval(() => {
+    if (visible()) scheduleRecent();
+  }, recentRefreshMs);
+  function onVisibilityChange() {
+    if (visible() && Date.now() - lastLoad >= recentRefreshMs) scheduleRecent();
+  }
+  document.addEventListener("visibilitychange", onVisibilityChange);
+
   const clock = setInterval(() => setNow(Date.now()), 30_000);
   onCleanup(() => {
     clearInterval(clock);
+    clearInterval(refresh);
+    document.removeEventListener("visibilitychange", onVisibilityChange);
     if (pending !== undefined) clearTimeout(pending);
   });
 
@@ -129,7 +146,10 @@ export default function Overview() {
               setCustomHost("");
             }
           },
-          () => {},
+          // Ask again with the next status.
+          () => {
+            settingsAsked = false;
+          },
         );
       }
     }),
@@ -189,19 +209,21 @@ export default function Overview() {
     <AppPage nav="overview">
       <header class="page-header">
         <h1>{t("nav.overview")}</h1>
-        <Show when={status()}>
-          {(s) => (
-            <span class="ov-pill">
-              <span class="dot" classList={{ "dot-problem": problems(s()).length > 0 }} />
-              <Show when={problems(s()).length === 0} fallback={<span>{problemText(s())}</span>}>
-                <span>{t("overview.allGood")}</span>
-              </Show>
-              <Show when={problems(s()).length > 1}>
-                <span class="ov-pill-more">{t("overview.moreProblems", { count: problems(s()).length - 1 })}</span>
-              </Show>
-            </span>
-          )}
-        </Show>
+        <span role="status" class="ov-pill-live">
+          <Show when={status()}>
+            {(s) => (
+              <span class="ov-pill">
+                <span class="dot" classList={{ "dot-problem": problems(s()).length > 0 }} />
+                <Show when={problems(s()).length === 0} fallback={<span>{problemText(s())}</span>}>
+                  <span>{t("overview.allGood")}</span>
+                </Show>
+                <Show when={problems(s()).length > 1}>
+                  <span class="ov-pill-more">{t("overview.moreProblems", { count: problems(s()).length - 1 })}</span>
+                </Show>
+              </span>
+            )}
+          </Show>
+        </span>
       </header>
 
       <Show

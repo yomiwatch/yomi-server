@@ -1,9 +1,12 @@
 // The centred frame of the screens before the admin pages (canvas
 // "BeheerInstellen" / "BeheerInloggen"): the Yomi mark, optional first-start
-// steps, a card with a title and intro, and an optional note below.
+// steps, a card with a title and intro, and an optional note below. With a
+// title it is a page: it sets the document title and takes focus after a
+// page change (page.ts).
 import { children, For, Show, type JSX } from "solid-js";
 import { t } from "../i18n";
 import Icon from "./Icon";
+import { usePage } from "./page";
 
 /** The first-start steps, in order (1-based `step`). */
 const setupSteps = ["setup.steps.account", "setup.steps.library", "setup.steps.tv"];
@@ -28,6 +31,9 @@ export interface AuthFrameProps {
 export default function AuthFrame(props: AuthFrameProps) {
   // Resolved once: reading props.footer twice would build its elements twice.
   const footer = children(() => props.footer);
+  let heading: HTMLHeadingElement | undefined;
+  // The untitled frame is the loading screen: not a page of its own.
+  if (props.title !== undefined) usePage(() => props.title ?? "", () => heading);
   return (
     <div class="auth-page">
       <div class="brand auth-brand">
@@ -56,7 +62,7 @@ export default function AuthFrame(props: AuthFrameProps) {
       <main id="main" class="auth-card" classList={{ "auth-card-wide": props.wide, "auth-card-xwide": props.xwide }}>
         <Show when={props.title}>
           <header class="auth-header">
-            <h1>{props.title}</h1>
+            <h1 ref={heading}>{props.title}</h1>
             <Show when={props.intro}>
               <p class="page-intro">{props.intro}</p>
             </Show>

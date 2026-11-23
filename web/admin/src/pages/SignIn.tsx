@@ -1,10 +1,12 @@
 // Sign-in (canvas "BeheerInloggen"). On success the guard moves on to the
-// remembered page, or to the forced password change.
-import { createSignal, createUniqueId } from "solid-js";
-import { signIn } from "../auth";
+// remembered page, or to the forced password change. When someone else
+// finished the first start meanwhile, a notice says so.
+import { createSignal, createUniqueId, Show } from "solid-js";
+import { setupTaken, signIn } from "../auth";
 import AuthFrame from "../components/AuthFrame";
 import Button from "../components/Button";
 import Field from "../components/Field";
+import Icon from "../components/Icon";
 import { createAction } from "../forms";
 import { errorText, t, tParts } from "../i18n";
 
@@ -22,6 +24,12 @@ export default function SignIn() {
 
   return (
     <AuthFrame title={t("signIn.title")} intro={t("signIn.intro")}>
+      <Show when={setupTaken()}>
+        <p class="notice">
+          <Icon name="alert" size={18} />
+          <span>{t("signIn.alreadySetUp")}</span>
+        </p>
+      </Show>
       <form class="form auth-form" onSubmit={submit}>
         <Field
           label={t("signIn.username")}

@@ -4,6 +4,7 @@
 /* --- layout and navigation --- */
 
 .layout {
+  --topbar-height: 60px;
   display: flex;
   min-height: 100vh;
 }
@@ -222,30 +223,57 @@
   .topbar {
     display: flex;
     align-items: center;
-    justify-content: space-between;
     gap: 12px;
     position: sticky;
     top: 0;
     z-index: 20;
-    padding: 12px 16px;
+    height: var(--topbar-height);
+    padding: 0 8px 0 16px;
     background: var(--nav);
     border-bottom: 1px solid var(--line);
   }
 
+  .topbar .brand-mark {
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+  }
+
+  .topbar-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 17px;
+    font-weight: 600;
+  }
+
+  .topbar .icon-button {
+    width: 44px;
+    height: 44px;
+  }
+
+  /* The open menu: a sheet under the top bar over the page. */
   .nav {
     display: none;
     position: fixed;
-    top: 61px;
+    top: var(--topbar-height);
     left: 0;
     right: 0;
     bottom: 0;
     z-index: 19;
     height: auto;
     padding: 16px;
+    overscroll-behavior: contain;
   }
 
   .menu-open .nav {
     display: flex;
+  }
+
+  body:has(.menu-open) {
+    overflow: hidden;
   }
 
   .nav > .brand {
@@ -447,7 +475,6 @@
 }
 
 .input:focus-visible {
-  outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent);
 }
@@ -500,8 +527,13 @@
   gap: 16px;
 }
 
-.form-row > .field {
-  flex: 1 1 200px;
+.form-row > .field,
+.form-row > /* The max transcodes field with its "Use Docker setting" button below. */
+.settings-max {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
 }
 
 .form-actions {
@@ -517,7 +549,8 @@
     align-items: stretch;
   }
 
-  .form-row > .field {
+  .form-row > .field,
+  .form-row > .settings-max {
     flex: 1 1 auto;
   }
 }
@@ -675,20 +708,24 @@
 
 /* --- code input --- */
 
+/* The six boxes stay on one line; on narrow screens they shrink to 40 px. */
 .code-input {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 8px 20px;
+  gap: 20px;
+  max-width: 100%;
 }
 
 .code-input-half {
   display: flex;
   gap: 8px;
+  min-width: 0;
 }
 
 .code-box {
   width: 52px;
+  flex: 0 1 52px;
+  min-width: 40px;
   height: 64px;
   border-radius: var(--radius);
   border: 2px solid var(--border);
@@ -702,7 +739,6 @@
 }
 
 .code-box:focus-visible {
-  outline: none;
   border-color: var(--accent);
 }
 
@@ -712,7 +748,7 @@
 
 @media (max-width: 400px) {
   .code-input {
-    gap: 8px 12px;
+    gap: 12px;
   }
 
   .code-input-half {
@@ -721,6 +757,7 @@
 
   .code-box {
     width: 44px;
+    flex-basis: 44px;
     height: 56px;
     font-size: 24px;
   }
@@ -2224,6 +2261,9 @@
   .temp-password {
     flex-direction: column;
     align-items: stretch;
+  }
+}
+
 /* --- settings --- */
 
 .settings-form {
@@ -2287,7 +2327,6 @@
 }
 
 .radio-row input:focus-visible {
-  outline: none;
   box-shadow: var(--focus-ring);
 }
 

@@ -231,4 +231,49 @@ describe("Settings", () => {
     expect(await screen.findByText("Registering with Yomi Connect failed.")).toBeTruthy();
     expect(screen.getByText("HTTP 502")).toBeTruthy();
   });
+
+  it("asks for an address instead of clearing it when Own address is chosen with an empty field", async () => {
+    start();
+    await loaded();
+    fireEvent.click(screen.getByRole("radio", { name: /Use your own address/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Save address" }));
+    expect(await screen.findByText("Enter the HTTPS address, or choose Automatic.")).toBeTruthy();
+    expect(screen.getByLabelText("HTTPS address").getAttribute("aria-invalid")).toBe("true");
+    expect(calls).not.toContain("PUT /settings");
+  });
+
+  it("refreshes the status after saving the address", async () => {
+    start();
+    await loaded();
+    await waitFor(() => expect(calls).toContain("GET /status"));
+    const polls = () => calls.filter((c) => c === "GET /status").length;
+    const before = polls();
+    fireEvent.click(screen.getByRole("radio", { name: /Use your own address/ }));
+    fireEvent.input(screen.getByLabelText("HTTPS address"), { target: { value: "https://media.example.com" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save address" }));
+    await screen.findByText("Takes effect after a restart of the server.");
+    await waitFor(() => expect(polls()).toBe(before + 1));
+  });
+
+  it("does not show an earlier removal error when the confirmation opens again", async () => {
+    settings = { ...baseSettings, hasOwnTmdbKey: true, tmdbKeySource: "own" };
+    routes["PUT /settings"] = () => [500, { error: "boom", code: "internal_error" }];
+    start();
+    await loaded();
+    fireEvent.click(screen.getByRole("button", { name: "Remove own key" }));
+    let dialog = await screen.findByRole("dialog", { name: "Remove own key?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove own key" }));
+    expect(await within(dialog).findByRole("alert")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Remove own key" }));
+    dialog = await screen.findByRole("dialog", { name: "Remove own key?" });
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+  });
+
+  it("does not nest field wrappers", async () => {
+    start();
+    await loaded();
+    expect(document.querySelector(".field .field")).toBeNull();
+  });
 });

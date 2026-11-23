@@ -53,12 +53,14 @@ export interface NavProps {
   onNavigate?: () => void;
   id?: string;
   class?: string;
+  /** Hidden (the closed phone menu). */
+  hidden?: boolean;
 }
 
 export default function Nav(props: NavProps) {
   const current = (key: NavKey) => (props.current === key ? "page" : undefined);
   return (
-    <nav id={props.id} class={props.class ? `nav ${props.class}` : "nav"} aria-label={t("nav.label")}>
+    <nav id={props.id} class={props.class ? `nav ${props.class}` : "nav"} hidden={props.hidden} aria-label={t("nav.label")}>
       <Brand />
       <ul class="nav-list">
         <For each={navItems}>

@@ -111,6 +111,12 @@ textarea {
   outline-offset: 2px;
 }
 
+/* A page heading gets focus after a page change (page.ts) only to move the
+   screen reader there; it is not something to operate. */
+h1[tabindex="-1"]:focus {
+  outline: none;
+}
+
 .sr-only {
   position: absolute;
   width: 1px;

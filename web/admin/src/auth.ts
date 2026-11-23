@@ -21,8 +21,16 @@ const [authSignal, setAuth] = createSignal<AuthState>({ status: "loading" });
 export const auth = authSignal;
 
 const [loadErrorSignal, setLoadError] = createSignal<ApiError>();
+
 /** Why the last refreshAuth failed (server unreachable…), while still "loading". */
 export const loadError = loadErrorSignal;
+
+const [setupTakenSignal, setSetupTaken] = createSignal(false);
+/**
+ * True when the first start was finished by someone else while this browser
+ * was on the setup screen; the sign-in screen then says so.
+ */
+export const setupTaken = setupTakenSignal;
 
 /** Server name and version for the navigation; empty until loaded. */
 export interface ServerInfo {
@@ -156,6 +164,7 @@ async function enterSignedIn(me: Me): Promise<void> {
 /** POST /login; rejects with the ApiError (invalid_credentials, rate_limited…). */
 export async function signIn(username: string, password: string, stay: boolean): Promise<void> {
   const res = await api<LoginResponse>("POST", "/login", { username, password, staySignedIn: stay });
+  setSetupTaken(false);
   if (res.mustChangePassword) {
     signedOutOnPurpose = false;
     setAuth({ status: "mustChange", me: res.admin });
@@ -184,7 +193,10 @@ export async function completeSetup(serverName: string, username: string, passwo
     res = await api<SetupResponse>("POST", "/setup", { serverName, username, password });
   } catch (e) {
     // Someone else finished the first start meanwhile: go to sign-in.
-    if (e instanceof ApiError && e.code === "already_set_up") setAuth({ status: "signedOut" });
+    if (e instanceof ApiError && e.code === "already_set_up") {
+      setSetupTaken(true);
+      setAuth({ status: "signedOut" });
+    }
     throw e;
   }
   signedOutOnPurpose = false;
@@ -193,10 +205,17 @@ export async function completeSetup(serverName: string, username: string, passwo
 
 /**
  * PUT /me/password. After a forced change the state becomes signedIn; the
- * other sessions of this administrator end on the server.
+ * other sessions of this administrator end on the server. Once the PUT
+ * succeeded it never rejects: when the follow-up GET /setup fails, the whole
+ * state is loaded again (the loading screen offers a retry if that fails too).
  */
 export async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
   await api("PUT", "/me/password", { currentPassword, newPassword });
   const s = auth();
-  if (s.status === "mustChange") await enterSignedIn(s.me);
+  if (s.status !== "mustChange") return;
+  try {
+    await enterSignedIn(s.me);
+  } catch {
+    await refreshAuth();
+  }
 }
