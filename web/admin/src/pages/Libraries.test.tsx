@@ -410,6 +410,19 @@ describe("Libraries unsaved changes", () => {
     expect(calls).not.toContain("POST /items/12/assign");
   });
 
+  it("drops ?item after discarding a picked match of a deep-linked title", async () => {
+    const user = userEvent.setup();
+    start("/admin/libraries?item=12#unmatched");
+    const dialog = await screen.findByRole("dialog", { name: "Edit title" });
+    await user.click(await within(dialog).findByRole("button", { name: /Fight Club/ }));
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    const ask = await screen.findByRole("dialog", { name: "Discard changes?" });
+    await user.click(within(ask).getByRole("button", { name: "Discard" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(window.location.search).toBe(""));
+    expect(window.location.pathname).toBe("/admin/libraries");
+  });
+
   it("closes the title dialog at once when nothing changed", async () => {
     const user = userEvent.setup();
     start();
