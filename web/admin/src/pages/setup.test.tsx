@@ -199,8 +199,14 @@ describe("first start: library", () => {
     routes["GET /folders?path=%2Fmedia%2Ffilms"] = () => [200, listing("/media/films")];
     const user = start("/admin/setup/library");
     await pickFolder(user, "films");
+    // The form error's line is reserved above the button, so it doesn't move.
+    const actions = screen.getByRole("button", { name: "Add and scan" }).closest(".form-actions")!;
+    const slot = actions.previousElementSibling as HTMLElement;
+    expect(slot.classList.contains("field-error")).toBe(true);
+    expect(slot.textContent).toBe("");
     await user.click(screen.getByRole("button", { name: "Add and scan" }));
     expect(await screen.findByText("Scanning isn't available right now.")).toBeTruthy();
+    expect(within(slot).getByRole("alert")).toBeTruthy();
     expect(called("DELETE", "/libraries/3")).toHaveLength(0);
     // Trying again only retries the scan.
     routes["POST /libraries/3/scan"] = () => [202, { status: "started" }];

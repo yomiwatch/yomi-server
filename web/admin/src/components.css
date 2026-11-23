@@ -2436,9 +2436,18 @@
   outline: none;
 }
 
+/* An error of Save floats just above the bar: the bar keeps its height, so
+   Save and Discard stay under the pointer. */
 .save-bar-error {
-  flex: 1 1 100%;
-  order: 1;
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 8px);
+  padding: 10px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
 }
 
 .save-bar-actions {

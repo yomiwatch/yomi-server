@@ -90,7 +90,7 @@ export default function SetupAccount() {
           onInput={(e) => setRepeat(e.currentTarget.value)}
           error={checks().repeat}
         />
-        <ErrorText>{otherError()}</ErrorText>
+        <ErrorText reserve>{otherError()}</ErrorText>
         <Button type="submit" variant="primary" class="btn-block" busy={action.pending()}>
           {t("setup.submit")}
         </Button>
