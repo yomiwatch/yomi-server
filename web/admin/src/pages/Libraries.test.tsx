@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
 import type { Item, Library, Status, TmdbResult, UnmatchedItem } from "../api/types";
 import { setLang } from "../i18n";
-import { createSettle, scanSettleMs } from "./Libraries";
+import { createSettle, fetchPages, scanSettleMs } from "./Libraries";
 
 type Reply = [number, unknown?];
 
@@ -449,34 +449,30 @@ describe("Libraries", () => {
   });
 
   it("keeps all shown titles without a rating when the list reloads", async () => {
-    const many: Item[] = Array.from({ length: 230 }, (_, i) => ({ ...unrated[0], id: 1000 + i, title: `Title ${i}`, year: null }));
+    const many: Item[] = Array.from({ length: 80 }, (_, i) => ({ ...unrated[0], id: 1000 + i, title: `Title ${i}`, year: null }));
     const page = (offset: number, limit: number) => {
       routes[`GET /items?unrated=true&offset=${offset}&limit=${limit}`] = () => [200, { items: many.slice(offset, offset + limit), total: many.length }];
     };
-    for (const offset of [0, 50, 100, 150, 200]) page(offset, 50);
-    page(0, 200);
-    page(200, 30);
+    page(0, 50);
+    page(50, 50);
+    page(0, 80);
     start();
     const noRating = await screen.findByRole("region", { name: "Without age rating" });
     await within(noRating).findByText("Title 0");
-    for (const last of ["Title 99", "Title 149", "Title 199", "Title 229"]) {
-      fireEvent.click(within(noRating).getByRole("button", { name: "Show more" }));
-      await within(noRating).findByText(last);
-    }
+    fireEvent.click(within(noRating).getByRole("button", { name: "Show more" }));
+    await within(noRating).findByText("Title 79");
     expect(within(noRating).queryByRole("button", { name: "Show more" })).toBeNull();
 
-    // Deleting a library reloads the list: all 230 stay, in pages of at most 200.
+    // Deleting a library reloads the list: all 80 stay, not just the first page.
     fireEvent.click(within(screen.getByRole("region", { name: "Movies (films)" })).getByRole("button", { name: "Delete" }));
     const dialog = await screen.findByRole("dialog", { name: "Delete library?" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
-    await waitFor(() => expect(calls).toContain("GET /items?unrated=true&offset=200&limit=30"));
+    await waitFor(() => expect(calls).toContain("GET /items?unrated=true&offset=0&limit=80"));
     await new Promise((r) => setTimeout(r, 20));
-    expect(within(noRating).getByText("Title 229")).toBeTruthy();
-    expect(within(noRating).getAllByRole("button", { name: "Set rating" })).toHaveLength(230);
+    expect(within(noRating).getByText("Title 79")).toBeTruthy();
+    expect(within(noRating).getAllByRole("button", { name: "Set rating" })).toHaveLength(80);
     expect(within(noRating).queryByRole("button", { name: "Show more" })).toBeNull();
-    expect(calls.filter((c) => /limit=(\d+)/.test(c) && Number(/limit=(\d+)/.exec(c)![1]) > 200)).toEqual([]);
-    // 230 rows are slow in jsdom.
-  }, 20_000);
+  });
 
   it("ignores a late deep-linked item when another title was opened meanwhile", async () => {
     let answer!: (r: Reply) => void;
@@ -583,5 +579,49 @@ describe("Libraries unsaved changes", () => {
     const dialog = await screen.findByRole("dialog", { name: "Edit library" });
     fireEvent.keyDown(dialog, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+});
+
+describe("fetchPages", () => {
+  const all: Item[] = Array.from({ length: 230 }, (_, i) => ({ ...unrated[0], id: 1000 + i, title: `Title ${i}`, year: null }));
+  const server = (items: Item[], asked: string[]) => async (offset: number, limit: number) => {
+    asked.push(`${offset}+${limit}`);
+    return { items: items.slice(offset, offset + limit), total: items.length };
+  };
+
+  it("fetches what was shown in pages of at most the maximum", async () => {
+    const asked: string[] = [];
+    const result = await fetchPages(230, 200, server(all, asked));
+    expect(asked).toEqual(["0+200", "200+30"]);
+    expect(result?.items).toHaveLength(230);
+    expect(result?.total).toBe(230);
+  });
+
+  it("stops at a short page when the list shrank", async () => {
+    const asked: string[] = [];
+    const result = await fetchPages(230, 200, server(all.slice(0, 150), asked));
+    expect(asked).toEqual(["0+200"]);
+    expect(result?.items).toHaveLength(150);
+    expect(result?.total).toBe(150);
+  });
+
+  it("drops duplicates that shift between pages", async () => {
+    const pages = [
+      { items: all.slice(0, 2), total: 4 },
+      { items: [all[1], all[2]], total: 4 },
+    ];
+    let n = 0;
+    const result = await fetchPages(4, 2, async () => pages[n++]);
+    expect(n).toBe(2);
+    expect(result?.items.map((i) => i.id)).toEqual([1000, 1001, 1002]);
+  });
+
+  it("gives up when a newer load started", async () => {
+    let stale = false;
+    const result = await fetchPages(230, 200, async (offset, limit) => {
+      stale = true;
+      return { items: all.slice(offset, offset + limit), total: all.length };
+    }, () => stale);
+    expect(result).toBeUndefined();
   });
 });

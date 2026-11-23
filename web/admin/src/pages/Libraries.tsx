@@ -30,6 +30,36 @@ export const unratedPageSize = 50;
 // The server's maximum page size.
 const maxPageSize = 200;
 
+// Fetches the first `want` items in pages of at most `maxPage`, de-duplicated
+// by id. It stops early on a short page or when the total is reached, and
+// returns undefined as soon as `stale()` says a newer load has started.
+export async function fetchPages(
+  want: number,
+  maxPage: number,
+  getPage: (offset: number, limit: number) => Promise<ItemPage>,
+  stale: () => boolean = () => false,
+): Promise<ItemPage | undefined> {
+  const items: Item[] = [];
+  const seen = new Set<number>();
+  let offset = 0;
+  let total = 0;
+  for (;;) {
+    const limit = Math.min(maxPage, want - offset);
+    const page = await getPage(offset, limit);
+    if (stale()) return undefined;
+    for (const i of page.items) {
+      if (!seen.has(i.id)) {
+        seen.add(i.id);
+        items.push(i);
+      }
+    }
+    offset += page.items.length;
+    total = page.total;
+    if (page.items.length < limit || offset >= want || offset >= total) break;
+  }
+  return { items, total };
+}
+
 /** After Scan now / Stop, the button stays busy at most this long for the status to follow. */
 export const scanSettleMs = 10_000;
 
@@ -297,26 +327,15 @@ export default function Libraries() {
   async function loadUnrated() {
     const v = ++unratedVersion;
     const want = Math.max(unratedPageSize, unrated()?.items.length ?? 0);
-    const items: Item[] = [];
-    const seen = new Set<number>();
-    let offset = 0;
-    let total = 0;
     try {
-      for (;;) {
-        const limit = Math.min(maxPageSize, want - offset);
-        const page = await api<ItemPage>("GET", `/items?unrated=true&offset=${offset}&limit=${limit}`);
-        if (v !== unratedVersion) return;
-        for (const i of page.items) {
-          if (!seen.has(i.id)) {
-            seen.add(i.id);
-            items.push(i);
-          }
-        }
-        offset += page.items.length;
-        total = page.total;
-        if (page.items.length < limit || offset >= want || offset >= total) break;
-      }
-      setUnrated({ items, total });
+      const result = await fetchPages(
+        want,
+        maxPageSize,
+        (offset, limit) => api<ItemPage>("GET", `/items?unrated=true&offset=${offset}&limit=${limit}`),
+        () => v !== unratedVersion,
+      );
+      if (!result) return;
+      setUnrated(result);
       setUnratedError(undefined);
       setMoreError(undefined);
     } catch (e) {
