@@ -4,10 +4,14 @@
 // On open it focuses the element marked `data-autofocus`, else the first
 // focusable element of the body, else the close button. Below 760 px it is a
 // full-width sheet. Clicking the backdrop does not close it (no lost input).
+// With nested dialogs (a ConfirmDialog over a Dialog) only the topmost one
+// reacts to keys; when it closes, focus returns to its opener, or to #main
+// when the opener is gone.
 import { createUniqueId, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
 import { t } from "../i18n";
 import Icon from "./Icon";
+import { focusables, trapTab } from "./focus";
 
 export interface DialogProps {
   open: boolean;
@@ -20,21 +24,8 @@ export interface DialogProps {
   class?: string;
 }
 
-const focusableSelector = [
-  "a[href]",
-  "button:not([disabled])",
-  "input:not([disabled]):not([type=hidden])",
-  "select:not([disabled])",
-  "textarea:not([disabled])",
-  "[tabindex]:not([tabindex='-1'])",
-].join(",");
-
-function focusables(root: HTMLElement): HTMLElement[] {
-  return [...root.querySelectorAll<HTMLElement>(focusableSelector)];
-}
-
-// Open dialogs; the page behind stops scrolling while there is one.
-let openCount = 0;
+// Open dialog panels, innermost last. Only the topmost one handles keys.
+const stack: HTMLElement[] = [];
 
 export default function Dialog(props: DialogProps) {
   return (
@@ -51,42 +42,51 @@ function Panel(props: DialogProps) {
   let body!: HTMLDivElement;
   let closeButton!: HTMLButtonElement;
 
-  onMount(() => {
-    if (openCount++ === 0) document.body.classList.add("dialog-open");
-    const target =
-      panel.querySelector<HTMLElement>("[data-autofocus]") ?? focusables(body)[0] ?? closeButton;
-    target.focus();
-  });
+  const isTop = () => stack[stack.length - 1] === panel;
 
-  onCleanup(() => {
-    if (--openCount === 0) document.body.classList.remove("dialog-open");
-    if (opener?.isConnected) opener.focus();
-  });
-
+  // On the document (capture), not the panel: Solid's delegated events
+  // bubble from a portal to its owner, so a nested dialog's keys would also
+  // reach the outer one. Only the topmost dialog acts, and it stops the key.
   function onKeyDown(e: KeyboardEvent) {
+    if (!isTop()) return;
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
       props.onClose();
       return;
     }
-    if (e.key !== "Tab") return;
-    const list = focusables(panel);
-    if (list.length === 0) {
-      e.preventDefault();
-      return;
-    }
-    const first = list[0];
-    const last = list[list.length - 1];
-    const active = document.activeElement;
-    if (e.shiftKey && (active === first || !panel.contains(active))) {
-      e.preventDefault();
-      last.focus();
-    } else if (!e.shiftKey && (active === last || !panel.contains(active))) {
-      e.preventDefault();
-      first.focus();
+    if (e.key === "Tab") {
+      e.stopPropagation();
+      trapTab(e, focusables(panel));
     }
   }
+
+  // If focus falls out of the panel (e.g. the focused element disappeared),
+  // put it back on the panel so keys keep working.
+  function onFocusOut(e: FocusEvent) {
+    if (e.relatedTarget !== null) return;
+    setTimeout(() => {
+      if (isTop() && panel.isConnected && !panel.contains(document.activeElement)) panel.focus();
+    });
+  }
+
+  onMount(() => {
+    stack.push(panel);
+    if (stack.length === 1) document.body.classList.add("dialog-open");
+    document.addEventListener("keydown", onKeyDown, true);
+    const target = panel.querySelector<HTMLElement>("[data-autofocus]") ?? focusables(body)[0] ?? closeButton;
+    target.focus();
+  });
+
+  onCleanup(() => {
+    document.removeEventListener("keydown", onKeyDown, true);
+    const i = stack.indexOf(panel);
+    if (i >= 0) stack.splice(i, 1);
+    if (stack.length === 0) document.body.classList.remove("dialog-open");
+    const fallback = document.getElementById("main");
+    if (opener?.isConnected) opener.focus();
+    else fallback?.focus();
+  });
 
   return (
     <Portal>
@@ -97,7 +97,8 @@ function Panel(props: DialogProps) {
           role="dialog"
           aria-modal="true"
           aria-labelledby={titleId}
-          onKeyDown={onKeyDown}
+          tabindex="-1"
+          onFocusOut={onFocusOut}
         >
           <header class="dialog-header">
             <h2 id={titleId} class="dialog-title">

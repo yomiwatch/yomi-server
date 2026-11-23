@@ -57,7 +57,10 @@ export function t(key: string, params?: Record<string, string | number>): string
     text = lookup(`${key}.${form}`) ?? lookup(`${key}.other`);
   }
   text ??= lookup(key);
-  if (text === undefined) return key;
+  if (text === undefined) {
+    if (import.meta.env.DEV) console.warn(`i18n: missing key "${key}"`);
+    return key;
+  }
   if (!params) return text;
   return text.replace(/\{(\w+)\}/g, (m, name: string) => (name in params ? String(params[name]) : m));
 }

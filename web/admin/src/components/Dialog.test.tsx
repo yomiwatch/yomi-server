@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, Show } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Dialog from "./Dialog";
 
@@ -65,5 +65,58 @@ describe("Dialog", () => {
     const { onClose } = setup();
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Dialog nested", () => {
+  it("keeps Tab inside the inner dialog", async () => {
+    const userEvent = (await import("@testing-library/user-event")).default;
+    const user = userEvent.setup();
+    const [inner, setInner] = createSignal(false);
+    render(() => (
+      <Dialog open title="Outer" onClose={() => {}} footer={<button type="button" onClick={() => setInner(true)}>Delete</button>}>
+        <input aria-label="Outer field" />
+        <Dialog open={inner()} title="Inner" onClose={() => setInner(false)} footer={<button type="button">Confirm</button>}>
+          <p>Sure?</p>
+        </Dialog>
+      </Dialog>
+    ));
+    await user.click(screen.getByText("Delete"));
+    const innerDialog = screen.getByRole("dialog", { name: "Inner" });
+    const innerClose = innerDialog.querySelector("button")!;
+    const confirm = screen.getByText("Confirm");
+    expect(document.activeElement).toBe(innerClose);
+    await user.tab();
+    expect(document.activeElement).toBe(confirm);
+    await user.tab();
+    expect(document.activeElement).toBe(innerClose);
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(confirm);
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Inner" })).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Outer" })).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByText("Delete"));
+  });
+
+  it("returns focus to #main when the opener is gone", () => {
+    const [open, setOpen] = createSignal(false);
+    const [showOpener, setShowOpener] = createSignal(true);
+    render(() => (
+      <>
+        <main id="main" tabindex="-1" />
+        <Show when={showOpener()}>
+          <button type="button" onClick={() => setOpen(true)}>Open</button>
+        </Show>
+        <Dialog open={open()} title="T" onClose={() => setOpen(false)}>
+          <p>x</p>
+        </Dialog>
+      </>
+    ));
+    const opener = screen.getByText("Open");
+    opener.focus();
+    fireEvent.click(opener);
+    setShowOpener(false);
+    setOpen(false);
+    expect(document.activeElement).toBe(document.getElementById("main"));
   });
 });

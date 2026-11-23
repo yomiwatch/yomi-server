@@ -10,7 +10,7 @@ export interface Action<A extends unknown[], R> {
   run: (...a: A) => Promise<R | undefined>;
   /** True while a run is in progress (bind to Button `busy`). */
   pending: Accessor<boolean>;
-  /** The error of the last finished run; cleared when a run succeeds. */
+  /** The error of the last run; cleared when a new run starts. */
   error: Accessor<ApiError | undefined>;
 }
 
@@ -28,11 +28,10 @@ export function createAction<A extends unknown[], R>(fn: (...a: A) => Promise<R>
   async function run(...a: A): Promise<R | undefined> {
     if (running) return undefined;
     running = true;
+    setError(undefined);
     setPending(true);
     try {
-      const result = await fn(...a);
-      setError(undefined);
-      return result;
+      return await fn(...a);
     } catch (e) {
       setError(toApiError(e));
       return undefined;

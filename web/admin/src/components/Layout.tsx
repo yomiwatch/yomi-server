@@ -1,9 +1,11 @@
 // The page frame: the navigation on the left and the screen in <main>.
 // Below 760 px the navigation becomes a top bar with a menu button that
-// opens it as a panel (closed again by a link, Escape or the button).
+// opens it as a panel (closed again by a link, Escape or the button). While
+// it is open, Tab cycles through the menu button and the navigation.
 import { createSignal, type JSX } from "solid-js";
 import { t } from "../i18n";
 import Icon from "./Icon";
+import { focusables, trapTab } from "./focus";
 import Nav, { Brand, type NavKey } from "./Nav";
 
 export interface LayoutProps {
@@ -18,16 +20,21 @@ export interface LayoutProps {
 export default function Layout(props: LayoutProps) {
   const [menuOpen, setMenuOpen] = createSignal(false);
   let menuButton!: HTMLButtonElement;
+  let root!: HTMLDivElement;
 
   function onKeyDown(e: KeyboardEvent) {
-    if (e.key === "Escape" && menuOpen()) {
+    if (!menuOpen()) return;
+    if (e.key === "Escape") {
       setMenuOpen(false);
       menuButton.focus();
+    } else if (e.key === "Tab") {
+      const nav = root.querySelector(".nav");
+      trapTab(e, [menuButton, ...(nav ? focusables(nav) : [])]);
     }
   }
 
   return (
-    <div class="layout" classList={{ "menu-open": menuOpen() }} onKeyDown={onKeyDown}>
+    <div ref={root} class="layout" classList={{ "menu-open": menuOpen() }} onKeyDown={onKeyDown}>
       <a class="skip-link" href="#main">
         {t("nav.skipToContent")}
       </a>

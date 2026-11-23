@@ -1,7 +1,10 @@
 // A button in the canvas style. `variant`: primary (amber, dark text),
 // secondary (bordered), danger (red text) or ghost (plain text). `size` sm
 // is the small row button (radius 8). `busy` shows a spinner, sets aria-busy
-// and disables the button so it cannot be submitted twice.
+// and aria-disabled and swallows clicks (also a form submit), so it cannot be
+// triggered twice. It deliberately does not set `disabled` while busy: that
+// would drop the focus to <body> and break a dialog's focus trap and Escape.
+// The `disabled` prop does disable it for real.
 import { splitProps, type JSX } from "solid-js";
 import Spinner from "./Spinner";
 
@@ -25,10 +28,15 @@ export default function Button(props: ButtonProps) {
       {...rest}
       type={local.type ?? "button"}
       class={classes()}
-      disabled={local.disabled || local.busy}
+      disabled={local.disabled}
       aria-busy={local.busy ? "true" : undefined}
+      aria-disabled={local.busy ? "true" : undefined}
       onClick={(e) => {
-        if (local.busy || local.disabled) return;
+        if (local.busy) {
+          e.preventDefault();
+          return;
+        }
+        if (local.disabled) return;
         local.onClick?.(e);
       }}
     >

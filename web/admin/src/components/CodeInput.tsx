@@ -3,7 +3,9 @@
 // pasting a code (spaces and dashes are ignored) fills the boxes, and
 // Backspace in an empty box clears the previous one. The value is always a
 // contiguous string of 0..6 characters; you can only type in the first empty
-// box or overwrite a filled one.
+// box or overwrite a filled one. Roving tabindex: only the first empty box
+// (or the last box when full) is a tab stop, so Tab enters and leaves the
+// group in one step; arrows and Backspace move between the boxes.
 import { For } from "solid-js";
 import { t } from "../i18n";
 
@@ -129,6 +131,7 @@ export default function CodeInput(props: CodeInputProps) {
                     aria-label={t("codeInput.char", { n: i + 1 })}
                     aria-invalid={props.invalid ? "true" : undefined}
                     disabled={props.disabled}
+                    tabindex={i === Math.min(props.value.length, codeLength - 1) ? 0 : -1}
                     value={props.value[i] ?? ""}
                     onInput={(e) => onBoxInput(i, e)}
                     onPaste={(e) => onPaste(i, e)}

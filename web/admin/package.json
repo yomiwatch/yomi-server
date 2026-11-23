@@ -23,6 +23,7 @@
   },
   "devDependencies": {
     "@solidjs/testing-library": "0.8.10",
+    "@testing-library/user-event": "14.6.1",
     "jsdom": "26.1.0",
     "typescript": "5.8.3",
     "vite": "6.4.6",

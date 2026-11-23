@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
 import { afterEach, describe, expect, it } from "vitest";
+import userEvent from "@testing-library/user-event";
 import CodeInput from "./CodeInput";
 
 afterEach(cleanup);
@@ -60,5 +61,31 @@ describe("CodeInput", () => {
     fireEvent.keyDown(boxes[2], { key: "Backspace" });
     expect(value()).toBe("K7");
     expect(document.activeElement).toBe(boxes[2]);
+  });
+});
+
+describe("CodeInput tab order", () => {
+  it("has one tab stop: the first empty box", () => {
+    const { boxes } = setup("K7P");
+    expect(boxes.map((b) => b.tabIndex)).toEqual([-1, -1, -1, 0, -1, -1]);
+  });
+
+  it("lets Tab leave a partly filled code", async () => {
+    const user = userEvent.setup();
+    const [value, setValue] = createSignal("K7");
+    render(() => (
+      <>
+        <button type="button">Before</button>
+        <CodeInput value={value()} onInput={setValue} />
+        <button type="button">After</button>
+      </>
+    ));
+    screen.getByText("Before").focus();
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getAllByRole("textbox")[2]);
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByText("After"));
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(screen.getAllByRole("textbox")[2]);
   });
 });

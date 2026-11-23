@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import en from "./en.json";
 import nl from "./nl.json";
 import { apiCodes } from "./codes.generated";
@@ -61,8 +61,11 @@ describe("t", () => {
     expect(t("common.cancel")).toBe("Cancel");
   });
 
-  it("returns the key for an unknown key", () => {
+  it("returns the key for an unknown key and warns", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     expect(t("no.such.key")).toBe("no.such.key");
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("no.such.key"));
+    warn.mockRestore();
   });
 });
 
@@ -78,5 +81,26 @@ describe("errorText", () => {
     expect(errorText(new ApiError(400, "brand_new_code", "Something new went wrong"))).toBe(
       "Something new went wrong",
     );
+  });
+});
+
+// Every non-test source file under src, as text (Vite inlines them).
+const sources = Object.entries(
+  import.meta.glob<string>(["../**/*.ts", "../**/*.tsx", "!../**/*.test.ts", "!../**/*.test.tsx"], {
+    query: "?raw",
+    import: "default",
+    eager: true,
+  }),
+);
+
+describe("keys used in the source", () => {
+  it("exist in en.json", () => {
+    expect(sources.length).toBeGreaterThan(10);
+    const used = sources.flatMap(([file, text]) =>
+      [...text.matchAll(/\bt\(\s*"([^"]+)"/g)].map((m) => ({ file, key: m[1] })),
+    );
+    expect(used.length).toBeGreaterThan(5);
+    const missing = used.filter(({ key }) => !(key in en) && !(`${key}.other` in en));
+    expect(missing).toEqual([]);
   });
 });

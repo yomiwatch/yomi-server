@@ -292,6 +292,7 @@
 
 .btn[aria-busy="true"] {
   opacity: 0.85;
+  cursor: progress;
 }
 
 .btn-primary {

@@ -6,9 +6,18 @@ export const apiBase = "/admin/api/v1";
 
 export type Method = "GET" | "POST" | "PUT" | "DELETE";
 
+export interface ApiOptions {
+  /** Give up after this many ms with ApiError `timeout` (default 30 s). */
+  timeoutMs?: number;
+}
+
+/** Default time limit of one API call. */
+export const defaultTimeoutMs = 30_000;
+
 /**
  * An error from the admin API (`{error, code}`), or one the client made up:
- * `network_error` (status 0, server unreachable) and `unexpected_response`
+ * `network_error` (status 0, server unreachable), `timeout` (status 0, no
+ * answer within the call's timeout) and `unexpected_response`
  * (a reply that is not the expected JSON, e.g. from a proxy). `message` is
  * the server's English text; show `errorText(err)` from i18n instead.
  */
@@ -57,24 +66,38 @@ function isAuthError(err: ApiError): boolean {
  * JSON. Every non-GET request carries `Content-Type: application/json`, even
  * without a body (the server answers 415 otherwise). Resolves with the parsed
  * JSON, or `undefined` for 204 / an empty body; rejects with an ApiError.
+ * A call that takes longer than `options.timeoutMs` (default 30 s) is
+ * aborted with code `timeout`; pass more for slow calls (hardware test).
  */
-export async function api<T>(method: Method, path: string, body?: unknown): Promise<T> {
+export async function api<T>(method: Method, path: string, body?: unknown, options?: ApiOptions): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json" };
   if (method !== "GET") headers["Content-Type"] = "application/json";
 
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, options?.timeoutMs ?? defaultTimeoutMs);
+
   let res: Response;
+  let text: string;
   try {
     res = await fetch(apiBase + path, {
       method,
       headers,
       credentials: "same-origin",
       body: body === undefined ? undefined : JSON.stringify(body),
+      signal: controller.signal,
     });
+    text = res.status === 204 ? "" : await res.text();
   } catch (e) {
+    if (timedOut) throw new ApiError(0, "timeout", "the server did not answer in time");
     throw new ApiError(0, "network_error", e instanceof Error ? e.message : "network error");
+  } finally {
+    clearTimeout(timer);
   }
 
-  const text = res.status === 204 ? "" : await res.text().catch(() => "");
   let data: unknown;
   if (text !== "") {
     try {

@@ -9,13 +9,7 @@ const source = fileURLToPath(new URL("../../../internal/apierr/codes.go", import
 const target = fileURLToPath(new URL("../src/i18n/codes.generated.ts", import.meta.url));
 
 const go = readFileSync(source, "utf8");
-const block = go.match(/^const \(\n([\s\S]*?)^\)/m);
-if (!block) {
-  console.error(`gen-codes: no const block in ${source}`);
-  process.exit(1);
-}
-
-const codes = [...block[1].matchAll(/^\s*Code\w*\s*=\s*"([a-z0-9_]+)"/gm)].map((m) => m[1]);
+const codes = [...go.matchAll(/^\s*Code\w*\s*=\s*"([a-z0-9_]+)"/gm)].map((m) => m[1]);
 if (codes.length === 0) {
   console.error(`gen-codes: no error codes found in ${source}`);
   process.exit(1);

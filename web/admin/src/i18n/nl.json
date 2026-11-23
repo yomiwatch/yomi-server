@@ -25,10 +25,11 @@
   "codeInput.char": "Teken {n} van 6",
 
   "errors.network_error": "De server is niet bereikbaar. Controleer je verbinding en probeer het opnieuw.",
+  "errors.timeout": "De server reageerde niet op tijd. Probeer het zo nog eens.",
   "errors.unexpected_response": "De server gaf een onverwacht antwoord. Probeer het zo nog eens.",
 
   "errors.not_found": "Dit bestaat niet (meer).",
-  "errors.internal_error": "Er ging iets mis op de server. In het serverlog staat wat.",
+  "errors.internal_error": "Er ging iets mis op de server. In het serverlog staat meer.",
   "errors.invalid_json": "De server begreep het verzoek niet.",
   "errors.rate_limited": "Te veel pogingen. Wacht even en probeer het opnieuw.",
 
@@ -74,7 +75,7 @@
   "errors.invalid_credentials": "Gebruikersnaam of wachtwoord klopt niet.",
   "errors.password_change_required": "Wijzig eerst je tijdelijke wachtwoord.",
 
-  "errors.invalid_username": "Een gebruikersnaam heeft 2 tot 32 tekens: a–z, 0–9, punt, liggend streepje of koppelteken.",
+  "errors.invalid_username": "Een gebruikersnaam heeft 2 tot 32 tekens: a–z, 0–9, punt, laag streepje of koppelteken.",
   "errors.username_taken": "Deze gebruikersnaam is al in gebruik.",
   "errors.admin_not_found": "Deze beheerder bestaat niet (meer).",
   "errors.cannot_delete_self": "Jezelf verwijderen kan niet.",

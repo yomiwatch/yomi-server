@@ -34,7 +34,7 @@ describe("createAction", () => {
     });
   });
 
-  it("keeps the last error until a later run succeeds", async () => {
+  it("keeps the error until the next run starts", async () => {
     await createRoot(async (dispose) => {
       let fail = true;
       const action = createAction(async () => {
@@ -44,7 +44,9 @@ describe("createAction", () => {
       expect(await action.run()).toBeUndefined();
       expect(action.error()).toMatchObject({ code: "library_scanning" });
       fail = false;
-      expect(await action.run()).toBe(1);
+      const next = action.run();
+      expect(action.error()).toBeUndefined();
+      expect(await next).toBe(1);
       expect(action.error()).toBeUndefined();
       dispose();
     });

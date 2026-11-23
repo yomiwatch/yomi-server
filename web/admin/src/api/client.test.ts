@@ -77,6 +77,43 @@ describe("api", () => {
     expect(err).toMatchObject({ status: 0, code: "network_error" });
   });
 
+  it("gives up after 30 seconds with code timeout", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal("fetch", (_url: string, init: RequestInit) =>
+        new Promise((_res, rej) => init.signal?.addEventListener("abort", () => rej(new DOMException("aborted", "AbortError")))),
+      );
+      const p = api("GET", "/status").catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(29_999);
+      let settled = false;
+      void p.then(() => (settled = true));
+      await Promise.resolve();
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await p).toMatchObject({ status: 0, code: "timeout" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("takes a longer timeout per call", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal("fetch", (_url: string, init: RequestInit) =>
+        new Promise((_res, rej) => init.signal?.addEventListener("abort", () => rej(new DOMException("aborted", "AbortError")))),
+      );
+      const p = api("POST", "/hardware/test", undefined, { timeoutMs: 150_000 }).catch((e: unknown) => e);
+      let settled = false;
+      void p.then(() => (settled = true));
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(await p).toMatchObject({ code: "timeout" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("calls the auth hook for 401 admin_unauthorized", async () => {
     const hook = vi.fn();
     onAuthError(hook);

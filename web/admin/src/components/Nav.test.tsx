@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import userEvent from "@testing-library/user-event";
 import Layout from "./Layout";
 
 afterEach(cleanup);
@@ -36,5 +37,27 @@ describe("Layout and Nav", () => {
     expect(menu.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(menu);
     expect(menu.getAttribute("aria-expanded")).toBe("true");
+  });
+});
+
+describe("phone menu", () => {
+  it("traps focus while open and closes on Escape", async () => {
+    const user = userEvent.setup();
+    render(() => (
+      <Layout current="overview" user="jesse" serverName="S" version="1" onSignOut={() => {}}>
+        <button type="button">In page</button>
+      </Layout>
+    ));
+    const menu = screen.getByRole("button", { name: "Menu" });
+    await user.click(menu);
+    const signOut = screen.getByRole("button", { name: "Sign out" });
+    signOut.focus();
+    await user.tab();
+    expect(document.activeElement).toBe(menu);
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(signOut);
+    await user.keyboard("{Escape}");
+    expect(menu.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(menu);
   });
 });

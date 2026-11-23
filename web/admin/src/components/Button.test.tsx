@@ -14,7 +14,7 @@ describe("Button", () => {
     expect(onClick).toHaveBeenCalledTimes(1);
   });
 
-  it("disables itself and ignores clicks while busy", () => {
+  it("ignores clicks while busy but stays focusable", () => {
     const onClick = vi.fn();
     render(() => (
       <Button busy onClick={onClick}>
@@ -22,9 +22,30 @@ describe("Button", () => {
       </Button>
     ));
     const b = screen.getByRole("button") as HTMLButtonElement;
-    expect(b.disabled).toBe(true);
+    expect(b.disabled).toBe(false);
+    expect(b.getAttribute("aria-disabled")).toBe("true");
     expect(b.getAttribute("aria-busy")).toBe("true");
+    b.focus();
     fireEvent.click(b);
     expect(onClick).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(b);
+  });
+
+  it("does not submit its form while busy", () => {
+    const onSubmit = vi.fn((e: Event) => e.preventDefault());
+    render(() => (
+      <form onSubmit={onSubmit}>
+        <Button type="submit" busy>
+          Save
+        </Button>
+      </form>
+    ));
+    fireEvent.click(screen.getByRole("button"));
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("is really disabled with the disabled prop", () => {
+    render(() => <Button disabled>Save</Button>);
+    expect((screen.getByRole("button") as HTMLButtonElement).disabled).toBe(true);
   });
 });
