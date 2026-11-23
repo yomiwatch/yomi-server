@@ -514,7 +514,7 @@ export default function Settings() {
                     <Field
                       class="field-mono"
                       type="password"
-                      autocomplete="off"
+                      autocomplete="new-password"
                       label={t("settings.tmdbKey")}
                       hint={s().hasOwnTmdbKey ? t("settings.tmdbKeySaved") : undefined}
                       value={tmdbKey()}

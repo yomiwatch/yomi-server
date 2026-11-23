@@ -313,6 +313,8 @@ describe("Settings", () => {
     start();
     await loaded();
     fireEvent.click(screen.getByRole("radio", { name: /Own key/ }));
+    // Not a sign-in password: browsers mustn't offer the admin's password here.
+    expect(screen.getByLabelText("TMDB API key").getAttribute("autocomplete")).toBe("new-password");
     fireEvent.input(screen.getByLabelText("TMDB API key"), { target: { value: "abc123" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(bodies["PUT /settings"]).toEqual({ tmdbKey: "abc123" }));
