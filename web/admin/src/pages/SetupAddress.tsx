@@ -13,6 +13,7 @@ import Button from "../components/Button";
 import ErrorText from "../components/ErrorText";
 import Field from "../components/Field";
 import RadioCard from "../components/RadioCard";
+import { loadSettings } from "../settings";
 import { createAction } from "../forms";
 import { errorText, t } from "../i18n";
 
@@ -38,7 +39,8 @@ export default function SetupAddress() {
   async function load() {
     setLoadError(undefined);
     try {
-      const s = await api<Settings>("GET", "/settings");
+      // Fresh, or a request on its way (shared copy: settings.ts).
+      const s = await loadSettings(0);
       setSettings(s);
       if (touched) return;
       if (s.customUrlSource === "env") {

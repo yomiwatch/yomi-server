@@ -1,4 +1,5 @@
 import { cleanup, render, screen } from "@solidjs/testing-library";
+import { createSignal } from "solid-js";
 import { afterEach, describe, expect, it } from "vitest";
 import Field from "./Field";
 import Select from "./Select";
@@ -13,6 +14,30 @@ describe("Field", () => {
     const described = input.getAttribute("aria-describedby")!.split(" ").map((id) => document.getElementById(id)?.textContent?.trim());
     expect(described).toEqual(["1 to 64 characters", "Too long"]);
     expect(screen.getByRole("alert").textContent).toContain("Too long");
+  });
+
+  it("reserves the error line, so the form does not move when an error appears", () => {
+    const [error, setError] = createSignal<string>();
+    const { container } = render(() => <Field label="Name" value="x" error={error()} />);
+    const slot = container.querySelector(".field-error");
+    expect(slot).not.toBeNull();
+    expect(slot!.textContent).toBe("");
+    expect(screen.getByLabelText("Name").hasAttribute("aria-describedby")).toBe(false);
+    setError("Too long");
+    expect(container.querySelector(".field-error")).toBe(slot);
+    expect(screen.getByRole("alert").textContent).toContain("Too long");
+    expect(screen.getByLabelText("Name").getAttribute("aria-describedby")).toBe(slot!.id);
+  });
+
+  it("turns autocomplete off unless told otherwise", () => {
+    render(() => (
+      <>
+        <Field label="Name" />
+        <Field label="Password" type="password" autocomplete="new-password" />
+      </>
+    ));
+    expect(screen.getByLabelText("Name").getAttribute("autocomplete")).toBe("off");
+    expect(screen.getByLabelText("Password").getAttribute("autocomplete")).toBe("new-password");
   });
 });
 
@@ -32,5 +57,11 @@ describe("Select", () => {
     const select = screen.getByLabelText("Household") as HTMLSelectElement;
     expect(select.value).toBe("2");
     expect(select.options).toHaveLength(2);
+  });
+
+  it("reserves the error line and turns autocomplete off", () => {
+    const { container } = render(() => <Select label="Household" value="1" options={[{ value: "1", label: "Home" }]} onChange={() => {}} />);
+    expect(container.querySelector(".field-error")).not.toBeNull();
+    expect(screen.getByLabelText("Household").getAttribute("autocomplete")).toBe("off");
   });
 });

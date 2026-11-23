@@ -15,6 +15,7 @@ import LoadError from "../components/LoadError";
 import PairForm from "../components/PairForm";
 import Spinner from "../components/Spinner";
 import DeviceDialog from "../dialogs/DeviceDialog";
+import { serverNow } from "../clock";
 import { relativeTime } from "../events";
 import { createAction } from "../forms";
 import { errorText, t } from "../i18n";
@@ -158,7 +159,7 @@ export default function Devices() {
                         <span class="device-state">
                           <Show
                             when={watching(id)}
-                            fallback={<span class="row-sub">{t("devices.lastActive", { time: relativeTime(d().lastSeen, Date.now()) })}</span>}
+                            fallback={<span class="row-sub">{t("devices.lastActive", { time: relativeTime(d().lastSeen, serverNow()) })}</span>}
                           >
                             {(w) => (
                               <span class="device-watching">

@@ -13,6 +13,17 @@ export interface SetupState {
   onboardingDone: boolean;
 }
 
+/**
+ * GET /session: everything the start of the app needs in one call (instead
+ * of GET /setup, then GET /me). `admin` is null when not signed in.
+ */
+export interface SessionState {
+  setUp: boolean;
+  onboardingDone: boolean;
+  admin: Admin | null;
+  mustChangePassword: boolean;
+}
+
 /** An administrator; also GET /me. */
 export interface Admin {
   id: number;
@@ -334,6 +345,8 @@ export interface StatusConnect {
 
 /** GET /status */
 export interface Status {
+  /** The server's clock (relative times are computed against it; clock.ts). */
+  now?: Time;
   ok: boolean;
   problems: StatusProblem[];
   version: string;
@@ -357,6 +370,12 @@ export type EventKind =
   | "certificate_failed"
   | "admin_added"
   | "admin_removed";
+
+/**
+ * GET /events: the list, or (servers that send their clock along) the list
+ * with `now`. Read it with eventsOf (events.ts).
+ */
+export type EventsResponse = Event[] | { now: Time; events: Event[] };
 
 /** GET /events entry. `data` depends on `kind` (README "Events"). */
 export interface Event {

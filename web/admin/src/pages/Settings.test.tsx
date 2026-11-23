@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
 import type { HardwareResult, RatingSystem, Settings, Status } from "../api/types";
 import { setLang } from "../i18n";
-import { resetStatus } from "../status";
+import { forgetServerInfo } from "../auth";
 
 type Reply = [number, unknown?];
 
@@ -74,8 +74,7 @@ beforeEach(() => {
   signals = {};
   settings = { ...baseSettings };
   routes = {
-    "GET /setup": () => [200, { setUp: true, onboardingDone: true }],
-    "GET /me": () => [200, { id: 1, username: "jesse", mustChangePassword: false, createdAt: "2026-01-02T10:00:00Z", lastLoginAt: null }],
+    "GET /session": () => [200, { setUp: true, onboardingDone: true, admin: { id: 1, username: "jesse", mustChangePassword: false, createdAt: "2026-01-02T10:00:00Z", lastLoginAt: null }, mustChangePassword: false }],
     "GET /settings": () => [200, settings],
     "GET /status": () => [200, status],
     "PUT /settings": (b) => [200, applyChanges(b as Record<string, unknown>)],
@@ -105,7 +104,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
-  resetStatus();
+  forgetServerInfo();
   setLang("en");
   localStorage.clear();
 });
@@ -120,6 +119,14 @@ async function loaded(): Promise<HTMLInputElement> {
 }
 
 describe("Settings", () => {
+  it("asks GET /settings and GET /status once on a full load", async () => {
+    start();
+    await loaded();
+    expect(await screen.findByText("Version 1.2.3")).toBeTruthy();
+    expect(calls.filter((c) => c === "GET /settings")).toHaveLength(1);
+    expect(calls.filter((c) => c === "GET /status")).toHaveLength(1);
+  });
+
   it("loads the settings", async () => {
     start();
     expect((await loaded()).value).toBe("Thuisserver");

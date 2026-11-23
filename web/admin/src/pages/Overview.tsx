@@ -7,12 +7,14 @@
 import { A } from "@solidjs/router";
 import { createEffect, createSignal, For, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { api, ApiError, toApiError } from "../api/client";
-import type { AddressMode, Event, Library, Settings, Status } from "../api/types";
+import type { AddressMode, Event, EventsResponse, Library, Status } from "../api/types";
+import { noteServerTime, toServerTime } from "../clock";
 import Button from "../components/Button";
 import ErrorText from "../components/ErrorText";
 import Spinner from "../components/Spinner";
-import { eventText, hardwareName, libraryNamer, longDate, relativeTime } from "../events";
+import { eventsOf, eventText, hardwareName, libraryNamer, longDate, relativeTime } from "../events";
 import { errorText, hasKey, lang, t, tParts } from "../i18n";
+import { loadSettings } from "../settings";
 import { refreshStatus, statusError, useStatus } from "../status";
 import AppPage from "./AppPage";
 
@@ -75,6 +77,7 @@ export default function Overview() {
   const [addressMode, setAddressMode] = createSignal<AddressMode>();
   // Whether GET /settings has answered (or failed) at least once.
   const [settingsSettled, setSettingsSettled] = createSignal(false);
+  // Browser time, ticking; shown on the server's clock (toServerTime).
   const [now, setNow] = createSignal(Date.now());
 
   let lastLoad = 0;
@@ -97,9 +100,11 @@ export default function Overview() {
 
   async function loadRecent() {
     lastLoad = Date.now();
-    const [, evs] = await Promise.allSettled([loadLibraries(), api<Event[]>("GET", `/events?limit=${recentLimit}`)]);
+    const [, evs] = await Promise.allSettled([loadLibraries(), api<EventsResponse>("GET", `/events?limit=${recentLimit}`)]);
     if (evs.status === "fulfilled") {
-      setEvents(evs.value.slice(0, recentLimit));
+      const r = eventsOf(evs.value);
+      noteServerTime(r.now);
+      setEvents(r.events.slice(0, recentLimit));
       setEventsError(undefined);
     } else if (!events()) {
       setEventsError(toApiError(evs.reason));
@@ -158,7 +163,7 @@ export default function Overview() {
       // of the custom URL in effect, if any, or that no address is set up.
       if (!s.connect?.registered && !settingsAsked) {
         settingsAsked = true;
-        api<Settings>("GET", "/settings").then(
+        loadSettings().then(
           (st) => {
             setAddressMode(st.addressMode);
             setSettingsSettled(true);
@@ -367,7 +372,7 @@ export default function Overview() {
                     return (
                       <li class="ov-recent-row">
                         <time class="ov-time" datetime={e.at}>
-                          {relativeTime(e.at, now())}
+                          {relativeTime(e.at, toServerTime(now()))}
                         </time>
                         <span class="ov-recent-text">
                           <span>{r().text}</span>

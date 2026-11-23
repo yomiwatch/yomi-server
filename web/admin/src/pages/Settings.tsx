@@ -21,6 +21,7 @@ import Spinner from "../components/Spinner";
 import { hardwareName, longDate } from "../events";
 import { createAction } from "../forms";
 import { errorText, hasKey, lang, t } from "../i18n";
+import { loadSettings } from "../settings";
 import { refreshStatus, useStatus } from "../status";
 import AppPage from "./AppPage";
 
@@ -145,7 +146,8 @@ export default function Settings() {
   async function load() {
     setLoadError(undefined);
     try {
-      const s = await api<SettingsData>("GET", "/settings");
+      // Fresh, or the request the navigation started on this page load.
+      const s = await loadSettings(0);
       fill(s);
       fillAddress(s);
     } catch (e) {

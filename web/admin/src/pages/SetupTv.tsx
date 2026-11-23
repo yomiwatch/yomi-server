@@ -6,7 +6,7 @@
 import { useNavigate } from "@solidjs/router";
 import { createSignal, For, onMount } from "solid-js";
 import { api } from "../api/client";
-import type { Settings } from "../api/types";
+import { loadSettings } from "../settings";
 import { setOnboardingDone } from "../auth";
 import AuthFrame from "../components/AuthFrame";
 import Button from "../components/Button";
@@ -21,7 +21,8 @@ export default function SetupTv() {
   // Pairing needs an address: without one, step 3 comes first.
   onMount(async () => {
     try {
-      const s = await api<Settings>("GET", "/settings");
+      // Usually what step 3 just saved (shared copy: settings.ts), no request.
+      const s = await loadSettings();
       if (s.addressMode === "unset" && s.customUrlSource !== "env") navigate("/setup/address", { replace: true });
     } catch {
       // Unknown: stay; pairing itself says what's wrong.

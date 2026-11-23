@@ -2,6 +2,7 @@ import { cleanup, render, screen, waitFor, within } from "@solidjs/testing-libra
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
+import { forgetServerInfo } from "../auth";
 import { setLang } from "../i18n";
 import type { Admin, Device, FolderListing, Household, Library, Settings } from "../api/types";
 
@@ -52,8 +53,7 @@ const freshSettings: Settings = {
 
 function baseRoutes(): Record<string, (body: unknown) => Reply | Promise<Reply>> {
   return {
-    "GET /setup": () => [200, { setUp: true, onboardingDone: false }],
-    "GET /me": () => [200, me],
+    "GET /session": () => [200, { setUp: true, onboardingDone: false, admin: me, mustChangePassword: false }],
     "GET /settings": () => [200, freshSettings],
     "GET /status": () => [200, { version: "1.2.3", scans: [], enrichment: { running: false, done: 0, total: 0 } }],
     "GET /libraries": () => [200, []],
@@ -81,6 +81,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  forgetServerInfo();
   vi.unstubAllGlobals();
   setLang("en");
   localStorage.clear();
@@ -241,7 +242,7 @@ describe("first start: address", () => {
       done = true;
       return [200, { ...freshSettings, ...(b as Partial<Settings>) }];
     };
-    routes["GET /setup"] = () => [200, { setUp: true, onboardingDone: done }];
+    routes["GET /session"] = () => [200, { setUp: true, onboardingDone: done, admin: me, mustChangePassword: false }];
     const user = start("/admin/setup/address");
     await user.click(await screen.findByRole("radio", { name: /Set up later/ }));
     // Without an address there is no TV step.
@@ -368,7 +369,7 @@ describe("first start: TV", () => {
       done = true;
       return [200, { serverName: "Thuisserver", onboardingDone: true }];
     };
-    routes["GET /setup"] = () => [200, { setUp: true, onboardingDone: done }];
+    routes["GET /session"] = () => [200, { setUp: true, onboardingDone: done, admin: me, mustChangePassword: false }];
     const user = start("/admin/setup/tv");
     await user.click(await screen.findByRole("button", { name: "Done, go to the overview" }));
     await at("/admin");

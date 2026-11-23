@@ -4,6 +4,7 @@ import { createRoot, createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
 import type { Item, Library, Status, TmdbResult, UnmatchedItem } from "../api/types";
+import { forgetServerInfo } from "../auth";
 import { setLang } from "../i18n";
 import { createSettle, fetchPages, scanSettleMs } from "./Libraries";
 
@@ -93,8 +94,7 @@ beforeEach(() => {
     { id: 3, kind: "series", path: "/media/series", itemCount: 38, scanning: true, progress: 0.64, lastScanAt: null, lastScanResult: null },
   ];
   routes = {
-    "GET /setup": () => [200, { setUp: true, onboardingDone: true }],
-    "GET /me": () => [200, { id: 1, username: "jesse", mustChangePassword: false, createdAt: "2026-01-02T10:00:00Z", lastLoginAt: null }],
+    "GET /session": () => [200, { setUp: true, onboardingDone: true, admin: { id: 1, username: "jesse", mustChangePassword: false, createdAt: "2026-01-02T10:00:00Z", lastLoginAt: null }, mustChangePassword: false }],
     "GET /settings": () => [200, { serverName: "Thuisserver", customUrl: "", onboardingDone: true }],
     "GET /status": () => [200, idle],
     "GET /libraries": () => [200, libraries],
@@ -123,6 +123,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  forgetServerInfo();
   vi.unstubAllGlobals();
   setLang("en");
   localStorage.clear();
@@ -155,6 +156,23 @@ describe("Libraries", () => {
     expect(within(series).getByText("Scanning · 64%")).toBeTruthy();
     expect(within(series).getByRole("button", { name: "Stop" })).toBeTruthy();
     expect(within(series).queryByRole("button", { name: "Scan now" })).toBeNull();
+  });
+
+  it("updates the last scan time when the server's clock arrives", async () => {
+    // The server's clock is an hour behind; its status answers after the list.
+    const serverNow = Date.now() - 3_600_000;
+    libraries[0].lastScanAt = new Date(serverNow - 2 * 60_000).toISOString();
+    let release!: () => void;
+    const statusHeld = new Promise<void>((r) => (release = r));
+    routes["GET /status"] = async () => {
+      await statusHeld;
+      return [200, { ...idle, now: new Date(serverNow).toISOString() }];
+    };
+    start();
+    const films = await screen.findByRole("region", { name: "Movies (films)" });
+    expect(within(films).getByText("412 movies · last scanned 1 hour ago")).toBeTruthy();
+    release();
+    expect(await within(films).findByText("412 movies · last scanned 2 minutes ago")).toBeTruthy();
   });
 
   it("stops a running scan", async () => {

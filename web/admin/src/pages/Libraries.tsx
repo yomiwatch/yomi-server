@@ -19,6 +19,7 @@ import LoadError from "../components/LoadError";
 import Spinner from "../components/Spinner";
 import AddLibraryDialog from "../dialogs/AddLibraryDialog";
 import EditTitleDialog from "../dialogs/EditTitleDialog";
+import { toServerTime } from "../clock";
 import { libraryNamer, relativeTime } from "../events";
 import { createAction } from "../forms";
 import { errorText, hasKey, t, tParts } from "../i18n";
@@ -273,6 +274,7 @@ export default function Libraries() {
   const [unratedError, setUnratedError] = createSignal<ApiError>();
   const [moreError, setMoreError] = createSignal<ApiError>();
   const [loadingMore, setLoadingMore] = createSignal(false);
+  // Browser time, ticking; shown on the server's clock (toServerTime).
   const [now, setNow] = createSignal(Date.now());
   // A deep link to a title that could not be opened.
   const [notice, setNotice] = createSignal<string>();
@@ -513,7 +515,7 @@ export default function Libraries() {
                         name={libraryName(id)}
                         progress={progressOf(lib())}
                         statusScanning={statusScanning(id)}
-                        now={now()}
+                        now={toServerTime(now())}
                         onScanStarted={() => markScanning(id)}
                         onStopped={() => {
                           void loadLibraries();

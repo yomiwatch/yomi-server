@@ -1,6 +1,8 @@
 // A labelled text input with an optional hint and error. The label, hint and
-// error are wired to the input (for, aria-describedby, aria-invalid). Every
-// other prop goes to the <input>.
+// error are wired to the input (for, aria-describedby, aria-invalid); the
+// error line is reserved, so the form does not move when one appears.
+// Autocomplete is off unless `autocomplete` says otherwise (only the sign-in
+// form and new passwords do). Every other prop goes to the <input>.
 import { createUniqueId, splitProps, type JSX } from "solid-js";
 import ErrorText from "./ErrorText";
 
@@ -26,6 +28,7 @@ export default function Field(props: FieldProps) {
       </label>
       <input
         class="input"
+        autocomplete="off"
         {...rest}
         id={id}
         aria-describedby={describedBy()}
@@ -36,7 +39,9 @@ export default function Field(props: FieldProps) {
           {local.hint}
         </span>
       )}
-      <ErrorText id={errorId}>{local.error}</ErrorText>
+      <ErrorText id={errorId} reserve>
+        {local.error}
+      </ErrorText>
     </div>
   );
 }

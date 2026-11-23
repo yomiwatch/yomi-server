@@ -13,6 +13,7 @@ import LoadError from "../components/LoadError";
 import Spinner from "../components/Spinner";
 import AddAdminDialog from "../dialogs/AddAdminDialog";
 import TempPasswordDialog from "../dialogs/TempPasswordDialog";
+import { serverNow } from "../clock";
 import { relativeTime } from "../events";
 import { createAction } from "../forms";
 import { errorText, t } from "../i18n";
@@ -20,7 +21,7 @@ import AppPage from "./AppPage";
 
 function signInLine(a: AdminListEntry): string {
   if (a.you) return t("administrators.signedInNow");
-  const last = a.lastLoginAt ? t("administrators.lastSignIn", { time: relativeTime(a.lastLoginAt, Date.now()) }) : t("administrators.neverSignedIn");
+  const last = a.lastLoginAt ? t("administrators.lastSignIn", { time: relativeTime(a.lastLoginAt, serverNow()) }) : t("administrators.neverSignedIn");
   return a.mustChangePassword ? `${last} · ${t("administrators.mustChange")}` : last;
 }
 

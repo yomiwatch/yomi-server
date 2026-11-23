@@ -16,6 +16,7 @@ export default function RadioCard(props: RadioCardProps): JSX.Element {
     <label class="radio-row">
       <input
         type="radio"
+        autocomplete="off"
         name={props.name}
         checked={props.checked}
         disabled={props.disabled}

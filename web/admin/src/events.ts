@@ -1,6 +1,6 @@
 // The "Recent" list: events are data (README "Events"), turned into
 // translated sentences here, with an action where one helps.
-import type { Event, Library } from "./api/types";
+import type { Event, EventsResponse, Library, Time } from "./api/types";
 import { hasKey, lang, t } from "./i18n";
 
 export interface EventText {
@@ -34,11 +34,15 @@ export function longDate(iso: string): string {
   return new Intl.DateTimeFormat(lang(), { dateStyle: "long" }).format(d);
 }
 
-/** "2 minutes ago" / "yesterday" in the current language; a date after a week. */
+/**
+ * "2 minutes ago" / "yesterday" in the current language; a date after a
+ * week. Pass the server's clock as `now` (serverNow, clock.ts): the times
+ * are the server's. A time after `now` is "now", never "in 10 minutes".
+ */
 export function relativeTime(iso: string, now: number): string {
   const at = Date.parse(iso);
   if (Number.isNaN(at)) return "";
-  const sec = Math.round((at - now) / 1000);
+  const sec = Math.min(0, Math.round((at - now) / 1000));
   const abs = Math.abs(sec);
   const rtf = new Intl.RelativeTimeFormat(lang(), { numeric: "auto" });
   if (abs < 45) return rtf.format(0, "second");
@@ -46,6 +50,11 @@ export function relativeTime(iso: string, now: number): string {
   if (abs < 86_400) return rtf.format(Math.round(sec / 3600), "hour");
   if (abs < 7 * 86_400) return rtf.format(Math.round(sec / 86_400), "day");
   return new Intl.DateTimeFormat(lang(), { dateStyle: "medium" }).format(at);
+}
+
+/** The events and the server's clock of a GET /events answer (with or without `now`). */
+export function eventsOf(r: EventsResponse): { events: Event[]; now: Time | undefined } {
+  return Array.isArray(r) ? { events: r, now: undefined } : { events: r.events ?? [], now: r.now };
 }
 
 /** The translated name of a hardware kind (vaapi, qsv, nvenc, cpu). */

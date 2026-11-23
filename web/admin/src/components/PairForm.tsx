@@ -174,7 +174,9 @@ export default function PairForm(props: PairFormProps) {
           <span class="field-hint" id={hintId}>
             {t("pair.hint")}
           </span>
-          <ErrorText id={errorId}>{codeError()}</ErrorText>
+          <ErrorText id={errorId} reserve>
+            {codeError()}
+          </ErrorText>
         </div>
       </form>
       <div role="status" class="pair-status">
