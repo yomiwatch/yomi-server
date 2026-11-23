@@ -113,12 +113,69 @@ describe("FolderBrowser", () => {
   });
 
   it("shows in-use folders, which can't be opened, and the truncated note", async () => {
+    libraryPaths = ["/media/kids"];
     renderBrowser();
     await screen.findByRole("button", { name: /^films/ });
     const kids = screen.getByRole("button", { name: /^kids/ }) as HTMLButtonElement;
     expect(kids.disabled).toBe(true);
     expect(kids.textContent).toContain("In use");
     expect(screen.getByText("Only the first 1000 folders are shown. Type in the filter to find the others.")).toBeTruthy();
+  });
+
+  it("opens a folder that only contains a library, and offers the folders beside it", async () => {
+    libraryPaths = ["/media/media/movies"];
+    listings[""] = listings["/media"] = {
+      ...root,
+      folders: [folder("media", "/media", { hasSubfolders: true, inUse: true })],
+      subfolders: 1,
+      truncated: false,
+    };
+    listings["/media/media"] = {
+      path: "/media/media",
+      parent: "/media",
+      folders: [folder("movies", "/media/media", { inUse: true }), folder("tv", "/media/media")],
+      videoFiles: 0,
+      subfolders: 2,
+      truncated: false,
+    };
+    listings["/media/media/tv"] = { path: "/media/media/tv", parent: "/media/media", folders: [], videoFiles: 4, subfolders: 0, truncated: false };
+    const { user, onChoose } = renderBrowser();
+    const media = (await screen.findByRole("button", { name: /^media/ })) as HTMLButtonElement;
+    await waitFor(() => expect(requested).toContain(""));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(media.disabled).toBe(false);
+    expect(within(media).queryByText("In use")).toBeNull();
+    expect(media.querySelector(".folder-more")).not.toBeNull();
+    await user.click(media);
+    // The library itself can't be opened; the folder beside it can.
+    const movies = (await screen.findByRole("button", { name: /^movies/ })) as HTMLButtonElement;
+    expect(movies.disabled).toBe(true);
+    expect(movies.textContent).toContain("In use");
+    // /media/media contains the library: not choosable itself.
+    expect((screen.getByRole("button", { name: "Use this folder" }) as HTMLButtonElement).disabled).toBe(true);
+    await user.click(screen.getByRole("button", { name: /^tv/ }));
+    await screen.findByText("0 folders · 4 video files here");
+    const useThis = screen.getByRole("button", { name: "Use this folder" }) as HTMLButtonElement;
+    expect(useThis.disabled).toBe(false);
+    await user.click(useThis);
+    expect(onChoose).toHaveBeenCalledWith("/media/media/tv");
+  });
+
+  it("can't open a folder inside a library", async () => {
+    // Started inside the library (stored with a trailing slash).
+    libraryPaths = ["/media/films/"];
+    renderBrowser("/media/films");
+    const alien = (await screen.findByRole("button", { name: /Alien \(1979\)/ })) as HTMLButtonElement;
+    await waitFor(() => expect(alien.disabled).toBe(true));
+    expect(alien.textContent).toContain("In use");
+  });
+
+  it("keeps the server's in-use folders closed while the libraries are unknown", async () => {
+    libraryPaths = undefined;
+    renderBrowser();
+    await screen.findByRole("button", { name: /^films/ });
+    await new Promise((r) => setTimeout(r, 20));
+    expect((screen.getByRole("button", { name: /^kids/ }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("marks folders that have subfolders", async () => {
