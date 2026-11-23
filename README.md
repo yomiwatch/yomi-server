@@ -562,10 +562,13 @@ previous result stays). `lastScanResult` is `{added, updated, removed, problems}
 - `hardware` is the last hardware test (`kind` `vaapi`, `qsv`, `nvenc` or `cpu`;
   `speed4K` × realtime, `0` = unknown) with `mode` from the settings (`auto` or `cpu`); it
   is `null` while the hardware test at startup still runs (`hardwareTesting` is then
-  `true`).
+  `true`; playback meanwhile uses the result stored at the previous start). `POST
+  /hardware/test` during that time ends it: its result counts and the startup test's later
+  result is dropped.
 - `connect` is `null` without Yomi Connect. `state` is `not_set_up` while no address is set
-  up (`addressMode` `unset`, or `custom` without a usable URL; then there are no Yomi
-  Connect problems and the other fields are empty), `starting` while the server registers,
+  up (`addressMode` `unset`, `custom` without a usable URL, or a change of address that
+  failed and could not restore the previous one; then there are no Yomi Connect problems
+  and the other fields are empty), `starting` while the server registers,
   `registered` once it is registered (check `certificateExpiresAt` for the certificate)
   and `error` while `lastError` is set. `address` is the address last set at Yomi
   Connect (`<ip>:<port>` or the custom URL), `hostname` the server's name

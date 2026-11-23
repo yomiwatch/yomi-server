@@ -24,18 +24,22 @@ import (
 
 // fakeService stands in for connect.Service.
 type fakeService struct {
-	cfg     config.Config
-	tlsCfg  *tls.Config
-	mu      sync.Mutex
-	started bool
-	tlsAsk  bool
-	ctx     context.Context
-	waited  bool
+	cfg      config.Config
+	startErr error
+	tlsCfg   *tls.Config
+	mu       sync.Mutex
+	started  bool
+	tlsAsk   bool
+	ctx      context.Context
+	waited   bool
 }
 
 func (f *fakeService) StartBackground(ctx context.Context) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.startErr != nil {
+		return f.startErr
+	}
 	f.started, f.ctx = true, ctx
 	return nil
 }
@@ -69,6 +73,7 @@ type controllerEnv struct {
 	addr      string // address the TV listener got last
 	listenErr error
 	tlsSrv    *httptest.Server
+	failURL   string // StartBackground fails for a service with this custom URL
 }
 
 func newControllerEnv(t *testing.T) *controllerEnv {
@@ -83,6 +88,9 @@ func newControllerEnv(t *testing.T) *controllerEnv {
 		func(cfg config.Config) connectService {
 			s := &fakeService{cfg: cfg, tlsCfg: ts.TLS.Clone()}
 			e.mu.Lock()
+			if e.failURL != "" && cfg.CustomURL == e.failURL {
+				s.startErr = errors.New("identity unreadable")
+			}
 			e.services = append(e.services, s)
 			e.mu.Unlock()
 			return s
@@ -285,6 +293,19 @@ func TestResolveAddressMode(t *testing.T) {
 	if m, err := resolveAddressMode(ctx, d, dir, ""); err != nil || m != httpapi.AddressCustom {
 		t.Fatalf("custom URL: %q, %v", m, err)
 	}
+	// A stored custom URL that is not valid does not make it custom: a
+	// registered server stays on connect, an unregistered one is unset.
+	d, dir = testDB(t), t.TempDir()
+	os.WriteFile(filepath.Join(dir, "identity.json"), []byte(`{"id":"srv1"}`), 0o600)
+	d.Exec(`INSERT INTO settings(key, value) VALUES('custom_url', 'http://insecure.example.com')`)
+	if m, err := resolveAddressMode(ctx, d, dir, ""); err != nil || m != httpapi.AddressConnect {
+		t.Fatalf("registered, rejected URL: %q, %v", m, err)
+	}
+	d, dir = testDB(t), t.TempDir()
+	d.Exec(`INSERT INTO settings(key, value) VALUES('custom_url', 'http://insecure.example.com')`)
+	if m, err := resolveAddressMode(ctx, d, dir, ""); err != nil || m != httpapi.AddressUnset {
+		t.Fatalf("unregistered, rejected URL: %q, %v", m, err)
+	}
 	// Only a key, never registered: unset.
 	d, dir = testDB(t), t.TempDir()
 	os.WriteFile(filepath.Join(dir, "identity.key"), []byte("x"), 0o600)
@@ -296,5 +317,59 @@ func TestResolveAddressMode(t *testing.T) {
 	d.Exec(`INSERT INTO settings(key, value) VALUES('address_mode', 'bogus')`)
 	if m, err := resolveAddressMode(ctx, d, dir, ""); err != nil || m != httpapi.AddressUnset {
 		t.Fatalf("bogus: %q, %v", m, err)
+	}
+}
+
+// After Stop (shutdown) nothing starts again.
+func TestAddressControllerAfterStop(t *testing.T) {
+	e := newControllerEnv(t)
+	e.c.Stop(context.Background())
+	if err := e.c.ApplyAddress(httpapi.AddressConnect, ""); err == nil {
+		t.Fatal("apply after Stop succeeded")
+	}
+	if e.count() != 0 || e.c.Running() {
+		t.Fatal("started after Stop")
+	}
+}
+
+// A failed switch restores the previous mode.
+func TestAddressControllerFailedSwitchRestores(t *testing.T) {
+	e := newControllerEnv(t)
+	if err := e.c.ApplyAddress(httpapi.AddressConnect, ""); err != nil {
+		t.Fatal(err)
+	}
+	e.mu.Lock()
+	e.failURL = "https://bad.example.com"
+	e.mu.Unlock()
+	if err := e.c.ApplyAddress(httpapi.AddressCustom, "https://bad.example.com"); err == nil {
+		t.Fatal("expected an error")
+	}
+	if !e.c.Running() || e.count() != 3 || e.service(2).cfg.CustomURL != "" {
+		t.Fatalf("previous mode not restored: running %v, %d services", e.c.Running(), e.count())
+	}
+	if body, err := e.get(t, true); err != nil || body != "tv" {
+		t.Fatalf("https TV API after restore: %q, %v", body, err)
+	}
+	// When the previous mode cannot start again either, nothing runs.
+	e.mu.Lock()
+	e.failURL = ""
+	e.mu.Unlock()
+	if err := e.c.ApplyAddress(httpapi.AddressCustom, "https://a.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	e.mu.Lock()
+	e.failURL = "https://a.example.com" // the restore fails too
+	e.mu.Unlock()
+	e.c.newService = func(cfg config.Config) connectService {
+		return &fakeService{cfg: cfg, startErr: errors.New("broken")}
+	}
+	if err := e.c.ApplyAddress(httpapi.AddressConnect, ""); err == nil {
+		t.Fatal("expected an error")
+	}
+	if e.c.Running() {
+		t.Fatal("still running after a failed restore")
+	}
+	if _, err := e.get(t, false); err == nil {
+		t.Fatal("TV API still open")
 	}
 }

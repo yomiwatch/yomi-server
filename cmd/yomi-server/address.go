@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/yomiwatch/yomi-connect/protocol"
 	"github.com/yomiwatch/yomi-server/internal/config"
 	"github.com/yomiwatch/yomi-server/internal/connect"
 	"github.com/yomiwatch/yomi-server/internal/httpapi"
@@ -24,8 +25,9 @@ import (
 // resolveAddressMode returns the address mode to start with. With
 // YOMI_CUSTOM_URL (env) it is always custom. Otherwise the address_mode
 // setting; when that is missing (a fresh install or an upgrade from
-// before address modes) it is derived and stored: custom when a custom URL
-// is stored (such servers were registered with Connect too), connect when
+// before address modes) it is derived and stored: custom when a valid
+// custom URL is stored (such servers were registered with Connect too;
+// a rejected one never took effect, so it does not count), connect when
 // the server is registered with Yomi Connect, otherwise unset.
 func resolveAddressMode(ctx context.Context, d *sql.DB, configDir, env string) (string, error) {
 	if env != "" {
@@ -45,7 +47,7 @@ func resolveAddressMode(ctx context.Context, d *sql.DB, configDir, env string) (
 		return "", fmt.Errorf("read setting custom_url: %w", err)
 	}
 	mode := httpapi.AddressUnset
-	if strings.TrimSpace(customURL) != "" {
+	if u := strings.TrimSpace(customURL); u != "" && protocol.ValidCustomURL(u, connect.Zone) == nil {
 		mode = httpapi.AddressCustom
 	} else if id, err := connect.StoredID(configDir); err != nil {
 		return "", err
@@ -86,6 +88,7 @@ type addressController struct {
 	onConnect func()
 
 	applyMu sync.Mutex // serialises ApplyAddress and Stop
+	stopped bool       // under applyMu: Stop was called
 
 	mu      sync.RWMutex
 	tv      *tvRun      // nil while no address is set up
@@ -119,6 +122,9 @@ func newAddressController(ctx context.Context, cfg config.Config, log *slog.Logg
 func (c *addressController) ApplyAddress(mode, customURL string) error {
 	c.applyMu.Lock()
 	defer c.applyMu.Unlock()
+	if c.stopped {
+		return errors.New("the server is stopping")
+	}
 	active := mode == httpapi.AddressConnect || (mode == httpapi.AddressCustom && customURL != "")
 	if mode != httpapi.AddressCustom {
 		customURL = ""
@@ -154,22 +160,37 @@ func (c *addressController) ApplyAddress(mode, customURL string) error {
 		c.mu.Unlock()
 	}
 	c.stopService()
+	err := c.startService(tv, mode, customURL)
+	if err == nil {
+		return nil
+	}
+	// A local failure (identity, database): back to the previous mode, or
+	// nothing at all.
+	if cur != nil {
+		if rerr := c.startService(tv, cur.mode, cur.customURL); rerr == nil {
+			c.log.Warn("changing the address failed; the previous address stays", "err", err)
+			return err
+		}
+	}
+	c.stopLocked(context.Background())
+	return err
+}
 
+// startService starts a Connect service for mode on the open TV port tv;
+// c.applyMu is locked and no service runs.
+func (c *addressController) startService(tv *tvRun, mode, customURL string) error {
 	scfg := c.cfg
 	scfg.CustomURL = customURL
 	svc := c.newService(scfg)
 	ctx, cancel := context.WithCancel(c.ctx)
-	// A local failure (identity, database) leaves nothing running.
 	if err := svc.StartBackground(ctx); err != nil {
 		cancel()
-		c.stopLocked(context.Background())
 		return fmt.Errorf("start yomi connect: %w", err)
 	}
 	tlsCfg, err := svc.TLSConfig(ctx) // nil with a custom URL
 	if err != nil {
 		cancel()
 		svc.Wait()
-		c.stopLocked(context.Background())
 		return fmt.Errorf("start certificate management: %w", err)
 	}
 	tv.l.tls.Store(tlsCfg)
@@ -189,12 +210,21 @@ func (c *addressController) ApplyAddress(mode, customURL string) error {
 	return nil
 }
 
-// Stop closes the TV port and stops Connect (at shutdown); ctx limits how
-// long running TV requests get to finish.
+// Stop closes the TV port and stops Connect for good (at shutdown); a
+// later ApplyAddress fails. ctx limits how long running TV requests get to
+// finish.
 func (c *addressController) Stop(ctx context.Context) {
 	c.applyMu.Lock()
 	defer c.applyMu.Unlock()
+	c.stopped = true
 	c.stopLocked(ctx)
+}
+
+// Running reports whether an address is in effect (a Connect service
+// runs). A failed switch that could not restore the previous mode leaves
+// nothing running; GET /status then reports not set up.
+func (c *addressController) Running() bool {
+	return c.current() != nil
 }
 
 // stopLocked: c.applyMu is locked.

@@ -77,13 +77,18 @@ func TestGzipTextAssets(t *testing.T) {
 
 func TestGzipOnlyWhenAccepted(t *testing.T) {
 	h := newHandler(gzipFS)
-	for _, ae := range []string{"", "br", "gzip;q=0", "identity"} {
+	for _, ae := range []string{"", "br", "gzip;q=0", "identity", "*;q=0", "GZIP;Q=0", "gzip;q=0, *", "br, gzip; q=0.000"} {
 		w := getWith(h, "/admin/assets/index-abc1.js", ae)
 		if w.Header().Get("Content-Encoding") != "" || w.Body.String() != bigJS {
 			t.Errorf("%q: encoding %q", ae, w.Header().Get("Content-Encoding"))
 		}
 		if v := w.Header().Get("Vary"); v != "Accept-Encoding" {
 			t.Errorf("%q: Vary = %q", ae, v)
+		}
+	}
+	for _, ae := range []string{"*", "*;q=0, gzip", "gzip;q=0.5", "deflate, gzip"} {
+		if w := getWith(h, "/admin/assets/index-abc1.js", ae); w.Header().Get("Content-Encoding") != "gzip" {
+			t.Errorf("%q: not gzipped", ae)
 		}
 	}
 	// Already compressed formats are sent as they are.

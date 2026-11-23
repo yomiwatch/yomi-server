@@ -189,10 +189,11 @@ func (s *Service) TLSConfig(ctx context.Context) (*tls.Config, error) {
 			cfg.OnEvent = certEventHandler(s.opt.Events, cfg.Storage.Load, s.log)
 		}
 		s.certCfg, s.certCache, s.acmeCtx = cfg, cache, ctx
-		go func() {
+		// Under s.wg, so Wait also waits for the cache to stop.
+		s.wg.Go(func() {
 			<-ctx.Done()
 			cache.Stop()
-		}()
+		})
 		s.startACMELocked()
 	}
 	tc := s.certCfg.TLSConfig()

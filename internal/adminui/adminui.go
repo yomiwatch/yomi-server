@@ -123,24 +123,33 @@ func (c *gzipCache) get(name string, b []byte) []byte {
 	return c.m[name]
 }
 
-// acceptsGzip reports whether Accept-Encoding allows gzip (q > 0).
+// acceptsGzip reports whether Accept-Encoding allows gzip: an explicit
+// gzip with q > 0, or else a * with q > 0. q=0 means "not acceptable".
 func acceptsGzip(r *http.Request) bool {
+	gzipQ, starQ := -1.0, -1.0 // -1: not mentioned
 	for _, part := range strings.Split(strings.Join(r.Header.Values("Accept-Encoding"), ","), ",") {
 		coding, params, _ := strings.Cut(strings.TrimSpace(part), ";")
-		if c := strings.ToLower(strings.TrimSpace(coding)); c != "gzip" && c != "*" {
-			continue
-		}
 		q := 1.0
 		for _, p := range strings.Split(params, ";") {
 			if k, v, ok := strings.Cut(strings.TrimSpace(p), "="); ok && strings.EqualFold(strings.TrimSpace(k), "q") {
-				if f, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil {
-					q = f
+				f, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+				if err != nil {
+					f = 0 // an unreadable weight is not a yes
 				}
+				q = f
 			}
 		}
-		return q > 0
+		switch strings.ToLower(strings.TrimSpace(coding)) {
+		case "gzip", "x-gzip":
+			gzipQ = max(gzipQ, q)
+		case "*":
+			starQ = max(starQ, q)
+		}
 	}
-	return false
+	if gzipQ >= 0 {
+		return gzipQ > 0
+	}
+	return starQ > 0
 }
 
 // serveFileGzip serves name from fsys; text formats gzipped (from gz)

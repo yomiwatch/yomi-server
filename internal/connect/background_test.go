@@ -2,8 +2,11 @@ package connect
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/caddyserver/certmagic"
 )
 
 // StartBackground returns at once (even when Yomi Connect hangs), makes
@@ -15,6 +18,14 @@ func TestStartBackground(t *testing.T) {
 	release := make(chan struct{})
 	e.fake.set(func(f *fakeConnect) { f.hold = release })
 	s := e.service(Options{})
+	var managed []string
+	var mmu sync.Mutex
+	s.manage = func(_ context.Context, _ *certmagic.Config, names []string) error {
+		mmu.Lock()
+		managed = append(managed, names...)
+		mmu.Unlock()
+		return nil
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	start := time.Now()
 	if err := s.StartBackground(ctx); err != nil {
@@ -31,6 +42,11 @@ func TestStartBackground(t *testing.T) {
 	}
 	close(release)
 	waitFor(t, "registration", func() bool { return s.Status().Registered })
+	waitFor(t, "certificate management", func() bool {
+		mmu.Lock()
+		defer mmu.Unlock()
+		return len(managed) == 1 && managed[0] == "srv1.s.yomi.watch"
+	})
 	cancel()
 	done := make(chan struct{})
 	go func() { s.Wait(); close(done) }()

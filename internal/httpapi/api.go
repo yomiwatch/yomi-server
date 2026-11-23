@@ -148,8 +148,9 @@ type Config struct {
 	SubtitleDir    string                                // cache for WebVTT, e.g. <TranscodeDir>/subs
 	AdminHosts     []string                              // extra allowed Host names for the admin API
 
-	// HardwarePending: the first hardware test still runs (Hardware is not
-	// known yet); SetHardware ends it.
+	// HardwarePending: the first hardware test still runs; Hardware is
+	// then the stored result of an earlier start (or zero) and /status
+	// shows none. FirstHardware or a retest ends it.
 	HardwarePending bool
 
 	MaxTranscodesEnv int    // YOMI_MAX_TRANSCODES when set in the environment, else 0
@@ -196,7 +197,9 @@ type API struct {
 	hardware hw.Hardware
 	plays    map[string]*playRecord
 	// hardwarePending (under mu): the first hardware test still runs.
+	// hwMu serialises storing a hardware result with using it.
 	hardwarePending bool
+	hwMu            sync.Mutex
 	// addr (under mu) is the address in effect; addrMu serialises
 	// changing it (applying can take a moment).
 	addr   address
@@ -284,12 +287,25 @@ func (a *API) TMDBKey() string {
 	return a.cfg.BuiltinTMDBKey
 }
 
-// SetHardware stores the result of the first hardware test (and ends
-// HardwarePending).
-func (a *API) SetHardware(h hw.Hardware) {
+// FirstHardware stores and uses the result of the hardware test at
+// startup (and ends HardwarePending), unless a retest already ended it;
+// it reports whether h was used. Storing failures are logged.
+func (a *API) FirstHardware(ctx context.Context, h hw.Hardware) bool {
+	a.hwMu.Lock()
+	defer a.hwMu.Unlock()
+	a.mu.Lock()
+	pending := a.hardwarePending
+	a.mu.Unlock()
+	if !pending {
+		return false
+	}
+	if err := hw.Save(ctx, a.db, h); err != nil {
+		a.log.Warn("storing hardware failed", "err", err)
+	}
 	a.mu.Lock()
 	a.hardware, a.hardwarePending = h, false
 	a.mu.Unlock()
+	return true
 }
 
 func (a *API) address() address {

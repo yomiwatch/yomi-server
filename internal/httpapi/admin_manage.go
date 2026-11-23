@@ -636,22 +636,23 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 			set[settingMaxTranscodes] = strconv.Itoa(n)
 		}
 	}
+	// The address is applied live first; if storing then fails, that is
+	// undone, so what runs and what is stored agree.
+	var undo func()
 	if b.AddressMode != nil || b.CustomURL != nil {
-		if !a.applyAddress(w, r, b.AddressMode, b.CustomURL) {
+		a.addrMu.Lock()
+		defer a.addrMu.Unlock()
+		var ok bool
+		if undo, ok = a.applyAddress(w, r, b.AddressMode, b.CustomURL); !ok {
 			return
 		}
 	}
-	for k, v := range set {
-		if err := a.setSetting(r.Context(), k, v); err != nil {
-			a.internal(w, err)
-			return
+	if err := a.storeSettings(r.Context(), set, clearMax); err != nil {
+		if undo != nil {
+			undo()
 		}
-	}
-	if clearMax {
-		if _, err := a.db.ExecContext(r.Context(), `DELETE FROM settings WHERE key = ?`, settingMaxTranscodes); err != nil {
-			a.internal(w, err)
-			return
-		}
+		a.internal(w, err)
+		return
 	}
 	if b.MaxTranscodes != nil {
 		n, _ := a.effectiveMaxTranscodes(r.Context())
@@ -660,16 +661,37 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, a.currentSettings(r))
 }
 
+// storeSettings writes set (and removes max_transcodes with clearMax) in
+// one transaction: all or nothing.
+func (a *API) storeSettings(ctx context.Context, set map[string]string, clearMax bool) error {
+	tx, err := a.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for k, v := range set {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO settings(key, value) VALUES(?, ?)
+			ON CONFLICT(key) DO UPDATE SET value = excluded.value`, k, v); err != nil {
+			return err
+		}
+	}
+	if clearMax {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM settings WHERE key = ?`, settingMaxTranscodes); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 // applyAddress puts a changed address mode or custom URL into effect
-// (validated already; nil means unchanged), before it is stored. It
-// answers the request and returns false on an error. With
-// YOMI_CUSTOM_URL nothing changes.
-func (a *API) applyAddress(w http.ResponseWriter, r *http.Request, mode, customURL *string) bool {
-	a.addrMu.Lock()
-	defer a.addrMu.Unlock()
+// (validated already; nil means unchanged), before it is stored; a.addrMu
+// is locked. It answers the request and returns false on an error; on
+// success undo (nil when nothing changed) restores the previous address.
+// With YOMI_CUSTOM_URL nothing changes.
+func (a *API) applyAddress(w http.ResponseWriter, r *http.Request, mode, customURL *string) (undo func(), ok bool) {
 	cur := a.address()
 	if cur.source == "env" {
-		return true
+		return nil, true
 	}
 	next := address{mode: cur.mode}
 	if mode != nil {
@@ -684,27 +706,40 @@ func (a *API) applyAddress(w http.ResponseWriter, r *http.Request, mode, customU
 		}
 		if u == "" {
 			writeError(w, http.StatusBadRequest, apierr.CodeInvalidCustomURL, "an own address needs a custom URL")
-			return false
+			return nil, false
 		}
 		next.customURL, next.source = u, "setting"
 	}
 	if next == cur {
-		return true
+		return nil, true
 	}
+	if err := a.setAddress(next); err != nil {
+		if errors.Is(err, ErrTVPortInUse) {
+			writeError(w, http.StatusConflict, apierr.CodeTVPortInUse, err.Error())
+		} else {
+			a.internal(w, err)
+		}
+		return nil, false
+	}
+	return func() {
+		if err := a.setAddress(cur); err != nil {
+			a.log.Error("restoring the previous address failed", "err", err)
+		}
+	}, true
+}
+
+// setAddress applies ad live (through cfg.Address) and makes it the
+// address in effect.
+func (a *API) setAddress(ad address) error {
 	if a.cfg.Address != nil {
-		if err := a.cfg.Address.ApplyAddress(next.mode, next.customURL); err != nil {
-			if errors.Is(err, ErrTVPortInUse) {
-				writeError(w, http.StatusConflict, apierr.CodeTVPortInUse, err.Error())
-			} else {
-				a.internal(w, err)
-			}
-			return false
+		if err := a.cfg.Address.ApplyAddress(ad.mode, ad.customURL); err != nil {
+			return err
 		}
 	}
 	a.mu.Lock()
-	a.addr = next
+	a.addr = ad
 	a.mu.Unlock()
-	return true
+	return nil
 }
 
 // hardwareRetestTimeout caps "Test hardware again"; a variable for tests.
@@ -725,13 +760,16 @@ func (a *API) retestHardware(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusGatewayTimeout, apierr.CodeHardwareTestTimeout, "the hardware test took too long; the previous setting stays in use")
 		return
 	}
+	a.hwMu.Lock()
 	if err := hw.Save(ctx, a.db, h); err != nil {
+		a.hwMu.Unlock()
 		a.internal(w, err)
 		return
 	}
 	a.mu.Lock()
-	a.hardware = h
+	a.hardware, a.hardwarePending = h, false // a retest also ends the first test
 	a.mu.Unlock()
+	a.hwMu.Unlock()
 	a.event(ctx, events.Event{Kind: events.KindHardwareTested, Data: map[string]any{"kind": h.Kind}})
 	writeJSON(w, http.StatusOK, h)
 }
@@ -1018,7 +1056,11 @@ func (a *API) status(w http.ResponseWriter, r *http.Request) {
 	if a.TMDBKey() == "" {
 		out.Problems = append(out.Problems, problemNoTMDBKey)
 	}
-	if ad := a.address(); a.cfg.Connect != nil && !ad.active() {
+	ad := a.address()
+	if r, ok := a.cfg.Address.(interface{ Running() bool }); ok && !r.Running() {
+		ad = address{mode: AddressUnset} // a failed switch left nothing running
+	}
+	if a.cfg.Connect != nil && !ad.active() {
 		// Not set up: Yomi Connect is not used, so nothing is a problem.
 		out.Connect = &statusConnectJSON{State: connectNotSetUp}
 	} else if a.cfg.Connect != nil {

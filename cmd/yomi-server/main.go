@@ -147,6 +147,12 @@ func run(cfg config.Config, log *slog.Logger) error {
 		}
 	}
 
+	// Until the test below is done, playback uses the result of the last start.
+	storedHW, _, err := hw.Load(ctx, database)
+	if err != nil {
+		log.Warn("reading the stored hardware failed", "err", err)
+	}
+
 	imgStore := images.New(filepath.Join(cfg.ConfigDir, "images"))
 	var api *httpapi.API // the key function is only called after New
 	tmdbClient := tmdb.New(func() string { return api.TMDBKey() }, "", "")
@@ -158,7 +164,7 @@ func run(cfg config.Config, log *slog.Logger) error {
 	api = httpapi.New(httpapi.Config{
 		DB: database, Auth: authSvc, Player: httpapi.NewManagerPlayer(mgr), Connect: addr,
 		Scanner: scanner, Matcher: matcher, Search: tmdbClient, Images: imgStore, Events: eventLog,
-		HardwarePending: true, TranscodeDir: cfg.TranscodeDir,
+		Hardware: storedHW, HardwarePending: true, TranscodeDir: cfg.TranscodeDir,
 		MaxTranscodesEnv: envMaxTranscodes(cfg.MaxTranscodes),
 		RetestHardware: func(ctx context.Context) hw.Hardware {
 			return hw.Detect(ctx, cfg.FFmpeg, hw.DefaultRunner)
@@ -209,10 +215,10 @@ func run(cfg config.Config, log *slog.Logger) error {
 		if ctx.Err() != nil { // stopped during the test: store nothing
 			return
 		}
-		if err := hw.Save(ctx, database, hardware); err != nil {
-			log.Warn("storing hardware failed", "err", err)
+		if !api.FirstHardware(ctx, hardware) { // stores it
+			log.Info("hardware test at startup ignored: tested again in the meantime")
+			return
 		}
-		api.SetHardware(hardware)
 		log.Info("hardware", "kind", hardware.Kind, "device", hardware.Device, "h264", hardware.H264,
 			"hevc", hardware.HEVC, "tonemap", hardware.Tonemap, "speed4K", hardware.Speed4K)
 	})
@@ -230,10 +236,11 @@ func run(cfg config.Config, log *slog.Logger) error {
 
 	shutCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	addr.Stop(shutCtx)
+	// The admin server first, so no address change starts during shutdown.
 	if err := adminSrv.Shutdown(shutCtx); err != nil {
 		log.Warn("stopping server", "address", adminSrv.Addr, "err", err)
 	}
+	addr.Stop(shutCtx)
 	mgr.Close() // stops all ffmpeg processes
 	api.Wait()
 	bg.Wait()

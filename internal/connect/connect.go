@@ -153,8 +153,9 @@ func (s *Service) StartBackground(ctx context.Context) error {
 	return nil
 }
 
-// Wait waits until the background work of Start or StartBackground has
-// stopped (after its ctx was cancelled).
+// Wait waits until the background work of Start or StartBackground (and
+// the certificate cache of TLSConfig) has stopped, after its ctx was
+// cancelled.
 func (s *Service) Wait() { s.wg.Wait() }
 
 // begin loads the identity and the stored TMDB key and marks the service

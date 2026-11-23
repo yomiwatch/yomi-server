@@ -16,9 +16,16 @@ import (
 
 // fakeAddress records ApplyAddress calls.
 type fakeAddress struct {
-	mu    sync.Mutex
-	calls []string // "mode url"
-	err   error
+	mu      sync.Mutex
+	calls   []string // "mode url"
+	err     error
+	stopped bool // Running reports false
+}
+
+func (f *fakeAddress) Running() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return !f.stopped
 }
 
 func (f *fakeAddress) ApplyAddress(mode, customURL string) error {
@@ -148,7 +155,7 @@ func TestStatusHardwareTesting(t *testing.T) {
 	if !s.HardwareTesting || s.Hardware != nil {
 		t.Fatalf("while testing: %+v", s)
 	}
-	e.api.SetHardware(hw.Hardware{Kind: "vaapi", H264: true})
+	e.api.FirstHardware(t.Context(), hw.Hardware{Kind: "vaapi", H264: true})
 	s = e.addressStatus()
 	if s.HardwareTesting || s.Hardware == nil || s.Hardware.Kind != "vaapi" {
 		t.Fatalf("after test: %+v", s)
@@ -303,4 +310,70 @@ func mustRequest(t *testing.T, remote, xff string) *http.Request {
 	r.RemoteAddr = remote
 	r.Header.Set("X-Forwarded-For", xff)
 	return r
+}
+
+// When the address applier has nothing running (a failed switch it could
+// not undo), /status says not set up instead of "starting".
+func TestStatusNotRunningIsNotSetUp(t *testing.T) {
+	f := &fakeAddress{stopped: true}
+	e := newEnv(t, withAddress("connect", f))
+	e.connect.status = connect.ConnectStatus{}
+	s := e.addressStatus()
+	if s.Connect == nil || s.Connect.State != "not_set_up" || connectProblem(s.Problems) {
+		t.Fatalf("status = %+v", s)
+	}
+}
+
+// When storing fails after the live apply, the apply is undone, so memory
+// and database agree.
+func TestSettingsAddressModeStoreFailureRollsBack(t *testing.T) {
+	f := &fakeAddress{}
+	e := newEnv(t, withAddress("unset", f))
+	e.setupAdmin() // writes server_name itself
+	for _, op := range []string{"INSERT", "UPDATE"} {
+		if _, err := e.db.Exec(`CREATE TRIGGER fail_` + op + ` BEFORE ` + op + ` ON settings
+			WHEN NEW.key = 'server_name' BEGIN SELECT RAISE(ABORT, 'boom'); END`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := e.adminDo("PUT", "/settings", map[string]any{"addressMode": "connect", "serverName": "Den"})
+	wantStatus(t, w, http.StatusInternalServerError)
+	if got, want := f.applied(), []string{"connect", "unset"}; !slices.Equal(got, want) {
+		t.Fatalf("applied %q, want %q", got, want)
+	}
+	if s := decodeBody[addressSettingsResp](t, e.adminDo("GET", "/settings", nil)); s.AddressMode != "unset" {
+		t.Fatalf("mode = %s", s.AddressMode)
+	}
+	var n int
+	e.db.QueryRow(`SELECT COUNT(*) FROM settings WHERE key = 'address_mode'`).Scan(&n)
+	if n != 0 {
+		t.Fatal("address_mode stored although the save failed")
+	}
+}
+
+// A retest while the first test is pending ends it, and the first test's
+// later result does not overwrite the retest (in memory or stored).
+func TestRetestWhileFirstHardwareTestPending(t *testing.T) {
+	stored := hw.Hardware{Kind: "qsv", H264: true}
+	e := newEnv(t, func(c *Config) { c.Hardware, c.HardwarePending = stored, true })
+	// Playback meanwhile uses the stored result of an earlier start.
+	if got := e.api.currentHardware(); got.Kind != "qsv" {
+		t.Fatalf("hardware while pending = %+v", got)
+	}
+	wantStatus(t, e.adminDo("POST", "/hardware/test", map[string]string{}), http.StatusOK)
+	s := e.addressStatus()
+	if s.HardwareTesting || s.Hardware == nil || s.Hardware.Kind != "vaapi" {
+		t.Fatalf("after retest: %+v", s)
+	}
+	if e.api.FirstHardware(t.Context(), hw.Hardware{Kind: "cpu"}) {
+		t.Fatal("first result applied after a retest")
+	}
+	if got := e.api.currentHardware(); got.Kind != "vaapi" {
+		t.Fatalf("overwritten: %+v", got)
+	}
+	var saved string
+	e.db.QueryRow(`SELECT value FROM settings WHERE key = 'hardware'`).Scan(&saved)
+	if !strings.Contains(saved, "vaapi") {
+		t.Fatalf("stored = %q", saved)
+	}
 }
