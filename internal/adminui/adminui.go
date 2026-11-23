@@ -27,8 +27,12 @@ const (
 
 // Handler serves /admin/assets/* from dist/assets (hashed names, cached for
 // a year) and dist/index.html (revalidated every time) for every other path
-// under /admin/, so the app's client-side routes work on reload. The
-// caller keeps /admin/api/ away from it.
+// under /admin/ without a file extension, so the app's client-side routes
+// work on reload. A path with an extension is a file: served from the top
+// of dist when it is there, a 404 otherwise (no index page for a missing
+// favicon.ico). Paths with dot segments (also percent-encoded ones, which
+// the mux does not clean) are a 404. The caller keeps /admin/api/ away
+// from it.
 func Handler() http.Handler {
 	sub, err := fs.Sub(dist, "dist")
 	if err != nil {
@@ -51,6 +55,19 @@ func newHandler(fsys fs.FS) http.Handler {
 		rel := strings.TrimPrefix(r.URL.Path, Prefix)
 		if rel == assetsDir || strings.HasPrefix(rel, assetsDir+"/") {
 			serveAsset(w, r, fsys, rel)
+			return
+		}
+		if trimmed := strings.TrimSuffix(rel, "/"); trimmed != "" && !fs.ValidPath(trimmed) {
+			http.NotFound(w, r)
+			return
+		}
+		if path.Ext(rel) != "" {
+			// A file. Only the top of dist: anything deeper is an asset.
+			if strings.Contains(rel, "/") {
+				http.NotFound(w, r)
+				return
+			}
+			serveFile(w, r, fsys, rel, "no-cache")
 			return
 		}
 		serveFile(w, r, fsys, "index.html", "no-cache")
