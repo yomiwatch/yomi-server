@@ -9,7 +9,9 @@ import type { NavKey } from "./components/Nav";
 import Spinner from "./components/Spinner";
 import { errorText, t } from "./i18n";
 import Account from "./pages/Account";
+import Administrators from "./pages/Administrators";
 import AppPage from "./pages/AppPage";
+import Devices from "./pages/Devices";
 import ForcePassword from "./pages/ForcePassword";
 import Libraries from "./pages/Libraries";
 import Overview from "./pages/Overview";
@@ -125,8 +127,8 @@ export default function AppRouter() {
       <Route path="/" component={Overview} />
       <Route path="/libraries" component={Libraries} />
       <Route path="/profiles" component={Profiles} />
-      <Route path="/administrators" component={() => <Placeholder nav="administrators" />} />
-      <Route path="/devices" component={() => <Placeholder nav="devices" />} />
+      <Route path="/administrators" component={Administrators} />
+      <Route path="/devices" component={Devices} />
       <Route path="/settings" component={() => <Placeholder nav="settings" />} />
       <Route path="/account" component={Account} />
       <Route path="*" component={() => <Navigate href="/" />} />

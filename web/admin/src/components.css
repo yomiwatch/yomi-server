@@ -2110,3 +2110,119 @@
 .btn-danger:disabled {
   color: var(--muted);
 }
+
+/* --- administrators and devices --- */
+
+.admin-list,
+.device-list {
+  list-style: none;
+  margin: 0;
+}
+
+.admin-row,
+.device-row {
+  flex-wrap: nowrap;
+}
+
+.admin-avatar {
+  width: 40px;
+  height: 40px;
+  font-size: 16px;
+}
+
+.admin-row .row-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  overflow-wrap: anywhere;
+}
+
+.admin-self {
+  text-align: right;
+}
+
+.device-icon {
+  flex: 0 0 auto;
+  color: var(--muted);
+}
+
+.device-row .row-title {
+  overflow-wrap: anywhere;
+}
+
+.device-row .chip {
+  margin-top: 4px;
+}
+
+.device-state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  min-width: 0;
+}
+
+.device-watching {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ok);
+}
+
+.device-problems {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  color: var(--danger);
+}
+
+/* The temporary password with its Copy button. */
+.temp-password {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.temp-password-field {
+  flex: 1;
+  min-width: 0;
+}
+
+.temp-password-field .input {
+  font-size: 16px;
+  letter-spacing: 0.02em;
+}
+
+.temp-password-status:empty {
+  display: none;
+}
+
+@media (max-width: 759.98px) {
+  .admin-row,
+  .device-row {
+    flex-wrap: wrap;
+  }
+
+  .admin-row .row-main,
+  .device-row .row-main {
+    flex: 1 1 calc(100% - 60px);
+  }
+
+  .device-state {
+    align-items: flex-start;
+    flex-basis: 100%;
+  }
+
+  .admin-self {
+    text-align: left;
+  }
+
+  .temp-password {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
