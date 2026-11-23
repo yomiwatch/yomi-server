@@ -400,11 +400,14 @@ func (s *Scanner) updateFile(ctx context.Context, libKind string, k knownFile, f
 }
 
 // refreshStatus sets an item's status to 'problem' while one of its files
-// has a problem, and to base otherwise.
+// has a problem, and to base otherwise. A base of 'unrecognized' (the file
+// name was not understood) does not apply to an item that has been matched
+// since (it has a tmdb_id): that stays 'ok'.
 func refreshStatus(ctx context.Context, tx *sql.Tx, itemID int64, base string) error {
 	_, err := tx.ExecContext(ctx, `UPDATE items SET status = CASE
 		WHEN EXISTS (SELECT 1 FROM files WHERE item_id = ? AND problem != '') THEN 'problem'
-		ELSE ? END WHERE id = ?`, itemID, base, itemID)
+		WHEN ? = 'unrecognized' AND tmdb_id IS NOT NULL THEN 'ok'
+		ELSE ? END WHERE id = ?`, itemID, base, base, itemID)
 	if err != nil {
 		return fmt.Errorf("update status: %w", err)
 	}

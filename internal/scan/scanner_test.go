@@ -537,3 +537,40 @@ func TestProblemFileIsReprobed(t *testing.T) {
 		t.Fatalf("third scan: %+v", r)
 	}
 }
+
+// A movie whose name was not understood but that was matched since (a
+// manual match gives it a tmdb_id and status 'ok') stays matched when its
+// file changes or its file problem clears: the base status 'unrecognized'
+// from the file name no longer applies.
+func TestMatchedItemStaysMatchedOnRescan(t *testing.T) {
+	e := newEnv(t)
+	movies := e.library("movies", "movies")
+	p := e.write("movies/__.mkv", "a")
+	e.scan(movies)
+	if st := find(e.items(), "movie")[0].status; st != "unrecognized" {
+		t.Fatalf("precondition: status %q, want unrecognized (pick a name the parser cannot read)", st)
+	}
+	if _, err := e.db.Exec(`UPDATE items SET tmdb_id = 42, status = 'ok' WHERE kind = 'movie'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("bigger"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if r := e.scan(movies); r != (Result{Updated: 1}) {
+		t.Fatalf("after change: %+v", r)
+	}
+	if st := find(e.items(), "movie")[0].status; st != "ok" {
+		t.Fatalf("after change: status %q, want ok (the item is matched)", st)
+	}
+	// Unmatched items still fall back to the base status.
+	if _, err := e.db.Exec(`UPDATE items SET tmdb_id = NULL WHERE kind = 'movie'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("bigger still"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.scan(movies)
+	if st := find(e.items(), "movie")[0].status; st != "unrecognized" {
+		t.Fatalf("unmatched: status %q, want unrecognized", st)
+	}
+}
