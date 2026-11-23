@@ -1,8 +1,10 @@
 // "Add library" / "Edit library" on the Libraries page (canvas
 // "BeheerBibliothekenToevoegen"): the LibraryForm in a dialog. It adds the
-// library (or changes `existing`) and starts its scan.
+// library (or changes `existing`) and starts its scan. Closing it with
+// unsaved input asks first.
 import type { Library } from "../api/types";
 import Dialog from "../components/Dialog";
+import { createDiscardGuard } from "../components/DiscardGuard";
 import LibraryForm from "../components/LibraryForm";
 import { t } from "../i18n";
 
@@ -18,14 +20,25 @@ export interface AddLibraryDialogProps {
 }
 
 export default function AddLibraryDialog(props: AddLibraryDialogProps) {
+  let formDirty = () => false;
+  const guard = createDiscardGuard(
+    () => props.open && formDirty(),
+    () => props.onClose(),
+  );
   return (
     <Dialog
       open={props.open}
       title={props.existing ? t("libraries.editTitle") : t("libraries.add")}
       class="dialog-wide"
-      onClose={() => props.onClose()}
+      onClose={guard.close}
     >
-      <LibraryForm existing={props.existing} onSaved={(l) => props.onSaved(l)} onDone={(l) => props.onDone(l)} />
+      <LibraryForm
+        existing={props.existing}
+        onSaved={(l) => props.onSaved(l)}
+        onDone={(l) => props.onDone(l)}
+        dirtyRef={(d) => (formDirty = d)}
+      />
+      {guard.confirm}
     </Dialog>
   );
 }

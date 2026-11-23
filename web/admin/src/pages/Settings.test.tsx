@@ -381,3 +381,50 @@ describe("Settings without a TMDB key", () => {
     expect(calls).not.toContain("PUT /settings");
   });
 });
+
+describe("Settings unsaved changes", () => {
+  it("asks before leaving with unsaved changes and stays on Keep editing", async () => {
+    start();
+    const name = await loaded();
+    fireEvent.input(name, { target: { value: "Zolder" } });
+    fireEvent.click(screen.getByRole("link", { name: "Administrators" }));
+    const ask = await screen.findByRole("dialog", { name: "Discard changes?" });
+    fireEvent.click(within(ask).getByRole("button", { name: "Keep editing" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(window.location.pathname).toBe("/admin/settings");
+    expect((screen.getByLabelText("Server name") as HTMLInputElement).value).toBe("Zolder");
+
+    fireEvent.click(screen.getByRole("link", { name: "Administrators" }));
+    const again = await screen.findByRole("dialog", { name: "Discard changes?" });
+    fireEvent.click(within(again).getByRole("button", { name: "Discard" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Administrators" })).toBeTruthy();
+    expect(window.location.pathname).toBe("/admin/administrators");
+  });
+
+  it("asks for an unsaved address too", async () => {
+    start();
+    await loaded();
+    fireEvent.click(screen.getByRole("radio", { name: /Use your own address/ }));
+    fireEvent.input(screen.getByLabelText("HTTPS address"), { target: { value: "https://yomi.example.org" } });
+    fireEvent.click(screen.getByRole("link", { name: "Administrators" }));
+    expect(await screen.findByRole("dialog", { name: "Discard changes?" })).toBeTruthy();
+  });
+
+  it("leaves without asking when nothing changed", async () => {
+    start();
+    await loaded();
+    fireEvent.click(screen.getByRole("link", { name: "Administrators" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Administrators" })).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("leaves without asking after saving", async () => {
+    start();
+    fireEvent.input(await loaded(), { target: { value: "Zolder" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Settings saved.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("link", { name: "Administrators" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Administrators" })).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});

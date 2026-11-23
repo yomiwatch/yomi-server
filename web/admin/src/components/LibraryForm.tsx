@@ -24,6 +24,11 @@ export interface LibraryFormProps {
   existing?: Library;
   /** Called whenever the library was saved (also when its scan then failed to start). */
   onSaved?(library: Library): void;
+  /**
+   * Gets, once, whether the form holds input that is not saved yet (for a
+   * "Discard changes?" guard around it).
+   */
+  dirtyRef?(dirty: () => boolean): void;
 }
 
 // Server errors shown at the folder field; others go below the form.
@@ -50,18 +55,23 @@ export default function LibraryForm(props: LibraryFormProps) {
   const [check, setCheck] = createSignal<string>();
   // The library as last saved on the server (the existing one, or the one
   // added by an earlier submit whose scan failed to start).
-  let saved: Library | undefined = initial;
+  const [saved, setSaved] = createSignal<Library | undefined>(initial);
   const radioName = createUniqueId();
 
+  props.dirtyRef?.(() => {
+    const base = saved() ?? { kind: "movies", path: "" };
+    return kind() !== base.kind || path().trim() !== base.path;
+  });
+
   const action = createAction(async (k: LibraryKind, p: string): Promise<Library> => {
-    let lib = saved;
+    let lib = saved();
     if (!lib) {
       lib = await api<Library>("POST", "/libraries", { kind: k, path: p });
     } else if (lib.kind !== k || lib.path !== p) {
       lib = await api<Library>("PUT", `/libraries/${lib.id}`, { kind: k, path: p });
     }
-    if (lib !== saved) {
-      saved = lib;
+    if (lib !== saved()) {
+      setSaved(lib);
       props.onSaved?.(lib);
     }
     try {

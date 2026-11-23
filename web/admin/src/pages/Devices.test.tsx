@@ -48,6 +48,8 @@ const status = (watching: Status["watching"]): Status => ({
 });
 
 beforeEach(() => {
+  // The router scrolls after navigating; jsdom does not implement it.
+  vi.stubGlobal("scrollTo", () => {});
   calls = [];
   bodies = {};
   households = [thuis, deVries];
@@ -217,5 +219,49 @@ describe("Devices", () => {
     await waitFor(() => expect(calls).toContain("DELETE /devices/8/failures"));
     await waitFor(() => expect(within(tv).queryByText(/playback problem/)).toBeNull());
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("Devices unsaved changes", () => {
+  async function changed(): Promise<HTMLElement> {
+    start();
+    fireEvent.click(within(await row("Woonkamer")).getByRole("button", { name: "Change Woonkamer" }));
+    const dialog = await screen.findByRole("dialog", { name: "Change device" });
+    fireEvent.input(within(dialog).getByRole("textbox", { name: "Name" }), { target: { value: "Kamer" } });
+    return dialog;
+  }
+
+  it("asks before discarding a changed name with Escape, and keeps it on Keep editing", async () => {
+    const dialog = await changed();
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    const ask = await screen.findByRole("dialog", { name: "Discard changes?" });
+    fireEvent.click(within(ask).getByRole("button", { name: "Keep editing" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Discard changes?" })).toBeNull());
+    expect((within(dialog).getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe("Kamer");
+    expect(dialog.isConnected).toBe(true);
+  });
+
+  it("discards a changed name after Cancel and Discard", async () => {
+    const dialog = await changed();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    const ask = await screen.findByRole("dialog", { name: "Discard changes?" });
+    fireEvent.click(within(ask).getByRole("button", { name: "Discard" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(calls).not.toContain("PUT /devices/7");
+  });
+
+  it("asks before leaving the page with a changed name", async () => {
+    await changed();
+    fireEvent.click(screen.getByRole("link", { name: "Settings" }));
+    expect(await screen.findByRole("dialog", { name: "Discard changes?" })).toBeTruthy();
+    expect(window.location.pathname).toBe("/admin/devices");
+  });
+
+  it("closes at once without changes", async () => {
+    start();
+    fireEvent.click(within(await row("Woonkamer")).getByRole("button", { name: "Change Woonkamer" }));
+    const dialog = await screen.findByRole("dialog", { name: "Change device" });
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 });

@@ -388,3 +388,37 @@ describe("Households", () => {
     expect(bodies["POST /households"]).toEqual({ name: "Oma" });
   });
 });
+
+describe("Profiles unsaved changes", () => {
+  it("asks before discarding a changed profile", async () => {
+    start();
+    const dialog = await openEdit("Jesse");
+    fireEvent.input(within(dialog).getByRole("textbox", { name: "Name" }), { target: { value: "Jes" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    const ask = await screen.findByRole("dialog", { name: "Discard changes?" });
+    fireEvent.click(within(ask).getByRole("button", { name: "Discard" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("closes a new profile at once when nothing was entered", async () => {
+    start();
+    await row("Jesse");
+    fireEvent.click(screen.getByRole("button", { name: "Add profile" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add profile" });
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("asks before discarding a renamed household with the close button", async () => {
+    start();
+    const other = await screen.findByRole("region", { name: "Familie de Vries" });
+    fireEvent.click(within(other).getByRole("button", { name: "Edit household" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit household" });
+    fireEvent.input(within(dialog).getByRole("textbox", { name: "Household name" }), { target: { value: "De Vries" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    const ask = await screen.findByRole("dialog", { name: "Discard changes?" });
+    fireEvent.click(within(ask).getByRole("button", { name: "Keep editing" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Discard changes?" })).toBeNull());
+    expect(screen.getByRole("dialog", { name: "Edit household" })).toBe(dialog);
+  });
+});

@@ -2,7 +2,8 @@
 // and when editing the household's TVs (GET /devices, by householdId) and
 // profiles. Delete is only enabled when both are empty (otherwise disabled
 // with the explanation) and asks first; the server's 409s (household_not_empty,
-// last_household) are shown translated.
+// last_household) are shown translated. Closing it with an unsaved name asks
+// first.
 // Mount it while it should be open (it reads `existing` once).
 import { createSignal, createUniqueId, onMount, Show } from "solid-js";
 import { api, toApiError, type ApiError } from "../api/client";
@@ -10,6 +11,7 @@ import type { Device, Household, Profile } from "../api/types";
 import Button from "../components/Button";
 import ConfirmDialog from "../components/ConfirmDialog";
 import Dialog from "../components/Dialog";
+import { createDiscardGuard } from "../components/DiscardGuard";
 import ErrorText from "../components/ErrorText";
 import Field from "../components/Field";
 import Icon from "../components/Icon";
@@ -40,6 +42,10 @@ export default function HouseholdDialog(props: HouseholdDialogProps) {
   const formId = createUniqueId();
   const membersLabelId = createUniqueId();
   const deleteNoteId = createUniqueId();
+  const guard = createDiscardGuard(
+    () => name().trim() !== (existing?.name ?? ""),
+    () => props.onClose(),
+  );
 
   async function loadDevices() {
     if (!existing) return;
@@ -89,7 +95,7 @@ export default function HouseholdDialog(props: HouseholdDialogProps) {
       <Dialog
         open
         title={existing ? t("householdDialog.editTitle") : t("profiles.addHousehold")}
-        onClose={() => props.onClose()}
+        onClose={guard.close}
         footer={
           <>
             <Show when={existing}>
@@ -102,7 +108,7 @@ export default function HouseholdDialog(props: HouseholdDialogProps) {
               </Button>
               <span class="spacer" />
             </Show>
-            <Button variant="secondary" onClick={() => props.onClose()}>
+            <Button variant="secondary" onClick={guard.close}>
               {t("common.cancel")}
             </Button>
             <Button variant="primary" type="submit" form={formId} busy={save.pending()}>
@@ -182,6 +188,7 @@ export default function HouseholdDialog(props: HouseholdDialogProps) {
           });
         }}
       />
+      {guard.confirm}
     </>
   );
 }
