@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/yomiwatch/yomi-connect/protocol"
@@ -259,4 +260,34 @@ func healthcheck(base string) error {
 		return fmt.Errorf("status %d", resp.StatusCode)
 	}
 	return nil
+}
+
+// portInUseError says which server could not get its port and which
+// environment variable changes it.
+type portInUseError struct {
+	Server string // "admin screen" or "TV API"
+	Port   int
+	Env    string
+	hint   string
+	err    error
+}
+
+func (e *portInUseError) Error() string {
+	return fmt.Sprintf("%s port %d is already in use by another program (%sanother Yomi?) — set %s to a free port",
+		e.Server, e.Port, e.hint, e.Env)
+}
+
+func (e *portInUseError) Unwrap() error { return e.err }
+
+// serveError turns a listen failure of the "tv" or "admin" server into a
+// clear message when the port is taken; other errors keep their form.
+func serveError(name string, port int, err error) error {
+	if errors.Is(err, syscall.EADDRINUSE) {
+		if name == "admin" {
+			return &portInUseError{Server: "admin screen", Port: port, Env: "YOMI_HTTP_PORT",
+				hint: "Jellyfin or Emby use 8096; ", err: err}
+		}
+		return &portInUseError{Server: "TV API", Port: port, Env: "YOMI_HTTPS_PORT", err: err}
+	}
+	return fmt.Errorf("%s server on :%d: %w", name, port, err)
 }

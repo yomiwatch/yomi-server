@@ -65,7 +65,12 @@ func main() {
 		return
 	}
 	if err := run(cfg, log); err != nil {
-		log.Error("server stopped with an error", "err", err)
+		var pe *portInUseError
+		if errors.As(err, &pe) {
+			log.Error(pe.Error(), "server", pe.Server, "port", pe.Port, "env", pe.Env)
+		} else {
+			log.Error("server stopped with an error", "err", err)
+		}
 		os.Exit(1)
 	}
 }
@@ -172,7 +177,7 @@ func run(cfg config.Config, log *slog.Logger) error {
 	adminSrv := newServer(ctx, cfg.HTTPPort, api.AdminHandler(), nil, log, "admin")
 
 	errc := make(chan error, 2)
-	serve := func(s *http.Server, name string) {
+	serve := func(s *http.Server, name string, port int) {
 		var err error
 		if s.TLSConfig != nil {
 			err = s.ListenAndServeTLS("", "")
@@ -180,11 +185,11 @@ func run(cfg config.Config, log *slog.Logger) error {
 			err = s.ListenAndServe()
 		}
 		if !errors.Is(err, http.ErrServerClosed) {
-			errc <- fmt.Errorf("%s server on %s: %w", name, s.Addr, err)
+			errc <- serveError(name, port, err)
 		}
 	}
-	go serve(tvSrv, "tv")
-	go serve(adminSrv, "admin")
+	go serve(tvSrv, "tv", cfg.HTTPSPort)
+	go serve(adminSrv, "admin", cfg.HTTPPort)
 	if tlsCfg != nil {
 		log.Info("TV API on https; requesting a certificate… on the first start it can take a few minutes before the TV can connect",
 			"port", cfg.HTTPSPort)

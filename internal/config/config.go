@@ -55,10 +55,10 @@ func Load(getenv func(string) string) (Config, error) {
 		return n, nil
 	}
 	var err error
-	if c.HTTPSPort, err = num("YOMI_HTTPS_PORT", 8443, 1, 65535); err != nil {
+	if c.HTTPSPort, err = num("YOMI_HTTPS_PORT", 8098, 1, 65535); err != nil {
 		return Config{}, err
 	}
-	if c.HTTPPort, err = num("YOMI_HTTP_PORT", 8096, 1, 65535); err != nil {
+	if c.HTTPPort, err = num("YOMI_HTTP_PORT", 8097, 1, 65535); err != nil {
 		return Config{}, err
 	}
 	if c.HTTPSPort == c.HTTPPort {

@@ -74,14 +74,14 @@ below. ffmpeg and ffprobe (version ≥ 6.1) must then be in the `PATH` or be poi
 ### Developing the admin web UI
 
 The admin web UI lives in `web/admin` (Solid + TypeScript + Vite, Node 24). Start a server on
-port 8096 (for example `go run ./cmd/yomi-server` with the environment variables below), then:
+port 8097 (for example `go run ./cmd/yomi-server` with the environment variables below), then:
 
 ```sh
 cd web/admin && npm ci && npm run dev
 ```
 
 Vite serves the UI at `http://localhost:5173/admin/` with hot reload and proxies `/admin/api`
-to the server on `127.0.0.1:8096`. Checks:
+to the server on `127.0.0.1:8097`. Checks:
 
 ```sh
 npm run typecheck   # TypeScript
@@ -98,6 +98,20 @@ with a local code and a second administrator; `a11y.spec.ts` checks the main scr
 axe at 1280 and 390 px wide. Both are skipped when `go`, `ffmpeg` or `ffprobe` is missing.
 `npm run e2e -- smoke` runs only the smoke test.
 
+### Ports
+
+Yomi uses port **8097** for the admin screen (http) and **8098** for the TV API (https).
+These are not 8096 and 8443 on purpose: Jellyfin and Emby use 8096, and 8443 is used by
+many other programs (UniFi, for example), and Yomi is meant to run next to them. If a port
+is still taken, the server stops at startup with a message that names the port and the
+setting to change.
+
+- **Bridge network:** change the *host* port in the container settings (the *TV API* and
+  *Admin* port entries); keep the container ports as they are.
+- **Host network (the default):** set the `YOMI_HTTP_PORT` (admin screen) and
+  `YOMI_HTTPS_PORT` (TV API) variables. The WebUI link in the template always points to
+  8097, so open the admin screen on your own port by hand.
+
 ## First start
 
 1. The server tests the hardware (a few seconds), empties `/transcode` and registers with
@@ -108,8 +122,8 @@ axe at 1280 and 390 px wide. Both are skipped when `go`, `ffmpeg` or `ffprobe` i
    start that can take a few minutes. After that the certificate is kept in `/config` and
    renewed automatically. The certificate library (CertMagic) also writes its own lines to
    the log.
-3. Open the admin screen in a browser on your home network: `http://<server-ip>:8096/admin/`
-   (for example `http://192.168.1.10:8096/admin/`; `http://<server-ip>:8096/` leads there
+3. Open the admin screen in a browser on your home network: `http://<server-ip>:8097/admin/`
+   (for example `http://192.168.1.10:8097/admin/`; `http://<server-ip>:8097/` leads there
    too). On the first start it walks you through three steps:
    1. **Account:** give the server a name (the TV shows it) and create the first
       administrator with a username and a password of at least 8 characters. You are then
@@ -204,8 +218,8 @@ SWAG, Caddy)? Then the pairing service can hand out that address instead of an
 - Set `YOMI_CUSTOM_URL=https://yomi.example.com`, or set `customUrl` via
   `PUT /admin/api/v1/settings`. If both are set, the environment variable wins.
   **A change in the settings only takes effect after a restart of the container.**
-- The TV API then runs on plain **http** on port 8443. Your proxy provides https and
-  forwards to `http://<server-ip>:8443`. Let the proxy send `X-Forwarded-For`: the server
+- The TV API then runs on plain **http** on port 8098. Your proxy provides https and
+  forwards to `http://<server-ip>:8098`. Let the proxy send `X-Forwarded-For`: the server
   trusts its last element only if the request comes from the local network (your proxy).
 - No certificate is requested then. Pairing with a code keeps working.
 
@@ -293,8 +307,8 @@ be checked on the real server:
 
 | Port | Protocol | Use |
 |------|----------|-----|
-| 8443 | https (http with a custom URL) | TV API `/api/v1/...` |
-| 8096 | http | admin web UI `/admin/` and admin API `/admin/api/v1/...` (only use it on your home network) |
+| 8098 | https (http with a custom URL) | TV API `/api/v1/...` |
+| 8097 | http | admin web UI `/admin/` and admin API `/admin/api/v1/...` (only use it on your home network) |
 
 | Path in the container | Content |
 |-----------------------|---------|
@@ -310,7 +324,7 @@ be checked on the real server:
 | `YOMI_ADVERTISE_IP` | automatic | LAN address handed to Yomi Connect (needed with bridge) |
 | `YOMI_CUSTOM_URL` | empty | your own https address behind your own proxy |
 | `YOMI_ADMIN_HOSTS` | empty | extra hostnames for the admin API, separated by commas |
-| `YOMI_HTTPS_PORT` / `YOMI_HTTP_PORT` | `8443` / `8096` | ports |
+| `YOMI_HTTPS_PORT` / `YOMI_HTTP_PORT` | `8098` / `8097` | ports |
 | `YOMI_MAX_TRANSCODES` | `2` | concurrent video transcodes (a value set in the admin UI wins) |
 | `YOMI_TMDB_KEY` | empty | fallback TMDB key (normally built in at build time) |
 | `YOMI_CONFIG_DIR` / `YOMI_MEDIA_DIR` / `YOMI_TRANSCODE_DIR` | `/config` / `/media` / `/transcode` | paths |
@@ -358,7 +372,7 @@ All JSON is camelCase. Every error has the same shape:
 `error` is an English message for logs and developers; the TV app and the admin UI
 translate `code`. The codes are stable (see [Error codes](#error-codes)).
 
-### TV API (`/api/v1`, port 8443)
+### TV API (`/api/v1`, port 8098)
 
 CORS is open (`Access-Control-Allow-Origin: *`), with Private Network Access. Every
 `OPTIONS` request gets 204. Authentication is done with `Authorization: Bearer <token>`,
@@ -427,7 +441,7 @@ Reports via `/failed` count per device and per signature (e.g. `hevc-main10-hdr1
 the server choose a heavier step. They can be cleared in the admin API
 (`DELETE /devices/{id}/failures`).
 
-### Admin API (`/admin/api/v1`, port 8096)
+### Admin API (`/admin/api/v1`, port 8097)
 
 Only accessible with the session cookie you get after `setup` or `login`. While you
 still have to change a temporary password, every request except `GET /me`,

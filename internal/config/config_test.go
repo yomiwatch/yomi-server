@@ -17,7 +17,7 @@ func TestDefaults(t *testing.T) {
 	}
 	want := Config{
 		ConfigDir: "/config", MediaDir: "/media", TranscodeDir: "/transcode",
-		HTTPSPort: 8443, HTTPPort: 8096, ConnectURL: "https://connect.yomi.watch",
+		HTTPSPort: 8098, HTTPPort: 8097, ConnectURL: "https://connect.yomi.watch",
 		FFmpeg: "ffmpeg", FFprobe: "ffprobe", MaxTranscodes: 2,
 	}
 	if !reflect.DeepEqual(c, want) {
@@ -43,7 +43,7 @@ func TestErrors(t *testing.T) {
 		"YOMI_HTTPS_PORT":     {"YOMI_HTTPS_PORT": "0"},
 		"YOMI_HTTP_PORT":      {"YOMI_HTTP_PORT": "abc"},
 		"YOMI_HTTPS_PORT ":    {"YOMI_HTTPS_PORT": "70000"},
-		"different":           {"YOMI_HTTPS_PORT": "8096"},
+		"different":           {"YOMI_HTTPS_PORT": "8097"},
 		"YOMI_ADVERTISE_IP":   {"YOMI_ADVERTISE_IP": "8.8.8.8"},
 		"YOMI_CUSTOM_URL":     {"YOMI_CUSTOM_URL": "http://tv.example.com"},
 		"YOMI_MAX_TRANSCODES": {"YOMI_MAX_TRANSCODES": "0"},

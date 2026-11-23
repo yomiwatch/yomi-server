@@ -83,7 +83,7 @@ ENV YOMI_CONFIG_DIR=/config \
     PUID=99 \
     PGID=100
 VOLUME ["/config", "/transcode"]
-EXPOSE 8443 8096
+EXPOSE 8098 8097
 HEALTHCHECK --interval=1m --timeout=10s --start-period=2m \
   CMD ["/usr/local/bin/yomi-server", "-healthcheck"]
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
