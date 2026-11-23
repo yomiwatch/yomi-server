@@ -177,14 +177,25 @@ func run(cfg config.Config, log *slog.Logger) error {
 	})
 	addr.handler = api.TVHandler()
 	matcher.SetRatingCountry(api.RatingCountry)
-	api.ResumeRatingRefetch() // an unfinished re-fetch of age ratings (or the one after the upgrade)
 
-	// The admin screen opens first; the hardware test and Yomi Connect run
-	// in the background.
+	// The address is applied before the admin listener opens, so no admin
+	// request (PUT /settings) can change it and then be overwritten by this.
+	if err := addr.ApplyAddress(addressMode, cfg.CustomURL); err != nil {
+		stop()
+		addr.Stop(context.Background())
+		mgr.Close()
+		bg.Wait()
+		if errors.Is(err, httpapi.ErrTVPortInUse) {
+			return serveError("tv", cfg.HTTPSPort, err)
+		}
+		return err
+	}
+	// The admin screen opens next; the hardware test runs in the background.
 	adminSrv := newServer(ctx, cfg.HTTPPort, api.AdminHandler(), nil, log, "admin")
 	adminLn, err := net.Listen("tcp", adminSrv.Addr)
 	if err != nil {
 		stop()
+		addr.Stop(context.Background())
 		mgr.Close()
 		bg.Wait()
 		return serveError("admin", cfg.HTTPPort, err)
@@ -196,17 +207,8 @@ func run(cfg config.Config, log *slog.Logger) error {
 		}
 	}()
 	log.Info("admin API on http", "port", cfg.HTTPPort)
+	api.ResumeRatingRefetch() // after both listeners are up: an unfinished re-fetch of age ratings (or the one after the upgrade)
 
-	if err := addr.ApplyAddress(addressMode, cfg.CustomURL); err != nil {
-		stop()
-		adminSrv.Close()
-		mgr.Close()
-		bg.Wait()
-		if errors.Is(err, httpapi.ErrTVPortInUse) {
-			return serveError("tv", cfg.HTTPSPort, err)
-		}
-		return err
-	}
 	if addressMode == httpapi.AddressUnset {
 		log.Info("no address for the TVs set up yet: Yomi Connect and the TV API stay off until you choose one in the admin screen")
 	}

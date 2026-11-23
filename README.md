@@ -104,8 +104,9 @@ Yomi uses port **8097** for the admin screen (http) and **8098** for the TV API 
 These are not 8096 and 8443 on purpose: Jellyfin and Emby use 8096, and 8443 is used by
 many other programs (UniFi, for example), and Yomi is meant to run next to them. If a port
 is still taken, the server stops at startup with a message that names the port and the
-setting to change (for the TV port: when you set up the address in the admin screen, which
-then says the port is in use).
+setting to change. The TV port only opens once an address is chosen: if it is taken at
+that moment, choosing the address in the admin screen fails live with `409 tv_port_in_use`
+and nothing changes; once an address is set, a taken TV port is fatal at startup.
 
 - **Bridge network:** change the *host* port in the container settings (the *TV API* and
   *Admin* port entries); keep the container ports as they are.
