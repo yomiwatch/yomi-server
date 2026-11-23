@@ -8,7 +8,7 @@
 // Deep link from the Overview: /libraries?item=<id>#unmatched scrolls to the
 // unrecognised files and opens "Edit title" for that item.
 import { useLocation, useSearchParams } from "@solidjs/router";
-import { createEffect, createSignal, For, on, onMount, Show } from "solid-js";
+import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
 import { api, ApiError, toApiError } from "../api/client";
 import type { Item, ItemPage, Library, UnmatchedItem } from "../api/types";
 import Button from "../components/Button";
@@ -189,6 +189,8 @@ export default function Libraries() {
   const [moreError, setMoreError] = createSignal<ApiError>();
   const [loadingMore, setLoadingMore] = createSignal(false);
   const [now, setNow] = createSignal(Date.now());
+  // A deep link to a title that could not be opened.
+  const [notice, setNotice] = createSignal<string>();
 
   // Dialogs: "add" or the library to edit; the library to delete; the item to edit.
   const [libraryDialog, setLibraryDialog] = createSignal<{ existing?: Library }>();
@@ -282,19 +284,32 @@ export default function Libraries() {
 
   // The deep link: open "Edit title" for ?item=<id>, from the unrecognised
   // list or else fetched by itself.
+  // The deep link: scroll to the unrecognised files for #unmatched, and open
+  // "Edit title" for ?item=<id>, from that list or else fetched by itself.
+  // A title that is gone (or no movie or series) gets a notice instead, and
+  // ?item is dropped so a reload doesn't try again.
   async function openDeepLink(list: UnmatchedItem[] | undefined) {
-    const id = Number(params.item);
-    if (!Number.isInteger(id) || id <= 0) return;
     if (location.hash === "#unmatched") unmatchedSection?.scrollIntoView?.({ block: "start" });
-    let item: Item | UnmatchedItem | undefined = list?.find((i) => i.id === id);
-    if (!item) {
-      try {
-        item = await api<Item>("GET", `/items/${id}`);
-      } catch {
-        // Gone or not a movie or series: the lists show what there is.
+    if (params.item === undefined) return;
+    const id = Number(params.item);
+    let item: Item | UnmatchedItem | undefined;
+    let failure: ApiError | undefined;
+    if (Number.isInteger(id) && id > 0) {
+      item = list?.find((i) => i.id === id);
+      if (!item) {
+        try {
+          item = await api<Item>("GET", `/items/${id}`);
+        } catch (e) {
+          failure = toApiError(e);
+        }
       }
     }
-    if (item) setEditing(item);
+    if (item) {
+      setEditing(item);
+      return;
+    }
+    setNotice(failure && failure.code !== "item_not_found" && failure.code !== "not_found" ? errorText(failure) : t("libraries.itemGone"));
+    setParams({ item: undefined }, { replace: true });
   }
 
   onMount(() => {
@@ -302,6 +317,12 @@ export default function Libraries() {
     void loadUnrated();
     void loadUnmatched().then(openDeepLink);
   });
+
+  // Keep "last scanned 2 minutes ago" current while the tab is visible.
+  const clock = setInterval(() => {
+    if (document.visibilityState !== "hidden") setNow(Date.now());
+  }, 30_000);
+  onCleanup(() => clearInterval(clock));
 
   // While a library scans, reload the list with each status (so a finished
   // scan shows its result); when a scan ends, reload the title lists too.
@@ -396,6 +417,12 @@ export default function Libraries() {
           <h2 id="lib-unmatched">{t("libraries.unmatchedTitle")}</h2>
           <p class="section-intro">{t("libraries.unmatchedIntro")}</p>
         </div>
+        <Show when={notice()}>
+          <p class="notice" role="status">
+            <Icon name="alert" size={18} />
+            <span>{notice()}</span>
+          </p>
+        </Show>
         <LoadError
           error={unmatchedError()}
           onRetry={() => {

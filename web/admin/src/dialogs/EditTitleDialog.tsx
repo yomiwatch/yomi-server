@@ -36,12 +36,12 @@ export interface EditTitleDialogProps {
 }
 
 /** An API error, with a link to Settings when TMDB has no key. */
-export function TmdbErrorText(props: { error: ApiError | undefined }) {
+export function TmdbErrorText(props: { error: ApiError | undefined; text?: (e: ApiError) => string }) {
   return (
     <Show when={props.error}>
       {(e) => (
         <div class="tmdb-error">
-          <ErrorText>{errorText(e())}</ErrorText>
+          <ErrorText>{props.text ? props.text(e()) : errorText(e())}</ErrorText>
           <Show when={e().code === "tmdb_no_key"}>
             <A href="/settings" class="tmdb-error-link">
               {t("libraries.openSettings")}
@@ -101,6 +101,9 @@ export default function EditTitleDialog(props: EditTitleDialogProps) {
     const q = query().trim();
     const y = searchYear();
     if (y === undefined) {
+      // Drop an answer still on its way: it is for another search.
+      seq++;
+      setSearching(false);
       setYearError(t("editTitle.yearInvalid"));
       return;
     }
@@ -146,9 +149,13 @@ export default function EditTitleDialog(props: EditTitleDialogProps) {
   let assigned: number | undefined;
   let savedRating = initialRating;
   let changed = false;
+  // The step of Save that failed last; with a saved match, a failed rating
+  // says so in its error.
+  let failedStep: "assign" | "rating" = "assign";
 
   const save = createAction(async () => {
     try {
+      failedStep = "assign";
       const p = picked();
       if (p && p.tmdbId !== assigned) {
         await api("POST", `/items/${item.id}/assign`, { tmdbId: p.tmdbId });
@@ -157,6 +164,7 @@ export default function EditTitleDialog(props: EditTitleDialogProps) {
         changed = true;
       }
       const r = rating();
+      failedStep = "rating";
       if (r !== savedRating) {
         await api<Item>("PUT", `/items/${item.id}/rating`, { rating: r === "" ? null : Number(r) });
         savedRating = r;
@@ -324,7 +332,14 @@ export default function EditTitleDialog(props: EditTitleDialogProps) {
         hint={[sourceText(), t("editTitle.ratingHint")].filter(Boolean).join(". ")}
       />
 
-      <TmdbErrorText error={save.error()} />
+      <TmdbErrorText
+        error={save.error()}
+        text={(e) =>
+          failedStep === "rating" && assigned !== undefined
+            ? t("editTitle.ratingFailedAfterMatch", { reason: errorText(e) })
+            : errorText(e)
+        }
+      />
     </Dialog>
   );
 }

@@ -344,9 +344,9 @@
   "libraries.lastScanned": "last scanned {time}",
   "libraries.scanning": "Scanning · {percent}%",
   "libraries.scanningNoProgress": "Scanning…",
-  "libraries.unmatchedTitle": "Unrecognised",
+  "libraries.unmatchedTitle": "Unrecognized",
   "libraries.unmatchedIntro": "The server couldn't link these files to a movie or series. Look up the right title yourself.",
-  "libraries.unmatchedEmpty": "Every file was recognised.",
+  "libraries.unmatchedEmpty": "Every file was recognized.",
   "libraries.matchManually": "Match manually",
   "libraries.unratedTitle": "Without age rating",
   "libraries.unratedIntro": "TMDB has no age rating for these. Profiles with an age limit don't see these titles until you set a rating yourself.",
@@ -378,5 +378,7 @@
   "editTitle.rating.age": "{age} years",
   "editTitle.ratingHint": "Your choice overrides TMDB's and is kept when the server fetches the title again.",
   "editTitle.sourceTmdb": "Current rating from TMDB",
-  "editTitle.sourceManual": "Current rating set by you"
+  "editTitle.sourceManual": "Current rating set by you",
+  "libraries.itemGone": "That title no longer exists or has already been matched.",
+  "editTitle.ratingFailedAfterMatch": "The match was saved, but the age rating could not be saved: {reason}"
 }

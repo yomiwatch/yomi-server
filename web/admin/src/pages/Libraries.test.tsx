@@ -189,7 +189,7 @@ describe("Libraries", () => {
 
   it("lists unrecognised and unrated titles", async () => {
     start();
-    const unrec = await screen.findByRole("region", { name: "Unrecognised" });
+    const unrec = await screen.findByRole("region", { name: "Unrecognized" });
     expect(await within(unrec).findByText("/media/films/film_2019_final.mkv")).toBeTruthy();
     expect(within(unrec).getByRole("button", { name: "Match manually" })).toBeTruthy();
 
@@ -202,7 +202,7 @@ describe("Libraries", () => {
   it("matches a title by hand and sets its rating", async () => {
     const user = userEvent.setup();
     start();
-    const unrec = await screen.findByRole("region", { name: "Unrecognised" });
+    const unrec = await screen.findByRole("region", { name: "Unrecognized" });
     await user.click(await within(unrec).findByRole("button", { name: "Match manually" }));
 
     const dialog = await screen.findByRole("dialog", { name: "Edit title" });
@@ -229,7 +229,7 @@ describe("Libraries", () => {
   it("shows tmdb_no_key with a link to Settings", async () => {
     routes["GET /tmdb/search?kind=movie&q=film&year=2019"] = () => [503, { error: "no TMDB key", code: "tmdb_no_key" }];
     start();
-    const unrec = await screen.findByRole("region", { name: "Unrecognised" });
+    const unrec = await screen.findByRole("region", { name: "Unrecognized" });
     fireEvent.click(await within(unrec).findByRole("button", { name: "Match manually" }));
     const dialog = await screen.findByRole("dialog", { name: "Edit title" });
     expect(await within(dialog).findByText("There's no TMDB key. Add one under Settings.")).toBeTruthy();
@@ -241,7 +241,7 @@ describe("Libraries", () => {
     routes["GET /tmdb/search?kind=movie&q=fight&year=2019"] = () => [200, results.slice(0, 1)];
     const user = userEvent.setup();
     start();
-    const unrec = await screen.findByRole("region", { name: "Unrecognised" });
+    const unrec = await screen.findByRole("region", { name: "Unrecognized" });
     await user.click(await within(unrec).findByRole("button", { name: "Match manually" }));
     const dialog = await screen.findByRole("dialog", { name: "Edit title" });
     await within(dialog).findByRole("button", { name: /Film Two/ });
@@ -288,6 +288,83 @@ describe("Libraries", () => {
     expect(within(dialog).getByText("/media/films/old.mkv")).toBeTruthy();
     expect(calls).toContain("GET /items/99");
     expect(await within(dialog).findByText("Nothing found. Try a different title or leave out the year.")).toBeTruthy();
+  });
+
+  it("shows a notice and drops ?item when the deep-linked title is gone", async () => {
+    routes["GET /items/99"] = () => [404, { error: "movie or series not found", code: "item_not_found" }];
+    start("/admin/libraries?item=99#unmatched");
+    expect(await screen.findByText("That title no longer exists or has already been matched.")).toBeTruthy();
+    expect(calls).toContain("GET /items/99");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(window.location.search).not.toContain("item="));
+  });
+
+  it("scrolls to the unrecognized files for a hash-only link", async () => {
+    const scrolled: Element[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this);
+    };
+    try {
+      start("/admin/libraries#unmatched");
+      const unrec = await screen.findByRole("region", { name: "Unrecognized" });
+      await waitFor(() => expect(scrolled).toContain(unrec));
+      expect(screen.queryByRole("dialog")).toBeNull();
+    } finally {
+      delete (Element.prototype as Partial<Element>).scrollIntoView;
+    }
+  });
+
+  it("keeps the dialog open when the match saved but the rating failed, and retries only the rating", async () => {
+    let ratingReplies = 0;
+    routes["PUT /items/12/rating"] = () => {
+      ratingReplies++;
+      return ratingReplies === 1
+        ? [500, { error: "internal error", code: "internal_error" }]
+        : [200, { ...unmatched[0], tmdbId: 550, rating: 12, ratingSource: "manual", status: "ok" }];
+    };
+    const user = userEvent.setup();
+    start();
+    const unrec = await screen.findByRole("region", { name: "Unrecognized" });
+    await user.click(await within(unrec).findByRole("button", { name: "Match manually" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit title" });
+    await user.click(await within(dialog).findByRole("button", { name: /Fight Club/ }));
+    await user.selectOptions(within(dialog).getByLabelText("Age rating"), "12");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    expect(await within(dialog).findByText(/^The match was saved, but the age rating could not be saved: /)).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Edit title" })).toBe(dialog);
+    expect(within(dialog).getByText(/Matched with TMDB/)).toBeTruthy();
+
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(calls.filter((c) => c === "POST /items/12/assign")).toHaveLength(1);
+    expect(calls.filter((c) => c === "PUT /items/12/rating")).toHaveLength(2);
+  });
+
+  it("clears a rating of your own", async () => {
+    routes["GET /items/99"] = () => [200, { ...unrated[0], id: 99, rating: 12, ratingSource: "manual", status: "ok" }];
+    routes["PUT /items/99/rating"] = () => [200, { ...unrated[0], id: 99, rating: null, ratingSource: null }];
+    const user = userEvent.setup();
+    start("/admin/libraries?item=99");
+    const dialog = await screen.findByRole("dialog", { name: "Edit title" });
+    const select = within(dialog).getByLabelText("Age rating") as HTMLSelectElement;
+    expect(select.value).toBe("12");
+    await user.selectOptions(select, "");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(bodies["PUT /items/99/rating"]).toEqual({ rating: null }));
+  });
+
+  it("shows more titles without a rating", async () => {
+    const second: Item = { ...unrated[0], id: 21, title: "Planet Earth II", year: null, kind: "series" };
+    routes["GET /items?unrated=true&offset=0&limit=50"] = () => [200, { items: unrated, total: 2 }];
+    routes["GET /items?unrated=true&offset=1&limit=50"] = () => [200, { items: [second], total: 2 }];
+    start();
+    const noRating = await screen.findByRole("region", { name: "Without age rating" });
+    await within(noRating).findByText("De Noorderlingen (1992)");
+    fireEvent.click(within(noRating).getByRole("button", { name: "Show more" }));
+    expect(await within(noRating).findByText("Planet Earth II")).toBeTruthy();
+    expect(within(noRating).getByText("De Noorderlingen (1992)")).toBeTruthy();
+    await waitFor(() => expect(within(noRating).queryByRole("button", { name: "Show more" })).toBeNull());
   });
 
   it("speaks Dutch", async () => {

@@ -378,5 +378,7 @@
   "editTitle.rating.age": "{age} jaar",
   "editTitle.ratingHint": "Jouw keuze gaat voor die van TMDB en blijft bewaard als de server de titel opnieuw ophaalt.",
   "editTitle.sourceTmdb": "Huidige keuring komt van TMDB",
-  "editTitle.sourceManual": "Huidige keuring heb je zelf ingevuld"
+  "editTitle.sourceManual": "Huidige keuring heb je zelf ingevuld",
+  "libraries.itemGone": "Die titel bestaat niet meer of is al gekoppeld.",
+  "editTitle.ratingFailedAfterMatch": "De match is opgeslagen, maar de leeftijdskeuring niet: {reason}"
 }
