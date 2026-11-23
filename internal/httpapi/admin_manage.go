@@ -21,6 +21,7 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/connect"
 	"github.com/yomiwatch/yomi-server/internal/events"
 	"github.com/yomiwatch/yomi-server/internal/hw"
+	"github.com/yomiwatch/yomi-server/internal/tmdb"
 )
 
 const (
@@ -91,9 +92,6 @@ type profileBody struct {
 	maxAge *int
 }
 
-// profileMaxAges are the valid profile age limits.
-var profileMaxAges = []int{6, 9, 12, 14, 16}
-
 // checkProfile validates b (and fills in b.maxAge) and writes a 400 if it
 // is invalid; ok is false then.
 func checkProfile(w http.ResponseWriter, b *profileBody) bool {
@@ -110,9 +108,10 @@ func checkProfile(w http.ResponseWriter, b *profileBody) bool {
 			"colour must be one of "+strings.Join(profileColors, ", "))
 		return false
 	}
-	age, ok := parseAge(b.MaxAge, profileMaxAges)
+	age, ok := parseAge(b.MaxAge, tmdb.ProfileAges())
 	if !ok {
-		writeError(w, http.StatusBadRequest, apierr.CodeInvalidMaxAge, "maxAge must be 6, 9, 12, 14, 16 or null (no limit)")
+		writeError(w, http.StatusBadRequest, apierr.CodeInvalidMaxAge,
+			"maxAge must be "+agesText(tmdb.ProfileAges())+" (an age of GET /rating-systems), or null (no limit)")
 		return false
 	}
 	b.maxAge = age
@@ -482,7 +481,8 @@ type settingsJSON struct {
 	MaxTranscodesSource string `json:"maxTranscodesSource"` // "setting", "env" or "default"
 	TranscodeDir        string `json:"transcodeDir"`        // read-only
 
-	OnboardingDone bool `json:"onboardingDone"` // the web UI's first-run onboarding is finished
+	OnboardingDone bool   `json:"onboardingDone"` // the web UI's first-run onboarding is finished
+	RatingCountry  string `json:"ratingCountry"`  // ISO 3166-1, see GET /rating-systems
 }
 
 const (
@@ -528,6 +528,7 @@ func (a *API) currentSettings(r *http.Request) settingsJSON {
 	s.MaxTranscodes, s.MaxTranscodesSource = a.effectiveMaxTranscodes(ctx)
 	s.TranscodeDir = a.cfg.TranscodeDir
 	s.OnboardingDone = a.onboardingDone(ctx)
+	s.RatingCountry = a.ratingCountry(ctx)
 	switch {
 	case a.setting(ctx, "tmdb_key") != "":
 		s.HasOwnTMDBKey, s.TMDBKeySource = true, "own"
@@ -557,12 +558,23 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 		HardwareMode  *string         `json:"hardwareMode"`
 		MaxTranscodes json.RawMessage `json:"maxTranscodes"` // absent: unchanged; null: clear
 
-		OnboardingDone *bool `json:"onboardingDone"`
+		OnboardingDone *bool   `json:"onboardingDone"`
+		RatingCountry  *string `json:"ratingCountry"`
 	}
 	if !decode(w, r, &b) {
 		return
 	}
 	set := map[string]string{}
+	refetch := false
+	if b.RatingCountry != nil {
+		c := strings.ToUpper(strings.TrimSpace(*b.RatingCountry))
+		if !tmdb.SupportedRatingCountry(c) {
+			writeError(w, http.StatusBadRequest, apierr.CodeInvalidRatingCountry, "ratingCountry must be a country of GET /rating-systems")
+			return
+		}
+		set[settingRatingCountry] = c
+		refetch = c != a.ratingCountry(r.Context())
+	}
 	if b.ServerName != nil {
 		n, ok := validServerName(*b.ServerName)
 		if !ok {
@@ -634,6 +646,9 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 	if b.MaxTranscodes != nil {
 		n, _ := a.effectiveMaxTranscodes(r.Context())
 		a.cfg.Player.SetMaxTranscodes(n)
+	}
+	if refetch {
+		a.refetchRatings()
 	}
 	writeJSON(w, http.StatusOK, a.currentSettings(r))
 }

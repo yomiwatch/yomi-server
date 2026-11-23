@@ -233,6 +233,7 @@
   "errors.invalid_household_name": "Een naam voor een huishouden heeft 1 tot 40 tekens.",
   "errors.invalid_server_name": "Een servernaam heeft 1 tot 64 tekens.",
   "errors.invalid_language": "Kies een geldige taal.",
+  "errors.invalid_rating_country": "Kies een land met leeftijdsclassificaties.",
   "errors.invalid_tmdb_key": "Deze TMDB-sleutel klopt niet.",
   "errors.invalid_custom_url": "Dit adres klopt niet.",
   "errors.invalid_hardware_mode": "Kies automatisch of alleen processor.",

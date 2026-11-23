@@ -502,7 +502,7 @@ type adminItemJSON struct {
 	LibraryID    int64   `json:"libraryId"`
 	Path         string  `json:"path"` // first file of a movie, folder of a series
 	TMDBID       *int64  `json:"tmdbId"`
-	Rating       *int    `json:"rating"`       // effective Kijkwijzer age: the manual rating, else TMDB's
+	Rating       *int    `json:"rating"`       // effective age: the manual rating, else TMDB's
 	RatingSource *string `json:"ratingSource"` // "manual", "tmdb" or null
 	Status       string  `json:"status"`
 
@@ -792,9 +792,6 @@ func (a *API) getAdminItem(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// kijkwijzerAges are the valid item ratings (0 = AL).
-var kijkwijzerAges = []int{0, 6, 9, 12, 14, 16, 18}
-
 // setItemRating: PUT /admin/api/v1/items/{id}/rating {rating} sets the
 // manual age rating of a movie or series (null: clear it, so TMDB's
 // applies again). Seasons and episodes inherit the rating of their series.
@@ -824,9 +821,10 @@ func (a *API) setItemRating(w http.ResponseWriter, r *http.Request) {
 			"only movies and series have a rating; seasons and episodes use the rating of their series")
 		return
 	}
-	rating, ok := parseAge(b.Rating, kijkwijzerAges)
+	rating, ok := parseAge(b.Rating, tmdb.RatingAges())
 	if !ok || b.Rating == nil {
-		writeError(w, http.StatusBadRequest, apierr.CodeInvalidRating, "rating must be 0, 6, 9, 12, 14, 16, 18 or null")
+		writeError(w, http.StatusBadRequest, apierr.CodeInvalidRating,
+			"rating must be "+agesText(tmdb.RatingAges())+" (an age of GET /rating-systems), or null")
 		return
 	}
 	if _, err := a.db.ExecContext(r.Context(), `UPDATE items SET rating_override = ? WHERE id = ?`, rating, id); err != nil {

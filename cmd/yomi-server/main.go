@@ -168,6 +168,7 @@ func run(cfg config.Config, log *slog.Logger) error {
 		MediaDir:    cfg.MediaDir, CustomURL: cfg.CustomURL, CustomURLSource: customURLSource, CustomURLRejected: customURLRejected, BuiltinTMDBKey: cfg.BuiltinTMDBKey,
 		FFmpeg: cfg.FFmpeg, Version: version, Logger: log, Context: ctx,
 	})
+	matcher.SetRatingCountry(api.RatingCountry)
 
 	tlsCfg, err := connSvc.TLSConfig(ctx) // nil with a custom URL
 	if err != nil {

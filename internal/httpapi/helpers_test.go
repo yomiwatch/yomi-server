@@ -238,6 +238,27 @@ type fakeMatcher struct {
 	progRunning         bool
 	// enrichHook, when set, runs inside EnrichPending.
 	enrichHook func(ctx context.Context)
+	// refetched counts RefetchRatings calls; refetchHook, when set, runs
+	// inside it and gives its error.
+	refetched   int
+	refetchHook func(ctx context.Context) error
+}
+
+func (m *fakeMatcher) RefetchRatings(ctx context.Context) (int, error) {
+	m.mu.Lock()
+	m.refetched++
+	hook := m.refetchHook
+	m.mu.Unlock()
+	if hook != nil {
+		return 0, hook(ctx)
+	}
+	return 0, nil
+}
+
+func (m *fakeMatcher) refetchCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.refetched
 }
 
 func (m *fakeMatcher) setProgress(done, total int, running bool) {

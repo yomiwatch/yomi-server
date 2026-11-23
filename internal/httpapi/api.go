@@ -81,6 +81,9 @@ type Matcher interface {
 	EnrichPending(ctx context.Context, force bool) (tmdb.EnrichResult, error)
 	Assign(ctx context.Context, itemID, tmdbID int64) error
 	BackfillRatings(ctx context.Context, limit int) (int, error)
+	// RefetchRatings looks up the ratings of all matched titles again
+	// (after the rating country changed).
+	RefetchRatings(ctx context.Context) (int, error)
 	// Progress reports the current (or last) EnrichPending run.
 	Progress() (done, total int, running bool)
 }
@@ -161,6 +164,8 @@ type API struct {
 	// matching holds the libraries whose admin scan is done and that wait
 	// for the TMDB enrichment that follows it (phase "matching").
 	matching map[int64]bool
+	// refetchCancel stops the running re-fetch of ratings; see refetchRatings.
+	refetchCancel context.CancelFunc
 	// counts and countsAt cache the title counts for GET /status.
 	counts   catalog.Counts
 	countsAt time.Time

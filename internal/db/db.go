@@ -42,9 +42,15 @@ var schemaV5 string
 //go:embed schema_v6.sql
 var schemaV6 string
 
+// schemaV7: wider age CHECK constraints for the ratings of several
+// countries (table rebuilds of items and profiles).
+//
+//go:embed schema_v7.sql
+var schemaV7 string
+
 // migrations[i] takes the schema from version i to version i+1.
 // Append new migrations at the end; never change existing ones.
-var migrations = []string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5, schemaV6}
+var migrations = []string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5, schemaV6, schemaV7}
 
 // Open opens (and migrates) the database at path. ":memory:" gives an
 // in-memory database.

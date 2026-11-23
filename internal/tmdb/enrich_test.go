@@ -435,8 +435,8 @@ func TestEnrichStoresRating(t *testing.T) {
 	if r, _ := e.rating(movie); r != 12 {
 		t.Fatalf("movie rating = %d, want 12", r)
 	}
-	if r, _ := e.rating(series); r != 16 {
-		t.Fatalf("series rating = %d, want 16", r)
+	if r, _ := e.rating(series); r != 18 { // US TV-MA (17) in Kijkwijzer
+		t.Fatalf("series rating = %d, want 18", r)
 	}
 	if r, _ := e.rating(season); r != -1 {
 		t.Fatalf("season rating = %d, want NULL", r)
@@ -638,5 +638,87 @@ func TestEnrichProgress(t *testing.T) {
 	}
 	if done, total, running := e.m.Progress(); done != 2 || total != 2 || running {
 		t.Fatalf("after: %d/%d running %v", done, total, running)
+	}
+}
+
+// Changing the rating country: RefetchRatings looks up every matched movie
+// and series again with the new country; manual ratings stay, and an item
+// without a usable rating in the new country becomes unrated.
+func TestRefetchRatings(t *testing.T) {
+	e := newMenv(t)
+	ctx := context.Background()
+	country := "NL"
+	e.m.SetRatingCountry(func() string { return country })
+	a := e.insert("movie", nil, "A", nil, nil, nil, "ok")
+	b := e.insert("movie", nil, "B", nil, nil, nil, "ok")
+	s := e.insert("series", nil, "S", nil, nil, nil, "ok")
+	manual := e.insert("movie", nil, "M", nil, nil, nil, "ok")
+	unmatched := e.insert("movie", nil, "U", nil, nil, nil, "unrecognized")
+	e.db.Exec(`UPDATE items SET tmdb_id = 100 + id WHERE id IN (?, ?, ?, ?)`, a, b, s, manual)
+	e.db.Exec(`UPDATE items SET rating = 12`)
+	e.db.Exec(`UPDATE items SET rating_override = 6 WHERE id = ?`, manual)
+	dates := func(id int64, cs ...map[string]any) {
+		e.fake.set(fmt.Sprintf("/movie/%d/release_dates", 100+id), "", map[string]any{"results": cs})
+	}
+	cert := func(country, c string) map[string]any {
+		return map[string]any{"iso_3166_1": country, "release_dates": []any{map[string]any{"certification": c, "type": 3}}}
+	}
+	dates(a, cert("NL", "12"), cert("DE", "16"))
+	dates(b, cert("NL", "9")) // nothing for DE and US: unrated in DE
+	dates(manual, cert("DE", "18"))
+	e.fake.set(fmt.Sprintf("/tv/%d/content_ratings", 100+s), "", map[string]any{"results": []any{
+		map[string]any{"iso_3166_1": "DE", "rating": "6"},
+	}})
+
+	country = "DE"
+	n, err := e.m.RefetchRatings(ctx)
+	if err != nil || n != 4 {
+		t.Fatalf("RefetchRatings = %d, %v; want 4", n, err)
+	}
+	for _, c := range []struct {
+		id, rating, override int64
+	}{{a, 16, -1}, {b, -1, -1}, {s, 6, -1}, {manual, 18, 6}, {unmatched, 12, -1}} {
+		r, o := e.rating(c.id)
+		if int64(r) != c.rating || int64(o) != c.override {
+			t.Errorf("item %d: rating %d override %d; want %d %d", c.id, r, o, c.rating, c.override)
+		}
+	}
+	if done, total, running := e.m.Progress(); done != 4 || total != 4 || running {
+		t.Fatalf("progress after the refetch: %d/%d running %v", done, total, running)
+	}
+
+	// A failed lookup leaves the item unrated, so the backfill tries again.
+	e.fake.status[fmt.Sprintf("/movie/%d/release_dates", 100+a)] = []int{http.StatusInternalServerError}
+	if _, err := e.m.RefetchRatings(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := e.rating(a); r != -1 {
+		t.Fatalf("A after a failed lookup = %d, want NULL", r)
+	}
+	if _, err := e.m.BackfillRatings(ctx, BackfillLimit); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := e.rating(a); r != 16 {
+		t.Fatalf("A after the backfill = %d, want 16", r)
+	}
+}
+
+func TestRefetchRatingsStopsWhenCancelled(t *testing.T) {
+	e := newMenv(t)
+	for i := range 3 {
+		id := e.insert("movie", nil, fmt.Sprint("M", i), nil, nil, nil, "ok")
+		e.db.Exec(`UPDATE items SET tmdb_id = 1000 + id WHERE id = ?`, id)
+		e.setMovieRating(1000+id, "12")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	e.fake.hook = func(r *http.Request) { cancel() }
+	if _, err := e.m.RefetchRatings(ctx); err == nil {
+		t.Fatal("expected an error after cancelling")
+	}
+	e.fake.mu.Lock()
+	n := len(e.fake.requests)
+	e.fake.mu.Unlock()
+	if n > 1 {
+		t.Fatalf("%d requests after cancelling", n)
 	}
 }

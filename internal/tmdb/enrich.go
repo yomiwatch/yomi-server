@@ -36,6 +36,9 @@ type Matcher struct {
 
 	backfillAfter int64 // BackfillRatings: highest item id tried in the current pass (under mu)
 
+	countryMu sync.Mutex
+	country   func() string // the rating country; see SetRatingCountry
+
 	progMu              sync.Mutex
 	progDone, progTotal int
 	progRunning         bool
@@ -54,6 +57,27 @@ func (m *Matcher) setProgress(f func()) {
 	m.progMu.Lock()
 	f()
 	m.progMu.Unlock()
+}
+
+// SetRatingCountry sets where the Matcher reads the rating country (ISO
+// 3166-1, e.g. "NL") from; without it, or when f returns an unsupported
+// country, DefaultRatingCountry applies.
+func (m *Matcher) SetRatingCountry(f func() string) {
+	m.countryMu.Lock()
+	m.country = f
+	m.countryMu.Unlock()
+}
+
+func (m *Matcher) ratingCountry() string {
+	m.countryMu.Lock()
+	f := m.country
+	m.countryMu.Unlock()
+	if f != nil {
+		if c := f(); SupportedRatingCountry(c) {
+			return c
+		}
+	}
+	return DefaultRatingCountry
 }
 
 // NewMatcher creates a Matcher.
