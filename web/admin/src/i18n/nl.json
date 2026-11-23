@@ -442,5 +442,6 @@
   "householdDialog.profilesLabel": "Profielen",
   "householdDialog.deleteExplanation": "Een huishouden verwijderen kan pas als er geen profielen en tv's meer in zitten.",
   "householdDialog.deleteTitle": "Huishouden verwijderen?",
-  "householdDialog.deleteMessage": "{name} wordt verwijderd. Koppelcodes voor dit huishouden werken dan niet meer."
+  "householdDialog.deleteMessage": "{name} wordt verwijderd. Koppelcodes voor dit huishouden werken dan niet meer.",
+  "householdDialog.devicesUnknown": "De tv's in dit huishouden kunnen nu niet worden gecontroleerd."
 }

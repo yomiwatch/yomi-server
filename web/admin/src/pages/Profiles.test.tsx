@@ -94,6 +94,11 @@ async function row(name: string): Promise<HTMLElement> {
   return li;
 }
 
+/** A PIN input (not the switch, which is also labelled "PIN"). */
+function pinInput(scope: HTMLElement, label: "PIN" | "Repeat PIN"): HTMLInputElement {
+  return within(scope).getByLabelText(label, { selector: "input" }) as HTMLInputElement;
+}
+
 async function openEdit(name: string): Promise<HTMLElement> {
   fireEvent.click(within(await row(name)).getByRole("button", { name: `Edit ${name}` }));
   return screen.findByRole("dialog", { name: "Edit profile" });
@@ -144,12 +149,13 @@ describe("Profiles", () => {
 
     fireEvent.input(within(dialog).getByRole("textbox", { name: "Name" }), { target: { value: "Noor" } });
     fireEvent.click(within(dialog).getByRole("switch", { name: "PIN" }));
-    const pin = within(dialog).getByRole("textbox", { name: "PIN" });
+    const pin = pinInput(dialog, "PIN");
+    expect(pin.type).toBe("password");
     expect(pin.getAttribute("inputmode")).toBe("numeric");
-    expect(pin.getAttribute("autocomplete")).toBe("off");
+    expect(pin.getAttribute("autocomplete")).toBe("new-password");
     expect(pin.getAttribute("maxlength")).toBe("4");
     fireEvent.input(pin, { target: { value: "1234" } });
-    fireEvent.input(within(dialog).getByRole("textbox", { name: "Repeat PIN" }), { target: { value: "1234" } });
+    fireEvent.input(pinInput(dialog, "Repeat PIN"), { target: { value: "1234" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Add profile" }));
 
     await waitFor(() => expect(calls).toContain("POST /profiles"));
@@ -166,8 +172,8 @@ describe("Profiles", () => {
     const dialog = await screen.findByRole("dialog", { name: "Add profile" });
     fireEvent.input(within(dialog).getByRole("textbox", { name: "Name" }), { target: { value: "Noor" } });
     fireEvent.click(within(dialog).getByRole("switch", { name: "PIN" }));
-    fireEvent.input(within(dialog).getByRole("textbox", { name: "PIN" }), { target: { value: "1234" } });
-    fireEvent.input(within(dialog).getByRole("textbox", { name: "Repeat PIN" }), { target: { value: "4321" } });
+    fireEvent.input(pinInput(dialog, "PIN"), { target: { value: "1234" } });
+    fireEvent.input(pinInput(dialog, "Repeat PIN"), { target: { value: "4321" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Add profile" }));
     expect(await within(dialog).findByText("The PINs don't match.")).toBeTruthy();
     expect(calls).not.toContain("POST /profiles");
@@ -253,8 +259,8 @@ describe("Profiles", () => {
     const dialog = await openEdit("Jesse");
     fireEvent.click(within(dialog).getByRole("switch", { name: "PIN" }));
     const pinDialog = await screen.findByRole("dialog", { name: "Set PIN" });
-    fireEvent.input(within(pinDialog).getByRole("textbox", { name: "PIN" }), { target: { value: "0000" } });
-    fireEvent.input(within(pinDialog).getByRole("textbox", { name: "Repeat PIN" }), { target: { value: "0000" } });
+    fireEvent.input(pinInput(pinDialog, "PIN"), { target: { value: "0000" } });
+    fireEvent.input(pinInput(pinDialog, "Repeat PIN"), { target: { value: "0000" } });
     fireEvent.click(within(pinDialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(calls).toContain("PUT /profiles/1/pin"));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Set PIN" })).toBeNull());
@@ -267,8 +273,8 @@ describe("Profiles", () => {
     const dialog = await openEdit("Daan");
     fireEvent.click(within(dialog).getByRole("button", { name: "Change PIN" }));
     const pinDialog = await screen.findByRole("dialog", { name: "Change PIN" });
-    const pin = within(pinDialog).getByRole("textbox", { name: "PIN" });
-    const repeat = within(pinDialog).getByRole("textbox", { name: "Repeat PIN" });
+    const pin = pinInput(pinDialog, "PIN");
+    const repeat = pinInput(pinDialog, "Repeat PIN");
 
     fireEvent.input(pin, { target: { value: "12a" } });
     fireEvent.input(repeat, { target: { value: "12a" } });
@@ -312,7 +318,25 @@ describe("Households", () => {
     expect(within(dialog).queryByText(/Woonkamer/)).toBeNull();
     expect(within(dialog).getByText("Mark, Lotte")).toBeTruthy();
     expect(within(dialog).getByText("A household can only be deleted when it has no profiles or TVs left.")).toBeTruthy();
-    expect((within(dialog).getByRole("button", { name: "Delete" }) as HTMLButtonElement).disabled).toBe(true);
+    const del = within(dialog).getByRole("button", { name: "Delete" }) as HTMLButtonElement;
+    expect(del.disabled).toBe(true);
+    expect(document.getElementById(del.getAttribute("aria-describedby") ?? "")?.textContent).toBe(
+      "A household can only be deleted when it has no profiles or TVs left.",
+    );
+  });
+
+  it("keeps Delete disabled and explains it when the TVs can't be loaded", async () => {
+    households = [thuis, deVries, oma];
+    routes["GET /devices"] = () => [500, { error: "boom", code: "internal_error" }];
+    start();
+    const region = await screen.findByRole("region", { name: "Oma" });
+    fireEvent.click(within(region).getByRole("button", { name: "Edit household" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit household" });
+    const text = await within(dialog).findByText("Can't check the TVs in this household right now.");
+    const del = within(dialog).getByRole("button", { name: "Delete" }) as HTMLButtonElement;
+    expect(del.disabled).toBe(true);
+    expect(del.getAttribute("aria-describedby")).toBe(text.id);
+    expect(within(dialog).getByRole("button", { name: "Try again" })).toBeTruthy();
   });
 
   it("deletes an empty household after confirming and translates last_household", async () => {
@@ -328,6 +352,13 @@ describe("Households", () => {
     const confirm = await screen.findByRole("dialog", { name: "Delete household?" });
     fireEvent.click(within(confirm).getByRole("button", { name: "Delete" }));
     expect(await within(confirm).findByText("The last household can't be deleted.")).toBeTruthy();
+
+    // Closing and reopening the confirmation drops the old error.
+    fireEvent.click(within(confirm).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Delete household?" })).toBeNull());
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    const again = await screen.findByRole("dialog", { name: "Delete household?" });
+    expect(within(again).queryByText("The last household can't be deleted.")).toBeNull();
   });
 
   it("renames a household", async () => {

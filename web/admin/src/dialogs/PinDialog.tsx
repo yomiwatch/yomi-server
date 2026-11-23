@@ -28,9 +28,9 @@ export interface PinFieldsProps {
   autofocus?: boolean;
 }
 
-/** "PIN" and "Repeat PIN": numeric, no autofill, at most 4 characters. */
+/** "PIN" and "Repeat PIN": masked, numeric keyboard, no autofill, at most 4 characters. */
 export function PinFields(props: PinFieldsProps) {
-  const common = { inputmode: "numeric" as const, autocomplete: "off", maxlength: 4, pattern: "[0-9]*", class: "field-narrow" };
+  const common = { type: "password", inputmode: "numeric" as const, autocomplete: "new-password", maxlength: 4, pattern: "[0-9]*", class: "field-narrow" };
   return (
     <div class="form-row">
       <Field

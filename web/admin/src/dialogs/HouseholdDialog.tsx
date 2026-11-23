@@ -39,6 +39,7 @@ export default function HouseholdDialog(props: HouseholdDialogProps) {
   const [confirmDelete, setConfirmDelete] = createSignal(false);
   const formId = createUniqueId();
   const membersLabelId = createUniqueId();
+  const deleteNoteId = createUniqueId();
 
   async function loadDevices() {
     if (!existing) return;
@@ -79,6 +80,9 @@ export default function HouseholdDialog(props: HouseholdDialogProps) {
   const empty = () => devices()?.length === 0 && props.profiles.length === 0;
   /** Known to have members (Delete is also disabled while the TVs load). */
   const hasMembers = () => props.profiles.length > 0 || (devices()?.length ?? 0) > 0;
+  /** Why Delete is disabled, once that is known. */
+  const deleteNote = () =>
+    hasMembers() ? t("householdDialog.deleteExplanation") : devicesError() ? t("householdDialog.devicesUnknown") : undefined;
 
   return (
     <>
@@ -89,7 +93,11 @@ export default function HouseholdDialog(props: HouseholdDialogProps) {
         footer={
           <>
             <Show when={existing}>
-              <Button variant="danger" disabled={!empty()} onClick={() => setConfirmDelete(true)}>
+              <Button
+                variant="danger"
+                disabled={!empty()}
+                aria-describedby={!empty() && deleteNote() ? deleteNoteId : undefined}
+                onClick={() => setConfirmDelete(true)}>
                 {t("common.delete")}
               </Button>
               <span class="spacer" />
@@ -135,18 +143,17 @@ export default function HouseholdDialog(props: HouseholdDialogProps) {
                   </span>
                 </span>
               </div>
-              <Show when={devicesError()}>
-                {(e) => (
-                  <div class="form-actions">
-                    <ErrorText>{errorText(e())}</ErrorText>
-                    <Button size="sm" onClick={() => void loadDevices()}>
-                      {t("common.retry")}
-                    </Button>
-                  </div>
-                )}
+              <Show when={deleteNote()}>
+                <span class="field-hint" id={deleteNoteId}>
+                  {deleteNote()}
+                </span>
               </Show>
-              <Show when={hasMembers()}>
-                <span class="field-hint">{t("householdDialog.deleteExplanation")}</span>
+              <Show when={devicesError()}>
+                <div>
+                  <Button size="sm" onClick={() => void loadDevices()}>
+                    {t("common.retry")}
+                  </Button>
+                </div>
               </Show>
             </div>
           </Show>
@@ -162,7 +169,10 @@ export default function HouseholdDialog(props: HouseholdDialogProps) {
         danger
         busy={remove.pending()}
         error={remove.error() ? errorText(remove.error()!) : undefined}
-        onClose={() => setConfirmDelete(false)}
+        onClose={() => {
+          setConfirmDelete(false);
+          remove.reset();
+        }}
         onConfirm={() => {
           void remove.run().then((ok) => {
             if (!ok) return;

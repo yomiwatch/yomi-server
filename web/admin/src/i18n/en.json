@@ -442,5 +442,6 @@
   "householdDialog.profilesLabel": "Profiles",
   "householdDialog.deleteExplanation": "A household can only be deleted when it has no profiles or TVs left.",
   "householdDialog.deleteTitle": "Delete household?",
-  "householdDialog.deleteMessage": "{name} will be deleted. Pairing codes for it stop working."
+  "householdDialog.deleteMessage": "{name} will be deleted. Pairing codes for it stop working.",
+  "householdDialog.devicesUnknown": "Can't check the TVs in this household right now."
 }

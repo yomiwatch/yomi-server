@@ -52,6 +52,19 @@ describe("createAction", () => {
     });
   });
 
+  it("clears the error with reset", async () => {
+    await createRoot(async (dispose) => {
+      const action = createAction(async () => {
+        throw new ApiError(409, "last_household", "last");
+      });
+      await action.run();
+      expect(action.error()).toMatchObject({ code: "last_household" });
+      action.reset();
+      expect(action.error()).toBeUndefined();
+      dispose();
+    });
+  });
+
   it("turns other exceptions into an ApiError", async () => {
     await createRoot(async (dispose) => {
       const action = createAction(async () => {

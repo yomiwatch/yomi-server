@@ -12,6 +12,8 @@ export interface Action<A extends unknown[], R> {
   pending: Accessor<boolean>;
   /** The error of the last run; cleared when a new run starts. */
   error: Accessor<ApiError | undefined>;
+  /** Clears `error` (e.g. when the dialog that showed it closes). */
+  reset: () => void;
 }
 
 /**
@@ -41,5 +43,5 @@ export function createAction<A extends unknown[], R>(fn: (...a: A) => Promise<R>
     }
   }
 
-  return { run, pending, error };
+  return { run, pending, error, reset: () => setError(undefined) };
 }

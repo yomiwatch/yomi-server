@@ -321,7 +321,10 @@ export default function ProfileDialog(props: ProfileDialogProps) {
         danger
         busy={removePin.pending()}
         error={removePin.error() ? errorText(removePin.error()!) : undefined}
-        onClose={() => setConfirmRemovePin(false)}
+        onClose={() => {
+          setConfirmRemovePin(false);
+          removePin.reset();
+        }}
         onConfirm={() => {
           void removePin.run().then((ok) => {
             if (!ok) return;
@@ -340,7 +343,10 @@ export default function ProfileDialog(props: ProfileDialogProps) {
         danger
         busy={remove.pending()}
         error={remove.error() ? errorText(remove.error()!) : undefined}
-        onClose={() => setConfirmDelete(false)}
+        onClose={() => {
+          setConfirmDelete(false);
+          remove.reset();
+        }}
         onConfirm={() => {
           void remove.run().then((ok) => {
             if (!ok) return;
