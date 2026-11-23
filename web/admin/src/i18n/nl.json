@@ -548,5 +548,7 @@
   "settings.connectError.address_failed": "Het adres doorgeven aan Yomi Connect is mislukt.",
   "settings.connectError.config_failed": "De instellingen ophalen bij Yomi Connect is mislukt.",
   "settings.connectError.lan_address_failed": "Geen netwerkadres gevonden: stel YOMI_ADVERTISE_IP in.",
-  "settings.connectError.other": "Yomi Connect is niet bereikbaar."
+  "settings.connectError.other": "Yomi Connect is niet bereikbaar.",
+  "common.refreshFailed": "Vernieuwen is niet gelukt: {reason}",
+  "devices.problemsUnknown": "Afspeelproblemen onbekend"
 }

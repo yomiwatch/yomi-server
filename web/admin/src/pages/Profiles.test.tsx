@@ -306,6 +306,26 @@ describe("Profiles", () => {
     await waitFor(() => expect(calls).toContain("DELETE /profiles/1"));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
+
+  it("keeps the list and offers a retry when a reload fails", async () => {
+    routes["DELETE /profiles/1"] = () => {
+      profiles = profiles.filter((p) => p.id !== 1);
+      return [204];
+    };
+    start();
+    const dialog = await openEdit("Jesse");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    const confirm = await screen.findByRole("dialog", { name: "Delete profile?" });
+    routes["GET /profiles"] = () => [500, { error: "boom", code: "internal_error" }];
+    fireEvent.click(within(confirm).getByRole("button", { name: "Delete" }));
+    expect(await screen.findByText(/^Couldn't refresh/)).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByText("Jesse")).toBeTruthy();
+    routes["GET /profiles"] = () => [200, profiles];
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.queryByText("Jesse")).toBeNull());
+    expect(screen.queryByText(/^Couldn't refresh/)).toBeNull();
+  });
 });
 
 describe("Households", () => {

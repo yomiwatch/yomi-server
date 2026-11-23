@@ -548,5 +548,7 @@
   "settings.connectError.address_failed": "Passing on the address to Yomi Connect failed.",
   "settings.connectError.config_failed": "Fetching the settings from Yomi Connect failed.",
   "settings.connectError.lan_address_failed": "No network address found: set YOMI_ADVERTISE_IP.",
-  "settings.connectError.other": "Yomi Connect can’t be reached."
+  "settings.connectError.other": "Yomi Connect can’t be reached.",
+  "common.refreshFailed": "Couldn't refresh: {reason}",
+  "devices.problemsUnknown": "Playback problems unknown"
 }

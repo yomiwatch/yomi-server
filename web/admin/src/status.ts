@@ -18,6 +18,9 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 let inFlight = false;
 // A poll was asked for while one was running: poll again when it ends.
 let again = false;
+// Bumped by resetStatus (sign-out): an answer to a poll started before that
+// belongs to the previous session and is dropped.
+let generation = 0;
 
 function busy(s: Status | undefined): boolean {
   return (s?.scans?.length ?? 0) > 0 || s?.enrichment?.running === true;
@@ -46,13 +49,17 @@ async function poll(): Promise<void> {
   }
   stop();
   inFlight = true;
+  const gen = generation;
   try {
-    setStatus(await api<Status>("GET", "/status"));
-    setError(undefined);
+    const s = await api<Status>("GET", "/status");
+    if (gen === generation) {
+      setStatus(s);
+      setError(undefined);
+    }
   } catch (e) {
     // Keep the last status; the next poll tries again. Auth errors are
     // handled by the API client (sign-in / password screen).
-    setError(toApiError(e));
+    if (gen === generation) setError(toApiError(e));
   } finally {
     inFlight = false;
   }
@@ -104,8 +111,12 @@ export const latestStatus: Accessor<Status | undefined> = status;
 /** The error of the last poll, cleared by the next successful one (reactive). */
 export const statusError: Accessor<ApiError | undefined> = error;
 
-/** Forgets the last status (on sign-out, so the next admin starts empty). */
+/**
+ * Forgets the last status (on sign-out, so the next admin starts empty); a
+ * poll still on its way is dropped when it answers.
+ */
 export function resetStatus(): void {
+  generation++;
   setStatus(undefined);
   setError(undefined);
 }

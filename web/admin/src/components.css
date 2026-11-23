@@ -1269,7 +1269,8 @@
   min-width: 0;
 }
 
-.folder-head > .btn {
+.folder-head > .btn,
+.folder-head > .folder-meta {
   flex-shrink: 0;
   white-space: nowrap;
 }
