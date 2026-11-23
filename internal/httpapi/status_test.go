@@ -361,6 +361,9 @@ func TestStatusScanQueuedAndMatchingWithoutTotal(t *testing.T) {
 
 func TestStatusEnrichment(t *testing.T) {
 	e := newEnv(t)
+	if w := e.adminDo("GET", "/status", nil); !strings.Contains(w.Body.String(), `"ratingRefetch":{"running":false,"done":0,"total":0}`) {
+		t.Fatalf("status = %s", w.Body)
+	}
 	if s := e.status(); s.Enrichment.Running || s.Enrichment.Total != 0 {
 		t.Fatalf("enrichment %+v", s.Enrichment)
 	}

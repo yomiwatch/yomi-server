@@ -181,6 +181,9 @@ func listableFolder(rmedia, path string, e fs.DirEntry) (string, bool) {
 // out first the answer is true (unknown: the folder can still be opened).
 // A folder that cannot be read has none.
 func hasSubfolder(dir, rmedia string, shared *int) bool {
+	if *shared <= 0 {
+		return true
+	}
 	f, err := os.Open(dir)
 	if err != nil {
 		return false

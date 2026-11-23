@@ -647,8 +647,11 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 		n, _ := a.effectiveMaxTranscodes(r.Context())
 		a.cfg.Player.SetMaxTranscodes(n)
 	}
-	if refetch {
-		a.refetchRatings()
+	switch {
+	case refetch:
+		a.refetchRatings(refetchMarker{Country: set[settingRatingCountry]})
+	case set["tmdb_key"] != "":
+		a.ResumeRatingRefetch()
 	}
 	writeJSON(w, http.StatusOK, a.currentSettings(r))
 }
@@ -825,6 +828,9 @@ type statusJSON struct {
 	Connect    *statusConnectJSON   `json:"connect"`
 	Scans      []statusScanJSON     `json:"scans"`
 	Enrichment statusEnrichmentJSON `json:"enrichment"`
+	// RatingRefetch: looking up the ratings again after the rating
+	// country changed (or after the upgrade to version 7).
+	RatingRefetch statusEnrichmentJSON `json:"ratingRefetch"`
 }
 
 // countsTTL is how long GET /status reuses the title counts.
@@ -939,6 +945,8 @@ func (a *API) status(w http.ResponseWriter, r *http.Request) {
 	if a.cfg.Matcher != nil {
 		e := &out.Enrichment
 		e.Done, e.Total, e.Running = a.cfg.Matcher.Progress()
+		rf := &out.RatingRefetch
+		rf.Done, rf.Total, rf.Running = a.cfg.Matcher.RefetchProgress()
 	}
 
 	if libraries == 0 {

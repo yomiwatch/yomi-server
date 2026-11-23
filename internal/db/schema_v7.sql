@@ -73,3 +73,13 @@ DELETE FROM sqlite_sequence WHERE name = 'profiles';
 DROP TABLE profiles;
 ALTER TABLE new_profiles RENAME TO profiles;
 CREATE INDEX profiles_household_id ON profiles(household_id);
+
+-- The US fallback is now converted to the stricter level of the rating
+-- country, so the ratings of matched titles are looked up again once, in
+-- the background (see httpapi: the rating_refetch marker, which also
+-- resumes an interrupted re-fetch).
+INSERT INTO settings(key, value)
+    SELECT 'rating_refetch', json_object('country',
+               COALESCE((SELECT value FROM settings WHERE key = 'rating_country'), 'NL'), 'after', 0)
+    WHERE EXISTS (SELECT 1 FROM items WHERE kind IN ('movie', 'series') AND tmdb_id IS NOT NULL)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value;

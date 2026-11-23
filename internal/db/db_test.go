@@ -640,4 +640,51 @@ func TestMigrationV7WidensAges(t *testing.T) {
 	if n != 0 {
 		t.Fatal("favorites of a deleted profile left")
 	}
+	// Matched titles: their ratings are looked up again once (the US
+	// fallback changed), for the stored rating country or NL.
+	var marker string
+	d.QueryRow(`SELECT value FROM settings WHERE key = 'rating_refetch'`).Scan(&marker)
+	if marker != `{"country":"NL","after":0}` {
+		t.Fatalf("rating_refetch = %q", marker)
+	}
+}
+
+func TestMigrationV7RefetchMarker(t *testing.T) {
+	for _, c := range []struct {
+		name, setup, want string
+	}{
+		{"no matched titles", `INSERT INTO items(kind,library_id,title) VALUES('movie',1,'M')`, ""},
+		{"stored country", `INSERT INTO items(kind,library_id,title,tmdb_id) VALUES('movie',1,'M',5);
+			INSERT INTO settings(key,value) VALUES('rating_country','GB')`, `{"country":"GB","after":0}`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "yomi.db")
+			old := openAt(t, path, 6)
+			if _, err := old.Exec(`INSERT INTO libraries(id,kind,path) VALUES(1,'movies','/m');` + c.setup); err != nil {
+				t.Fatal(err)
+			}
+			old.Close()
+			d, err := Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer d.Close()
+			var marker string
+			d.QueryRow(`SELECT value FROM settings WHERE key = 'rating_refetch'`).Scan(&marker)
+			if marker != c.want {
+				t.Fatalf("rating_refetch = %q, want %q", marker, c.want)
+			}
+		})
+	}
+	// A fresh install has nothing to look up.
+	d, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	var n int
+	d.QueryRow(`SELECT COUNT(*) FROM settings WHERE key = 'rating_refetch'`).Scan(&n)
+	if n != 0 {
+		t.Fatal("marker on a fresh install")
+	}
 }

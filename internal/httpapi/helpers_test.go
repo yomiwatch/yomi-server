@@ -240,20 +240,24 @@ type fakeMatcher struct {
 	enrichHook func(ctx context.Context)
 	// refetched counts RefetchRatings calls; refetchHook, when set, runs
 	// inside it and gives its error.
-	refetched   int
-	refetchHook func(ctx context.Context) error
+	refetched    int
+	refetchAfter []int64 // the after of each call
+	refetchHook  func(ctx context.Context, after int64, save func(int64) error) error
 }
 
-func (m *fakeMatcher) RefetchRatings(ctx context.Context) (int, error) {
+func (m *fakeMatcher) RefetchRatings(ctx context.Context, after int64, save func(int64) error) (int, error) {
 	m.mu.Lock()
 	m.refetched++
+	m.refetchAfter = append(m.refetchAfter, after)
 	hook := m.refetchHook
 	m.mu.Unlock()
 	if hook != nil {
-		return 0, hook(ctx)
+		return 0, hook(ctx, after, save)
 	}
 	return 0, nil
 }
+
+func (m *fakeMatcher) RefetchProgress() (int, int, bool) { return 0, 0, false }
 
 func (m *fakeMatcher) refetchCount() int {
 	m.mu.Lock()

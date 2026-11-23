@@ -66,6 +66,10 @@ func TestCertificationAge(t *testing.T) {
 		{"BE", "12", 12, true},
 		{"BE", "16", 16, true},
 		{"BE", "KNT", 16, true},
+		{"BE", "KT/EA", 0, true},
+		{"BE", "KNT/ENA", 16, true},
+		{"BE", "EA", 0, true},
+		{"BE", "kt / ea", 0, true},
 		{"BE", "18", 18, true},
 		{"SE", "15", 0, false},
 	}

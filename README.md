@@ -159,7 +159,10 @@ your own account under Administrators (`POST /admins`), sign in with it and dele
 afterwards (`DELETE /admins/{id}`).
 
 Age ratings keep using the Dutch Kijkwijzer (rating country `NL`); choose another country
-under Settings (see [Age ratings](#age-ratings)).
+under Settings (see [Age ratings](#age-ratings)). Because a US certification is now
+converted to the stricter Kijkwijzer age (for example PG-13 becomes 14 instead of 12), the
+first start after the upgrade looks up the ratings of all matched titles once more in the
+background; ratings set by hand stay.
 
 ## Forgot your password?
 
@@ -372,7 +375,7 @@ profiles store that age, so stored ratings and limits stay valid when the countr
 | `GB` | BBFC | U 0, PG 8, 12A / 12 12, 15 15, 18 18 (R18 → 18) |
 | `DE` | FSK | FSK 0, FSK 6, FSK 12, FSK 16, FSK 18 |
 | `FR` | CNC / CSA | TP 0 (TMDB's `U`), 10, 12, 16, 18 (also `-10` … `-18`) |
-| `BE` | Kijkwijzer | AL 0 (also KT), 6, 9, 12, 14, 16 (also KNT and ENA), 18 |
+| `BE` | Kijkwijzer | AL 0 (also KT, EA and TMDB's `KT/EA`), 6, 9, 12, 14, 16 (also KNT, ENA and `KNT/ENA`), 18 |
 
 A movie gets the certification of the rating country (of the theatrical release if it
 has one, else any other), a series that country's content rating. When TMDB has none for
@@ -386,10 +389,15 @@ A stored age without an exact label in the current system (after a change of cou
 is shown with the nearest lower label.
 
 Changing the rating country looks up the TMDB rating of every matched movie and series
-again in the background (shown as `enrichment` in `GET /status`; a second change stops the
-first round and starts over). Titles without a usable certification for the new country
-become unrated until a later lookup finds one. Ratings set by hand stay, and so do the
-profiles' limits. Playback that is no longer allowed afterwards stops.
+again in the background (shown as `ratingRefetch` in `GET /status`; a second change stops
+the first round and starts over). A title for which TMDB answers without a usable
+certification for the new country becomes unrated until a later lookup finds one; a
+lookup that fails (TMDB unreachable, server error, timeout) keeps the old rating and is
+retried. Ratings set by hand stay, and so do the profiles' limits. Playback that is no
+longer allowed afterwards stops. The server remembers how far the round got (setting
+`rating_refetch`), so a round cut off by a restart, a missing or rejected TMDB key or
+failed lookups continues later: at startup, after the next TMDB matching (scan) and when a
+TMDB key is set.
 
 ### Log
 
@@ -575,7 +583,8 @@ previous result stays). `lastScanResult` is `{added, updated, removed, problems}
  hardware: {kind, h264, hevc, speed4K, mode},
  connect: {registered, address, hostname, certificateExpiresAt, lastError, lastErrorDetail} | null,
  scans: [{libraryId, phase, done, total}],
- enrichment: {running, done, total}}
+ enrichment: {running, done, total},
+ ratingRefetch: {running, done, total}}
 ```
 
 - `ok` is true when `problems` is empty.
@@ -615,6 +624,9 @@ previous result stays). `lastScanResult` is `{added, updated, removed, problems}
   `total: null` means the end is not known yet (show an indeterminate bar).
 - `enrichment` is the current or last TMDB matching round: `done` of `total` movies, series
   and series with new episodes.
+- `ratingRefetch` is the current or last round of looking up all age ratings again (after
+  the rating country changed, or after the upgrade to this version): `done` of `total`
+  movies and series (see [Age ratings](#age-ratings)).
 
 Problem codes, in this order:
 

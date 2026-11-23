@@ -2,9 +2,13 @@ package httpapi
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"sync"
 	"testing"
+
+	"github.com/yomiwatch/yomi-server/internal/tmdb"
 )
 
 type ratingSystemResp struct {
@@ -111,7 +115,7 @@ func TestRatingCountryChangeRestartsRefetch(t *testing.T) {
 	var mu sync.Mutex
 	var cancelled []string
 	started := make(chan string, 2)
-	e.matcher.refetchHook = func(ctx context.Context) error {
+	e.matcher.refetchHook = func(ctx context.Context, _ int64, _ func(int64) error) error {
 		c := e.api.RatingCountry()
 		started <- c
 		if c == "DE" {
@@ -187,5 +191,103 @@ func TestSetupKeepsRenamedHousehold(t *testing.T) {
 	e.db.QueryRow(`SELECT name FROM households WHERE id = 1`).Scan(&name)
 	if name != "Cabin" {
 		t.Fatalf("household %q", name)
+	}
+}
+
+func (e *env) refetchMarker() string {
+	e.t.Helper()
+	var v string
+	e.db.QueryRow(`SELECT value FROM settings WHERE key = 'rating_refetch'`).Scan(&v)
+	return v
+}
+
+// A re-fetch keeps a marker (country and resume point) in the settings
+// until it is done, so an interrupted one resumes: at startup and after
+// the next enrichment.
+func TestRatingRefetchResumes(t *testing.T) {
+	e := newEnv(t)
+	e.setupAdmin()
+	// Interrupted (no key) after the first batch.
+	e.matcher.refetchHook = func(ctx context.Context, after int64, save func(int64) error) error {
+		if err := save(50); err != nil {
+			return err
+		}
+		return tmdb.ErrNoKey
+	}
+	wantStatus(t, e.adminDo("PUT", "/settings", map[string]any{"ratingCountry": "DE"}), http.StatusOK)
+	e.api.Wait()
+	if m := e.refetchMarker(); m != `{"country":"DE","after":50}` {
+		t.Fatalf("marker after the interruption %q", m)
+	}
+
+	e.matcher.refetchHook = nil
+	e.api.ResumeRatingRefetch()
+	e.api.Wait()
+	if got := fmt.Sprint(e.matcher.refetchAfter); got != "[0 50]" {
+		t.Fatalf("refetch calls after %s", got)
+	}
+	if m := e.refetchMarker(); m != "" {
+		t.Fatalf("marker after finishing %q", m)
+	}
+	// Nothing to resume.
+	e.api.ResumeRatingRefetch()
+	e.api.Wait()
+	if n := e.matcher.refetchCount(); n != 2 {
+		t.Fatalf("%d re-fetches", n)
+	}
+
+	// The marker of an upgrade (v7), resumed after an admin scan's
+	// enrichment.
+	e.db.Exec(`INSERT INTO settings(key, value) VALUES('rating_refetch', '{"country":"DE","after":7}')`)
+	wantStatus(t, e.adminDo("POST", "/libraries/"+itoa(e.lib)+"/scan", map[string]string{}), http.StatusAccepted)
+	e.api.Wait()
+	if got := fmt.Sprint(e.matcher.refetchAfter); got != "[0 50 7]" {
+		t.Fatalf("refetch calls after %s", got)
+	}
+
+	// A marker for another country (should not happen) starts over with
+	// the current one.
+	e.db.Exec(`INSERT INTO settings(key, value) VALUES('rating_refetch', '{"country":"FR","after":9}')`)
+	e.api.ResumeRatingRefetch()
+	e.api.Wait()
+	if got := fmt.Sprint(e.matcher.refetchAfter); got != "[0 50 7 0]" {
+		t.Fatalf("refetch calls after %s", got)
+	}
+}
+
+// A newer country change replaces the marker of the running re-fetch,
+// which can no longer write it.
+func TestRatingRefetchMarkerReplaced(t *testing.T) {
+	e := newEnv(t)
+	e.setupAdmin()
+	first := make(chan func(int64) error, 1)
+	e.matcher.refetchHook = func(ctx context.Context, after int64, save func(int64) error) error {
+		if e.api.RatingCountry() == "DE" {
+			first <- save
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		return errors.New("TMDB down")
+	}
+	wantStatus(t, e.adminDo("PUT", "/settings", map[string]any{"ratingCountry": "DE"}), http.StatusOK)
+	save := <-first
+	wantStatus(t, e.adminDo("PUT", "/settings", map[string]any{"ratingCountry": "FR"}), http.StatusOK)
+	e.api.Wait()
+	save(99) // the old re-fetch, late
+	if m := e.refetchMarker(); m != `{"country":"FR","after":0}` {
+		t.Fatalf("marker %q", m)
+	}
+}
+
+// Setting a TMDB key resumes a re-fetch that stopped for lack of one.
+func TestRatingRefetchResumesWithKey(t *testing.T) {
+	e := newEnv(t)
+	e.setupAdmin()
+	e.db.Exec(`INSERT INTO settings(key, value) VALUES('rating_refetch', '{"country":"US","after":3}')`)
+	e.db.Exec(`INSERT INTO settings(key, value) VALUES('rating_country', 'US')`)
+	wantStatus(t, e.adminDo("PUT", "/settings", map[string]any{"tmdbKey": "abc"}), http.StatusOK)
+	e.api.Wait()
+	if got := fmt.Sprint(e.matcher.refetchAfter); got != "[3]" {
+		t.Fatalf("refetch calls after %s", got)
 	}
 }

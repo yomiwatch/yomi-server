@@ -42,6 +42,9 @@ type Matcher struct {
 	progMu              sync.Mutex
 	progDone, progTotal int
 	progRunning         bool
+	// RefetchRatings' own progress, so it and EnrichPending do not mix.
+	refDone, refTotal int
+	refRunning        bool
 }
 
 // Progress reports the current (or last) EnrichPending run: how many of its

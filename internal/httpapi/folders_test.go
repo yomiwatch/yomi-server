@@ -253,3 +253,27 @@ func TestFolderSymlinkInsideMedia(t *testing.T) {
 		t.Fatalf("videoFiles = %d", got.VideoFiles)
 	}
 }
+
+// With the shared budget used up a folder is not even opened: unknown,
+// reported as true (also for a folder that cannot be read).
+func TestFolderSharedBudgetBeforeOpen(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores permissions")
+	}
+	e := newEnv(t)
+	e.setupAdmin()
+	old := requestEntryBudget
+	requestEntryBudget = 0
+	t.Cleanup(func() { requestEntryBudget = old })
+	locked := filepath.Join(e.media, "locked")
+	mkdirs(t, locked)
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(locked, 0o755) })
+	mkdirs(t, filepath.Join(e.media, "empty"))
+	got := decodeBody[folderListing](t, e.adminDo("GET", "/folders", nil))
+	if len(got.Folders) != 2 || !got.Folders[0].HasSubfolders || !got.Folders[1].HasSubfolders {
+		t.Fatalf("%+v", got)
+	}
+}

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -46,36 +47,112 @@ func agesText(ages []int) string {
 	return strings.Join(s[:len(s)-1], ", ") + " or " + s[len(s)-1]
 }
 
-// refetchRatings starts looking up the TMDB ratings of all matched titles
-// again in the background, for the current rating country; a re-fetch
-// that is still running is stopped first. Playback that is no longer
-// allowed afterwards stops.
-func (a *API) refetchRatings() {
+// settingRatingRefetch holds the marker of a re-fetch of ratings that is
+// not finished: {country, after} (resume after item id after). Set when
+// the country changes (and by migration v7), updated after every batch and
+// removed when the re-fetch is done, so an interrupted one (restart, no
+// key, TMDB unreachable) resumes; see ResumeRatingRefetch.
+const settingRatingRefetch = "rating_refetch"
+
+type refetchMarker struct {
+	Country string `json:"country"`
+	After   int64  `json:"after"`
+}
+
+// ResumeRatingRefetch continues an unfinished re-fetch of ratings (see
+// settingRatingRefetch) in the background, unless one is running. A marker
+// for another country than the current one starts over. Called at
+// startup, after an enrichment and when a TMDB key is set.
+func (a *API) ResumeRatingRefetch() {
+	ctx := context.Background()
+	raw := a.setting(ctx, settingRatingRefetch)
+	if raw == "" || a.cfg.Matcher == nil {
+		return
+	}
+	a.refetchMu.Lock()
+	running := a.refetchCancel != nil
+	a.refetchMu.Unlock()
+	if running {
+		return
+	}
+	var m refetchMarker
+	if err := json.Unmarshal([]byte(raw), &m); err != nil || m.Country != a.ratingCountry(ctx) {
+		m = refetchMarker{Country: a.ratingCountry(ctx)}
+	}
+	a.refetchRatings(m)
+}
+
+// refetchRatings starts looking up the TMDB ratings of the matched titles
+// after m.After again in the background, for m.Country (the current
+// rating country); a re-fetch that is still running is stopped first and
+// its marker replaced. Playback that is no longer allowed afterwards stops.
+func (a *API) refetchRatings(m refetchMarker) {
 	if a.cfg.Matcher == nil {
 		return
 	}
 	ctx, cancel := context.WithCancel(a.bgContext())
-	a.mu.Lock()
+	a.refetchMu.Lock()
 	if a.refetchCancel != nil {
 		a.refetchCancel()
 	}
 	a.refetchCancel = cancel
-	a.mu.Unlock()
+	a.refetchGen++
+	gen := a.refetchGen
+	err := a.writeRefetchMarker(&m)
+	a.refetchMu.Unlock()
+	if err != nil {
+		a.log.Warn("storing the rating re-fetch marker failed", "err", err)
+	}
+	// save stores the marker, unless a newer re-fetch has taken over.
+	save := func(mk *refetchMarker) error {
+		a.refetchMu.Lock()
+		defer a.refetchMu.Unlock()
+		if a.refetchGen != gen {
+			return nil
+		}
+		return a.writeRefetchMarker(mk)
+	}
 	a.background(func(context.Context) {
-		defer cancel()
-		n, err := a.cfg.Matcher.RefetchRatings(ctx)
+		defer func() {
+			a.refetchMu.Lock()
+			if a.refetchGen == gen {
+				a.refetchCancel = nil
+			}
+			a.refetchMu.Unlock()
+			cancel()
+		}()
+		n, err := a.cfg.Matcher.RefetchRatings(ctx, m.After, func(after int64) error {
+			return save(&refetchMarker{Country: m.Country, After: after})
+		})
 		switch {
 		case ctx.Err() != nil: // replaced by a newer re-fetch, or the server stops
 			return
 		case errors.Is(err, tmdb.ErrNoKey):
-			a.log.Info("no TMDB key: age ratings are looked up once there is one")
+			a.log.Info("no TMDB key: age ratings are looked up again once there is one")
 		case err != nil:
-			a.log.Warn("looking up age ratings for the new country failed", "err", err)
+			a.log.Warn("looking up age ratings again failed; it continues later", "err", err)
 		default:
-			a.log.Info("age ratings looked up for the new country", "items", n)
+			if err := save(nil); err != nil {
+				a.log.Warn("removing the rating re-fetch marker failed", "err", err)
+			}
+			a.log.Info("age ratings looked up again", "country", m.Country, "items", n)
 		}
 		a.stopDisallowedPlays(ctx)
 	})
+}
+
+// writeRefetchMarker stores m, or removes the marker when m is nil.
+func (a *API) writeRefetchMarker(m *refetchMarker) error {
+	ctx := context.WithoutCancel(a.bgContext())
+	if m == nil {
+		_, err := a.db.ExecContext(ctx, `DELETE FROM settings WHERE key = ?`, settingRatingRefetch)
+		return err
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	return a.setSetting(ctx, settingRatingRefetch, string(b))
 }
 
 // setupLanguage is the language of the first start ("nl" or "en"), as the

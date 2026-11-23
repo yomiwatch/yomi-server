@@ -643,7 +643,7 @@ func TestEnrichProgress(t *testing.T) {
 
 // Changing the rating country: RefetchRatings looks up every matched movie
 // and series again with the new country; manual ratings stay, and an item
-// without a usable rating in the new country becomes unrated.
+// for which TMDB answers without a usable certification becomes unrated.
 func TestRefetchRatings(t *testing.T) {
 	e := newMenv(t)
 	ctx := context.Background()
@@ -671,7 +671,9 @@ func TestRefetchRatings(t *testing.T) {
 	}})
 
 	country = "DE"
-	n, err := e.m.RefetchRatings(ctx)
+	var saved []int64
+	save := func(after int64) error { saved = append(saved, after); return nil }
+	n, err := e.m.RefetchRatings(ctx, 0, save)
 	if err != nil || n != 4 {
 		t.Fatalf("RefetchRatings = %d, %v; want 4", n, err)
 	}
@@ -683,23 +685,83 @@ func TestRefetchRatings(t *testing.T) {
 			t.Errorf("item %d: rating %d override %d; want %d %d", c.id, r, o, c.rating, c.override)
 		}
 	}
-	if done, total, running := e.m.Progress(); done != 4 || total != 4 || running {
+	if fmt.Sprint(saved) != fmt.Sprint([]int64{manual}) {
+		t.Fatalf("saved %v, want [%d] (the last item of the only batch)", saved, manual)
+	}
+	if done, total, running := e.m.RefetchProgress(); done != 4 || total != 4 || running {
 		t.Fatalf("progress after the refetch: %d/%d running %v", done, total, running)
 	}
+	// The re-fetch has its own progress: EnrichPending's is untouched.
+	if done, total, running := e.m.Progress(); done != 0 || total != 0 || running {
+		t.Fatalf("enrichment progress %d/%d running %v", done, total, running)
+	}
 
-	// A failed lookup leaves the item unrated, so the backfill tries again.
-	e.fake.status[fmt.Sprintf("/movie/%d/release_dates", 100+a)] = []int{http.StatusInternalServerError}
-	if _, err := e.m.RefetchRatings(ctx); err != nil {
-		t.Fatal(err)
+	// Resuming after an item only looks up the items after it.
+	e.db.Exec(`UPDATE items SET rating = 12 WHERE id = ?`, a)
+	if n, err := e.m.RefetchRatings(ctx, a, save); err != nil || n != 3 {
+		t.Fatalf("resumed RefetchRatings = %d, %v; want 3", n, err)
 	}
-	if r, _ := e.rating(a); r != -1 {
-		t.Fatalf("A after a failed lookup = %d, want NULL", r)
+	if r, _ := e.rating(a); r != 12 {
+		t.Fatalf("A looked up again when resuming after it: %d", r)
 	}
-	if _, err := e.m.BackfillRatings(ctx, BackfillLimit); err != nil {
-		t.Fatal(err)
+}
+
+// A lookup that fails (5xx, transport) keeps the old rating; the pass goes
+// on, but reports an error and saves a resume point before the failed item.
+func TestRefetchRatingsFailureKeepsRating(t *testing.T) {
+	e := newMenv(t)
+	ctx := context.Background()
+	var ids []int64
+	for i := range 3 {
+		id := e.insert("movie", nil, fmt.Sprint("M", i), nil, nil, nil, "ok")
+		e.db.Exec(`UPDATE items SET tmdb_id = 1000 + id, rating = 9 WHERE id = ?`, id)
+		e.setMovieRating(1000+id, "16")
+		ids = append(ids, id)
 	}
-	if r, _ := e.rating(a); r != 16 {
-		t.Fatalf("A after the backfill = %d, want 16", r)
+	e.fake.status[fmt.Sprintf("/movie/%d/release_dates", 1000+ids[1])] = []int{http.StatusInternalServerError}
+	var saved []int64
+	n, err := e.m.RefetchRatings(ctx, 0, func(after int64) error { saved = append(saved, after); return nil })
+	if err == nil || n != 3 {
+		t.Fatalf("RefetchRatings = %d, %v; want 3 and an error", n, err)
+	}
+	if fmt.Sprint(saved) != fmt.Sprint([]int64{ids[0]}) {
+		t.Fatalf("saved %v, want [%d]", saved, ids[0])
+	}
+	for i, want := range []int{16, 9, 16} {
+		if r, _ := e.rating(ids[i]); r != want {
+			t.Errorf("item %d rating %d, want %d", i, r, want)
+		}
+	}
+	// Retried from the resume point.
+	if n, err := e.m.RefetchRatings(ctx, ids[0], func(int64) error { return nil }); err != nil || n != 2 {
+		t.Fatalf("retry = %d, %v", n, err)
+	}
+	if r, _ := e.rating(ids[1]); r != 16 {
+		t.Fatalf("after the retry: %d", r)
+	}
+}
+
+// A fatal error (no key, unauthorised) stops the pass with the resume
+// point of the last finished batch.
+func TestRefetchRatingsFatalStops(t *testing.T) {
+	e := newMenv(t)
+	for i := range 60 {
+		id := e.insert("movie", nil, fmt.Sprint("M", i), nil, nil, nil, "ok")
+		e.db.Exec(`UPDATE items SET tmdb_id = 1000 + id WHERE id = ?`, id)
+		e.setMovieRating(1000+id, "12")
+	}
+	// The 55th item: unauthorised.
+	e.fake.status["/movie/1055/release_dates"] = []int{http.StatusUnauthorized}
+	var saved []int64
+	_, err := e.m.RefetchRatings(context.Background(), 0, func(after int64) error { saved = append(saved, after); return nil })
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	if fmt.Sprint(saved) != "[50]" {
+		t.Fatalf("saved %v, want [50]", saved)
+	}
+	if _, _, running := e.m.RefetchProgress(); running {
+		t.Fatal("still running")
 	}
 }
 
@@ -712,7 +774,7 @@ func TestRefetchRatingsStopsWhenCancelled(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	e.fake.hook = func(r *http.Request) { cancel() }
-	if _, err := e.m.RefetchRatings(ctx); err == nil {
+	if _, err := e.m.RefetchRatings(ctx, 0, func(int64) error { return nil }); err == nil {
 		t.Fatal("expected an error after cancelling")
 	}
 	e.fake.mu.Lock()

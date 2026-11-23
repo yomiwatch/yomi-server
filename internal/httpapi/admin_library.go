@@ -411,6 +411,9 @@ func (a *API) scanLibrary(w http.ResponseWriter, r *http.Request) {
 		defer release()
 		start := a.now()
 		res, err := a.runScan(ctx, id)
+		if err == nil && a.cfg.Matcher != nil {
+			a.setMatching(id) // before recording, so the scan never shows as queued in between
+		}
 		follow, evErr := a.events.RecordScan(ctx, id, start, res, err)
 		if evErr != nil {
 			a.log.Warn("writing scan events failed", "library", id, "err", evErr)
@@ -427,9 +430,6 @@ func (a *API) scanLibrary(w http.ResponseWriter, r *http.Request) {
 		}
 		a.log.Info("scan done", "library", id, "added", res.Added, "updated", res.Updated,
 			"removed", res.Removed, "problems", res.Problems)
-		if a.cfg.Matcher != nil {
-			a.setMatching(id)
-		}
 		a.enrichAfterScan(ctx)
 		// After the enrichment, so titles TMDB could not match count too.
 		if ctx.Err() == nil {
@@ -491,6 +491,7 @@ func (a *API) enrichAfterScan(ctx context.Context) {
 	if _, err := a.cfg.Matcher.BackfillRatings(ctx, tmdb.BackfillLimit); err != nil {
 		a.log.Warn("looking up age ratings failed", "err", err)
 	}
+	a.ResumeRatingRefetch()
 }
 
 // adminItemJSON is a movie or series as the admin API shows it.
