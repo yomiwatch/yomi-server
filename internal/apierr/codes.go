@@ -216,6 +216,10 @@ const (
 	CodeInvalidTMDBKey = "invalid_tmdb_key"
 	// CodeInvalidCustomURL (400): the custom URL is not acceptable (the message says why).
 	CodeInvalidCustomURL = "invalid_custom_url"
+	// CodeInvalidAddressMode (400): addressMode must be unset, connect or custom.
+	CodeInvalidAddressMode = "invalid_address_mode"
+	// CodeTVPortInUse (409): the TV API's port is used by another program, so the address cannot be set up.
+	CodeTVPortInUse = "tv_port_in_use"
 	// CodeInvalidHardwareMode (400): hardwareMode must be auto or cpu.
 	CodeInvalidHardwareMode = "invalid_hardware_mode"
 	// CodeInvalidMaxTranscodes (400): maxTranscodes must be a whole number from 1 to 8 (or null).

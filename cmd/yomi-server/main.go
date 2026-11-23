@@ -91,7 +91,7 @@ func run(cfg config.Config, log *slog.Logger) error {
 	}
 	defer database.Close()
 
-	// Custom URL: YOMI_CUSTOM_URL, otherwise the setting (active after a restart).
+	// Custom URL: YOMI_CUSTOM_URL, otherwise the setting.
 	envURL := cfg.CustomURL
 	var customURLSource, customURLRejected string
 	if cfg.CustomURL, customURLSource, err = effectiveCustomURL(ctx, database, envURL); err != nil {
@@ -101,10 +101,17 @@ func run(cfg config.Config, log *slog.Logger) error {
 			customURLRejected = inv.URL
 		}
 	}
+	addressMode, err := resolveAddressMode(ctx, database, cfg.ConfigDir, envURL)
+	if err != nil {
+		return err
+	}
+	if addressMode != httpapi.AddressCustom { // a stored custom URL only counts in custom mode
+		cfg.CustomURL, customURLSource = "", ""
+	}
 	log.Info("Yomi Server starting", "version", version, "configDir", cfg.ConfigDir, "mediaDir", cfg.MediaDir,
 		"transcodeDir", cfg.TranscodeDir, "httpsPort", cfg.HTTPSPort, "httpPort", cfg.HTTPPort,
-		"customURL", cfg.CustomURL, "customURLFromEnv", envURL != "", "advertiseIP", cfg.AdvertiseIP,
-		"builtinTMDBKey", cfg.BuiltinTMDBKey != "")
+		"addressMode", addressMode, "customURL", cfg.CustomURL, "customURLFromEnv", envURL != "",
+		"advertiseIP", cfg.AdvertiseIP, "builtinTMDBKey", cfg.BuiltinTMDBKey != "")
 
 	// Empties the transcode folder; refuses a folder that is not ours.
 	mgr, err := play.NewManager(play.ManagerConfig{Dir: cfg.TranscodeDir, FFmpeg: cfg.FFmpeg, MaxTranscodes: cfg.MaxTranscodes})
@@ -121,30 +128,29 @@ func run(cfg config.Config, log *slog.Logger) error {
 	var bg sync.WaitGroup
 	bg.Go(func() { mgr.Run(ctx) })
 
-	log.Info("testing hardware")
-	hardware := hw.Detect(ctx, cfg.FFmpeg, hw.DefaultRunner)
-	if ctx.Err() != nil { // stopped during the test: store nothing
-		mgr.Close()
-		bg.Wait()
-		return nil
-	}
-	if err := hw.Save(ctx, database, hardware); err != nil {
-		log.Warn("storing hardware failed", "err", err)
-	}
-	log.Info("hardware", "kind", hardware.Kind, "device", hardware.Device, "h264", hardware.H264,
-		"hevc", hardware.HEVC, "tonemap", hardware.Tonemap, "speed4K", hardware.Speed4K)
-
 	authSvc := auth.New(database, time.Now)
 	eventLog := events.New(database, time.Now)
-	connSvc := connect.NewService(cfg, database, authSvc, connect.Options{Logger: log, Events: eventLog})
-	if err := connSvc.Start(ctx); err != nil {
-		return fmt.Errorf("start yomi connect: %w", err)
+	// Yomi Connect and the TV port run only once an address is set up, and
+	// switch live when the admin changes it.
+	addr := newAddressController(ctx, cfg, log, func(c config.Config) connectService {
+		return connect.NewService(c, database, authSvc, connect.Options{Logger: log, Events: eventLog})
+	})
+	var storedKey string
+	_ = database.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = 'connect_tmdb_key'`).Scan(&storedKey)
+	addr.SetStoredKey(storedKey)
+	addr.onConnect = func() {
+		_, statErr := os.Stat("/.dockerenv")
+		if ip, err := connect.DetectLANIP(); dockerBridgeWarning(statErr == nil, cfg.AdvertiseIP, "", ip, err) {
+			log.Warn("the server probably runs in a Docker bridge network and finds no address the TV can reach; "+
+				"choose network type Host or set YOMI_ADVERTISE_IP to the IP address of the Unraid server",
+				"foundAddress", ip, "err", err)
+		}
 	}
-	_, statErr := os.Stat("/.dockerenv")
-	if ip, err := connect.DetectLANIP(); dockerBridgeWarning(statErr == nil, cfg.AdvertiseIP, cfg.CustomURL, ip, err) {
-		log.Warn("the server probably runs in a Docker bridge network and finds no address the TV can reach; "+
-			"choose network type Host or set YOMI_ADVERTISE_IP to the IP address of the Unraid server",
-			"foundAddress", ip, "err", err)
+
+	// Until the test below is done, playback uses the result of the last start.
+	storedHW, _, err := hw.Load(ctx, database)
+	if err != nil {
+		log.Warn("reading the stored hardware failed", "err", err)
 	}
 
 	imgStore := images.New(filepath.Join(cfg.ConfigDir, "images"))
@@ -156,9 +162,9 @@ func run(cfg config.Config, log *slog.Logger) error {
 	}, time.Now)
 
 	api = httpapi.New(httpapi.Config{
-		DB: database, Auth: authSvc, Player: httpapi.NewManagerPlayer(mgr), Connect: connSvc,
+		DB: database, Auth: authSvc, Player: httpapi.NewManagerPlayer(mgr), Connect: addr,
 		Scanner: scanner, Matcher: matcher, Search: tmdbClient, Images: imgStore, Events: eventLog,
-		Hardware: hardware, TranscodeDir: cfg.TranscodeDir,
+		Hardware: storedHW, HardwarePending: true, TranscodeDir: cfg.TranscodeDir,
 		MaxTranscodesEnv: envMaxTranscodes(cfg.MaxTranscodes),
 		RetestHardware: func(ctx context.Context) hw.Hardware {
 			return hw.Detect(ctx, cfg.FFmpeg, hw.DefaultRunner)
@@ -166,38 +172,56 @@ func run(cfg config.Config, log *slog.Logger) error {
 		SubtitleDir: filepath.Join(cfg.TranscodeDir, "subs"),
 		AdminHosts:  cfg.AdminHosts,
 		MediaDir:    cfg.MediaDir, CustomURL: cfg.CustomURL, CustomURLSource: customURLSource, CustomURLRejected: customURLRejected, BuiltinTMDBKey: cfg.BuiltinTMDBKey,
+		AddressMode: addressMode, Address: addr,
 		FFmpeg: cfg.FFmpeg, Version: version, Logger: log, Context: ctx,
 	})
+	addr.handler = api.TVHandler()
 
-	tlsCfg, err := connSvc.TLSConfig(ctx) // nil with a custom URL
-	if err != nil {
-		return fmt.Errorf("start certificate management: %w", err)
-	}
-	tvSrv := newServer(ctx, cfg.HTTPSPort, api.TVHandler(), tlsCfg, log, "tv")
+	// The admin screen opens first; the hardware test and Yomi Connect run
+	// in the background.
 	adminSrv := newServer(ctx, cfg.HTTPPort, api.AdminHandler(), nil, log, "admin")
-
-	errc := make(chan error, 2)
-	serve := func(s *http.Server, name string, port int) {
-		var err error
-		if s.TLSConfig != nil {
-			err = s.ListenAndServeTLS("", "")
-		} else {
-			err = s.ListenAndServe()
-		}
-		if !errors.Is(err, http.ErrServerClosed) {
-			errc <- serveError(name, port, err)
-		}
+	adminLn, err := net.Listen("tcp", adminSrv.Addr)
+	if err != nil {
+		stop()
+		mgr.Close()
+		bg.Wait()
+		return serveError("admin", cfg.HTTPPort, err)
 	}
-	go serve(tvSrv, "tv", cfg.HTTPSPort)
-	go serve(adminSrv, "admin", cfg.HTTPPort)
-	if tlsCfg != nil {
-		log.Info("TV API on https; requesting a certificate… on the first start it can take a few minutes before the TV can connect",
-			"port", cfg.HTTPSPort)
-	} else {
-		log.Info("TV API on http behind the custom URL (your own proxy provides https)",
-			"port", cfg.HTTPSPort, "customURL", cfg.CustomURL)
-	}
+	errc := make(chan error, 1)
+	go func() {
+		if err := adminSrv.Serve(adminLn); !errors.Is(err, http.ErrServerClosed) {
+			errc <- serveError("admin", cfg.HTTPPort, err)
+		}
+	}()
 	log.Info("admin API on http", "port", cfg.HTTPPort)
+
+	if err := addr.ApplyAddress(addressMode, cfg.CustomURL); err != nil {
+		stop()
+		adminSrv.Close()
+		mgr.Close()
+		bg.Wait()
+		if errors.Is(err, httpapi.ErrTVPortInUse) {
+			return serveError("tv", cfg.HTTPSPort, err)
+		}
+		return err
+	}
+	if addressMode == httpapi.AddressUnset {
+		log.Info("no address for the TVs set up yet: Yomi Connect and the TV API stay off until you choose one in the admin screen")
+	}
+
+	bg.Go(func() {
+		log.Info("testing hardware")
+		hardware := hw.Detect(ctx, cfg.FFmpeg, hw.DefaultRunner)
+		if ctx.Err() != nil { // stopped during the test: store nothing
+			return
+		}
+		if !api.FirstHardware(ctx, hardware) { // stores it
+			log.Info("hardware test at startup ignored: tested again in the meantime")
+			return
+		}
+		log.Info("hardware", "kind", hardware.Kind, "device", hardware.Device, "h264", hardware.H264,
+			"hevc", hardware.HEVC, "tonemap", hardware.Tonemap, "speed4K", hardware.Speed4K)
+	})
 
 	// Through api, so loop scans can be stopped and their outcome is stored.
 	bg.Go(func() { scanLoop(ctx, database, api, matcher, eventLog, scanInterval, log) })
@@ -212,11 +236,11 @@ func run(cfg config.Config, log *slog.Logger) error {
 
 	shutCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	for _, s := range []*http.Server{tvSrv, adminSrv} {
-		if err := s.Shutdown(shutCtx); err != nil {
-			log.Warn("stopping server", "address", s.Addr, "err", err)
-		}
+	// The admin server first, so no address change starts during shutdown.
+	if err := adminSrv.Shutdown(shutCtx); err != nil {
+		log.Warn("stopping server", "address", adminSrv.Addr, "err", err)
 	}
+	addr.Stop(shutCtx)
 	mgr.Close() // stops all ffmpeg processes
 	api.Wait()
 	bg.Wait()

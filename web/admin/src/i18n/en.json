@@ -257,6 +257,8 @@
   "errors.invalid_language": "Choose a valid language.",
   "errors.invalid_tmdb_key": "This TMDB key isn't valid.",
   "errors.invalid_custom_url": "This address isn't valid.",
+  "errors.invalid_address_mode": "Choose how TVs reach the server.",
+  "errors.tv_port_in_use": "The TV port is already used by another program. Free it or set YOMI_HTTPS_PORT to another port, then try again.",
   "errors.invalid_hardware_mode": "Choose automatic or CPU.",
   "errors.invalid_max_transcodes": "Choose a number from 1 to 8.",
   "errors.hardware_test_unavailable": "Testing the hardware isn't available.",

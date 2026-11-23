@@ -68,6 +68,8 @@ type Service struct {
 	// manage starts certificate management (replaceable in tests).
 	manage func(context.Context, *certmagic.Config, []string) error
 
+	wg sync.WaitGroup // background work of Start / StartBackground
+
 	mu       sync.RWMutex
 	started  bool
 	priv     ed25519.PrivateKey
@@ -128,6 +130,37 @@ func NewService(cfg config.Config, db *sql.DB, a *auth.Service, opt Options) *Se
 // changed. Only local problems (identity, database) return an error. The
 // loop stops when ctx is cancelled.
 func (s *Service) Start(ctx context.Context) error {
+	if err := s.begin(ctx); err != nil {
+		return err
+	}
+	err := s.firstSync(ctx)
+	s.wg.Go(func() { s.run(ctx, err == nil) })
+	return nil
+}
+
+// StartBackground is Start without waiting for Yomi Connect: only the
+// local part (identity, stored TMDB key) happens before it returns; the
+// first sync and the loop run in the background. TLSConfig can be called
+// right after it. Wait waits for the background work once ctx is done.
+func (s *Service) StartBackground(ctx context.Context) error {
+	if err := s.begin(ctx); err != nil {
+		return err
+	}
+	s.wg.Go(func() {
+		err := s.firstSync(ctx)
+		s.run(ctx, err == nil)
+	})
+	return nil
+}
+
+// Wait waits until the background work of Start or StartBackground (and
+// the certificate cache of TLSConfig) has stopped, after its ctx was
+// cancelled.
+func (s *Service) Wait() { s.wg.Wait() }
+
+// begin loads the identity and the stored TMDB key and marks the service
+// as started.
+func (s *Service) begin(ctx context.Context) error {
 	priv, id, err := LoadOrCreateIdentity(s.cfg.ConfigDir)
 	if err != nil {
 		return err
@@ -138,24 +171,26 @@ func (s *Service) Start(ctx context.Context) error {
 		return fmt.Errorf("read stored TMDB key: %w", err)
 	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.started {
-		s.mu.Unlock()
 		return errors.New("yomi connect: Start was already called")
 	}
 	s.started, s.priv, s.tmdbKey = true, priv, key
 	if id != "" {
 		s.setClientLocked(id)
 	}
-	s.mu.Unlock()
+	return nil
+}
 
+// firstSync is the first sync, limited to startupTimeout.
+func (s *Service) firstSync(ctx context.Context) error {
 	sctx, cancel := context.WithTimeout(ctx, startupTimeout)
-	err = s.sync(sctx)
+	err := s.sync(sctx)
 	cancel()
-	if err != nil {
+	if err != nil && ctx.Err() == nil {
 		s.log.Warn("Yomi Connect not reached; retrying in the background", "err", err)
 	}
-	go s.run(ctx, err == nil)
-	return nil
+	return err
 }
 
 // ID returns the server id ("" while not registered).
