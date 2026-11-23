@@ -1,0 +1,89 @@
+// Age rating labels. Profiles and titles store ages (0..18); the labels come
+// from GET /rating-systems, for the server's rating country (ratingCountry of
+// GET /settings). useRatingSystem() loads both (again on each use, so a
+// changed country shows up on the next page) and shares the answer; while
+// they are unknown (or failed) the UI shows plain ages.
+import { createSignal, type Accessor } from "solid-js";
+import { api } from "./api/client";
+import type { RatingSystem, Settings } from "./api/types";
+import { lang } from "./i18n";
+
+const [systems, setSystems] = createSignal<RatingSystem[]>();
+const [country, setCountry] = createSignal<string>();
+let loading: Promise<void> | undefined;
+// Bumped by resetRatings: an answer to an older load is dropped.
+let generation = 0;
+
+function load(): Promise<void> {
+  if (loading) return loading;
+  const gen = generation;
+  loading = Promise.allSettled([api<RatingSystem[]>("GET", "/rating-systems"), api<Settings>("GET", "/settings")]).then(
+    ([sys, settings]) => {
+      loading = undefined;
+      if (gen !== generation) return;
+      if (sys.status === "fulfilled" && Array.isArray(sys.value)) setSystems(sys.value);
+      if (settings.status === "fulfilled" && typeof settings.value?.ratingCountry === "string") setCountry(settings.value.ratingCountry);
+    },
+  );
+  return loading;
+}
+
+/**
+ * The rating system of the server's rating country (undefined while unknown).
+ * Loads it (again); call it once per component.
+ */
+export function useRatingSystem(): Accessor<RatingSystem | undefined> {
+  void load();
+  return currentRatingSystem;
+}
+
+/** The rating system of the rating country as last loaded, without loading. */
+export const currentRatingSystem: Accessor<RatingSystem | undefined> = () => {
+  const c = country();
+  return c === undefined ? undefined : systems()?.find((s) => s.country.toUpperCase() === c.toUpperCase());
+};
+
+/** Forgets the loaded systems and country (sign-out, or the country changed). */
+export function resetRatings(): void {
+  generation++;
+  loading = undefined;
+  setSystems(undefined);
+  setCountry(undefined);
+}
+
+/** The distinct ages of a system's labels, from low to high. */
+export function ratingAges(system: RatingSystem): number[] {
+  return [...new Set(system.levels.map((l) => l.age))].sort((a, b) => a - b);
+}
+
+/**
+ * The ages a profile can be limited to: those between the lowest (only
+ * all-ages titles) and the highest (no limit at all) of the system.
+ */
+export function limitAges(system: RatingSystem): number[] {
+  const ages = ratingAges(system);
+  return ages.slice(1, -1);
+}
+
+/**
+ * The label for `age`: the system's label(s) for that age, else those of the
+ * nearest lower age that has one (a rating set under another country). Labels
+ * of the same age are joined ("G / TV-G"). Undefined below every label.
+ */
+export function ratingLabel(system: RatingSystem | undefined, age: number): { label: string; age: number } | undefined {
+  if (!system) return undefined;
+  const lower = ratingAges(system).filter((a) => a <= age);
+  if (lower.length === 0) return undefined;
+  const at = lower[lower.length - 1];
+  const labels = [...new Set(system.levels.filter((l) => l.age === at).map((l) => l.label))];
+  return { label: labels.join(" / "), age: at };
+}
+
+/** The name of a country (ISO 3166-1 alpha-2) in the UI language, or the code. */
+export function countryName(code: string): string {
+  try {
+    return new Intl.DisplayNames([lang()], { type: "region" }).of(code.toUpperCase()) ?? code;
+  } catch {
+    return code;
+  }
+}

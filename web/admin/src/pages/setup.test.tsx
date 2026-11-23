@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
 import { setLang } from "../i18n";
+import { refreshStatus } from "../status";
 import type { Admin, Device, FolderListing, Household, Library } from "../api/types";
 
 type Reply = [number, unknown?];
@@ -17,14 +18,24 @@ const media: FolderListing = {
   path: "/media",
   parent: null,
   folders: [
-    { name: "films", path: "/media/films", videoFiles: 412, videoFilesCapped: false, subfolders: 0, inUse: false, unreadable: false },
-    { name: "series", path: "/media/series", videoFiles: 0, videoFilesCapped: false, subfolders: 38, inUse: false, unreadable: false },
+    { name: "films", path: "/media/films", hasSubfolders: false, inUse: false },
+    { name: "series", path: "/media/series", hasSubfolders: true, inUse: false },
   ],
+  videoFiles: 0,
+  subfolders: 2,
   truncated: false,
 };
 
 function listing(path: string): FolderListing {
-  return { path, parent: "/media", folders: [], truncated: false };
+  return { path, parent: "/media", folders: [], videoFiles: 4, subfolders: 0, truncated: false };
+}
+
+/** Opens the folder picker, opens `name` there and chooses it. */
+async function pickFolder(user: ReturnType<typeof userEvent.setup>, name: string) {
+  await user.click(await screen.findByRole("button", { name: "Browse" }));
+  await user.click(await screen.findByRole("button", { name: new RegExp(`^${name}`) }));
+  await screen.findByText("0 folders · 4 video files here");
+  await user.click(screen.getByRole("button", { name: "Use this folder" }));
 }
 
 const library: Library = { id: 3, kind: "series", path: "/media/series", itemCount: 0, scanning: false, progress: null, lastScanAt: null, lastScanResult: null };
@@ -85,7 +96,31 @@ function called(method: string, path: string): Call[] {
 }
 
 describe("first start: library", () => {
-  it("adds a library, starts its scan and shows it under Added with progress", async () => {
+  it("chooses a folder in the picker: Use this folder fills the field, closes the picker and focuses Add and scan", async () => {
+    routes["GET /folders?path=%2Fmedia%2Fseries"] = () => [200, listing("/media/series")];
+    const user = start("/admin/setup/library");
+    await screen.findByRole("heading", { name: "Where are your movies and series?" });
+    const browse = screen.getByRole("button", { name: "Browse" });
+    // The picker opens on request only.
+    expect(screen.queryByRole("group", { name: /^Folders in / })).toBeNull();
+    expect(browse.getAttribute("aria-expanded")).toBe("false");
+    await user.click(browse);
+    expect(browse.getAttribute("aria-expanded")).toBe("true");
+    // A row click only opens the folder.
+    await user.click(await screen.findByRole("button", { name: /^series/ }));
+    await screen.findByText("0 folders · 4 video files here");
+    expect((screen.getByLabelText("Folder") as HTMLInputElement).value).toBe("");
+    await user.click(screen.getByRole("button", { name: "Use this folder" }));
+    expect((screen.getByLabelText("Folder") as HTMLInputElement).value).toBe("/media/series");
+    expect(screen.getByText("Chosen: /media/series")).toBeTruthy();
+    expect(screen.queryByRole("group", { name: /^Folders in / })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add and scan" }));
+    // Typing another folder drops the note.
+    await user.type(screen.getByLabelText("Folder"), "x");
+    expect(screen.queryByText("Chosen: /media/series")).toBeNull();
+  });
+
+  it("adds a library, starts its scan and shows it under Added with its phase", async () => {
     let added = false;
     routes["GET /folders?path=%2Fmedia%2Fseries"] = () => [200, listing("/media/series")];
     routes["POST /libraries"] = () => {
@@ -93,25 +128,29 @@ describe("first start: library", () => {
       return [201, library];
     };
     routes["POST /libraries/3/scan"] = () => [202, { status: "started" }];
-    routes["GET /libraries"] = () => [200, added ? [{ ...library, scanning: true, progress: 0.1 }] : []];
-    routes["GET /status"] = () => [
-      200,
-      { version: "1.2.3", scans: added ? [{ libraryId: 3, progress: 0.46 }] : [], enrichment: { running: false, done: 0, total: 0 } },
-    ];
+    routes["GET /libraries"] = () => [200, added ? [{ ...library, scanning: true, progress: null }] : []];
+    let phase = { libraryId: 3, phase: "walking", done: 120, total: null as number | null };
+    routes["GET /status"] = () => [200, { version: "1.2.3", scans: added ? [phase] : [], enrichment: { running: false, done: 0, total: 0 } }];
     const user = start("/admin/setup/library");
     expect(await screen.findByRole("heading", { name: "Where are your movies and series?" })).toBeTruthy();
     // Nothing added yet: nothing scans in the background.
     expect(screen.queryByText("Scanning continues in the background. You can go ahead.")).toBeNull();
     expect((screen.getByLabelText(/Movies/) as HTMLInputElement).checked).toBe(true);
     await user.click(screen.getByLabelText(/Series/));
-    await user.click(await screen.findByRole("button", { name: /^series/ }));
+    await pickFolder(user, "series");
     expect((screen.getByLabelText("Folder") as HTMLInputElement).value).toBe("/media/series");
     await user.click(screen.getByRole("button", { name: "Add and scan" }));
     await waitFor(() => expect(called("POST", "/libraries/3/scan")).toHaveLength(1));
     expect(called("POST", "/libraries")[0].body).toEqual({ kind: "series", path: "/media/series" });
     const addedList = await screen.findByRole("region", { name: "Added" });
-    expect(await within(addedList).findByText("Scanning 46%")).toBeTruthy();
+    expect(await within(addedList).findByText("Looking for files · 120 found")).toBeTruthy();
+    expect(addedList.querySelector(".progress-indeterminate")).not.toBeNull();
     expect(within(addedList).getByText("/media/series")).toBeTruthy();
+    phase = { libraryId: 3, phase: "probing", done: 30, total: 120 };
+    await refreshStatus();
+    expect(await within(addedList).findByText("Reading files · 30 of 120")).toBeTruthy();
+    expect(addedList.querySelector(".progress-indeterminate")).toBeNull();
+    expect((addedList.querySelector(".progress-bar") as HTMLElement).style.width).toBe("25%");
     expect(screen.getByText("Scanning continues in the background. You can go ahead.")).toBeTruthy();
   });
 
@@ -130,8 +169,9 @@ describe("first start: library", () => {
     routes["POST /libraries"] = () => [201, { ...library, kind: "movies", path: "/media/films" }];
     routes["POST /libraries/3/scan"] = () => [503, { error: "no scanner", code: "scan_unavailable" }];
     routes["GET /libraries"] = () => [200, called("POST", "/libraries").length ? [{ ...library, kind: "movies", path: "/media/films" }] : []];
+    routes["GET /folders?path=%2Fmedia%2Ffilms"] = () => [200, listing("/media/films")];
     const user = start("/admin/setup/library");
-    await user.click(await screen.findByRole("button", { name: /^films/ }));
+    await pickFolder(user, "films");
     await user.click(screen.getByRole("button", { name: "Add and scan" }));
     expect(await screen.findByText("Scanning isn't available right now.")).toBeTruthy();
     expect(called("DELETE", "/libraries/3")).toHaveLength(0);

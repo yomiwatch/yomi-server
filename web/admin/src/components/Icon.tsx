@@ -12,6 +12,7 @@ export type IconName =
   | "sliders"
   | "play"
   | "check"
+  | "chevronRight"
   | "close"
   | "lock"
   | "refresh"
@@ -62,6 +63,7 @@ const paths: Record<IconName, () => JSX.Element> = {
   ),
   play: () => <path d="M8 5v14l11-7z" fill="currentColor" stroke="none" />,
   check: () => <path d="M5 12l5 5 9-10" />,
+  chevronRight: () => <path d="M9 6l6 6-6 6" />,
   close: () => <path d="M6 6l12 12M18 6L6 18" />,
   lock: () => (
     <>

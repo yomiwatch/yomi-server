@@ -3,8 +3,9 @@ import userEvent from "@testing-library/user-event";
 import { createRoot, createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
-import type { Item, Library, Status, TmdbResult, UnmatchedItem } from "../api/types";
+import type { Item, Library, RatingSystem, Status, TmdbResult, UnmatchedItem } from "../api/types";
 import { setLang } from "../i18n";
+import { resetRatings } from "../ratings";
 import { createSettle, fetchPages, scanSettleMs } from "./Libraries";
 
 type Reply = [number, unknown?];
@@ -23,7 +24,7 @@ const idle: Status = {
   watching: [],
   hardware: { kind: "cpu", h264: true, hevc: true, speed4K: 0, mode: "auto" },
   connect: null,
-  scans: [{ libraryId: 3, progress: 0.64 }],
+  scans: [{ libraryId: 3, phase: "probing", done: 16, total: 25 }],
   enrichment: { running: false, done: 0, total: 0 },
 };
 
@@ -124,6 +125,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  resetRatings();
   setLang("en");
   localStorage.clear();
 });
@@ -152,7 +154,8 @@ describe("Libraries", () => {
     expect(within(kids).getByText("7 movies · Scan failed")).toBeTruthy();
 
     const series = libraryCard("Series");
-    expect(within(series).getByText("Scanning · 64%")).toBeTruthy();
+    expect(within(series).getByText("Reading files · 16 of 25")).toBeTruthy();
+    expect((series.querySelector(".progress-bar") as HTMLElement).style.width).toBe("64%");
     expect(within(series).getByRole("button", { name: "Stop" })).toBeTruthy();
     expect(within(series).queryByRole("button", { name: "Scan now" })).toBeNull();
   });
@@ -361,6 +364,60 @@ describe("Libraries", () => {
     expect(calls.filter((c) => c === "PUT /items/12/rating")).toHaveLength(2);
   });
 
+  it("labels the age ratings with those of the rating country", async () => {
+    const us: RatingSystem = {
+      country: "US",
+      name: "MPA",
+      levels: [
+        { label: "G", age: 0 },
+        { label: "TV-G", age: 0 },
+        { label: "PG", age: 10 },
+        { label: "PG-13", age: 13 },
+        { label: "R", age: 17 },
+      ],
+    };
+    routes["GET /settings"] = () => [200, { serverName: "Thuisserver", customUrl: "", onboardingDone: true, ratingCountry: "US" }];
+    routes["GET /rating-systems"] = () => [200, [us]];
+    routes["GET /items/99"] = () => [200, { ...unrated[0], id: 99, rating: 12, ratingSource: "manual", status: "ok" }];
+    start("/admin/libraries?item=99");
+    const noRating = await screen.findByRole("region", { name: "Without age rating" });
+    expect(
+      await within(noRating).findByText(
+        "TMDB has no MPA rating for these. Profiles with an age limit don't see these titles until you set a rating yourself.",
+      ),
+    ).toBeTruthy();
+    const dialog = await screen.findByRole("dialog", { name: "Edit title" });
+    const select = within(dialog).getByLabelText("Age rating") as HTMLSelectElement;
+    // A stored age without a label of its own (12) gets the nearest lower one.
+    expect(Array.from(select.options).map((o) => [o.value, o.textContent])).toEqual([
+      ["", "None of my own (use TMDB's rating)"],
+      ["0", "G / TV-G · all ages"],
+      ["10", "PG · 10 years"],
+      ["12", "PG · 12 years"],
+      ["13", "PG-13 · 13 years"],
+      ["17", "R · 17 years"],
+    ]);
+    expect(select.value).toBe("12");
+  });
+
+  it("shows plain ages while the rating systems are unknown", async () => {
+    routes["GET /items/99"] = () => [200, { ...unrated[0], id: 99, rating: null, ratingSource: null, status: "ok" }];
+    start("/admin/libraries?item=99");
+    const dialog = await screen.findByRole("dialog", { name: "Edit title" });
+    const select = within(dialog).getByLabelText("Age rating") as HTMLSelectElement;
+    expect(Array.from(select.options).map((o) => o.textContent)).toEqual([
+      "No rating (hidden from child profiles)",
+      "All ages",
+      "6 years",
+      "9 years",
+      "12 years",
+      "14 years",
+      "16 years",
+      "18 years",
+    ]);
+    expect(screen.getByText(/^TMDB has no age rating for these/)).toBeTruthy();
+  });
+
   it("clears a rating of your own", async () => {
     routes["GET /items/99"] = () => [200, { ...unrated[0], id: 99, rating: 12, ratingSource: "manual", status: "ok" }];
     routes["PUT /items/99/rating"] = () => [200, { ...unrated[0], id: 99, rating: null, ratingSource: null }];
@@ -414,8 +471,11 @@ describe("Libraries", () => {
     let started = false;
     routes["POST /libraries/1/scan"] = () => [204];
     // The server reports the scan a little later than the POST returns.
-    routes["GET /status"] = () => [200, started ? { ...idle, scans: [...idle.scans, { libraryId: 1, progress: 0.1 }] } : idle];
-    routes["GET /libraries"] = () => [200, libraries.map((l) => (l.id === 1 && started ? { ...l, scanning: true, progress: 0.1 } : l))];
+    routes["GET /status"] = () => [
+      200,
+      started ? { ...idle, scans: [...idle.scans, { libraryId: 1, phase: "walking", done: 5, total: null }] } : idle,
+    ];
+    routes["GET /libraries"] = () => [200, libraries.map((l) => (l.id === 1 && started ? { ...l, scanning: true, progress: null } : l))];
     start();
     const films = await screen.findByRole("region", { name: "Movies (films)" });
     const before = calls.length;
@@ -425,12 +485,27 @@ describe("Libraries", () => {
     await waitFor(() => expect(calls.slice(calls.indexOf("POST /libraries/1/scan"))).toContain("GET /status"));
     await waitFor(() => expect(calls.slice(calls.indexOf("POST /libraries/1/scan"))).toContain("GET /libraries"));
     await new Promise((r) => setTimeout(r, 20));
-    // …so the button stays busy instead of flickering to Stop and back.
+    // …so the button stays busy instead of flickering to Stop and back, and
+    // the card shows the scan as queued meanwhile.
     const button = within(films).getByRole("button", { name: "Scan now" });
     expect(button.getAttribute("aria-busy")).toBe("true");
+    expect(within(films).getByText("Queued")).toBeTruthy();
+    expect(films.querySelector(".progress-indeterminate")).not.toBeNull();
     started = true;
     await waitFor(() => expect(within(films).getByRole("button", { name: "Stop" }).getAttribute("aria-busy")).toBeNull(), { timeout: 5000 });
     expect(within(films).getByRole("button", { name: "Stop" })).toBe(button);
+    expect(within(films).getByText("Looking for files · 5 found")).toBeTruthy();
+  });
+
+  it("shows activity as soon as Scan now is clicked", async () => {
+    let answer!: (r: Reply) => void;
+    routes["POST /libraries/1/scan"] = () => new Promise<Reply>((resolve) => (answer = resolve));
+    start();
+    const films = await screen.findByRole("region", { name: "Movies (films)" });
+    fireEvent.click(within(films).getByRole("button", { name: "Scan now" }));
+    expect(await within(films).findByText("Queued")).toBeTruthy();
+    expect(films.querySelector(".progress-indeterminate")).not.toBeNull();
+    answer([202, { status: "started" }]);
   });
 
   it("keeps Stop busy until the status shows the scan has ended", async () => {

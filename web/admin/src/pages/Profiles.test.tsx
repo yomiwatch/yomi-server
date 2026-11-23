@@ -1,8 +1,9 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
-import type { Device, Household, Profile } from "../api/types";
+import type { Device, Household, Profile, RatingSystem } from "../api/types";
 import { setLang } from "../i18n";
+import { resetRatings } from "../ratings";
 
 type Reply = [number, unknown?];
 
@@ -37,6 +38,25 @@ const device = (id: number, name: string, householdId: number): Device => ({
   activeFailures: 0,
   lastFailedAt: null,
 });
+
+const usRatings: RatingSystem = {
+  country: "US",
+  name: "MPA",
+  levels: [
+    { label: "G", age: 0 },
+    { label: "TV-Y7", age: 7 },
+    { label: "PG", age: 10 },
+    { label: "PG-13", age: 13 },
+    { label: "R", age: 17 },
+    { label: "NC-17", age: 18 },
+  ],
+};
+
+/** The server rates by the US systems. */
+function usCountry() {
+  routes["GET /settings"] = () => [200, { serverName: "Thuisserver", customUrl: "", onboardingDone: true, ratingCountry: "US" }];
+  routes["GET /rating-systems"] = () => [200, [usRatings]];
+}
 
 const devices: Device[] = [device(7, "Philips · De Vries", 2), device(8, "Woonkamer", 1), device(9, "Slaapkamer", 1)];
 
@@ -74,6 +94,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  resetRatings();
   setLang("en");
   localStorage.clear();
 });
@@ -124,13 +145,32 @@ describe("Profiles", () => {
     expect(screen.getByRole("button", { name: "Add profile" })).toBeTruthy();
   });
 
-  it("shows no household headers with one household", async () => {
+  it("shows the household also when it is the only one, and it can be renamed", async () => {
     oneHousehold();
+    routes["PUT /households/1"] = () => [200, { ...thuis, name: "Huize Jansen" }];
     start();
-    expect(await row("Jesse")).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: "Thuis" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Edit household" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Add household" })).toBeTruthy();
+    const home = await screen.findByRole("region", { name: "Thuis" });
+    expect(await within(home).findByText("Jesse")).toBeTruthy();
+    expect(within(home).getByText("2 TVs · 3 profiles")).toBeTruthy();
+    expect(screen.getByText(/^Profiles belong to a household/)).toBeTruthy();
+    fireEvent.click(within(home).getByRole("button", { name: "Edit household" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit household" });
+    fireEvent.input(within(dialog).getByRole("textbox", { name: "Household name" }), { target: { value: "Huize Jansen" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(bodies["PUT /households/1"]).toEqual({ name: "Huize Jansen" }));
+  });
+
+  it("can't delete the only household", async () => {
+    households = [{ ...oma }];
+    profiles = [];
+    start();
+    const only = await screen.findByRole("region", { name: "Oma" });
+    fireEvent.click(within(only).getByRole("button", { name: "Edit household" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit household" });
+    await waitFor(() => expect(calls).toContain("GET /devices"));
+    const del = within(dialog).getByRole("button", { name: "Delete" }) as HTMLButtonElement;
+    await waitFor(() => expect(within(dialog).getByText("The last household can't be deleted.")).toBeTruthy());
+    expect(del.disabled).toBe(true);
   });
 
   it("shows the age limit as a chip and the PIN with a lock", async () => {
@@ -139,6 +179,49 @@ describe("Profiles", () => {
     expect(within(await row("Mark")).queryByText(/up to/)).toBeNull();
     expect(within(await row("Daan")).getByRole("img", { name: "PIN on" })).toBeTruthy();
     expect(within(await row("Jesse")).queryByRole("img", { name: "PIN on" })).toBeNull();
+  });
+
+  it("labels age limits with the rating country's labels", async () => {
+    usCountry();
+    profiles = [...profiles, { id: 6, name: "Noor", color: "lime", hasPin: false, householdId: 2, maxAge: 13 }];
+    start();
+    // Exact label, else the nearest lower one (12: PG).
+    await waitFor(async () => expect(within(await row("Noor")).getByText("up to PG-13")).toBeTruthy());
+    expect(within(await row("Lotte")).getByText("up to PG")).toBeTruthy();
+
+    const dialog = await openEdit("Lotte");
+    const select = within(dialog).getByRole("combobox", { name: "Age limit" }) as HTMLSelectElement;
+    expect(Array.from(select.options).map((o) => [o.value, o.textContent])).toEqual([
+      ["", "No limit"],
+      ["7", "Up to TV-Y7 (7 years)"],
+      ["10", "Up to PG (10 years)"],
+      ["12", "Up to PG (12 years)"],
+      ["13", "Up to PG-13 (13 years)"],
+      ["17", "Up to R (17 years)"],
+    ]);
+    expect(select.value).toBe("12");
+    expect(
+      within(dialog).getByText(
+        "Uses the MPA age ratings (United States). This profile doesn't see titles above this age, nor titles without a rating.",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("shows plain ages and a country-neutral hint while the rating systems are unknown", async () => {
+    start();
+    const dialog = await openEdit("Lotte");
+    const select = within(dialog).getByRole("combobox", { name: "Age limit" }) as HTMLSelectElement;
+    expect(Array.from(select.options).map((o) => o.textContent)).toEqual([
+      "No limit",
+      "Up to 6 years",
+      "Up to 9 years",
+      "Up to 12 years",
+      "Up to 14 years",
+      "Up to 16 years",
+    ]);
+    expect(within(dialog).getByText("This profile doesn't see titles above this age, nor titles without a rating.")).toBeTruthy();
+    expect(within(dialog).queryByText(/Kijkwijzer/)).toBeNull();
+    expect(within(dialog).getByText("Asks for 4 digits when this profile is chosen on the TV.")).toBeTruthy();
   });
 
   it("adds a profile with a PIN and posts the pin", async () => {

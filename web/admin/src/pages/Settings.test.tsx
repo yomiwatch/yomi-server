@@ -26,6 +26,7 @@ const baseSettings: Settings = {
   maxTranscodesSource: "default",
   transcodeDir: "/transcode",
   onboardingDone: true,
+  ratingCountry: "NL",
 };
 
 const status: Status = {

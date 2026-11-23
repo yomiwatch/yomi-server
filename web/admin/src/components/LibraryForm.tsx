@@ -1,19 +1,21 @@
 // Adds a library (or changes `existing`) and starts its scan: kind cards
-// (movies / series), the folder as text plus the FolderBrowser, and a
-// disclosure on mapping folders into the container. Submit sends
+// (movies / series), the folder as text with a Browse button that opens the
+// folder picker (FolderBrowser) below it, and a disclosure on mapping
+// folders into the container. "Use this folder" in the picker fills the
+// field, closes the picker, says "Chosen: <path>" and moves the focus to the
+// submit button. Submit sends
 // POST /libraries (PUT /libraries/{id} when editing), then
 // POST /libraries/{id}/scan. When the library was saved but the scan could
 // not start, the library stays (onSaved tells the caller) and the error is
 // shown; submitting again retries only what is still needed.
 // Used on the first-start library step and in the Libraries dialog.
-import { createSignal, createUniqueId, For } from "solid-js";
+import { createSignal, createUniqueId, For, Show } from "solid-js";
 import { api, ApiError } from "../api/client";
 import type { Library, LibraryKind } from "../api/types";
 import { createAction } from "../forms";
 import { errorText, t, tParts } from "../i18n";
 import Button from "./Button";
 import ErrorText from "./ErrorText";
-import Field from "./Field";
 import FolderBrowser from "./FolderBrowser";
 import Icon from "./Icon";
 
@@ -56,7 +58,15 @@ export default function LibraryForm(props: LibraryFormProps) {
   // The library as last saved on the server (the existing one, or the one
   // added by an earlier submit whose scan failed to start).
   const [saved, setSaved] = createSignal<Library | undefined>(initial);
+  // Whether the folder picker is open, and the folder last chosen in it.
+  const [browsing, setBrowsing] = createSignal(false);
+  const [chosen, setChosen] = createSignal<string>();
   const radioName = createUniqueId();
+  const folderId = createUniqueId();
+  const pickerId = createUniqueId();
+  const chosenId = `${folderId}-chosen`;
+  const errorId = `${folderId}-error`;
+  let formEl: HTMLFormElement | undefined;
 
   props.dirtyRef?.(() => {
     const base = saved() ?? { kind: "movies", path: "" };
@@ -104,8 +114,22 @@ export default function LibraryForm(props: LibraryFormProps) {
     if (lib) props.onDone(lib);
   }
 
+  function choose(p: string) {
+    setPath(p);
+    setChosen(p);
+    setCheck(undefined);
+    setBrowsing(false);
+    formEl?.querySelector<HTMLButtonElement>("button[type=submit]")?.focus();
+  }
+
+  /** "Chosen: <path>" while the field still holds the folder chosen in the picker. */
+  const chosenText = () => {
+    const c = chosen();
+    return c !== undefined && c === path().trim() ? t("library.chosen", { path: c }) : "";
+  };
+
   return (
-    <form class="form library-form" onSubmit={submit} novalidate>
+    <form ref={formEl} class="form library-form" onSubmit={submit} novalidate>
       <fieldset class="kind-fieldset">
         <legend class="field-label">{t("library.kindLegend")}</legend>
         <div class="kind-cards">
@@ -125,24 +149,34 @@ export default function LibraryForm(props: LibraryFormProps) {
       </fieldset>
 
       <div class="folder-field">
-        <Field
-          label={t("library.folder")}
-          class="field-mono"
-          autocomplete="off"
-          autocapitalize="none"
-          spellcheck={false}
-          value={path()}
-          onInput={(e) => setPath(e.currentTarget.value)}
-          error={folderError()}
-        />
-        <FolderBrowser
-          value={path()}
-          ignorePath={initial?.path}
-          onChange={(p) => {
-            setPath(p);
-            setCheck(undefined);
-          }}
-        />
+        <div class="field field-mono">
+          <label class="field-label" for={folderId}>
+            {t("library.folder")}
+          </label>
+          <div class="folder-pick">
+            <input
+              id={folderId}
+              class="input"
+              autocomplete="off"
+              autocapitalize="none"
+              spellcheck={false}
+              value={path()}
+              onInput={(e) => setPath(e.currentTarget.value)}
+              aria-describedby={[chosenText() ? chosenId : "", folderError() ? errorId : ""].filter(Boolean).join(" ") || undefined}
+              aria-invalid={folderError() ? "true" : undefined}
+            />
+            <Button aria-expanded={browsing() ? "true" : "false"} aria-controls={pickerId} onClick={() => setBrowsing((b) => !b)}>
+              {t("library.browse")}
+            </Button>
+          </div>
+          <span class="folder-chosen" id={chosenId} role="status">
+            {chosenText()}
+          </span>
+          <ErrorText id={errorId}>{folderError()}</ErrorText>
+        </div>
+        <Show when={browsing()}>
+          <FolderBrowser id={pickerId} value={path().trim()} ignorePath={initial?.path} onChoose={choose} />
+        </Show>
         <span class="field-hint">{t("library.inUseHint")}</span>
         <details class="disclosure">
           <summary>{t("library.folderMissing")}</summary>

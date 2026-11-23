@@ -1,16 +1,22 @@
-// Browses the folders inside the media folder (GET /folders) to choose a
-// library folder. It starts at `value` when that is inside the media
-// folder, else at the media folder itself. Clicking a folder opens it and
-// makes it the value; the breadcrumb leads back up. Folders that are (in or
-// around) a library already, or that the server can't read, can't be chosen;
-// when editing a library, `ignorePath` (its own folder) and the folders inside
-// it don't count as in use. "Use this folder" chooses the shown folder itself;
-// it is disabled ("In use") when that folder is, contains or is inside another
-// library (from GET /libraries; when that fails the server checks on save).
+// The folder picker: browses the folders inside the media folder
+// (GET /folders) to choose a library folder. It starts at `value` when that
+// is inside the media folder, else at the media folder itself.
+// Clicking a folder only opens it; the breadcrumb leads back up. The head
+// shows what the shown folder itself holds ("12 folders · 3 video files
+// here") and "Use this folder", which chooses it (onChoose). That is
+// disabled ("In use") when the shown folder is, contains or is inside
+// another library (from GET /libraries; when that fails the server checks on
+// save); folders that are (in or around) a library can't be opened. When
+// editing a library, `ignorePath` (its own folder) and the folders inside it
+// don't count as in use.
+// The list has a fixed height and scrolls; the filter box asks the server
+// for the folders whose name contains the text (GET /folders?q=), so a huge
+// folder stays usable. The server sends at most 1000; beyond that a note
+// says to filter.
 // After a navigation by the user, the focus moves to the first folder of the
-// new listing (the list itself when none can be chosen) and the folder is
-// announced; the initial load leaves the focus alone.
-import { createSignal, createUniqueId, For, onMount, Show, untrack } from "solid-js";
+// new listing (the list itself when none can be opened) and the folder is
+// announced; the initial load and filtering leave the focus alone.
+import { createSignal, createUniqueId, For, onCleanup, onMount, Show, untrack } from "solid-js";
 import { api, toApiError, type ApiError } from "../api/client";
 import type { Folder, FolderListing, Library } from "../api/types";
 import { errorText, t } from "../i18n";
@@ -19,12 +25,18 @@ import ErrorText from "./ErrorText";
 import Icon from "./Icon";
 import Spinner from "./Spinner";
 
+/** Typing pause before the filter asks the server. */
+export const filterDebounceMs = 250;
+
 export interface FolderBrowserProps {
-  /** The chosen folder (absolute path). */
+  /** The chosen folder (absolute path): where to start, and marked in the list. */
   value: string;
-  onChange(path: string): void;
+  /** "Use this folder": the shown folder was chosen. */
+  onChoose(path: string): void;
   /** The folder of the library being edited: it and its subfolders are not "in use". */
   ignorePath?: string;
+  /** Id of the picker's root element (for aria-controls). */
+  id?: string;
 }
 
 /** `path` without trailing slashes ("/" stays "/"). */
@@ -45,7 +57,7 @@ export function isInside(path: string, root: string): boolean {
  * readers read it again.
  */
 export function nextAnnouncement(prev: string, text: string): string {
-  return prev === text ? `${text}\u200b` : text;
+  return prev === text ? `${text}​` : text;
 }
 
 interface Crumb {
@@ -65,16 +77,20 @@ function crumbsOf(path: string, root: string | undefined): Crumb[] {
   return crumbs;
 }
 
-function fetchListing(path?: string): Promise<FolderListing> {
-  return api<FolderListing>("GET", path === undefined ? "/folders" : `/folders?path=${encodeURIComponent(path)}`);
+function fetchListing(path: string | undefined, q: string): Promise<FolderListing> {
+  const params = new URLSearchParams();
+  if (path !== undefined) params.set("path", path);
+  if (q !== "") params.set("q", q);
+  const qs = params.toString();
+  return api<FolderListing>("GET", qs ? `/folders?${qs}` : "/folders");
 }
 
-function countText(f: Folder, inUse: boolean): string {
-  if (f.unreadable) return t("folders.unreadable");
-  if (inUse) return t("folders.inUse");
-  if (f.videoFiles > 0) return t("folders.videoFiles", { count: f.videoFiles, n: f.videoFilesCapped ? `${f.videoFiles}+` : f.videoFiles });
-  if (f.subfolders > 0) return t("folders.subfolders", { count: f.subfolders, n: f.subfolders });
-  return t("folders.empty");
+/** "12 folders · 3 video files here". */
+function contentsText(l: FolderListing): string {
+  return t("folders.contents", {
+    folders: t("folders.subfolders", { count: l.subfolders, n: l.subfolders }),
+    videos: t("folders.videoFiles", { count: l.videoFiles, n: l.videoFiles }),
+  });
 }
 
 export default function FolderBrowser(props: FolderBrowserProps) {
@@ -83,45 +99,59 @@ export default function FolderBrowser(props: FolderBrowserProps) {
   const [root, setRoot] = createSignal<string>();
   const [error, setError] = createSignal<ApiError>();
   const [loading, setLoading] = createSignal(true);
+  // The filter text as typed, and the one the shown listing was asked with.
+  const [filter, setFilter] = createSignal("");
+  const [shownFilter, setShownFilter] = createSignal("");
   // Text of the polite live region, set after a navigation by the user.
   const [announcement, setAnnouncement] = createSignal("");
   // Folders of the other libraries (empty until loaded or when that failed).
   const [libraryPaths, setLibraryPaths] = createSignal<string[]>([]);
   const inUseId = createUniqueId();
+  const filterId = createUniqueId();
   let listEl: HTMLDivElement | undefined;
+  let filterTimer: ReturnType<typeof setTimeout> | undefined;
   // Only the answer to the latest request is shown.
   let seq = 0;
   // The folder of the latest request (undefined: the media folder), for a retry.
   let requested: string | undefined;
 
-  function accept(l: FolderListing) {
+  function cancelFilter() {
+    if (filterTimer !== undefined) clearTimeout(filterTimer);
+    filterTimer = undefined;
+  }
+  onCleanup(() => {
+    cancelFilter();
+    seq++;
+  });
+
+  function accept(l: FolderListing, q: string) {
     if (l.parent === null) setRoot(l.path);
     setListing(l);
+    setShownFilter(q);
+  }
+
+  function announce(l: FolderListing) {
+    setAnnouncement((prev) => nextAnnouncement(prev, t("folders.announce", { path: l.path, count: l.folders.length })));
   }
 
   /** Moves the focus into the shown listing and announces it. */
   function focusListing(l: FolderListing) {
     const first = listEl?.querySelector<HTMLButtonElement>("button:not(:disabled)");
     (first ?? listEl)?.focus();
-    setAnnouncement((prev) => nextAnnouncement(prev, t("folders.announce", { path: l.path, count: l.folders.length })));
+    if (listEl) listEl.scrollTop = 0;
+    announce(l);
   }
 
-  /** Opens `path` (undefined: the media folder) on the user's request. */
-  async function navigate(path?: string) {
-    const l = await open(path);
-    if (l) focusListing(l);
-  }
-
-  /** Opens `path` (undefined: the media folder). */
-  async function open(path?: string): Promise<FolderListing | undefined> {
+  /** Lists `path` (undefined: the media folder) with the filter `q`. */
+  async function open(path: string | undefined, q: string): Promise<FolderListing | undefined> {
     const my = ++seq;
     requested = path;
     setLoading(true);
     setError(undefined);
     try {
-      const l = await fetchListing(path);
+      const l = await fetchListing(path, q);
       if (my !== seq) return undefined;
-      accept(l);
+      accept(l, q);
       return l;
     } catch (e) {
       if (my === seq) setError(toApiError(e));
@@ -129,6 +159,27 @@ export default function FolderBrowser(props: FolderBrowserProps) {
     } finally {
       if (my === seq) setLoading(false);
     }
+  }
+
+  /** Opens `path` (undefined: the media folder) on the user's request; the filter starts empty. */
+  async function navigate(path?: string) {
+    cancelFilter();
+    setFilter("");
+    const l = await open(path, "");
+    if (l) focusListing(l);
+  }
+
+  /** Lists the shown folder again with the typed filter. */
+  async function applyFilter() {
+    cancelFilter();
+    const l = await open(listing()?.path ?? requested, filter().trim());
+    if (l) announce(l);
+  }
+
+  function onFilterInput(value: string) {
+    setFilter(value);
+    cancelFilter();
+    filterTimer = setTimeout(() => void applyFilter(), filterDebounceMs);
   }
 
   onMount(() => {
@@ -141,13 +192,16 @@ export default function FolderBrowser(props: FolderBrowserProps) {
 
   onMount(async () => {
     const initial = untrack(() => props.value.trim());
-    const media = await open();
+    const media = await open(undefined, "");
     if (!media || initial === "" || initial === media.path || !isInside(initial, media.path)) return;
     const my = ++seq;
     setLoading(true);
     try {
-      const l = await fetchListing(initial);
-      if (my === seq) accept(l);
+      const l = await fetchListing(initial, "");
+      if (my === seq) {
+        requested = initial;
+        accept(l, "");
+      }
     } catch {
       // Gone or unreadable: stay at the media folder.
     } finally {
@@ -164,18 +218,13 @@ export default function FolderBrowser(props: FolderBrowserProps) {
       .map(trimSlash)
       .some((lib) => (props.ignorePath === undefined || lib !== trimSlash(props.ignorePath)) && (isInside(path, lib) || isInside(lib, path)));
 
-  function choose(f: Folder) {
-    props.onChange(f.path);
-    void navigate(f.path);
-  }
-
   const crumbs = () => {
     const l = listing();
     return l ? crumbsOf(l.path, root()) : [];
   };
 
   return (
-    <div class="folder-browser">
+    <div class="folder-browser" id={props.id}>
       <div class="folder-head">
         <nav class="folder-crumbs" aria-label={t("folders.location")}>
           <ol>
@@ -195,31 +244,56 @@ export default function FolderBrowser(props: FolderBrowserProps) {
         <Show when={loading()}>
           <Spinner size={16} label={t("common.loading")} />
         </Show>
-        <Show when={listing()}>
-          {(l) => (
-            <>
-              <Show when={overlaps(l().path)}>
-                <span id={inUseId} class="folder-meta">
-                  {t("folders.inUse")}
-                </span>
-              </Show>
-              <Button
-                size="sm"
-                disabled={overlaps(l().path)}
-                aria-describedby={overlaps(l().path) ? inUseId : undefined}
-                onClick={() => props.onChange(l().path)}
-              >
-                {t("folders.useThis")}
-              </Button>
-            </>
-          )}
-        </Show>
+      </div>
+      <Show when={listing()}>
+        {(l) => (
+          <div class="folder-choose">
+            <span class="folder-contents">{contentsText(l())}</span>
+            <Show when={overlaps(l().path)}>
+              <span id={inUseId} class="folder-meta">
+                {t("folders.inUse")}
+              </span>
+            </Show>
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={overlaps(l().path)}
+              aria-describedby={overlaps(l().path) ? inUseId : undefined}
+              onClick={() => props.onChoose(l().path)}
+            >
+              {t("folders.useThis")}
+            </Button>
+          </div>
+        )}
+      </Show>
+      <div class="folder-filter">
+        <label class="sr-only" for={filterId}>
+          {t("folders.filter")}
+        </label>
+        <input
+          id={filterId}
+          class="input folder-filter-input"
+          type="search"
+          placeholder={t("folders.filter")}
+          autocomplete="off"
+          autocapitalize="none"
+          spellcheck={false}
+          value={filter()}
+          onInput={(e) => onFilterInput(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            // Inside the library form: filter now instead of submitting it.
+            if (e.key === "Enter") {
+              e.preventDefault();
+              void applyFilter();
+            }
+          }}
+        />
       </div>
       <Show when={error()}>
         {(e) => (
           <div class="folder-error">
             <ErrorText>{errorText(e())}</ErrorText>
-            <Button size="sm" onClick={() => void navigate(requested)}>
+            <Button size="sm" onClick={() => void (filter().trim() !== "" ? applyFilter() : navigate(requested))}>
               {t("common.retry")}
             </Button>
           </div>
@@ -228,18 +302,26 @@ export default function FolderBrowser(props: FolderBrowserProps) {
       <div ref={listEl} role="group" class="folder-list" tabindex="-1" aria-label={t("folders.label", { path: listing()?.path ?? "" })}>
         <Show when={listing()}>
           {(l) => (
-            <For each={l().folders} fallback={<p class="folder-none">{t("folders.none")}</p>}>
+            <For
+              each={l().folders}
+              fallback={<p class="folder-none">{shownFilter() ? t("folders.noMatch", { q: shownFilter() }) : t("folders.none")}</p>}
+            >
               {(f) => (
                 <button
                   type="button"
                   class="folder-row"
                   classList={{ "folder-row-chosen": f.path === props.value }}
-                  disabled={inUse(f) || f.unreadable}
-                  onClick={() => choose(f)}
+                  disabled={inUse(f)}
+                  onClick={() => void navigate(f.path)}
                 >
                   <Icon name="folder" size={18} />
                   <span class="folder-name">{f.name}</span>
-                  <span class="folder-meta">{countText(f, inUse(f))}</span>
+                  <Show when={inUse(f)}>
+                    <span class="folder-meta">{t("folders.inUse")}</span>
+                  </Show>
+                  <Show when={f.hasSubfolders && !inUse(f)}>
+                    <Icon name="chevronRight" size={16} class="folder-more" />
+                  </Show>
                 </button>
               )}
             </For>

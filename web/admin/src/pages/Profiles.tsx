@@ -1,9 +1,10 @@
 // Profiles (canvas "BeheerProfielen"): who watches on the TV, grouped by
 // household. Each household is a section with its name, "N TVs · N
-// profiles" and "Edit household"; with exactly one household there are no
-// section headers (the concept stays hidden), but "Add household" stays.
-// A row shows the colour avatar, the name with the age limit chip, whether
-// it has a PIN (lock) and "Edit". Every change reloads households and
+// profiles" and "Edit household", also when there is only one (the default
+// household, which can be renamed).
+// A row shows the colour avatar, the name with the age limit chip (the label
+// of the rating country, see ratings.ts), whether it has a PIN (lock) and
+// "Edit". Every change reloads households and
 // profiles (the counts change with them).
 import { A } from "@solidjs/router";
 import { createSignal, For, onMount, Show } from "solid-js";
@@ -16,6 +17,7 @@ import Spinner from "../components/Spinner";
 import HouseholdDialog from "../dialogs/HouseholdDialog";
 import ProfileDialog, { ProfileAvatar } from "../dialogs/ProfileDialog";
 import { t, tParts } from "../i18n";
+import { currentRatingSystem, ratingLabel, useRatingSystem } from "../ratings";
 import AppPage from "./AppPage";
 
 interface Data {
@@ -24,6 +26,10 @@ interface Data {
 }
 
 function ProfileRow(props: { profile: Profile; onEdit(): void }) {
+  const limit = () => {
+    const age = props.profile.maxAge ?? 0;
+    return ratingLabel(currentRatingSystem(), age)?.label ?? String(age);
+  };
   return (
     <li class="row profile-row">
       <ProfileAvatar profile={props.profile} />
@@ -31,7 +37,7 @@ function ProfileRow(props: { profile: Profile; onEdit(): void }) {
         <span class="row-title">
           {props.profile.name}
           <Show when={props.profile.maxAge !== null}>
-            <span class="age-chip">{t("profiles.upTo", { age: props.profile.maxAge ?? 0 })}</span>
+            <span class="age-chip">{t("profiles.upTo", { label: limit() })}</span>
           </Show>
         </span>
         <span class="row-sub">{props.profile.hasPin ? t("profiles.kindPin") : t("profiles.kind")}</span>
@@ -47,6 +53,8 @@ function ProfileRow(props: { profile: Profile; onEdit(): void }) {
 }
 
 export default function Profiles() {
+  // Loads the rating labels for the age limit chips (and the profile dialog).
+  useRatingSystem();
   const [data, setData] = createSignal<Data>();
   const [loadError, setLoadError] = createSignal<ApiError>();
   // Open dialogs: "add" or the profile / household to edit.
@@ -73,7 +81,6 @@ export default function Profiles() {
 
   const households = () => data()?.households ?? [];
   const profiles = () => data()?.profiles ?? [];
-  const single = () => households().length <= 1;
   const profilesOf = (id: number) => profiles().filter((p) => p.householdId === id);
   const profileById = (id: number) => profiles().find((p) => p.id === id);
 
@@ -101,7 +108,7 @@ export default function Profiles() {
       <header class="page-header">
         <div class="page-header-text">
           <h1>{t("nav.profiles")}</h1>
-          <p class="page-intro">{tParts(single() ? "profiles.introSingle" : "profiles.intro", { admins: adminsLink() })}</p>
+          <p class="page-intro">{tParts("profiles.intro", { admins: adminsLink() })}</p>
         </div>
         <div class="row-actions">
           <Button variant="secondary" onClick={() => setHouseholdDialog({})}>
@@ -126,10 +133,7 @@ export default function Profiles() {
       </Show>
 
       <Show when={data()}>
-        <Show
-          when={!single()}
-          fallback={<ProfileList ids={profiles().map((p) => p.id)} empty={t("profiles.empty")} />}
-        >
+        <Show when={households().length > 0} fallback={<ProfileList ids={profiles().map((p) => p.id)} empty={t("profiles.empty")} />}>
           <For each={households().map((h) => h.id)}>
             {(id) => (
               <Show when={households().find((h) => h.id === id)}>
@@ -146,7 +150,10 @@ export default function Profiles() {
                         {t("profiles.editHousehold")}
                       </Button>
                     </div>
-                    <ProfileList ids={profilesOf(id).map((p) => p.id)} empty={t("profiles.householdEmpty")} />
+                    <ProfileList
+                      ids={profilesOf(id).map((p) => p.id)}
+                      empty={households().length === 1 ? t("profiles.empty") : t("profiles.householdEmpty")}
+                    />
                   </section>
                 )}
               </Show>
@@ -172,6 +179,7 @@ export default function Profiles() {
           <HouseholdDialog
             existing={d.existing}
             profiles={d.existing ? profilesOf(d.existing.id) : []}
+            last={households().length <= 1}
             onClose={() => setHouseholdDialog(undefined)}
             onChanged={() => void load()}
           />

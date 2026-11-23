@@ -3,6 +3,7 @@
 // setup → /setup, signedOut → /signin, mustChange → /password.
 import { createSignal } from "solid-js";
 import { api, ApiError, onAuthError } from "./api/client";
+import { resetRatings } from "./ratings";
 import { resetStatus } from "./status";
 import type { Admin, LoginResponse, SetupResponse, SetupState, Settings, Status } from "./api/types";
 
@@ -101,9 +102,10 @@ export function setServerName(serverName: string): void {
   setServerInfo((i) => ({ ...i, serverName }));
 }
 
-/** Forgets the server name, version and status (on sign-out; tests). */
+/** Forgets the server name, version, status and rating labels (on sign-out; tests). */
 export function forgetServerInfo(): void {
   resetStatus();
+  resetRatings();
   serverInfoGeneration++;
   nameLoaded = versionLoaded = nameLoading = versionLoading = false;
   setServerInfo({ serverName: "", version: "" });

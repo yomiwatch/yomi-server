@@ -1,7 +1,7 @@
 // "Add household" / "Edit household" (canvas "BeheerHuishouden"): the name,
 // and when editing the household's TVs (GET /devices, by householdId) and
 // profiles. Delete is only enabled when both are empty (otherwise disabled
-// with the explanation) and asks first; the server's 409s (household_not_empty,
+// with the explanation; also for the only household) and asks first; the server's 409s (household_not_empty,
 // last_household) are shown translated. Closing it with an unsaved name asks
 // first.
 // Mount it while it should be open (it reads `existing` once).
@@ -27,6 +27,8 @@ export interface HouseholdDialogProps {
   existing?: Household;
   /** The profiles of `existing`. */
   profiles: Profile[];
+  /** `existing` is the only household (which can't be deleted). */
+  last?: boolean;
   onClose(): void;
   /** Something was saved or deleted; the dialog should close. */
   onChanged(): void;
@@ -83,12 +85,18 @@ export default function HouseholdDialog(props: HouseholdDialogProps) {
   }
 
   /** Empty for sure: the TVs are loaded and there are none, and no profiles. */
-  const empty = () => devices()?.length === 0 && props.profiles.length === 0;
+  const empty = () => !props.last && devices()?.length === 0 && props.profiles.length === 0;
   /** Known to have members (Delete is also disabled while the TVs load). */
   const hasMembers = () => props.profiles.length > 0 || (devices()?.length ?? 0) > 0;
   /** Why Delete is disabled, once that is known. */
   const deleteNote = () =>
-    hasMembers() ? t("householdDialog.deleteExplanation") : devicesError() ? t("householdDialog.devicesUnknown") : undefined;
+    props.last
+      ? t("errors.last_household")
+      : hasMembers()
+        ? t("householdDialog.deleteExplanation")
+        : devicesError()
+          ? t("householdDialog.devicesUnknown")
+          : undefined;
 
   return (
     <>

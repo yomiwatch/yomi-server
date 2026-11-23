@@ -62,11 +62,16 @@ test("first start, profiles, pairing and a second administrator", async ({ page 
   await page.getByLabel("Repeat password").fill(password);
   await page.getByRole("button", { name: "Create account and continue" }).click();
 
-  // First start: a library, chosen in the folder browser.
+  // First start: a library, chosen in the folder picker (a click opens a
+  // folder, "Use this folder" chooses it).
   await expect(page).toHaveURL(/\/admin\/setup\/library$/);
+  await page.getByRole("button", { name: "Browse" }).click();
   const folders = page.getByRole("group", { name: /^Folders in / });
   await folders.getByRole("button", { name: /^Movies/ }).click();
+  await expect(page.getByRole("navigation", { name: "Location" })).toContainText("Movies");
+  await page.getByRole("button", { name: "Use this folder" }).click();
   await expect(page.getByLabel("Folder", { exact: true })).toHaveValue(`${server.mediaDir}/Movies`);
+  await expect(page.getByText(`Chosen: ${server.mediaDir}/Movies`)).toBeVisible();
   await page.getByRole("button", { name: "Add and scan" }).click();
   const added = page.getByRole("region", { name: "Added" });
   await expect(added).toContainText(`${server.mediaDir}/Movies`);
@@ -84,16 +89,17 @@ test("first start, profiles, pairing and a second administrator", async ({ page 
   await signIn(page, "jesse", password);
   await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
 
-  // Profiles: one with age limit 12.
+  // Profiles: one with an age limit (the lowest the rating country offers;
+  // its labels depend on the country).
   await goTo(page, "Profiles");
   await page.getByRole("main").getByRole("button", { name: "Add profile" }).click();
   const profileDialog = page.getByRole("dialog", { name: "Add profile" });
   await profileDialog.getByLabel("Name").fill("Kids");
-  await profileDialog.getByLabel("Age limit").selectOption({ label: "Up to 12 years" });
+  await profileDialog.getByLabel("Age limit").selectOption({ index: 1 });
   await profileDialog.getByRole("button", { name: "Add profile" }).click();
   await expect(profileDialog).toBeHidden();
   const kids = page.getByRole("listitem").filter({ hasText: "Kids" });
-  await expect(kids).toContainText("up to 12");
+  await expect(kids).toContainText("up to ");
 
   // Devices: a TV asks for a local code, the admin claims it, the TV
   // exchanges it for a token and shows up as paired.

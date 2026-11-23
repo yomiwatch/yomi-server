@@ -1,6 +1,7 @@
 // Overview (canvas "BeheerOverzicht"): the status pill, four cards
 // (library, now watching, transcoding, pairing service), what is busy and
-// the recent events. Everything comes from the shared GET /status poller;
+// the recent events (a scan with its phase, see ScanProgress). Everything
+// comes from the shared GET /status poller;
 // the Recent list is reloaded when the status changes (at most every 15 s)
 // and every minute while the tab is visible. While scans run, the libraries
 // are reloaded with each status, so the Busy list names them as they are now.
@@ -10,6 +11,7 @@ import { api, ApiError, toApiError } from "../api/client";
 import type { Event, Library, Settings, Status } from "../api/types";
 import Button from "../components/Button";
 import ErrorText from "../components/ErrorText";
+import { ProgressBar, scanFraction, scanText } from "../components/ScanProgress";
 import Spinner from "../components/Spinner";
 import { eventText, hardwareName, libraryNamer, longDate, relativeTime } from "../events";
 import { errorText, hasKey, lang, t, tParts } from "../i18n";
@@ -36,10 +38,6 @@ function signature(s: Status): string {
   ]);
 }
 
-function percent(p: number): number {
-  return Math.max(0, Math.min(100, Math.round(p * 100)));
-}
-
 function Card(props: { id: string; title: string; value: string; children?: JSX.Element }) {
   return (
     <section class="ov-card" aria-labelledby={props.id}>
@@ -52,13 +50,12 @@ function Card(props: { id: string; title: string; value: string; children?: JSX.
   );
 }
 
-function BusyRow(props: { label: JSX.Element; fraction: number; value: string }) {
+/** A busy task: what, a bar (null: indeterminate) and how far. */
+function BusyRow(props: { label: JSX.Element; fraction: number | null; value: string }) {
   return (
     <li class="ov-busy-row">
       <span class="ov-busy-label">{props.label}</span>
-      <span class="progress ov-busy-bar" aria-hidden="true">
-        <span class="progress-bar" style={{ width: `${percent(props.fraction)}%` }} />
-      </span>
+      <ProgressBar class="ov-busy-bar" fraction={props.fraction} />
       <span class="ov-busy-value">{props.value}</span>
     </li>
   );
@@ -288,8 +285,8 @@ export default function Overview() {
                     {(scan) => (
                       <BusyRow
                         label={tParts("overview.scanning", { library: <strong class="text-strong">{libraryName(scan.libraryId)}</strong> })}
-                        fraction={scan.progress}
-                        value={`${percent(scan.progress)}%`}
+                        fraction={scanFraction(scan)}
+                        value={scanText(scan)}
                       />
                     )}
                   </For>

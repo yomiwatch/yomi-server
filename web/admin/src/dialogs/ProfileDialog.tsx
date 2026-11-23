@@ -1,6 +1,7 @@
 // "Add profile" / "Edit profile" (canvas "BeheerProfielenToevoegen" and
 // "BeheerProfielenBewerken"): name, household (only with several), age
-// limit, colour and PIN.
+// limit (with the rating country's labels once loaded, see ratings.ts),
+// colour and PIN.
 // Adding: with the PIN switch on, the PIN is typed here and sent along in
 // POST /profiles {…, pin}.
 // Editing: Save sends PUT /profiles/{id} with only the changed fields
@@ -23,9 +24,17 @@ import Select from "../components/Select";
 import Switch from "../components/Switch";
 import { createAction } from "../forms";
 import { errorText, t } from "../i18n";
+import { countryName, currentRatingSystem, limitAges, ratingLabel } from "../ratings";
 import PinDialog, { checkPin, PinFields } from "./PinDialog";
 
-const maxAges: MaxAge[] = [6, 9, 12, 14, 16];
+/** The age limits offered while the rating system is unknown. */
+const fallbackAges: MaxAge[] = [6, 9, 12, 14, 16];
+
+/** "Up to PG-13 (13 years)", or "Up to 12 years" when the label is the age itself. */
+function limitLabel(age: number): string {
+  const l = ratingLabel(currentRatingSystem(), age);
+  return !l || l.label === String(age) ? t("profileDialog.maxAge.age", { age }) : t("profileDialog.maxAge.level", { label: l.label, age });
+}
 
 export interface ColorPickerProps {
   value: ColorKey;
@@ -222,10 +231,21 @@ export default function ProfileDialog(props: ProfileDialogProps) {
   }
 
   const householdOptions = () => props.households.map((h) => ({ value: String(h.id), label: h.name }));
-  const ageOptions = () => [
-    { value: "", label: t("profileDialog.maxAge.none") },
-    ...maxAges.map((a) => ({ value: String(a), label: t("profileDialog.maxAge.age", { age: a }) })),
-  ];
+  // The system's limits, plus the stored one when it has no label of its own
+  // (set under another rating country).
+  const ageOptions = () => {
+    const system = currentRatingSystem();
+    const ages = system ? limitAges(system) : fallbackAges;
+    const current = maxAge();
+    const all = current !== null && !ages.includes(current) ? [...ages, current].sort((a, b) => a - b) : ages;
+    return [{ value: "", label: t("profileDialog.maxAge.none") }, ...all.map((a) => ({ value: String(a), label: limitLabel(a) }))];
+  };
+  const ageHint = () => {
+    const system = currentRatingSystem();
+    return system
+      ? t("profileDialog.maxAgeHintSystem", { system: system.name, country: countryName(system.country) })
+      : t("profileDialog.maxAgeHint");
+  };
 
   return (
     <>
@@ -273,8 +293,8 @@ export default function ProfileDialog(props: ProfileDialogProps) {
             label={t("profileDialog.maxAge")}
             options={ageOptions()}
             value={maxAge() === null ? "" : String(maxAge())}
-            onChange={(v) => setMaxAge(v === "" ? null : (Number(v) as MaxAge))}
-            hint={t("profileDialog.maxAgeHint")}
+            onChange={(v) => setMaxAge(v === "" ? null : Number(v))}
+            hint={ageHint()}
           />
           <div class="field">
             <span class="field-label" id={colorLabelId}>

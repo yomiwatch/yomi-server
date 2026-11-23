@@ -6,7 +6,8 @@
 // changed, POST /items/{id}/assign first, then PUT /items/{id}/rating.
 // The search is open from the start for an unrecognised item, else behind
 // "Search for a match" / "Change match". Closing it with a picked match or
-// rating that is not saved asks first.
+// rating that is not saved asks first. The ratings carry the rating
+// country's labels once loaded (see ratings.ts), else plain ages.
 // Mount it per item (it reads the item once) while it should be open.
 import { A } from "@solidjs/router";
 import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
@@ -22,13 +23,26 @@ import Select from "../components/Select";
 import Spinner from "../components/Spinner";
 import { createAction } from "../forms";
 import { errorText, t } from "../i18n";
+import { currentRatingSystem, ratingAges, ratingLabel } from "../ratings";
 
 /** Typing pause before the search runs. */
 export const searchDebounceMs = 400;
 /** At most this many results are shown. */
 export const maxResults = 20;
 
-const ratings: Rating[] = [0, 6, 9, 12, 14, 16, 18];
+/** The ratings offered while the rating system is unknown. */
+const fallbackRatings: Rating[] = [0, 6, 9, 12, 14, 16, 18];
+
+/**
+ * "PG-13 · 13 years" / "G · all ages"; just "12 years" / "All ages" without
+ * a label or when the label is the age itself. An age without a label of
+ * its own gets the nearest lower one.
+ */
+function ratingText(age: number): string {
+  const l = ratingLabel(currentRatingSystem(), age);
+  if (!l || l.label === String(age)) return age === 0 ? t("editTitle.rating.allAges") : t("editTitle.rating.age", { age });
+  return age === 0 ? t("editTitle.rating.levelAllAges", { label: l.label }) : t("editTitle.rating.level", { label: l.label, age });
+}
 
 export interface EditTitleDialogProps {
   item: Item | UnmatchedItem;
@@ -190,13 +204,21 @@ export default function EditTitleDialog(props: EditTitleDialogProps) {
   };
   const guard = createDiscardGuard(dirty, () => props.onClose());
 
+  // The system's ratings, plus the item's own when it has no label of its own.
+  const ratingChoices = () => {
+    const system = currentRatingSystem();
+    const ages = system ? ratingAges(system) : fallbackRatings;
+    const own = item.rating;
+    return own !== null && !ages.includes(own) ? [...ages, own].sort((a, b) => a - b) : ages;
+  };
+
   // "" sends null: no rating, or for a rating of your own, back to TMDB's.
   // With TMDB's rating in force that would change nothing, so it is left out.
   const ratingOptions = () => [
     ...(item.ratingSource === "tmdb"
       ? []
       : [{ value: "", label: item.ratingSource === "manual" ? t("editTitle.rating.clear") : t("editTitle.rating.none") }]),
-    ...ratings.map((r) => ({ value: String(r), label: r === 0 ? t("editTitle.rating.0") : t("editTitle.rating.age", { age: r }) })),
+    ...ratingChoices().map((r) => ({ value: String(r), label: ratingText(r) })),
   ];
 
   const sourceText = () =>

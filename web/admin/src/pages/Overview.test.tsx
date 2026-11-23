@@ -30,7 +30,11 @@ const idle: Status = {
   enrichment: { running: false, done: 0, total: 0 },
 };
 
-const scanning: Status = { ...idle, scans: [{ libraryId: 2, progress: 0.64 }], enrichment: { running: true, done: 12, total: 40 } };
+const scanning: Status = {
+  ...idle,
+  scans: [{ libraryId: 2, phase: "matching", done: 16, total: 25 }],
+  enrichment: { running: true, done: 12, total: 40 },
+};
 
 const libraries: Library[] = [
   { id: 1, kind: "movies", path: "/media/films", itemCount: 412, scanning: false, progress: null, lastScanAt: null, lastScanResult: null },
@@ -205,7 +209,8 @@ describe("Overview", () => {
     await vi.advanceTimersByTimeAsync(idleIntervalMs);
     expect(polls()).toBe(before + 1);
     const busy = await screen.findByRole("region", { name: "Busy" });
-    expect(within(busy).getByText("64%")).toBeTruthy();
+    expect(within(busy).getByText("Matching with TMDB · 16 of 25")).toBeTruthy();
+    expect((busy.querySelector(".progress-bar") as HTMLElement).style.width).toBe("64%");
     expect(within(busy).getByText(/Scanning/).textContent).toBe("Scanning Series");
     expect(within(busy).getByText("Fetching covers and descriptions from TMDB")).toBeTruthy();
     expect(within(busy).getByText("12/40")).toBeTruthy();
@@ -246,9 +251,16 @@ describe("Overview", () => {
     // 15 s between Recent reloads.
     const added: Library = { ...libraries[1], id: 3, kind: "movies", path: "/media/kids" };
     routes["GET /libraries"] = () => [200, [...libraries, added]];
-    status = { ...scanning, scans: [...scanning.scans, { libraryId: 3, progress: 0.1 }] };
+    status = { ...scanning, scans: [...scanning.scans, { libraryId: 3, phase: "queued", done: 0, total: null }] };
     await vi.advanceTimersByTimeAsync(busyIntervalMs);
     await waitFor(() => expect(within(busy).getAllByText(/Scanning/).map((e) => e.textContent)).toContain("Scanning Movies (kids)"));
+    // A queued scan shows as such, with a bar that has no total.
+    const queued = within(busy)
+      .getAllByText(/Scanning/)
+      .find((e) => e.textContent === "Scanning Movies (kids)")!
+      .closest("li")!;
+    expect(within(queued).getByText("Queued")).toBeTruthy();
+    expect(queued.querySelector(".progress-indeterminate")).not.toBeNull();
   });
 
   it("puts the status pill in a live region", async () => {

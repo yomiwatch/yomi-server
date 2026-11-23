@@ -90,26 +90,45 @@ export interface ScanStarted {
 export interface Folder {
   name: string;
   path: string;
-  videoFiles: number;
-  videoFilesCapped: boolean;
-  subfolders: number;
+  hasSubfolders: boolean;
+  /** Is, contains or is inside a library. */
   inUse: boolean;
-  unreadable: boolean;
 }
 
-/** GET /folders?path= */
+/** GET /folders?path=&q= */
 export interface FolderListing {
   path: string;
   /** null at the media folder. */
   parent: string | null;
+  /** The folders matching `q` (case-insensitive substring), at most 1000. */
   folders: Folder[];
+  /** Video files directly in `path`. */
+  videoFiles: number;
+  /** Folders directly in `path` (all of them, whatever `q`). */
+  subfolders: number;
+  /** More folders match than were sent. */
   truncated: boolean;
 }
 
 export type ItemKind = "movie" | "series";
 
-/** Kijkwijzer age: 0 = AL. */
-export type Rating = 0 | 6 | 9 | 12 | 14 | 16 | 18;
+/** An age rating as an age 0..18 (0: all ages); labels come from GET /rating-systems. */
+export type Rating = number;
+
+/** A label of a rating system and the age it stands for. */
+export interface RatingLevel {
+  label: string;
+  age: number;
+}
+
+/** GET /rating-systems entry. */
+export interface RatingSystem {
+  /** ISO 3166-1 alpha-2, e.g. "NL". */
+  country: string;
+  /** E.g. "Kijkwijzer". */
+  name: string;
+  levels: RatingLevel[];
+}
 
 /** A movie or series: GET /items/{id}, PUT /items/{id}/rating, GET /items?unrated=true items. */
 export interface Item {
@@ -167,7 +186,8 @@ export interface HouseholdCreated {
 /** A profile colour key; hex values and order in colors.ts. */
 export type ProfileColor = "amber" | "green" | "blue" | "purple" | "pink" | "coral" | "lime" | "sand";
 
-export type MaxAge = 6 | 9 | 12 | 14 | 16;
+/** A profile age limit (an age of the rating systems). */
+export type MaxAge = number;
 
 /** GET /profiles entry; POST /profiles (201). */
 export interface Profile {
@@ -249,6 +269,8 @@ export interface Settings {
   /** Read-only. */
   transcodeDir: string;
   onboardingDone: boolean;
+  /** Whose age ratings are used (ISO 3166-1 alpha-2, a country of GET /rating-systems). */
+  ratingCountry: string;
 }
 
 /** POST /hardware/test: the hardware test result. */
@@ -299,6 +321,18 @@ export interface StatusConnect {
   lastErrorDetail: string | null;
 }
 
+export type ScanPhase = "queued" | "walking" | "probing" | "matching";
+
+/** A scan in GET /status. */
+export interface ScanStatus {
+  libraryId: number;
+  phase: ScanPhase;
+  /** Walking: files found so far; probing / matching: files done. */
+  done: number;
+  /** null while unknown (queued, walking). */
+  total: number | null;
+}
+
 /** GET /status */
 export interface Status {
   ok: boolean;
@@ -309,7 +343,8 @@ export interface Status {
   hardware: StatusHardware;
   /** null without Yomi Connect. */
   connect: StatusConnect | null;
-  scans: { libraryId: number; progress: number }[];
+  /** Every started scan, also the queued ones. */
+  scans: ScanStatus[];
   enrichment: { running: boolean; done: number; total: number };
 }
 
