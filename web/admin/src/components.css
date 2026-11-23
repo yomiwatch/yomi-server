@@ -365,8 +365,11 @@
   padding: 11px 20px;
 }
 
+/* The text colour too: .btn-danger:hover:not(:disabled) is more specific
+   than .btn-danger.btn-solid and would make the text red on red. */
 .btn-danger.btn-solid:hover:not(:disabled) {
   background: var(--danger-soft);
+  color: var(--on-accent);
 }
 
 .btn-danger.btn-solid .spinner {
@@ -388,7 +391,7 @@
   font-size: 14px;
 }
 
-.btn-sm.btn-danger {
+.btn-sm.btn-danger:not(.btn-solid) {
   padding-left: 6px;
   padding-right: 6px;
 }
@@ -474,14 +477,18 @@
   font-size: 16px;
 }
 
-/* The global outline is the focus indicator; the border follows it. */
-.input:focus-visible {
-  border-color: var(--accent);
-}
-
 .input[aria-invalid="true"] {
   border: 2px solid #f87171;
   padding: 11px 13px;
+}
+
+/* One focus indicator for text fields and selects: the border turns accent
+   and thickens inward (an inset ring, so nothing moves); no outline next to
+   it. After the invalid rule, so a field with an error shows its focus too. */
+.input:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 .input:disabled {
@@ -513,6 +520,14 @@
   margin-top: 2px;
 }
 
+/* The error line under a field, reserved (one line high) so the form does
+   not move when an error appears. Pulled up a little: the field's gap plus
+   an empty line would be a lot of space. */
+.field-error {
+  min-height: 21px;
+  margin-top: -4px;
+}
+
 /* A form: fields stacked; .form-row puts some side by side on wide screens. */
 .form {
   display: flex;
@@ -520,10 +535,12 @@
   gap: 20px;
 }
 
+/* Tops aligned: every field reserves its error line, so labels and inputs
+   line up whatever hints or errors the fields below them have. */
 .form-row {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
+  align-items: flex-start;
   gap: 16px;
 }
 
@@ -734,12 +751,15 @@
   padding: 0;
 }
 
-.code-box:focus-visible {
-  border-color: var(--accent);
-}
-
 .code-box[aria-invalid="true"] {
   border-color: #f87171;
+}
+
+/* Like .input: one indicator, no outline. */
+.code-box:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 @media (max-width: 400px) {
@@ -2151,7 +2171,9 @@
   color: var(--muted);
 }
 
-.btn-danger:disabled {
+/* A disabled text-only danger button; the solid one keeps its colours
+   (dimmed by .btn:disabled). */
+.btn-danger:not(.btn-solid):disabled {
   color: var(--muted);
 }
 
