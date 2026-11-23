@@ -15,6 +15,7 @@ import Libraries from "./pages/Libraries";
 import Overview from "./pages/Overview";
 import Profiles from "./pages/Profiles";
 import SetupAccount from "./pages/SetupAccount";
+import SetupAddress from "./pages/SetupAddress";
 import SetupLibrary from "./pages/SetupLibrary";
 import Settings from "./pages/Settings";
 import SetupTv from "./pages/SetupTv";
@@ -111,6 +112,7 @@ export default function AppRouter() {
     <Router base={routerBase} root={Guard}>
       <Route path="/setup" component={SetupAccount} />
       <Route path="/setup/library" component={SetupLibrary} />
+      <Route path="/setup/address" component={SetupAddress} />
       <Route path="/setup/tv" component={SetupTv} />
       <Route path="/signin" component={SignIn} />
       <Route path="/password" component={ForcePassword} />

@@ -1,6 +1,6 @@
 // First start, step 2 (canvas "BeheerInstellenBibliotheek"): add one or
 // more libraries. Added libraries are listed with their scan progress
-// (GET /status polling); "Later" and "Next" both go on to the TV step.
+// (GET /status polling); "Later" and "Next" both go on to the address step.
 import { A } from "@solidjs/router";
 import { createEffect, createSignal, createUniqueId, For, on, onMount, Show } from "solid-js";
 import { api } from "../api/client";
@@ -82,10 +82,10 @@ export default function SetupLibrary() {
       note={libraries().length > 0 ? t("setupLibrary.note") : undefined}
       footer={
         <>
-          <A href="/setup/tv" class="link-quiet">
+          <A href="/setup/address" class="link-quiet">
             {t("setupLibrary.later")}
           </A>
-          <A href="/setup/tv" class="btn btn-secondary">
+          <A href="/setup/address" class="btn btn-secondary">
             {t("setupLibrary.next")}
           </A>
         </>

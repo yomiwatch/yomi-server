@@ -225,6 +225,12 @@ export interface Failure {
 export type HardwareMode = "auto" | "cpu";
 export type HardwareKind = "vaapi" | "qsv" | "nvenc" | "cpu";
 
+/**
+ * How TVs reach the server: not set up yet (no Yomi Connect, no TV port),
+ * automatic through Yomi Connect, or an own https address (customUrl).
+ */
+export type AddressMode = "unset" | "connect" | "custom";
+
 /** GET /settings; PUT /settings. */
 export interface Settings {
   serverName: string;
@@ -242,6 +248,10 @@ export interface Settings {
    * since): a restart will not apply it. Optional only for older servers.
    */
   customUrlRejected?: boolean;
+  /** Takes effect without a restart; YOMI_CUSTOM_URL forces "custom". */
+  addressMode: AddressMode;
+  /** ISO 3166-1 alpha-2 country whose age ratings are used (GET /rating-systems). */
+  ratingCountry: string;
   hardwareMode: HardwareMode;
   /** Effective limit. */
   maxTranscodes: number;
@@ -249,6 +259,21 @@ export interface Settings {
   /** Read-only. */
   transcodeDir: string;
   onboardingDone: boolean;
+}
+
+/** A label of an age rating system and the age (0–18) it stands for. */
+export interface RatingLevel {
+  label: string;
+  age: number;
+}
+
+/** GET /rating-systems entry: one country's age ratings. */
+export interface RatingSystem {
+  /** ISO 3166-1 alpha-2, as in Settings.ratingCountry. */
+  country: string;
+  /** E.g. "Kijkwijzer". */
+  name: string;
+  levels: RatingLevel[];
 }
 
 /** POST /hardware/test: the hardware test result. */
@@ -288,7 +313,15 @@ export interface StatusHardware {
   mode: HardwareMode;
 }
 
+/**
+ * The pairing service: no address chosen yet, registering / requesting the
+ * certificate, registered, or failing.
+ */
+export type ConnectState = "not_set_up" | "starting" | "registered" | "error";
+
 export interface StatusConnect {
+  /** Optional only for older servers (they report registered/lastError only). */
+  state?: ConnectState;
   registered: boolean;
   address: string;
   /** "" while not registered. */
