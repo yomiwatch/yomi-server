@@ -8,7 +8,7 @@
 // (DiscardGuard).
 import { createSignal, createUniqueId, onCleanup, onMount, Show } from "solid-js";
 import { api, ApiError, toApiError } from "../api/client";
-import type { AddressMode, HardwareKind, HardwareResult, RatingSystem, Settings as SettingsData, StatusConnect } from "../api/types";
+import type { AddressMode, HardwareKind, HardwareResult, Settings as SettingsData, StatusConnect } from "../api/types";
 import { setServerName } from "../auth";
 import Button from "../components/Button";
 import ConfirmDialog from "../components/ConfirmDialog";
@@ -20,7 +20,8 @@ import Select from "../components/Select";
 import Spinner from "../components/Spinner";
 import { hardwareName, longDate } from "../events";
 import { createAction } from "../forms";
-import { errorText, hasKey, lang, t } from "../i18n";
+import { errorText, hasKey, t } from "../i18n";
+import { countryName, useRatingSystems } from "../ratings";
 import { loadSettings } from "../settings";
 import { refreshStatus, useStatus } from "../status";
 import AppPage from "./AppPage";
@@ -49,15 +50,6 @@ const hardwareTestTimeoutMs = 130_000;
 /** How long "Settings saved." stays in the bar. */
 export const savedNoticeMs = 4_000;
 
-/** The country's name in the UI language, else its code. */
-function regionName(code: string): string {
-  try {
-    return new Intl.DisplayNames([lang()], { type: "region" }).of(code) ?? code;
-  } catch {
-    return code;
-  }
-}
-
 export default function Settings() {
   const status = useStatus();
   const [settings, setSettings] = createSignal<SettingsData>();
@@ -67,7 +59,9 @@ export default function Settings() {
   const [serverName, setServerNameInput] = createSignal("");
   const [language, setLanguage] = createSignal("");
   const [ratingCountry, setRatingCountry] = createSignal("");
-  const [ratingSystems, setRatingSystems] = createSignal<RatingSystem[]>([]);
+  // The rating countries offered (shared with the rating labels, ratings.ts);
+  // without them the current one stays.
+  const ratings = useRatingSystems();
   const [tmdbChoice, setTmdbChoice] = createSignal<"default" | "own">("default");
   const [tmdbKey, setTmdbKey] = createSignal("");
   const [hardwareMode, setHardwareMode] = createSignal("auto");
@@ -95,7 +89,6 @@ export default function Settings() {
   let form: HTMLFormElement | undefined;
   // The control last changed: Discard gives it the focus back.
   let lastEdited: HTMLElement | undefined;
-  const [ratingSystemsError, setRatingSystemsError] = createSignal(false);
   let savedNotice: HTMLSpanElement | undefined;
   let bar: HTMLDivElement | undefined;
   const barTextId = createUniqueId();
@@ -155,17 +148,6 @@ export default function Settings() {
     }
   }
   onMount(() => void load());
-
-  // The rating countries offered; without them the current one stays.
-  async function loadRatingSystems() {
-    setRatingSystemsError(false);
-    try {
-      setRatingSystems(await api<RatingSystem[]>("GET", "/rating-systems"));
-    } catch {
-      setRatingSystemsError(true);
-    }
-  }
-  onMount(() => void loadRatingSystems());
 
   /** The changed fields, or undefined when the max field is invalid. */
   function changes(s: SettingsData): SettingsChanges | undefined {
@@ -363,12 +345,12 @@ export default function Settings() {
   };
 
   const ratingOptions = () => {
-    const opts = ratingSystems().map((r) => ({
+    const opts = (ratings.systems() ?? []).map((r) => ({
       value: r.country,
-      label: t("settings.ratingCountryOption", { country: regionName(r.country), system: r.name }),
+      label: t("settings.ratingCountryOption", { country: countryName(r.country), system: r.name }),
     }));
     const cur = ratingCountry();
-    if (cur && !opts.some((o) => o.value === cur)) opts.push({ value: cur, label: regionName(cur) });
+    if (cur && !opts.some((o) => o.value === cur)) opts.push({ value: cur, label: countryName(cur) });
     return opts;
   };
 
@@ -498,10 +480,10 @@ export default function Settings() {
                     onChange={setRatingCountry}
                   />
                 </Show>
-                <Show when={ratingSystemsError()}>
+                <Show when={ratings.failed()}>
                   <div class="form-actions">
                     <span class="field-hint">{t("settings.ratingSystemsFailed")}</span>
-                    <Button size="sm" onClick={() => void loadRatingSystems()}>
+                    <Button size="sm" onClick={() => void ratings.reload()}>
                       {t("common.retry")}
                     </Button>
                   </div>

@@ -3,7 +3,8 @@
 // the shared settings, settings.ts). useRatingSystem() loads both (again on
 // each use) and shares the answer; a PUT /settings anywhere (the rating
 // country select in Settings) switches the country at once. While they are
-// unknown (or failed) the UI shows plain ages.
+// unknown (or failed) the UI shows plain ages. Settings lists all systems
+// (useRatingSystems), from the same load.
 import { createSignal, type Accessor } from "solid-js";
 import { api, onApiSuccess } from "./api/client";
 import type { RatingSystem, Settings } from "./api/types";
@@ -12,6 +13,8 @@ import { loadSettings } from "./settings";
 
 const [systems, setSystems] = createSignal<RatingSystem[]>();
 const [country, setCountry] = createSignal<string>();
+// The last GET /rating-systems failed.
+const [failed, setFailed] = createSignal(false);
 let loading: Promise<void> | undefined;
 // Bumped by resetRatings: an answer to an older load is dropped.
 let generation = 0;
@@ -23,7 +26,12 @@ function load(): Promise<void> {
     ([sys, settings]) => {
       loading = undefined;
       if (gen !== generation) return;
-      if (sys.status === "fulfilled" && Array.isArray(sys.value)) setSystems(sys.value);
+      if (sys.status === "fulfilled" && Array.isArray(sys.value)) {
+        setSystems(sys.value);
+        setFailed(false);
+      } else {
+        setFailed(true);
+      }
       if (settings.status === "fulfilled" && typeof settings.value?.ratingCountry === "string") setCountry(settings.value.ratingCountry);
     },
   );
@@ -46,6 +54,27 @@ export function useRatingSystem(): Accessor<RatingSystem | undefined> {
   return currentRatingSystem;
 }
 
+/**
+ * All rating systems (undefined while unknown), whether loading them failed,
+ * and a retry. Loads them (again, or joins the load on its way); call it
+ * once per component.
+ */
+export function useRatingSystems(): {
+  systems: Accessor<RatingSystem[] | undefined>;
+  failed: Accessor<boolean>;
+  reload(): Promise<void>;
+} {
+  void load();
+  return {
+    systems,
+    failed,
+    reload: () => {
+      setFailed(false);
+      return load();
+    },
+  };
+}
+
 /** The rating system of the rating country as last loaded, without loading. */
 export const currentRatingSystem: Accessor<RatingSystem | undefined> = () => {
   const c = country();
@@ -58,6 +87,7 @@ export function resetRatings(): void {
   loading = undefined;
   setSystems(undefined);
   setCountry(undefined);
+  setFailed(false);
 }
 
 /** The distinct ages of a system's labels, from low to high. */

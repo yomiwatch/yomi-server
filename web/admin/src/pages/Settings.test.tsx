@@ -551,6 +551,23 @@ describe("Settings rating country", () => {
     await waitFor(() => expect(bodies["PUT /settings"]).toEqual({ ratingCountry: "US" }));
   });
 
+  it("shares the rating systems another page is loading instead of asking again", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    routes["GET /rating-systems"] = async () => {
+      await gate;
+      return [200, ratingSystems] as Reply;
+    };
+    window.history.replaceState(null, "", "/admin/profiles");
+    render(() => <App />);
+    await waitFor(() => expect(calls).toContain("GET /rating-systems"));
+    fireEvent.click(await screen.findByRole("link", { name: "Settings" }));
+    await loaded();
+    release();
+    expect(await screen.findByRole("option", { name: "United States (MPA)" })).toBeTruthy();
+    expect(calls.filter((c) => c === "GET /rating-systems")).toHaveLength(1);
+  });
+
   it("still shows the current country when the rating systems can't be loaded", async () => {
     routes["GET /rating-systems"] = () => [500, { error: "boom", code: "internal_error" }];
     start();
