@@ -164,19 +164,8 @@ export interface HouseholdCreated {
   name: string;
 }
 
+/** A profile colour key; hex values and order in colors.ts. */
 export type ProfileColor = "amber" | "green" | "blue" | "purple" | "pink" | "coral" | "lime" | "sand";
-
-/** Hex value of each profile colour key. */
-export const profileColors: Record<ProfileColor, string> = {
-  amber: "#F2B544",
-  green: "#7CC8B8",
-  blue: "#8FB3F0",
-  purple: "#C3A8F0",
-  pink: "#F0A8C0",
-  coral: "#F29B7E",
-  lime: "#B9D77E",
-  sand: "#D8C8A4",
-};
 
 export type MaxAge = 6 | 9 | 12 | 14 | 16;
 

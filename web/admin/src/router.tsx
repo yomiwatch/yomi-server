@@ -13,6 +13,7 @@ import AppPage from "./pages/AppPage";
 import ForcePassword from "./pages/ForcePassword";
 import Libraries from "./pages/Libraries";
 import Overview from "./pages/Overview";
+import Profiles from "./pages/Profiles";
 import SetupAccount from "./pages/SetupAccount";
 import SetupLibrary from "./pages/SetupLibrary";
 import SetupTv from "./pages/SetupTv";
@@ -123,7 +124,7 @@ export default function AppRouter() {
       <Route path="/password" component={ForcePassword} />
       <Route path="/" component={Overview} />
       <Route path="/libraries" component={Libraries} />
-      <Route path="/profiles" component={() => <Placeholder nav="profiles" />} />
+      <Route path="/profiles" component={Profiles} />
       <Route path="/administrators" component={() => <Placeholder nav="administrators" />} />
       <Route path="/devices" component={() => <Placeholder nav="devices" />} />
       <Route path="/settings" component={() => <Placeholder nav="settings" />} />

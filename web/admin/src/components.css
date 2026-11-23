@@ -1957,3 +1957,156 @@
   flex: 0 0 auto;
   margin-top: 1px;
 }
+
+/* --- profiles and households --- */
+
+/* A household on the Profiles page: its header and its profile list. */
+.household {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.household-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+
+.household-head .spacer {
+  flex: 1;
+}
+
+.household-counts {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.profile-row {
+  flex-wrap: nowrap;
+  padding: 14px 0;
+}
+
+.profile-row .row-main {
+  flex: 1 1 auto;
+}
+
+.profile-row .row-title {
+  overflow-wrap: anywhere;
+}
+
+.profile-avatar {
+  width: 40px;
+  height: 40px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--on-accent);
+  font-size: 18px;
+  font-weight: 700;
+}
+
+/* The age limit next to a profile name: "up to 12". */
+.age-chip {
+  display: inline-flex;
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--soft);
+  color: var(--on-accent);
+  font-size: 12px;
+  font-weight: 600;
+  vertical-align: 2px;
+}
+
+.profile-lock {
+  flex: 0 0 auto;
+  color: var(--muted);
+}
+
+.profiles-empty {
+  margin: 0;
+  padding: 18px 24px;
+  color: var(--muted);
+  font-size: 15px;
+}
+
+/* The colour picker: a radio group of round swatches. */
+.color-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.color-swatch {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+.color-swatch[aria-checked="true"] {
+  outline: 3px solid var(--text);
+  outline-offset: 3px;
+}
+
+.color-swatch:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.switch-row-title {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+/* "PIN is set" with "Change PIN", and a household's TVs and profiles. */
+.pin-set,
+.household-members {
+  display: flex;
+  gap: 8px 12px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+}
+
+.pin-set {
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.pin-set-text {
+  flex: 1 1 200px;
+  font-size: 14px;
+  color: var(--soft);
+}
+
+.household-members {
+  flex-direction: column;
+  font-size: 15px;
+}
+
+.household-member {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+
+.household-member .icon {
+  flex: 0 0 auto;
+  color: var(--muted);
+}
+
+.btn-danger:disabled {
+  color: var(--muted);
+}
