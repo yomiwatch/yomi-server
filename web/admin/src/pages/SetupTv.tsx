@@ -17,7 +17,9 @@ export default function SetupTv() {
   const [which, setWhich] = createSignal<"done" | "later">();
   const finish = createAction(() => api("PUT", "/settings", { onboardingDone: true }));
 
+  // The clicked one shows it is busy; the other one is disabled meanwhile.
   const busy = (button: "done" | "later") => finish.pending() && which() === button;
+  const blocked = (button: "done" | "later") => finish.pending() && which() !== button;
 
   async function done(button: "done" | "later") {
     setWhich(button);
@@ -41,10 +43,13 @@ export default function SetupTv() {
       intro={t("setupTv.intro")}
       footer={
         <>
-          <button type="button" class="link-quiet" aria-busy={busy("later") ? "true" : undefined} onClick={() => void done("later")}>
+          <button type="button" class="link-quiet" aria-busy={busy("later") ? "true" : undefined}
+            aria-disabled={busy("later") ? "true" : undefined}
+            disabled={blocked("later")}
+            onClick={() => void done("later")}>
             {t("setupTv.later")}
           </button>
-          <Button variant="primary" class="btn-lg" busy={busy("done")} onClick={() => void done("done")}>
+          <Button variant="primary" class="btn-lg" busy={busy("done")} disabled={blocked("done")} onClick={() => void done("done")}>
             {t("setupTv.done")}
           </Button>
           <ErrorText class="auth-footer-error">{finish.error() ? errorText(finish.error()!) : undefined}</ErrorText>

@@ -118,6 +118,8 @@
   "folders.videoFiles.other": "{n} video files",
   "folders.subfolders.one": "{n} folder",
   "folders.subfolders.other": "{n} folders",
+  "folders.announce.one": "Folder {path}, {count} folder",
+  "folders.announce.other": "Folder {path}, {count} folders",
   "folders.empty": "Empty",
   "folders.inUse": "In use",
   "folders.unreadable": "Can't be read: check the permissions",

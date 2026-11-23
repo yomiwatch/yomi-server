@@ -7,6 +7,11 @@
 // watches GET /devices for a device that was not there before, and then
 // shows "Paired: <name>" and calls onPaired. Used on the first-start TV step
 // and on Devices.
+//
+// Assumption: the first device that was not in the list before the claim is
+// the TV that used this code. POST /devices/claim does not return the device,
+// so a second TV pairing at the same moment (another admin, another code)
+// could be taken for this one; at worst the wrong name is shown.
 import { createSignal, createUniqueId, onCleanup, onMount, Show } from "solid-js";
 import { api } from "../api/client";
 import type { Device, Household } from "../api/types";
@@ -48,17 +53,25 @@ export default function PairForm(props: PairFormProps) {
     if (timer !== undefined) clearTimeout(timer);
     timer = undefined;
   }
-  onCleanup(stopWatching);
+  // Set on unmount: answers that arrive later change nothing.
+  let disposed = false;
+  onCleanup(() => {
+    disposed = true;
+    stopWatching();
+  });
 
   onMount(() => {
     // Without the list the select stays hidden; the server then answers
     // household_required if one has to be chosen.
-    api<Household[]>("GET", "/households").then(setHouseholds, () => {});
+    api<Household[]>("GET", "/households").then((hs) => {
+      if (!disposed) setHouseholds(hs);
+    }, () => {});
   });
 
   const chooseHousehold = () => households().length > 1;
 
   function watchFor(known: Set<number>) {
+    if (disposed) return;
     stopWatching();
     const my = watch;
     const until = Date.now() + pairWaitMs;
@@ -70,7 +83,7 @@ export default function PairForm(props: PairFormProps) {
       } catch {
         // Try again at the next tick.
       }
-      if (my !== watch) return;
+      if (my !== watch || disposed) return;
       const found = devices?.find((d) => !known.has(d.id));
       if (found) {
         setWaiting("no");
@@ -109,18 +122,20 @@ export default function PairForm(props: PairFormProps) {
     setWaiting("no");
     setPaired(undefined);
     const known = await action.run(code(), householdId);
-    if (!known) return;
+    if (!known || disposed) return;
     setCode("");
     watchFor(known);
   }
 
+  // Household errors show at the select, or at the code when it is hidden.
+  const isHouseholdError = (code: string) => code === "household_required" || code === "household_not_found";
   const codeError = () => {
     const e = action.error();
-    return e && e.code !== "household_required" && e.code !== "household_not_found" ? errorText(e) : undefined;
+    return e && !(chooseHousehold() && isHouseholdError(e.code)) ? errorText(e) : undefined;
   };
   const householdError = () => {
     const e = action.error();
-    return householdCheck() ?? (e && (e.code === "household_required" || e.code === "household_not_found") ? errorText(e) : undefined);
+    return householdCheck() ?? (e && isHouseholdError(e.code) ? errorText(e) : undefined);
   };
 
   return (

@@ -118,6 +118,8 @@
   "folders.videoFiles.other": "{n} videobestanden",
   "folders.subfolders.one": "{n} map",
   "folders.subfolders.other": "{n} mappen",
+  "folders.announce.one": "Map {path}, {count} map",
+  "folders.announce.other": "Map {path}, {count} mappen",
   "folders.empty": "Leeg",
   "folders.inUse": "In gebruik",
   "folders.unreadable": "Niet leesbaar: controleer de rechten",

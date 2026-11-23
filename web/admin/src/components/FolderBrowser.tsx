@@ -3,6 +3,9 @@
 // folder, else at the media folder itself. Clicking a folder opens it and
 // makes it the value; the breadcrumb leads back up. Folders that are (in or
 // around) a library already, or that the server can't read, can't be chosen.
+// After a navigation by the user, the focus moves to the first folder of the
+// new listing (the list itself when none can be chosen) and the folder is
+// announced; the initial load leaves the focus alone.
 import { createSignal, For, onMount, Show, untrack } from "solid-js";
 import { api, toApiError, type ApiError } from "../api/client";
 import type { Folder, FolderListing } from "../api/types";
@@ -59,6 +62,9 @@ export default function FolderBrowser(props: FolderBrowserProps) {
   const [root, setRoot] = createSignal<string>();
   const [error, setError] = createSignal<ApiError>();
   const [loading, setLoading] = createSignal(true);
+  // Text of the polite live region, set after a navigation by the user.
+  const [announcement, setAnnouncement] = createSignal("");
+  let listEl: HTMLDivElement | undefined;
   // Only the answer to the latest request is shown.
   let seq = 0;
   // The folder of the latest request (undefined: the media folder), for a retry.
@@ -67,6 +73,19 @@ export default function FolderBrowser(props: FolderBrowserProps) {
   function accept(l: FolderListing) {
     if (l.parent === null) setRoot(l.path);
     setListing(l);
+  }
+
+  /** Moves the focus into the shown listing and announces it. */
+  function focusListing(l: FolderListing) {
+    const first = listEl?.querySelector<HTMLButtonElement>("button:not(:disabled)");
+    (first ?? listEl)?.focus();
+    setAnnouncement(t("folders.announce", { path: l.path, count: l.folders.length }));
+  }
+
+  /** Opens `path` (undefined: the media folder) on the user's request. */
+  async function navigate(path?: string) {
+    const l = await open(path);
+    if (l) focusListing(l);
   }
 
   /** Opens `path` (undefined: the media folder). */
@@ -106,7 +125,7 @@ export default function FolderBrowser(props: FolderBrowserProps) {
 
   function choose(f: Folder) {
     props.onChange(f.path);
-    void open(f.path);
+    void navigate(f.path);
   }
 
   const crumbs = () => {
@@ -123,7 +142,7 @@ export default function FolderBrowser(props: FolderBrowserProps) {
               {(c, i) => (
                 <li>
                   <Show when={i() < crumbs().length - 1} fallback={<span aria-current="location">{c.label}</span>}>
-                    <button type="button" class="folder-crumb" onClick={() => void open(c.path)}>
+                    <button type="button" class="folder-crumb" onClick={() => void navigate(c.path)}>
                       {c.label}
                     </button>
                   </Show>
@@ -140,15 +159,15 @@ export default function FolderBrowser(props: FolderBrowserProps) {
         {(e) => (
           <div class="folder-error">
             <ErrorText>{errorText(e())}</ErrorText>
-            <Button size="sm" onClick={() => void open(requested)}>
+            <Button size="sm" onClick={() => void navigate(requested)}>
               {t("common.retry")}
             </Button>
           </div>
         )}
       </Show>
-      <Show when={listing()}>
-        {(l) => (
-          <div role="group" aria-label={t("folders.label", { path: l().path })}>
+      <div ref={listEl} role="group" class="folder-list" tabindex="-1" aria-label={t("folders.label", { path: listing()?.path ?? "" })}>
+        <Show when={listing()}>
+          {(l) => (
             <For each={l().folders} fallback={<p class="folder-none">{t("folders.none")}</p>}>
               {(f) => (
                 <button
@@ -164,9 +183,12 @@ export default function FolderBrowser(props: FolderBrowserProps) {
                 </button>
               )}
             </For>
-          </div>
-        )}
-      </Show>
+          )}
+        </Show>
+      </div>
+      <p class="sr-only" aria-live="polite">
+        {announcement()}
+      </p>
       <Show when={listing()?.truncated}>
         <p class="folder-note">{t("folders.truncated")}</p>
       </Show>

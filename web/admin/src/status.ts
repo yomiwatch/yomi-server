@@ -91,3 +91,8 @@ export function useStatus(): Accessor<Status | undefined> {
 export function refreshStatus(): Promise<void> {
   return poll();
 }
+
+/** Forgets the last status (on sign-out, so the next admin starts empty). */
+export function resetStatus(): void {
+  setStatus(undefined);
+}

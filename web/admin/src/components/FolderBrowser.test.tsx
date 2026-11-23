@@ -69,6 +69,23 @@ describe("FolderBrowser", () => {
     expect(requested).toEqual(["", "/media/films", "/media"]);
   });
 
+  it("moves focus into the new listing and announces it after navigating", async () => {
+    const { user } = renderBrowser();
+    const filmsRow = await screen.findByRole("button", { name: /^films/ });
+    // The initial load does not take the focus.
+    expect(document.activeElement).toBe(document.body);
+    filmsRow.focus();
+    await user.keyboard("{Enter}");
+    const alien = await screen.findByRole("button", { name: /Alien \(1979\)/ });
+    await waitFor(() => expect(document.activeElement).toBe(alien));
+    expect(screen.getByText("Folder /media/films, 1 folder")).toBeTruthy();
+    const crumbs = screen.getByRole("navigation", { name: "Location" });
+    await user.click(within(crumbs).getByRole("button", { name: "/media" }));
+    // The first enabled row of /media.
+    await waitFor(() => expect(document.activeElement?.textContent).toMatch(/^films/));
+    expect(screen.getByText("Folder /media, 5 folders")).toBeTruthy();
+  });
+
   it("shows counts, in-use and unreadable folders and the truncated note", async () => {
     renderBrowser();
     const films = await screen.findByRole("button", { name: /^films/ });

@@ -8,7 +8,7 @@ import type { Admin, Device, FolderListing, Household, Library } from "../api/ty
 type Reply = [number, unknown?];
 type Call = { method: string; path: string; body: unknown };
 
-let routes: Record<string, (body: unknown) => Reply>;
+let routes: Record<string, (body: unknown) => Reply | Promise<Reply>>;
 let calls: Call[];
 
 const me: Admin = { id: 1, username: "jesse", mustChangePassword: false, createdAt: "2026-01-02T10:00:00Z", lastLoginAt: null };
@@ -33,7 +33,7 @@ const tv: Device = { id: 9, name: "Philips · Living room", householdId: 1, crea
 
 const oneHousehold: Household[] = [{ id: 1, name: "Home", profileCount: 2, deviceCount: 0 }];
 
-function baseRoutes(): Record<string, (body: unknown) => Reply> {
+function baseRoutes(): Record<string, (body: unknown) => Reply | Promise<Reply>> {
   return {
     "GET /setup": () => [200, { setUp: true, onboardingDone: false }],
     "GET /me": () => [200, me],
@@ -56,7 +56,7 @@ beforeEach(() => {
     const body = typeof init.body === "string" ? JSON.parse(init.body) : undefined;
     calls.push({ method, path, body });
     const handler = routes[`${method} ${path}`] ?? routes[`${method} ${path.split("?")[0]}`];
-    const [status, data] = handler ? handler(body) : [404, { error: "not found", code: "not_found" }];
+    const [status, data] = handler ? await handler(body) : [404, { error: "not found", code: "not_found" }];
     if (status === 204) return new Response(null, { status });
     return new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
   });
@@ -216,5 +216,24 @@ describe("first start: TV", () => {
     await user.click(await screen.findByRole("button", { name: "Do this later" }));
     await at("/admin");
     expect(called("PUT", "/settings")[0].body).toEqual({ onboardingDone: true });
+    expect(await screen.findByRole("heading", { name: "Overview" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Pair your TV" })).toBeNull();
+    expect(window.location.pathname).toBe("/admin");
+  });
+
+  it("disables Done and Later while finishing", async () => {
+    let answer!: (r: Reply) => void;
+    routes["PUT /settings"] = () => new Promise<Reply>((resolve) => (answer = resolve));
+    const user = start("/admin/setup/tv");
+    const done = await screen.findByRole("button", { name: "Done, go to the overview" });
+    await user.click(done);
+    await waitFor(() => expect(called("PUT", "/settings")).toHaveLength(1));
+    expect(done.getAttribute("aria-disabled")).toBe("true");
+    const later = screen.getByRole("button", { name: "Do this later" }) as HTMLButtonElement;
+    expect(later.disabled).toBe(true);
+    await user.click(later);
+    expect(called("PUT", "/settings")).toHaveLength(1);
+    answer([200, { serverName: "Thuisserver", onboardingDone: true }]);
+    await at("/admin");
   });
 });
