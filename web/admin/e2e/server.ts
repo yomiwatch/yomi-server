@@ -78,41 +78,74 @@ function makeVideo(path: string, cwd: string): void {
   );
 }
 
+/** The server could not bind one of its ports (taken since freePort checked it). */
+class PortInUseError extends Error {}
+
 async function waitForSetup(adminAPI: string, child: ChildProcess, logPath: string): Promise<void> {
   const until = Date.now() + 90_000;
   while (Date.now() < until) {
-    if (child.exitCode !== null) break;
+    if (child.exitCode !== null || child.signalCode !== null) break;
     try {
-      const res = await fetch(`${adminAPI}/setup`);
-      if (res.ok) return;
+      // A timeout: something else on the port may accept and never answer.
+      const res = await fetch(`${adminAPI}/setup`, { signal: AbortSignal.timeout(2_000) });
+      // Still running: otherwise another process answered on a port this
+      // server failed to bind.
+      if (res.ok && child.exitCode === null) return;
     } catch {
       // Not listening yet.
     }
     await new Promise((r) => setTimeout(r, 250));
   }
-  const log = existsSync(logPath) ? readFileSync(logPath, "utf8").split("\n").slice(-40).join("\n") : "";
-  throw new Error(`yomi-server did not come up (exit code ${child.exitCode}). Last log lines:\n${log}`);
+  const log = existsSync(logPath) ? readFileSync(logPath, "utf8") : "";
+  const tail = log.split("\n").slice(-40).join("\n");
+  const message = `yomi-server did not come up (exit code ${child.exitCode}). Last log lines:\n${tail}`;
+  throw /address already in use/i.test(log) ? new PortInUseError(message) : new Error(message);
 }
 
 /**
- * Builds and starts a fresh server with an empty database. The media folder
- * holds Movies/Tiny (2020).mkv.
+ * Children still running and temp folders still there: when this process
+ * exits without stop() (a crash, or a worker that is torn down), the
+ * children are killed and the folders removed. SIGTERM and SIGHUP do not
+ * run "exit" handlers by themselves, so they clean up and then re-raise the
+ * signal. SIGINT is left alone: on Ctrl+C Playwright lets the workers run
+ * their afterAll hooks, which call stop().
  */
-export async function startServer(): Promise<RunningServer> {
-  if (!existsSync(builtIndex) || !readFileSync(builtIndex, "utf8").includes("/admin/assets/")) {
-    throw new Error("The admin UI has not been built: run `npm run build` in web/admin first (npm run e2e does that).");
+const running = new Set<ChildProcess>();
+const tempDirs = new Set<string>();
+function cleanUpNow(): void {
+  for (const c of running) c.kill("SIGKILL");
+  running.clear();
+  for (const d of tempDirs) rmSync(d, { recursive: true, force: true });
+  tempDirs.clear();
+}
+process.once("exit", cleanUpNow);
+for (const sig of ["SIGTERM", "SIGHUP"] as const) {
+  process.once(sig, () => {
+    cleanUpNow();
+    process.kill(process.pid, sig);
+  });
+}
+
+/** Ends child (SIGTERM, SIGKILL after 15 s) and waits for it. */
+async function kill(child: ChildProcess): Promise<void> {
+  if (child.exitCode === null && child.signalCode === null) {
+    const exited = new Promise<void>((r) => child.once("exit", () => r()));
+    child.kill("SIGTERM");
+    const timer = setTimeout(() => child.kill("SIGKILL"), 15_000);
+    await exited;
+    clearTimeout(timer);
   }
-  // realpath: on macOS the temp folder is a symlink, and the server shows real paths.
-  const tmp = mkdtempSync(join(realpathSync(tmpdir()), "yomi-e2e-"));
-  const bin = join(tmp, "yomi-server");
-  run("go", ["build", "-o", bin, "./cmd/yomi-server"], repoRoot);
+  running.delete(child);
+}
 
-  const configDir = join(tmp, "config");
-  const mediaDir = join(tmp, "media");
-  const transcodeDir = join(tmp, "transcode");
-  for (const d of [configDir, transcodeDir, join(mediaDir, "Movies")]) mkdirSync(d, { recursive: true });
-  makeVideo(join(mediaDir, "Movies", "Tiny (2020).mkv"), tmp);
+interface Launched {
+  child: ChildProcess;
+  httpPort: number;
+  tvPort: number;
+}
 
+/** Starts bin on fresh ports and waits until it answers. */
+async function launch(bin: string, tmp: string, configDir: string, mediaDir: string, transcodeDir: string): Promise<Launched> {
   const [httpPort, tvPort, deadPort] = await Promise.all([freePort(), freePort(), freePort()]);
   const logPath = join(tmp, "server.log");
   const logFd = openSync(logPath, "w");
@@ -132,29 +165,64 @@ export async function startServer(): Promise<RunningServer> {
     },
   });
   closeSync(logFd);
-
-  const adminAPI = `http://127.0.0.1:${httpPort}/admin/api/v1`;
-  const stop = async () => {
-    if (child.exitCode === null && child.signalCode === null) {
-      const exited = new Promise<void>((r) => child.once("exit", () => r()));
-      child.kill("SIGTERM");
-      const timer = setTimeout(() => child.kill("SIGKILL"), 15_000);
-      await exited;
-      clearTimeout(timer);
-    }
-    rmSync(tmp, { recursive: true, force: true });
-  };
+  running.add(child);
   try {
-    await waitForSetup(adminAPI, child, logPath);
+    await waitForSetup(`http://127.0.0.1:${httpPort}/admin/api/v1`, child, logPath);
   } catch (e) {
-    await stop();
+    await kill(child);
     throw e;
   }
+  return { child, httpPort, tvPort };
+}
+
+/**
+ * Builds and starts a fresh server with an empty database. The media folder
+ * holds Movies/Tiny (2020).mkv. If a port was taken between picking and
+ * binding it, the start is retried once on new ports. Whatever fails, the
+ * temp folder and the child do not outlive the call.
+ */
+export async function startServer(): Promise<RunningServer> {
+  if (!existsSync(builtIndex) || !readFileSync(builtIndex, "utf8").includes("/admin/assets/")) {
+    throw new Error("The admin UI has not been built: run `npm run build` in web/admin first (npm run e2e does that).");
+  }
+  // realpath: on macOS the temp folder is a symlink, and the server shows real paths.
+  const tmp = mkdtempSync(join(realpathSync(tmpdir()), "yomi-e2e-"));
+  tempDirs.add(tmp);
+  const removeTmp = () => {
+    rmSync(tmp, { recursive: true, force: true });
+    tempDirs.delete(tmp);
+  };
+  let launched: Launched;
+  let mediaDir: string;
+  try {
+    const bin = join(tmp, "yomi-server");
+    run("go", ["build", "-o", bin, "./cmd/yomi-server"], repoRoot);
+
+    const configDir = join(tmp, "config");
+    mediaDir = join(tmp, "media");
+    const transcodeDir = join(tmp, "transcode");
+    for (const d of [configDir, transcodeDir, join(mediaDir, "Movies")]) mkdirSync(d, { recursive: true });
+    makeVideo(join(mediaDir, "Movies", "Tiny (2020).mkv"), tmp);
+
+    try {
+      launched = await launch(bin, tmp, configDir, mediaDir, transcodeDir);
+    } catch (e) {
+      if (!(e instanceof PortInUseError)) throw e;
+      launched = await launch(bin, tmp, configDir, mediaDir, transcodeDir);
+    }
+  } catch (e) {
+    removeTmp();
+    throw e;
+  }
+  const { child, httpPort, tvPort } = launched;
   return {
     adminURL: `http://127.0.0.1:${httpPort}/admin/`,
-    adminAPI,
+    adminAPI: `http://127.0.0.1:${httpPort}/admin/api/v1`,
     tvAPI: `http://127.0.0.1:${tvPort}/api/v1`,
     mediaDir,
-    stop,
+    stop: async () => {
+      await kill(child);
+      removeTmp();
+    },
   };
 }
