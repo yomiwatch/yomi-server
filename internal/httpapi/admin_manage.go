@@ -462,6 +462,9 @@ type settingsJSON struct {
 	// CustomURLSource says where it came from: "env", "setting" or "".
 	CustomURLEffective string `json:"customUrlEffective"`
 	CustomURLSource    string `json:"customUrlSource"`
+	// CustomURLRejected: the stored customUrl was rejected as invalid at
+	// startup (and not changed since), so a restart will not apply it.
+	CustomURLRejected bool `json:"customUrlRejected"`
 
 	HardwareMode        string `json:"hardwareMode"`        // "auto" or "cpu"
 	MaxTranscodes       int    `json:"maxTranscodes"`       // effective limit
@@ -503,6 +506,7 @@ func (a *API) currentSettings(r *http.Request) settingsJSON {
 	if s.CustomURLEffective != "" {
 		s.CustomURLSource = a.cfg.CustomURLSource
 	}
+	s.CustomURLRejected = a.cfg.CustomURLRejected != "" && strings.TrimSpace(s.CustomURL) == a.cfg.CustomURLRejected
 	if s.Language == "" {
 		s.Language = "nl-NL"
 	}

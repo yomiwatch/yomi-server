@@ -368,3 +368,28 @@ func TestSettingsEffectiveCustomURL(t *testing.T) {
 		t.Fatalf("setting: %+v", s)
 	}
 }
+
+// A stored custom URL that was rejected at startup is reported as such, so
+// the UI does not promise it takes effect after a restart. Once a different
+// value is saved, the flag no longer applies.
+func TestSettingsCustomURLRejected(t *testing.T) {
+	e := newEnv(t, func(c *Config) { c.CustomURLRejected = "http://insecure.example.com" })
+	if _, err := e.db.Exec(`INSERT INTO settings(key, value) VALUES('custom_url', 'http://insecure.example.com')`); err != nil {
+		t.Fatal(err)
+	}
+	s := decodeBody[settingsJSON](t, e.adminDo("GET", "/settings", nil))
+	if !s.CustomURLRejected || s.CustomURL != "http://insecure.example.com" || s.CustomURLEffective != "" {
+		t.Fatalf("rejected: %+v", s)
+	}
+	wantStatus(t, e.adminDo("PUT", "/settings", map[string]any{"customUrl": "https://tv.example.com"}), 200)
+	s = decodeBody[settingsJSON](t, e.adminDo("GET", "/settings", nil))
+	if s.CustomURLRejected {
+		t.Fatalf("after saving a new address: %+v", s)
+	}
+	// Always present in the JSON.
+	e = newEnv(t)
+	w := e.adminDo("GET", "/settings", nil)
+	if !strings.Contains(w.Body.String(), `"customUrlRejected":false`) {
+		t.Fatalf("missing customUrlRejected in %s", w.Body)
+	}
+}

@@ -310,6 +310,25 @@ describe("Settings custom URL in effect", () => {
     expect(screen.getByText("Takes effect after a restart of the server.")).toBeTruthy();
   });
 
+  it("says a stored address rejected at startup is invalid instead of promising a restart", async () => {
+    settings = {
+      ...baseSettings,
+      customUrl: "http://insecure.example.com",
+      customUrlEffective: "",
+      customUrlSource: "",
+      customUrlRejected: true,
+    };
+    start();
+    await loaded();
+    const field = screen.getByLabelText("HTTPS address") as HTMLInputElement;
+    expect(field.value).toBe("http://insecure.example.com");
+    expect(
+      screen.getByText("This address was refused at startup because it is invalid, so Yomi isn't using it. Enter a valid https address and save it."),
+    ).toBeTruthy();
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.queryByText("Takes effect after a restart of the server.")).toBeNull();
+  });
+
   it("does not show a missing Yomi Connect registration as a problem while an own address is in effect", async () => {
     settings = {
       ...baseSettings,

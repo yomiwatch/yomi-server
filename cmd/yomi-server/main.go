@@ -88,9 +88,13 @@ func run(cfg config.Config, log *slog.Logger) error {
 
 	// Custom URL: YOMI_CUSTOM_URL, otherwise the setting (active after a restart).
 	envURL := cfg.CustomURL
-	var customURLSource string
+	var customURLSource, customURLRejected string
 	if cfg.CustomURL, customURLSource, err = effectiveCustomURL(ctx, database, envURL); err != nil {
 		log.Warn("custom URL ignored", "err", err)
+		var inv *invalidCustomURLError
+		if errors.As(err, &inv) {
+			customURLRejected = inv.URL
+		}
 	}
 	log.Info("Yomi Server starting", "version", version, "configDir", cfg.ConfigDir, "mediaDir", cfg.MediaDir,
 		"transcodeDir", cfg.TranscodeDir, "httpsPort", cfg.HTTPSPort, "httpPort", cfg.HTTPPort,
@@ -156,7 +160,7 @@ func run(cfg config.Config, log *slog.Logger) error {
 		},
 		SubtitleDir: filepath.Join(cfg.TranscodeDir, "subs"),
 		AdminHosts:  cfg.AdminHosts,
-		MediaDir:    cfg.MediaDir, CustomURL: cfg.CustomURL, CustomURLSource: customURLSource, BuiltinTMDBKey: cfg.BuiltinTMDBKey,
+		MediaDir:    cfg.MediaDir, CustomURL: cfg.CustomURL, CustomURLSource: customURLSource, CustomURLRejected: customURLRejected, BuiltinTMDBKey: cfg.BuiltinTMDBKey,
 		FFmpeg: cfg.FFmpeg, Version: version, Logger: log, Context: ctx,
 	})
 

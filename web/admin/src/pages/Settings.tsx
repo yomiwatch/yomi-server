@@ -116,10 +116,16 @@ export default function Settings() {
     setCustomUrl(url);
   }
 
+  /** The stored address was refused at startup as invalid: no restart will apply it. */
+  const addressRejected = () => {
+    const s = settings();
+    return !!s && s.customUrlSource !== "env" && !!s.customUrlRejected;
+  };
+
   /** The stored address differs from the one in use: a restart is pending. */
   const restartPending = () => {
     const s = settings();
-    return !!s && s.customUrlSource !== "env" && s.customUrl !== s.customUrlEffective;
+    return !!s && s.customUrlSource !== "env" && !s.customUrlRejected && s.customUrl !== s.customUrlEffective;
   };
 
   /** A custom URL is in use, so Yomi Connect not being registered is expected. */
@@ -518,7 +524,15 @@ export default function Settings() {
                   disabled={!ownAddress()}
                   readOnly={addressFromEnv()}
                   hint={addressFromEnv() ? t("settings.customUrlFromEnv") : undefined}
-                  error={addressEmpty() ? t("settings.customUrlEmpty") : saveAddress.error() && errorText(saveAddress.error()!)}
+                  error={
+                    addressEmpty()
+                      ? t("settings.customUrlEmpty")
+                      : saveAddress.error()
+                        ? errorText(saveAddress.error()!)
+                        : addressRejected() && customUrl() === settings()?.customUrl
+                          ? t("settings.customUrlRejected")
+                          : undefined
+                  }
                   onInput={(e) => {
                     setCustomUrl(e.currentTarget.value);
                     setAddressEmpty(false);

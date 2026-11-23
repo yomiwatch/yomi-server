@@ -124,12 +124,15 @@ type Config struct {
 	MediaDir         string // libraries must be inside this folder
 	CustomURL        string // custom URL at startup: TV API behind the user's own proxy
 	CustomURLSource  string // where CustomURL came from: "env", "setting" or "" (none)
-	BuiltinTMDBKey   string
-	FFmpeg           string
-	Version          string
-	Now              func() time.Time
-	Logger           *slog.Logger
-	Context          context.Context // for background tasks (scans); default Background
+	// CustomURLRejected is the custom_url setting that was rejected as
+	// invalid at startup ("" if none was rejected).
+	CustomURLRejected string
+	BuiltinTMDBKey    string
+	FFmpeg            string
+	Version           string
+	Now               func() time.Time
+	Logger            *slog.Logger
+	Context           context.Context // for background tasks (scans); default Background
 }
 
 // API serves the TV and admin APIs.

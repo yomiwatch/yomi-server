@@ -84,8 +84,14 @@ func TestEffectiveCustomURL(t *testing.T) {
 	if _, err := d.Exec(`UPDATE settings SET value = 'http://insecure.example.com' WHERE key = 'custom_url'`); err != nil {
 		t.Fatal(err)
 	}
-	if u, src, err := effectiveCustomURL(ctx, d, ""); u != "" || src != "" || err == nil {
+	u, src, err := effectiveCustomURL(ctx, d, "")
+	if u != "" || src != "" || err == nil {
 		t.Fatalf("invalid: %q, %q, %v (want empty and an error)", u, src, err)
+	}
+	// The error names the rejected value, for GET /settings.
+	var inv *invalidCustomURLError
+	if !errors.As(err, &inv) || inv.URL != "http://insecure.example.com" {
+		t.Fatalf("invalid: error %v is not an invalidCustomURLError for the stored value", err)
 	}
 	// A name under the Yomi zone is invalid too.
 	if _, err := d.Exec(`UPDATE settings SET value = 'https://abc.s.yomi.watch' WHERE key = 'custom_url'`); err != nil {
