@@ -97,3 +97,24 @@ describe("form layout (F8)", () => {
     expect(value(".field-error", "min-height")).toBeDefined();
   });
 });
+
+describe("fonts (F9)", () => {
+  const main = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "main.tsx"), "utf8");
+  const imports = [...main.matchAll(/import "@fontsource\/inter\/([^"]+)\.css";/g)].map((m) => m[1]);
+
+  it("bundles only the Latin subset", () => {
+    expect(imports.length).toBeGreaterThan(0);
+    for (const i of imports) expect(i).toMatch(/^latin-\d+$/);
+  });
+
+  it("bundles exactly the weights the stylesheets use", () => {
+    // 400 for body text, 700 for <strong> (bold) besides the declared ones.
+    const used = new Set([400, 700]);
+    for (const r of all) {
+      const w = r.decls["font-weight"];
+      if (w && /^\d+$/.test(w)) used.add(Number(w));
+    }
+    const bundled = imports.map((i) => Number(i.split("-")[1]));
+    expect([...bundled].sort()).toEqual([...used].sort());
+  });
+});

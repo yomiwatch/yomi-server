@@ -521,11 +521,12 @@
 }
 
 /* The error line under a field, reserved (one line high) so the form does
-   not move when an error appears. Pulled up a little: the field's gap plus
-   an empty line would be a lot of space. */
+   not move when an error appears. Pulled closer to its field and to the
+   next one: the gaps around an empty line would be a lot of space. */
 .field-error {
   min-height: 21px;
   margin-top: -4px;
+  margin-bottom: -8px;
 }
 
 /* A form: fields stacked; .form-row puts some side by side on wide screens. */
