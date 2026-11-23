@@ -9,7 +9,7 @@ import { api, toApiError, type ApiError } from "../api/client";
 import type { AdminCreated, AdminListEntry, TemporaryPassword } from "../api/types";
 import Button from "../components/Button";
 import ConfirmDialog from "../components/ConfirmDialog";
-import ErrorText from "../components/ErrorText";
+import LoadError from "../components/LoadError";
 import Spinner from "../components/Spinner";
 import AddAdminDialog from "../dialogs/AddAdminDialog";
 import TempPasswordDialog from "../dialogs/TempPasswordDialog";
@@ -44,7 +44,7 @@ export default function Administrators() {
       setAdmins(list);
       setLoadError(undefined);
     } catch (e) {
-      if (n === seq && !admins()) setLoadError(toApiError(e));
+      if (n === seq) setLoadError(toApiError(e));
     }
   }
   onMount(() => void load());
@@ -98,22 +98,14 @@ export default function Administrators() {
         </Button>
       </header>
 
-      <Show when={loadError()}>
-        {(e) => (
-          <div class="form-actions">
-            <ErrorText>{errorText(e())}</ErrorText>
-            <Button
-              size="sm"
-              onClick={() => {
-                setLoadError(undefined);
-                void load();
-              }}
-            >
-              {t("common.retry")}
-            </Button>
-          </div>
-        )}
-      </Show>
+      <LoadError
+        error={loadError()}
+        stale={admins() !== undefined}
+        onRetry={() => {
+          setLoadError(undefined);
+          void load();
+        }}
+      />
       <Show when={!admins() && !loadError()}>
         <Spinner label />
       </Show>

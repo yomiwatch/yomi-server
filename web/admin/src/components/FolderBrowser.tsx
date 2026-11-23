@@ -4,13 +4,15 @@
 // makes it the value; the breadcrumb leads back up. Folders that are (in or
 // around) a library already, or that the server can't read, can't be chosen;
 // when editing a library, `ignorePath` (its own folder) and the folders inside
-// it don't count as in use. "Use this folder" chooses the shown folder itself.
+// it don't count as in use. "Use this folder" chooses the shown folder itself;
+// it is disabled ("In use") when that folder is, contains or is inside another
+// library (from GET /libraries; when that fails the server checks on save).
 // After a navigation by the user, the focus moves to the first folder of the
 // new listing (the list itself when none can be chosen) and the folder is
 // announced; the initial load leaves the focus alone.
-import { createSignal, For, onMount, Show, untrack } from "solid-js";
+import { createSignal, createUniqueId, For, onMount, Show, untrack } from "solid-js";
 import { api, toApiError, type ApiError } from "../api/client";
-import type { Folder, FolderListing } from "../api/types";
+import type { Folder, FolderListing, Library } from "../api/types";
 import { errorText, t } from "../i18n";
 import Button from "./Button";
 import ErrorText from "./ErrorText";
@@ -25,10 +27,25 @@ export interface FolderBrowserProps {
   ignorePath?: string;
 }
 
+/** `path` without trailing slashes ("/" stays "/"). */
+export function trimSlash(path: string): string {
+  const t = path.replace(/\/+$/, "");
+  return t === "" && path !== "" ? "/" : t;
+}
+
 /** Whether `path` is `root` or a folder inside it. */
 export function isInside(path: string, root: string): boolean {
   if (path === root) return true;
   return path.startsWith(root.endsWith("/") ? root : `${root}/`);
+}
+
+/**
+ * The text for a live region that last said `prev`: `text`, or for a repeat
+ * `text` with a zero-width space toggled, so the region changes and screen
+ * readers read it again.
+ */
+export function nextAnnouncement(prev: string, text: string): string {
+  return prev === text ? `${text}\u200b` : text;
 }
 
 interface Crumb {
@@ -68,6 +85,9 @@ export default function FolderBrowser(props: FolderBrowserProps) {
   const [loading, setLoading] = createSignal(true);
   // Text of the polite live region, set after a navigation by the user.
   const [announcement, setAnnouncement] = createSignal("");
+  // Folders of the other libraries (empty until loaded or when that failed).
+  const [libraryPaths, setLibraryPaths] = createSignal<string[]>([]);
+  const inUseId = createUniqueId();
   let listEl: HTMLDivElement | undefined;
   // Only the answer to the latest request is shown.
   let seq = 0;
@@ -83,7 +103,7 @@ export default function FolderBrowser(props: FolderBrowserProps) {
   function focusListing(l: FolderListing) {
     const first = listEl?.querySelector<HTMLButtonElement>("button:not(:disabled)");
     (first ?? listEl)?.focus();
-    setAnnouncement(t("folders.announce", { path: l.path, count: l.folders.length }));
+    setAnnouncement((prev) => nextAnnouncement(prev, t("folders.announce", { path: l.path, count: l.folders.length })));
   }
 
   /** Opens `path` (undefined: the media folder) on the user's request. */
@@ -111,6 +131,14 @@ export default function FolderBrowser(props: FolderBrowserProps) {
     }
   }
 
+  onMount(() => {
+    api<Library[]>("GET", "/libraries").then(
+      (libs) => setLibraryPaths(libs.map((l) => l.path)),
+      // The server rejects an overlapping folder on save anyway.
+      () => {},
+    );
+  });
+
   onMount(async () => {
     const initial = untrack(() => props.value.trim());
     const media = await open();
@@ -129,6 +157,12 @@ export default function FolderBrowser(props: FolderBrowserProps) {
 
   /** Whether `f` is in use by a library other than the one being edited. */
   const inUse = (f: Folder) => f.inUse && !(props.ignorePath && isInside(f.path, props.ignorePath));
+
+  /** Whether the folder `path` is, contains or is inside a library other than the edited one. */
+  const overlaps = (path: string) =>
+    libraryPaths()
+      .map(trimSlash)
+      .some((lib) => (props.ignorePath === undefined || lib !== trimSlash(props.ignorePath)) && (isInside(path, lib) || isInside(lib, path)));
 
   function choose(f: Folder) {
     props.onChange(f.path);
@@ -163,9 +197,21 @@ export default function FolderBrowser(props: FolderBrowserProps) {
         </Show>
         <Show when={listing()}>
           {(l) => (
-            <Button size="sm" onClick={() => props.onChange(l().path)}>
-              {t("folders.useThis")}
-            </Button>
+            <>
+              <Show when={overlaps(l().path)}>
+                <span id={inUseId} class="folder-meta">
+                  {t("folders.inUse")}
+                </span>
+              </Show>
+              <Button
+                size="sm"
+                disabled={overlaps(l().path)}
+                aria-describedby={overlaps(l().path) ? inUseId : undefined}
+                onClick={() => props.onChange(l().path)}
+              >
+                {t("folders.useThis")}
+              </Button>
+            </>
           )}
         </Show>
       </div>

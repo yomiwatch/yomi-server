@@ -199,6 +199,10 @@ export interface Device {
   lastSeen: Time;
   /** null until the TV reports them. */
   capabilities: DeviceCapabilities | null;
+  /** Playback failures that count (the active ones of GET /devices/{id}/failures). */
+  activeFailures: number;
+  /** The latest failure of any kind; null without one (or only from before it was recorded). */
+  lastFailedAt: Time | null;
 }
 
 /** POST /devices/claim */
@@ -233,6 +237,11 @@ export interface Settings {
   customUrlEffective: string;
   /** Where customUrlEffective came from: YOMI_CUSTOM_URL ("env") or the setting. */
   customUrlSource: "env" | "setting" | "";
+  /**
+   * The stored customUrl was rejected as invalid at startup (and not changed
+   * since): a restart will not apply it. Optional only for older servers.
+   */
+  customUrlRejected?: boolean;
   hardwareMode: HardwareMode;
   /** Effective limit. */
   maxTranscodes: number;

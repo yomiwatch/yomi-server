@@ -121,4 +121,34 @@ describe("useStatus", () => {
     resetStatus();
     expect(s()).toBeUndefined();
   });
+
+  it("discards a poll that answers after sign-out", async () => {
+    let answer!: (r: Response) => void;
+    vi.stubGlobal("fetch", () => {
+      polls++;
+      return new Promise<Response>((r) => (answer = r));
+    });
+    const s = subscribe();
+    await flush();
+    expect(polls).toBe(1);
+    resetStatus();
+    answer(new Response(JSON.stringify(idle), { status: 200 }));
+    await flush();
+    expect(s()).toBeUndefined();
+    expect(statusError()).toBeUndefined();
+  });
+
+  it("discards a failed poll that answers after sign-out", async () => {
+    let fail!: (e: Error) => void;
+    vi.stubGlobal("fetch", () => {
+      polls++;
+      return new Promise<Response>((_, reject) => (fail = reject));
+    });
+    subscribe();
+    await flush();
+    resetStatus();
+    fail(new TypeError("offline"));
+    await flush();
+    expect(statusError()).toBeUndefined();
+  });
 });

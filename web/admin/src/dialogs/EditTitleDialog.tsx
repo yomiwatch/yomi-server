@@ -5,7 +5,8 @@
 // kind is the item's. Picking a result only chooses it: Save sends what
 // changed, POST /items/{id}/assign first, then PUT /items/{id}/rating.
 // The search is open from the start for an unrecognised item, else behind
-// "Search for a match" / "Change match".
+// "Search for a match" / "Change match". Closing it with a picked match or
+// rating that is not saved asks first.
 // Mount it per item (it reads the item once) while it should be open.
 import { A } from "@solidjs/router";
 import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
@@ -13,6 +14,7 @@ import { api, toApiError, type ApiError } from "../api/client";
 import type { Item, Rating, TmdbResult, UnmatchedItem } from "../api/types";
 import Button from "../components/Button";
 import Dialog from "../components/Dialog";
+import { createDiscardGuard } from "../components/DiscardGuard";
 import ErrorText from "../components/ErrorText";
 import Field from "../components/Field";
 import Icon from "../components/Icon";
@@ -146,8 +148,8 @@ export default function EditTitleDialog(props: EditTitleDialogProps) {
 
   // Save: what is still to be sent. A part that succeeded is not sent again
   // when Save is retried after a later part failed.
-  let assigned: number | undefined;
-  let savedRating = initialRating;
+  const [assigned, setAssigned] = createSignal<number>();
+  const [savedRating, setSavedRating] = createSignal(initialRating);
   let changed = false;
   // The step of Save that failed last; with a saved match, a failed rating
   // says so in its error.
@@ -157,17 +159,17 @@ export default function EditTitleDialog(props: EditTitleDialogProps) {
     try {
       failedStep = "assign";
       const p = picked();
-      if (p && p.tmdbId !== assigned) {
+      if (p && p.tmdbId !== assigned()) {
         await api("POST", `/items/${item.id}/assign`, { tmdbId: p.tmdbId });
-        assigned = p.tmdbId;
+        setAssigned(p.tmdbId);
         setTmdbId(p.tmdbId);
         changed = true;
       }
       const r = rating();
       failedStep = "rating";
-      if (r !== savedRating) {
+      if (r !== savedRating()) {
         await api<Item>("PUT", `/items/${item.id}/rating`, { rating: r === "" ? null : Number(r) });
-        savedRating = r;
+        setSavedRating(r);
         changed = true;
       }
     } finally {
@@ -179,6 +181,14 @@ export default function EditTitleDialog(props: EditTitleDialogProps) {
   async function submit() {
     if (await save.run()) props.onClose();
   }
+
+  // A picked match or rating that Save would still send (typing a search
+  // is not input worth keeping).
+  const dirty = () => {
+    const p = picked();
+    return (p !== undefined && p.tmdbId !== assigned()) || rating() !== savedRating();
+  };
+  const guard = createDiscardGuard(dirty, () => props.onClose());
 
   // "" sends null: no rating, or for a rating of your own, back to TMDB's.
   // With TMDB's rating in force that would change nothing, so it is left out.
@@ -204,10 +214,10 @@ export default function EditTitleDialog(props: EditTitleDialogProps) {
       open
       title={t("editTitle.title")}
       class="dialog-wide"
-      onClose={() => props.onClose()}
+      onClose={guard.close}
       footer={
         <>
-          <Button variant="secondary" onClick={() => props.onClose()}>
+          <Button variant="secondary" onClick={guard.close}>
             {t("common.cancel")}
           </Button>
           <Button variant="primary" busy={save.pending()} onClick={() => void submit()}>
@@ -335,11 +345,12 @@ export default function EditTitleDialog(props: EditTitleDialogProps) {
       <TmdbErrorText
         error={save.error()}
         text={(e) =>
-          failedStep === "rating" && assigned !== undefined
+          failedStep === "rating" && assigned() !== undefined
             ? t("editTitle.ratingFailedAfterMatch", { reason: errorText(e) })
             : errorText(e)
         }
       />
+      {guard.confirm}
     </Dialog>
   );
 }

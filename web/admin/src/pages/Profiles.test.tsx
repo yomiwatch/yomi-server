@@ -34,6 +34,8 @@ const device = (id: number, name: string, householdId: number): Device => ({
   createdAt: "2026-01-02T10:00:00Z",
   lastSeen: "2026-11-20T10:00:00Z",
   capabilities: null,
+  activeFailures: 0,
+  lastFailedAt: null,
 });
 
 const devices: Device[] = [device(7, "Philips · De Vries", 2), device(8, "Woonkamer", 1), device(9, "Slaapkamer", 1)];
@@ -306,6 +308,26 @@ describe("Profiles", () => {
     await waitFor(() => expect(calls).toContain("DELETE /profiles/1"));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
+
+  it("keeps the list and offers a retry when a reload fails", async () => {
+    routes["DELETE /profiles/1"] = () => {
+      profiles = profiles.filter((p) => p.id !== 1);
+      return [204];
+    };
+    start();
+    const dialog = await openEdit("Jesse");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    const confirm = await screen.findByRole("dialog", { name: "Delete profile?" });
+    routes["GET /profiles"] = () => [500, { error: "boom", code: "internal_error" }];
+    fireEvent.click(within(confirm).getByRole("button", { name: "Delete" }));
+    expect(await screen.findByText(/^Couldn't refresh/)).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByText("Jesse")).toBeTruthy();
+    routes["GET /profiles"] = () => [200, profiles];
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.queryByText("Jesse")).toBeNull());
+    expect(screen.queryByText(/^Couldn't refresh/)).toBeNull();
+  });
 });
 
 describe("Households", () => {
@@ -386,5 +408,39 @@ describe("Households", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Add household" }));
     await waitFor(() => expect(calls).toContain("POST /households"));
     expect(bodies["POST /households"]).toEqual({ name: "Oma" });
+  });
+});
+
+describe("Profiles unsaved changes", () => {
+  it("asks before discarding a changed profile", async () => {
+    start();
+    const dialog = await openEdit("Jesse");
+    fireEvent.input(within(dialog).getByRole("textbox", { name: "Name" }), { target: { value: "Jes" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    const ask = await screen.findByRole("dialog", { name: "Discard changes?" });
+    fireEvent.click(within(ask).getByRole("button", { name: "Discard" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("closes a new profile at once when nothing was entered", async () => {
+    start();
+    await row("Jesse");
+    fireEvent.click(screen.getByRole("button", { name: "Add profile" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add profile" });
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("asks before discarding a renamed household with the close button", async () => {
+    start();
+    const other = await screen.findByRole("region", { name: "Familie de Vries" });
+    fireEvent.click(within(other).getByRole("button", { name: "Edit household" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit household" });
+    fireEvent.input(within(dialog).getByRole("textbox", { name: "Household name" }), { target: { value: "De Vries" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    const ask = await screen.findByRole("dialog", { name: "Discard changes?" });
+    fireEvent.click(within(ask).getByRole("button", { name: "Keep editing" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Discard changes?" })).toBeNull());
+    expect(screen.getByRole("dialog", { name: "Edit household" })).toBe(dialog);
   });
 });

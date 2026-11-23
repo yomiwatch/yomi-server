@@ -76,4 +76,19 @@ describe("createAction", () => {
       dispose();
     });
   });
+
+  it("writes no state after its owner is disposed", async () => {
+    const d = deferred<string>();
+    let action!: ReturnType<typeof createAction<[], string>>;
+    createRoot((dispose) => {
+      action = createAction(() => d.promise);
+      void action.run().then(() => undefined);
+      dispose();
+    });
+    d.reject(new ApiError(500, "internal_error", "boom"));
+    await new Promise((r) => setTimeout(r));
+    // Still as it was when the owner went away.
+    expect(action.pending()).toBe(true);
+    expect(action.error()).toBeUndefined();
+  });
 });

@@ -228,4 +228,19 @@ describe("Administrators", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(document.activeElement).toBe(within(await row("sanne")).getByRole("button", { name: "New password for sanne" }));
   });
+
+  it("keeps the list and offers a retry when a reload fails", async () => {
+    start();
+    fireEvent.click(within(await row("sanne")).getByRole("button", { name: "Delete sanne" }));
+    const confirm = await screen.findByRole("dialog", { name: "Delete sanne?" });
+    routes["GET /admins"] = () => [500, { error: "boom", code: "internal_error" }];
+    fireEvent.click(within(confirm).getByRole("button", { name: "Delete" }));
+    expect(await screen.findByText(/^Couldn't refresh/)).toBeTruthy();
+    // The older list is still shown below the notice.
+    expect(within(screen.getByRole("list", { name: "Administrators" })).getByText("sanne")).toBeTruthy();
+    routes["GET /admins"] = () => [200, admins];
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(within(screen.getByRole("list", { name: "Administrators" })).queryByText("sanne")).toBeNull());
+    expect(screen.queryByText(/^Couldn't refresh/)).toBeNull();
+  });
 });

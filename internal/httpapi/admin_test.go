@@ -368,3 +368,45 @@ func TestSettingsEffectiveCustomURL(t *testing.T) {
 		t.Fatalf("setting: %+v", s)
 	}
 }
+
+// A stored custom URL that was rejected at startup is reported as such, so
+// the UI does not promise it takes effect after a restart. Once a different
+// value is saved, the flag no longer applies.
+func TestSettingsCustomURLRejected(t *testing.T) {
+	e := newEnv(t, func(c *Config) { c.CustomURLRejected = "http://insecure.example.com" })
+	if _, err := e.db.Exec(`INSERT INTO settings(key, value) VALUES('custom_url', 'http://insecure.example.com')`); err != nil {
+		t.Fatal(err)
+	}
+	s := decodeBody[settingsJSON](t, e.adminDo("GET", "/settings", nil))
+	if !s.CustomURLRejected || s.CustomURL != "http://insecure.example.com" || s.CustomURLEffective != "" {
+		t.Fatalf("rejected: %+v", s)
+	}
+	wantStatus(t, e.adminDo("PUT", "/settings", map[string]any{"customUrl": "https://tv.example.com"}), 200)
+	s = decodeBody[settingsJSON](t, e.adminDo("GET", "/settings", nil))
+	if s.CustomURLRejected {
+		t.Fatalf("after saving a new address: %+v", s)
+	}
+	// Always present in the JSON.
+	e = newEnv(t)
+	w := e.adminDo("GET", "/settings", nil)
+	if !strings.Contains(w.Body.String(), `"customUrlRejected":false`) {
+		t.Fatalf("missing customUrlRejected in %s", w.Body)
+	}
+}
+
+// A movie or series with a tmdb_id is matched, whatever its status says:
+// it is never listed as unmatched.
+func TestUnmatchedSkipsItemsWithTMDBID(t *testing.T) {
+	e := newEnv(t)
+	stuck, _ := e.movie("Stuck", probeH264, "")
+	open, _ := e.movie("Open", probeH264, "")
+	if _, err := e.db.Exec(`UPDATE items SET status = 'unrecognized', tmdb_id = CASE id WHEN ? THEN 42 END WHERE id IN (?, ?)`, stuck, stuck, open); err != nil {
+		t.Fatal(err)
+	}
+	list := decodeBody[[]struct {
+		ID int64 `json:"id"`
+	}](t, e.adminDo("GET", "/unmatched", nil))
+	if len(list) != 1 || list[0].ID != open {
+		t.Fatalf("unmatched = %+v, want only item %d", list, open)
+	}
+}

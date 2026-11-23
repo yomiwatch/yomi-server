@@ -222,6 +222,35 @@ describe("Overview", () => {
     expect(calls.filter((c) => c === "GET /events?limit=20").length).toBeGreaterThanOrEqual(2);
   });
 
+  it("updates a library name in Busy when the library changes during a scan (fake timers)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    status = scanning;
+    start();
+    const busy = await screen.findByRole("region", { name: "Busy" });
+    await waitFor(() => expect(within(busy).getByText(/Scanning/).textContent).toBe("Scanning Series"));
+
+    // Renamed elsewhere (now a second movie library): the next status shows it.
+    routes["GET /libraries"] = () => [200, libraries.map((l) => (l.id === 2 ? { ...l, kind: "movies" } : l))];
+    await vi.advanceTimersByTimeAsync(busyIntervalMs);
+    await waitFor(() => expect(within(busy).getByText(/Scanning/).textContent).toBe("Scanning Movies (series)"));
+  });
+
+  it("names a library that appears in a scan without waiting for Recent (fake timers)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    status = scanning;
+    start();
+    const busy = await screen.findByRole("region", { name: "Busy" });
+    await waitFor(() => expect(within(busy).getByText(/Scanning/).textContent).toBe("Scanning Series"));
+
+    // A library added elsewhere starts scanning 2 s later, well within the
+    // 15 s between Recent reloads.
+    const added: Library = { ...libraries[1], id: 3, kind: "movies", path: "/media/kids" };
+    routes["GET /libraries"] = () => [200, [...libraries, added]];
+    status = { ...scanning, scans: [...scanning.scans, { libraryId: 3, progress: 0.1 }] };
+    await vi.advanceTimersByTimeAsync(busyIntervalMs);
+    await waitFor(() => expect(within(busy).getAllByText(/Scanning/).map((e) => e.textContent)).toContain("Scanning Movies (kids)"));
+  });
+
   it("puts the status pill in a live region", async () => {
     start();
     await screen.findByText("Everything works");

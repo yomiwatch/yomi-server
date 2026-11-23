@@ -10,12 +10,12 @@ import { createSignal, For, onMount, Show } from "solid-js";
 import { api, toApiError, type ApiError } from "../api/client";
 import type { Household, Profile } from "../api/types";
 import Button from "../components/Button";
-import ErrorText from "../components/ErrorText";
 import Icon from "../components/Icon";
+import LoadError from "../components/LoadError";
 import Spinner from "../components/Spinner";
 import HouseholdDialog from "../dialogs/HouseholdDialog";
 import ProfileDialog, { ProfileAvatar } from "../dialogs/ProfileDialog";
-import { errorText, t, tParts } from "../i18n";
+import { t, tParts } from "../i18n";
 import AppPage from "./AppPage";
 
 interface Data {
@@ -66,7 +66,7 @@ export default function Profiles() {
       setData({ households, profiles });
       setLoadError(undefined);
     } catch (e) {
-      if (n === seq && !data()) setLoadError(toApiError(e));
+      if (n === seq) setLoadError(toApiError(e));
     }
   }
   onMount(() => void load());
@@ -113,22 +113,14 @@ export default function Profiles() {
         </div>
       </header>
 
-      <Show when={loadError()}>
-        {(e) => (
-          <div class="form-actions">
-            <ErrorText>{errorText(e())}</ErrorText>
-            <Button
-              size="sm"
-              onClick={() => {
-                setLoadError(undefined);
-                void load();
-              }}
-            >
-              {t("common.retry")}
-            </Button>
-          </div>
-        )}
-      </Show>
+      <LoadError
+        error={loadError()}
+        stale={data() !== undefined}
+        onRetry={() => {
+          setLoadError(undefined);
+          void load();
+        }}
+      />
       <Show when={!data() && !loadError()}>
         <Spinner label />
       </Show>

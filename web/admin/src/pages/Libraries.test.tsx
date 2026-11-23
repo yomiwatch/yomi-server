@@ -1,13 +1,15 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 import userEvent from "@testing-library/user-event";
+import { createRoot, createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
 import type { Item, Library, Status, TmdbResult, UnmatchedItem } from "../api/types";
 import { setLang } from "../i18n";
+import { createSettle, fetchPages, scanSettleMs } from "./Libraries";
 
 type Reply = [number, unknown?];
 
-let routes: Record<string, (body: unknown) => Reply>;
+let routes: Record<string, (body: unknown) => Reply | Promise<Reply>>;
 let calls: string[];
 let bodies: Record<string, unknown>;
 
@@ -114,7 +116,7 @@ beforeEach(() => {
     const body = typeof init.body === "string" ? JSON.parse(init.body) : undefined;
     if (body !== undefined) bodies[key] = body;
     const handler = routes[key];
-    const [code, data] = handler ? handler(body) : [404, { error: "not found", code: "not_found" }];
+    const [code, data] = handler ? await handler(body) : [404, { error: "not found", code: "not_found" }];
     return new Response(code === 204 ? null : JSON.stringify(data), { status: code, headers: { "Content-Type": "application/json" } });
   });
 });
@@ -392,5 +394,251 @@ describe("Libraries", () => {
     expect(within(films).getByText("412 films · laatst gescand 2 minuten geleden")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Niet herkend" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Zonder leeftijdskeuring" })).toBeTruthy();
+  });
+
+  it("keeps the libraries and offers a retry when a reload fails", async () => {
+    start();
+    const series = await screen.findByRole("region", { name: "Series" });
+    routes["GET /libraries"] = () => [500, { error: "boom", code: "internal_error" }];
+    fireEvent.click(within(series).getByRole("button", { name: "Stop" }));
+    expect(await screen.findByText(/^Couldn't refresh/)).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Movies (films)" })).toBeTruthy();
+    libraries = libraries.filter((l) => l.id !== 1);
+    routes["GET /libraries"] = () => [200, libraries];
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Movies (films)" })).toBeNull());
+    expect(screen.queryByText(/^Couldn't refresh/)).toBeNull();
+  });
+
+  it("keeps Scan now busy until the status shows the scan", async () => {
+    let started = false;
+    routes["POST /libraries/1/scan"] = () => [204];
+    // The server reports the scan a little later than the POST returns.
+    routes["GET /status"] = () => [200, started ? { ...idle, scans: [...idle.scans, { libraryId: 1, progress: 0.1 }] } : idle];
+    routes["GET /libraries"] = () => [200, libraries.map((l) => (l.id === 1 && started ? { ...l, scanning: true, progress: 0.1 } : l))];
+    start();
+    const films = await screen.findByRole("region", { name: "Movies (films)" });
+    const before = calls.length;
+    fireEvent.click(within(films).getByRole("button", { name: "Scan now" }));
+    await waitFor(() => expect(calls.slice(before)).toContain("POST /libraries/1/scan"));
+    // The status and the list after the POST still show no scan…
+    await waitFor(() => expect(calls.slice(calls.indexOf("POST /libraries/1/scan"))).toContain("GET /status"));
+    await waitFor(() => expect(calls.slice(calls.indexOf("POST /libraries/1/scan"))).toContain("GET /libraries"));
+    await new Promise((r) => setTimeout(r, 20));
+    // …so the button stays busy instead of flickering to Stop and back.
+    const button = within(films).getByRole("button", { name: "Scan now" });
+    expect(button.getAttribute("aria-busy")).toBe("true");
+    started = true;
+    await waitFor(() => expect(within(films).getByRole("button", { name: "Stop" }).getAttribute("aria-busy")).toBeNull(), { timeout: 5000 });
+    expect(within(films).getByRole("button", { name: "Stop" })).toBe(button);
+  });
+
+  it("keeps Stop busy until the status shows the scan has ended", async () => {
+    let stopped = false;
+    routes["GET /status"] = () => [200, stopped ? { ...idle, scans: [] } : idle];
+    routes["GET /libraries"] = () => [200, libraries.map((l) => (l.id === 3 && stopped ? { ...l, scanning: false, progress: null } : l))];
+    start();
+    const series = await screen.findByRole("region", { name: "Series" });
+    fireEvent.click(within(series).getByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(calls).toContain("POST /libraries/3/scan/stop"));
+    await waitFor(() => expect(calls.slice(calls.indexOf("POST /libraries/3/scan/stop"))).toContain("GET /status"));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(within(series).getByRole("button", { name: "Stop" }).getAttribute("aria-busy")).toBe("true");
+    stopped = true;
+    await waitFor(() => expect(within(series).getByRole("button", { name: "Scan now" }).getAttribute("aria-busy")).toBeNull(), { timeout: 5000 });
+  });
+
+  it("keeps all shown titles without a rating when the list reloads", async () => {
+    const many: Item[] = Array.from({ length: 80 }, (_, i) => ({ ...unrated[0], id: 1000 + i, title: `Title ${i}`, year: null }));
+    const page = (offset: number, limit: number) => {
+      routes[`GET /items?unrated=true&offset=${offset}&limit=${limit}`] = () => [200, { items: many.slice(offset, offset + limit), total: many.length }];
+    };
+    page(0, 50);
+    page(50, 50);
+    page(0, 80);
+    start();
+    const noRating = await screen.findByRole("region", { name: "Without age rating" });
+    await within(noRating).findByText("Title 0");
+    fireEvent.click(within(noRating).getByRole("button", { name: "Show more" }));
+    await within(noRating).findByText("Title 79");
+    expect(within(noRating).queryByRole("button", { name: "Show more" })).toBeNull();
+
+    // Deleting a library reloads the list: all 80 stay, not just the first page.
+    fireEvent.click(within(screen.getByRole("region", { name: "Movies (films)" })).getByRole("button", { name: "Delete" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete library?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(calls).toContain("GET /items?unrated=true&offset=0&limit=80"));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(within(noRating).getByText("Title 79")).toBeTruthy();
+    expect(within(noRating).getAllByRole("button", { name: "Set rating" })).toHaveLength(80);
+    expect(within(noRating).queryByRole("button", { name: "Show more" })).toBeNull();
+  });
+
+  it("ignores the deep link when a title was opened while the unrecognized list was loading", async () => {
+    let answer!: (r: Reply) => void;
+    routes["GET /unmatched"] = () => new Promise<Reply>((r) => (answer = r));
+    routes["GET /items/99"] = () => [200, { ...unrated[0], id: 99, title: "Old Film", path: "/media/films/old.mkv", status: "ok" }];
+    const user = userEvent.setup();
+    start("/admin/libraries?item=99#unmatched");
+    const noRating = await screen.findByRole("region", { name: "Without age rating" });
+    await user.click(await within(noRating).findByRole("button", { name: "Set rating" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit title" });
+    expect(within(dialog).getByText("/media/films/De Noorderlingen (1992).mkv")).toBeTruthy();
+    answer([200, unmatched]);
+    await new Promise((r) => setTimeout(r, 50));
+    const shown = screen.getByRole("dialog", { name: "Edit title" });
+    expect(within(shown).getByText("/media/films/De Noorderlingen (1992).mkv")).toBeTruthy();
+    expect(within(shown).queryByText("/media/films/old.mkv")).toBeNull();
+  });
+
+  it("ignores a late deep-linked item when another title was opened meanwhile", async () => {
+    let answer!: (r: Reply) => void;
+    routes["GET /items/99"] = () => new Promise<Reply>((r) => (answer = r));
+    const user = userEvent.setup();
+    start("/admin/libraries?item=99#unmatched");
+    const unrec = await screen.findByRole("region", { name: "Unrecognized" });
+    await waitFor(() => expect(calls).toContain("GET /items/99"));
+    await user.click(await within(unrec).findByRole("button", { name: "Match manually" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit title" });
+    expect(within(dialog).getByText("/media/films/film_2019_final.mkv")).toBeTruthy();
+    answer([200, { ...unrated[0], id: 99, title: "Old Film", path: "/media/films/old.mkv", status: "ok" }]);
+    await new Promise((r) => setTimeout(r, 50));
+    const shown = screen.getByRole("dialog", { name: "Edit title" });
+    expect(within(shown).getByText("/media/films/film_2019_final.mkv")).toBeTruthy();
+    expect(within(shown).queryByText("/media/films/old.mkv")).toBeNull();
+  });
+});
+
+describe("createSettle", () => {
+  it("waits until the actual state matches, or gives up after the timeout", () => {
+    vi.useFakeTimers();
+    try {
+      const { settle, setActual, dispose } = createRoot((dispose) => {
+        const [actual, setActual] = createSignal<boolean | undefined>(false);
+        return { settle: createSettle(actual), setActual, dispose };
+      });
+      expect(settle.waiting()).toBe(false);
+      settle.expect(true);
+      expect(settle.waiting()).toBe(true);
+      setActual(undefined);
+      expect(settle.waiting()).toBe(true);
+      setActual(true);
+      expect(settle.waiting()).toBe(false);
+
+      settle.expect(false);
+      expect(settle.waiting()).toBe(true);
+      vi.advanceTimersByTime(scanSettleMs - 1);
+      expect(settle.waiting()).toBe(true);
+      vi.advanceTimersByTime(1);
+      expect(settle.waiting()).toBe(false);
+      dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("Libraries unsaved changes", () => {
+  it("asks before discarding a picked match", async () => {
+    const user = userEvent.setup();
+    start();
+    const unrec = await screen.findByRole("region", { name: "Unrecognized" });
+    await user.click(await within(unrec).findByRole("button", { name: "Match manually" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit title" });
+    await user.click(await within(dialog).findByRole("button", { name: /Fight Club/ }));
+    await user.keyboard("{Escape}");
+    const ask = await screen.findByRole("dialog", { name: "Discard changes?" });
+    await user.click(within(ask).getByRole("button", { name: "Discard" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(calls).not.toContain("POST /items/12/assign");
+  });
+
+  it("drops ?item after discarding a picked match of a deep-linked title", async () => {
+    const user = userEvent.setup();
+    start("/admin/libraries?item=12#unmatched");
+    const dialog = await screen.findByRole("dialog", { name: "Edit title" });
+    await user.click(await within(dialog).findByRole("button", { name: /Fight Club/ }));
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    const ask = await screen.findByRole("dialog", { name: "Discard changes?" });
+    await user.click(within(ask).getByRole("button", { name: "Discard" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(window.location.search).toBe(""));
+    expect(window.location.pathname).toBe("/admin/libraries");
+  });
+
+  it("closes the title dialog at once when nothing changed", async () => {
+    const user = userEvent.setup();
+    start();
+    const unrec = await screen.findByRole("region", { name: "Unrecognized" });
+    await user.click(await within(unrec).findByRole("button", { name: "Match manually" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit title" });
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("asks before discarding a changed library folder", async () => {
+    start();
+    const films = await screen.findByRole("region", { name: "Movies (films)" });
+    fireEvent.click(within(films).getByRole("button", { name: "Edit" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit library" });
+    fireEvent.input(within(dialog).getByRole("textbox", { name: "Folder" }), { target: { value: "/media/andere" } });
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    const ask = await screen.findByRole("dialog", { name: "Discard changes?" });
+    fireEvent.click(within(ask).getByRole("button", { name: "Keep editing" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Discard changes?" })).toBeNull());
+    expect((within(dialog).getByRole("textbox", { name: "Folder" }) as HTMLInputElement).value).toBe("/media/andere");
+  });
+
+  it("closes the library dialog at once when nothing changed", async () => {
+    start();
+    const films = await screen.findByRole("region", { name: "Movies (films)" });
+    fireEvent.click(within(films).getByRole("button", { name: "Edit" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit library" });
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+});
+
+describe("fetchPages", () => {
+  const all: Item[] = Array.from({ length: 230 }, (_, i) => ({ ...unrated[0], id: 1000 + i, title: `Title ${i}`, year: null }));
+  const server = (items: Item[], asked: string[]) => async (offset: number, limit: number) => {
+    asked.push(`${offset}+${limit}`);
+    return { items: items.slice(offset, offset + limit), total: items.length };
+  };
+
+  it("fetches what was shown in pages of at most the maximum", async () => {
+    const asked: string[] = [];
+    const result = await fetchPages(230, 200, server(all, asked));
+    expect(asked).toEqual(["0+200", "200+30"]);
+    expect(result?.items).toHaveLength(230);
+    expect(result?.total).toBe(230);
+  });
+
+  it("stops at a short page when the list shrank", async () => {
+    const asked: string[] = [];
+    const result = await fetchPages(230, 200, server(all.slice(0, 150), asked));
+    expect(asked).toEqual(["0+200"]);
+    expect(result?.items).toHaveLength(150);
+    expect(result?.total).toBe(150);
+  });
+
+  it("drops duplicates that shift between pages", async () => {
+    const pages = [
+      { items: all.slice(0, 2), total: 4 },
+      { items: [all[1], all[2]], total: 4 },
+    ];
+    let n = 0;
+    const result = await fetchPages(4, 2, async () => pages[n++]);
+    expect(n).toBe(2);
+    expect(result?.items.map((i) => i.id)).toEqual([1000, 1001, 1002]);
+  });
+
+  it("gives up when a newer load started", async () => {
+    let stale = false;
+    const result = await fetchPages(230, 200, async (offset, limit) => {
+      stale = true;
+      return { items: all.slice(offset, offset + limit), total: all.length };
+    }, () => stale);
+    expect(result).toBeUndefined();
   });
 });

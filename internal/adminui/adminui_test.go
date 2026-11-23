@@ -16,6 +16,9 @@ var testFS = fstest.MapFS{
 	"index.html":            {Data: []byte("<!doctype html><title>Yomi</title>")},
 	"assets/index-abc1.js":  {Data: []byte("console.log(1)")},
 	"assets/index-abc1.css": {Data: []byte("body{}")},
+	"favicon.svg":           {Data: []byte("<svg xmlns='http://www.w3.org/2000/svg'/>")},
+	".secret.txt":           {Data: []byte("do not serve")},
+	".env":                  {Data: []byte("KEY=1")},
 }
 
 func get(h http.Handler, method, path string) *httptest.ResponseRecorder {
@@ -97,5 +100,39 @@ func TestUIAssetsCached(t *testing.T) {
 			t.Errorf("%s: a missing asset must not be cached as immutable", path)
 		}
 		wantSecurityHeaders(t, path, w)
+	}
+}
+
+func TestUIFilesWithExtension(t *testing.T) {
+	h := newHandler(testFS)
+	// A file at the top of dist is served, revalidated like the index.
+	w := get(h, "GET", "/admin/favicon.svg")
+	if w.Code != http.StatusOK || !strings.HasPrefix(w.Header().Get("Content-Type"), "image/svg+xml") {
+		t.Fatalf("favicon.svg: status %d, Content-Type %q", w.Code, w.Header().Get("Content-Type"))
+	}
+	if cc := w.Header().Get("Cache-Control"); cc != "no-cache" {
+		t.Errorf("favicon.svg: Cache-Control = %q", cc)
+	}
+	// Missing files and files below the top are 404s, not the index page.
+	for _, path := range []string{"/admin/favicon.ico", "/admin/foo.js", "/admin/profiles/favicon.svg", "/admin/../index.html", "/admin/a/../favicon.svg", "/admin/../../etc/passwd", "/admin/x//y"} {
+		w := get(h, "GET", path)
+		if w.Code != http.StatusNotFound {
+			t.Errorf("%s: status %d, want 404", path, w.Code)
+		}
+		wantSecurityHeaders(t, path, w)
+	}
+	// Names starting with a dot are never served, even when they exist.
+	for _, path := range []string{"/admin/.secret.txt", "/admin/.env", "/admin/.missing"} {
+		w := get(h, "GET", path)
+		if w.Code != http.StatusNotFound {
+			t.Errorf("%s: status %d, want 404", path, w.Code)
+		}
+		if strings.Contains(w.Body.String(), "do not serve") || strings.Contains(w.Body.String(), "KEY=") {
+			t.Errorf("%s: served a dot file", path)
+		}
+	}
+	// Trailing slashes on app routes are fine.
+	if w := get(h, "GET", "/admin/libraries/"); w.Code != http.StatusOK {
+		t.Errorf("/admin/libraries/: status %d", w.Code)
 	}
 }

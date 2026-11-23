@@ -11,6 +11,7 @@ let routes: Record<string, (body: unknown) => Reply | Promise<Reply>>;
 let calls: string[];
 let bodies: Record<string, unknown>;
 let settings: Settings;
+let signals: Record<string, AbortSignal | undefined>;
 
 const baseSettings: Settings = {
   serverName: "Thuisserver",
@@ -62,6 +63,7 @@ function applyChanges(b: Record<string, unknown>): Settings {
 beforeEach(() => {
   calls = [];
   bodies = {};
+  signals = {};
   settings = { ...baseSettings };
   routes = {
     "GET /setup": () => [200, { setUp: true, onboardingDone: true }],
@@ -70,6 +72,8 @@ beforeEach(() => {
     "GET /status": () => [200, status],
     "PUT /settings": (b) => [200, applyChanges(b as Record<string, unknown>)],
   };
+  // The router scrolls after navigating; jsdom does not implement it.
+  vi.stubGlobal("scrollTo", () => {});
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     const path = url.replace("/admin/api/v1", "");
     const method = init.method ?? "GET";
@@ -78,7 +82,13 @@ beforeEach(() => {
     const body = typeof init.body === "string" ? JSON.parse(init.body) : undefined;
     if (body !== undefined) bodies[key] = body;
     const handler = routes[key];
-    const [code, data] = handler ? await handler(body) : [404, { error: "not found", code: "not_found" }];
+    signals[key] = init.signal ?? undefined;
+    const reply = handler ? handler(body) : ([404, { error: "not found", code: "not_found" }] as Reply);
+    // Like fetch: an abort rejects the call.
+    const aborted = new Promise<never>((_res, rej) =>
+      init.signal?.addEventListener("abort", () => rej(new DOMException("aborted", "AbortError"))),
+    );
+    const [code, data] = await Promise.race([reply, aborted]);
     return new Response(code === 204 ? null : JSON.stringify(data), { status: code, headers: { "Content-Type": "application/json" } });
   });
 });
@@ -155,6 +165,25 @@ describe("Settings", () => {
     expect(await screen.findByRole("option", { name: "Automatic · found: Intel Quick Sync" })).toBeTruthy();
     expect(button.getAttribute("aria-busy")).toBeNull();
     expect(calls).toContain("POST /hardware/test");
+  });
+
+  it("stops the hardware test when leaving the page", async () => {
+    let finish!: (r: Reply) => void;
+    routes["POST /hardware/test"] = () => new Promise<Reply>((resolve) => (finish = resolve));
+    start();
+    await loaded();
+    fireEvent.click(screen.getByRole("button", { name: "Test hardware again" }));
+    await waitFor(() => expect(calls).toContain("POST /hardware/test"));
+    expect(signals["POST /hardware/test"]?.aborted).toBe(false);
+    const statusPolls = () => calls.filter((c) => c === "GET /status").length;
+    fireEvent.click(screen.getByRole("link", { name: "Administrators" }));
+    await screen.findByRole("heading", { name: "Administrators" });
+    expect(signals["POST /hardware/test"]?.aborted).toBe(true);
+    const before = statusPolls();
+    finish([200, { kind: "qsv", device: "", h264: true, hevc: true, tonemap: true, speed4K: 3 }]);
+    await new Promise((r) => setTimeout(r, 20));
+    // No refresh of the status that a finished test would ask for.
+    expect(statusPolls()).toBe(before);
   });
 
   it("translates a hardware test timeout", async () => {
@@ -310,6 +339,25 @@ describe("Settings custom URL in effect", () => {
     expect(screen.getByText("Takes effect after a restart of the server.")).toBeTruthy();
   });
 
+  it("says a stored address rejected at startup is invalid instead of promising a restart", async () => {
+    settings = {
+      ...baseSettings,
+      customUrl: "http://insecure.example.com",
+      customUrlEffective: "",
+      customUrlSource: "",
+      customUrlRejected: true,
+    };
+    start();
+    await loaded();
+    const field = screen.getByLabelText("HTTPS address") as HTMLInputElement;
+    expect(field.value).toBe("http://insecure.example.com");
+    expect(
+      screen.getByText("This address was refused at startup because it is invalid, so Yomi isn't using it. Enter a valid https address and save it."),
+    ).toBeTruthy();
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.queryByText("Takes effect after a restart of the server.")).toBeNull();
+  });
+
   it("does not show a missing Yomi Connect registration as a problem while an own address is in effect", async () => {
     settings = {
       ...baseSettings,
@@ -350,5 +398,52 @@ describe("Settings without a TMDB key", () => {
     expect(await screen.findByText("Enter your TMDB key.")).toBeTruthy();
     expect(screen.getByLabelText("TMDB API key").getAttribute("aria-invalid")).toBe("true");
     expect(calls).not.toContain("PUT /settings");
+  });
+});
+
+describe("Settings unsaved changes", () => {
+  it("asks before leaving with unsaved changes and stays on Keep editing", async () => {
+    start();
+    const name = await loaded();
+    fireEvent.input(name, { target: { value: "Zolder" } });
+    fireEvent.click(screen.getByRole("link", { name: "Administrators" }));
+    const ask = await screen.findByRole("dialog", { name: "Discard changes?" });
+    fireEvent.click(within(ask).getByRole("button", { name: "Keep editing" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(window.location.pathname).toBe("/admin/settings");
+    expect((screen.getByLabelText("Server name") as HTMLInputElement).value).toBe("Zolder");
+
+    fireEvent.click(screen.getByRole("link", { name: "Administrators" }));
+    const again = await screen.findByRole("dialog", { name: "Discard changes?" });
+    fireEvent.click(within(again).getByRole("button", { name: "Discard" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Administrators" })).toBeTruthy();
+    expect(window.location.pathname).toBe("/admin/administrators");
+  });
+
+  it("asks for an unsaved address too", async () => {
+    start();
+    await loaded();
+    fireEvent.click(screen.getByRole("radio", { name: /Use your own address/ }));
+    fireEvent.input(screen.getByLabelText("HTTPS address"), { target: { value: "https://yomi.example.org" } });
+    fireEvent.click(screen.getByRole("link", { name: "Administrators" }));
+    expect(await screen.findByRole("dialog", { name: "Discard changes?" })).toBeTruthy();
+  });
+
+  it("leaves without asking when nothing changed", async () => {
+    start();
+    await loaded();
+    fireEvent.click(screen.getByRole("link", { name: "Administrators" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Administrators" })).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("leaves without asking after saving", async () => {
+    start();
+    fireEvent.input(await loaded(), { target: { value: "Zolder" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Settings saved.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("link", { name: "Administrators" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Administrators" })).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });

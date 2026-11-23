@@ -37,9 +37,14 @@ var schemaV4 string
 //go:embed schema_v5.sql
 var schemaV5 string
 
+// schemaV6: matched movies and series stuck at 'unrecognized' become 'ok'.
+//
+//go:embed schema_v6.sql
+var schemaV6 string
+
 // migrations[i] takes the schema from version i to version i+1.
 // Append new migrations at the end; never change existing ones.
-var migrations = []string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5}
+var migrations = []string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5, schemaV6}
 
 // Open opens (and migrates) the database at path. ":memory:" gives an
 // in-memory database.

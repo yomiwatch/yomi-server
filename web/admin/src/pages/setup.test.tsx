@@ -29,7 +29,7 @@ function listing(path: string): FolderListing {
 
 const library: Library = { id: 3, kind: "series", path: "/media/series", itemCount: 0, scanning: false, progress: null, lastScanAt: null, lastScanResult: null };
 
-const tv: Device = { id: 9, name: "Philips · Living room", householdId: 1, createdAt: "2026-11-23T10:00:00Z", lastSeen: "2026-11-23T10:00:00Z", capabilities: null };
+const tv: Device = { id: 9, name: "Philips · Living room", householdId: 1, createdAt: "2026-11-23T10:00:00Z", lastSeen: "2026-11-23T10:00:00Z", capabilities: null, activeFailures: 0, lastFailedAt: null };
 
 const oneHousehold: Household[] = [{ id: 1, name: "Home", profileCount: 2, deviceCount: 0 }];
 

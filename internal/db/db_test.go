@@ -362,8 +362,8 @@ func TestMigrationV5FromV4(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	if n, _ := version(t, d); n != 5 {
-		t.Fatalf("version = %d, want 5", n)
+	if n, _ := version(t, d); n != len(migrations) {
+		t.Fatalf("version = %d, want %d", n, len(migrations))
 	}
 	var nAdmins int
 	d.QueryRow(`SELECT COUNT(*) FROM admins`).Scan(&nAdmins)
@@ -494,6 +494,47 @@ func TestMigrationV5Checks(t *testing.T) {
 	} {
 		if _, err := d.Exec(s); err == nil {
 			t.Errorf("accepted: %s", s)
+		}
+	}
+}
+
+// Version 6 repairs movies and series that a rescan set back to
+// 'unrecognized' although they were matched (tmdb_id set).
+func TestMigrationV6MatchedItemsOK(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "yomi.db")
+	old := openAt(t, path, 5)
+	stmts := []string{
+		`INSERT INTO libraries(id,kind,path) VALUES(1,'movies','/media/f'),(2,'series','/media/s')`,
+		`INSERT INTO items(id,kind,library_id,title,tmdb_id,status) VALUES
+			(1,'movie',1,'Matched, stuck',42,'unrecognized'),
+			(2,'movie',1,'Unmatched',NULL,'unrecognized'),
+			(3,'movie',1,'Matched, problem',43,'problem'),
+			(4,'series',2,'Series, stuck',44,'unrecognized'),
+			(5,'movie',1,'Fine',45,'ok')`,
+	}
+	for _, s := range stmts {
+		if _, err := old.Exec(s); err != nil {
+			t.Fatalf("%s: %v", s, err)
+		}
+	}
+	old.Close()
+
+	d, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if n, _ := version(t, d); n != len(migrations) {
+		t.Fatalf("version = %d, want %d", n, len(migrations))
+	}
+	want := map[int]string{1: "ok", 2: "unrecognized", 3: "problem", 4: "ok", 5: "ok"}
+	for id, st := range want {
+		var got string
+		if err := d.QueryRow(`SELECT status FROM items WHERE id = ?`, id).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != st {
+			t.Errorf("item %d: status %q, want %q", id, got, st)
 		}
 	}
 }

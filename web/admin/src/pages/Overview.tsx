@@ -2,7 +2,8 @@
 // (library, now watching, transcoding, pairing service), what is busy and
 // the recent events. Everything comes from the shared GET /status poller;
 // the Recent list is reloaded when the status changes (at most every 15 s)
-// and every minute while the tab is visible.
+// and every minute while the tab is visible. While scans run, the libraries
+// are reloaded with each status, so the Busy list names them as they are now.
 import { A } from "@solidjs/router";
 import { createEffect, createSignal, For, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { api, ApiError, toApiError } from "../api/client";
@@ -75,14 +76,23 @@ export default function Overview() {
   let pending: ReturnType<typeof setTimeout> | undefined;
   let lastSignature: string | undefined;
   let settingsAsked = false;
+  // Only the answer to the latest GET /libraries counts.
+  let librariesSeq = 0;
+
+  /** Reloads the libraries (for their names); a failure keeps the last list. */
+  async function loadLibraries() {
+    const n = ++librariesSeq;
+    try {
+      const libs = await api<Library[]>("GET", "/libraries");
+      if (n === librariesSeq) setLibraries(libs);
+    } catch {
+      // The names stay as they were; the next status or reload tries again.
+    }
+  }
 
   async function loadRecent() {
     lastLoad = Date.now();
-    const [libs, evs] = await Promise.allSettled([
-      api<Library[]>("GET", "/libraries"),
-      api<Event[]>("GET", `/events?limit=${recentLimit}`),
-    ]);
-    if (libs.status === "fulfilled") setLibraries(libs.value);
+    const [, evs] = await Promise.allSettled([loadLibraries(), api<Event[]>("GET", `/events?limit=${recentLimit}`)]);
     if (evs.status === "fulfilled") {
       setEvents(evs.value.slice(0, recentLimit));
       setEventsError(undefined);
@@ -134,6 +144,10 @@ export default function Overview() {
       if (!s) return;
       const sig = signature(s);
       if (lastSignature !== undefined && sig !== lastSignature) scheduleRecent();
+      // Busy names the scanning libraries: keep their names current (a
+      // library renamed or added meanwhile). The first status comes with the
+      // first loadRecent.
+      if (lastSignature !== undefined && (s.scans?.length ?? 0) > 0) void loadLibraries();
       lastSignature = sig;
       // Without (a registered) Yomi Connect the pairing card shows the host
       // of the custom URL in effect, if any.

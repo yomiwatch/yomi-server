@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@solidjs/te
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
-import type { Device, Failure, Household, Status } from "../api/types";
+import type { Device, Household, Status } from "../api/types";
 import { setLang } from "../i18n";
 import { capabilitiesSummary } from "./Devices";
 
@@ -13,7 +13,6 @@ let calls: string[];
 let bodies: Record<string, unknown>;
 let households: Household[];
 let devices: Device[];
-let failures: Record<number, Failure[]>;
 
 const thuis: Household = { id: 1, name: "Thuis", profileCount: 3, deviceCount: 1 };
 const deVries: Household = { id: 2, name: "Familie de Vries", profileCount: 2, deviceCount: 1 };
@@ -25,6 +24,8 @@ const woonkamer: Device = {
   createdAt: "2026-01-02T10:00:00Z",
   lastSeen: new Date(Date.now() - 2 * 3600_000).toISOString(),
   capabilities: { video: ["h264", "hevc"], audio: ["aac"], hdr10: true, hlg: false, dolbyVision: false, maxWidth: 3840 },
+  activeFailures: 0,
+  lastFailedAt: null,
 };
 const zolder: Device = {
   id: 8,
@@ -33,6 +34,8 @@ const zolder: Device = {
   createdAt: "2026-01-02T10:00:00Z",
   lastSeen: new Date(Date.now() - 3 * 3600_000).toISOString(),
   capabilities: null,
+  activeFailures: 0,
+  lastFailedAt: null,
 };
 
 const status = (watching: Status["watching"]): Status => ({
@@ -48,11 +51,12 @@ const status = (watching: Status["watching"]): Status => ({
 });
 
 beforeEach(() => {
+  // The router scrolls after navigating; jsdom does not implement it.
+  vi.stubGlobal("scrollTo", () => {});
   calls = [];
   bodies = {};
   households = [thuis, deVries];
   devices = [woonkamer, zolder];
-  failures = { 7: [], 8: [] };
   routes = {
     "GET /setup": () => [200, { setUp: true, onboardingDone: true }],
     "GET /me": () => [200, { id: 1, username: "jesse", mustChangePassword: false, createdAt: "2026-01-02T10:00:00Z", lastLoginAt: null }],
@@ -60,9 +64,6 @@ beforeEach(() => {
     "GET /status": () => [200, status([{ deviceId: 7, deviceName: "Woonkamer", profileName: "Jesse", itemId: 1, title: "MobLand", method: "remux" }])],
     "GET /households": () => [200, households],
     "GET /devices": () => [200, devices],
-    "GET /devices/7/failures": () => [200, failures[7]],
-    "GET /devices/8/failures": () => [200, failures[8]],
-    "GET /devices/9/failures": () => [200, []],
     "PUT /devices/7": (b) => {
       devices = devices.map((d) => (d.id === 7 ? { ...d, ...(b as object) } : d));
       return [200, devices.find((d) => d.id === 7)];
@@ -72,7 +73,7 @@ beforeEach(() => {
       return [204];
     },
     "DELETE /devices/8/failures": () => {
-      failures[8] = [];
+      devices = devices.map((d) => (d.id === 8 ? { ...d, activeFailures: 0 } : d));
       return [204];
     },
   };
@@ -200,11 +201,7 @@ describe("Devices", () => {
   });
 
   it("shows active playback problems and resets them", async () => {
-    failures[8] = [
-      { signature: "a", count: 3, lastFailedAt: "2026-11-22T10:00:00Z", active: true },
-      { signature: "b", count: 1, lastFailedAt: "2026-11-22T10:00:00Z", active: true },
-      { signature: "c", count: 1, lastFailedAt: null, active: false },
-    ];
+    devices = devices.map((d) => (d.id === 8 ? { ...d, activeFailures: 2, lastFailedAt: "2026-11-22T10:00:00Z" } : d));
     start();
     const tv = await row("Zolder");
     expect(await within(tv).findByText("2 playback problems")).toBeTruthy();
@@ -217,5 +214,85 @@ describe("Devices", () => {
     await waitFor(() => expect(calls).toContain("DELETE /devices/8/failures"));
     await waitFor(() => expect(within(tv).queryByText(/playback problem/)).toBeNull());
     expect(screen.queryByRole("dialog")).toBeNull();
+    // The counts come with GET /devices: no request per device.
+    expect(calls.filter((c) => /^GET \/devices\/\d+\/failures/.test(c))).toEqual([]);
+  });
+
+  it("keeps the list and offers a retry when a reload fails", async () => {
+    start();
+    fireEvent.click(within(await row("Zolder")).getByRole("button", { name: "Unpair Zolder" }));
+    const confirm = await screen.findByRole("dialog", { name: "Unpair Zolder?" });
+    routes["GET /devices"] = () => [500, { error: "boom", code: "internal_error" }];
+    fireEvent.click(within(confirm).getByRole("button", { name: "Unpair" }));
+    expect(await screen.findByText(/^Couldn't refresh/)).toBeTruthy();
+    expect(within(screen.getByRole("list", { name: "Paired devices" })).getByText("Zolder")).toBeTruthy();
+    routes["GET /devices"] = () => [200, devices];
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(within(screen.getByRole("list", { name: "Paired devices" })).queryByText("Zolder")).toBeNull());
+    expect(screen.queryByText(/^Couldn't refresh/)).toBeNull();
+  });
+
+  it("says the playback problems are unknown while the list is stale", async () => {
+    devices = devices.map((d) => (d.id === 8 ? { ...d, activeFailures: 2 } : d));
+    start();
+    const tv = await row("Zolder");
+    expect(await within(tv).findByText("2 playback problems")).toBeTruthy();
+    // A reload (after Change) fails: the counts may be outdated.
+    fireEvent.click(within(await row("Woonkamer")).getByRole("button", { name: "Change Woonkamer" }));
+    const dialog = await screen.findByRole("dialog", { name: "Change device" });
+    fireEvent.change(within(dialog).getByRole("combobox", { name: "Household" }), { target: { value: "2" } });
+    routes["GET /devices"] = () => [500, { error: "boom", code: "internal_error" }];
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(await screen.findByText(/^Couldn't refresh/)).toBeTruthy();
+    expect(await within(tv).findByText("Playback problems unknown")).toBeTruthy();
+    expect(within(tv).queryByRole("button", { name: /^Reset/ })).toBeNull();
+    expect(within(tv).queryByText("2 playback problems")).toBeNull();
+    routes["GET /devices"] = () => [200, devices];
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await within(tv).findByText("2 playback problems")).toBeTruthy();
+  });
+});
+
+describe("Devices unsaved changes", () => {
+  async function changed(): Promise<HTMLElement> {
+    start();
+    fireEvent.click(within(await row("Woonkamer")).getByRole("button", { name: "Change Woonkamer" }));
+    const dialog = await screen.findByRole("dialog", { name: "Change device" });
+    fireEvent.input(within(dialog).getByRole("textbox", { name: "Name" }), { target: { value: "Kamer" } });
+    return dialog;
+  }
+
+  it("asks before discarding a changed name with Escape, and keeps it on Keep editing", async () => {
+    const dialog = await changed();
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    const ask = await screen.findByRole("dialog", { name: "Discard changes?" });
+    fireEvent.click(within(ask).getByRole("button", { name: "Keep editing" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Discard changes?" })).toBeNull());
+    expect((within(dialog).getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe("Kamer");
+    expect(dialog.isConnected).toBe(true);
+  });
+
+  it("discards a changed name after Cancel and Discard", async () => {
+    const dialog = await changed();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    const ask = await screen.findByRole("dialog", { name: "Discard changes?" });
+    fireEvent.click(within(ask).getByRole("button", { name: "Discard" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(calls).not.toContain("PUT /devices/7");
+  });
+
+  it("asks before leaving the page with a changed name", async () => {
+    await changed();
+    fireEvent.click(screen.getByRole("link", { name: "Settings" }));
+    expect(await screen.findByRole("dialog", { name: "Discard changes?" })).toBeTruthy();
+    expect(window.location.pathname).toBe("/admin/devices");
+  });
+
+  it("closes at once without changes", async () => {
+    start();
+    fireEvent.click(within(await row("Woonkamer")).getByRole("button", { name: "Change Woonkamer" }));
+    const dialog = await screen.findByRole("dialog", { name: "Change device" });
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 });

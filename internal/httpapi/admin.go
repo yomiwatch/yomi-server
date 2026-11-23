@@ -101,9 +101,12 @@ func (a *API) AdminHandler() http.Handler {
 	mux.Handle("GET "+p+"/events", auth(a.listEvents))
 
 	// Unknown API paths, also of other versions, answer JSON.
-	mux.HandleFunc("/admin/api/", func(w http.ResponseWriter, r *http.Request) {
+	apiNotFound := func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, apierr.CodeNotFound, "not found")
-	})
+	}
+	mux.HandleFunc("/admin/api/", apiNotFound)
+	// Without it the mux would redirect /admin/api to /admin/api/.
+	mux.HandleFunc("/admin/api", apiNotFound)
 
 	// The web UI: public (the API behind it is protected), but behind the
 	// Host check like everything on this port.

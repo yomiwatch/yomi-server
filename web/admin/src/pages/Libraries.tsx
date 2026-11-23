@@ -8,13 +8,14 @@
 // Deep link from the Overview: /libraries?item=<id>#unmatched scrolls to the
 // unrecognised files and opens "Edit title" for that item.
 import { useLocation, useNavigate, useSearchParams } from "@solidjs/router";
-import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createSignal, For, on, onCleanup, onMount, Show, type Accessor } from "solid-js";
 import { api, ApiError, toApiError } from "../api/client";
 import type { Item, ItemPage, Library, UnmatchedItem } from "../api/types";
 import Button from "../components/Button";
 import ConfirmDialog from "../components/ConfirmDialog";
 import ErrorText from "../components/ErrorText";
 import Icon from "../components/Icon";
+import LoadError from "../components/LoadError";
 import Spinner from "../components/Spinner";
 import AddLibraryDialog from "../dialogs/AddLibraryDialog";
 import EditTitleDialog from "../dialogs/EditTitleDialog";
@@ -29,24 +30,74 @@ export const unratedPageSize = 50;
 // The server's maximum page size.
 const maxPageSize = 200;
 
-function percent(p: number): number {
-  return Math.max(0, Math.min(100, Math.round(p * 100)));
+// Fetches the first `want` items in pages of at most `maxPage`, de-duplicated
+// by id. It stops early on a short page or when the total is reached, and
+// returns undefined as soon as `stale()` says a newer load has started.
+export async function fetchPages(
+  want: number,
+  maxPage: number,
+  getPage: (offset: number, limit: number) => Promise<ItemPage>,
+  stale: () => boolean = () => false,
+): Promise<ItemPage | undefined> {
+  const items: Item[] = [];
+  const seen = new Set<number>();
+  let offset = 0;
+  let total = 0;
+  for (;;) {
+    const limit = Math.min(maxPage, want - offset);
+    const page = await getPage(offset, limit);
+    if (stale()) return undefined;
+    for (const i of page.items) {
+      if (!seen.has(i.id)) {
+        seen.add(i.id);
+        items.push(i);
+      }
+    }
+    offset += page.items.length;
+    total = page.total;
+    if (page.items.length < limit || offset >= want || offset >= total) break;
+  }
+  return { items, total };
 }
 
-/** A load whose failure is shown with Try again. */
-function LoadError(props: { error: ApiError | undefined; onRetry(): void }) {
-  return (
-    <Show when={props.error}>
-      {(e) => (
-        <div class="form-actions">
-          <ErrorText>{errorText(e())}</ErrorText>
-          <Button size="sm" onClick={() => props.onRetry()}>
-            {t("common.retry")}
-          </Button>
-        </div>
-      )}
-    </Show>
-  );
+/** After Scan now / Stop, the button stays busy at most this long for the status to follow. */
+export const scanSettleMs = 10_000;
+
+/**
+ * Waits for a state to follow an action: after `expect(v)`, `waiting()` is
+ * true until `actual()` equals v (undefined: not known yet) or `timeoutMs`
+ * passed. Call inside a component.
+ */
+export function createSettle(actual: Accessor<boolean | undefined>, timeoutMs = scanSettleMs) {
+  const [target, setTarget] = createSignal<boolean>();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  function done() {
+    if (timer !== undefined) clearTimeout(timer);
+    timer = undefined;
+    setTarget(undefined);
+  }
+  createEffect(() => {
+    const v = target();
+    if (v !== undefined && actual() === v) done();
+  });
+  onCleanup(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
+  return {
+    /** Waits for `actual()` to become `v`. */
+    expect(v: boolean) {
+      if (timer !== undefined) clearTimeout(timer);
+      timer = setTimeout(done, timeoutMs);
+      setTarget(v);
+    },
+    waiting: () => target() !== undefined,
+    /** The state waited for (undefined: not waiting). */
+    target,
+  };
+}
+
+function percent(p: number): number {
+  return Math.max(0, Math.min(100, Math.round(p * 100)));
 }
 
 interface CardProps {
@@ -54,6 +105,8 @@ interface CardProps {
   name: string;
   /** 0..1 while scanning (null: no progress known yet), undefined when not. */
   progress: number | null | undefined;
+  /** Whether the latest status lists a scan of this library (undefined: no status yet). */
+  statusScanning: boolean | undefined;
   now: number;
   onScanStarted(): void;
   onStopped(): void;
@@ -84,15 +137,35 @@ function LibraryCard(props: CardProps) {
     return true;
   });
 
+  const scanning = () => props.progress !== undefined;
+
+  // After Scan now / Stop the button stays busy until the status (and the
+  // library list) show the new state, so it doesn't flicker back meanwhile.
+  const settle = createSettle(() => {
+    if (props.statusScanning === true && scanning()) return true;
+    if (props.statusScanning === false && !props.library.scanning) return false;
+    return undefined;
+  });
+
   async function startScan() {
-    if (await scan.run()) props.onScanStarted();
+    if (await scan.run()) {
+      settle.expect(true);
+      props.onScanStarted();
+    }
   }
 
   async function stopScan() {
-    if (await stop.run()) props.onStopped();
+    if (await stop.run()) {
+      settle.expect(false);
+      props.onStopped();
+    }
   }
 
-  const scanning = () => props.progress !== undefined;
+  // What the button offers: while waiting, still the action that was clicked.
+  const offersStop = () => {
+    const target = settle.target();
+    return target === undefined ? scanning() : !target;
+  };
 
   const countText = () => t(`libraries.count.${props.library.kind}`, { count: props.library.itemCount });
 
@@ -138,10 +211,10 @@ function LibraryCard(props: CardProps) {
         {/* One button for both, so it keeps the focus when the scan starts or ends. */}
         <Button
           size="sm"
-          busy={scanning() ? stop.pending() : scan.pending()}
-          onClick={() => void (scanning() ? stopScan() : startScan())}
+          busy={settle.waiting() || (offersStop() ? stop.pending() : scan.pending())}
+          onClick={() => void (offersStop() ? stopScan() : startScan())}
         >
-          {scanning() ? t("libraries.stop") : t("libraries.scanNow")}
+          {offersStop() ? t("libraries.stop") : t("libraries.scanNow")}
         </Button>
         <Button size="sm" onClick={() => props.onEdit()}>
           {t("libraries.edit")}
@@ -212,46 +285,61 @@ export default function Libraries() {
   let unmatchedSection: HTMLElement | undefined;
   // Bumped on every local change, so an older GET /libraries can't undo it.
   let version = 0;
+  // Only the answer to the latest GET /libraries (and /unmatched) counts.
+  let librariesSeq = 0;
+  let unmatchedSeq = 0;
+  // Bumped whenever the edited title changes (opened, closed, page left), so a
+  // late GET /items/{id} for the deep link can't replace the title shown.
+  let editingSeq = 0;
   // Bumped on every reload of the unrated list (a late "Show more" is dropped).
   let unratedVersion = 0;
 
   async function loadLibraries() {
     const v = version;
+    const n = ++librariesSeq;
     try {
       const ls = await api<Library[]>("GET", "/libraries");
+      if (n !== librariesSeq) return;
       if (v === version) setLibraries(ls);
       setLibrariesError(undefined);
     } catch (e) {
-      if (!libraries()) setLibrariesError(toApiError(e));
+      if (n === librariesSeq) setLibrariesError(toApiError(e));
     }
     setNow(Date.now());
   }
 
   async function loadUnmatched(): Promise<UnmatchedItem[] | undefined> {
+    const n = ++unmatchedSeq;
     try {
       const list = await api<UnmatchedItem[]>("GET", "/unmatched");
+      if (n !== unmatchedSeq) return list;
       setUnmatched(list);
       setUnmatchedError(undefined);
       return list;
     } catch (e) {
-      if (!unmatched()) setUnmatchedError(toApiError(e));
+      if (n === unmatchedSeq) setUnmatchedError(toApiError(e));
       return undefined;
     }
   }
 
-  // Reloads the unrated titles, as many as were shown (at least one page).
+  // Reloads the unrated titles, as many as were shown (at least one page),
+  // in pages of at most the server's maximum.
   async function loadUnrated() {
     const v = ++unratedVersion;
-    const limit = Math.min(maxPageSize, Math.max(unratedPageSize, unrated()?.items.length ?? 0));
+    const want = Math.max(unratedPageSize, unrated()?.items.length ?? 0);
     try {
-      const page = await api<ItemPage>("GET", `/items?unrated=true&offset=0&limit=${limit}`);
-      if (v === unratedVersion) {
-        setUnrated(page);
-        setUnratedError(undefined);
-        setMoreError(undefined);
-      }
+      const result = await fetchPages(
+        want,
+        maxPageSize,
+        (offset, limit) => api<ItemPage>("GET", `/items?unrated=true&offset=${offset}&limit=${limit}`),
+        () => v !== unratedVersion,
+      );
+      if (!result) return;
+      setUnrated(result);
+      setUnratedError(undefined);
+      setMoreError(undefined);
     } catch (e) {
-      if (v === unratedVersion && !unrated()) setUnratedError(toApiError(e));
+      if (v === unratedVersion) setUnratedError(toApiError(e));
     }
   }
 
@@ -298,7 +386,9 @@ export default function Libraries() {
   // "Edit title" for ?item=<id>, from that list or else fetched by itself.
   // A title that is gone (or no movie or series) gets a notice instead, and
   // ?item is dropped so a reload doesn't try again.
-  async function openDeepLink(list: UnmatchedItem[] | undefined) {
+  // `my`: editingSeq when the page opened; a title opened (or closed) since
+  // then wins over the deep link.
+  async function openDeepLink(list: UnmatchedItem[] | undefined, my: number) {
     if (location.hash === "#unmatched") unmatchedSection?.scrollIntoView?.({ block: "start" });
     if (params.item === undefined) return;
     const id = Number(params.item);
@@ -314,8 +404,10 @@ export default function Libraries() {
         }
       }
     }
+    // Another title was opened (or the page left) meanwhile: that one counts.
+    if (my !== editingSeq) return;
     if (item) {
-      setEditing(item);
+      openEditing(item);
       return;
     }
     setNotice(failure && failure.code !== "item_not_found" && failure.code !== "not_found" ? errorText(failure) : t("libraries.itemGone"));
@@ -325,14 +417,18 @@ export default function Libraries() {
   onMount(() => {
     void loadLibraries();
     void loadUnrated();
-    void loadUnmatched().then(openDeepLink);
+    const my = editingSeq;
+    void loadUnmatched().then((list) => openDeepLink(list, my));
   });
 
   // Keep "last scanned 2 minutes ago" current while the tab is visible.
   const clock = setInterval(() => {
     if (document.visibilityState !== "hidden") setNow(Date.now());
   }, 30_000);
-  onCleanup(() => clearInterval(clock));
+  onCleanup(() => {
+    clearInterval(clock);
+    editingSeq++;
+  });
 
   // While a library scans, reload the list with each status (so a finished
   // scan shows its result); when a scan ends, reload the title lists too.
@@ -360,9 +456,20 @@ export default function Libraries() {
     return lib.scanning ? lib.progress : undefined;
   }
 
+  const statusScanning = (id: number): boolean | undefined => {
+    const s = status();
+    return s ? (s.scans ?? []).some((x) => x.libraryId === id) : undefined;
+  };
+
   const libraryName = (id: number) => libraryNamer(libraries() ?? [])(id);
 
+  function openEditing(item: Item | UnmatchedItem) {
+    editingSeq++;
+    setEditing(item);
+  }
+
   function closeEditing() {
+    editingSeq++;
     setEditing(undefined);
     dropItemParam();
   }
@@ -383,6 +490,7 @@ export default function Libraries() {
 
       <LoadError
         error={librariesError()}
+        stale={libraries() !== undefined}
         onRetry={() => {
           setLibrariesError(undefined);
           void loadLibraries();
@@ -404,6 +512,7 @@ export default function Libraries() {
                         library={lib()}
                         name={libraryName(id)}
                         progress={progressOf(lib())}
+                        statusScanning={statusScanning(id)}
                         now={now()}
                         onScanStarted={() => markScanning(id)}
                         onStopped={() => {
@@ -435,6 +544,7 @@ export default function Libraries() {
         </Show>
         <LoadError
           error={unmatchedError()}
+          stale={unmatched() !== undefined}
           onRetry={() => {
             setUnmatchedError(undefined);
             void loadUnmatched();
@@ -451,7 +561,7 @@ export default function Libraries() {
                   {(item) => (
                     <li class="row">
                       <code class="lib-row-path">{item.path}</code>
-                      <button type="button" class="link-button lib-row-action" onClick={() => setEditing(item)}>
+                      <button type="button" class="link-button lib-row-action" onClick={() => openEditing(item)}>
                         {t("libraries.matchManually")}
                       </button>
                     </li>
@@ -470,6 +580,7 @@ export default function Libraries() {
         </div>
         <LoadError
           error={unratedError()}
+          stale={unrated() !== undefined}
           onRetry={() => {
             setUnratedError(undefined);
             void loadUnrated();
@@ -489,7 +600,7 @@ export default function Libraries() {
                         <span class="row-title">{unratedTitle(item)}</span>
                         <span class="row-sub">{t(`libraries.itemKind.${item.kind}`)}</span>
                       </span>
-                      <button type="button" class="link-button lib-row-action" onClick={() => setEditing(item)}>
+                      <button type="button" class="link-button lib-row-action" onClick={() => openEditing(item)}>
                         {t("libraries.setRating")}
                       </button>
                     </li>
