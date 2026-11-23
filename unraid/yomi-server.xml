@@ -19,7 +19,7 @@ The server runs as PUID:PGID (default 99:100, nobody:users) and fixes the owner 
 &#xD;
 On the first start a certificate is requested; the TV can only connect after a few minutes.</Overview>
   <Category>MediaServer:Video</Category>
-  <WebUI/>
+  <WebUI>http://[IP]:[PORT:8096]/admin/</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/yomiwatch/yomi-server/main/unraid/yomi-server.xml</TemplateURL>
   <Icon/>
   <ExtraParams/>
@@ -36,10 +36,10 @@ On the first start a certificate is requested; the TV can only connect after a f
   <Config Name="GPU (/dev/dri)" Target="" Default="/dev/dri" Mode="" Description="Intel or AMD GPU for hardware acceleration. Remove this if you have no GPU." Type="Device" Display="always" Required="false" Mask="false">/dev/dri</Config>
   <Config Name="PUID" Target="PUID" Default="99" Mode="" Description="User the server runs as (99 = nobody)." Type="Variable" Display="advanced" Required="false" Mask="false">99</Config>
   <Config Name="PGID" Target="PGID" Default="100" Mode="" Description="Group the server runs as (100 = users)." Type="Variable" Display="advanced" Required="false" Mask="false">100</Config>
-  <Config Name="YOMI_ADVERTISE_IP" Target="YOMI_ADVERTISE_IP" Default="" Mode="" Description="IP address of your Unraid server on your home network (e.g. 192.168.1.10). Empty = automatic; needed in a bridge network." Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="YOMI_ADVERTISE_IP" Target="YOMI_ADVERTISE_IP" Default="" Mode="" Description="IP address of your Unraid server on your home network: a private IPv4 address such as 192.168.1.10 (a hostname or public IP is rejected and the server will not start). Empty = automatic; needed in a bridge network." Type="Variable" Display="always" Required="false" Mask="false"/>
   <Config Name="YOMI_CUSTOM_URL" Target="YOMI_CUSTOM_URL" Default="" Mode="" Description="Your own https address behind your own reverse proxy (e.g. https://yomi.example.com). Empty = automatic address and certificate via Yomi Connect." Type="Variable" Display="advanced" Required="false" Mask="false"/>
   <Config Name="YOMI_ADMIN_HOSTS" Target="YOMI_ADMIN_HOSTS" Default="" Mode="" Description="Extra hostnames for the admin screen, separated by commas (e.g. yomi.home.lan). IP addresses, names without a dot (tower) and .local always work." Type="Variable" Display="advanced" Required="false" Mask="false"/>
-  <Config Name="YOMI_MAX_TRANSCODES" Target="YOMI_MAX_TRANSCODES" Default="2" Mode="" Description="Maximum number of concurrent video transcodes." Type="Variable" Display="advanced" Required="false" Mask="false">2</Config>
-  <Config Name="YOMI_HTTPS_PORT" Target="YOMI_HTTPS_PORT" Default="8443" Mode="" Description="Port of the TV API inside the container." Type="Variable" Display="advanced" Required="false" Mask="false">8443</Config>
-  <Config Name="YOMI_HTTP_PORT" Target="YOMI_HTTP_PORT" Default="8096" Mode="" Description="Port of the admin screen inside the container." Type="Variable" Display="advanced" Required="false" Mask="false">8096</Config>
+  <Config Name="YOMI_MAX_TRANSCODES" Target="YOMI_MAX_TRANSCODES" Default="2" Mode="" Description="Maximum number of concurrent video transcodes (default 2). A value set in the admin screen overrides this." Type="Variable" Display="advanced" Required="false" Mask="false">2</Config>
+  <Config Name="YOMI_HTTPS_PORT" Target="YOMI_HTTPS_PORT" Default="8443" Mode="" Description="Port of the TV API inside the container. Only change this with Host network; in a bridge network keep 8443 and change the host port above instead." Type="Variable" Display="advanced" Required="false" Mask="false">8443</Config>
+  <Config Name="YOMI_HTTP_PORT" Target="YOMI_HTTP_PORT" Default="8096" Mode="" Description="Port of the admin screen inside the container. Only change this with Host network; in a bridge network keep 8096 and change the host port above instead. The WebUI link always uses 8096." Type="Variable" Display="advanced" Required="false" Mask="false">8096</Config>
 </Container>

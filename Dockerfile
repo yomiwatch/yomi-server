@@ -10,7 +10,10 @@
 # ../../internal/adminui/dist, which is copied over the placeholder in the
 # Go stage and embedded. codes.go is read by the UI build (the error-code
 # list for the translation check).
-FROM node:24-bookworm-slim AS ui
+# The UI and Go stages run on the build machine's own platform and
+# cross-compile, so an amd64 image builds quickly on an arm64 Mac (and the
+# other way round) instead of running npm and the Go compiler under emulation.
+FROM --platform=$BUILDPLATFORM node:24-bookworm-slim AS ui
 WORKDIR /src/yomi-server/web/admin
 COPY yomi-server/web/admin/package.json yomi-server/web/admin/package-lock.json ./
 RUN npm ci
@@ -18,7 +21,9 @@ COPY yomi-server/internal/apierr/codes.go /src/yomi-server/internal/apierr/codes
 COPY yomi-server/web/admin/ ./
 RUN npm run build
 
-FROM golang:1.27-bookworm AS build
+FROM --platform=$BUILDPLATFORM golang:1.27-bookworm AS build
+ARG TARGETOS
+ARG TARGETARCH
 ARG VERSION=dev
 ARG YOMI_TMDB_KEY=
 WORKDIR /src
@@ -28,7 +33,7 @@ WORKDIR /src/yomi-server
 RUN go mod download
 COPY yomi-server/ ./
 COPY --from=ui /src/yomi-server/internal/adminui/dist/ ./internal/adminui/dist/
-RUN CGO_ENABLED=0 go build -trimpath \
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
       -ldflags "-s -w -X main.version=${VERSION} -X main.builtinTMDBKey=${YOMI_TMDB_KEY}" \
       -o /out/yomi-server ./cmd/yomi-server
 
