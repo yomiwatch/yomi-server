@@ -393,3 +393,20 @@ func TestSettingsCustomURLRejected(t *testing.T) {
 		t.Fatalf("missing customUrlRejected in %s", w.Body)
 	}
 }
+
+// A movie or series with a tmdb_id is matched, whatever its status says:
+// it is never listed as unmatched.
+func TestUnmatchedSkipsItemsWithTMDBID(t *testing.T) {
+	e := newEnv(t)
+	stuck, _ := e.movie("Stuck", probeH264, "")
+	open, _ := e.movie("Open", probeH264, "")
+	if _, err := e.db.Exec(`UPDATE items SET status = 'unrecognized', tmdb_id = CASE id WHEN ? THEN 42 END WHERE id IN (?, ?)`, stuck, stuck, open); err != nil {
+		t.Fatal(err)
+	}
+	list := decodeBody[[]struct {
+		ID int64 `json:"id"`
+	}](t, e.adminDo("GET", "/unmatched", nil))
+	if len(list) != 1 || list[0].ID != open {
+		t.Fatalf("unmatched = %+v, want only item %d", list, open)
+	}
+}

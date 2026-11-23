@@ -574,3 +574,33 @@ func TestMatchedItemStaysMatchedOnRescan(t *testing.T) {
 		t.Fatalf("unmatched: status %q, want unrecognized", st)
 	}
 }
+
+// The same for a matched item whose file problem clears: it returns to
+// 'ok', not to the 'unrecognized' of its file name.
+func TestMatchedItemReturnsToOKWhenProblemClears(t *testing.T) {
+	e := newEnv(t)
+	movies := e.library("movies", "movies")
+	e.write("movies/__.mkv", "a")
+	fail := true
+	e.s = New(e.db, func(ctx context.Context, path string) (probe.Info, []byte, error) {
+		if fail {
+			return probe.Info{}, nil, errors.New("disk is spinning up")
+		}
+		return probe.Info{Video: probe.Video{Codec: "h264"}}, []byte(`{}`), nil
+	}, func() time.Time { return fixedNow })
+	e.scan(movies)
+	if st := find(e.items(), "movie")[0].status; st != "problem" {
+		t.Fatalf("precondition: status %q, want problem", st)
+	}
+	// Matched by hand while the problem is there: the status stays 'problem'.
+	if _, err := e.db.Exec(`UPDATE items SET tmdb_id = 42 WHERE kind = 'movie'`); err != nil {
+		t.Fatal(err)
+	}
+	fail = false
+	if r := e.scan(movies); r != (Result{Updated: 1}) {
+		t.Fatalf("second scan: %+v", r)
+	}
+	if st := find(e.items(), "movie")[0].status; st != "ok" {
+		t.Fatalf("after the problem cleared: status %q, want ok (the item is matched)", st)
+	}
+}
