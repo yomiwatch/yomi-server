@@ -104,7 +104,8 @@ Yomi uses port **8097** for the admin screen (http) and **8098** for the TV API 
 These are not 8096 and 8443 on purpose: Jellyfin and Emby use 8096, and 8443 is used by
 many other programs (UniFi, for example), and Yomi is meant to run next to them. If a port
 is still taken, the server stops at startup with a message that names the port and the
-setting to change.
+setting to change (for the TV port: when you set up the address in the admin screen, which
+then says the port is in use).
 
 - **Bridge network:** change the *host* port in the container settings (the *TV API* and
   *Admin* port entries); keep the container ports as they are.
@@ -114,17 +115,21 @@ setting to change.
 
 ## First start
 
-1. The server tests the hardware (a few seconds), empties `/transcode` and registers with
-   Yomi Connect.
-2. **Certificate:** without a custom URL the server requests a certificate for
-   `<id>.s.yomi.watch` through Yomi Connect. The log then says *"requesting a
-   certificate…"*. The TV can only connect once the certificate is there, and on the first
-   start that can take a few minutes. After that the certificate is kept in `/config` and
-   renewed automatically. The certificate library (CertMagic) also writes its own lines to
-   the log.
+1. The server empties `/transcode` and opens the admin screen right away; the hardware test
+   (a few seconds) runs in the background. Until you choose an address for the TVs (the
+   *Address* step below, or *Settings*), the server contacts nobody: no Yomi Connect, no
+   certificate request, and the TV port (8098) stays closed.
+2. **Certificate:** once you choose *Automatic via Yomi Connect*, the server registers with
+   Yomi Connect and requests a certificate for `<id>.s.yomi.watch` through it, without a
+   restart. The log then says *"requesting a certificate…"*. The TV can only connect once
+   the certificate is there, and the first time that can take a few minutes. After that the
+   certificate is kept in `/config` and renewed automatically. The certificate library
+   (CertMagic) also writes its own lines to the log. An install upgraded from an earlier
+   version keeps working as before: it starts with Yomi Connect when it was registered, or
+   with its own address when a custom URL was stored.
 3. Open the admin screen in a browser on your home network: `http://<server-ip>:8097/admin/`
    (for example `http://192.168.1.10:8097/admin/`; `http://<server-ip>:8097/` leads there
-   too). On the first start it walks you through three steps:
+   too). On the first start it walks you through these steps:
    1. **Account:** give the server a name (the TV shows it) and create the first
       administrator with a username and a password of at least 8 characters. You are then
       signed in.
@@ -132,8 +137,12 @@ setting to change.
       inside `/media` to the folder with your files, then *Add and scan*. Add as many
       libraries as you like; the scan continues in the background. *Do this later* skips
       this step.
-   3. **Pair a TV:** open Yomi on the TV and enter the 6-character code it shows (see
-      [Pairing](#pairing)), or choose *Do this later*.
+   3. **Address:** how TVs reach the server: *Automatic via Yomi Connect* (pre-selected),
+      *Own address* (an https URL behind your own proxy, see [Custom URL](#custom-url)) or
+      *Set up later* (then nothing is contacted and TVs cannot pair yet; set it up later
+      in *Settings*).
+   4. **Pair a TV** (only after choosing an address): open Yomi on the TV and enter the
+      6-character code it shows (see [Pairing](#pairing)), or choose *Do this later*.
 
    After that you land on the overview. In the menu on the left (behind the menu button on
    a phone) you manage libraries, profiles and households, administrators, devices and
@@ -215,9 +224,10 @@ Do you have your own domain with a reverse proxy and certificate (Nginx Proxy Ma
 SWAG, Caddy)? Then the pairing service can hand out that address instead of an
 `s.yomi.watch` address:
 
-- Set `YOMI_CUSTOM_URL=https://yomi.example.com`, or set `customUrl` via
-  `PUT /admin/api/v1/settings`. If both are set, the environment variable wins.
-  **A change in the settings only takes effect after a restart of the container.**
+- Choose *Own address* in the admin screen (`PUT /admin/api/v1/settings` with
+  `{"addressMode": "custom", "customUrl": "https://yomi.example.com"}`); it takes effect
+  right away. Or set `YOMI_CUSTOM_URL=https://yomi.example.com`: the environment variable
+  always wins and makes the address read-only in the admin screen.
 - The TV API then runs on plain **http** on port 8098. Your proxy provides https and
   forwards to `http://<server-ip>:8098`. Let the proxy send `X-Forwarded-For`: the server
   trusts its last element only if the request comes from the local network (your proxy).
@@ -307,7 +317,7 @@ be checked on the real server:
 
 | Port | Protocol | Use |
 |------|----------|-----|
-| 8098 | https (http with a custom URL) | TV API `/api/v1/...` |
+| 8098 | https (http with a custom URL) | TV API `/api/v1/...`; only open once an address for the TVs is set up |
 | 8097 | http | admin web UI `/admin/` and admin API `/admin/api/v1/...` (only use it on your home network) |
 
 | Path in the container | Content |
@@ -461,6 +471,7 @@ internal_error`.
 
 | Request | Body | Response | Purpose |
 |---------|------|----------|---------|
+| `GET /session` | | `200 {setUp, onboardingDone, admin, mustChangePassword}` | everything the web UI needs at startup in one call: `setUp` and `onboardingDone` as in `GET /setup`; `admin` is the signed-in administrator as in `GET /me` (`null` without a valid session cookie; never `401`), `mustChangePassword` whether that administrator must still change a temporary password (`false` when not signed in) |
 | `GET /setup` | | `200 {setUp, onboardingDone}` | has the first administrator been created; `onboardingDone` is whether the web UI's first-run onboarding is finished (`false` after a fresh setup, `true` on an install upgraded from an earlier version) |
 | `POST /setup` | `{serverName, username, password}` | `201 {admin}` | create the first administrator and the server name, once; signs in (stay signed in) **Errors:** `409 already_set_up`, `400 invalid_server_name`, `400 invalid_username`, `400 password_too_short`, `400 password_too_long`, `429 rate_limited` |
 | `POST /login` | `{username, password, staySignedIn}` | `200 {admin, mustChangePassword}` | sign in; with `staySignedIn` the cookie lasts 30 days, otherwise it is a browser-session cookie that the server forgets after 12 h without use **Errors:** `409 not_set_up`, `401 invalid_credentials` (also for an unknown username), `429 rate_limited` |
@@ -503,11 +514,11 @@ internal_error`.
 | `DELETE /devices/{id}` | | `204` | remove a TV |
 | `GET /devices/{id}/failures` | | `200 [{signature, count, lastFailedAt, active}]` | playback failures **Errors:** `404 device_not_found` |
 | `DELETE /devices/{id}/failures` | | `204` | clear a device's failures **Errors:** `404 device_not_found` |
-| `GET /settings` | | `200 {serverName, language, hasOwnTmdbKey, tmdbKeySource, customUrl, customUrlEffective, customUrlSource, customUrlRejected, hardwareMode, maxTranscodes, maxTranscodesSource, transcodeDir, onboardingDone}` | settings; `onboardingDone` as in `GET /setup`; `tmdbKeySource` is `own`, `connect`, `builtin` or `""`; `customUrl` is the stored setting (takes effect after a restart), `customUrlEffective` the custom URL in use since startup (`""` if none) and `customUrlSource` where that came from: `env` (`YOMI_CUSTOM_URL`, wins), `setting` or `""`; `customUrlRejected` is `true` when the stored `customUrl` was rejected as invalid at startup and has not been changed since (a restart will not apply it); `hardwareMode` is `auto` or `cpu`; `maxTranscodesSource` is `setting`, `env` or `default`; `transcodeDir` is read-only |
-| `PUT /settings` | any of `{serverName, language, tmdbKey, customUrl, hardwareMode, maxTranscodes, onboardingDone}` | `200` (as `GET /settings`) | change settings; absent fields stay; `maxTranscodes` is 1 to 8 (`null` clears it); `onboardingDone` is `true` or `false` **Errors:** `400 invalid_server_name`, `400 invalid_language`, `400 invalid_tmdb_key`, `400 invalid_custom_url`, `400 invalid_hardware_mode`, `400 invalid_max_transcodes` |
+| `GET /settings` | | `200 {serverName, language, hasOwnTmdbKey, tmdbKeySource, customUrl, customUrlEffective, customUrlSource, customUrlRejected, addressMode, hardwareMode, maxTranscodes, maxTranscodesSource, transcodeDir, onboardingDone}` | settings; `onboardingDone` as in `GET /setup`; `tmdbKeySource` is `own`, `connect`, `builtin` or `""`; `customUrl` is the stored setting, `customUrlEffective` the custom URL in use (`""` if none) and `customUrlSource` where that came from: `env` (`YOMI_CUSTOM_URL`, wins), `setting` or `""`; `customUrlRejected` is `true` when the stored `customUrl` was rejected as invalid at startup and has not been changed since; `addressMode` is how TVs reach the server: `unset` (not set up: no Yomi Connect, no certificate, TV port closed), `connect` (Yomi Connect) or `custom` (own address; always with `YOMI_CUSTOM_URL`); `hardwareMode` is `auto` or `cpu`; `maxTranscodesSource` is `setting`, `env` or `default`; `transcodeDir` is read-only |
+| `PUT /settings` | any of `{serverName, language, tmdbKey, customUrl, addressMode, hardwareMode, maxTranscodes, onboardingDone}` | `200` (as `GET /settings`) | change settings; absent fields stay; `maxTranscodes` is 1 to 8 (`null` clears it); `onboardingDone` is `true` or `false`; a changed `addressMode` (or `customUrl` while the mode is `custom`) takes effect right away: Yomi Connect and the TV port start or stop in the background, see `connect.state` in `GET /status`; `custom` needs a valid `customUrl` (sent along, or stored); with `YOMI_CUSTOM_URL` the change is stored but not applied **Errors:** `400 invalid_server_name`, `400 invalid_language`, `400 invalid_tmdb_key`, `400 invalid_custom_url`, `400 invalid_address_mode`, `409 tv_port_in_use`, `400 invalid_hardware_mode`, `400 invalid_max_transcodes` |
 | `POST /hardware/test` | | `200` (the hardware result) | test the hardware again (max. 2 min; on timeout the previous result stays) **Errors:** `503 hardware_test_unavailable`, `504 hardware_test_timeout` |
 | `GET /status` | | `200` (see below) | everything the overview shows in one call |
-| `GET /events?limit=` | | `200 [{id, at, kind, itemId, libraryId, deviceId, data}]` | the "Recent" list: newest events first (`limit` default 50, max 200; see below) **Errors:** `400 invalid_paging` |
+| `GET /events?limit=` | | `200 {now, events: [{id, at, kind, itemId, libraryId, deviceId, data}]}` | the "Recent" list: newest events first (`limit` default 50, max 200; see below) **Errors:** `400 invalid_paging` |
 
 #### Libraries
 
@@ -530,16 +541,18 @@ previous result stays). `lastScanResult` is `{added, updated, removed, problems}
 `GET /status` →
 
 ```
-{ok, problems: [code], version,
+{ok, problems: [code], version, now,
  counts: {movies, series, episodes},
  watching: [{deviceId, deviceName, profileName, itemId, title, method}],
- hardware: {kind, h264, hevc, speed4K, mode},
- connect: {registered, address, hostname, certificateExpiresAt, lastError, lastErrorDetail} | null,
+ hardware: {kind, h264, hevc, speed4K, mode} | null, hardwareTesting,
+ connect: {state, registered, address, hostname, certificateExpiresAt, lastError, lastErrorDetail} | null,
  scans: [{libraryId, progress}],
  enrichment: {running, done, total}}
 ```
 
 - `ok` is true when `problems` is empty.
+- `now` is the server time (RFC 3339, UTC), so the UI shows relative times against the
+  server's clock (`GET /events` has it too).
 - `counts` are playable titles for the whole server (no age limits): movies with a usable
   file, series with at least one such episode, and such episodes (refreshed at most every
   5 seconds).
@@ -547,8 +560,14 @@ previous result stays). `lastScanResult` is `{added, updated, removed, problems}
   out once it is idle beyond its timeout, and is then stopped); `title` is the movie's or episode's own
   title and `method` is as in the TV API (`remux`, `audio` or `video`).
 - `hardware` is the last hardware test (`kind` `vaapi`, `qsv`, `nvenc` or `cpu`;
-  `speed4K` × realtime, `0` = unknown) with `mode` from the settings (`auto` or `cpu`).
-- `connect` is `null` without Yomi Connect. `address` is the address last set at Yomi
+  `speed4K` × realtime, `0` = unknown) with `mode` from the settings (`auto` or `cpu`); it
+  is `null` while the hardware test at startup still runs (`hardwareTesting` is then
+  `true`).
+- `connect` is `null` without Yomi Connect. `state` is `not_set_up` while no address is set
+  up (`addressMode` `unset`, or `custom` without a usable URL; then there are no Yomi
+  Connect problems and the other fields are empty), `starting` while the server registers,
+  `registered` once it is registered (check `certificateExpiresAt` for the certificate)
+  and `error` while `lastError` is set. `address` is the address last set at Yomi
   Connect (`<ip>:<port>` or the custom URL), `hostname` the server's name
   (`<id>.s.yomi.watch`, `""` while not registered), `certificateExpiresAt` (RFC 3339) the
   expiry of the TV API certificate (`null` when there is none yet, and always with a custom
@@ -573,7 +592,7 @@ Problem codes, in this order:
 |------|---------|
 | `no_libraries` | no library has been added yet |
 | `no_tmdb_key` | no TMDB key (own, from Yomi Connect or built in): titles are not recognised |
-| `connect_not_registered` | the server is not registered with Yomi Connect (yet); not with a custom URL in effect |
+| `connect_not_registered` | the server is not registered with Yomi Connect (yet); not with a custom URL in effect, and not while no address is set up |
 | `certificate_missing` | the server is registered but has no certificate for the TV API yet (not with a custom URL) |
 | `certificate_expiring` | the certificate expires within 14 days (or has expired) |
 | `transcode_dir_full` | the free space in the transcode folder is below the minimum playback needs |
@@ -708,7 +727,9 @@ Admin API:
 | `invalid_server_name` | 400 | the server name must have 1 to 64 characters |
 | `invalid_language` | 400 | the language must look like `nl-NL` |
 | `invalid_tmdb_key` | 400 | the TMDB key is too long or contains whitespace |
-| `invalid_custom_url` | 400 | the custom URL is not acceptable (the message says why) |
+| `invalid_custom_url` | 400 | the custom URL is not acceptable (the message says why); also when `addressMode` `custom` has no custom URL |
+| `invalid_address_mode` | 400 | `addressMode` must be `unset`, `connect` or `custom` |
+| `tv_port_in_use` | 409 | the TV API's port is used by another program, so the address cannot be set up (set `YOMI_HTTPS_PORT` to a free port) |
 | `invalid_hardware_mode` | 400 | `hardwareMode` must be `auto` or `cpu` |
 | `invalid_max_transcodes` | 400 | `maxTranscodes` must be a whole number from 1 to 8, or `null` |
 | `hardware_test_unavailable` | 503 | hardware testing is not available |

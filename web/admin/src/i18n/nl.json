@@ -235,6 +235,8 @@
   "errors.invalid_language": "Kies een geldige taal.",
   "errors.invalid_tmdb_key": "Deze TMDB-sleutel klopt niet.",
   "errors.invalid_custom_url": "Dit adres klopt niet.",
+  "errors.invalid_address_mode": "Kies hoe tv's de server bereiken.",
+  "errors.tv_port_in_use": "De tv-poort wordt al door een ander programma gebruikt. Maak hem vrij of stel YOMI_HTTPS_PORT in op een andere poort en probeer het opnieuw.",
   "errors.invalid_hardware_mode": "Kies automatisch of alleen processor.",
   "errors.invalid_max_transcodes": "Kies een aantal van 1 tot 8.",
   "errors.hardware_test_unavailable": "Hardware testen kan nu niet.",

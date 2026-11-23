@@ -90,6 +90,8 @@ export const apiCodes: string[] = [
   "invalid_language",
   "invalid_tmdb_key",
   "invalid_custom_url",
+  "invalid_address_mode",
+  "tv_port_in_use",
   "invalid_hardware_mode",
   "invalid_max_transcodes",
   "hardware_test_unavailable",

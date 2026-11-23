@@ -64,6 +64,35 @@ type Connect interface {
 	Status() connect.ConnectStatus
 }
 
+// AddressApplier starts or stops Yomi Connect and the TV listener for an
+// address mode ("unset", "connect" or "custom" with customURL). An error
+// wrapping ErrTVPortInUse means the TV port is taken.
+type AddressApplier interface {
+	ApplyAddress(mode, customURL string) error
+}
+
+// ErrTVPortInUse: the TV API's port is used by another program.
+var ErrTVPortInUse = errors.New("the TV API port is already in use")
+
+// Address modes (setting address_mode).
+const (
+	AddressUnset   = "unset"
+	AddressConnect = "connect"
+	AddressCustom  = "custom"
+)
+
+// address is the address in effect: the mode, and with custom the URL
+// (empty when the stored one was rejected) and where it came from.
+type address struct {
+	mode, customURL, source string
+}
+
+// active reports whether the TVs have an address: Connect, or a usable
+// custom URL.
+func (ad address) active() bool {
+	return ad.mode == AddressConnect || (ad.mode == AddressCustom && ad.customURL != "")
+}
+
 // freeSpaceChecker is implemented by a Player that can tell whether its
 // transcode folder has enough free space (NewManagerPlayer).
 type freeSpaceChecker interface {
@@ -119,11 +148,22 @@ type Config struct {
 	SubtitleDir    string                                // cache for WebVTT, e.g. <TranscodeDir>/subs
 	AdminHosts     []string                              // extra allowed Host names for the admin API
 
+	// HardwarePending: the first hardware test still runs (Hardware is not
+	// known yet); SetHardware ends it.
+	HardwarePending bool
+
 	MaxTranscodesEnv int    // YOMI_MAX_TRANSCODES when set in the environment, else 0
 	TranscodeDir     string // shown read-only in the settings
 	MediaDir         string // libraries must be inside this folder
 	CustomURL        string // custom URL at startup: TV API behind the user's own proxy
 	CustomURLSource  string // where CustomURL came from: "env", "setting" or "" (none)
+	// AddressMode is the address mode at startup: "unset", "connect" or
+	// "custom". "" is the behaviour from before address modes: custom with
+	// a CustomURL, otherwise connect (unset without Connect).
+	AddressMode string
+	// Address applies a changed address mode or custom URL right away
+	// (nil: the change is only stored and reported).
+	Address AddressApplier
 	// CustomURLRejected is the custom_url setting that was rejected as
 	// invalid at startup ("" if none was rejected).
 	CustomURLRejected string
@@ -155,6 +195,12 @@ type API struct {
 	mu       sync.Mutex
 	hardware hw.Hardware
 	plays    map[string]*playRecord
+	// hardwarePending (under mu): the first hardware test still runs.
+	hardwarePending bool
+	// addr (under mu) is the address in effect; addrMu serialises
+	// changing it (applying can take a moment).
+	addr   address
+	addrMu sync.Mutex
 	// scans holds the stop function of every library being scanned now
 	// (admin scans and loop scans); see claimScan.
 	scans map[int64]context.CancelCauseFunc
@@ -185,7 +231,21 @@ func New(cfg Config) *API {
 	if cfg.Events == nil {
 		cfg.Events = events.New(cfg.DB, cfg.Now)
 	}
-	return &API{
+	ad := address{mode: cfg.AddressMode}
+	if ad.mode == "" {
+		switch {
+		case cfg.CustomURL != "":
+			ad.mode = AddressCustom
+		case cfg.Connect != nil:
+			ad.mode = AddressConnect
+		default:
+			ad.mode = AddressUnset
+		}
+	}
+	if ad.mode == AddressCustom {
+		ad.customURL, ad.source = cfg.CustomURL, cfg.CustomURLSource
+	}
+	a := &API{
 		cfg:           cfg,
 		db:            cfg.DB,
 		auth:          cfg.Auth,
@@ -203,6 +263,8 @@ func New(cfg Config) *API {
 		plays:         map[string]*playRecord{},
 		scans:         map[int64]context.CancelCauseFunc{},
 	}
+	a.hardwarePending, a.addr = cfg.HardwarePending, ad
+	return a
 }
 
 // Wait waits until background tasks (scans) are done.
@@ -220,6 +282,20 @@ func (a *API) TMDBKey() string {
 		}
 	}
 	return a.cfg.BuiltinTMDBKey
+}
+
+// SetHardware stores the result of the first hardware test (and ends
+// HardwarePending).
+func (a *API) SetHardware(h hw.Hardware) {
+	a.mu.Lock()
+	a.hardware, a.hardwarePending = h, false
+	a.mu.Unlock()
+}
+
+func (a *API) address() address {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.addr
 }
 
 func (a *API) currentHardware() hw.Hardware {
@@ -257,16 +333,15 @@ func privatePeer(s string) bool {
 	return ip != nil && (ip.IsLoopback() || ip.IsPrivate())
 }
 
-// tvClientIP returns the TV's address. Only if a custom URL (CustomURL) was
-// set at startup, so the TV API runs behind the user's own proxy, and the
-// connection comes from the local network (that proxy), does
-// X-Forwarded-For count, and then only its last element: our proxy set
-// that; earlier elements can be made up by the client. CustomURL is the
-// custom URL as main determined it at startup (YOMI_CUSTOM_URL, otherwise
-// the custom_url setting); a later change only counts after a restart.
+// tvClientIP returns the TV's address. Only if a custom URL is in effect,
+// so the TV API runs behind the user's own proxy, and the connection comes
+// from the local network (that proxy), does X-Forwarded-For count, and
+// then only its last element: our proxy set that; earlier elements can be
+// made up by the client. The custom URL in effect is YOMI_CUSTOM_URL, or
+// the custom_url setting while the address mode is custom.
 func (a *API) tvClientIP(r *http.Request) string {
 	peer := remoteIP(r)
-	if a.cfg.CustomURL == "" || !privatePeer(peer) {
+	if a.address().customURL == "" || !privatePeer(peer) {
 		return peer
 	}
 	if xff := r.Header.Values("X-Forwarded-For"); len(xff) > 0 {

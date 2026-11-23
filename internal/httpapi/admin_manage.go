@@ -468,14 +468,17 @@ type settingsJSON struct {
 	Language      string `json:"language"`
 	HasOwnTMDBKey bool   `json:"hasOwnTmdbKey"`
 	TMDBKeySource string `json:"tmdbKeySource"` // "own", "connect", "builtin" or ""
-	CustomURL     string `json:"customUrl"`     // stored setting (takes effect after a restart)
-	// CustomURLEffective is the custom URL in use since startup ("" if none);
+	CustomURL     string `json:"customUrl"`     // stored setting
+	// CustomURLEffective is the custom URL in use ("" if none);
 	// CustomURLSource says where it came from: "env", "setting" or "".
 	CustomURLEffective string `json:"customUrlEffective"`
 	CustomURLSource    string `json:"customUrlSource"`
 	// CustomURLRejected: the stored customUrl was rejected as invalid at
 	// startup (and not changed since), so a restart will not apply it.
 	CustomURLRejected bool `json:"customUrlRejected"`
+	// AddressMode is the address mode in effect: "unset", "connect" or
+	// "custom" (always custom with YOMI_CUSTOM_URL).
+	AddressMode string `json:"addressMode"`
 
 	HardwareMode        string `json:"hardwareMode"`        // "auto" or "cpu"
 	MaxTranscodes       int    `json:"maxTranscodes"`       // effective limit
@@ -487,6 +490,7 @@ type settingsJSON struct {
 
 const (
 	settingHardwareMode  = "hardware_mode"
+	settingAddressMode   = "address_mode"
 	settingMaxTranscodes = "max_transcodes"
 	// settingOnboardingDone is "true" once the web UI's onboarding is
 	// finished; migration v5 sets it for installs from before accounts.
@@ -512,10 +516,11 @@ func (a *API) effectiveMaxTranscodes(ctx context.Context) (int, string) {
 
 func (a *API) currentSettings(r *http.Request) settingsJSON {
 	ctx := r.Context()
+	ad := a.address()
 	s := settingsJSON{ServerName: a.serverName(ctx), Language: a.setting(ctx, "language"),
-		CustomURL: a.setting(ctx, "custom_url"), CustomURLEffective: a.cfg.CustomURL}
+		CustomURL: a.setting(ctx, "custom_url"), CustomURLEffective: ad.customURL, AddressMode: ad.mode}
 	if s.CustomURLEffective != "" {
-		s.CustomURLSource = a.cfg.CustomURLSource
+		s.CustomURLSource = ad.source
 	}
 	s.CustomURLRejected = a.cfg.CustomURLRejected != "" && strings.TrimSpace(s.CustomURL) == a.cfg.CustomURLRejected
 	if s.Language == "" {
@@ -545,14 +550,17 @@ func (a *API) getSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 // putSettings only changes the fields that are sent. tmdbKey "" clears the
-// own key, customUrl "" clears the custom URL (takes effect after a
-// restart).
+// own key, customUrl "" clears the custom URL. A changed addressMode, or
+// customUrl while the mode is custom, takes effect right away (not with
+// YOMI_CUSTOM_URL, which always wins).
 func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 	var b struct {
 		ServerName *string `json:"serverName"`
 		Language   *string `json:"language"`
 		TMDBKey    *string `json:"tmdbKey"`
 		CustomURL  *string `json:"customUrl"`
+		// AddressMode: "unset", "connect" or "custom" (needs a custom URL).
+		AddressMode *string `json:"addressMode"`
 
 		HardwareMode  *string         `json:"hardwareMode"`
 		MaxTranscodes json.RawMessage `json:"maxTranscodes"` // absent: unchanged; null: clear
@@ -596,6 +604,15 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		set["custom_url"] = u
 	}
+	if b.AddressMode != nil {
+		switch *b.AddressMode {
+		case AddressUnset, AddressConnect, AddressCustom:
+			set[settingAddressMode] = *b.AddressMode
+		default:
+			writeError(w, http.StatusBadRequest, apierr.CodeInvalidAddressMode, "addressMode must be unset, connect or custom")
+			return
+		}
+	}
 	if b.HardwareMode != nil {
 		if *b.HardwareMode != "auto" && *b.HardwareMode != "cpu" {
 			writeError(w, http.StatusBadRequest, apierr.CodeInvalidHardwareMode, "hardwareMode must be auto or cpu")
@@ -619,6 +636,11 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 			set[settingMaxTranscodes] = strconv.Itoa(n)
 		}
 	}
+	if b.AddressMode != nil || b.CustomURL != nil {
+		if !a.applyAddress(w, r, b.AddressMode, b.CustomURL) {
+			return
+		}
+	}
 	for k, v := range set {
 		if err := a.setSetting(r.Context(), k, v); err != nil {
 			a.internal(w, err)
@@ -636,6 +658,53 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 		a.cfg.Player.SetMaxTranscodes(n)
 	}
 	writeJSON(w, http.StatusOK, a.currentSettings(r))
+}
+
+// applyAddress puts a changed address mode or custom URL into effect
+// (validated already; nil means unchanged), before it is stored. It
+// answers the request and returns false on an error. With
+// YOMI_CUSTOM_URL nothing changes.
+func (a *API) applyAddress(w http.ResponseWriter, r *http.Request, mode, customURL *string) bool {
+	a.addrMu.Lock()
+	defer a.addrMu.Unlock()
+	cur := a.address()
+	if cur.source == "env" {
+		return true
+	}
+	next := address{mode: cur.mode}
+	if mode != nil {
+		next.mode = *mode
+	}
+	if next.mode == AddressCustom {
+		u := strings.TrimSpace(a.setting(r.Context(), "custom_url"))
+		if customURL != nil {
+			u = strings.TrimSpace(*customURL)
+		} else if u != "" && protocol.ValidCustomURL(u, connect.Zone) != nil {
+			u = "" // the stored one was rejected
+		}
+		if u == "" {
+			writeError(w, http.StatusBadRequest, apierr.CodeInvalidCustomURL, "an own address needs a custom URL")
+			return false
+		}
+		next.customURL, next.source = u, "setting"
+	}
+	if next == cur {
+		return true
+	}
+	if a.cfg.Address != nil {
+		if err := a.cfg.Address.ApplyAddress(next.mode, next.customURL); err != nil {
+			if errors.Is(err, ErrTVPortInUse) {
+				writeError(w, http.StatusConflict, apierr.CodeTVPortInUse, err.Error())
+			} else {
+				a.internal(w, err)
+			}
+			return false
+		}
+	}
+	a.mu.Lock()
+	a.addr = next
+	a.mu.Unlock()
+	return true
 }
 
 // hardwareRetestTimeout caps "Test hardware again"; a variable for tests.
@@ -775,7 +844,16 @@ type statusHardwareJSON struct {
 	Mode    string  `json:"mode"` // "auto" or "cpu", as in the settings
 }
 
+// Connect states in GET /status.
+const (
+	connectNotSetUp    = "not_set_up" // address mode unset (or custom without a usable URL)
+	connectStarting    = "starting"   // registering with Yomi Connect
+	connectRegistered  = "registered"
+	connectStateFailed = "error" // the last call to Yomi Connect failed (lastError)
+)
+
 type statusConnectJSON struct {
+	State                string     `json:"state"` // connectNotSetUp, connectStarting, ...
 	Registered           bool       `json:"registered"`
 	Address              string     `json:"address"`
 	Hostname             string     `json:"hostname"`
@@ -801,10 +879,13 @@ type statusJSON struct {
 	Version    string               `json:"version"`
 	Counts     catalog.Counts       `json:"counts"`
 	Watching   []watchingJSON       `json:"watching"`
-	Hardware   statusHardwareJSON   `json:"hardware"`
+	Hardware   *statusHardwareJSON  `json:"hardware"` // null while the first hardware test runs
 	Connect    *statusConnectJSON   `json:"connect"`
 	Scans      []statusScanJSON     `json:"scans"`
 	Enrichment statusEnrichmentJSON `json:"enrichment"`
+
+	Now             time.Time `json:"now"` // server time, so the UI can show relative times
+	HardwareTesting bool      `json:"hardwareTesting"`
 }
 
 // countsTTL is how long GET /status reuses the title counts.
@@ -889,7 +970,7 @@ func (a *API) watching(ctx context.Context) ([]watchingJSON, error) {
 // status: GET /status is everything the admin overview shows in one call.
 func (a *API) status(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	out := statusJSON{Problems: []string{}, Version: a.cfg.Version, Watching: []watchingJSON{}, Scans: []statusScanJSON{}}
+	out := statusJSON{Problems: []string{}, Version: a.cfg.Version, Now: a.now().UTC(), Watching: []watchingJSON{}, Scans: []statusScanJSON{}}
 
 	var libraries int
 	if err := a.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM libraries`).Scan(&libraries); err != nil {
@@ -909,10 +990,15 @@ func (a *API) status(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h := a.currentHardware()
-	out.Hardware = statusHardwareJSON{Kind: h.Kind, H264: h.H264, HEVC: h.HEVC, Speed4K: h.Speed4K, Mode: "auto"}
-	if a.setting(ctx, settingHardwareMode) == "cpu" {
-		out.Hardware.Mode = "cpu"
+	a.mu.Lock()
+	h, pending := a.hardware, a.hardwarePending
+	a.mu.Unlock()
+	out.HardwareTesting = pending
+	if !pending {
+		out.Hardware = &statusHardwareJSON{Kind: h.Kind, H264: h.H264, HEVC: h.HEVC, Speed4K: h.Speed4K, Mode: "auto"}
+		if a.setting(ctx, settingHardwareMode) == "cpu" {
+			out.Hardware.Mode = "cpu"
+		}
 	}
 
 	if a.cfg.Scanner != nil {
@@ -932,22 +1018,33 @@ func (a *API) status(w http.ResponseWriter, r *http.Request) {
 	if a.TMDBKey() == "" {
 		out.Problems = append(out.Problems, problemNoTMDBKey)
 	}
-	if a.cfg.Connect != nil {
+	if ad := a.address(); a.cfg.Connect != nil && !ad.active() {
+		// Not set up: Yomi Connect is not used, so nothing is a problem.
+		out.Connect = &statusConnectJSON{State: connectNotSetUp}
+	} else if a.cfg.Connect != nil {
 		st := a.cfg.Connect.Status()
 		out.Connect = &statusConnectJSON{Registered: st.Registered, Address: st.Address,
 			Hostname: a.cfg.Connect.Hostname(), LastError: st.LastError}
+		switch {
+		case st.LastError != "":
+			out.Connect.State = connectStateFailed
+		case st.Registered:
+			out.Connect.State = connectRegistered
+		default:
+			out.Connect.State = connectStarting
+		}
 		if st.LastErrorDetail != "" {
 			d := st.LastErrorDetail
 			out.Connect.LastErrorDetail = &d
 		}
 		// With a custom URL in effect the TVs reach the server through the
 		// user's own proxy; the UI shows Connect as "not used (own address)".
-		if !st.Registered && a.cfg.CustomURL == "" {
+		if !st.Registered && ad.customURL == "" {
 			out.Problems = append(out.Problems, problemConnectNotRegistered)
 		}
 		// With a custom URL the user's own proxy has the certificate; before
 		// registering there can be none.
-		if a.cfg.CustomURL == "" && st.Registered {
+		if ad.customURL == "" && st.Registered {
 			if exp := st.CertificateExpiresAt; exp != nil {
 				t := exp.UTC()
 				out.Connect.CertificateExpiresAt = &t
