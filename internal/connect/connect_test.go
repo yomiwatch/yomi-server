@@ -39,6 +39,7 @@ type fakeConnect struct {
 	configs   int
 	tmdbKey   string
 	claims    []string
+	hold      chan struct{} // when set, requests wait until it is closed
 }
 
 func (f *fakeConnect) fail(w http.ResponseWriter, status int, code, msg string) {
@@ -47,6 +48,12 @@ func (f *fakeConnect) fail(w http.ResponseWriter, status int, code, msg string) 
 }
 
 func (f *fakeConnect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	hold := f.hold
+	f.mu.Unlock()
+	if hold != nil {
+		<-hold
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.down {

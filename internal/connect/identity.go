@@ -51,6 +51,24 @@ func LoadOrCreateIdentity(dir string) (ed25519.PrivateKey, string, error) {
 	return priv, j.ID, nil
 }
 
+// StoredID returns the server id stored in <dir>/identity.json, or ""
+// when the server never registered. Unlike LoadOrCreateIdentity it creates
+// nothing.
+func StoredID(dir string) (string, error) {
+	data, err := os.ReadFile(filepath.Join(dir, idFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read identity: %w", err)
+	}
+	var j identityJSON
+	if err := json.Unmarshal(data, &j); err != nil {
+		return "", fmt.Errorf("read identity: %s is invalid: %w", idFile, err)
+	}
+	return j.ID, nil
+}
+
 func loadKey(path string) (ed25519.PrivateKey, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
