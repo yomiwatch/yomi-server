@@ -19,7 +19,7 @@ import LoadError from "../components/LoadError";
 import Spinner from "../components/Spinner";
 import AddLibraryDialog from "../dialogs/AddLibraryDialog";
 import EditTitleDialog from "../dialogs/EditTitleDialog";
-import { serverNow } from "../clock";
+import { toServerTime } from "../clock";
 import { libraryNamer, relativeTime } from "../events";
 import { createAction } from "../forms";
 import { errorText, hasKey, t, tParts } from "../i18n";
@@ -274,7 +274,8 @@ export default function Libraries() {
   const [unratedError, setUnratedError] = createSignal<ApiError>();
   const [moreError, setMoreError] = createSignal<ApiError>();
   const [loadingMore, setLoadingMore] = createSignal(false);
-  const [now, setNow] = createSignal(serverNow());
+  // Browser time, ticking; shown on the server's clock (toServerTime).
+  const [now, setNow] = createSignal(Date.now());
   // A deep link to a title that could not be opened.
   const [notice, setNotice] = createSignal<string>();
 
@@ -306,7 +307,7 @@ export default function Libraries() {
     } catch (e) {
       if (n === librariesSeq) setLibrariesError(toApiError(e));
     }
-    setNow(serverNow());
+    setNow(Date.now());
   }
 
   async function loadUnmatched(): Promise<UnmatchedItem[] | undefined> {
@@ -424,7 +425,7 @@ export default function Libraries() {
 
   // Keep "last scanned 2 minutes ago" current while the tab is visible.
   const clock = setInterval(() => {
-    if (document.visibilityState !== "hidden") setNow(serverNow());
+    if (document.visibilityState !== "hidden") setNow(Date.now());
   }, 30_000);
   onCleanup(() => {
     clearInterval(clock);
@@ -514,7 +515,7 @@ export default function Libraries() {
                         name={libraryName(id)}
                         progress={progressOf(lib())}
                         statusScanning={statusScanning(id)}
-                        now={now()}
+                        now={toServerTime(now())}
                         onScanStarted={() => markScanning(id)}
                         onStopped={() => {
                           void loadLibraries();

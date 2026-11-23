@@ -2,7 +2,7 @@
 // in use) and Settings ask for it on the same page load; one request serves
 // them all. A request on its way is always joined; an answer is reused for a
 // short while (maxAgeMs), so a later page still sees fresh settings.
-import { api } from "./api/client";
+import { api, onApiSuccess } from "./api/client";
 import type { Settings } from "./api/types";
 
 /** How long an answer is reused by default. */
@@ -41,6 +41,12 @@ export function loadSettings(maxAgeMs = settingsMaxAgeMs): Promise<Settings> {
 export function storeSettings(settings: Settings): void {
   cached = { settings, at: Date.now() };
 }
+
+// Every successful PUT /settings (Settings, the setup steps…) answers with
+// the settings as saved: keep those.
+onApiSuccess((method, path, data) => {
+  if (method === "PUT" && path === "/settings" && data && typeof data === "object") storeSettings(data as Settings);
+});
 
 /** Forgets the settings (on sign-out; tests). */
 export function forgetSettings(): void {

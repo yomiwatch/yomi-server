@@ -4,7 +4,7 @@
 // restart) and shows the Yomi Connect status from GET /status. A custom URL
 // from YOMI_CUSTOM_URL wins over the setting and is shown read-only.
 // Leaving the page with unsaved input asks first (DiscardGuard).
-import { createEffect, createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { api, ApiError, toApiError } from "../api/client";
 import type { HardwareKind, HardwareResult, Settings as SettingsData, StatusConnect } from "../api/types";
 import { setServerName } from "../auth";
@@ -18,7 +18,7 @@ import Spinner from "../components/Spinner";
 import { hardwareName, longDate } from "../events";
 import { createAction } from "../forms";
 import { errorText, hasKey, t } from "../i18n";
-import { loadSettings, storeSettings } from "../settings";
+import { loadSettings } from "../settings";
 import { refreshStatus, useStatus } from "../status";
 import AppPage from "./AppPage";
 
@@ -147,11 +147,6 @@ export default function Settings() {
     }
   }
   onMount(() => void load());
-  // What this page loaded or saved is what other pages should see.
-  createEffect(() => {
-    const s = settings();
-    if (s) storeSettings(s);
-  });
 
   /** The changed fields, or undefined when the max field is invalid. */
   function changes(s: SettingsData): SettingsChanges | undefined {

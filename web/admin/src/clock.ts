@@ -25,6 +25,15 @@ export function serverNow(): number {
   return Date.now() + offset();
 }
 
+/**
+ * `browserMs` (Date.now() taken by a screen's own ticking clock) on the
+ * server's clock. Reactive: re-renders when the server's clock first
+ * arrives, not only on the screen's next tick.
+ */
+export function toServerTime(browserMs: number): number {
+  return browserMs + offset();
+}
+
 /** Back to the browser's clock (sign-out; tests). */
 export function resetServerTime(): void {
   setOffset(0);

@@ -230,11 +230,15 @@ export async function signOut(): Promise<void> {
   setAuth({ status: "signedOut" });
 }
 
-/** POST /setup: creates the first administrator and signs in (onboarding pending). */
-export async function completeSetup(serverName: string, username: string, password: string): Promise<void> {
+/**
+ * POST /setup: creates the first administrator and signs in (onboarding
+ * pending). `language` (the UI language) sets the server's rating country
+ * and the default household's name.
+ */
+export async function completeSetup(serverName: string, username: string, password: string, language: string): Promise<void> {
   let res: SetupResponse;
   try {
-    res = await api<SetupResponse>("POST", "/setup", { serverName, username, password });
+    res = await api<SetupResponse>("POST", "/setup", { serverName, username, password, language });
   } catch (e) {
     // Someone else finished the first start meanwhile: go to sign-in.
     if (e instanceof ApiError && e.code === "already_set_up") {

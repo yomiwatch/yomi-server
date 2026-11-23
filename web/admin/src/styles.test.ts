@@ -57,8 +57,9 @@ describe("focus indicator (F1)", () => {
     expect(value(":focus-visible", "outline")).toBe("2px solid var(--accent)");
   });
 
-  it.each([".input:focus-visible", ".code-box:focus-visible"])("%s shows one indicator: accent border plus an inset ring, no outline", (sel) => {
-    expect(value(sel, "outline")).toBe("none");
+  it.each([".input:focus-visible", ".code-box:focus-visible"])("%s shows one indicator: accent border plus an inset ring, no visible outline", (sel) => {
+    // Transparent, not none: forced-colors mode draws it (box-shadow is dropped there).
+    expect(value(sel, "outline")).toBe("2px solid transparent");
     expect(value(sel, "border-color")).toBe("var(--accent)");
     expect(value(sel, "box-shadow")).toBe("inset 0 0 0 1px var(--accent)");
   });

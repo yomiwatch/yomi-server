@@ -8,7 +8,7 @@ import { A } from "@solidjs/router";
 import { createEffect, createSignal, For, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { api, ApiError, toApiError } from "../api/client";
 import type { Event, EventsResponse, Library, Status } from "../api/types";
-import { noteServerTime, serverNow } from "../clock";
+import { noteServerTime, toServerTime } from "../clock";
 import Button from "../components/Button";
 import ErrorText from "../components/ErrorText";
 import Spinner from "../components/Spinner";
@@ -72,7 +72,8 @@ export default function Overview() {
   const [events, setEvents] = createSignal<Event[]>();
   const [eventsError, setEventsError] = createSignal<ApiError>();
   const [customHost, setCustomHost] = createSignal("");
-  const [now, setNow] = createSignal(serverNow());
+  // Browser time, ticking; shown on the server's clock (toServerTime).
+  const [now, setNow] = createSignal(Date.now());
 
   let lastLoad = 0;
   let pending: ReturnType<typeof setTimeout> | undefined;
@@ -103,7 +104,7 @@ export default function Overview() {
     } else if (!events()) {
       setEventsError(toApiError(evs.reason));
     }
-    setNow(serverNow());
+    setNow(Date.now());
   }
 
   function retry() {
@@ -135,7 +136,7 @@ export default function Overview() {
   }
   document.addEventListener("visibilitychange", onVisibilityChange);
 
-  const clock = setInterval(() => setNow(serverNow()), 30_000);
+  const clock = setInterval(() => setNow(Date.now()), 30_000);
   onCleanup(() => {
     clearInterval(clock);
     clearInterval(refresh);
@@ -336,7 +337,7 @@ export default function Overview() {
                     return (
                       <li class="ov-recent-row">
                         <time class="ov-time" datetime={e.at}>
-                          {relativeTime(e.at, now())}
+                          {relativeTime(e.at, toServerTime(now()))}
                         </time>
                         <span class="ov-recent-text">
                           <span>{r().text}</span>

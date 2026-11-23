@@ -117,12 +117,12 @@ describe("startup", () => {
 describe("autocomplete", () => {
   const ac = (label: string) => screen.getByLabelText(label).getAttribute("autocomplete");
 
-  it("is off in the first start form, except new-password for the new passwords", async () => {
+  it("is off in the first start form, except for the account (for password managers)", async () => {
     routes = { "GET /session": freshServer };
     start("/admin/setup");
     await screen.findByRole("heading", { name: "Welcome to Yomi" });
     expect(ac("Server name")).toBe("off");
-    expect(ac("Username")).toBe("off");
+    expect(ac("Username")).toBe("username");
     expect(ac("Password")).toBe("new-password");
     expect(ac("Repeat password")).toBe("new-password");
   });
@@ -135,10 +135,10 @@ describe("autocomplete", () => {
     expect(ac("Password")).toBe("current-password");
   });
 
-  it("is off for the current password when changing it; new-password for the new ones", async () => {
+  it("helps password managers when changing the password", async () => {
     start("/admin/account");
     await screen.findByRole("heading", { name: "My account" });
-    expect(ac("Current password")).toBe("off");
+    expect(ac("Current password")).toBe("current-password");
     expect(ac("New password")).toBe("new-password");
     expect(ac("Repeat new password")).toBe("new-password");
   });
@@ -160,7 +160,8 @@ describe("first start", () => {
     await user.type(screen.getByLabelText("Repeat password"), "geheim123");
     await user.click(screen.getByRole("button", { name: "Create account and continue" }));
     await at("/admin/setup/library");
-    expect(called("POST", "/setup")[0].body).toEqual({ serverName: "Yomi", username: "jesse", password: "geheim123" });
+    // The language sets the rating country and the default household's name.
+    expect(called("POST", "/setup")[0].body).toEqual({ serverName: "Yomi", username: "jesse", password: "geheim123", language: "en" });
   });
 
   it("checks the password before calling the server", async () => {

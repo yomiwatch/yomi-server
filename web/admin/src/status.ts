@@ -149,6 +149,9 @@ export function resetStatus(): void {
   generation++;
   current = undefined;
   again = false;
+  // The dropped request would have scheduled the next poll: do that here
+  // (nothing happens without a screen that uses the status).
+  schedule();
   setStatus(undefined);
   setError(undefined);
 }

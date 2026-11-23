@@ -197,6 +197,22 @@ describe("useStatus", () => {
     expect(latestStatus()).toEqual(idle);
   });
 
+  it("goes on polling after a reset while a screen still uses the status", async () => {
+    let answer!: (r: Response) => void;
+    vi.stubGlobal("fetch", () => {
+      polls++;
+      return new Promise<Response>((r) => (answer = r));
+    });
+    subscribe();
+    await flush();
+    resetStatus();
+    answer(new Response(JSON.stringify(idle), { status: 200 }));
+    await flush();
+    expect(polls).toBe(1);
+    await vi.advanceTimersByTimeAsync(idleIntervalMs);
+    expect(polls).toBe(2);
+  });
+
   it("takes the server's clock from now", async () => {
     vi.setSystemTime(Date.parse("2026-11-24T12:00:00Z"));
     reply = { ...idle, now: "2026-11-24T11:00:00Z" };

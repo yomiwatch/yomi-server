@@ -483,10 +483,11 @@
 }
 
 /* One focus indicator for text fields and selects: the border turns accent
-   and thickens inward (an inset ring, so nothing moves); no outline next to
-   it. After the invalid rule, so a field with an error shows its focus too. */
+   and thickens inward (an inset ring, so nothing moves); no visible outline
+   next to it. The outline is transparent, not none: forced-colors mode drops
+   the box-shadow but draws the outline. After the invalid rule, so a field with an error shows its focus too. */
 .input:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
   border-color: var(--accent);
   box-shadow: inset 0 0 0 1px var(--accent);
 }
@@ -756,9 +757,9 @@
   border-color: #f87171;
 }
 
-/* Like .input: one indicator, no outline. */
+/* Like .input: one indicator, a transparent outline for forced colors. */
 .code-box:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
   border-color: var(--accent);
   box-shadow: inset 0 0 0 1px var(--accent);
 }
