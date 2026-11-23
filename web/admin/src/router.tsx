@@ -5,12 +5,10 @@ import { auth, loadError, refreshAuth, rememberPath, takeRememberedPath, type Au
 import AuthFrame from "./components/AuthFrame";
 import Button from "./components/Button";
 import ErrorText from "./components/ErrorText";
-import type { NavKey } from "./components/Nav";
 import Spinner from "./components/Spinner";
 import { errorText, t } from "./i18n";
 import Account from "./pages/Account";
 import Administrators from "./pages/Administrators";
-import AppPage from "./pages/AppPage";
 import Devices from "./pages/Devices";
 import ForcePassword from "./pages/ForcePassword";
 import Libraries from "./pages/Libraries";
@@ -18,6 +16,7 @@ import Overview from "./pages/Overview";
 import Profiles from "./pages/Profiles";
 import SetupAccount from "./pages/SetupAccount";
 import SetupLibrary from "./pages/SetupLibrary";
+import Settings from "./pages/Settings";
 import SetupTv from "./pages/SetupTv";
 import SignIn from "./pages/SignIn";
 
@@ -106,15 +105,6 @@ function Guard(props: RouteSectionProps) {
 }
 
 /** A section of a later task: the page frame with its title for now. */
-function Placeholder(props: { nav: Exclude<NavKey, "account"> }) {
-  return (
-    <AppPage nav={props.nav}>
-      <header class="page-header">
-        <h1>{t(`nav.${props.nav}`)}</h1>
-      </header>
-    </AppPage>
-  );
-}
 
 export default function AppRouter() {
   return (
@@ -129,7 +119,7 @@ export default function AppRouter() {
       <Route path="/profiles" component={Profiles} />
       <Route path="/administrators" component={Administrators} />
       <Route path="/devices" component={Devices} />
-      <Route path="/settings" component={() => <Placeholder nav="settings" />} />
+      <Route path="/settings" component={Settings} />
       <Route path="/account" component={Account} />
       <Route path="*" component={() => <Navigate href="/" />} />
     </Router>

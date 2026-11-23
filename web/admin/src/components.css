@@ -2224,5 +2224,142 @@
   .temp-password {
     flex-direction: column;
     align-items: stretch;
+/* --- settings --- */
+
+.settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.settings-row {
+  align-items: flex-start;
+}
+
+.settings-max {
+  flex: 1 1 200px;
+}
+
+.settings-save {
+  justify-content: flex-end;
+}
+
+.settings-note {
+  margin: 0;
+  font-size: 14px;
+  color: var(--soft);
+}
+
+.settings-attribution {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.settings-detail {
+  font-size: 13px;
+  color: var(--muted);
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+}
+
+/* A radio choice with a title and a hint. */
+.radio-group {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.radio-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.radio-row input {
+  width: 18px;
+  height: 18px;
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+  flex: 0 0 auto;
+}
+
+.radio-row input:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.radio-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.radio-title {
+  font-weight: 600;
+}
+
+.radio-hint {
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.radio-indent {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-left: 30px;
+}
+
+.settings-status {
+  display: grid;
+  grid-template-columns: 140px minmax(0, 1fr);
+  gap: 10px 16px;
+  margin: 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  font-size: 15px;
+}
+
+.settings-status dt {
+  color: var(--muted);
+}
+
+.settings-status dd {
+  margin: 0;
+  min-width: 0;
+}
+
+.settings-status-value {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-code {
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+}
+
+.settings-error {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+@media (max-width: 759.98px) {
+  .radio-indent {
+    padding-left: 0;
+  }
+
+  .settings-status {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+
+  .settings-status dd + dt {
+    margin-top: 8px;
   }
 }
