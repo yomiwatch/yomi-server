@@ -12,6 +12,8 @@ export interface ConfirmDialogProps {
   title: string;
   message: string;
   confirmLabel: string;
+  /** The label of the button that backs out (default "Cancel"). */
+  cancelLabel?: string;
   /** Red confirm button (delete, unpair, sign out everywhere). */
   danger?: boolean;
   /** Shows progress on the confirm button and blocks a second confirm. */
@@ -31,7 +33,7 @@ export default function ConfirmDialog(props: ConfirmDialogProps) {
       footer={
         <>
           <Button variant="secondary" data-autofocus onClick={() => props.onClose()}>
-            {t("common.cancel")}
+            {props.cancelLabel ?? t("common.cancel")}
           </Button>
           <Button
             variant={props.danger ? "danger" : "primary"}

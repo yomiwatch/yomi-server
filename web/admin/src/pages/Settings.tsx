@@ -3,12 +3,14 @@
 // pairing service section saves on its own (it takes effect after a
 // restart) and shows the Yomi Connect status from GET /status. A custom URL
 // from YOMI_CUSTOM_URL wins over the setting and is shown read-only.
-import { createSignal, onMount, Show, type JSX } from "solid-js";
+// Leaving the page with unsaved input asks first (DiscardGuard).
+import { createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { api, ApiError, toApiError } from "../api/client";
 import type { HardwareKind, HardwareResult, Settings as SettingsData, StatusConnect } from "../api/types";
 import { setServerName } from "../auth";
 import Button from "../components/Button";
 import ConfirmDialog from "../components/ConfirmDialog";
+import { createDiscardGuard } from "../components/DiscardGuard";
 import ErrorText from "../components/ErrorText";
 import Field from "../components/Field";
 import Select from "../components/Select";
@@ -155,6 +157,18 @@ export default function Settings() {
     return c;
   }
 
+  /** Input that Save or Save address would still send. */
+  const dirty = () => {
+    const s = settings();
+    if (!s) return false;
+    const c = changes(s);
+    if (!c || Object.keys(c).length > 0) return true;
+    if (tmdbChoice() !== (s.hasOwnTmdbKey ? "own" : "default")) return true;
+    if (addressFromEnv()) return false;
+    return (ownAddress() ? customUrl().trim() : "") !== s.customUrl;
+  };
+  const guard = createDiscardGuard(dirty);
+
   const save = createAction(async (c: SettingsChanges) => {
     const s = await api<SettingsData>("PUT", "/settings", c);
     fill(s);
@@ -238,8 +252,15 @@ export default function Settings() {
     return t(`settings.tmdbSource.${src === "" ? "none" : src}`);
   };
 
+  // Leaving the page stops a hardware test that is still running.
+  const hardwareAbort = new AbortController();
+  onCleanup(() => hardwareAbort.abort());
+
   const hardwareTest = createAction(async () => {
-    const r = await api<HardwareResult>("POST", "/hardware/test", undefined, { timeoutMs: hardwareTestTimeoutMs });
+    const r = await api<HardwareResult>("POST", "/hardware/test", undefined, {
+      timeoutMs: hardwareTestTimeoutMs,
+      signal: hardwareAbort.signal,
+    });
     setTestedKind(r.kind);
     void refreshStatus();
     return r;
@@ -608,6 +629,7 @@ export default function Settings() {
         onConfirm={() => void removeKey.run()}
         onClose={closeRemove}
       />
+      {guard.confirm}
     </AppPage>
   );
 }

@@ -1,5 +1,5 @@
 // Form helpers.
-import { createSignal, type Accessor } from "solid-js";
+import { createSignal, getOwner, onCleanup, type Accessor } from "solid-js";
 import { ApiError, toApiError } from "./api/client";
 
 export interface Action<A extends unknown[], R> {
@@ -20,12 +20,15 @@ export interface Action<A extends unknown[], R> {
  * Wraps an async call (usually `api(...)`) for a form or button: calls made
  * while one is pending are ignored (no double submit), and a failure is kept
  * in `error` as an ApiError (show it with `errorText`) instead of throwing,
- * so the form keeps its input.
+ * so the form keeps its input. Once the owner (the component) is disposed,
+ * a run that ends later changes no state.
  */
 export function createAction<A extends unknown[], R>(fn: (...a: A) => Promise<R>): Action<A, R> {
   const [pending, setPending] = createSignal(false);
   const [error, setError] = createSignal<ApiError>();
   let running = false;
+  let disposed = false;
+  if (getOwner()) onCleanup(() => (disposed = true));
 
   async function run(...a: A): Promise<R | undefined> {
     if (running) return undefined;
@@ -35,11 +38,11 @@ export function createAction<A extends unknown[], R>(fn: (...a: A) => Promise<R>
     try {
       return await fn(...a);
     } catch (e) {
-      setError(toApiError(e));
+      if (!disposed) setError(toApiError(e));
       return undefined;
     } finally {
       running = false;
-      setPending(false);
+      if (!disposed) setPending(false);
     }
   }
 

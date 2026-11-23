@@ -1,12 +1,14 @@
 // "Change" a paired device: its name and (with more than one household) its
 // household → PUT /devices/{id} with only the fields that changed. Moving a
 // TV ends the sessions of the old household's profiles on it at once (the
-// hint says so). Mount it while it should be open (it reads `device` once).
+// hint says so). Closing it with unsaved input asks first.
+// Mount it while it should be open (it reads `device` once).
 import { createSignal, createUniqueId, Show } from "solid-js";
 import { api } from "../api/client";
 import type { Device, Household } from "../api/types";
 import Button from "../components/Button";
 import Dialog from "../components/Dialog";
+import { createDiscardGuard } from "../components/DiscardGuard";
 import ErrorText from "../components/ErrorText";
 import Field from "../components/Field";
 import Select from "../components/Select";
@@ -30,6 +32,8 @@ export default function DeviceDialog(props: DeviceDialogProps) {
   const [household, setHousehold] = createSignal(String(device.householdId));
   const [nameCheck, setNameCheck] = createSignal<string>();
   const formId = createUniqueId();
+  const dirty = () => name().trim() !== device.name || Number(household()) !== device.householdId;
+  const guard = createDiscardGuard(dirty, () => props.onClose());
 
   const save = createAction((body: { name?: string; householdId?: number }) =>
     api<Device>("PUT", `/devices/${device.id}`, body).then(() => true),
@@ -65,10 +69,10 @@ export default function DeviceDialog(props: DeviceDialogProps) {
     <Dialog
       open
       title={t("devices.dialogTitle")}
-      onClose={() => props.onClose()}
+      onClose={guard.close}
       footer={
         <>
-          <Button variant="secondary" onClick={() => props.onClose()}>
+          <Button variant="secondary" onClick={guard.close}>
             {t("common.cancel")}
           </Button>
           <Button variant="primary" type="submit" form={formId} busy={save.pending()}>
@@ -103,6 +107,7 @@ export default function DeviceDialog(props: DeviceDialogProps) {
         </Show>
         <ErrorText>{otherError()}</ErrorText>
       </form>
+      {guard.confirm}
     </Dialog>
   );
 }

@@ -9,6 +9,11 @@ export type Method = "GET" | "POST" | "PUT" | "DELETE";
 export interface ApiOptions {
   /** Give up after this many ms with ApiError `timeout` (default 30 s). */
   timeoutMs?: number;
+  /**
+   * Aborting it stops the call with ApiError `aborted` (e.g. when the page
+   * that started a slow call goes away).
+   */
+  signal?: AbortSignal;
 }
 
 /** Default time limit of one API call. */
@@ -17,7 +22,8 @@ export const defaultTimeoutMs = 30_000;
 /**
  * An error from the admin API (`{error, code}`), or one the client made up:
  * `network_error` (status 0, server unreachable), `timeout` (status 0, no
- * answer within the call's timeout) and `unexpected_response`
+ * answer within the call's timeout), `aborted` (status 0, stopped through
+ * `options.signal`) and `unexpected_response`
  * (a reply that is not the expected JSON, e.g. from a proxy). `message` is
  * the server's English text; show `errorText(err)` from i18n instead.
  */
@@ -68,12 +74,19 @@ function isAuthError(err: ApiError): boolean {
  * JSON, or `undefined` for 204 / an empty body; rejects with an ApiError.
  * A call that takes longer than `options.timeoutMs` (default 30 s) is
  * aborted with code `timeout`; pass more for slow calls (hardware test).
+ * Aborting `options.signal` rejects with code `aborted`.
  */
 export async function api<T>(method: Method, path: string, body?: unknown, options?: ApiOptions): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json" };
   if (method !== "GET") headers["Content-Type"] = "application/json";
 
+  const callerSignal = options?.signal;
+  const aborted = () => new ApiError(0, "aborted", "the request was cancelled");
+  if (callerSignal?.aborted) throw aborted();
+
   const controller = new AbortController();
+  const onCallerAbort = () => controller.abort();
+  callerSignal?.addEventListener("abort", onCallerAbort);
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
@@ -93,9 +106,11 @@ export async function api<T>(method: Method, path: string, body?: unknown, optio
     text = res.status === 204 ? "" : await res.text();
   } catch (e) {
     if (timedOut) throw new ApiError(0, "timeout", "the server did not answer in time");
+    if (callerSignal?.aborted) throw aborted();
     throw new ApiError(0, "network_error", e instanceof Error ? e.message : "network error");
   } finally {
     clearTimeout(timer);
+    callerSignal?.removeEventListener("abort", onCallerAbort);
   }
 
   let data: unknown;

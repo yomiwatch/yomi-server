@@ -394,3 +394,64 @@ describe("Libraries", () => {
     expect(screen.getByRole("heading", { name: "Zonder leeftijdskeuring" })).toBeTruthy();
   });
 });
+
+describe("Libraries unsaved changes", () => {
+  it("asks before discarding a picked match", async () => {
+    const user = userEvent.setup();
+    start();
+    const unrec = await screen.findByRole("region", { name: "Unrecognized" });
+    await user.click(await within(unrec).findByRole("button", { name: "Match manually" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit title" });
+    await user.click(await within(dialog).findByRole("button", { name: /Fight Club/ }));
+    await user.keyboard("{Escape}");
+    const ask = await screen.findByRole("dialog", { name: "Discard changes?" });
+    await user.click(within(ask).getByRole("button", { name: "Discard" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(calls).not.toContain("POST /items/12/assign");
+  });
+
+  it("drops ?item after discarding a picked match of a deep-linked title", async () => {
+    const user = userEvent.setup();
+    start("/admin/libraries?item=12#unmatched");
+    const dialog = await screen.findByRole("dialog", { name: "Edit title" });
+    await user.click(await within(dialog).findByRole("button", { name: /Fight Club/ }));
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    const ask = await screen.findByRole("dialog", { name: "Discard changes?" });
+    await user.click(within(ask).getByRole("button", { name: "Discard" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(window.location.search).toBe(""));
+    expect(window.location.pathname).toBe("/admin/libraries");
+  });
+
+  it("closes the title dialog at once when nothing changed", async () => {
+    const user = userEvent.setup();
+    start();
+    const unrec = await screen.findByRole("region", { name: "Unrecognized" });
+    await user.click(await within(unrec).findByRole("button", { name: "Match manually" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit title" });
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("asks before discarding a changed library folder", async () => {
+    start();
+    const films = await screen.findByRole("region", { name: "Movies (films)" });
+    fireEvent.click(within(films).getByRole("button", { name: "Edit" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit library" });
+    fireEvent.input(within(dialog).getByRole("textbox", { name: "Folder" }), { target: { value: "/media/andere" } });
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    const ask = await screen.findByRole("dialog", { name: "Discard changes?" });
+    fireEvent.click(within(ask).getByRole("button", { name: "Keep editing" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Discard changes?" })).toBeNull());
+    expect((within(dialog).getByRole("textbox", { name: "Folder" }) as HTMLInputElement).value).toBe("/media/andere");
+  });
+
+  it("closes the library dialog at once when nothing changed", async () => {
+    start();
+    const films = await screen.findByRole("region", { name: "Movies (films)" });
+    fireEvent.click(within(films).getByRole("button", { name: "Edit" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit library" });
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+});

@@ -7,6 +7,7 @@
 // (maxAge null = no limit). The PIN is changed at once, outside Save:
 // switching it on or "Change PIN" opens PinDialog, switching it off asks
 // first and then sends DELETE /profiles/{id}/pin. "Delete" asks first.
+// Closing it with input that Save would still send asks first.
 // Mount it while it should be open (it reads `existing` once).
 import { createSignal, createUniqueId, For, Show } from "solid-js";
 import { api } from "../api/client";
@@ -15,6 +16,7 @@ import { colorHex, firstFreeColor, profileColors, type ColorKey } from "../color
 import Button from "../components/Button";
 import ConfirmDialog from "../components/ConfirmDialog";
 import Dialog from "../components/Dialog";
+import { createDiscardGuard } from "../components/DiscardGuard";
 import ErrorText from "../components/ErrorText";
 import Field from "../components/Field";
 import Select from "../components/Select";
@@ -177,6 +179,19 @@ export default function ProfileDialog(props: ProfileDialogProps) {
     return b;
   }
 
+  /** Input that Save would still send (PIN changes of a profile are saved at once). */
+  const dirty = () => {
+    if (existing) return Object.keys(body()).length > 0;
+    return (
+      name().trim() !== "" ||
+      householdId() !== start.householdId ||
+      maxAge() !== start.maxAge ||
+      color() !== start.color ||
+      pinOn()
+    );
+  };
+  const guard = createDiscardGuard(dirty, () => props.onClose());
+
   async function submit(e?: Event) {
     e?.preventDefault();
     const nameProblem = name().trim() === "" ? t("errors.profile_name_required") : undefined;
@@ -217,7 +232,7 @@ export default function ProfileDialog(props: ProfileDialogProps) {
       <Dialog
         open
         title={existing ? t("profileDialog.editTitle") : t("profiles.add")}
-        onClose={() => props.onClose()}
+        onClose={guard.close}
         footer={
           <>
             <Show when={existing}>
@@ -226,7 +241,7 @@ export default function ProfileDialog(props: ProfileDialogProps) {
               </Button>
               <span class="spacer" />
             </Show>
-            <Button variant="secondary" onClick={() => props.onClose()}>
+            <Button variant="secondary" onClick={guard.close}>
               {t("common.cancel")}
             </Button>
             <Button variant="primary" type="submit" form={formId} busy={save.pending()}>
@@ -356,6 +371,7 @@ export default function ProfileDialog(props: ProfileDialogProps) {
           });
         }}
       />
+      {guard.confirm}
     </>
   );
 }

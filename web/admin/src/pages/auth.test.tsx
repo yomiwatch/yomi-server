@@ -2,9 +2,10 @@ import { cleanup, render, screen, waitFor, within } from "@solidjs/testing-libra
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
-import { safeAppPath } from "../auth";
+import { forgetServerInfo, safeAppPath } from "../auth";
 import { resetPageFocus } from "../components/page";
 import { setLang } from "../i18n";
+import { refreshStatus } from "../status";
 import type { Admin, Session } from "../api/types";
 
 type Reply = [number, unknown?];
@@ -64,6 +65,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  forgetServerInfo();
   setLang("en");
   localStorage.clear();
   resetPageFocus();
@@ -349,12 +351,63 @@ describe("my account", () => {
     expect(screen.queryByText("Chrome on Mac")).toBeNull();
   });
 
-  it("signs out one other session", async () => {
+  it("signs out one other session after confirming", async () => {
+    routes["DELETE /me/sessions/8"] = () => {
+      routes["GET /me/sessions"] = () => [200, [sessions[0]]];
+      return [204];
+    };
+    const user = start("/admin/account");
+    await screen.findByText("Safari on iPhone");
+    await user.click(screen.getByRole("button", { name: "Sign out Safari on iPhone" }));
+    const dialog = await screen.findByRole("dialog", { name: "Sign out Safari on iPhone?" });
+    expect(called("DELETE", "/me/sessions/8")).toHaveLength(0);
+    await user.click(within(dialog).getByRole("button", { name: "Sign out" }));
+    await waitFor(() => expect(called("DELETE", "/me/sessions/8")).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("Safari on iPhone")).toBeNull());
+  });
+
+  it("keeps the session when signing it out is cancelled", async () => {
     routes["DELETE /me/sessions/8"] = () => [204];
     const user = start("/admin/account");
     await screen.findByText("Safari on iPhone");
     await user.click(screen.getByRole("button", { name: "Sign out Safari on iPhone" }));
-    await waitFor(() => expect(called("DELETE", "/me/sessions/8")).toHaveLength(1));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(called("DELETE", "/me/sessions/8")).toHaveLength(0);
+  });
+
+  it("shows a failed sign-out of one session in the confirmation", async () => {
+    routes["DELETE /me/sessions/8"] = () => [500, { error: "boom", code: "internal_error" }];
+    const user = start("/admin/account");
+    await screen.findByText("Safari on iPhone");
+    await user.click(screen.getByRole("button", { name: "Sign out Safari on iPhone" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Sign out" }));
+    expect(await within(dialog).findByRole("alert")).toBeTruthy();
+  });
+
+  it("shows a failed session list with a retry", async () => {
+    routes["GET /me/sessions"] = () => [500, { error: "boom", code: "internal_error" }];
+    const user = start("/admin/account");
+    await screen.findByRole("heading", { name: "My account" });
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.queryByText("Chrome on Mac")).toBeNull();
+    routes["GET /me/sessions"] = () => [200, sessions];
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Chrome on Mac")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("sets the page language on <html> when the language is switched", async () => {
+    const user = start("/admin/account");
+    await screen.findByRole("heading", { name: "My account" });
+    expect(document.documentElement.lang).toBe("en");
+    await user.selectOptions(screen.getByLabelText("Language of the admin pages"), "nl");
+    await waitFor(() => expect(document.documentElement.lang).toBe("nl"));
+    await user.selectOptions(screen.getByLabelText("Taal van het beheer"), "en");
+    await waitFor(() => expect(document.documentElement.lang).toBe("en"));
   });
 
   it("changes the password with client-side checks first", async () => {
@@ -389,5 +442,41 @@ describe("my account", () => {
     await user.click(within(main).getByRole("button", { name: "Sign out" }));
     await at("/admin/signin");
     expect(called("POST", "/logout")).toHaveLength(1);
+  });
+});
+
+describe("server name in the navigation", () => {
+  const navServer = () => document.querySelector(".nav-server")?.firstElementChild?.textContent;
+
+  it("shows Yomi when the settings can't be loaded and retries on the next page", async () => {
+    routes["GET /settings"] = () => [500, { error: "boom", code: "internal_error" }];
+    const user = start("/admin/account");
+    await screen.findByRole("heading", { name: "My account" });
+    await waitFor(() => expect(called("GET", "/settings")).toHaveLength(1));
+    await waitFor(() => expect(navServer()).toBe("Yomi"));
+    routes["GET /settings"] = () => [200, { serverName: "Thuisserver", onboardingDone: true }];
+    await user.click(screen.getByRole("link", { name: "Administrators" }));
+    await waitFor(() => expect(navServer()).toBe("Thuisserver"));
+  });
+
+  it("retries the server name on the next status poll", async () => {
+    routes["GET /settings"] = () => [500, { error: "boom", code: "internal_error" }];
+    start("/admin/settings");
+    await screen.findByRole("heading", { name: "Settings" });
+    await waitFor(() => expect(navServer()).toBe("Yomi"));
+    const before = called("GET", "/settings").length;
+    routes["GET /settings"] = () => [200, { serverName: "Thuisserver", onboardingDone: true }];
+    routes["GET /status"] = () => [200, { version: "1.2.4" }];
+    await refreshStatus();
+    await waitFor(() => expect(navServer()).toBe("Thuisserver"));
+    expect(called("GET", "/settings").length).toBeGreaterThan(before);
+  });
+
+  it("does not load the server name again once it is known", async () => {
+    const user = start("/admin/account");
+    await waitFor(() => expect(navServer()).toBe("Thuisserver"));
+    await user.click(screen.getByRole("link", { name: "Administrators" }));
+    await screen.findByRole("heading", { name: "Administrators" });
+    expect(called("GET", "/settings")).toHaveLength(1);
   });
 });
