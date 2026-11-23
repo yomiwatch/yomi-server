@@ -6,11 +6,15 @@ package adminui
 
 import (
 	"bytes"
+	"compress/gzip"
 	"embed"
 	"io/fs"
+	"mime"
 	"net/http"
 	"path"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -42,6 +46,19 @@ func Handler() http.Handler {
 }
 
 func newHandler(fsys fs.FS) http.Handler {
+	gz := &gzipCache{m: map[string][]byte{}}
+	serveFile := func(w http.ResponseWriter, r *http.Request, fsys fs.FS, name, cacheControl string) {
+		serveFileGzip(w, r, fsys, name, cacheControl, gz)
+	}
+	serveAsset := func(w http.ResponseWriter, r *http.Request, fsys fs.FS, rel string) {
+		// No cleaning: "assets/../index.html" is not a valid fs path and is
+		// refused rather than resolved.
+		if !fs.ValidPath(rel) || path.Dir(rel) == "." {
+			http.NotFound(w, r)
+			return
+		}
+		serveFile(w, r, fsys, rel, "public, max-age=31536000, immutable")
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Content-Security-Policy", csp)
@@ -75,26 +92,87 @@ func newHandler(fsys fs.FS) http.Handler {
 	})
 }
 
-func serveAsset(w http.ResponseWriter, r *http.Request, fsys fs.FS, rel string) {
-	// No cleaning: "assets/../index.html" is not a valid fs path and is
-	// refused rather than resolved.
-	if !fs.ValidPath(rel) || path.Dir(rel) == "." {
-		http.NotFound(w, r)
-		return
-	}
-	serveFile(w, r, fsys, rel, "public, max-age=31536000, immutable")
+// compressible are the text formats sent gzipped when the browser accepts
+// it; fonts and images are already compressed.
+var compressible = map[string]bool{
+	".html": true, ".js": true, ".mjs": true, ".css": true, ".svg": true,
+	".json": true, ".map": true, ".txt": true, ".webmanifest": true,
 }
 
-func serveFile(w http.ResponseWriter, r *http.Request, fsys fs.FS, name, cacheControl string) {
+// minGzipSize: smaller files are not worth compressing.
+const minGzipSize = 1024
+
+// gzipCache holds the gzipped form of each embedded file, made on the
+// first request (the files never change while the server runs).
+type gzipCache struct {
+	mu sync.Mutex
+	m  map[string][]byte
+}
+
+func (c *gzipCache) get(name string, b []byte) []byte {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if z, ok := c.m[name]; ok {
+		return z
+	}
+	var buf bytes.Buffer
+	zw, _ := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+	zw.Write(b)
+	zw.Close()
+	c.m[name] = buf.Bytes()
+	return c.m[name]
+}
+
+// acceptsGzip reports whether Accept-Encoding allows gzip (q > 0).
+func acceptsGzip(r *http.Request) bool {
+	for _, part := range strings.Split(strings.Join(r.Header.Values("Accept-Encoding"), ","), ",") {
+		coding, params, _ := strings.Cut(strings.TrimSpace(part), ";")
+		if c := strings.ToLower(strings.TrimSpace(coding)); c != "gzip" && c != "*" {
+			continue
+		}
+		q := 1.0
+		for _, p := range strings.Split(params, ";") {
+			if k, v, ok := strings.Cut(strings.TrimSpace(p), "="); ok && strings.EqualFold(strings.TrimSpace(k), "q") {
+				if f, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil {
+					q = f
+				}
+			}
+		}
+		return q > 0
+	}
+	return false
+}
+
+// serveFileGzip serves name from fsys; text formats gzipped (from gz)
+// when the browser accepts that, always with Vary: Accept-Encoding.
+func serveFileGzip(w http.ResponseWriter, r *http.Request, fsys fs.FS, name, cacheControl string, gz *gzipCache) {
 	b, err := fs.ReadFile(fsys, name)
 	if err != nil {
 		// A directory or a missing file.
 		http.NotFound(w, r)
 		return
 	}
-	w.Header().Set("Cache-Control", cacheControl)
+	h := w.Header()
+	h.Set("Cache-Control", cacheControl)
+	if compressible[path.Ext(name)] {
+		h.Set("Vary", "Accept-Encoding")
+		if len(b) >= minGzipSize && acceptsGzip(r) {
+			// The type of the file, not of the gzip data ServeContent would
+			// otherwise sniff.
+			if ct := mimeType(name); ct != "" {
+				h.Set("Content-Type", ct)
+			}
+			h.Set("Content-Encoding", "gzip")
+			b = gz.get(name, b)
+		}
+	}
 	// ServeContent sets Content-Type from the extension, handles Range
 	// and HEAD. The zero modtime leaves out Last-Modified: the embedded
 	// files have none.
 	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(b))
+}
+
+// mimeType is the Content-Type for name's extension ("" when unknown).
+func mimeType(name string) string {
+	return mime.TypeByExtension(path.Ext(name))
 }
