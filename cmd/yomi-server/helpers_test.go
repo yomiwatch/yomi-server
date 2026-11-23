@@ -448,3 +448,21 @@ func TestServeErrorPortInUse(t *testing.T) {
 		t.Errorf("other errors stay as they are, got %v", got)
 	}
 }
+
+type resumingScanner struct {
+	*fakeScanner
+	resumed int
+}
+
+func (r *resumingScanner) ResumeRatingRefetch() { r.resumed++ }
+
+// After the loop's enrichment an unfinished re-fetch of ratings resumes.
+func TestScanAllResumesRatingRefetch(t *testing.T) {
+	d := testDB(t)
+	addLibraries(t, d)
+	sc := &resumingScanner{fakeScanner: &fakeScanner{}}
+	scanAll(context.Background(), d, sc, &fakeMatcher{}, nil, slog.New(slog.DiscardHandler))
+	if sc.resumed != 1 {
+		t.Fatalf("resumed %d times, want 1", sc.resumed)
+	}
+}

@@ -75,6 +75,7 @@ func (a *API) AdminHandler() http.Handler {
 	mux.Handle("GET "+p+"/items", auth(a.listAdminItems))
 	mux.Handle("GET "+p+"/items/{id}", auth(a.getAdminItem))
 	mux.Handle("PUT "+p+"/items/{id}/rating", auth(a.setItemRating))
+	mux.Handle("GET "+p+"/rating-systems", auth(a.listRatingSystems))
 
 	mux.Handle("GET "+p+"/households", auth(a.listHouseholds))
 	mux.Handle("POST "+p+"/households", auth(a.createHousehold))
@@ -293,6 +294,7 @@ func (a *API) setup(w http.ResponseWriter, r *http.Request) {
 		ServerName string `json:"serverName"`
 		Username   string `json:"username"`
 		Password   string `json:"password"`
+		Language   string `json:"language"` // the admin UI's language; see setupLanguage
 	}
 	if !decode(w, r, &body) {
 		return
@@ -316,6 +318,10 @@ func (a *API) setup(w http.ResponseWriter, r *http.Request) {
 	}
 	// Only the setup that created the administrator sets the name.
 	if err := a.setSetting(r.Context(), "server_name", name); err != nil {
+		a.internal(w, err)
+		return
+	}
+	if err := a.applySetupLanguage(r.Context(), setupLanguage(body.Language, r)); err != nil {
 		a.internal(w, err)
 		return
 	}

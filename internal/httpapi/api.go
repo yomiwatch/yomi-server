@@ -102,7 +102,7 @@ type freeSpaceChecker interface {
 // Scanner scans libraries (scan.Scanner).
 type Scanner interface {
 	ScanLibrary(ctx context.Context, libraryID int64) (scan.Result, error)
-	Progress() map[int64]float64
+	Progress() map[int64]scan.Progress
 }
 
 // Matcher matches items to TMDB (tmdb.Matcher).
@@ -110,6 +110,12 @@ type Matcher interface {
 	EnrichPending(ctx context.Context, force bool) (tmdb.EnrichResult, error)
 	Assign(ctx context.Context, itemID, tmdbID int64) error
 	BackfillRatings(ctx context.Context, limit int) (int, error)
+	// RefetchRatings looks up the ratings of the matched titles after id
+	// after again (after the rating country changed), calling save with
+	// the resume point after each batch.
+	RefetchRatings(ctx context.Context, after int64, save func(after int64) error) (int, error)
+	// RefetchProgress reports the current (or last) RefetchRatings run.
+	RefetchProgress() (done, total int, running bool)
 	// Progress reports the current (or last) EnrichPending run.
 	Progress() (done, total int, running bool)
 }
@@ -207,9 +213,18 @@ type API struct {
 	// scans holds the stop function of every library being scanned now
 	// (admin scans and loop scans); see claimScan.
 	scans map[int64]context.CancelCauseFunc
+	// matching holds the libraries whose admin scan is done and that wait
+	// for the TMDB enrichment that follows it (phase "matching").
+	matching map[int64]bool
 	// counts and countsAt cache the title counts for GET /status.
 	counts   catalog.Counts
 	countsAt time.Time
+
+	// refetchCancel stops the running re-fetch of ratings (nil: none) and
+	// refetchGen counts re-fetches; see refetchRatings.
+	refetchMu     sync.Mutex
+	refetchCancel context.CancelFunc
+	refetchGen    int
 
 	bg sync.WaitGroup
 }
@@ -265,6 +280,7 @@ func New(cfg Config) *API {
 		hardware:      cfg.Hardware,
 		plays:         map[string]*playRecord{},
 		scans:         map[int64]context.CancelCauseFunc{},
+		matching:      map[int64]bool{},
 	}
 	a.hardwarePending, a.addr = cfg.HardwarePending, ad
 	return a

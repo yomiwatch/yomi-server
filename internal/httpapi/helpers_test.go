@@ -189,6 +189,8 @@ type fakeScanner struct {
 	scanned []int64
 	// scan, when set, does the scan instead (for example to add items).
 	scan func(ctx context.Context, id int64) (scan.Result, error)
+	// progress is what Progress reports.
+	progress map[int64]scan.Progress
 }
 
 func (s *fakeScanner) ScanLibrary(ctx context.Context, id int64) (scan.Result, error) {
@@ -201,7 +203,28 @@ func (s *fakeScanner) ScanLibrary(ctx context.Context, id int64) (scan.Result, e
 	}
 	return scan.Result{Added: 1}, nil
 }
-func (s *fakeScanner) Progress() map[int64]float64 { return map[int64]float64{} }
+func (s *fakeScanner) Progress() map[int64]scan.Progress {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := map[int64]scan.Progress{}
+	for k, v := range s.progress {
+		out[k] = v
+	}
+	return out
+}
+
+func (s *fakeScanner) setProgress(lib int64, p *scan.Progress) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.progress == nil {
+		s.progress = map[int64]scan.Progress{}
+	}
+	if p == nil {
+		delete(s.progress, lib)
+	} else {
+		s.progress[lib] = *p
+	}
+}
 
 type fakeMatcher struct {
 	mu            sync.Mutex
@@ -215,6 +238,31 @@ type fakeMatcher struct {
 	progRunning         bool
 	// enrichHook, when set, runs inside EnrichPending.
 	enrichHook func(ctx context.Context)
+	// refetched counts RefetchRatings calls; refetchHook, when set, runs
+	// inside it and gives its error.
+	refetched    int
+	refetchAfter []int64 // the after of each call
+	refetchHook  func(ctx context.Context, after int64, save func(int64) error) error
+}
+
+func (m *fakeMatcher) RefetchRatings(ctx context.Context, after int64, save func(int64) error) (int, error) {
+	m.mu.Lock()
+	m.refetched++
+	m.refetchAfter = append(m.refetchAfter, after)
+	hook := m.refetchHook
+	m.mu.Unlock()
+	if hook != nil {
+		return 0, hook(ctx, after, save)
+	}
+	return 0, nil
+}
+
+func (m *fakeMatcher) RefetchProgress() (int, int, bool) { return 0, 0, false }
+
+func (m *fakeMatcher) refetchCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.refetched
 }
 
 func (m *fakeMatcher) setProgress(done, total int, running bool) {

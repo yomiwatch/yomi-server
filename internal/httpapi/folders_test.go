@@ -7,7 +7,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -15,15 +14,14 @@ type folderListing struct {
 	Path    string  `json:"path"`
 	Parent  *string `json:"parent"`
 	Folders []struct {
-		Name             string `json:"name"`
-		Path             string `json:"path"`
-		VideoFiles       int    `json:"videoFiles"`
-		VideoFilesCapped bool   `json:"videoFilesCapped"`
-		Subfolders       int    `json:"subfolders"`
-		InUse            bool   `json:"inUse"`
-		Unreadable       bool   `json:"unreadable"`
+		Name          string `json:"name"`
+		Path          string `json:"path"`
+		HasSubfolders bool   `json:"hasSubfolders"`
+		InUse         bool   `json:"inUse"`
 	} `json:"folders"`
-	Truncated bool `json:"truncated"`
+	VideoFiles int  `json:"videoFiles"`
+	Subfolders int  `json:"subfolders"`
+	Truncated  bool `json:"truncated"`
 }
 
 func touch(t *testing.T, p string) {
@@ -36,8 +34,19 @@ func touch(t *testing.T, p string) {
 	}
 }
 
+func mkdirs(t *testing.T, p string) {
+	t.Helper()
+	if err := os.MkdirAll(p, 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func browse(e *env, p string) *httptest.ResponseRecorder {
 	return e.adminDo("GET", "/folders?path="+url.QueryEscape(p), nil)
+}
+
+func browseQ(e *env, p, q string) *httptest.ResponseRecorder {
+	return e.adminDo("GET", "/folders?path="+url.QueryEscape(p)+"&q="+url.QueryEscape(q), nil)
 }
 
 func TestFolderListing(t *testing.T) {
@@ -49,6 +58,9 @@ func TestFolderListing(t *testing.T) {
 	touch(t, filepath.Join(e.media, "Series", "c.avi"))
 	touch(t, filepath.Join(e.media, ".hidden", "d.mkv"))
 	touch(t, filepath.Join(e.media, "loose.mkv"))
+	touch(t, filepath.Join(e.media, "Loose2.MKV"))
+	touch(t, filepath.Join(e.media, ".hidden.mkv"))
+	touch(t, filepath.Join(e.media, "readme.txt"))
 	if err := os.Symlink(os.TempDir(), filepath.Join(e.media, "link")); err != nil {
 		t.Fatal(err)
 	}
@@ -56,34 +68,66 @@ func TestFolderListing(t *testing.T) {
 	w := e.adminDo("GET", "/folders", nil)
 	wantStatus(t, w, http.StatusOK)
 	got := decodeBody[folderListing](t, w)
-	if got.Path != e.media || got.Parent != nil || len(got.Folders) != 2 {
+	if got.Path != e.media || got.Parent != nil || len(got.Folders) != 2 || got.Truncated {
 		t.Fatalf("got %+v", got)
 	}
+	if got.VideoFiles != 2 || got.Subfolders != 2 {
+		t.Fatalf("own counts: %d video files, %d subfolders; want 2, 2", got.VideoFiles, got.Subfolders)
+	}
 	m, s := got.Folders[0], got.Folders[1]
-	if s.Name != "Series" || s.VideoFiles != 1 || s.InUse || m.Name != "movies" {
+	if s.Name != "Series" || s.HasSubfolders || s.InUse || m.Name != "movies" {
 		t.Fatalf("series: %+v", s)
 	}
-	if m.VideoFiles != 2 || m.Subfolders != 1 || !m.InUse || m.VideoFilesCapped || m.Path != filepath.Join(e.media, "movies") {
+	if !m.HasSubfolders || !m.InUse || m.Path != filepath.Join(e.media, "movies") {
 		t.Fatalf("movies: %+v", m)
 	}
 
 	w = browse(e, filepath.Join(e.media, "movies"))
 	wantStatus(t, w, http.StatusOK)
 	got = decodeBody[folderListing](t, w)
-	if got.Parent == nil || *got.Parent != e.media || len(got.Folders) != 1 || !got.Folders[0].InUse {
+	if got.Parent == nil || *got.Parent != e.media || len(got.Folders) != 1 || !got.Folders[0].InUse ||
+		got.VideoFiles != 1 || got.Subfolders != 1 {
 		t.Fatalf("movies listing: %+v", got)
 	}
 }
 
-func TestFolderContainsLibraryIsInUse(t *testing.T) {
+func TestFolderNoRecursiveCounting(t *testing.T) {
 	e := newEnv(t)
 	e.setupAdmin()
-	touch(t, filepath.Join(e.media, "all", "movies", "a.mkv"))
-	if _, err := e.db.Exec(`UPDATE libraries SET path = ?`, filepath.Join(e.media, "all", "movies")); err != nil {
-		t.Fatal(err)
+	// Only hidden or non-folder entries below "deep/a": no subfolders.
+	touch(t, filepath.Join(e.media, "deep", "a", "x.mkv"))
+	touch(t, filepath.Join(e.media, "deep", "a", ".hid", "y.mkv"))
+	touch(t, filepath.Join(e.media, "deep", "b", "c", "d", "z.mkv"))
+	got := decodeBody[folderListing](t, browse(e, filepath.Join(e.media, "deep")))
+	if len(got.Folders) != 2 || got.Folders[0].HasSubfolders || !got.Folders[1].HasSubfolders {
+		t.Fatalf("%+v", got)
 	}
-	got := decodeBody[folderListing](t, e.adminDo("GET", "/folders", nil))
-	if len(got.Folders) != 1 || !got.Folders[0].InUse {
+	if got.VideoFiles != 0 || got.Subfolders != 2 {
+		t.Fatalf("own counts %+v", got)
+	}
+}
+
+func TestFolderFilter(t *testing.T) {
+	e := newEnv(t)
+	e.setupAdmin()
+	for _, n := range []string{"Alien", "Aliens", "Barbie", "The Alienist", "ZZZ"} {
+		mkdirs(t, filepath.Join(e.media, "f", n))
+	}
+	touch(t, filepath.Join(e.media, "f", "alien.mkv"))
+	got := decodeBody[folderListing](t, browseQ(e, filepath.Join(e.media, "f"), "  aLIEN "))
+	var names []string
+	for _, f := range got.Folders {
+		names = append(names, f.Name)
+	}
+	if fmt.Sprint(names) != "[Alien Aliens The Alienist]" {
+		t.Fatalf("filtered: %v", names)
+	}
+	// The own counts are of the whole folder, not the filtered rows.
+	if got.Subfolders != 5 || got.VideoFiles != 1 || got.Truncated {
+		t.Fatalf("%+v", got)
+	}
+	got = decodeBody[folderListing](t, browseQ(e, filepath.Join(e.media, "f"), "nothing"))
+	if len(got.Folders) != 0 || got.Folders == nil {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -104,62 +148,41 @@ func TestFolderErrors(t *testing.T) {
 	wantError(t, w, "folder_not_found")
 }
 
-func TestFolderCapped(t *testing.T) {
-	e := newEnv(t)
-	e.setupAdmin()
-	big := filepath.Join(e.media, "big")
-	if err := os.MkdirAll(big, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for i := 0; i < 10050; i++ {
-		touch(t, filepath.Join(big, fmt.Sprintf("f%05d.mkv", i)))
-	}
-	got := decodeBody[folderListing](t, e.adminDo("GET", "/folders", nil))
-	if len(got.Folders) != 1 || !got.Folders[0].VideoFilesCapped || got.Folders[0].VideoFiles != 10000 {
-		t.Fatalf("%+v", got)
-	}
-}
-
 func TestFolderManySubfoldersTruncated(t *testing.T) {
 	e := newEnv(t)
 	e.setupAdmin()
-	for i := 0; i < 600; i++ {
-		if err := os.MkdirAll(filepath.Join(e.media, "d", fmt.Sprintf("s%03d", i)), 0o755); err != nil {
-			t.Fatal(err)
-		}
+	for i := 0; i < 1050; i++ {
+		mkdirs(t, filepath.Join(e.media, "d", fmt.Sprintf("s%04d", i)))
 	}
 	got := decodeBody[folderListing](t, browse(e, filepath.Join(e.media, "d")))
-	if len(got.Folders) != 500 || !got.Truncated || got.Folders[0].Name != "s000" || got.Folders[499].Name != "s499" {
+	if len(got.Folders) != 1000 || !got.Truncated || got.Folders[0].Name != "s0000" || got.Folders[999].Name != "s0999" {
 		t.Fatalf("len=%d truncated=%v", len(got.Folders), got.Truncated)
 	}
-	got = decodeBody[folderListing](t, e.adminDo("GET", "/folders", nil))
-	if got.Truncated {
-		t.Fatal("truncated unexpectedly")
+	if got.Subfolders != 1050 {
+		t.Fatalf("subfolders = %d, want 1050", got.Subfolders)
+	}
+	// Filtered down below the cap: not truncated.
+	got = decodeBody[folderListing](t, browseQ(e, filepath.Join(e.media, "d"), "s10"))
+	if len(got.Folders) != 50 || got.Truncated {
+		t.Fatalf("filtered: len=%d truncated=%v", len(got.Folders), got.Truncated)
 	}
 }
 
-func TestFolderSharedBudget(t *testing.T) {
+func TestFolderSubfolderBudget(t *testing.T) {
 	e := newEnv(t)
 	e.setupAdmin()
-	oldF, oldR := folderEntryBudget, requestEntryBudget
-	folderEntryBudget, requestEntryBudget = 100, 250
-	t.Cleanup(func() { folderEntryBudget, requestEntryBudget = oldF, oldR })
-	for _, d := range []string{"a", "b", "c", "d"} {
-		for i := 0; i < 150; i++ {
-			touch(t, filepath.Join(e.media, "x", d, fmt.Sprintf("f%03d.mkv", i)))
-		}
+	old := subfolderEntryBudget
+	subfolderEntryBudget = 50
+	t.Cleanup(func() { subfolderEntryBudget = old })
+	// More files than the budget and no folder: unknown, reported as true
+	// so the folder can still be opened.
+	for i := 0; i < 60; i++ {
+		touch(t, filepath.Join(e.media, "big", fmt.Sprintf("f%03d.mkv", i)))
 	}
-	got := decodeBody[folderListing](t, browse(e, filepath.Join(e.media, "x")))
-	if len(got.Folders) != 4 {
+	touch(t, filepath.Join(e.media, "small", "a.mkv"))
+	got := decodeBody[folderListing](t, e.adminDo("GET", "/folders", nil))
+	if len(got.Folders) != 2 || !got.Folders[0].HasSubfolders || got.Folders[1].HasSubfolders {
 		t.Fatalf("%+v", got)
-	}
-	for _, f := range got.Folders {
-		if !f.VideoFilesCapped || f.VideoFiles > 100 {
-			t.Fatalf("%+v", f)
-		}
-	}
-	if got.Folders[0].VideoFiles != 100 || got.Folders[2].VideoFiles != 50 || got.Folders[3].VideoFiles != 0 {
-		t.Fatalf("%+v", got.Folders)
 	}
 }
 
@@ -169,11 +192,9 @@ func TestFolderUnreadable(t *testing.T) {
 	}
 	e := newEnv(t)
 	e.setupAdmin()
-	touch(t, filepath.Join(e.media, "ok", "a.mkv"))
+	touch(t, filepath.Join(e.media, "ok", "sub", "a.mkv"))
 	locked := filepath.Join(e.media, "locked")
-	if err := os.MkdirAll(locked, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	mkdirs(t, locked)
 	if err := os.Chmod(locked, 0); err != nil {
 		t.Fatal(err)
 	}
@@ -183,10 +204,10 @@ func TestFolderUnreadable(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 	for _, f := range got.Folders {
-		if f.Name == "locked" && (!f.Unreadable || f.VideoFiles != 0 || f.VideoFilesCapped) {
+		if f.Name == "locked" && f.HasSubfolders {
 			t.Fatalf("%+v", f)
 		}
-		if f.Name == "ok" && (f.Unreadable || f.VideoFiles != 1) {
+		if f.Name == "ok" && !f.HasSubfolders {
 			t.Fatalf("%+v", f)
 		}
 	}
@@ -199,36 +220,60 @@ func TestFolderSymlinkInsideMedia(t *testing.T) {
 	e := newEnv(t)
 	e.setupAdmin()
 	touch(t, filepath.Join(e.media, "real", "a.mkv"))
-	touch(t, filepath.Join(e.media, "real", "b.mkv"))
 	touch(t, filepath.Join(e.media, "real", "sub", "c.mkv"))
-	touch(t, filepath.Join(e.media, "real", ".hid", "x.mkv"))
-	if err := os.Symlink(filepath.Join(e.media, "real", "sub"), filepath.Join(e.media, "real", "subLink")); err != nil {
+	touch(t, filepath.Join(e.media, "real2", "x.mkv"))
+	if err := os.Symlink(filepath.Join(e.media, "real", "sub"), filepath.Join(e.media, "real2", "subLink")); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(os.TempDir(), filepath.Join(e.media, "real", "outLink")); err != nil {
+	if err := os.Symlink(os.TempDir(), filepath.Join(e.media, "real3")); err != nil {
+		t.Fatal(err)
+	}
+	mkdirs(t, filepath.Join(e.media, "outOnly"))
+	if err := os.Symlink(os.TempDir(), filepath.Join(e.media, "outOnly", "outLink")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(e.media, "real", "a.mkv"), filepath.Join(e.media, "alias.mkv")); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(filepath.Join(e.media, "real"), filepath.Join(e.media, "alias")); err != nil {
 		t.Fatal(err)
 	}
 	got := decodeBody[folderListing](t, e.adminDo("GET", "/folders", nil))
-	var alias, real *int
+	has := map[string]bool{}
 	for _, f := range got.Folders {
-		v, sf := f.VideoFiles, f.Subfolders
-		switch f.Name {
-		case "alias":
-			alias = &v
-			if sf != 2 || !strings.HasSuffix(f.Path, "/alias") {
-				t.Fatalf("alias %+v", f)
-			}
-		case "real":
-			real = &v
-			if sf != 2 {
-				t.Fatalf("real %+v", f)
-			}
-		}
+		has[f.Name] = f.HasSubfolders
 	}
-	if alias == nil || real == nil || *alias != 4 || *real != 4 /* a, b, sub/c, .hid/x */ {
-		t.Fatalf("%+v", got.Folders)
+	// real3 points outside the media folder and is left out; outOnly only
+	// has a link to outside.
+	want := map[string]bool{"alias": true, "real": true, "real2": true, "outOnly": false}
+	if fmt.Sprint(has) != fmt.Sprint(want) {
+		t.Fatalf("got %v, want %v", has, want)
+	}
+	if got.VideoFiles != 1 { // the symlinked alias.mkv
+		t.Fatalf("videoFiles = %d", got.VideoFiles)
+	}
+}
+
+// With the shared budget used up a folder is not even opened: unknown,
+// reported as true (also for a folder that cannot be read).
+func TestFolderSharedBudgetBeforeOpen(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores permissions")
+	}
+	e := newEnv(t)
+	e.setupAdmin()
+	old := requestEntryBudget
+	requestEntryBudget = 0
+	t.Cleanup(func() { requestEntryBudget = old })
+	locked := filepath.Join(e.media, "locked")
+	mkdirs(t, locked)
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(locked, 0o755) })
+	mkdirs(t, filepath.Join(e.media, "empty"))
+	got := decodeBody[folderListing](t, e.adminDo("GET", "/folders", nil))
+	if len(got.Folders) != 2 || !got.Folders[0].HasSubfolders || !got.Folders[1].HasSubfolders {
+		t.Fatalf("%+v", got)
 	}
 }

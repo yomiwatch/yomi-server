@@ -176,6 +176,8 @@ func run(cfg config.Config, log *slog.Logger) error {
 		FFmpeg: cfg.FFmpeg, Version: version, Logger: log, Context: ctx,
 	})
 	addr.handler = api.TVHandler()
+	matcher.SetRatingCountry(api.RatingCountry)
+	api.ResumeRatingRefetch() // an unfinished re-fetch of age ratings (or the one after the upgrade)
 
 	// The admin screen opens first; the hardware test and Yomi Connect run
 	// in the background.

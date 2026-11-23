@@ -487,8 +487,8 @@ func TestMigrationV5Checks(t *testing.T) {
 		}
 	}
 	for _, s := range []string{
-		`INSERT INTO items(kind,library_id,title,rating) VALUES('movie',1,'B',7)`,
-		`INSERT INTO items(kind,library_id,title,rating_override) VALUES('movie',1,'B',7)`,
+		`INSERT INTO items(kind,library_id,title,rating) VALUES('movie',1,'B',11)`,
+		`INSERT INTO items(kind,library_id,title,rating_override) VALUES('movie',1,'B',11)`,
 		`INSERT INTO profiles(name,max_age) VALUES('q',18)`,
 		`DELETE FROM households WHERE id = 1`,
 	} {
@@ -536,5 +536,155 @@ func TestMigrationV6MatchedItemsOK(t *testing.T) {
 		if got != st {
 			t.Errorf("item %d: status %q, want %q", id, got, st)
 		}
+	}
+}
+
+// Version 7 widens the age CHECK constraints to the ages of all supported
+// rating systems (tmdb.RatingAges); everything else stays as it was.
+func TestMigrationV7WidensAges(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "yomi.db")
+	old := openAt(t, path, 6)
+	stmts := []string{
+		`INSERT INTO libraries(id,kind,path) VALUES(1,'series','/media/s')`,
+		`INSERT INTO items(id,kind,library_id,title,sort_title,tmdb_id,rating,rating_override,poster) VALUES
+			(1,'series',1,'S','s',7,16,NULL,'p1'),
+			(2,'movie',1,'M','m',8,NULL,12,'')`,
+		`INSERT INTO items(id,kind,parent_id,library_id,title,season) VALUES(3,'season',1,1,'Season 1',1)`,
+		`INSERT INTO items(id,kind,parent_id,library_id,title,season,episode) VALUES(4,'episode',3,1,'E1',1,1)`,
+		`INSERT INTO items(id,kind,library_id,title) VALUES(9,'movie',1,'deleted')`,
+		`DELETE FROM items WHERE id = 9`,
+		`INSERT INTO files(id,item_id,path) VALUES(1,4,'/media/s/S/e1.mkv')`,
+		`INSERT INTO households(id,name,created_at) VALUES(2,'Cabin',1)`,
+		`INSERT INTO profiles(id,name,color,household_id,max_age) VALUES(1,'Anna','amber',2,14),(2,'Bram','',1,NULL)`,
+		`INSERT INTO profiles(id,name) VALUES(5,'deleted')`,
+		`DELETE FROM profiles WHERE id = 5`,
+		`INSERT INTO favorites(profile_id,item_id,added_at) VALUES(1,2,3)`,
+		`INSERT INTO progress(profile_id,item_id,position_s,duration_s,updated_at) VALUES(2,4,10,100,3)`,
+	}
+	for _, s := range stmts {
+		if _, err := old.Exec(s); err != nil {
+			t.Fatalf("%s: %v", s, err)
+		}
+	}
+	old.Close()
+
+	d, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if n, _ := version(t, d); n != len(migrations) {
+		t.Fatalf("version = %d, want %d", n, len(migrations))
+	}
+	var got string
+	d.QueryRow(`SELECT group_concat(id || ':' || COALESCE(rating, '-') || ':' || COALESCE(rating_override, '-') || ':' || COALESCE(parent_id, '-') || ':' || poster, ' ')
+		FROM (SELECT * FROM items ORDER BY id)`).Scan(&got)
+	if got != "1:16:-:-:p1 2:-:12:-: 3:-:-:1: 4:-:-:3:" {
+		t.Fatalf("items %s", got)
+	}
+	d.QueryRow(`SELECT group_concat(id || ':' || name || ':' || color || ':' || household_id || ':' || COALESCE(max_age, '-'), ' ')
+		FROM (SELECT * FROM profiles ORDER BY id)`).Scan(&got)
+	if got != "1:Anna:amber:2:14 2:Bram::1:-" {
+		t.Fatalf("profiles %s", got)
+	}
+	for _, s := range []string{
+		`INSERT INTO items(kind,library_id,title,rating,rating_override) VALUES('movie',1,'A',13,17)`,
+		`INSERT INTO items(kind,library_id,title,rating,rating_override) VALUES('movie',1,'B',7,15)`,
+		`INSERT INTO items(kind,library_id,title,rating,rating_override) VALUES('movie',1,'C',8,10)`,
+		`INSERT INTO profiles(name,max_age) VALUES('p',13)`,
+		`INSERT INTO profiles(name,max_age) VALUES('q',17)`,
+	} {
+		if _, err := d.Exec(s); err != nil {
+			t.Errorf("%s: %v", s, err)
+		}
+	}
+	for _, s := range []string{
+		`INSERT INTO items(kind,library_id,title,rating) VALUES('movie',1,'X',11)`,
+		`INSERT INTO items(kind,library_id,title,rating_override) VALUES('movie',1,'X',19)`,
+		`INSERT INTO items(kind,library_id,title) VALUES('film',1,'X')`,
+		`INSERT INTO profiles(name,max_age) VALUES('r',18)`,
+		`INSERT INTO profiles(name,max_age) VALUES('r',0)`,
+		`INSERT INTO profiles(name,household_id) VALUES('r',99)`,
+		`INSERT INTO favorites(profile_id,item_id,added_at) VALUES(1,99,3)`,
+	} {
+		if _, err := d.Exec(s); err == nil {
+			t.Errorf("accepted: %s", s)
+		}
+	}
+	// AUTOINCREMENT high-water marks survive the rebuild.
+	var item, prof int64
+	d.QueryRow(`INSERT INTO items(kind,library_id,title) VALUES('movie',1,'new') RETURNING id`).Scan(&item)
+	d.QueryRow(`INSERT INTO profiles(name) VALUES('new') RETURNING id`).Scan(&prof)
+	if item <= 9 || prof <= 5 {
+		t.Fatalf("new ids %d, %d reuse deleted ones", item, prof)
+	}
+	var idx int
+	d.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name IN
+		('items_parent_id', 'items_library_id', 'items_tmdb_id', 'profiles_household_id')`).Scan(&idx)
+	if idx != 4 {
+		t.Fatalf("%d of 4 indexes", idx)
+	}
+	// Foreign keys into the rebuilt tables still cascade.
+	if _, err := d.Exec(`DELETE FROM items WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	d.QueryRow(`SELECT (SELECT COUNT(*) FROM items WHERE id IN (3, 4)) + (SELECT COUNT(*) FROM files) + (SELECT COUNT(*) FROM progress)`).Scan(&n)
+	if n != 0 {
+		t.Fatalf("%d rows left after deleting the series", n)
+	}
+	if _, err := d.Exec(`DELETE FROM profiles WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	d.QueryRow(`SELECT COUNT(*) FROM favorites`).Scan(&n)
+	if n != 0 {
+		t.Fatal("favorites of a deleted profile left")
+	}
+	// Matched titles: their ratings are looked up again once (the US
+	// fallback changed), for the stored rating country or NL.
+	var marker string
+	d.QueryRow(`SELECT value FROM settings WHERE key = 'rating_refetch'`).Scan(&marker)
+	if marker != `{"country":"NL","after":0}` {
+		t.Fatalf("rating_refetch = %q", marker)
+	}
+}
+
+func TestMigrationV7RefetchMarker(t *testing.T) {
+	for _, c := range []struct {
+		name, setup, want string
+	}{
+		{"no matched titles", `INSERT INTO items(kind,library_id,title) VALUES('movie',1,'M')`, ""},
+		{"stored country", `INSERT INTO items(kind,library_id,title,tmdb_id) VALUES('movie',1,'M',5);
+			INSERT INTO settings(key,value) VALUES('rating_country','GB')`, `{"country":"GB","after":0}`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "yomi.db")
+			old := openAt(t, path, 6)
+			if _, err := old.Exec(`INSERT INTO libraries(id,kind,path) VALUES(1,'movies','/m');` + c.setup); err != nil {
+				t.Fatal(err)
+			}
+			old.Close()
+			d, err := Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer d.Close()
+			var marker string
+			d.QueryRow(`SELECT value FROM settings WHERE key = 'rating_refetch'`).Scan(&marker)
+			if marker != c.want {
+				t.Fatalf("rating_refetch = %q, want %q", marker, c.want)
+			}
+		})
+	}
+	// A fresh install has nothing to look up.
+	d, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	var n int
+	d.QueryRow(`SELECT COUNT(*) FROM settings WHERE key = 'rating_refetch'`).Scan(&n)
+	if n != 0 {
+		t.Fatal("marker on a fresh install")
 	}
 }

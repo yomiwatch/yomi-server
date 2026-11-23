@@ -167,6 +167,12 @@ still works: sign in with the username `admin` and your old password. You can th
 your own account under Administrators (`POST /admins`), sign in with it and delete `admin`
 afterwards (`DELETE /admins/{id}`).
 
+Age ratings keep using the Dutch Kijkwijzer (rating country `NL`); choose another country
+under Settings (see [Age ratings](#age-ratings)). Because a US certification is now
+converted to the stricter Kijkwijzer age (for example PG-13 becomes 14 instead of 12), the
+first start after the upgrade looks up the ratings of all matched titles once more in the
+background; ratings set by hand stay.
+
 ## Forgot your password?
 
 Upgraded from an earlier version with a single admin password? Your username is `admin`
@@ -193,14 +199,15 @@ container.
 
 A **household** is a group of TVs and profiles. A TV that is paired into a household only
 shows the profiles of that household, so two families can share one server without seeing
-each other's profiles. There is always at least one household (created at setup); add more
+each other's profiles. There is always at least one household (created at setup and named after the setup
+language: "Thuis" in Dutch, "Home" in English; rename it with `PUT /households/{id}`); add more
 with `POST /households` and choose the household when you claim a TV
 (`householdId`) and when you add a profile. With only one household you can leave
 `householdId` out. A household must be empty (no profiles or TVs) before it can be removed.
 
-A profile can have an **age limit** (`maxAge`: 6, 9, 12, 14 or 16; `null` = none). It only
-sees titles whose Kijkwijzer rating is known and at most that age; everything else is
-hidden (see [TMDB](#tmdb)). Ratings come from TMDB and can be set by hand per title.
+A profile can have an **age limit** (`maxAge`: an age of the server's rating country, see
+[Age ratings](#age-ratings); `null` = none). It only sees titles whose rating is known and
+at most that age; everything else is hidden. Ratings come from TMDB and can be set by hand per title.
 Use `GET /items?unrated=true` to find titles that still have no rating (they stay hidden
 from limited profiles until they have one).
 
@@ -348,9 +355,7 @@ The server uses the own key from the settings (`tmdbKey` via `PUT /admin/api/v1/
 If there is none, the key from Yomi Connect, and otherwise the built-in one. Without a key
 files are still scanned and can be watched, but without titles, overviews and images from
 TMDB. Metadata is fetched in Dutch (`nl-NL`), with English overviews as fallback.
-Movies and series also get a Kijkwijzer age rating (AL, 6, 9, 12, 14, 16, 18): the Dutch
-certification at TMDB, otherwise the US one mapped to the nearest age (G and TV-Y/TV-G → AL,
-PG and TV-Y7 → 6, TV-PG → 9, PG-13 → 12, TV-14 → 14, R and TV-MA → 16, NC-17 → 18).
+Movies and series also get an age rating, see [Age ratings](#age-ratings).
 Ratings that are missing are looked up again after each scan (up to 2000 per scan, so a
 library upgraded from an earlier version fills in after the first scan). An
 administrator can set a rating by hand (`PUT /admin/api/v1/items/{id}/rating`); that
@@ -363,6 +368,46 @@ subtitle_not_found`. Favourites and progress from before the limit stay stored b
 Changing a profile's limit or a title's rating stops running playback that is no longer
 allowed. Profiles without a limit see everything.
 This product uses the TMDB API but is not endorsed or certified by TMDB.
+
+### Age ratings
+
+The server has one **rating country** (`ratingCountry` in the settings). It decides whose
+certifications are taken from TMDB and which labels the admin screen shows. At the first
+start it follows the language of the setup (Dutch → `NL`, English → `US`); servers from
+before rating countries use `NL`. Every system maps its labels to an age, and titles and
+profiles store that age, so stored ratings and limits stay valid when the country changes.
+`GET /admin/api/v1/rating-systems` lists the systems:
+
+| Country | System | Labels → age |
+|---------|--------|--------------|
+| `NL` | Kijkwijzer | AL 0, 6, 9, 12, 14, 16, 18 |
+| `US` | MPA / TV Parental Guidelines | G / TV-Y / TV-G 0, TV-Y7 7, PG / TV-PG 10, PG-13 13, TV-14 14, R / TV-MA 17, NC-17 18 |
+| `GB` | BBFC | U 0, PG 8, 12A / 12 12, 15 15, 18 18 (R18 → 18) |
+| `DE` | FSK | FSK 0, FSK 6, FSK 12, FSK 16, FSK 18 |
+| `FR` | CNC / CSA | TP 0 (TMDB's `U`), 10, 12, 16, 18 (also `-10` … `-18`) |
+| `BE` | Kijkwijzer | AL 0 (also KT, EA and TMDB's `KT/EA`), 6, 9, 12, 14, 16 (also KNT, ENA and `KNT/ENA`), 18 |
+
+A movie gets the certification of the rating country (of the theatrical release if it
+has one, else any other), a series that country's content rating. When TMDB has none for
+the country, the US one is used, converted to the country's system by taking the lowest
+label at or above its age (the stricter choice; for example PG-13 (13) becomes 14 in the
+Netherlands and R (17) becomes 18). Without either the title stays unrated.
+
+The valid stored ages are the union of all systems: ratings `0`, `6`, `7`, `8`, `9`, `10`,
+`12`, `13`, `14`, `15`, `16`, `17`, `18`; profile limits the same without `0` and `18`.
+A stored age without an exact label in the current system (after a change of country)
+is shown with the nearest lower label.
+
+Changing the rating country looks up the TMDB rating of every matched movie and series
+again in the background (shown as `ratingRefetch` in `GET /status`; a second change stops
+the first round and starts over). A title for which TMDB answers without a usable
+certification for the new country becomes unrated until a later lookup finds one; a
+lookup that fails (TMDB unreachable, server error, timeout) keeps the old rating and is
+retried. Ratings set by hand stay, and so do the profiles' limits. Playback that is no
+longer allowed afterwards stops. The server remembers how far the round got (setting
+`rating_refetch`), so a round cut off by a restart, a missing or rejected TMDB key or
+failed lookups continues later: at startup, after the next TMDB matching (scan) and when a
+TMDB key is set.
 
 ### Log
 
@@ -473,7 +518,7 @@ internal_error`.
 |---------|------|----------|---------|
 | `GET /session` | | `200 {setUp, onboardingDone, admin, mustChangePassword}` | everything the web UI needs at startup in one call: `setUp` and `onboardingDone` as in `GET /setup`; `admin` is the signed-in administrator as in `GET /me` (`null` without a valid session cookie; never `401`), `mustChangePassword` whether that administrator must still change a temporary password (`false` when not signed in) |
 | `GET /setup` | | `200 {setUp, onboardingDone}` | has the first administrator been created; `onboardingDone` is whether the web UI's first-run onboarding is finished (`false` after a fresh setup, `true` on an install upgraded from an earlier version) |
-| `POST /setup` | `{serverName, username, password}` | `201 {admin}` | create the first administrator and the server name, once; signs in (stay signed in) **Errors:** `409 already_set_up`, `400 invalid_server_name`, `400 invalid_username`, `400 password_too_short`, `400 password_too_long`, `429 rate_limited` |
+| `POST /setup` | `{serverName, username, password, language?}` | `201 {admin}` | create the first administrator and the server name, once; signs in (stay signed in); `language` is the admin screen's language (`nl` or `en`; absent: the browser's `Accept-Language`) and sets the rating country (`nl` → `NL`, otherwise `US`) and the name of the default household ("Thuis" or "Home") **Errors:** `409 already_set_up`, `400 invalid_server_name`, `400 invalid_username`, `400 password_too_short`, `400 password_too_long`, `429 rate_limited` |
 | `POST /login` | `{username, password, staySignedIn}` | `200 {admin, mustChangePassword}` | sign in; with `staySignedIn` the cookie lasts 30 days, otherwise it is a browser-session cookie that the server forgets after 12 h without use **Errors:** `409 not_set_up`, `401 invalid_credentials` (also for an unknown username), `429 rate_limited` |
 | `POST /logout` (gated) | | `204` | end this session |
 | `GET /me` (gated) | | `200 {id, username, mustChangePassword, createdAt, lastLoginAt}` | who am I |
@@ -491,19 +536,19 @@ internal_error`.
 | `DELETE /libraries/{id}` | | `204` | remove a library **Errors:** `404 library_not_found`, `409 library_scanning` |
 | `POST /libraries/{id}/scan` | | `202 {status: "started"}` | scan and TMDB enrichment in the background **Errors:** `404 library_not_found`, `409 library_scanning`, `503 scan_unavailable` |
 | `POST /libraries/{id}/scan/stop` | | `204` | stop the running scan of this library (from the admin API or the scan loop); the scan records `lastScanResult {error: "scan_stopped"}`. After the folder walk of an admin scan, a stop only stops the TMDB matching that follows (nothing new is recorded); a scan still waiting for another library's scan stops when it gets its turn **Errors:** `404 library_not_found`, `409 scan_not_running` |
-| `GET /folders?path=` | | `200 {path, parent, folders: [{name, path, videoFiles, videoFilesCapped, subfolders, inUse, unreadable}], truncated}` | folder browser for choosing a library path; `path` defaults to the media folder; `parent` is `null` at the media folder; hidden folders are left out; `inUse` = inside or around a library; at most 500 folders (`truncated`) **Errors:** `400 path_outside_media`, `400 path_not_folder`, `404 folder_not_found`, `403 folder_not_readable` |
+| `GET /folders?path=&q=` | | `200 {path, parent, folders: [{name, path, hasSubfolders, inUse}], videoFiles, subfolders, truncated}` | folder browser for choosing a library path; `path` defaults to the media folder; `parent` is `null` at the media folder; `q` keeps the folders whose name contains it (case-insensitive); hidden folders are left out; `videoFiles` and `subfolders` count what is directly in `path` (not filtered by `q`); nothing below the listed folders is counted, `hasSubfolders` only looks one level down (`true` when a very large folder could not be checked); `inUse` = inside or around a library; at most 1000 folders (`truncated`: more match, filter with `q`) **Errors:** `400 path_outside_media`, `400 path_not_folder`, `404 folder_not_found`, `403 folder_not_readable` |
 | `GET /unmatched` | | `200 [{id, kind, title, year, libraryId, path, tmdbId, rating, ratingSource, status, suggestedQuery, suggestedYear}]` | unrecognised items (`year` is `null` when unknown; the suggestions come from the file name, or the series folder, to pre-fill the search) |
 | `POST /items/{id}/assign` | `{tmdbId}` | `204` | match an item by hand; `404 item_not_found`, `404 tmdb_id_not_found` **Errors:** `400 invalid_tmdb_id`, `404 item_not_found` (also for seasons and episodes), `404 tmdb_id_not_found`, `503 tmdb_no_key`, `503 tmdb_unavailable`, `502 tmdb_failed` |
 | `GET /tmdb/search?kind=movie\|series&q=&year=` | | `200 [{tmdbId, title, year, overview, posterUrl}]` | search TMDB by title for manual matching, at most 20 (`year` and `posterUrl` may be `null`); `q` is 1-200 characters, `year` (optional) 1870-2100 **Errors:** `400 invalid_query` (bad `kind`, `q` or `year`), `503 tmdb_no_key`, `502 tmdb_failed` |
 | `GET /items?unrated=true&offset=&limit=` | | `200 {items, total}` | movies and series without an age rating, by title (items as in `/unmatched`; `path` is the first file or the series folder; `limit` default 50, max 200) **Errors:** `400 invalid_query` (without `unrated=true`), `400 invalid_paging` |
 | `GET /items/{id}` | | `200` (item as in `/unmatched`) | one movie or series; `404 item_not_found` **Errors:** `404 item_not_found` |
-| `PUT /items/{id}/rating` | `{rating}` (required; `null` clears) | `200` (the item) | set the age rating by hand (`0` = AL, `6`, `9`, `12`, `14`, `16`, `18`; `null` clears it so TMDB's applies again); seasons and episodes inherit the series' rating **Errors:** `404 item_not_found`, `400 not_rateable` (season or episode), `400 invalid_rating` (also when `rating` is missing) |
+| `PUT /items/{id}/rating` | `{rating}` (required; `null` clears) | `200` (the item) | set the age rating by hand (an age of [Age ratings](#age-ratings): `0`, `6`, `7`, `8`, `9`, `10`, `12`, `13`, `14`, `15`, `16`, `17` or `18`; `null` clears it so TMDB's applies again); seasons and episodes inherit the series' rating **Errors:** `404 item_not_found`, `400 not_rateable` (season or episode), `400 invalid_rating` (also when `rating` is missing) |
 | `GET /households` | | `200 [{id, name, profileCount, deviceCount}]` | households |
 | `POST /households` | `{name}` | `201 {id, name}` | add a household (name 1-40 characters) **Errors:** `400 invalid_household_name` |
 | `PUT /households/{id}` | `{name}` | `200 {id, name, profileCount, deviceCount}` | rename a household **Errors:** `404 household_not_found`, `400 invalid_household_name` |
 | `DELETE /households/{id}` | | `204` | remove an empty household; its pending pairing codes are dropped **Errors:** `404 household_not_found`, `409 household_not_empty`, `409 last_household` |
 | `GET /profiles` | | `200 [{id, name, color, hasPin, householdId, maxAge}]` | profiles |
-| `POST /profiles` | `{name, color?, householdId?, maxAge?, pin?}` | `201 {id, name, color, hasPin, householdId, maxAge}` | add a profile (optional `pin`: 4 digits); `color` is a colour key (default `amber`); `householdId` is required when there is more than one household (`400 household_required`); `maxAge` is `6`, `9`, `12`, `14`, `16` or `null` (no limit) **Errors:** `400 profile_name_required`, `400 invalid_profile_name`, `400 invalid_color`, `400 invalid_max_age`, `400 invalid_pin`, `400 household_required`, `404 household_not_found` |
+| `POST /profiles` | `{name, color?, householdId?, maxAge?, pin?}` | `201 {id, name, color, hasPin, householdId, maxAge}` | add a profile (optional `pin`: 4 digits); `color` is a colour key (default `amber`); `householdId` is required when there is more than one household (`400 household_required`); `maxAge` is an age of [Age ratings](#age-ratings) other than `0` and `18` (`6`, `7`, `8`, `9`, `10`, `12`, `13`, `14`, `15`, `16`, `17`) or `null` (no limit) **Errors:** `400 profile_name_required`, `400 invalid_profile_name`, `400 invalid_color`, `400 invalid_max_age`, `400 invalid_pin`, `400 household_required`, `404 household_not_found` |
 | `PUT /profiles/{id}` | `{name?, color?, householdId?, maxAge?}` | `204` | change a profile; absent fields stay; `maxAge: null` removes the limit; changing `householdId` signs the profile out on TVs of other households; playback that is no longer allowed stops **Errors:** `404 profile_not_found`, `400 invalid_profile_name`, `400 invalid_color`, `400 invalid_max_age`, `404 household_not_found` |
 | `DELETE /profiles/{id}` | | `204` | remove a profile **Errors:** `404 profile_not_found` |
 | `PUT /profiles/{id}/pin` | `{pin}` | `204` | set the PIN (exactly 4 digits) **Errors:** `404 profile_not_found`, `400 invalid_pin` |
@@ -514,8 +559,9 @@ internal_error`.
 | `DELETE /devices/{id}` | | `204` | remove a TV |
 | `GET /devices/{id}/failures` | | `200 [{signature, count, lastFailedAt, active}]` | playback failures **Errors:** `404 device_not_found` |
 | `DELETE /devices/{id}/failures` | | `204` | clear a device's failures **Errors:** `404 device_not_found` |
-| `GET /settings` | | `200 {serverName, language, hasOwnTmdbKey, tmdbKeySource, customUrl, customUrlEffective, customUrlSource, customUrlRejected, addressMode, hardwareMode, maxTranscodes, maxTranscodesSource, transcodeDir, onboardingDone}` | settings; `onboardingDone` as in `GET /setup`; `tmdbKeySource` is `own`, `connect`, `builtin` or `""`; `customUrl` is the stored setting, `customUrlEffective` the custom URL in use (`""` if none) and `customUrlSource` where that came from: `env` (`YOMI_CUSTOM_URL`, wins), `setting` or `""`; `customUrlRejected` is `true` when the stored `customUrl` was rejected as invalid at startup and has not been changed since; `addressMode` is how TVs reach the server: `unset` (not set up: no Yomi Connect, no certificate, TV port closed), `connect` (Yomi Connect) or `custom` (own address; always with `YOMI_CUSTOM_URL`); `hardwareMode` is `auto` or `cpu`; `maxTranscodesSource` is `setting`, `env` or `default`; `transcodeDir` is read-only |
-| `PUT /settings` | any of `{serverName, language, tmdbKey, customUrl, addressMode, hardwareMode, maxTranscodes, onboardingDone}` | `200` (as `GET /settings`) | change settings; absent fields stay; `maxTranscodes` is 1 to 8 (`null` clears it); `onboardingDone` is `true` or `false`; a changed `addressMode` (or `customUrl` while the mode is `custom`) takes effect right away: Yomi Connect and the TV port start or stop in the background, see `connect.state` in `GET /status`; `custom` needs a valid `customUrl` (sent along, or stored); with `YOMI_CUSTOM_URL` the change is stored but not applied **Errors:** `400 invalid_server_name`, `400 invalid_language`, `400 invalid_tmdb_key`, `400 invalid_custom_url`, `400 invalid_address_mode`, `409 tv_port_in_use`, `400 invalid_hardware_mode`, `400 invalid_max_transcodes` |
+| `GET /settings` | | `200 {serverName, language, hasOwnTmdbKey, tmdbKeySource, customUrl, customUrlEffective, customUrlSource, customUrlRejected, addressMode, hardwareMode, maxTranscodes, maxTranscodesSource, transcodeDir, onboardingDone, ratingCountry}` | settings; `ratingCountry` is a country of `GET /rating-systems` (default `NL`); `onboardingDone` as in `GET /setup`; `tmdbKeySource` is `own`, `connect`, `builtin` or `""`; `customUrl` is the stored setting, `customUrlEffective` the custom URL in use (`""` if none) and `customUrlSource` where that came from: `env` (`YOMI_CUSTOM_URL`, wins), `setting` or `""`; `customUrlRejected` is `true` when the stored `customUrl` was rejected as invalid at startup and has not been changed since; `addressMode` is how TVs reach the server: `unset` (not set up: no Yomi Connect, no certificate, TV port closed), `connect` (Yomi Connect) or `custom` (own address; always with `YOMI_CUSTOM_URL`); `hardwareMode` is `auto` or `cpu`; `maxTranscodesSource` is `setting`, `env` or `default`; `transcodeDir` is read-only |
+| `PUT /settings` | any of `{serverName, language, tmdbKey, customUrl, addressMode, hardwareMode, maxTranscodes, onboardingDone, ratingCountry}` | `200` (as `GET /settings`) | change settings; absent fields stay; `maxTranscodes` is 1 to 8 (`null` clears it); `onboardingDone` is `true` or `false`; a changed `addressMode` (or `customUrl` while the mode is `custom`) takes effect right away: Yomi Connect and the TV port start or stop in the background, see `connect.state` in `GET /status`; `custom` needs a valid `customUrl` (sent along, or stored); with `YOMI_CUSTOM_URL` the change is stored but not applied; a new `ratingCountry` (case-insensitive) looks up all TMDB ratings again in the background (see [Age ratings](#age-ratings)) **Errors:** `400 invalid_server_name`, `400 invalid_language`, `400 invalid_tmdb_key`, `400 invalid_custom_url`, `400 invalid_address_mode`, `409 tv_port_in_use`, `400 invalid_hardware_mode`, `400 invalid_max_transcodes`, `400 invalid_rating_country` |
+| `GET /rating-systems` | | `200 [{country, name, levels: [{label, age}]}]` | the supported rating countries with their labels, by age ascending (one label per age); see [Age ratings](#age-ratings) |
 | `POST /hardware/test` | | `200` (the hardware result) | test the hardware again (max. 2 min; on timeout the previous result stays) **Errors:** `503 hardware_test_unavailable`, `504 hardware_test_timeout` |
 | `GET /status` | | `200` (see below) | everything the overview shows in one call |
 | `GET /events?limit=` | | `200 {now, events: [{id, at, kind, itemId, libraryId, deviceId, data}]}` | the "Recent" list: newest events first (`limit` default 50, max 200; see below) **Errors:** `400 invalid_paging` |
@@ -524,7 +570,8 @@ internal_error`.
 
 `itemCount` counts movies and series. `scanning` is true while a scan (from the admin API
 or the scan loop that runs every 15 minutes) is running, including the TMDB matching after
-an admin scan; `progress` (0..1) is set while the files are being walked, else `null`.
+an admin scan; `progress` (0..1) is set while the files are being walked (`0`) and probed,
+else `null`. `GET /status` has the phase of every scan (see [Status](#status)).
 `lastScanAt` (RFC 3339) and `lastScanResult` describe the last finished scan and are
 `null` before the first one. A scan cut off because the server stops is not recorded (the
 previous result stays). `lastScanResult` is `{added, updated, removed, problems}`
@@ -546,8 +593,9 @@ previous result stays). `lastScanResult` is `{added, updated, removed, problems}
  watching: [{deviceId, deviceName, profileName, itemId, title, method}],
  hardware: {kind, h264, hevc, speed4K, mode} | null, hardwareTesting,
  connect: {state, registered, address, hostname, certificateExpiresAt, lastError, lastErrorDetail} | null,
- scans: [{libraryId, progress}],
- enrichment: {running, done, total}}
+ scans: [{libraryId, phase, done, total}],
+ enrichment: {running, done, total},
+ ratingRefetch: {running, done, total}}
 ```
 
 - `ok` is true when `problems` is empty.
@@ -585,9 +633,22 @@ previous result stays). `lastScanResult` is `{added, updated, removed, problems}
   | `lan_address_failed` | no LAN address could be found to hand to Yomi Connect (set `YOMI_ADVERTISE_IP`) |
   | `address_failed` | setting the address at Yomi Connect failed |
   | `config_failed` | fetching the configuration (TMDB key) from Yomi Connect failed |
-- `scans` are the libraries whose files are being walked, with their progress (0..1).
+- `scans` lists every started scan (admin scans and the scan loop's), by library id, with
+  its `phase`:
+
+  | `phase` | Meaning | `done` / `total` |
+  |---------|---------|------------------|
+  | `queued` | waiting for another library's scan (one scan runs at a time) | `0` / `null` |
+  | `walking` | looking for video files | files found so far / `null` |
+  | `probing` | comparing the found files with the database and probing new and changed ones | files handled / files found |
+  | `matching` | TMDB matching after an admin scan (the scan loop matches once after all libraries; see `enrichment`) | as `enrichment` while it runs, else `0` / `null` |
+
+  `total: null` means the end is not known yet (show an indeterminate bar).
 - `enrichment` is the current or last TMDB matching round: `done` of `total` movies, series
   and series with new episodes.
+- `ratingRefetch` is the current or last round of looking up all age ratings again (after
+  the rating country changed, or after the upgrade to this version): `done` of `total`
+  movies and series (see [Age ratings](#age-ratings)).
 
 Problem codes, in this order:
 
@@ -706,12 +767,12 @@ Admin API:
 | `tmdb_failed` | 502 | matching failed; TMDB may be unreachable |
 | `invalid_query` | 400 | `GET /items` without `unrated=true` (the only filter so far) |
 | `invalid_paging` | 400 | `GET /items`: `offset` or `limit` is not a non-negative number; `GET /events`: `limit` is not |
-| `invalid_rating` | 400 | `rating` must be `0`, `6`, `9`, `12`, `14`, `16`, `18` or `null` |
+| `invalid_rating` | 400 | `rating` must be an age of `GET /rating-systems` (`0`, `6`, `7`, `8`, `9`, `10`, `12`, `13`, `14`, `15`, `16`, `17`, `18`) or `null` |
 | `not_rateable` | 400 | only movies and series have a rating; seasons and episodes use the rating of their series |
 | `profile_name_required` | 400 | `name` missing when creating a profile |
 | `invalid_profile_name` | 400 | the name must have 1 to 64 characters |
 | `invalid_color` | 400 | the colour must be one of `amber`, `green`, `blue`, `purple`, `pink`, `coral`, `lime`, `sand` |
-| `invalid_max_age` | 400 | `maxAge` must be `6`, `9`, `12`, `14`, `16` or `null` (no limit) |
+| `invalid_max_age` | 400 | `maxAge` must be an age of `GET /rating-systems` other than `0` and `18`, or `null` (no limit) |
 | `invalid_pin` | 400 | a PIN must be exactly 4 digits |
 | `profile_not_found` | 404 | the profile does not exist |
 | `pairing_code_unknown` | 404 | the code is unknown here and at Yomi Connect (or has expired locally) |
@@ -729,6 +790,7 @@ Admin API:
 | `invalid_household_name` | 400 | a household name must have 1 to 40 characters |
 | `invalid_server_name` | 400 | the server name must have 1 to 64 characters |
 | `invalid_language` | 400 | the language must look like `nl-NL` |
+| `invalid_rating_country` | 400 | `ratingCountry` must be a country of `GET /rating-systems` |
 | `invalid_tmdb_key` | 400 | the TMDB key is too long or contains whitespace |
 | `invalid_custom_url` | 400 | the custom URL is not acceptable (the message says why); also when `addressMode` `custom` has no custom URL |
 | `invalid_address_mode` | 400 | `addressMode` must be `unset`, `connect` or `custom` |

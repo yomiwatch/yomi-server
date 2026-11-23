@@ -255,6 +255,7 @@
   "errors.invalid_household_name": "A household name has 1 to 40 characters.",
   "errors.invalid_server_name": "A server name has 1 to 64 characters.",
   "errors.invalid_language": "Choose a valid language.",
+  "errors.invalid_rating_country": "Choose a country with age ratings.",
   "errors.invalid_tmdb_key": "This TMDB key isn't valid.",
   "errors.invalid_custom_url": "This address isn't valid.",
   "errors.invalid_address_mode": "Choose how TVs reach the server.",

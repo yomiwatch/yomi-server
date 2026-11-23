@@ -33,7 +33,20 @@ type Scanner struct {
 	scanMu sync.Mutex // one scan at a time
 
 	progMu   sync.Mutex
-	progress map[int64]float64
+	progress map[int64]Progress
+}
+
+// Scan phases in Progress.
+const (
+	PhaseQueued  = "queued"  // waiting for another library's scan
+	PhaseWalking = "walking" // looking for video files; Done counts them, Total is 0
+	PhaseProbing = "probing" // comparing and probing the found files: Done of Total
+)
+
+// Progress is where a running scan is.
+type Progress struct {
+	Phase       string
+	Done, Total int
 }
 
 // UnknownSeriesTitle is the title of the placeholder series for episode
@@ -47,21 +60,22 @@ func IsVideoFile(name string) bool { return videoExts[strings.ToLower(filepath.E
 
 // New creates a Scanner.
 func New(db *sql.DB, prober func(ctx context.Context, path string) (probe.Info, []byte, error), now func() time.Time) *Scanner {
-	return &Scanner{db: db, prober: prober, now: now, progress: map[int64]float64{}}
+	return &Scanner{db: db, prober: prober, now: now, progress: map[int64]Progress{}}
 }
 
-// Progress returns the progress (0..1) of each library being scanned now.
-func (s *Scanner) Progress() map[int64]float64 {
+// Progress returns the progress of each library being scanned (or
+// waiting to be scanned) now.
+func (s *Scanner) Progress() map[int64]Progress {
 	s.progMu.Lock()
 	defer s.progMu.Unlock()
-	out := make(map[int64]float64, len(s.progress))
+	out := make(map[int64]Progress, len(s.progress))
 	for k, v := range s.progress {
 		out[k] = v
 	}
 	return out
 }
 
-func (s *Scanner) setProgress(lib int64, v float64) {
+func (s *Scanner) setProgress(lib int64, v Progress) {
 	s.progMu.Lock()
 	s.progress[lib] = v
 	s.progMu.Unlock()
@@ -87,6 +101,8 @@ type knownFile struct {
 // ScanLibrary scans one library. If the folder is not (fully) readable,
 // nothing is removed and an error is returned.
 func (s *Scanner) ScanLibrary(ctx context.Context, libraryID int64) (Result, error) {
+	s.setProgress(libraryID, Progress{Phase: PhaseQueued})
+	defer s.clearProgress(libraryID)
 	s.scanMu.Lock()
 	defer s.scanMu.Unlock()
 
@@ -100,10 +116,8 @@ func (s *Scanner) ScanLibrary(ctx context.Context, libraryID int64) (Result, err
 		return res, fmt.Errorf("read library: %w", err)
 	}
 
-	s.setProgress(libraryID, 0)
-	defer s.clearProgress(libraryID)
-
-	found, err := walk(root)
+	s.setProgress(libraryID, Progress{Phase: PhaseWalking})
+	found, err := walk(root, func(n int) { s.setProgress(libraryID, Progress{Phase: PhaseWalking, Done: n}) })
 	if err != nil {
 		return res, err
 	}
@@ -114,6 +128,7 @@ func (s *Scanner) ScanLibrary(ctx context.Context, libraryID int64) (Result, err
 	if len(found) == 0 && len(known) > 0 {
 		return res, fmt.Errorf("library folder %s is empty; is it not mounted?", root)
 	}
+	s.setProgress(libraryID, Progress{Phase: PhaseProbing, Total: len(found)})
 
 	for i, f := range found {
 		if err := ctx.Err(); err != nil {
@@ -122,7 +137,7 @@ func (s *Scanner) ScanLibrary(ctx context.Context, libraryID int64) (Result, err
 		k, exists := known[f.path]
 		delete(known, f.path)
 		if exists && !k.problem && k.size == f.size && k.mtime == f.mtime {
-			s.setProgress(libraryID, float64(i+1)/float64(len(found)))
+			s.setProgress(libraryID, Progress{Phase: PhaseProbing, Done: i + 1, Total: len(found)})
 			continue
 		}
 		probeJSON, problem := s.probe(ctx, f.path)
@@ -139,7 +154,7 @@ func (s *Scanner) ScanLibrary(ctx context.Context, libraryID int64) (Result, err
 		if err != nil {
 			return res, err
 		}
-		s.setProgress(libraryID, float64(i+1)/float64(len(found)))
+		s.setProgress(libraryID, Progress{Phase: PhaseProbing, Done: i + 1, Total: len(found)})
 	}
 
 	for _, k := range known {
@@ -156,8 +171,9 @@ func (s *Scanner) ScanLibrary(ctx context.Context, libraryID int64) (Result, err
 
 // walk collects all video files under root, skipping hidden files and
 // folders (including macOS "._" files). A root that is a symlink is
-// followed; the returned paths stay under the configured root.
-func walk(root string) ([]foundFile, error) {
+// followed; the returned paths stay under the configured root. onFile is
+// called with the number of files found so far after each one.
+func walk(root string, onFile func(n int)) ([]foundFile, error) {
 	resolved, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		return nil, fmt.Errorf("folder %s could not be read: %w", root, err)
@@ -200,6 +216,7 @@ func walk(root string) ([]foundFile, error) {
 			return err
 		}
 		out = append(out, foundFile{path: filepath.Join(root, rel), rel: filepath.ToSlash(rel), size: info.Size(), mtime: info.ModTime().Unix()})
+		onFile(len(out))
 		return nil
 	})
 	if err != nil {

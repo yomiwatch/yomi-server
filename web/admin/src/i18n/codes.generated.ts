@@ -88,6 +88,7 @@ export const apiCodes: string[] = [
   "invalid_household_name",
   "invalid_server_name",
   "invalid_language",
+  "invalid_rating_country",
   "invalid_tmdb_key",
   "invalid_custom_url",
   "invalid_address_mode",

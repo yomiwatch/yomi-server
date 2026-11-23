@@ -112,7 +112,7 @@ func TestRatingOverride(t *testing.T) {
 		t.Fatalf("rating_override = %d", override)
 	}
 
-	for _, bad := range []any{5, 21, -1, "12", 12.5, true} {
+	for _, bad := range []any{5, 11, 19, 21, -1, "12", 12.5, true} {
 		w = e.adminDo("PUT", "/items/"+itoa(m)+"/rating", map[string]any{"rating": bad})
 		wantStatus(t, w, http.StatusBadRequest)
 		wantError(t, w, "invalid_rating")
@@ -221,7 +221,7 @@ func TestProfileMaxAge(t *testing.T) {
 		t.Fatalf("maxAge = %v, want null", *m)
 	}
 
-	for _, bad := range []any{0, 18, 7, -6, "12", 12.5} {
+	for _, bad := range []any{0, 18, 11, 5, -6, "12", 12.5} {
 		w = e.adminDo("PUT", "/profiles/"+itoa(p.ID), map[string]any{"maxAge": bad})
 		wantStatus(t, w, http.StatusBadRequest)
 		wantError(t, w, "invalid_max_age")

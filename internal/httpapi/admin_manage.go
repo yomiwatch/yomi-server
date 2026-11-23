@@ -21,6 +21,7 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/connect"
 	"github.com/yomiwatch/yomi-server/internal/events"
 	"github.com/yomiwatch/yomi-server/internal/hw"
+	"github.com/yomiwatch/yomi-server/internal/tmdb"
 )
 
 const (
@@ -91,9 +92,6 @@ type profileBody struct {
 	maxAge *int
 }
 
-// profileMaxAges are the valid profile age limits.
-var profileMaxAges = []int{6, 9, 12, 14, 16}
-
 // checkProfile validates b (and fills in b.maxAge) and writes a 400 if it
 // is invalid; ok is false then.
 func checkProfile(w http.ResponseWriter, b *profileBody) bool {
@@ -110,9 +108,10 @@ func checkProfile(w http.ResponseWriter, b *profileBody) bool {
 			"colour must be one of "+strings.Join(profileColors, ", "))
 		return false
 	}
-	age, ok := parseAge(b.MaxAge, profileMaxAges)
+	age, ok := parseAge(b.MaxAge, tmdb.ProfileAges())
 	if !ok {
-		writeError(w, http.StatusBadRequest, apierr.CodeInvalidMaxAge, "maxAge must be 6, 9, 12, 14, 16 or null (no limit)")
+		writeError(w, http.StatusBadRequest, apierr.CodeInvalidMaxAge,
+			"maxAge must be "+agesText(tmdb.ProfileAges())+" (an age of GET /rating-systems), or null (no limit)")
 		return false
 	}
 	b.maxAge = age
@@ -485,7 +484,8 @@ type settingsJSON struct {
 	MaxTranscodesSource string `json:"maxTranscodesSource"` // "setting", "env" or "default"
 	TranscodeDir        string `json:"transcodeDir"`        // read-only
 
-	OnboardingDone bool `json:"onboardingDone"` // the web UI's first-run onboarding is finished
+	OnboardingDone bool   `json:"onboardingDone"` // the web UI's first-run onboarding is finished
+	RatingCountry  string `json:"ratingCountry"`  // ISO 3166-1, see GET /rating-systems
 }
 
 const (
@@ -533,6 +533,7 @@ func (a *API) currentSettings(r *http.Request) settingsJSON {
 	s.MaxTranscodes, s.MaxTranscodesSource = a.effectiveMaxTranscodes(ctx)
 	s.TranscodeDir = a.cfg.TranscodeDir
 	s.OnboardingDone = a.onboardingDone(ctx)
+	s.RatingCountry = a.ratingCountry(ctx)
 	switch {
 	case a.setting(ctx, "tmdb_key") != "":
 		s.HasOwnTMDBKey, s.TMDBKeySource = true, "own"
@@ -565,12 +566,23 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 		HardwareMode  *string         `json:"hardwareMode"`
 		MaxTranscodes json.RawMessage `json:"maxTranscodes"` // absent: unchanged; null: clear
 
-		OnboardingDone *bool `json:"onboardingDone"`
+		OnboardingDone *bool   `json:"onboardingDone"`
+		RatingCountry  *string `json:"ratingCountry"`
 	}
 	if !decode(w, r, &b) {
 		return
 	}
 	set := map[string]string{}
+	refetch := false
+	if b.RatingCountry != nil {
+		c := strings.ToUpper(strings.TrimSpace(*b.RatingCountry))
+		if !tmdb.SupportedRatingCountry(c) {
+			writeError(w, http.StatusBadRequest, apierr.CodeInvalidRatingCountry, "ratingCountry must be a country of GET /rating-systems")
+			return
+		}
+		set[settingRatingCountry] = c
+		refetch = c != a.ratingCountry(r.Context())
+	}
 	if b.ServerName != nil {
 		n, ok := validServerName(*b.ServerName)
 		if !ok {
@@ -657,6 +669,12 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 	if b.MaxTranscodes != nil {
 		n, _ := a.effectiveMaxTranscodes(r.Context())
 		a.cfg.Player.SetMaxTranscodes(n)
+	}
+	switch {
+	case refetch:
+		a.restartRatingRefetch() // after storing the country, under the re-fetch lock
+	case set["tmdb_key"] != "":
+		a.ResumeRatingRefetch()
 	}
 	writeJSON(w, http.StatusOK, a.currentSettings(r))
 }
@@ -900,9 +918,14 @@ type statusConnectJSON struct {
 	LastErrorDetail      *string    `json:"lastErrorDetail"` // Yomi Connect's machine code, or null
 }
 
+// statusScanJSON is a started scan: phase "queued", "walking" (done:
+// video files found so far, total null), "probing" (done of total files)
+// or "matching" (TMDB enrichment: done of total, total null while unknown).
 type statusScanJSON struct {
-	LibraryID int64   `json:"libraryId"`
-	Progress  float64 `json:"progress"`
+	LibraryID int64  `json:"libraryId"`
+	Phase     string `json:"phase"`
+	Done      int    `json:"done"`
+	Total     *int   `json:"total"`
 }
 
 type statusEnrichmentJSON struct {
@@ -921,6 +944,9 @@ type statusJSON struct {
 	Connect    *statusConnectJSON   `json:"connect"`
 	Scans      []statusScanJSON     `json:"scans"`
 	Enrichment statusEnrichmentJSON `json:"enrichment"`
+	// RatingRefetch: looking up the ratings again after the rating
+	// country changed (or after the upgrade to version 7).
+	RatingRefetch statusEnrichmentJSON `json:"ratingRefetch"`
 
 	Now             time.Time `json:"now"` // server time, so the UI can show relative times
 	HardwareTesting bool      `json:"hardwareTesting"`
@@ -1039,15 +1065,12 @@ func (a *API) status(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if a.cfg.Scanner != nil {
-		for id, p := range a.cfg.Scanner.Progress() {
-			out.Scans = append(out.Scans, statusScanJSON{id, p})
-		}
-		slices.SortFunc(out.Scans, func(x, y statusScanJSON) int { return cmp.Compare(x.LibraryID, y.LibraryID) })
-	}
+	out.Scans = a.scanStates()
 	if a.cfg.Matcher != nil {
 		e := &out.Enrichment
 		e.Done, e.Total, e.Running = a.cfg.Matcher.Progress()
+		rf := &out.RatingRefetch
+		rf.Done, rf.Total, rf.Running = a.cfg.Matcher.RefetchProgress()
 	}
 
 	if libraries == 0 {

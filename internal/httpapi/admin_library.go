@@ -26,7 +26,7 @@ type libraryJSON struct {
 	Path      string   `json:"path"`
 	ItemCount int      `json:"itemCount"`
 	Scanning  bool     `json:"scanning"`
-	Progress  *float64 `json:"progress"` // 0..1 while the files are walked, else null
+	Progress  *float64 `json:"progress"` // 0..1 while the files are walked and probed, else null
 	// LastScanAt and LastScanResult describe the last finished scan (null
 	// before the first one).
 	LastScanAt     *time.Time      `json:"lastScanAt"`
@@ -43,7 +43,7 @@ func (a *API) listLibraries(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rows.Close()
-	prog := map[int64]float64{}
+	prog := map[int64]scan.Progress{}
 	if a.cfg.Scanner != nil {
 		prog = a.cfg.Scanner.Progress()
 	}
@@ -56,8 +56,12 @@ func (a *API) listLibraries(w http.ResponseWriter, r *http.Request) {
 			a.internal(w, err)
 			return
 		}
-		if p, ok := prog[l.ID]; ok {
-			l.Progress = &p
+		if p, ok := prog[l.ID]; ok && (p.Phase == scan.PhaseWalking || p.Phase == scan.PhaseProbing) {
+			f := 0.0
+			if p.Phase == scan.PhaseProbing && p.Total > 0 {
+				f = float64(p.Done) / float64(p.Total)
+			}
+			l.Progress = &f
 		}
 		if at.Valid {
 			t := time.Unix(at.Int64, 0).UTC()
@@ -261,9 +265,67 @@ func (a *API) claimScan(parent context.Context, id int64) (ctx context.Context, 
 	return ctx, func() {
 		a.mu.Lock()
 		delete(a.scans, id)
+		delete(a.matching, id)
 		a.mu.Unlock()
 		cancel(nil)
 	}, true
+}
+
+// setMatching marks the claimed scan of library id as being in its TMDB
+// matching phase.
+func (a *API) setMatching(id int64) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if _, ok := a.scans[id]; ok {
+		a.matching[id] = true
+	}
+}
+
+// Scan phases in GET /status beyond the scanner's own (scan.Phase*).
+const scanPhaseMatching = "matching" // TMDB enrichment after the scan
+
+// scanStates lists every started scan (claimed, or known to the scanner)
+// with its phase, by library id.
+func (a *API) scanStates() []statusScanJSON {
+	prog := map[int64]scan.Progress{}
+	if a.cfg.Scanner != nil {
+		prog = a.cfg.Scanner.Progress()
+	}
+	a.mu.Lock()
+	ids := make([]int64, 0, len(a.scans)+len(prog))
+	matching := map[int64]bool{}
+	for id := range a.scans {
+		ids = append(ids, id)
+		matching[id] = a.matching[id]
+	}
+	a.mu.Unlock()
+	for id := range prog {
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	out := make([]statusScanJSON, 0, len(ids))
+	for _, id := range ids {
+		st := statusScanJSON{LibraryID: id, Phase: scan.PhaseQueued}
+		p, ok := prog[id]
+		switch {
+		case matching[id]:
+			st.Phase = scanPhaseMatching
+			if a.cfg.Matcher != nil {
+				if done, total, running := a.cfg.Matcher.Progress(); running {
+					st.Done, st.Total = done, &total
+				}
+			}
+		case ok && p.Phase == scan.PhaseProbing:
+			total := p.Total
+			st.Phase, st.Done, st.Total = p.Phase, p.Done, &total
+		case ok:
+			st.Phase, st.Done = p.Phase, p.Done
+		}
+		out = append(out, st)
+	}
+	return out
 }
 
 func (a *API) isScanning(id int64) bool {
@@ -349,6 +411,9 @@ func (a *API) scanLibrary(w http.ResponseWriter, r *http.Request) {
 		defer release()
 		start := a.now()
 		res, err := a.runScan(ctx, id)
+		if err == nil && a.cfg.Matcher != nil {
+			a.setMatching(id) // before recording, so the scan never shows as queued in between
+		}
 		follow, evErr := a.events.RecordScan(ctx, id, start, res, err)
 		if evErr != nil {
 			a.log.Warn("writing scan events failed", "library", id, "err", evErr)
@@ -426,6 +491,7 @@ func (a *API) enrichAfterScan(ctx context.Context) {
 	if _, err := a.cfg.Matcher.BackfillRatings(ctx, tmdb.BackfillLimit); err != nil {
 		a.log.Warn("looking up age ratings failed", "err", err)
 	}
+	a.ResumeRatingRefetch()
 }
 
 // adminItemJSON is a movie or series as the admin API shows it.
@@ -437,7 +503,7 @@ type adminItemJSON struct {
 	LibraryID    int64   `json:"libraryId"`
 	Path         string  `json:"path"` // first file of a movie, folder of a series
 	TMDBID       *int64  `json:"tmdbId"`
-	Rating       *int    `json:"rating"`       // effective Kijkwijzer age: the manual rating, else TMDB's
+	Rating       *int    `json:"rating"`       // effective age: the manual rating, else TMDB's
 	RatingSource *string `json:"ratingSource"` // "manual", "tmdb" or null
 	Status       string  `json:"status"`
 
@@ -727,9 +793,6 @@ func (a *API) getAdminItem(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// kijkwijzerAges are the valid item ratings (0 = AL).
-var kijkwijzerAges = []int{0, 6, 9, 12, 14, 16, 18}
-
 // setItemRating: PUT /admin/api/v1/items/{id}/rating {rating} sets the
 // manual age rating of a movie or series (null: clear it, so TMDB's
 // applies again). Seasons and episodes inherit the rating of their series.
@@ -759,9 +822,10 @@ func (a *API) setItemRating(w http.ResponseWriter, r *http.Request) {
 			"only movies and series have a rating; seasons and episodes use the rating of their series")
 		return
 	}
-	rating, ok := parseAge(b.Rating, kijkwijzerAges)
+	rating, ok := parseAge(b.Rating, tmdb.RatingAges())
 	if !ok || b.Rating == nil {
-		writeError(w, http.StatusBadRequest, apierr.CodeInvalidRating, "rating must be 0, 6, 9, 12, 14, 16, 18 or null")
+		writeError(w, http.StatusBadRequest, apierr.CodeInvalidRating,
+			"rating must be "+agesText(tmdb.RatingAges())+" (an age of GET /rating-systems), or null")
 		return
 	}
 	if _, err := a.db.ExecContext(r.Context(), `UPDATE items SET rating_override = ? WHERE id = ?`, rating, id); err != nil {
