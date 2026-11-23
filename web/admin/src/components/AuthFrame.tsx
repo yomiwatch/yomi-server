@@ -1,7 +1,7 @@
 // The centred frame of the screens before the admin pages (canvas
 // "BeheerInstellen" / "BeheerInloggen"): the Yomi mark, optional first-start
 // steps, a card with a title and intro, and an optional note below.
-import { For, Show, type JSX } from "solid-js";
+import { children, For, Show, type JSX } from "solid-js";
 import { t } from "../i18n";
 import Icon from "./Icon";
 
@@ -18,10 +18,16 @@ export interface AuthFrameProps {
   note?: string;
   /** Wider card (the first-start form). */
   wide?: boolean;
+  /** Widest card (the first-start library and TV steps). */
+  xwide?: boolean;
+  /** Below the card, above the note (e.g. "Later" and "Next"). */
+  footer?: JSX.Element;
   children?: JSX.Element;
 }
 
 export default function AuthFrame(props: AuthFrameProps) {
+  // Resolved once: reading props.footer twice would build its elements twice.
+  const footer = children(() => props.footer);
   return (
     <div class="auth-page">
       <div class="brand auth-brand">
@@ -47,7 +53,7 @@ export default function AuthFrame(props: AuthFrameProps) {
           </ol>
         )}
       </Show>
-      <main id="main" class="auth-card" classList={{ "auth-card-wide": props.wide }}>
+      <main id="main" class="auth-card" classList={{ "auth-card-wide": props.wide, "auth-card-xwide": props.xwide }}>
         <Show when={props.title}>
           <header class="auth-header">
             <h1>{props.title}</h1>
@@ -58,6 +64,11 @@ export default function AuthFrame(props: AuthFrameProps) {
         </Show>
         {props.children}
       </main>
+      <Show when={footer()}>
+        <div class="auth-footer" classList={{ "auth-footer-xwide": props.xwide }}>
+          {footer()}
+        </div>
+      </Show>
       <Show when={props.note}>
         <p class="auth-note">{props.note}</p>
       </Show>

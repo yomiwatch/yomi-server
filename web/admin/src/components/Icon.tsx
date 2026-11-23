@@ -16,7 +16,10 @@ export type IconName =
   | "lock"
   | "refresh"
   | "menu"
-  | "alert";
+  | "alert"
+  | "film"
+  | "series"
+  | "checkCircle";
 
 // Stroke icons draw with currentColor strokes; "play" is filled.
 const paths: Record<IconName, () => JSX.Element> = {
@@ -72,6 +75,24 @@ const paths: Record<IconName, () => JSX.Element> = {
     <>
       <circle cx="12" cy="12" r="9" />
       <path d="M12 7v6M12 16.5v.5" />
+    </>
+  ),
+  film: () => (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4" />
+    </>
+  ),
+  series: () => (
+    <>
+      <rect x="2" y="5" width="20" height="13" rx="2" />
+      <path d="M8 21h8M8 2l4 3 4-3" />
+    </>
+  ),
+  checkCircle: () => (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M8 12l3 3 5-6" />
     </>
   ),
 };

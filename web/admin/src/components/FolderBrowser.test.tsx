@@ -1,0 +1,97 @@
+import { cleanup, render, screen, waitFor, within } from "@solidjs/testing-library";
+import userEvent from "@testing-library/user-event";
+import { createSignal } from "solid-js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Folder, FolderListing } from "../api/types";
+import FolderBrowser from "./FolderBrowser";
+
+function folder(name: string, parent: string, over: Partial<Folder> = {}): Folder {
+  return { name, path: `${parent}/${name}`, videoFiles: 0, videoFilesCapped: false, subfolders: 0, inUse: false, unreadable: false, ...over };
+}
+
+const root: FolderListing = {
+  path: "/media",
+  parent: null,
+  folders: [
+    folder("films", "/media", { videoFiles: 412 }),
+    folder("series", "/media", { subfolders: 38 }),
+    folder("kids", "/media", { videoFiles: 64, inUse: true }),
+    folder("archive", "/media", { videoFiles: 10000, videoFilesCapped: true }),
+    folder("locked", "/media", { unreadable: true }),
+  ],
+  truncated: true,
+};
+
+const films: FolderListing = {
+  path: "/media/films",
+  parent: "/media",
+  folders: [folder("Alien (1979)", "/media/films", { videoFiles: 1 })],
+  truncated: false,
+};
+
+let listings: Record<string, FolderListing>;
+let requested: string[];
+
+beforeEach(() => {
+  requested = [];
+  listings = { "": root, "/media": root, "/media/films": films };
+  vi.stubGlobal("fetch", async (url: string) => {
+    const q = new URL(url, "http://x").searchParams.get("path") ?? "";
+    requested.push(q);
+    const l = listings[q];
+    if (!l) return new Response(JSON.stringify({ error: "outside", code: "path_outside_media" }), { status: 400 });
+    return new Response(JSON.stringify(l), { status: 200 });
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+function renderBrowser(initial = "") {
+  const [value, setValue] = createSignal(initial);
+  const onChange = vi.fn((p: string) => setValue(p));
+  render(() => <FolderBrowser value={value()} onChange={onChange} />);
+  return { value, onChange, user: userEvent.setup() };
+}
+
+describe("FolderBrowser", () => {
+  it("navigates into a folder and back up via the breadcrumb", async () => {
+    const { value, onChange, user } = renderBrowser();
+    await user.click(await screen.findByRole("button", { name: /^films/ }));
+    expect(onChange).toHaveBeenCalledWith("/media/films");
+    expect(value()).toBe("/media/films");
+    expect(await screen.findByRole("button", { name: /Alien \(1979\)/ })).toBeTruthy();
+    const crumbs = screen.getByRole("navigation", { name: "Location" });
+    await user.click(within(crumbs).getByRole("button", { name: "/media" }));
+    expect(await screen.findByRole("button", { name: /^films/ })).toBeTruthy();
+    expect(requested).toEqual(["", "/media/films", "/media"]);
+  });
+
+  it("shows counts, in-use and unreadable folders and the truncated note", async () => {
+    renderBrowser();
+    const films = await screen.findByRole("button", { name: /^films/ });
+    expect(films.textContent).toContain("412 video files");
+    expect(screen.getByRole("button", { name: /^series/ }).textContent).toContain("38 folders");
+    const kids = screen.getByRole("button", { name: /^kids/ }) as HTMLButtonElement;
+    expect(kids.disabled).toBe(true);
+    expect(kids.textContent).toContain("In use");
+    expect(screen.getByRole("button", { name: /^archive/ }).textContent).toContain("10000+ video files");
+    const locked = screen.getByRole("button", { name: /^locked/ }) as HTMLButtonElement;
+    expect(locked.disabled).toBe(true);
+    expect(locked.textContent).toContain("Can't be read");
+    expect(screen.getByText("Only the first 500 folders are shown.")).toBeTruthy();
+  });
+
+  it("starts at the value when it is inside the media folder", async () => {
+    renderBrowser("/media/films");
+    expect(await screen.findByRole("button", { name: /Alien \(1979\)/ })).toBeTruthy();
+  });
+
+  it("starts at the media folder when the value is outside it", async () => {
+    renderBrowser("/mnt/user/films");
+    expect(await screen.findByRole("button", { name: /^films/ })).toBeTruthy();
+    await waitFor(() => expect(requested).not.toContain("/mnt/user/films"));
+  });
+});

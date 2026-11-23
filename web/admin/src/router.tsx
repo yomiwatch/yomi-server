@@ -12,6 +12,8 @@ import Account from "./pages/Account";
 import AppPage from "./pages/AppPage";
 import ForcePassword from "./pages/ForcePassword";
 import SetupAccount from "./pages/SetupAccount";
+import SetupLibrary from "./pages/SetupLibrary";
+import SetupTv from "./pages/SetupTv";
 import SignIn from "./pages/SignIn";
 
 /** The router base: the UI is served at /admin/. */
@@ -109,17 +111,12 @@ function Placeholder(props: { nav: Exclude<NavKey, "account"> }) {
   );
 }
 
-/** A first-start step of a later task: the frame with its step for now. */
-function SetupPlaceholder(props: { step: number; titleKey: string }) {
-  return <AuthFrame step={props.step} wide title={t(props.titleKey)} />;
-}
-
 export default function AppRouter() {
   return (
     <Router base={routerBase} root={Guard}>
       <Route path="/setup" component={SetupAccount} />
-      <Route path="/setup/library" component={() => <SetupPlaceholder step={2} titleKey="setup.steps.library" />} />
-      <Route path="/setup/tv" component={() => <SetupPlaceholder step={3} titleKey="setup.steps.tv" />} />
+      <Route path="/setup/library" component={SetupLibrary} />
+      <Route path="/setup/tv" component={SetupTv} />
       <Route path="/signin" component={SignIn} />
       <Route path="/password" component={ForcePassword} />
       <Route path="/" component={() => <Placeholder nav="overview" />} />

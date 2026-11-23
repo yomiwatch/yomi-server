@@ -1,0 +1,175 @@
+// Browses the folders inside the media folder (GET /folders) to choose a
+// library folder. It starts at `value` when that is inside the media
+// folder, else at the media folder itself. Clicking a folder opens it and
+// makes it the value; the breadcrumb leads back up. Folders that are (in or
+// around) a library already, or that the server can't read, can't be chosen.
+import { createSignal, For, onMount, Show, untrack } from "solid-js";
+import { api, toApiError, type ApiError } from "../api/client";
+import type { Folder, FolderListing } from "../api/types";
+import { errorText, t } from "../i18n";
+import Button from "./Button";
+import ErrorText from "./ErrorText";
+import Icon from "./Icon";
+import Spinner from "./Spinner";
+
+export interface FolderBrowserProps {
+  /** The chosen folder (absolute path). */
+  value: string;
+  onChange(path: string): void;
+}
+
+/** Whether `path` is `root` or a folder inside it. */
+export function isInside(path: string, root: string): boolean {
+  if (path === root) return true;
+  return path.startsWith(root.endsWith("/") ? root : `${root}/`);
+}
+
+interface Crumb {
+  label: string;
+  path: string;
+}
+
+/** The breadcrumb from the media folder `root` down to `path`. */
+function crumbsOf(path: string, root: string | undefined): Crumb[] {
+  if (root === undefined || !isInside(path, root)) return [{ label: path, path }];
+  const crumbs: Crumb[] = [{ label: root, path: root }];
+  let at = root;
+  for (const name of path.slice(root.length).split("/").filter(Boolean)) {
+    at = at.endsWith("/") ? at + name : `${at}/${name}`;
+    crumbs.push({ label: name, path: at });
+  }
+  return crumbs;
+}
+
+function fetchListing(path?: string): Promise<FolderListing> {
+  return api<FolderListing>("GET", path === undefined ? "/folders" : `/folders?path=${encodeURIComponent(path)}`);
+}
+
+function countText(f: Folder): string {
+  if (f.unreadable) return t("folders.unreadable");
+  if (f.inUse) return t("folders.inUse");
+  if (f.videoFiles > 0) return t("folders.videoFiles", { count: f.videoFiles, n: f.videoFilesCapped ? `${f.videoFiles}+` : f.videoFiles });
+  if (f.subfolders > 0) return t("folders.subfolders", { count: f.subfolders, n: f.subfolders });
+  return t("folders.empty");
+}
+
+export default function FolderBrowser(props: FolderBrowserProps) {
+  const [listing, setListing] = createSignal<FolderListing>();
+  // The media folder, known from a listing without a parent.
+  const [root, setRoot] = createSignal<string>();
+  const [error, setError] = createSignal<ApiError>();
+  const [loading, setLoading] = createSignal(true);
+  // Only the answer to the latest request is shown.
+  let seq = 0;
+  // The folder of the latest request (undefined: the media folder), for a retry.
+  let requested: string | undefined;
+
+  function accept(l: FolderListing) {
+    if (l.parent === null) setRoot(l.path);
+    setListing(l);
+  }
+
+  /** Opens `path` (undefined: the media folder). */
+  async function open(path?: string): Promise<FolderListing | undefined> {
+    const my = ++seq;
+    requested = path;
+    setLoading(true);
+    setError(undefined);
+    try {
+      const l = await fetchListing(path);
+      if (my !== seq) return undefined;
+      accept(l);
+      return l;
+    } catch (e) {
+      if (my === seq) setError(toApiError(e));
+      return undefined;
+    } finally {
+      if (my === seq) setLoading(false);
+    }
+  }
+
+  onMount(async () => {
+    const initial = untrack(() => props.value.trim());
+    const media = await open();
+    if (!media || initial === "" || initial === media.path || !isInside(initial, media.path)) return;
+    const my = ++seq;
+    setLoading(true);
+    try {
+      const l = await fetchListing(initial);
+      if (my === seq) accept(l);
+    } catch {
+      // Gone or unreadable: stay at the media folder.
+    } finally {
+      if (my === seq) setLoading(false);
+    }
+  });
+
+  function choose(f: Folder) {
+    props.onChange(f.path);
+    void open(f.path);
+  }
+
+  const crumbs = () => {
+    const l = listing();
+    return l ? crumbsOf(l.path, root()) : [];
+  };
+
+  return (
+    <div class="folder-browser">
+      <div class="folder-head">
+        <nav class="folder-crumbs" aria-label={t("folders.location")}>
+          <ol>
+            <For each={crumbs()}>
+              {(c, i) => (
+                <li>
+                  <Show when={i() < crumbs().length - 1} fallback={<span aria-current="location">{c.label}</span>}>
+                    <button type="button" class="folder-crumb" onClick={() => void open(c.path)}>
+                      {c.label}
+                    </button>
+                  </Show>
+                </li>
+              )}
+            </For>
+          </ol>
+        </nav>
+        <Show when={loading()}>
+          <Spinner size={16} label={t("common.loading")} />
+        </Show>
+      </div>
+      <Show when={error()}>
+        {(e) => (
+          <div class="folder-error">
+            <ErrorText>{errorText(e())}</ErrorText>
+            <Button size="sm" onClick={() => void open(requested)}>
+              {t("common.retry")}
+            </Button>
+          </div>
+        )}
+      </Show>
+      <Show when={listing()}>
+        {(l) => (
+          <div role="group" aria-label={t("folders.label", { path: l().path })}>
+            <For each={l().folders} fallback={<p class="folder-none">{t("folders.none")}</p>}>
+              {(f) => (
+                <button
+                  type="button"
+                  class="folder-row"
+                  classList={{ "folder-row-chosen": f.path === props.value }}
+                  disabled={f.inUse || f.unreadable}
+                  onClick={() => choose(f)}
+                >
+                  <Icon name="folder" size={18} />
+                  <span class="folder-name">{f.name}</span>
+                  <span class="folder-meta">{countText(f)}</span>
+                </button>
+              )}
+            </For>
+          </div>
+        )}
+      </Show>
+      <Show when={listing()?.truncated}>
+        <p class="folder-note">{t("folders.truncated")}</p>
+      </Show>
+    </div>
+  );
+}

@@ -1,0 +1,189 @@
+// Pairs a TV by the code it shows: the six-box code, a household select
+// (only when there is more than one household, and then required) and
+// "Pair" → POST /devices/claim {code, householdId?}.
+//
+// The claim only approves the code; the TV appears as a device once it has
+// fetched its token (usually within seconds). So after the claim the form
+// watches GET /devices for a device that was not there before, and then
+// shows "Paired: <name>" and calls onPaired. Used on the first-start TV step
+// and on Devices.
+import { createSignal, createUniqueId, onCleanup, onMount, Show } from "solid-js";
+import { api } from "../api/client";
+import type { Device, Household } from "../api/types";
+import { createAction } from "../forms";
+import { errorText, t } from "../i18n";
+import Button from "./Button";
+import CodeInput, { codeLength } from "./CodeInput";
+import ErrorText from "./ErrorText";
+import Icon from "./Icon";
+import Select from "./Select";
+import Spinner from "./Spinner";
+
+export interface PairFormProps {
+  onPaired(device: Device): void;
+}
+
+/** How often GET /devices is checked while waiting for the TV. */
+export const pairPollMs = 2_000;
+/** How long to wait for the TV: a code is valid for 10 minutes. */
+export const pairWaitMs = 10 * 60_000;
+
+type Waiting = "no" | "yes" | "timedOut";
+
+export default function PairForm(props: PairFormProps) {
+  const [code, setCode] = createSignal("");
+  const [households, setHouseholds] = createSignal<Household[]>([]);
+  const [household, setHousehold] = createSignal("");
+  const [householdCheck, setHouseholdCheck] = createSignal<string>();
+  const [waiting, setWaiting] = createSignal<Waiting>("no");
+  const [paired, setPaired] = createSignal<Device>();
+  const errorId = createUniqueId();
+  const hintId = createUniqueId();
+
+  // Watching GET /devices: a new watch (or unmounting) ends the old one.
+  let watch = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  function stopWatching() {
+    watch++;
+    if (timer !== undefined) clearTimeout(timer);
+    timer = undefined;
+  }
+  onCleanup(stopWatching);
+
+  onMount(() => {
+    // Without the list the select stays hidden; the server then answers
+    // household_required if one has to be chosen.
+    api<Household[]>("GET", "/households").then(setHouseholds, () => {});
+  });
+
+  const chooseHousehold = () => households().length > 1;
+
+  function watchFor(known: Set<number>) {
+    stopWatching();
+    const my = watch;
+    const until = Date.now() + pairWaitMs;
+    setWaiting("yes");
+    const check = async () => {
+      let devices: Device[] | undefined;
+      try {
+        devices = await api<Device[]>("GET", "/devices");
+      } catch {
+        // Try again at the next tick.
+      }
+      if (my !== watch) return;
+      const found = devices?.find((d) => !known.has(d.id));
+      if (found) {
+        setWaiting("no");
+        setPaired(found);
+        props.onPaired(found);
+        return;
+      }
+      if (Date.now() >= until) {
+        setWaiting("timedOut");
+        return;
+      }
+      timer = setTimeout(() => void check(), pairPollMs);
+    };
+    void check();
+  }
+
+  const action = createAction(async (c: string, householdId: number | undefined) => {
+    const before = await api<Device[]>("GET", "/devices");
+    await api("POST", "/devices/claim", householdId === undefined ? { code: c } : { code: c, householdId });
+    return new Set(before.map((d) => d.id));
+  });
+
+  async function submit(e: SubmitEvent) {
+    e.preventDefault();
+    if (code().length !== codeLength) return;
+    let householdId: number | undefined;
+    if (chooseHousehold()) {
+      if (household() === "") {
+        setHouseholdCheck(t("errors.household_required"));
+        return;
+      }
+      householdId = Number(household());
+    }
+    setHouseholdCheck(undefined);
+    stopWatching();
+    setWaiting("no");
+    setPaired(undefined);
+    const known = await action.run(code(), householdId);
+    if (!known) return;
+    setCode("");
+    watchFor(known);
+  }
+
+  const codeError = () => {
+    const e = action.error();
+    return e && e.code !== "household_required" && e.code !== "household_not_found" ? errorText(e) : undefined;
+  };
+  const householdError = () => {
+    const e = action.error();
+    return householdCheck() ?? (e && (e.code === "household_required" || e.code === "household_not_found") ? errorText(e) : undefined);
+  };
+
+  return (
+    <div class="pair">
+      <form class="form pair-form" onSubmit={submit} novalidate>
+        <Show when={chooseHousehold()}>
+          <Select
+            label={t("pair.household")}
+            class="field-narrow"
+            options={[{ value: "", label: t("pair.chooseHousehold") }, ...households().map((h) => ({ value: String(h.id), label: h.name }))]}
+            value={household()}
+            onChange={(v) => {
+              setHousehold(v);
+              setHouseholdCheck(undefined);
+            }}
+            required
+            error={householdError()}
+          />
+        </Show>
+        <div class="field">
+          <span class="field-label" aria-hidden="true">
+            {t("pair.code")}
+          </span>
+          <div class="pair-row">
+            <CodeInput
+              value={code()}
+              onInput={setCode}
+              label={t("pair.code")}
+              describedBy={codeError() ? `${hintId} ${errorId}` : hintId}
+              invalid={!!codeError()}
+            />
+            <Button type="submit" variant="primary" class="pair-submit" busy={action.pending()} disabled={code().length !== codeLength}>
+              {t("pair.submit")}
+            </Button>
+          </div>
+          <span class="field-hint" id={hintId}>
+            {t("pair.hint")}
+          </span>
+          <ErrorText id={errorId}>{codeError()}</ErrorText>
+        </div>
+      </form>
+      <div role="status" class="pair-status">
+        <Show when={waiting() === "yes"}>
+          <p class="pair-waiting">
+            <Spinner size={16} />
+            {t("pair.waiting")}
+          </p>
+        </Show>
+        <Show when={waiting() === "timedOut"}>
+          <p class="pair-waiting">{t("pair.waitingTimeout")}</p>
+        </Show>
+        <Show when={paired()}>
+          {(d) => (
+            <div class="success-box">
+              <Icon name="checkCircle" size={22} strokeWidth={2.5} />
+              <span class="success-box-text">
+                <span class="success-box-title">{t("pair.paired", { name: d().name })}</span>
+                <span class="success-box-body">{t("pair.pairedBody")}</span>
+              </span>
+            </div>
+          )}
+        </Show>
+      </div>
+    </div>
+  );
+}
