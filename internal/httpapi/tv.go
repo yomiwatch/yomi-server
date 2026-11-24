@@ -56,7 +56,7 @@ func (a *API) TVHandler() http.Handler {
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, apierr.CodeNotFound, "not found")
 	})
-	return cors(mux)
+	return a.logSlow(cors(mux))
 }
 
 func (a *API) deviceRequest(w http.ResponseWriter, r *http.Request) {
