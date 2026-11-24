@@ -358,24 +358,27 @@ func TestImagesWidthServesWebP(t *testing.T) {
 	} {
 		os.WriteFile(filepath.Join(e.images, name), []byte(body), 0o644)
 	}
+	const day, short = "max-age=86400", "max-age=300"
 	for _, c := range []struct {
-		query, body, ct string
+		query, body, ct, cache string
 	}{
-		{"", "original", "image/jpeg"},
-		{"?w=960", "webp960", "image/webp"},
-		{"?w=1920", "webp1920", "image/webp"},
-		{"?w=360", "webp960", "image/webp"},   // nearest larger
-		{"?w=1000", "webp1920", "image/webp"}, // nearest larger
-		{"?w=3840", "original", "image/jpeg"}, // none larger
-		{"?w=abc", "original", "image/jpeg"},  // not a width
-		{"?w=0", "original", "image/jpeg"},
-		{"?w=-5", "original", "image/jpeg"},
+		{"", "original", "image/jpeg", day},
+		{"?w=960", "webp960", "image/webp", day},
+		{"?w=1920", "webp1920", "image/webp", day},
+		{"?w=360", "webp960", "image/webp", day},   // nearest larger
+		{"?w=1000", "webp1920", "image/webp", day}, // nearest larger
+		// No larger version (or not made yet): the original, cached
+		// briefly, so the WebP is picked up once it exists.
+		{"?w=3840", "original", "image/jpeg", short},
+		{"?w=abc", "original", "image/jpeg", day}, // not a width
+		{"?w=0", "original", "image/jpeg", day},
+		{"?w=-5", "original", "image/jpeg", day},
 	} {
 		w := e.do(e.tv, "GET", "/api/v1/images/"+key+c.query, nil)
 		wantStatus(t, w, 200)
 		h := w.Header()
 		if w.Body.String() != c.body || h.Get("Content-Type") != c.ct || h.Get("X-Content-Type-Options") != "nosniff" ||
-			h.Get("Content-Security-Policy") != "sandbox" || h.Get("Cache-Control") != "max-age=86400" {
+			h.Get("Content-Security-Policy") != "sandbox" || h.Get("Cache-Control") != c.cache {
 			t.Errorf("%q: body %q, headers %v", c.query, w.Body, h)
 		}
 	}

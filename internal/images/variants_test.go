@@ -68,7 +68,7 @@ func files(t *testing.T, dir string) []string {
 	return out
 }
 
-func TestFetchMakesVariantsPerKind(t *testing.T) {
+func TestMakeVariantsPerKind(t *testing.T) {
 	srv := imageServer(t)
 	for _, c := range []struct {
 		kind   string
@@ -83,8 +83,14 @@ func TestFetchMakesVariantsPerKind(t *testing.T) {
 		r := &fakeResizer{}
 		s := New(t.TempDir())
 		s.Resizer = r
-		key, err := s.Fetch(context.Background(), srv.URL+"/a.jpg", c.kind)
+		key, err := s.Fetch(context.Background(), srv.URL+"/a.jpg")
 		if err != nil {
+			t.Fatal(err)
+		}
+		if got := r.Calls(); len(got) != 0 {
+			t.Fatalf("Fetch resized: %v", got)
+		}
+		if err := s.MakeVariants(context.Background(), key, c.kind); err != nil {
 			t.Fatal(err)
 		}
 		want := []string{key + ".jpg"}
@@ -103,32 +109,36 @@ func TestFetchMakesVariantsPerKind(t *testing.T) {
 	}
 }
 
-func TestFetchWithoutKindOrResizerMakesNoVariants(t *testing.T) {
+func TestMakeVariantsWithoutResizerOrKind(t *testing.T) {
 	srv := imageServer(t)
-	r := &fakeResizer{}
 	s := New(t.TempDir())
-	s.Resizer = r
-	key, err := s.Fetch(context.Background(), srv.URL+"/a.jpg", "")
-	if err != nil || len(r.Calls()) != 0 {
-		t.Fatalf("err %v, calls %v", err, r.Calls())
-	}
-	s2 := New(t.TempDir())
-	if _, err := s2.Fetch(context.Background(), srv.URL+"/a.jpg", "poster"); err != nil {
+	key, err := s.Fetch(context.Background(), srv.URL+"/a.jpg")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if got := files(t, s2.Dir); len(got) != 1 {
+	if err := s.MakeVariants(context.Background(), key, "poster"); err != nil {
+		t.Fatal(err)
+	}
+	r := &fakeResizer{}
+	s.Resizer = r
+	if err := s.MakeVariants(context.Background(), key, ""); err != nil || len(r.Calls()) != 0 {
+		t.Fatalf("err %v, calls %v", err, r.Calls())
+	}
+	if got := files(t, s.Dir); len(got) != 1 {
 		t.Fatalf("files = %v", got)
 	}
-	_ = key
 }
 
-func TestFetchSurvivesFailedVariant(t *testing.T) {
+func TestMakeVariantsKeepsOthersWhenOneFails(t *testing.T) {
 	srv := imageServer(t)
 	s := New(t.TempDir())
 	s.Resizer = &fakeResizer{fail: map[int]bool{1920: true}}
-	key, err := s.Fetch(context.Background(), srv.URL+"/a.jpg", "backdrop")
+	key, err := s.Fetch(context.Background(), srv.URL+"/a.jpg")
 	if err != nil {
-		t.Fatalf("a failed variant must not fail the download: %v", err)
+		t.Fatal(err)
+	}
+	if err := s.MakeVariants(context.Background(), key, "backdrop"); err == nil {
+		t.Fatal("no error for the failed width")
 	}
 	want := []string{key + ".jpg", key + ".w960.webp"}
 	if got := files(t, s.Dir); !slices.Equal(got, want) {
@@ -148,8 +158,11 @@ func TestSVGGetsNoVariants(t *testing.T) {
 	r := &fakeResizer{}
 	s := New(t.TempDir())
 	s.Resizer = r
-	key, err := s.Fetch(context.Background(), srv.URL+"/logo.svg", "logo")
-	if err != nil || len(r.Calls()) != 0 {
+	key, err := s.Fetch(context.Background(), srv.URL+"/logo.svg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MakeVariants(context.Background(), key, "logo"); err != nil || len(r.Calls()) != 0 {
 		t.Fatalf("err %v, calls %v", err, r.Calls())
 	}
 	if !s.HasVariants(key, "logo") {
@@ -161,7 +174,7 @@ func TestMakeVariantsOnlyMissing(t *testing.T) {
 	srv := imageServer(t)
 	r := &fakeResizer{}
 	s := New(t.TempDir())
-	key, err := s.Fetch(context.Background(), srv.URL+"/a.jpg", "backdrop") // no resizer yet
+	key, err := s.Fetch(context.Background(), srv.URL+"/a.jpg")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,11 +233,13 @@ func TestRemoveDeletesVariants(t *testing.T) {
 	srv := imageServer(t)
 	s := New(t.TempDir())
 	s.Resizer = &fakeResizer{}
-	key, err := s.Fetch(context.Background(), srv.URL+"/a.jpg", "backdrop")
+	key, err := s.Fetch(context.Background(), srv.URL+"/a.jpg")
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, _ := s.Fetch(context.Background(), srv.URL+"/b.jpg", "poster")
+	other, _ := s.Fetch(context.Background(), srv.URL+"/b.jpg")
+	s.MakeVariants(context.Background(), key, "backdrop")
+	s.MakeVariants(context.Background(), other, "poster")
 	s.Remove(key)
 	want := []string{other + ".jpg", other + ".w248.webp"}
 	if got := files(t, s.Dir); !slices.Equal(got, want) {
@@ -236,7 +251,7 @@ func TestRemoveDeletesVariants(t *testing.T) {
 func TestVariantOfRemovedImageIsDropped(t *testing.T) {
 	srv := imageServer(t)
 	s := New(t.TempDir())
-	key, err := s.Fetch(context.Background(), srv.URL+"/a.jpg", "")
+	key, err := s.Fetch(context.Background(), srv.URL+"/a.jpg")
 	if err != nil {
 		t.Fatal(err)
 	}

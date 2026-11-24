@@ -154,11 +154,14 @@ func run(cfg config.Config, log *slog.Logger) error {
 	}
 
 	imgStore := images.New(filepath.Join(cfg.ConfigDir, "images"))
-	imgStore.Resizer = images.FFmpeg{Path: cfg.FFmpeg} // resized WebP versions for the TV
-	imgStore.Log = log
+	// The TV gets resized WebP versions of the images; variantWorker makes them.
+	imgStore.Resizer = images.FFmpeg{Path: cfg.FFmpeg}
 	var api *httpapi.API // the key function is only called after New
 	tmdbClient := tmdb.New(func() string { return api.TMDBKey() }, "", "")
 	matcher := tmdb.NewMatcher(database, tmdbClient, imgStore)
+	matcher.SetLogger(log)
+	variantWorker := tmdb.NewVariantWorker(database, imgStore, log)
+	matcher.OnImages(variantWorker.Nudge)
 	scanner := scan.New(database, func(ctx context.Context, path string) (probe.Info, []byte, error) {
 		return probe.Run(ctx, cfg.FFprobe, path)
 	}, time.Now)
@@ -229,9 +232,12 @@ func run(cfg config.Config, log *slog.Logger) error {
 			"hevc", hardware.HEVC, "tonemap", hardware.Tonemap, "speed4K", hardware.Speed4K)
 	})
 
-	// Resized WebP versions of images downloaded before they existed: once,
-	// in the background at the lowest priority, after the hardware test.
-	bg.Go(func() { backfillImageVariants(ctx, matcher, log) })
+	// Resized WebP versions of the images, in the background at the lowest
+	// priority: a first sweep (images downloaded before this version, or
+	// left over from the last run) two minutes after startup, so the
+	// startup scan and hardware test usually go first; then after every
+	// round that downloaded images.
+	bg.Go(func() { variantWorker.Run(ctx, 2*time.Minute) })
 
 	// Through api, so loop scans can be stopped and their outcome is stored.
 	bg.Go(func() { scanLoop(ctx, database, api, matcher, eventLog, scanInterval, log) })

@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"mime"
 	"net/http"
 	"net/url"
@@ -38,10 +37,8 @@ var contentTypes = map[string]string{
 type Store struct {
 	Dir    string
 	Client *http.Client
-	// Resizer makes the resized versions; nil: none are made.
+	// Resizer makes the resized versions (MakeVariants); nil: none are made.
 	Resizer Resizer
-	// Log receives failed resizes (they never fail a download); nil: discarded.
-	Log *slog.Logger
 }
 
 // New returns a Store that keeps images in dir.
@@ -49,10 +46,12 @@ func New(dir string) *Store {
 	return &Store{Dir: dir, Client: &http.Client{Timeout: 30 * time.Second}}
 }
 
-// Fetch downloads the image at rawURL and returns the new key. For a kind
-// of Widths (poster, backdrop, logo, still) it then also makes the resized
-// versions; a failed resize is logged, the image itself stays usable.
-func (s *Store) Fetch(ctx context.Context, rawURL, kind string) (string, error) {
+// ErrTooLarge means the image is larger than the maximum size (25 MiB).
+var ErrTooLarge = errors.New("image too large")
+
+// Fetch downloads the image at rawURL and returns the new key. It only
+// downloads: the resized versions are made later (MakeVariants).
+func (s *Store) Fetch(ctx context.Context, rawURL string) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return "", fmt.Errorf("fetch image: %w", err)
@@ -89,13 +88,10 @@ func (s *Store) Fetch(ctx context.Context, rawURL, kind string) (string, error) 
 		return "", fmt.Errorf("store image: %w", err)
 	}
 	if n > maxSize {
-		return "", errors.New("image too large")
+		return "", ErrTooLarge
 	}
 	if err := os.Rename(tmp.Name(), filepath.Join(s.Dir, key+ext)); err != nil {
 		return "", fmt.Errorf("store image: %w", err)
-	}
-	if err := s.MakeVariants(ctx, key, kind); err != nil && s.Log != nil {
-		s.Log.Warn("resizing image failed; the original is served instead", "key", key, "kind", kind, "err", err)
 	}
 	return key, nil
 }

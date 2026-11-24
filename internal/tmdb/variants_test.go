@@ -1,12 +1,16 @@
 package tmdb
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 // copyResizer "resizes" by copying, so tests can see which variants exist.
@@ -32,24 +36,22 @@ func (e *menv) variants(key string) []string {
 	return out
 }
 
-func TestEnrichMakesVariantsPerKind(t *testing.T) {
+// Matching only downloads; it tells the variant worker there is work.
+func TestEnrichDownloadsOnlyAndNudges(t *testing.T) {
 	e := newMenv(t)
-	e.store.Resizer = copyResizer{}
+	r := &countingResizer{}
+	e.store.Resizer = r
+	nudges := 0
+	e.m.OnImages(func() { nudges++ })
 	e.setInception()
 	id := e.insert("movie", nil, "Inception", 2010, nil, nil, "ok")
 	e.enrich(false)
 	it := e.item(id)
-	for _, c := range []struct {
-		key  string
-		want string
-	}{
-		{it.poster, "[w248.webp]"},
-		{it.backdrop, "[w1920.webp w960.webp]"},
-		{it.logo, "[w300.webp w640.webp]"},
-	} {
-		if got := fmt.Sprint(e.variants(c.key)); got != c.want {
-			t.Errorf("variants of %s = %s, want %s", c.key, got, c.want)
-		}
+	if r.n != 0 || len(e.variants(it.poster)) != 0 {
+		t.Fatalf("matching resized: %d calls, %v", r.n, e.variants(it.poster))
+	}
+	if nudges == 0 {
+		t.Fatal("no nudge after downloading images")
 	}
 }
 
@@ -98,13 +100,14 @@ func (e *menv) setImages(id int64, poster, backdrop, logo, still string) {
 	}
 }
 
-func (e *menv) backfillSetting() string {
-	var v string
-	e.db.QueryRow(`SELECT value FROM settings WHERE key = 'image_variants_backfill'`).Scan(&v)
-	return v
+func newWorker(e *menv) (*VariantWorker, *bytes.Buffer) {
+	var buf bytes.Buffer
+	w := NewVariantWorker(e.db, e.store, slog.New(slog.NewTextHandler(&buf, nil)))
+	w.pause = 0
+	return w, &buf
 }
 
-func TestBackfillImageVariants(t *testing.T) {
+func TestVariantSweep(t *testing.T) {
 	e := newMenv(t)
 	r := &countingResizer{}
 	e.store.Resizer = r
@@ -119,9 +122,9 @@ func TestBackfillImageVariants(t *testing.T) {
 	e.setImages(c, "0123456789abcdef0123456789abcdef", "", "", "") // original gone
 	e.insert("movie", nil, "D", nil, nil, nil, "ok")               // no images
 
-	n, err := e.m.BackfillImageVariants(context.Background())
-	if err != nil || n != 4 {
-		t.Fatalf("backfill = %d, %v; want 4 images", n, err)
+	w, _ := newWorker(e)
+	if n := w.Sweep(context.Background()); n != 4 {
+		t.Fatalf("sweep made %d, want 4 images", n)
 	}
 	for _, c := range []struct{ key, want string }{
 		{poster, "[w248.webp]"}, {backdrop, "[w1920.webp w960.webp]"}, {logo, "[w300.webp w640.webp]"},
@@ -131,64 +134,137 @@ func TestBackfillImageVariants(t *testing.T) {
 			t.Errorf("variants of %s = %s, want %s", c.key, got, c.want)
 		}
 	}
-	if r.n != 6 || e.backfillSetting() != "done" {
-		t.Fatalf("resizes %d, setting %q", r.n, e.backfillSetting())
+	if r.n != 6 {
+		t.Fatalf("resizes %d", r.n)
 	}
-	// Done once: a second run does nothing, not even for new images.
+	// Nothing missing: no work. A new image: only that one.
+	if n := w.Sweep(context.Background()); n != 0 || r.n != 6 {
+		t.Fatalf("second sweep made %d, resizes %d", n, r.n)
+	}
 	e.setImages(c, e.storedImage("new", ".jpg"), "", "", "")
-	if n, err := e.m.BackfillImageVariants(context.Background()); n != 0 || err != nil || r.n != 6 {
-		t.Fatalf("second run = %d, %v, resizes %d", n, err, r.n)
+	if n := w.Sweep(context.Background()); n != 1 || r.n != 7 {
+		t.Fatalf("third sweep made %d, resizes %d", n, r.n)
 	}
 }
 
-func TestBackfillImageVariantsWaitsForWebP(t *testing.T) {
+func TestVariantSweepWithoutWebPIsQuiet(t *testing.T) {
 	e := newMenv(t)
-	e.store.Resizer = &countingResizer{unavailable: true}
+	r := &countingResizer{unavailable: true}
+	e.store.Resizer = r
 	a := e.insert("movie", nil, "A", nil, nil, nil, "ok")
 	e.setImages(a, e.storedImage("p", ".jpg"), "", "", "")
-	if _, err := e.m.BackfillImageVariants(context.Background()); err == nil {
-		t.Fatal("no error without WebP")
+	w, log := newWorker(e)
+	for range 3 {
+		if n := w.Sweep(context.Background()); n != 0 || r.n != 0 {
+			t.Fatalf("made %d, resizes %d", n, r.n)
+		}
 	}
-	if e.backfillSetting() == "done" {
-		t.Fatal("marked done without WebP: it must run again once ffmpeg has it")
+	if n := strings.Count(log.String(), "no resized images"); n != 1 {
+		t.Fatalf("logged %d times, want once: %s", n, log)
+	}
+	// Once ffmpeg has WebP, the next sweep does the work.
+	r.unavailable = false
+	if n := w.Sweep(context.Background()); n != 1 {
+		t.Fatalf("made %d after WebP became available", n)
 	}
 }
 
-func TestBackfillImageVariantsResumes(t *testing.T) {
+func TestVariantSweepTriesFailedImagesOncePerStart(t *testing.T) {
+	e := newMenv(t)
+	a := e.insert("movie", nil, "A", nil, nil, nil, "ok")
+	e.setImages(a, e.storedImage("p", ".jpg"), "", "", "")
+	calls := 0
+	e.store.Resizer = failingResizer{&calls}
+	w, log := newWorker(e)
+	w.Sweep(context.Background())
+	w.Sweep(context.Background())
+	if calls != 1 || !strings.Contains(log.String(), "resizing image failed") {
+		t.Fatalf("calls %d, log %s", calls, log)
+	}
+	// A new start (a new worker) tries again.
+	w2, _ := newWorker(e)
+	w2.Sweep(context.Background())
+	if calls != 2 {
+		t.Fatalf("calls after restart %d", calls)
+	}
+}
+
+type failingResizer struct{ n *int }
+
+func (f failingResizer) Resize(context.Context, string, string, int, bool) error {
+	*f.n++
+	return errors.New("broken image")
+}
+func (failingResizer) Available(context.Context) error { return nil }
+
+func TestVariantSweepStopsOnCancel(t *testing.T) {
 	e := newMenv(t)
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	// The first batch (100 items) goes through, the next one is cancelled.
-	r := &countingResizer{cancelAfter: 101, cancel: cancel}
+	r := &countingResizer{cancelAfter: 3, cancel: cancel}
 	e.store.Resizer = r
-	var keys []string
-	for i := range 250 {
+	for i := range 10 {
 		id := e.insert("movie", nil, fmt.Sprint(i), nil, nil, nil, "ok")
-		k := fmt.Sprintf("%032x", i+1)
-		os.MkdirAll(e.store.Dir, 0o755)
-		os.WriteFile(filepath.Join(e.store.Dir, k+".jpg"), []byte("x"), 0o644)
-		e.setImages(id, k, "", "", "")
-		keys = append(keys, k)
+		e.setImages(id, e.storedImage(strings.Repeat("x", i+1), ".jpg"), "", "", "")
 	}
-	if _, err := e.m.BackfillImageVariants(ctx); err == nil {
-		t.Fatal("no error after cancel")
+	w, _ := newWorker(e)
+	w.Sweep(ctx)
+	if r.n != 3 {
+		t.Fatalf("resizes after cancel %d", r.n)
 	}
-	saved := e.backfillSetting()
-	if saved == "" || saved == "done" {
-		t.Fatalf("resume point %q", saved)
+	// Cancelled ones do not count as failed: the next sweep does them.
+	if n := w.Sweep(context.Background()); n != 8 {
+		t.Fatalf("next sweep made %d, want 8", n)
 	}
-	// The next run continues after the saved point and finishes.
-	r2 := &countingResizer{}
-	e.store.Resizer = r2
-	if _, err := e.m.BackfillImageVariants(context.Background()); err != nil {
-		t.Fatal(err)
+}
+
+func TestVariantWorkerRunsAfterDelayAndOnNudge(t *testing.T) {
+	e := newMenv(t)
+	e.store.Resizer = &countingResizer{}
+	a := e.insert("movie", nil, "A", nil, nil, nil, "ok")
+	first := e.storedImage("p", ".jpg")
+	e.setImages(a, first, "", "", "")
+	w, _ := newWorker(e)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { w.Run(ctx, 10*time.Millisecond); close(done) }()
+	waitFor(t, func() bool { return e.store.HasVariants(first, "poster") })
+
+	second := e.storedImage("bb", ".jpg")
+	e.setImages(a, first, second, "", "")
+	w.Nudge()
+	w.Nudge() // never blocks
+	waitFor(t, func() bool { return e.store.HasVariants(second, "backdrop") })
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not stop")
 	}
-	if r2.n != 150 || e.backfillSetting() != "done" {
-		t.Fatalf("second run resized %d (want the 150 after the first batch), setting %q", r2.n, e.backfillSetting())
-	}
-	for _, k := range keys {
-		if !e.store.HasVariants(k, "poster") {
-			t.Errorf("%s has no variant", k)
+}
+
+func waitFor(t *testing.T, ok func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !ok() {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out")
 		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestTooLargeImageDoesNotFailTheItem(t *testing.T) {
+	e := newMenv(t)
+	e.setInception()
+	e.img.mu.Lock()
+	e.img.big["/original/logo-nl.png"] = true
+	e.img.mu.Unlock()
+	id := e.insert("movie", nil, "Inception", 2010, nil, nil, "ok")
+	if r := e.enrich(false); r.Matched != 1 || r.Failed != 0 {
+		t.Fatalf("result %+v", r)
+	}
+	it := e.item(id)
+	if it.tmdbID.Int64 != 27205 || it.logo != "" || it.poster == "" {
+		t.Fatalf("item %+v", it)
 	}
 }

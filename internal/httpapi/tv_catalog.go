@@ -168,7 +168,8 @@ var imageTypes = map[string]string{
 // image: GET /api/v1/images/{key}?w=<width> without authentication (keys
 // are 128 random bits). With w (a positive integer) it serves the resized
 // WebP version of that width, else the nearest larger one, else the
-// original (see images.Widths); without w (or with an invalid one), the
+// original, then cached for only 5 minutes, as the versions may not be
+// made yet (see images.Widths); without w (or with an invalid one), the
 // original. nosniff and CSP sandbox make sure even an SVG with a script
 // can never run as a page of this origin.
 func (a *API) image(w http.ResponseWriter, r *http.Request) {
@@ -178,9 +179,13 @@ func (a *API) image(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, apierr.CodeImageNotFound, "image not found")
 		return
 	}
+	cache := "max-age=86400"
 	if width, err := strconv.Atoi(r.URL.Query().Get("w")); err == nil && width > 0 {
 		if vp, ok := a.cfg.Images.Variant(key, width); ok {
 			p = vp
+		} else {
+			// The original instead: maybe its versions are not made yet.
+			cache = "max-age=300"
 		}
 	}
 	ct, ok := imageTypes[strings.ToLower(filepath.Ext(p))]
@@ -203,6 +208,6 @@ func (a *API) image(w http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Type", ct)
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Content-Security-Policy", "sandbox")
-	h.Set("Cache-Control", "max-age=86400")
+	h.Set("Cache-Control", cache)
 	http.ServeContent(w, r, "", fi.ModTime(), f)
 }

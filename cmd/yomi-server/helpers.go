@@ -300,27 +300,3 @@ func serveError(name string, port int, err error) error {
 	}
 	return fmt.Errorf("%s server on :%d: %w", name, port, err)
 }
-
-// variantBackfillDelay lets the startup scan and hardware test go first.
-var variantBackfillDelay = 2 * time.Minute
-
-type variantBackfiller interface {
-	BackfillImageVariants(ctx context.Context) (int, error)
-}
-
-// backfillImageVariants makes the resized WebP versions of existing images
-// once (tmdb.Matcher.BackfillImageVariants), after variantBackfillDelay.
-func backfillImageVariants(ctx context.Context, b variantBackfiller, l *slog.Logger) {
-	select {
-	case <-ctx.Done():
-		return
-	case <-time.After(variantBackfillDelay):
-	}
-	n, err := b.BackfillImageVariants(ctx)
-	switch {
-	case err != nil && ctx.Err() == nil:
-		l.Warn("making resized versions of existing images failed; the originals are served instead, tried again at the next start", "err", err)
-	case n > 0:
-		l.Info("resized versions of existing images made", "images", n)
-	}
-}

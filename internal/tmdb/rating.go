@@ -370,6 +370,7 @@ var ErrRefetchIncomplete = errors.New("some age ratings could not be looked up; 
 // lookup. Its progress is RefetchProgress. Returns how many items it
 // looked up; ErrRefetchIncomplete when lookups failed.
 func (m *Matcher) RefetchRatings(ctx context.Context, after int64, save func(after int64) error) (int, error) {
+	defer m.imagesChanged()
 	var total int
 	if err := m.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM items
 		WHERE kind IN ('movie', 'series') AND tmdb_id IS NOT NULL AND id > ?`, after).Scan(&total); err != nil {

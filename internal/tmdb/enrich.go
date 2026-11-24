@@ -5,9 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"sync"
-	"time"
 
 	"github.com/yomiwatch/yomi-server/internal/images"
 )
@@ -49,7 +49,9 @@ type Matcher struct {
 	refRunning        bool
 	refGen            int // counts RefetchRatings runs; only the newest updates the progress
 
-	variantPause time.Duration // BackfillImageVariants: pause after each image
+	hookMu   sync.Mutex
+	onImages func()       // see OnImages
+	log      *slog.Logger // see SetLogger
 }
 
 // Progress reports the current (or last) EnrichPending run: how many of its
@@ -90,7 +92,32 @@ func (m *Matcher) ratingCountry() string {
 
 // NewMatcher creates a Matcher.
 func NewMatcher(db *sql.DB, c *Client, img *images.Store) *Matcher {
-	return &Matcher{db: db, c: c, img: img, variantPause: 50 * time.Millisecond}
+	return &Matcher{db: db, c: c, img: img, log: slog.New(slog.DiscardHandler)}
+}
+
+// OnImages sets f, called (it must not block) after images were
+// downloaded and after every enrichment or rating re-fetch round, e.g. to
+// nudge a VariantWorker.
+func (m *Matcher) OnImages(f func()) {
+	m.hookMu.Lock()
+	m.onImages = f
+	m.hookMu.Unlock()
+}
+
+func (m *Matcher) imagesChanged() {
+	m.hookMu.Lock()
+	f := m.onImages
+	m.hookMu.Unlock()
+	if f != nil {
+		f()
+	}
+}
+
+// SetLogger sets where the Matcher logs skipped images.
+func (m *Matcher) SetLogger(l *slog.Logger) {
+	m.hookMu.Lock()
+	m.log = l
+	m.hookMu.Unlock()
 }
 
 var errNotFound = errors.New("not found on TMDB")
@@ -115,6 +142,7 @@ type pending struct {
 func (m *Matcher) EnrichPending(ctx context.Context, force bool) (EnrichResult, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	defer m.imagesChanged()
 	var res EnrichResult
 	if !m.c.HasKey() {
 		return res, ErrNoKey
@@ -477,7 +505,13 @@ func (m *Matcher) save(ctx context.Context, id int64, md meta) (err error) {
 			keys[col] = ""
 			continue
 		}
-		k, err := m.img.Fetch(ctx, u, col) // col is the image kind
+		k, err := m.img.Fetch(ctx, u)
+		if errors.Is(err, images.ErrTooLarge) {
+			// Better no image than no metadata at all.
+			m.logger().Warn("image too large, skipped", "item", id, "kind", col, "url", u)
+			keys[col] = ""
+			continue
+		}
 		if err != nil {
 			return err
 		}
@@ -513,7 +547,14 @@ func (m *Matcher) save(ctx context.Context, id int64, md meta) (err error) {
 			m.img.Remove(o)
 		}
 	}
+	m.imagesChanged()
 	return nil
+}
+
+func (m *Matcher) logger() *slog.Logger {
+	m.hookMu.Lock()
+	defer m.hookMu.Unlock()
+	return m.log
 }
 
 func nullInt(n int) any {

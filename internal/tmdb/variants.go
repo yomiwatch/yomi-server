@@ -3,93 +3,135 @@ package tmdb
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
-	"strconv"
+	"log/slog"
 	"time"
-)
 
-// settingVariantBackfill holds the progress of BackfillImageVariants: the
-// last item id done, or "done".
-const settingVariantBackfill = "image_variants_backfill"
+	"github.com/yomiwatch/yomi-server/internal/images"
+)
 
 const variantBatch = 100
 
-// BackfillImageVariants makes the resized WebP versions of images that
-// were downloaded before they existed. It runs once: it saves its resume
-// point after every batch of items and marks itself done at the end, after
-// which it does nothing (new downloads get their versions right away). It
-// works one image at a time with a short pause, and the encoder runs at
-// the lowest priority, so it can run in the background next to scans.
-// It returns how many images it resized. Without a resizer with WebP
-// support it returns an error and is not marked done.
-func (m *Matcher) BackfillImageVariants(ctx context.Context) (int, error) {
-	var state string
-	err := m.db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, settingVariantBackfill).Scan(&state)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return 0, fmt.Errorf("read backfill state: %w", err)
+// VariantWorker makes the resized WebP versions of images (images.Widths)
+// in the background, apart from matching: one sweep after the startup
+// delay and one after every Nudge. A sweep goes over all items with
+// images and resizes the ones whose versions are missing (cheap checks
+// for the rest), one image at a time with a short pause; the encoder runs
+// at the lowest priority. Without WebP support a sweep does nothing (logged
+// once). An image that fails is not tried again until the next start.
+// Until an image has its versions, the original is served.
+type VariantWorker struct {
+	db    *sql.DB
+	img   *images.Store
+	log   *slog.Logger
+	nudge chan struct{}
+	pause time.Duration // after each resized image
+
+	// Only used by the goroutine that sweeps.
+	failed       map[string]bool
+	warnedNoWebP bool
+}
+
+// NewVariantWorker creates a VariantWorker for the images of the items in db.
+func NewVariantWorker(db *sql.DB, img *images.Store, log *slog.Logger) *VariantWorker {
+	return &VariantWorker{db: db, img: img, log: log, nudge: make(chan struct{}, 1),
+		pause: 50 * time.Millisecond, failed: map[string]bool{}}
+}
+
+// Nudge asks for a sweep (soon after the current one, if one is running).
+// It never blocks.
+func (w *VariantWorker) Nudge() {
+	select {
+	case w.nudge <- struct{}{}:
+	default:
 	}
-	if state == "done" {
-		return 0, nil
+}
+
+// Run sweeps after delay and then after every Nudge, until ctx is done.
+func (w *VariantWorker) Run(ctx context.Context, delay time.Duration) {
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(delay):
 	}
-	if m.img.Resizer == nil {
-		return 0, errors.New("no image resizer")
-	}
-	if err := m.img.Resizer.Available(ctx); err != nil {
-		return 0, err
-	}
-	after, _ := strconv.ParseInt(state, 10, 64)
-	made := 0
 	for {
-		ids, imgs, err := m.variantBatch(ctx, after)
-		if err != nil {
-			return made, err
+		select { // this sweep covers nudges from before it
+		case <-w.nudge:
+		default:
 		}
-		if len(ids) == 0 {
-			return made, m.saveVariantState(ctx, "done")
+		if n := w.Sweep(ctx); n > 0 {
+			w.log.Info("resized versions of images made", "images", n)
 		}
-		for i, row := range imgs {
-			for kind, key := range row {
-				if key == "" || m.img.HasVariants(key, kind) {
-					continue
-				}
-				if _, ok := m.img.Path(key); !ok {
-					continue
-				}
-				if err := m.img.MakeVariants(ctx, key, kind); err != nil {
-					if ctx.Err() != nil {
-						return made, ctx.Err()
-					}
-					if m.img.Log != nil {
-						m.img.Log.Warn("resizing image failed; the original is served instead",
-							"item", ids[i], "kind", kind, "key", key, "err", err)
-					}
-				} else {
-					made++
-				}
-				if m.variantPause > 0 {
-					select {
-					case <-ctx.Done():
-						return made, ctx.Err()
-					case <-time.After(m.variantPause):
-					}
-				}
-			}
-		}
-		if err := ctx.Err(); err != nil {
-			return made, err
-		}
-		after = ids[len(ids)-1]
-		if err := m.saveVariantState(ctx, strconv.FormatInt(after, 10)); err != nil {
-			return made, err
+		select {
+		case <-ctx.Done():
+			return
+		case <-w.nudge:
 		}
 	}
 }
 
-// variantBatch returns the next items after id with images: their ids
-// and per item a map of kind → key.
-func (m *Matcher) variantBatch(ctx context.Context, after int64) ([]int64, []map[string]string, error) {
-	rows, err := m.db.QueryContext(ctx, `SELECT id, poster, backdrop, logo, still FROM items
+// Sweep resizes the images of all items whose versions are missing and
+// returns how many images it did.
+func (w *VariantWorker) Sweep(ctx context.Context) int {
+	if w.img.Resizer == nil {
+		return 0
+	}
+	if err := w.img.Resizer.Available(ctx); err != nil {
+		if !w.warnedNoWebP && ctx.Err() == nil {
+			w.warnedNoWebP = true
+			w.log.Info("no resized images: ffmpeg has no libwebp encoder; the originals are served", "err", err)
+		}
+		return 0
+	}
+	made := 0
+	var after int64
+	for {
+		ids, imgs, err := w.batch(ctx, after)
+		if err != nil {
+			if ctx.Err() == nil {
+				w.log.Warn("looking up images to resize failed", "err", err)
+			}
+			return made
+		}
+		if len(ids) == 0 {
+			return made
+		}
+		for i, row := range imgs {
+			for _, kind := range []string{"poster", "backdrop", "logo", "still"} {
+				key := row[kind]
+				if key == "" || w.failed[key] || w.img.HasVariants(key, kind) {
+					continue
+				}
+				if _, ok := w.img.Path(key); !ok {
+					continue
+				}
+				if err := w.img.MakeVariants(ctx, key, kind); err != nil {
+					if ctx.Err() != nil {
+						return made
+					}
+					w.failed[key] = true
+					w.log.Warn("resizing image failed; the original is served instead",
+						"item", ids[i], "kind", kind, "key", key, "err", err)
+				} else {
+					made++
+				}
+				if w.pause > 0 {
+					select {
+					case <-ctx.Done():
+						return made
+					case <-time.After(w.pause):
+					}
+				}
+			}
+		}
+		after = ids[len(ids)-1]
+	}
+}
+
+// batch returns the next items after id with images: their ids and per
+// item a map of kind → key.
+func (w *VariantWorker) batch(ctx context.Context, after int64) ([]int64, []map[string]string, error) {
+	rows, err := w.db.QueryContext(ctx, `SELECT id, poster, backdrop, logo, still FROM items
 		WHERE id > ? AND (poster != '' OR backdrop != '' OR logo != '' OR still != '')
 		ORDER BY id LIMIT ?`, after, variantBatch)
 	if err != nil {
@@ -108,12 +150,4 @@ func (m *Matcher) variantBatch(ctx context.Context, after int64) ([]int64, []map
 		imgs = append(imgs, map[string]string{"poster": p, "backdrop": b, "logo": l, "still": s})
 	}
 	return ids, imgs, rows.Err()
-}
-
-func (m *Matcher) saveVariantState(ctx context.Context, v string) error {
-	if _, err := m.db.ExecContext(ctx, `INSERT INTO settings(key, value) VALUES(?, ?)
-		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, settingVariantBackfill, v); err != nil {
-		return fmt.Errorf("save backfill state: %w", err)
-	}
-	return nil
 }

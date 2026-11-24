@@ -456,9 +456,10 @@ never with cookies.
 | `GET /images/{key}?w=<width>` | – | poster, backdrop, logo, still; without `w` the original, with `w` a resized WebP (see below) |
 
 Images: with `w`, `GET /images/{key}` serves a resized WebP version (`Content-Type:
-image/webp`, same caching and security headers as the original). The server makes these
-once, when it downloads an image from TMDB, with quality 80; logos keep their transparency.
-A source narrower than a width is never upscaled (that version keeps the source size).
+image/webp`, same caching and security headers as the original). The server makes each
+version once, in the background at the lowest priority, soon after it downloads an image
+from TMDB, with quality 80; logos keep their transparency. A source narrower than a width
+is never upscaled (that version keeps the source size).
 
 | Kind | Widths (`w`) | Downloaded from TMDB at |
 |------|--------------|-------------------------|
@@ -468,12 +469,15 @@ A source narrower than a width is never upscaled (that version keeps the source 
 | still | `960` | `original` |
 
 A `w` without a version of exactly that width gets the nearest larger version of that
-image, or the original if there is none (also for SVG logos, which get no WebP versions).
-A `w` that is not a positive whole number is ignored (the original). Images that were
-downloaded before an upgrade get their versions once in the background, at the lowest
-priority, starting about two minutes after startup (it continues where it stopped after
-a restart); until then the original is served. This needs an ffmpeg with the `libwebp`
-encoder (the Docker image has one); without it the originals are served.
+image. If there is none (yet), the original is served with `Cache-Control: max-age=300`
+instead of a day, so the WebP is picked up once it exists; that is also the answer for
+SVG logos, which get no WebP versions, and for a `w` above the largest width. A `w` that is
+not a positive whole number is ignored (the original, cached for a day). Images from
+before an upgrade get their versions in a first background pass about two minutes after
+startup. An image that fails to resize keeps being served as the original and is tried
+again after a restart. This needs an ffmpeg with the `libwebp` encoder (the Docker image
+has one); without it the originals are served. An image over 25 MiB is skipped when
+matching (the title is matched without it).
 
 Age limits: for a session whose profile has `maxAge`, titles without a rating or above the
 limit are left out of every list and `GET /items/{id}` answers `404 item_not_found` for

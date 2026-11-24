@@ -42,7 +42,6 @@ func newMenv(t *testing.T) *menv {
 	img := newImgServer(t)
 	store := images.New(t.TempDir())
 	m := NewMatcher(d, newTestClient(f, img), store)
-	m.variantPause = 0
 	return &menv{t: t, db: d, fake: f, img: img, store: store, lib: lib, m: m}
 }
 
