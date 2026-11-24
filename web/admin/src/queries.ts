@@ -9,17 +9,26 @@
 //   shows its list at once while fetchQuery refreshes it in the background.
 //   A successful change anywhere forgets all kept answers (the page that
 //   made it reloads what it shows), so no page shows a list from before it.
+//   An answer to a GET asked before such a change is not kept either. At
+//   most maxKeptAnswers answers are kept (least recently used go first), so
+//   paged lists can't grow the cache without bound.
 // - prefetchPage starts a page's requests on a full page load together with
 //   GET /session, instead of after it; the page then takes those answers
-//   instead of asking again.
+//   instead of asking again, if it does so within prefetchTtlMs.
 import { api, onApiSuccess } from "./api/client";
+
+/** How many answers are kept at most. */
+export const maxKeptAnswers = 50;
+/** How long a prefetched answer waits for its page; after that the page asks again. */
+export const prefetchTtlMs = 10_000;
 
 interface Entry {
   /** The last answer, if any. */
   value?: unknown;
   has: boolean;
-  /** Answered by a prefetch and not taken by a page yet. */
+  /** Answered by a prefetch and not taken by a page yet (since unclaimedAt). */
   unclaimed: boolean;
+  unclaimedAt: number;
   /** A page took the prefetched answer; it stays for its other components in the same pass. */
   claiming: boolean;
   /** The request on its way and the number of changes when it was asked. */
@@ -41,7 +50,7 @@ let generation = 0;
 function entry(path: string): Entry {
   let e = entries.get(path);
   if (!e) {
-    e = { has: false, unclaimed: false, claiming: false, currentWrites: 0, currentClaimed: false, seq: 0, storedSeq: 0 };
+    e = { has: false, unclaimed: false, unclaimedAt: 0, claiming: false, currentWrites: 0, currentClaimed: false, seq: 0, storedSeq: 0 };
     entries.set(path, e);
   }
   return e;
@@ -73,6 +82,7 @@ function query<T>(path: string, prefetch: boolean): Promise<T> {
     if (!prefetch) e.currentClaimed = true;
     return e.current as Promise<T>;
   }
+  if (e.unclaimed && Date.now() - e.unclaimedAt > prefetchTtlMs) e.unclaimed = false;
   if (e.unclaimed && e.has && !prefetch) {
     // Every component of the page being shown takes it (Devices and its
     // pairing form, mounted in the same pass); a later refresh asks again.
@@ -86,15 +96,19 @@ function query<T>(path: string, prefetch: boolean): Promise<T> {
     return Promise.resolve(e.value as T);
   }
   const gen = generation;
+  const asked = writes;
   const seq = ++e.seq;
   const p = api<T>("GET", path).then(
     (v) => {
       done();
-      if (gen === generation && seq > e.storedSeq) {
+      // Not kept when a change succeeded meanwhile: it may be outdated.
+      if (gen === generation && seq > e.storedSeq && asked === writes) {
         e.storedSeq = seq;
         e.value = v;
         e.has = true;
         e.unclaimed = prefetch && !joined;
+        e.unclaimedAt = Date.now();
+        keep(path, e);
       }
       return v;
     },
@@ -115,6 +129,23 @@ function query<T>(path: string, prefetch: boolean): Promise<T> {
   e.currentWrites = writes;
   e.currentClaimed = !prefetch;
   return p;
+}
+
+/** Marks `path` as the most recently used answer and forgets the oldest beyond maxKeptAnswers. */
+function keep(path: string, e: Entry): void {
+  entries.delete(path);
+  entries.set(path, e);
+  let kept = 0;
+  for (const x of entries.values()) if (x.has) kept++;
+  for (const [p, x] of entries) {
+    if (kept <= maxKeptAnswers) break;
+    if (!x.has) continue;
+    kept--;
+    x.has = false;
+    x.unclaimed = false;
+    x.value = undefined;
+    if (!x.current) entries.delete(p);
+  }
 }
 
 /** The last answer to GET `path` this session (undefined if none, or forgotten after a change). */

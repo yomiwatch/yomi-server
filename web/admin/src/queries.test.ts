@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "./api/client";
-import { cachedQuery, fetchQuery, forgetQueries, prefetchPage, registerPrefetch } from "./queries";
+import { cachedQuery, fetchQuery, forgetQueries, maxKeptAnswers, prefetchPage, prefetchTtlMs, registerPrefetch } from "./queries";
 
 let gets: string[];
 let value: number;
@@ -127,5 +127,49 @@ describe("a prefetched answer", () => {
     expect(gets).toEqual(["/households"]);
     await fetchQuery("/households");
     expect(gets).toEqual(["/households", "/households"]);
+  });
+});
+
+describe("review follow-ups", () => {
+  it("does not keep an answer to a GET asked before a change that succeeded meanwhile", async () => {
+    let release!: () => void;
+    gate = new Promise((r) => (release = r));
+    const before = fetchQuery("/devices");
+    await api("DELETE", "/devices/1");
+    release();
+    await before;
+    expect(cachedQuery("/devices")).toBeUndefined();
+  });
+
+  it("does not offer such an answer as a prefetched one", async () => {
+    let release!: () => void;
+    gate = new Promise((r) => (release = r));
+    registerPrefetch("/devices", ["/devices"]);
+    prefetchPage("/devices");
+    await api("DELETE", "/devices/1");
+    release();
+    await new Promise((r) => setTimeout(r, 0));
+    gate = undefined;
+    await fetchQuery("/devices");
+    expect(gets).toEqual(["/devices", "/devices"]);
+  });
+
+  it("lets an unclaimed prefetched answer expire", async () => {
+    const now = vi.spyOn(Date, "now");
+    now.mockReturnValue(1_000_000);
+    registerPrefetch("/admins", ["/admins"]);
+    prefetchPage("/admins");
+    await new Promise((r) => setTimeout(r, 0));
+    now.mockReturnValue(1_000_000 + prefetchTtlMs + 1);
+    await fetchQuery("/admins");
+    expect(gets).toEqual(["/admins", "/admins"]);
+    now.mockRestore();
+  });
+
+  it("keeps at most maxKeptAnswers answers, forgetting the least recently used", async () => {
+    for (let i = 0; i <= maxKeptAnswers; i++) await fetchQuery(`/items?offset=${i}`);
+    expect(cachedQuery("/items?offset=0")).toBeUndefined();
+    expect(cachedQuery("/items?offset=1")).toBeDefined();
+    expect(cachedQuery(`/items?offset=${maxKeptAnswers}`)).toBeDefined();
   });
 });

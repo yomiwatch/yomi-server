@@ -50,7 +50,11 @@ export default function Devices() {
   // The lists kept from an earlier visit show at once, refreshed below.
   const [devices, setDevices] = createSignal<Device[] | undefined>(cachedQuery<Device[]>("/devices"));
   const [households, setHouseholds] = createSignal<Household[]>(cachedQuery<Household[]>("/households") ?? []);
-  const [loadError, setLoadError] = createSignal<ApiError>();
+  // Each list fails on its own: a failed GET /households doesn't hide the
+  // devices, nor make their problem counts unknown.
+  const [devicesError, setDevicesError] = createSignal<ApiError>();
+  const [householdsError, setHouseholdsError] = createSignal<ApiError>();
+  const loadError = () => devicesError() ?? householdsError();
   const [editing, setEditing] = createSignal<Device>();
   const [confirmUnpair, setConfirmUnpair] = createSignal<Device>();
   const [confirmReset, setConfirmReset] = createSignal<Device>();
@@ -63,20 +67,26 @@ export default function Devices() {
   // for the chip and the Change dialog) follow when they come.
   function load() {
     const n = ++seq;
-    let failure: ApiError | undefined;
-    const fail = (e: unknown) => {
-      failure ??= toApiError(e);
-      if (n === seq) setLoadError(failure);
-    };
-    const ds = fetchQuery<Device[]>("/devices").then((list) => {
-      if (n === seq) setDevices(list);
-    }, fail);
-    const hs = fetchQuery<Household[]>("/households").then((list) => {
-      if (n === seq) setHouseholds(list);
-    }, fail);
-    void Promise.all([ds, hs]).then(() => {
-      if (n === seq && !failure) setLoadError(undefined);
-    });
+    fetchQuery<Device[]>("/devices").then(
+      (list) => {
+        if (n !== seq) return;
+        setDevices(list);
+        setDevicesError(undefined);
+      },
+      (e: unknown) => {
+        if (n === seq) setDevicesError(toApiError(e));
+      },
+    );
+    fetchQuery<Household[]>("/households").then(
+      (list) => {
+        if (n !== seq) return;
+        setHouseholds(list);
+        setHouseholdsError(undefined);
+      },
+      (e: unknown) => {
+        if (n === seq) setHouseholdsError(toApiError(e));
+      },
+    );
   }
   onMount(load);
 
@@ -111,10 +121,10 @@ export default function Devices() {
   const householdName = (id: number) => households().find((h) => h.id === id)?.name ?? "";
   const byId = (id: number) => devices()?.find((d) => d.id === id);
   /**
-   * The active playback problems of a device; null (unknown) while the list
-   * couldn't be refreshed, as the counts may be outdated.
+   * The active playback problems of a device; null (unknown) while the
+   * device list couldn't be refreshed, as the counts may be outdated.
    */
-  const problems = (d: Device): number | null => (loadError() ? null : d.activeFailures ?? 0);
+  const problems = (d: Device): number | null => (devicesError() ? null : d.activeFailures ?? 0);
   const watching = (id: number) => status()?.watching?.find((w) => w.deviceId === id);
 
   return (
@@ -141,11 +151,12 @@ export default function Devices() {
           error={loadError()}
           stale={devices() !== undefined}
           onRetry={() => {
-            setLoadError(undefined);
+            setDevicesError(undefined);
+            setHouseholdsError(undefined);
             load();
           }}
         />
-        <Show when={!devices() && !loadError()}>
+        <Show when={!devices() && !devicesError()}>
           <Spinner label />
         </Show>
 

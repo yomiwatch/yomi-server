@@ -21,6 +21,7 @@
   "nav.skipToContent": "Naar de inhoud",
   "codeInput.label": "Koppelcode",
   "codeInput.char": "Teken {n} van 6",
+  "common.listSeparator": ", ",
   "common.retry": "Opnieuw proberen",
   "discard.title": "Wijzigingen weggooien?",
   "discard.message": "Je wijzigingen zijn nog niet opgeslagen. Als je doorgaat, ben je ze kwijt.",

@@ -233,6 +233,32 @@ describe("Devices", () => {
     expect(screen.queryByText(/^Couldn't refresh/)).toBeNull();
   });
 
+  it("shows the devices when only GET /households fails, with the error and a retry", async () => {
+    devices = devices.map((d) => (d.id === 8 ? { ...d, activeFailures: 2 } : d));
+    routes["GET /households"] = () => [500, { error: "boom", code: "internal_error" }];
+    start();
+    const tv = await row("Zolder");
+    expect(await screen.findByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(screen.getByText(/^Couldn't refresh/)).toBeTruthy();
+    // The device list itself is fresh: its counts are known.
+    expect(within(tv).getByText("2 playback problems")).toBeTruthy();
+    expect(within(tv).queryByText("Playback problems unknown")).toBeNull();
+    routes["GET /households"] = () => [200, households];
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await within(tv).findByText("Familie de Vries")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
+  it("shows the error without a list or spinner when only GET /devices fails", async () => {
+    routes["GET /devices"] = () => [500, { error: "boom", code: "internal_error" }];
+    start();
+    expect(await screen.findByRole("button", { name: "Try again" })).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByRole("list", { name: "Paired devices" })).toBeNull();
+    expect(screen.queryByText(/^Couldn't refresh/)).toBeNull();
+    expect(document.querySelector(".ov-section .spinner")).toBeNull();
+  });
+
   it("says the playback problems are unknown while the list is stale", async () => {
     devices = devices.map((d) => (d.id === 8 ? { ...d, activeFailures: 2 } : d));
     start();
