@@ -53,17 +53,20 @@ var schemaV7 string
 var migrations = []string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5, schemaV6, schemaV7}
 
 // Open opens (and migrates) the database at path. ":memory:" gives an
-// in-memory database.
+// in-memory database. The returned handle is the only writer: it has one
+// connection, so writes never conflict with each other; reads that must
+// not wait behind writes go through OpenReader.
+//
+// Every connection gets busy_timeout and foreign_keys; a file database is
+// in WAL mode with synchronous=NORMAL, which is safe in WAL mode (a power
+// cut can lose the last commits, never corrupt the file) and saves an
+// fsync per commit, which costs a lot on slow disks (Unraid's array).
 func Open(path string) (*sql.DB, error) {
 	pragmas := "_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"
 	if path != ":memory:" {
-		pragmas += "&_pragma=journal_mode(WAL)"
+		pragmas += "&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)"
 	}
-	sep := "?"
-	if strings.Contains(path, "?") {
-		sep = "&"
-	}
-	d, err := sql.Open("sqlite", path+sep+pragmas)
+	d, err := sql.Open("sqlite", withParams(path, pragmas))
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
 	}
@@ -74,6 +77,38 @@ func Open(path string) (*sql.DB, error) {
 		return nil, fmt.Errorf("migrate database: %w", err)
 	}
 	return d, nil
+}
+
+// OpenReader opens up to conns read-only connections to the database file
+// at path, which Open must have created (and migrated) first. In WAL mode
+// these reads neither wait for nor block the writer: a read sees the last
+// committed state. Every connection gets busy_timeout, foreign_keys and
+// query_only, so a write through it fails instead of bypassing the
+// single writer. An in-memory database cannot be shared this way.
+func OpenReader(path string, conns int) (*sql.DB, error) {
+	if path == ":memory:" || strings.Contains(path, "mode=memory") {
+		return nil, errors.New("open read connections: an in-memory database has no file to share")
+	}
+	d, err := sql.Open("sqlite", withParams(path,
+		"_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=query_only(1)"))
+	if err != nil {
+		return nil, fmt.Errorf("open read connections: %w", err)
+	}
+	conns = max(conns, 1)
+	d.SetMaxOpenConns(conns)
+	d.SetMaxIdleConns(conns)
+	if err := d.Ping(); err != nil {
+		d.Close()
+		return nil, fmt.Errorf("open read connections: %w", err)
+	}
+	return d, nil
+}
+
+func withParams(path, params string) string {
+	if strings.Contains(path, "?") {
+		return path + "&" + params
+	}
+	return path + "?" + params
 }
 
 // migrate runs the missing migrations, each in its own transaction.
