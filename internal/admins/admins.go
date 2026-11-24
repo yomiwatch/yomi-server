@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"modernc.org/sqlite"
+
+	yomidb "github.com/yomiwatch/yomi-server/internal/db"
 	sqlite3 "modernc.org/sqlite/lib"
 )
 
@@ -42,10 +44,12 @@ type Admin struct {
 
 // Store reads and writes the admins and admin_sessions tables.
 type Store struct {
-	db   *sql.DB
-	rd   *sql.DB // session lookups and listings; db unless SetReader
-	now  func() time.Time
-	lock lockout
+	db *sql.DB
+	rd *sql.DB // session lookups and listings; db unless SetReader
+	// touch writes last_seen_at in the background (see db.Toucher).
+	touch *yomidb.Toucher
+	now   func() time.Time
+	lock  lockout
 
 	// dummyHash is checked for unknown usernames, so a sign-in for a name
 	// that does not exist costs as much as one that does.
@@ -61,7 +65,7 @@ func New(db *sql.DB, now func() time.Time) *Store {
 	if err != nil {
 		dummy = fallbackDummyHash
 	}
-	return &Store{db: db, rd: db, now: now, dummyHash: dummy,
+	return &Store{db: db, rd: db, touch: yomidb.NewToucher(db, nil), now: now, dummyHash: dummy,
 		lock: lockout{m: map[string]*attempts{}, cap: maxLockoutKeys}}
 }
 

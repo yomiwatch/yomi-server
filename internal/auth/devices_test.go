@@ -1,10 +1,14 @@
 package auth
 
 import (
+	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/yomiwatch/yomi-server/internal/db"
 )
 
 func TestLocalCodeApproveExchange(t *testing.T) {
@@ -214,11 +218,13 @@ func TestLastSeenThrottled(t *testing.T) {
 	first := seen()
 	c.add(30 * time.Second)
 	s.AuthenticateToken(ctx, tok)
+	s.WaitTouches()
 	if seen() != first {
 		t.Fatal("last_seen updated within a minute")
 	}
 	c.add(31 * time.Second)
 	s.AuthenticateToken(ctx, tok)
+	s.WaitTouches() // written in the background
 	if seen() != c.now().Unix() {
 		t.Fatalf("last_seen not updated: %d", seen())
 	}
@@ -262,5 +268,49 @@ func TestRecordConnectClaimErrors(t *testing.T) {
 	}
 	if err := s.RecordConnectClaim(ctx, code, c.now().Add(time.Minute), 1); !errors.Is(err, ErrCodeInUse) {
 		t.Errorf("local code: %v", err)
+	}
+}
+
+// TestLookupDoesNotWaitForWriter: a token check with a stale last_seen
+// answers while the writer is busy; the touch lands afterwards.
+func TestLookupDoesNotWaitForWriter(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "yomi.db")
+	d, err := db.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Close() })
+	rd, err := db.OpenReader(path, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { rd.Close() })
+	c := &clock{t: time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)}
+	s := New(d, c.now)
+	s.SetReader(rd)
+	tok, devID := pairDevice(t, s, "tv")
+	c.add(2 * time.Minute)
+
+	tx, err := d.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { _, err := s.AuthenticateToken(context.Background(), tok); done <- err }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		tx.Rollback()
+		t.Fatal("token check waited for the writer to touch last_seen")
+	}
+	tx.Rollback()
+	s.WaitTouches()
+	var seen int64
+	d.QueryRow(`SELECT last_seen FROM devices WHERE id = ?`, devID).Scan(&seen)
+	if seen != c.now().Unix() {
+		t.Fatalf("last_seen = %d; want %d", seen, c.now().Unix())
 	}
 }

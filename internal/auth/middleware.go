@@ -145,16 +145,17 @@ func (s *Service) lookupSession(ctx context.Context, raw string) (Device, Profil
 	}
 	s.touchDevice(ctx, d.ID, devSeen)
 	if now := s.now().Unix(); now-sessSeen >= int64(lastSeenEvery.Seconds()) {
-		s.db.ExecContext(ctx, `UPDATE session_tokens SET last_seen = ? WHERE id = ?`, now, sid)
+		s.touch.Touch(fmt.Sprint("session:", sid), `UPDATE session_tokens SET last_seen = ? WHERE id = ?`, now, sid)
 	}
 	return d, p, nil
 }
 
-// touchDevice updates last_seen at most once a minute. An error here must
-// not make a request fail.
+// touchDevice updates last_seen at most once a minute, in the background:
+// the request does not wait for the writer, and an error here must not
+// make it fail.
 func (s *Service) touchDevice(ctx context.Context, id, seen int64) {
 	if now := s.now().Unix(); now-seen >= int64(lastSeenEvery.Seconds()) {
-		s.db.ExecContext(ctx, `UPDATE devices SET last_seen = ? WHERE id = ?`, now, id)
+		s.touch.Touch(fmt.Sprint("device:", id), `UPDATE devices SET last_seen = ? WHERE id = ?`, now, id)
 	}
 }
 
