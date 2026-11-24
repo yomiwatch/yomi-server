@@ -298,7 +298,7 @@ func (m *Matcher) applyDetails(ctx context.Context, id int64, kind string, tmdbI
 		images: map[string]string{
 			"poster":   m.c.ImageURL(sizePoster, d.PosterPath),
 			"backdrop": m.c.ImageURL(sizeBackdrop, d.BackdropPath),
-			"logo":     m.c.ImageURL(sizeLogo, im.Logo()),
+			"logo":     m.c.ImageURL(sizeLogo, im.Logo(m.c.Language())),
 		},
 	})
 }

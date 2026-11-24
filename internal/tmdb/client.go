@@ -1,7 +1,8 @@
 // Package tmdb talks to The Movie Database (API v3) and enriches items in
 // the database with titles, overviews and images. Metadata is fetched in
-// Dutch (nl-NL), the language of the library's audience, with English
-// (en-US) as fallback for missing overviews.
+// the metadata language (see Client.SetLanguage; Dutch, nl-NL, by
+// default), with English (en-US) as fallback for missing titles and
+// overviews.
 package tmdb
 
 import (
@@ -12,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,8 +24,12 @@ const (
 	DefaultBaseURL      = "https://api.themoviedb.org/3"
 	DefaultImageBaseURL = "https://image.tmdb.org/t/p"
 
-	primaryLang  = "nl-NL" // metadata language
-	fallbackLang = "en-US" // fallback for empty overviews
+	// DefaultLanguage is the metadata language of servers that have not
+	// chosen one (also after an upgrade).
+	DefaultLanguage = "nl-NL"
+	// FallbackLanguage fills in titles and overviews that are missing in
+	// the metadata language.
+	FallbackLanguage = "en-US"
 
 	// minInterval keeps the number of requests at no more than 20 per second.
 	minInterval = time.Second / 20
@@ -61,6 +67,43 @@ type Client struct {
 
 	mu   sync.Mutex
 	next time.Time // earliest moment for the next request
+
+	langMu sync.Mutex
+	lang   func() string // the metadata language; see SetLanguage
+}
+
+var languageRe = regexp.MustCompile(`^[a-z]{2}-[A-Z]{2}$`)
+
+// ValidLanguage reports whether s is a language in TMDB's format: an ISO
+// 639-1 language and an ISO 3166-1 country, like "nl-NL" or "pt-BR".
+func ValidLanguage(s string) bool { return languageRe.MatchString(s) }
+
+// SetLanguage sets where the client reads the metadata language from; it
+// is read again for every lookup. Without it, or when f returns an
+// invalid language, DefaultLanguage applies.
+func (c *Client) SetLanguage(f func() string) {
+	c.langMu.Lock()
+	c.lang = f
+	c.langMu.Unlock()
+}
+
+// Language returns the metadata language in effect.
+func (c *Client) Language() string {
+	c.langMu.Lock()
+	f := c.lang
+	c.langMu.Unlock()
+	if f != nil {
+		if l := f(); ValidLanguage(l) {
+			return l
+		}
+	}
+	return DefaultLanguage
+}
+
+// imageLanguage is the ISO 639-1 part of a metadata language ("nl-NL": "nl").
+func imageLanguage(lang string) string {
+	l, _, _ := strings.Cut(lang, "-")
+	return l
 }
 
 // New creates a client. key is called again for every request, so the key
@@ -231,7 +274,7 @@ func (s searchResponse) results() []Result {
 
 // SearchMovie searches movies by title (and year, if not 0).
 func (c *Client) SearchMovie(ctx context.Context, title string, year int) ([]Result, error) {
-	p := url.Values{"query": {title}, "language": {primaryLang}}
+	p := url.Values{"query": {title}, "language": {c.Language()}}
 	if year > 0 {
 		p.Set("year", strconv.Itoa(year))
 	}
@@ -244,7 +287,7 @@ func (c *Client) SearchMovie(ctx context.Context, title string, year int) ([]Res
 
 // SearchTV searches series by title (and year of first air date).
 func (c *Client) SearchTV(ctx context.Context, title string, year int) ([]Result, error) {
-	p := url.Values{"query": {title}, "language": {primaryLang}}
+	p := url.Values{"query": {title}, "language": {c.Language()}}
 	if year > 0 {
 		p.Set("first_air_date_year", strconv.Itoa(year))
 	}
@@ -277,8 +320,9 @@ type detailsResponse struct {
 }
 
 func (c *Client) details(ctx context.Context, path string) (Details, error) {
+	lang := c.Language()
 	var r detailsResponse
-	if err := c.get(ctx, path, url.Values{"language": {primaryLang}}, &r); err != nil {
+	if err := c.get(ctx, path, url.Values{"language": {lang}}, &r); err != nil {
 		return Details{}, err
 	}
 	d := Details{
@@ -286,22 +330,29 @@ func (c *Client) details(ctx context.Context, path string) (Details, error) {
 		Year:       yearOf(first(r.ReleaseDate, r.FirstAirDate)),
 		PosterPath: r.PosterPath, BackdropPath: r.BackdropPath,
 	}
-	if strings.TrimSpace(d.Overview) == "" {
+	if lang != FallbackLanguage && (blank(d.Title) || blank(d.Overview)) {
 		var en detailsResponse
-		if err := c.get(ctx, path, url.Values{"language": {fallbackLang}}, &en); err != nil {
+		if err := c.get(ctx, path, url.Values{"language": {FallbackLanguage}}, &en); err != nil {
 			return Details{}, err
 		}
-		d.Overview = en.Overview
+		if blank(d.Title) {
+			d.Title = first(en.Title, en.Name)
+		}
+		if blank(d.Overview) {
+			d.Overview = en.Overview
+		}
 	}
 	return d, nil
 }
 
-// Movie fetches movie details (nl-NL, overview falling back to en-US).
+// Movie fetches movie details in the metadata language; a missing title
+// or overview comes from en-US.
 func (c *Client) Movie(ctx context.Context, id int64) (Details, error) {
 	return c.details(ctx, fmt.Sprintf("/movie/%d", id))
 }
 
-// TV fetches series details (nl-NL, overview falling back to en-US).
+// TV fetches series details in the metadata language; a missing title or
+// overview comes from en-US.
 func (c *Client) TV(ctx context.Context, id int64) (Details, error) {
 	return c.details(ctx, fmt.Sprintf("/tv/%d", id))
 }
@@ -326,41 +377,52 @@ type SeasonDetails struct {
 	Episodes   []Episode `json:"episodes"`
 }
 
-// Season fetches season n of series tvID; empty overviews (of the season
-// or its episodes) are filled in from en-US.
+// Season fetches season n of series tvID in the metadata language; empty
+// names and overviews (of the season or its episodes) are filled in from
+// en-US.
 func (c *Client) Season(ctx context.Context, tvID int64, n int) (SeasonDetails, error) {
 	path := fmt.Sprintf("/tv/%d/season/%d", tvID, n)
+	lang := c.Language()
 	var s SeasonDetails
-	if err := c.get(ctx, path, url.Values{"language": {primaryLang}}, &s); err != nil {
+	if err := c.get(ctx, path, url.Values{"language": {lang}}, &s); err != nil {
 		return SeasonDetails{}, err
 	}
-	missing := strings.TrimSpace(s.Overview) == ""
+	missing := blank(s.Name) || blank(s.Overview)
 	for _, e := range s.Episodes {
-		if strings.TrimSpace(e.Overview) == "" {
+		if blank(e.Name) || blank(e.Overview) {
 			missing = true
 		}
 	}
-	if !missing {
+	if !missing || lang == FallbackLanguage {
 		return s, nil
 	}
 	var en SeasonDetails
-	if err := c.get(ctx, path, url.Values{"language": {fallbackLang}}, &en); err != nil {
+	if err := c.get(ctx, path, url.Values{"language": {FallbackLanguage}}, &en); err != nil {
 		return SeasonDetails{}, err
 	}
-	if strings.TrimSpace(s.Overview) == "" {
+	if blank(s.Name) {
+		s.Name = en.Name
+	}
+	if blank(s.Overview) {
 		s.Overview = en.Overview
 	}
-	byNum := map[int]string{}
+	byNum := map[int]Episode{}
 	for _, e := range en.Episodes {
-		byNum[e.Number] = e.Overview
+		byNum[e.Number] = e
 	}
 	for i := range s.Episodes {
-		if strings.TrimSpace(s.Episodes[i].Overview) == "" {
-			s.Episodes[i].Overview = byNum[s.Episodes[i].Number]
+		e := &s.Episodes[i]
+		if blank(e.Name) {
+			e.Name = byNum[e.Number].Name
+		}
+		if blank(e.Overview) {
+			e.Overview = byNum[e.Number].Overview
 		}
 	}
 	return s, nil
 }
+
+func blank(s string) bool { return strings.TrimSpace(s) == "" }
 
 // Image is one image from /images.
 type Image struct {
@@ -376,10 +438,11 @@ type Images struct {
 	Backdrops []Image `json:"backdrops"`
 }
 
-// Logo returns the best logo: Dutch, then English, then language-neutral;
-// within a language the highest rated. "" if none is suitable.
-func (im Images) Logo() string {
-	for _, lang := range []string{"nl", "en", ""} {
+// Logo returns the best logo for metadata language lang (e.g. "nl-NL"):
+// in its language, then English, then language-neutral; within a language
+// the highest rated. "" if none is suitable.
+func (im Images) Logo(lang string) string {
+	for _, lang := range imageLanguages(lang) {
 		best, bestVote := "", -1.0
 		for _, l := range im.Logos {
 			ll := ""
@@ -397,13 +460,26 @@ func (im Images) Logo() string {
 	return ""
 }
 
-// Images fetches the images; kind is "movie" or "tv".
+// imageLanguages are the image languages for metadata language lang, in
+// order of preference: its language, English, none ("").
+func imageLanguages(lang string) []string {
+	l := imageLanguage(lang)
+	if l == "" || l == "en" {
+		return []string{"en", ""}
+	}
+	return []string{l, "en", ""}
+}
+
+// Images fetches the images in the metadata language, English and without
+// language; kind is "movie" or "tv".
 func (c *Client) Images(ctx context.Context, kind string, id int64) (Images, error) {
 	if kind != "movie" && kind != "tv" {
 		return Images{}, fmt.Errorf("unknown kind %q", kind)
 	}
+	langs := imageLanguages(c.Language())
+	langs[len(langs)-1] = "null"
 	var im Images
-	err := c.get(ctx, fmt.Sprintf("/%s/%d/images", kind, id), url.Values{"include_image_language": {"nl,en,null"}}, &im)
+	err := c.get(ctx, fmt.Sprintf("/%s/%d/images", kind, id), url.Values{"include_image_language": {strings.Join(langs, ",")}}, &im)
 	return im, err
 }
 
