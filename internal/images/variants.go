@@ -126,12 +126,16 @@ func (s *Store) HasVariants(key, kind string) bool {
 	return true
 }
 
+// ErrRemoved means the image was removed (replaced) before or while its
+// variants were made.
+var ErrRemoved = errors.New("image removed")
+
 // MakeVariants writes the missing variants of kind for key. It needs a
 // Resizer; without one (or for SVG) it does nothing.
 func (s *Store) MakeVariants(ctx context.Context, key, kind string) error {
 	src, ok := s.Path(key)
 	if !ok {
-		return fmt.Errorf("image %s not found", key)
+		return fmt.Errorf("image %s: %w", key, ErrRemoved)
 	}
 	if s.Resizer == nil || !resizable(src) {
 		return nil
@@ -169,7 +173,7 @@ func (s *Store) makeVariant(ctx context.Context, src, dst string, width int, alp
 	// meanwhile, this variant may have been missed, so it goes too.
 	if _, err := os.Stat(src); err != nil {
 		os.Remove(dst)
-		return errors.New("image removed while resizing")
+		return fmt.Errorf("while resizing: %w", ErrRemoved)
 	}
 	return nil
 }

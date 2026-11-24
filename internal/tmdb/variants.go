@@ -3,6 +3,7 @@ package tmdb
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -30,6 +31,7 @@ type VariantWorker struct {
 	// Only used by the goroutine that sweeps.
 	failed       map[string]bool
 	warnedNoWebP bool
+	webpOK       bool // Available succeeded once: it stays so for this process
 }
 
 // NewVariantWorker creates a VariantWorker for the images of the items in db.
@@ -76,12 +78,15 @@ func (w *VariantWorker) Sweep(ctx context.Context) int {
 	if w.img.Resizer == nil {
 		return 0
 	}
-	if err := w.img.Resizer.Available(ctx); err != nil {
-		if !w.warnedNoWebP && ctx.Err() == nil {
-			w.warnedNoWebP = true
-			w.log.Info("no resized images: ffmpeg has no libwebp encoder; the originals are served", "err", err)
+	if !w.webpOK {
+		if err := w.img.Resizer.Available(ctx); err != nil {
+			if !w.warnedNoWebP && ctx.Err() == nil {
+				w.warnedNoWebP = true
+				w.log.Info("no resized images: ffmpeg has no libwebp encoder; the originals are served", "err", err)
+			}
+			return 0
 		}
-		return 0
+		w.webpOK = true
 	}
 	made := 0
 	var after int64
@@ -108,6 +113,9 @@ func (w *VariantWorker) Sweep(ctx context.Context) int {
 				if err := w.img.MakeVariants(ctx, key, kind); err != nil {
 					if ctx.Err() != nil {
 						return made
+					}
+					if errors.Is(err, images.ErrRemoved) {
+						continue // replaced meanwhile; its successor gets a turn
 					}
 					w.failed[key] = true
 					w.log.Warn("resizing image failed; the original is served instead",

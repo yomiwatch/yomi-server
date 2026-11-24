@@ -63,6 +63,7 @@ type countingResizer struct {
 	cancelAfter int
 	cancel      func()
 	unavailable bool
+	avail       int // Available calls
 }
 
 func (c *countingResizer) Resize(ctx context.Context, src, dst string, w int, a bool) error {
@@ -75,6 +76,7 @@ func (c *countingResizer) Resize(ctx context.Context, src, dst string, w int, a 
 }
 
 func (c *countingResizer) Available(context.Context) error {
+	c.avail++
 	if c.unavailable {
 		return errors.New("no libwebp")
 	}
@@ -266,5 +268,97 @@ func TestTooLargeImageDoesNotFailTheItem(t *testing.T) {
 	it := e.item(id)
 	if it.tmdbID.Int64 != 27205 || it.logo != "" || it.poster == "" {
 		t.Fatalf("item %+v", it)
+	}
+}
+
+func TestVariantSweepChecksWebPOnce(t *testing.T) {
+	e := newMenv(t)
+	r := &countingResizer{}
+	e.store.Resizer = r
+	w, _ := newWorker(e)
+	for range 3 {
+		w.Sweep(context.Background())
+	}
+	if r.avail != 1 {
+		t.Fatalf("Available called %d times, want once per process", r.avail)
+	}
+}
+
+// An image replaced while it was being resized is not a failure.
+func TestVariantSweepIgnoresRemovedImages(t *testing.T) {
+	e := newMenv(t)
+	a := e.insert("movie", nil, "A", nil, nil, nil, "ok")
+	key := e.storedImage("p", ".jpg")
+	e.setImages(a, key, "", "", "")
+	p, _ := e.store.Path(key)
+	e.store.Resizer = removingResizer{p}
+	w, log := newWorker(e)
+	w.Sweep(context.Background())
+	if strings.Contains(log.String(), "failed") || w.failed[key] {
+		t.Fatalf("removed image logged as failure: %s", log)
+	}
+}
+
+type removingResizer struct{ path string }
+
+func (r removingResizer) Resize(_ context.Context, _, dst string, _ int, _ bool) error {
+	os.Remove(r.path)
+	return os.WriteFile(dst, []byte("webp"), 0o644)
+}
+func (removingResizer) Available(context.Context) error { return nil }
+
+func TestNudgeOnlyWhenImagesFetched(t *testing.T) {
+	e := newMenv(t)
+	nudges := 0
+	e.m.OnImages(func() { nudges++ })
+	id := e.insert("movie", nil, "A", nil, nil, nil, "ok")
+	if err := e.m.save(context.Background(), id, meta{title: "A", tmdbID: 1, images: map[string]string{"poster": ""}}); err != nil {
+		t.Fatal(err)
+	}
+	if nudges != 0 {
+		t.Fatalf("nudged %d times without a download", nudges)
+	}
+	if err := e.m.save(context.Background(), id, meta{title: "A", tmdbID: 1,
+		images: map[string]string{"poster": e.img.srv.URL + "/w780/p.jpg"}}); err != nil {
+		t.Fatal(err)
+	}
+	if nudges != 1 {
+		t.Fatalf("nudged %d times after a download", nudges)
+	}
+}
+
+// Re-enriching the same title keeps an image that is now too large; a
+// different title clears it.
+func TestTooLargeImageKeepsExistingOnSameTitle(t *testing.T) {
+	e := newMenv(t)
+	e.setInception()
+	id := e.insert("movie", nil, "Inception", 2010, nil, nil, "ok")
+	e.enrich(false)
+	before := e.item(id).logo
+	if before == "" {
+		t.Fatal("no logo after the first match")
+	}
+	e.img.mu.Lock()
+	e.img.big["/original/logo-nl.png"] = true
+	e.img.mu.Unlock()
+	if err := e.m.Assign(context.Background(), id, 27205); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.item(id).logo; got != before {
+		t.Fatalf("logo = %q, want the existing %q", got, before)
+	}
+	if _, ok := e.store.Path(before); !ok {
+		t.Fatal("existing logo removed")
+	}
+	// Another title: its logo is too large, the old one does not fit.
+	e.fake.set("/movie/1", "nl-NL", map[string]any{"id": 1, "title": "Other", "overview": "Other.", "release_date": "2001-01-01",
+		"poster_path": "/poster.jpg", "backdrop_path": "/backdrop.jpg"})
+	e.setMovieRating(1, "12")
+	e.fake.set("/movie/1/images", "", map[string]any{"logos": []map[string]any{{"file_path": "/logo-nl.png", "iso_639_1": "nl"}}})
+	if err := e.m.Assign(context.Background(), id, 1); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.item(id).logo; got != "" {
+		t.Fatalf("logo of another title kept: %q", got)
 	}
 }

@@ -338,8 +338,8 @@ func TestPlayActualStartSeconds(t *testing.T) {
 	if p.Decision.Method != "video" || p.ActualStart == nil || *p.ActualStart != 754.5 {
 		t.Fatalf("transcode: method %s, actual %v", p.Decision.Method, p.ActualStart)
 	}
-	if _, out := fp.calls(); len(out) != 0 {
-		t.Fatalf("transcode measured the output: %v", out)
+	if src, out := fp.calls(); len(src)+len(out) != 0 {
+		t.Fatalf("transcode looked up %v %v", src, out)
 	}
 }
 

@@ -477,7 +477,8 @@ before an upgrade get their versions in a first background pass about two minute
 startup. An image that fails to resize keeps being served as the original and is tried
 again after a restart. This needs an ffmpeg with the `libwebp` encoder (the Docker image
 has one); without it the originals are served. An image over 25 MiB is skipped when
-matching (the title is matched without it).
+matching: the title is matched without it, and keeps the image it had if it was already
+matched to the same TMDB title.
 
 Age limits: for a session whose profile has `maxAge`, titles without a rating or above the
 limit are left out of every list and `GET /items/{id}` answers `404 item_not_found` for

@@ -260,9 +260,14 @@ func TestVariantOfRemovedImageIsDropped(t *testing.T) {
 		os.Remove(p) // the image goes while the variant is being made
 		return os.WriteFile(dst, []byte("webp"), 0o644)
 	})
-	s.MakeVariants(context.Background(), key, "poster")
+	if err := s.MakeVariants(context.Background(), key, "poster"); !errors.Is(err, ErrRemoved) {
+		t.Fatalf("err = %v, want ErrRemoved", err)
+	}
 	if got := files(t, s.Dir); len(got) != 0 {
 		t.Fatalf("files = %v", got)
+	}
+	if err := s.MakeVariants(context.Background(), key, "poster"); !errors.Is(err, ErrRemoved) {
+		t.Fatalf("missing image: err = %v, want ErrRemoved", err)
 	}
 }
 

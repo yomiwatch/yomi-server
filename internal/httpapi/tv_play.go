@@ -184,7 +184,11 @@ func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 	a.stopSessionsOf(dev.ID, prof.ID)
 
 	// Where the source keyframe is, looked up while ffmpeg starts.
-	srcKey := a.lookupSourceKeyframe(ctx, file.Path, body.StartSeconds)
+	// Only needed when the video is copied (a retry only gets heavier).
+	var srcKey <-chan keyframeResult
+	if d.VideoCopy {
+		srcKey = a.lookupSourceKeyframe(ctx, file.Path, body.StartSeconds)
+	}
 	s, err := a.startReady(ctx, file.Path, d, body.StartSeconds, hwInfo)
 	var nr notReadyError
 	var timeout readyTimeoutError

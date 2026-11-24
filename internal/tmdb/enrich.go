@@ -497,6 +497,16 @@ func (m *Matcher) save(ctx context.Context, id int64, md meta) (err error) {
 			}
 		}
 	}()
+	var old [4]string
+	var oldTMDB sql.NullInt64
+	if err := m.db.QueryRowContext(ctx, `SELECT poster, backdrop, logo, still, tmdb_id FROM items WHERE id = ?`, id).
+		Scan(&old[0], &old[1], &old[2], &old[3], &oldTMDB); err != nil {
+		return fmt.Errorf("look up item: %w", err)
+	}
+	oldByCol := map[string]string{"poster": old[0], "backdrop": old[1], "logo": old[2], "still": old[3]}
+	sameTitle := oldTMDB.Valid && oldTMDB.Int64 == md.tmdbID
+
+	fetched := false
 	for col, u := range md.images {
 		if !imageColumns[col] {
 			return fmt.Errorf("unknown image column %q", col)
@@ -507,23 +517,20 @@ func (m *Matcher) save(ctx context.Context, id int64, md meta) (err error) {
 		}
 		k, err := m.img.Fetch(ctx, u)
 		if errors.Is(err, images.ErrTooLarge) {
-			// Better no image than no metadata at all.
-			m.logger().Warn("image too large, skipped", "item", id, "kind", col, "url", u)
-			keys[col] = ""
+			// Better no new image than no metadata at all. The same title
+			// keeps the image it has; another title's image does not fit.
+			m.logger().Warn("image too large, skipped", "item", id, "kind", col, "url", u, "keptExisting", sameTitle)
+			if !sameTitle {
+				keys[col] = ""
+			}
 			continue
 		}
 		if err != nil {
 			return err
 		}
 		keys[col] = k
+		fetched = true
 	}
-
-	var old [4]string
-	if err := m.db.QueryRowContext(ctx, `SELECT poster, backdrop, logo, still FROM items WHERE id = ?`, id).
-		Scan(&old[0], &old[1], &old[2], &old[3]); err != nil {
-		return fmt.Errorf("look up item: %w", err)
-	}
-	oldByCol := map[string]string{"poster": old[0], "backdrop": old[1], "logo": old[2], "still": old[3]}
 
 	q := `UPDATE items SET title = ?, sort_title = ?, overview = ?, tmdb_id = ?,
 		year = COALESCE(?, year), status = CASE WHEN status = 'problem' THEN 'problem' ELSE 'ok' END`
@@ -547,7 +554,9 @@ func (m *Matcher) save(ctx context.Context, id int64, md meta) (err error) {
 			m.img.Remove(o)
 		}
 	}
-	m.imagesChanged()
+	if fetched {
+		m.imagesChanged()
+	}
 	return nil
 }
 
