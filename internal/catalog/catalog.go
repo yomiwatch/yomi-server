@@ -319,12 +319,9 @@ func (c *Catalog) Home(ctx context.Context, profileID int64) (Home, error) {
 	return h, nil
 }
 
-// List returns a page of the overview of movies or series.
-func (c *Catalog) List(ctx context.Context, profileID int64, q ListQuery) (ListResult, error) {
-	if q.Kind != "movie" && q.Kind != "series" {
-		return ListResult{}, ErrInvalidQuery
-	}
-	where := `WHERE i.kind = ? AND ` + visibleCond
+// listClauses builds List's WHERE (with one ? for the kind) and ORDER BY.
+func listClauses(q ListQuery) (where, order string, err error) {
+	where = `WHERE i.kind = ? AND ` + visibleCond
 	switch q.Filter {
 	case "", "all":
 	case "unwatched":
@@ -335,16 +332,27 @@ func (c *Catalog) List(ctx context.Context, profileID int64, q ListQuery) (ListR
 				WHERE pw.item_id = e.id AND pw.profile_id = @pid AND pw.watched = 1))`
 		}
 	default:
-		return ListResult{}, ErrInvalidQuery
+		return "", "", ErrInvalidQuery
 	}
-	var order string
 	switch q.Sort {
 	case "", "recent":
 		order = ` ORDER BY ` + sortAdded + ` DESC, i.id DESC`
 	case "title":
 		order = ` ORDER BY i.sort_title, i.id`
 	default:
+		return "", "", ErrInvalidQuery
+	}
+	return where, order, nil
+}
+
+// List returns a page of the overview of movies or series.
+func (c *Catalog) List(ctx context.Context, profileID int64, q ListQuery) (ListResult, error) {
+	if q.Kind != "movie" && q.Kind != "series" {
 		return ListResult{}, ErrInvalidQuery
+	}
+	where, order, err := listClauses(q)
+	if err != nil {
+		return ListResult{}, err
 	}
 	if q.Offset < 0 {
 		q.Offset = 0
