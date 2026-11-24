@@ -466,3 +466,42 @@ func TestScanAllResumesRatingRefetch(t *testing.T) {
 		t.Fatalf("resumed %d times, want 1", sc.resumed)
 	}
 }
+
+type fakeVariantBackfill struct {
+	n   int
+	err error
+	ran bool
+}
+
+func (f *fakeVariantBackfill) BackfillImageVariants(context.Context) (int, error) {
+	f.ran = true
+	return f.n, f.err
+}
+
+func TestBackfillImageVariantsLogs(t *testing.T) {
+	old := variantBackfillDelay
+	variantBackfillDelay = 0
+	t.Cleanup(func() { variantBackfillDelay = old })
+	for _, c := range []struct {
+		f    *fakeVariantBackfill
+		want string
+	}{
+		{&fakeVariantBackfill{n: 3}, "resized versions of existing images made"},
+		{&fakeVariantBackfill{err: errors.New("ffmpeg has no libwebp encoder")}, "no libwebp"},
+	} {
+		var buf bytes.Buffer
+		backfillImageVariants(context.Background(), c.f, slog.New(slog.NewJSONHandler(&buf, nil)))
+		if !c.f.ran || !strings.Contains(buf.String(), c.want) {
+			t.Errorf("ran %v, log %s", c.f.ran, buf.String())
+		}
+	}
+	// Stopped during the delay: nothing runs.
+	variantBackfillDelay = time.Hour
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	f := &fakeVariantBackfill{}
+	backfillImageVariants(ctx, f, slog.New(slog.DiscardHandler))
+	if f.ran {
+		t.Fatal("ran after stop")
+	}
+}

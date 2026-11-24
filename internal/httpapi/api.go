@@ -130,6 +130,9 @@ type Searcher interface {
 // ImageStore serves stored images (images.Store).
 type ImageStore interface {
 	Path(key string) (string, bool)
+	// Variant returns the resized WebP version of key for width (that
+	// width or the nearest larger); false: none, serve the original.
+	Variant(key string, width int) (string, bool)
 }
 
 // SubtitleFunc writes subtitle track index of path as WebVTT to w.

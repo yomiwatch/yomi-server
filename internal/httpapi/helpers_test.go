@@ -23,6 +23,7 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/connect"
 	"github.com/yomiwatch/yomi-server/internal/db"
 	"github.com/yomiwatch/yomi-server/internal/hw"
+	"github.com/yomiwatch/yomi-server/internal/images"
 	"github.com/yomiwatch/yomi-server/internal/play"
 	"github.com/yomiwatch/yomi-server/internal/scan"
 	"github.com/yomiwatch/yomi-server/internal/tmdb"
@@ -300,18 +301,6 @@ func (m *fakeMatcher) Assign(ctx context.Context, itemID, tmdbID int64) error {
 	return m.err
 }
 
-type fakeImages struct{ dir string }
-
-func (f fakeImages) Path(key string) (string, bool) {
-	for _, ext := range []string{".jpg", ".png", ".webp", ".svg"} {
-		p := filepath.Join(f.dir, key+ext)
-		if _, err := os.Stat(p); err == nil {
-			return p, true
-		}
-	}
-	return "", false
-}
-
 // --- test environment ---
 
 type clock struct {
@@ -376,7 +365,7 @@ func newEnv(t *testing.T, opts ...func(*Config)) *env {
 	}
 	cfg := Config{
 		DB: d, Auth: a, Player: e.player, Connect: e.connect, Scanner: e.scanner, Matcher: e.matcher,
-		Images:   fakeImages{e.images},
+		Images:   images.New(e.images),
 		Hardware: hw.Hardware{Kind: "cpu", H264: true},
 		RetestHardware: func(ctx context.Context) hw.Hardware {
 			return hw.Hardware{Kind: "vaapi", Device: "/dev/dri/renderD128", H264: true, HEVC: true}

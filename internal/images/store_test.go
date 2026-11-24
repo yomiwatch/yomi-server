@@ -34,7 +34,7 @@ func TestFetchAndPath(t *testing.T) {
 	srv := imageServer(t)
 	dir := filepath.Join(t.TempDir(), "images")
 	s := New(dir)
-	key, err := s.Fetch(context.Background(), srv.URL+"/w780/abc.jpg")
+	key, err := s.Fetch(context.Background(), srv.URL+"/w780/abc.jpg", "")
 	if err != nil {
 		t.Fatalf("Fetch: %v", err)
 	}
@@ -52,7 +52,7 @@ func TestFetchAndPath(t *testing.T) {
 	if string(b) != "img:/w780/abc.jpg" {
 		t.Fatalf("content %q", b)
 	}
-	key2, err := s.Fetch(context.Background(), srv.URL+"/w780/abc.jpg")
+	key2, err := s.Fetch(context.Background(), srv.URL+"/w780/abc.jpg", "")
 	if err != nil || key2 == key {
 		t.Fatalf("second Fetch must return a new key: %q %v", key2, err)
 	}
@@ -61,7 +61,7 @@ func TestFetchAndPath(t *testing.T) {
 func TestFetchExtFromContentType(t *testing.T) {
 	srv := imageServer(t)
 	s := New(t.TempDir())
-	key, err := s.Fetch(context.Background(), srv.URL+"/noext")
+	key, err := s.Fetch(context.Background(), srv.URL+"/noext", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestFetchExtFromContentType(t *testing.T) {
 func TestFetchErrorStatus(t *testing.T) {
 	srv := imageServer(t)
 	s := New(t.TempDir())
-	if _, err := s.Fetch(context.Background(), srv.URL+"/missing.jpg"); err == nil {
+	if _, err := s.Fetch(context.Background(), srv.URL+"/missing.jpg", ""); err == nil {
 		t.Fatal("expected an error on 404")
 	}
 	entries, _ := os.ReadDir(s.Dir)
@@ -95,7 +95,7 @@ func TestPathRejectsBadKeys(t *testing.T) {
 func TestRemove(t *testing.T) {
 	srv := imageServer(t)
 	s := New(t.TempDir())
-	key, err := s.Fetch(context.Background(), srv.URL+"/a.jpg")
+	key, err := s.Fetch(context.Background(), srv.URL+"/a.jpg", "")
 	if err != nil {
 		t.Fatal(err)
 	}

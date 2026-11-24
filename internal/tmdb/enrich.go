@@ -7,16 +7,18 @@ import (
 	"fmt"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/yomiwatch/yomi-server/internal/images"
 )
 
-// Image sizes as they are stored.
+// Image sizes as they are downloaded from TMDB (images.Store adds resized
+// WebP versions, see images.Widths).
 const (
 	sizePoster   = "w780"
 	sizeBackdrop = "original"
-	sizeLogo     = "w500"
-	sizeStill    = "w780"
+	sizeLogo     = "original" // w500 is narrower than the 640 wide WebP
+	sizeStill    = "original" // the TV wants a 960 wide still; w780 is narrower
 )
 
 // EnrichResult counts what an enrichment round did.
@@ -46,6 +48,8 @@ type Matcher struct {
 	refDone, refTotal int
 	refRunning        bool
 	refGen            int // counts RefetchRatings runs; only the newest updates the progress
+
+	variantPause time.Duration // BackfillImageVariants: pause after each image
 }
 
 // Progress reports the current (or last) EnrichPending run: how many of its
@@ -86,7 +90,7 @@ func (m *Matcher) ratingCountry() string {
 
 // NewMatcher creates a Matcher.
 func NewMatcher(db *sql.DB, c *Client, img *images.Store) *Matcher {
-	return &Matcher{db: db, c: c, img: img}
+	return &Matcher{db: db, c: c, img: img, variantPause: 50 * time.Millisecond}
 }
 
 var errNotFound = errors.New("not found on TMDB")
@@ -473,7 +477,7 @@ func (m *Matcher) save(ctx context.Context, id int64, md meta) (err error) {
 			keys[col] = ""
 			continue
 		}
-		k, err := m.img.Fetch(ctx, u)
+		k, err := m.img.Fetch(ctx, u, col) // col is the image kind
 		if err != nil {
 			return err
 		}

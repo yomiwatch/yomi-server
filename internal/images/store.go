@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"mime"
 	"net/http"
 	"net/url"
@@ -32,10 +33,15 @@ var contentTypes = map[string]string{
 	"image/svg+xml": ".svg",
 }
 
-// Store keeps images in Dir as <key>.<ext>.
+// Store keeps images in Dir as <key>.<ext>, and their resized WebP
+// versions (see Widths) as <key>.w<width>.webp.
 type Store struct {
 	Dir    string
 	Client *http.Client
+	// Resizer makes the resized versions; nil: none are made.
+	Resizer Resizer
+	// Log receives failed resizes (they never fail a download); nil: discarded.
+	Log *slog.Logger
 }
 
 // New returns a Store that keeps images in dir.
@@ -43,8 +49,10 @@ func New(dir string) *Store {
 	return &Store{Dir: dir, Client: &http.Client{Timeout: 30 * time.Second}}
 }
 
-// Fetch downloads the image at rawURL and returns the new key.
-func (s *Store) Fetch(ctx context.Context, rawURL string) (string, error) {
+// Fetch downloads the image at rawURL and returns the new key. For a kind
+// of Widths (poster, backdrop, logo, still) it then also makes the resized
+// versions; a failed resize is logged, the image itself stays usable.
+func (s *Store) Fetch(ctx context.Context, rawURL, kind string) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return "", fmt.Errorf("fetch image: %w", err)
@@ -86,6 +94,9 @@ func (s *Store) Fetch(ctx context.Context, rawURL string) (string, error) {
 	if err := os.Rename(tmp.Name(), filepath.Join(s.Dir, key+ext)); err != nil {
 		return "", fmt.Errorf("store image: %w", err)
 	}
+	if err := s.MakeVariants(ctx, key, kind); err != nil && s.Log != nil {
+		s.Log.Warn("resizing image failed; the original is served instead", "key", key, "kind", kind, "err", err)
+	}
 	return key, nil
 }
 
@@ -103,11 +114,16 @@ func (s *Store) Path(key string) (string, bool) {
 	return "", false
 }
 
-// Remove deletes the image for key (if it exists).
+// Remove deletes the image for key (if it exists) and its resized versions.
+// The image goes first, see makeVariant.
 func (s *Store) Remove(key string) {
+	if !validKey(key) {
+		return
+	}
 	if p, ok := s.Path(key); ok {
 		os.Remove(p)
 	}
+	s.removeVariants(key)
 }
 
 func extFor(rawURL, contentType string) string {

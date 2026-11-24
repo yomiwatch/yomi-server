@@ -330,7 +330,7 @@ be checked on the real server:
 
 | Path in the container | Content |
 |-----------------------|---------|
-| `/config`    | database `yomi.db`, server key, certificates, images |
+| `/config`    | database `yomi.db`, server key, certificates, images (with their resized WebP versions) |
 | `/media`     | libraries (read-only); library folders must be inside it |
 | `/transcode` | temporary HLS sessions and subtitles; emptied at every start |
 
@@ -453,7 +453,27 @@ never with cookies.
 | `DELETE /play/{session}` | session | stop the session |
 | `GET /stream/{token}/{session}/{file}` | in the path | playlist and fMP4 segments (4 s) |
 | `GET /subtitles/{fileId}/{name}` | in the path | subtitle as WebVTT |
-| `GET /images/{key}` | – | poster, backdrop, logo, still |
+| `GET /images/{key}?w=<width>` | – | poster, backdrop, logo, still; without `w` the original, with `w` a resized WebP (see below) |
+
+Images: with `w`, `GET /images/{key}` serves a resized WebP version (`Content-Type:
+image/webp`, same caching and security headers as the original). The server makes these
+once, when it downloads an image from TMDB, with quality 80; logos keep their transparency.
+A source narrower than a width is never upscaled (that version keeps the source size).
+
+| Kind | Widths (`w`) | Downloaded from TMDB at |
+|------|--------------|-------------------------|
+| backdrop | `1920`, `960` | `original` |
+| poster | `248` | `w780` |
+| logo | `640`, `300` | `original` |
+| still | `960` | `original` |
+
+A `w` without a version of exactly that width gets the nearest larger version of that
+image, or the original if there is none (also for SVG logos, which get no WebP versions).
+A `w` that is not a positive whole number is ignored (the original). Images that were
+downloaded before an upgrade get their versions once in the background, at the lowest
+priority, starting about two minutes after startup (it continues where it stopped after
+a restart); until then the original is served. This needs an ffmpeg with the `libwebp`
+encoder (the Docker image has one); without it the originals are served.
 
 Age limits: for a session whose profile has `maxAge`, titles without a rating or above the
 limit are left out of every list and `GET /items/{id}` answers `404 item_not_found` for
