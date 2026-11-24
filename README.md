@@ -1,7 +1,7 @@
 # yomi-server
 
 Yomi's media server (Go, runs as a Docker container, for example on Unraid).
-The TV app ([yomi-app](https://github.com/yomiwatch/yomi-app)) plays movies and series from it;
+The TV app ([yomi-tv](https://github.com/yomiwatch/yomi-tv)) plays movies and series from it;
 the pairing service ([yomi-connect](https://github.com/yomiwatch/yomi-connect)) gives the server
 its own https address with a certificate and pairs TV and server with a code.
 
