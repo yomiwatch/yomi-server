@@ -24,7 +24,6 @@ type ratingSystemResp struct {
 
 func TestRatingSystems(t *testing.T) {
 	e := newEnv(t)
-	wantStatus(t, e.do(e.admin, "GET", "/admin/api/v1/rating-systems", nil), http.StatusUnauthorized)
 	w := e.adminDo("GET", "/rating-systems", nil)
 	wantStatus(t, w, http.StatusOK)
 	got := decodeBody[[]ratingSystemResp](t, w)
@@ -117,7 +116,7 @@ func TestRatingCountryChangeRestartsRefetch(t *testing.T) {
 	var mu sync.Mutex
 	var cancelled []string
 	started := make(chan string, 2)
-	e.matcher.refetchHook = func(ctx context.Context, _ int64, _ func(int64) error) error {
+	e.matcher.refetchHook = func(ctx context.Context, _ int64, _ func(int64, []int64) error) error {
 		c := e.api.RatingCountry()
 		started <- c
 		if c == "DE" {
@@ -210,8 +209,8 @@ func TestRatingRefetchResumes(t *testing.T) {
 	e := newEnv(t)
 	e.setupAdmin()
 	// Interrupted (no key) after the first batch.
-	e.matcher.refetchHook = func(ctx context.Context, after int64, save func(int64) error) error {
-		if err := save(50); err != nil {
+	e.matcher.refetchHook = func(ctx context.Context, after int64, save func(int64, []int64) error) error {
+		if err := save(50, nil); err != nil {
 			return err
 		}
 		return tmdb.ErrNoKey
@@ -262,8 +261,8 @@ func TestRatingRefetchResumes(t *testing.T) {
 func TestRatingRefetchMarkerReplaced(t *testing.T) {
 	e := newEnv(t)
 	e.setupAdmin()
-	first := make(chan func(int64) error, 1)
-	e.matcher.refetchHook = func(ctx context.Context, after int64, save func(int64) error) error {
+	first := make(chan func(int64, []int64) error, 1)
+	e.matcher.refetchHook = func(ctx context.Context, after int64, save func(int64, []int64) error) error {
 		if e.api.RatingCountry() == "DE" {
 			first <- save
 			<-ctx.Done()
@@ -275,7 +274,7 @@ func TestRatingRefetchMarkerReplaced(t *testing.T) {
 	save := <-first
 	wantStatus(t, e.adminDo("PUT", "/settings", map[string]any{"ratingCountry": "FR"}), http.StatusOK)
 	e.api.Wait()
-	save(99) // the old re-fetch, late
+	save(99, nil) // the old re-fetch, late
 	if m := e.refetchMarker(); m != `{"country":"FR","after":0}` {
 		t.Fatalf("marker %q", m)
 	}
@@ -300,7 +299,7 @@ func TestRatingRefetchResumeRacesCountryChange(t *testing.T) {
 	e := newEnv(t)
 	e.setupAdmin()
 	// Every re-fetch fails, so its marker stays.
-	e.matcher.refetchHook = func(ctx context.Context, after int64, save func(int64) error) error {
+	e.matcher.refetchHook = func(ctx context.Context, after int64, save func(int64, []int64) error) error {
 		return errors.New("TMDB down")
 	}
 	countries := []string{"DE", "FR", "GB", "BE"}
@@ -318,7 +317,9 @@ func TestRatingRefetchResumeRacesCountryChange(t *testing.T) {
 		}()
 		wg.Wait()
 		e.api.Wait()
-		var m refetchMarker
+		var m struct {
+			Country string `json:"country"`
+		}
 		json.Unmarshal([]byte(e.refetchMarker()), &m)
 		if cur := e.api.RatingCountry(); m.Country != cur {
 			t.Fatalf("round %d: marker for %q, current country %q", i, m.Country, cur)
@@ -331,7 +332,7 @@ func TestRatingRefetchResumeRacesCountryChange(t *testing.T) {
 func TestRatingRefetchStaleResume(t *testing.T) {
 	e := newEnv(t)
 	e.setupAdmin()
-	e.matcher.refetchHook = func(ctx context.Context, after int64, save func(int64) error) error {
+	e.matcher.refetchHook = func(ctx context.Context, after int64, save func(int64, []int64) error) error {
 		return errors.New("TMDB down")
 	}
 	wantStatus(t, e.adminDo("PUT", "/settings", map[string]any{"ratingCountry": "DE"}), http.StatusOK)

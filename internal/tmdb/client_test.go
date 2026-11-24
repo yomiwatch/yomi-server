@@ -125,7 +125,7 @@ func TestLogoPreference(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := im.Logo(); got != tc.want {
+			if got := im.Logo("nl-NL"); got != tc.want {
 				t.Fatalf("logo %q, want %q", got, tc.want)
 			}
 			if q := f.last("/movie/9/images").URL.Query(); q.Get("include_image_language") != "nl,en,null" {

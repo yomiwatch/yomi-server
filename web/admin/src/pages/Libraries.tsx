@@ -445,15 +445,20 @@ export default function Libraries() {
 
   // While a library scans, reload the list with each status (so a finished
   // scan shows its result); when a scan ends, reload the title lists too.
-  // When a re-fetch of age ratings ends, the titles without one may have changed.
+  // When a re-fetch of age ratings ends, the titles without one may have
+  // changed; when a re-fetch of titles and descriptions ends, their titles.
   let lastScanIds: string | undefined;
   let lastRefetching: boolean | undefined;
+  let lastMetadataRefetching: boolean | undefined;
   createEffect(
     on(status, (s) => {
       if (!s) return;
       const refetching = s.ratingRefetch?.running === true;
-      if (lastRefetching === true && !refetching) void loadUnrated();
+      const metadataRefetching = s.metadataRefetch?.running === true;
+      if (lastMetadataRefetching === true && !metadataRefetching) refreshTitles();
+      else if (lastRefetching === true && !refetching) void loadUnrated();
       lastRefetching = refetching;
+      lastMetadataRefetching = metadataRefetching;
       const ids = (s.scans ?? []).map((x) => x.libraryId);
       const key = [...ids].sort((a, b) => a - b).join(",");
       const prev = lastScanIds;

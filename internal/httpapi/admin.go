@@ -14,6 +14,7 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/admins"
 	"github.com/yomiwatch/yomi-server/internal/adminui"
 	"github.com/yomiwatch/yomi-server/internal/apierr"
+	"github.com/yomiwatch/yomi-server/internal/tmdb"
 )
 
 const (
@@ -75,7 +76,8 @@ func (a *API) AdminHandler() http.Handler {
 	mux.Handle("GET "+p+"/items", auth(a.listAdminItems))
 	mux.Handle("GET "+p+"/items/{id}", auth(a.getAdminItem))
 	mux.Handle("PUT "+p+"/items/{id}/rating", auth(a.setItemRating))
-	mux.Handle("GET "+p+"/rating-systems", auth(a.listRatingSystems))
+	// Open: static data the setup page offers before anyone is signed in.
+	mux.Handle("GET "+p+"/rating-systems", open(a.listRatingSystems))
 
 	mux.Handle("GET "+p+"/households", auth(a.listHouseholds))
 	mux.Handle("POST "+p+"/households", auth(a.createHousehold))
@@ -295,9 +297,29 @@ func (a *API) setup(w http.ResponseWriter, r *http.Request) {
 		Username   string `json:"username"`
 		Password   string `json:"password"`
 		Language   string `json:"language"` // the admin UI's language; see setupLanguage
+		// Optional; absent: derived from the language (see applySetupLanguage).
+		MetadataLanguage *string `json:"metadataLanguage"`
+		RatingCountry    *string `json:"ratingCountry"`
 	}
 	if !decode(w, r, &body) {
 		return
+	}
+	// Checked before anything is created, so a refused setup can be sent again.
+	var choice setupChoice
+	if body.MetadataLanguage != nil {
+		if !tmdb.ValidLanguage(*body.MetadataLanguage) {
+			writeError(w, http.StatusBadRequest, apierr.CodeInvalidMetadataLanguage, "metadataLanguage must be a TMDB language like nl-NL or en-US")
+			return
+		}
+		choice.metadataLanguage = *body.MetadataLanguage
+	}
+	if body.RatingCountry != nil {
+		c := strings.ToUpper(strings.TrimSpace(*body.RatingCountry))
+		if !tmdb.SupportedRatingCountry(c) {
+			writeError(w, http.StatusBadRequest, apierr.CodeInvalidRatingCountry, "ratingCountry must be a country of GET /rating-systems")
+			return
+		}
+		choice.ratingCountry = c
 	}
 	if n, err := a.admins.Count(r.Context()); err != nil {
 		a.internal(w, err)
@@ -321,7 +343,7 @@ func (a *API) setup(w http.ResponseWriter, r *http.Request) {
 		a.internal(w, err)
 		return
 	}
-	if err := a.applySetupLanguage(r.Context(), setupLanguage(body.Language, r)); err != nil {
+	if err := a.applySetupLanguage(r.Context(), setupLanguage(body.Language, r), choice); err != nil {
 		a.internal(w, err)
 		return
 	}

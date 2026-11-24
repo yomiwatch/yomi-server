@@ -282,14 +282,13 @@ func TestSettingsAndTMDBKey(t *testing.T) {
 		t.Fatalf("own = %q", k)
 	}
 	s := decodeBody[settingsJSON](t, e.adminDo("GET", "/settings", nil))
-	if s.ServerName != "Home" || s.Language != "en-US" || s.TMDBKeySource != "own" {
+	if s.ServerName != "Home" || s.TMDBKeySource != "own" {
 		t.Fatalf("settings = %+v", s)
 	}
 	for _, c := range []struct {
 		body map[string]any
 		code string
 	}{
-		{map[string]any{"language": "Dutch"}, "invalid_language"},
 		{map[string]any{"customUrl": "http://insecure.example.com"}, "invalid_custom_url"},
 		{map[string]any{"serverName": " "}, "invalid_server_name"},
 		{map[string]any{"tmdbKey": "a b"}, "invalid_tmdb_key"},

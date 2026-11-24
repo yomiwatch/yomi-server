@@ -335,6 +335,32 @@ describe("Overview", () => {
     expect(screen.getByText("1.200 van 4.000")).toBeTruthy();
   });
 
+  it("shows the re-fetch of titles and descriptions in Busy and polls while it runs (fake timers)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    status = { ...idle, metadataRefetch: { running: true, done: 30, total: 120 } };
+    start();
+    const busy = await screen.findByRole("region", { name: "Busy" });
+    const row = within(busy).getByText("Fetching titles and descriptions again").closest("li")!;
+    expect(within(row).getByText("30 of 120")).toBeTruthy();
+    expect((row.querySelector(".progress-bar") as HTMLElement).style.width).toBe("25%");
+    // Next to the re-fetch of age ratings, each with its own numbers.
+    status = { ...idle, ratingRefetch: { running: true, done: 1, total: 4 }, metadataRefetch: { running: true, done: 0, total: 0 } };
+    await vi.advanceTimersByTimeAsync(busyIntervalMs);
+    await waitFor(() => expect(within(busy).getByText("1 of 4")).toBeTruthy());
+    expect(within(busy).getByText("Fetching titles and descriptions again").closest("li")!.querySelector(".progress-indeterminate")).not.toBeNull();
+    status = idle;
+    await vi.advanceTimersByTimeAsync(busyIntervalMs);
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Busy" })).toBeNull());
+  });
+
+  it("speaks Dutch about the re-fetch of titles and descriptions", async () => {
+    setLang("nl");
+    status = { ...idle, metadataRefetch: { running: true, done: 1200, total: 4000 } };
+    start();
+    expect(await screen.findByText("Titels en beschrijvingen opnieuw ophalen")).toBeTruthy();
+    expect(screen.getByText("1.200 van 4.000")).toBeTruthy();
+  });
+
   it("says Testing while the first hardware test runs", async () => {
     status = { ...idle, hardware: null, hardwareTesting: true };
     start();

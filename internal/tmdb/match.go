@@ -70,16 +70,36 @@ func abs(n int) int {
 	return n
 }
 
-// articles are leading articles ignored when sorting: Dutch ("de", "het",
-// "een", the metadata language) and English.
-var articles = []string{"de ", "het ", "the ", "a ", "een "}
+// articles are the leading articles ignored when sorting, by language
+// (ISO 639-1) of the metadata. English ones always count (titles that TMDB
+// has only in English); those of Dutch, the default metadata language,
+// also when the language is unknown. An article ending in an apostrophe
+// is elided: it is followed directly by the word ("l'odyssée").
+var articles = map[string][]string{
+	"en": {"the ", "an ", "a "},
+	"nl": {"de ", "het ", "een "},
+	"de": {"der ", "die ", "das ", "ein ", "eine "},
+	"fr": {"les ", "le ", "la ", "l'", "une ", "un "},
+	"es": {"los ", "las ", "el ", "la ", "una ", "un "},
+	"it": {"gli ", "il ", "lo ", "la ", "le ", "i ", "l'", "una ", "uno ", "un "},
+	"pt": {"os ", "as ", "o ", "a ", "uma ", "um "},
+}
 
-// SortTitle returns the sort title: lower case, without a leading article.
-func SortTitle(title string) string {
+// SortTitle returns the sort title for a title in metadata language lang
+// (e.g. "de-DE"; "" for the default): lower case, without a leading
+// article of that language or English.
+func SortTitle(title, lang string) string {
 	s := strings.ToLower(strings.TrimSpace(title))
-	for _, a := range articles {
-		if strings.HasPrefix(s, a) && len(s) > len(a) {
-			return strings.TrimSpace(s[len(a):])
+	s = strings.ReplaceAll(s, "’", "'")
+	l := imageLanguage(lang)
+	if l == "" {
+		l = imageLanguage(DefaultLanguage)
+	}
+	for _, list := range [][]string{articles[l], articles["en"]} {
+		for _, a := range list {
+			if strings.HasPrefix(s, a) && len(s) > len(a) {
+				return strings.TrimSpace(s[len(a):])
+			}
 		}
 	}
 	return s

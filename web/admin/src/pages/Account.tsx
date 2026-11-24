@@ -11,6 +11,7 @@ import Select from "../components/Select";
 import Spinner from "../components/Spinner";
 import { createAction } from "../forms";
 import { errorText, lang, setLang, t, tParts, type Lang } from "../i18n";
+import { uiLanguages } from "../locale";
 import { cachedQuery, fetchQuery, registerPrefetch } from "../queries";
 import AppPage, { currentUsername } from "./AppPage";
 import PasswordChangeForm from "./PasswordChangeForm";
@@ -53,10 +54,7 @@ function formatDate(iso: string, withTime: boolean): string {
   return new Intl.DateTimeFormat(lang(), withTime ? { dateStyle: "medium", timeStyle: "short" } : { dateStyle: "long" }).format(d);
 }
 
-const languages: { value: Lang; key: string }[] = [
-  { value: "en", key: "account.languageEnglish" },
-  { value: "nl", key: "account.languageDutch" },
-];
+const languages = uiLanguages;
 
 registerPrefetch("/account", ["/me/sessions"]);
 

@@ -675,8 +675,8 @@ func TestRefetchRatings(t *testing.T) {
 
 	country = "DE"
 	var saved []int64
-	save := func(after int64) error { saved = append(saved, after); return nil }
-	n, err := e.m.RefetchRatings(ctx, 0, save)
+	save := func(after int64, failed []int64) error { saved = append(saved, after); return nil }
+	n, err := e.m.RefetchRatings(ctx, 0, nil, save)
 	if err != nil || n != 4 {
 		t.Fatalf("RefetchRatings = %d, %v; want 4", n, err)
 	}
@@ -701,7 +701,7 @@ func TestRefetchRatings(t *testing.T) {
 
 	// Resuming after an item only looks up the items after it.
 	e.db.Exec(`UPDATE items SET rating = 12 WHERE id = ?`, a)
-	if n, err := e.m.RefetchRatings(ctx, a, save); err != nil || n != 3 {
+	if n, err := e.m.RefetchRatings(ctx, a, nil, save); err != nil || n != 3 {
 		t.Fatalf("resumed RefetchRatings = %d, %v; want 3", n, err)
 	}
 	if r, _ := e.rating(a); r != 12 {
@@ -710,7 +710,8 @@ func TestRefetchRatings(t *testing.T) {
 }
 
 // A lookup that fails (5xx, transport) keeps the old rating; the pass goes
-// on, but reports an error and saves a resume point before the failed item.
+// on, but reports an error and saves the failed item apart from the resume
+// point, so the retry looks up only that one.
 func TestRefetchRatingsFailureKeepsRating(t *testing.T) {
 	e := newMenv(t)
 	ctx := context.Background()
@@ -722,25 +723,32 @@ func TestRefetchRatingsFailureKeepsRating(t *testing.T) {
 		ids = append(ids, id)
 	}
 	e.fake.status[fmt.Sprintf("/movie/%d/release_dates", 1000+ids[1])] = []int{http.StatusInternalServerError}
-	var saved []int64
-	n, err := e.m.RefetchRatings(ctx, 0, func(after int64) error { saved = append(saved, after); return nil })
-	if err == nil || n != 3 {
-		t.Fatalf("RefetchRatings = %d, %v; want 3 and an error", n, err)
+	var saved []string
+	n, err := e.m.RefetchRatings(ctx, 0, nil, func(after int64, failed []int64) error {
+		saved = append(saved, fmt.Sprint(after, failed))
+		return nil
+	})
+	if !errors.Is(err, ErrRefetchIncomplete) || n != 3 {
+		t.Fatalf("RefetchRatings = %d, %v; want 3 and ErrRefetchIncomplete", n, err)
 	}
-	if fmt.Sprint(saved) != fmt.Sprint([]int64{ids[0]}) {
-		t.Fatalf("saved %v, want [%d]", saved, ids[0])
+	if want := fmt.Sprint(ids[2], []int64{ids[1]}); fmt.Sprint(saved) != "["+want+"]" {
+		t.Fatalf("saved %v, want [%s]", saved, want)
 	}
 	for i, want := range []int{16, 9, 16} {
 		if r, _ := e.rating(ids[i]); r != want {
 			t.Errorf("item %d rating %d, want %d", i, r, want)
 		}
 	}
-	// Retried from the resume point.
-	if n, err := e.m.RefetchRatings(ctx, ids[0], func(int64) error { return nil }); err != nil || n != 2 {
+	// Only the failed item is retried.
+	e.setMovieRating(1000+ids[2], "6")
+	if n, err := e.m.RefetchRatings(ctx, ids[2], []int64{ids[1]}, func(int64, []int64) error { return nil }); err != nil || n != 1 {
 		t.Fatalf("retry = %d, %v", n, err)
 	}
 	if r, _ := e.rating(ids[1]); r != 16 {
 		t.Fatalf("after the retry: %d", r)
+	}
+	if r, _ := e.rating(ids[2]); r != 16 {
+		t.Fatalf("an item that did not fail was looked up again: %d", r)
 	}
 }
 
@@ -756,7 +764,7 @@ func TestRefetchRatingsFatalStops(t *testing.T) {
 	// The 55th item: unauthorised.
 	e.fake.status["/movie/1055/release_dates"] = []int{http.StatusUnauthorized}
 	var saved []int64
-	_, err := e.m.RefetchRatings(context.Background(), 0, func(after int64) error { saved = append(saved, after); return nil })
+	_, err := e.m.RefetchRatings(context.Background(), 0, nil, func(after int64, _ []int64) error { saved = append(saved, after); return nil })
 	if err == nil {
 		t.Fatal("expected an error")
 	}
@@ -777,7 +785,7 @@ func TestRefetchRatingsStopsWhenCancelled(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	e.fake.hook = func(r *http.Request) { cancel() }
-	if _, err := e.m.RefetchRatings(ctx, 0, func(int64) error { return nil }); err == nil {
+	if _, err := e.m.RefetchRatings(ctx, 0, nil, func(int64, []int64) error { return nil }); err == nil {
 		t.Fatal("expected an error after cancelling")
 	}
 	e.fake.mu.Lock()
@@ -812,7 +820,7 @@ func TestRefetchProgressOfNewerRunStays(t *testing.T) {
 		switch call {
 		case 1: // run A's first lookup: run B starts, then A is cancelled
 			go func() {
-				_, err := e.m.RefetchRatings(context.Background(), ids[1], func(int64) error { return nil })
+				_, err := e.m.RefetchRatings(context.Background(), ids[1], nil, func(int64, []int64) error { return nil })
 				bDone <- err
 			}()
 			for {
@@ -826,7 +834,7 @@ func TestRefetchProgressOfNewerRunStays(t *testing.T) {
 			<-release
 		}
 	}
-	if _, err := e.m.RefetchRatings(ctxA, 0, func(int64) error { return nil }); err == nil {
+	if _, err := e.m.RefetchRatings(ctxA, 0, nil, func(int64, []int64) error { return nil }); err == nil {
 		t.Fatal("run A: expected an error")
 	}
 	if done, total, running := e.m.RefetchProgress(); !running || total != 1 || done != 0 {
@@ -859,7 +867,7 @@ func TestRefetchRatingsTimeoutIsTransient(t *testing.T) {
 			time.Sleep(600 * time.Millisecond)
 		}
 	}
-	_, err := e.m.RefetchRatings(context.Background(), 0, func(int64) error { return nil })
+	_, err := e.m.RefetchRatings(context.Background(), 0, nil, func(int64, []int64) error { return nil })
 	if !errors.Is(err, ErrRefetchIncomplete) {
 		t.Fatalf("err %v, want ErrRefetchIncomplete", err)
 	}

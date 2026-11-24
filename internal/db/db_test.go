@@ -688,3 +688,30 @@ func TestMigrationV7RefetchMarker(t *testing.T) {
 		t.Fatal("marker on a fresh install")
 	}
 }
+
+// Version 8 adds the TMDB source of each image (empty for existing items).
+func TestMigrationV8ImageSources(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "yomi.db")
+	old := openAt(t, path, 7)
+	for _, s := range []string{
+		`INSERT INTO libraries(id,kind,path) VALUES(1,'movies','/media/f')`,
+		`INSERT INTO items(id,kind,library_id,title,poster,logo) VALUES(1,'movie',1,'Old','abc.jpg','def.png')`,
+	} {
+		if _, err := old.Exec(s); err != nil {
+			t.Fatalf("%s: %v", s, err)
+		}
+	}
+	old.Close()
+	d, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	var poster, src string
+	if err := d.QueryRow(`SELECT poster, poster_src || backdrop_src || logo_src || still_src FROM items WHERE id = 1`).Scan(&poster, &src); err != nil {
+		t.Fatal(err)
+	}
+	if poster != "abc.jpg" || src != "" {
+		t.Fatalf("poster %q sources %q", poster, src)
+	}
+}

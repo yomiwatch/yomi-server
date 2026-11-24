@@ -48,7 +48,6 @@ const oneHousehold: Household[] = [{ id: 1, name: "Home", profileCount: 2, devic
 
 const freshSettings: Settings = {
   serverName: "Thuisserver",
-  language: "en-US",
   hasOwnTmdbKey: false,
   tmdbKeySource: "builtin",
   customUrl: "",
@@ -56,6 +55,7 @@ const freshSettings: Settings = {
   customUrlSource: "",
   addressMode: "unset",
   ratingCountry: "US",
+  metadataLanguage: "en-US",
   hardwareMode: "auto",
   maxTranscodes: 2,
   maxTranscodesSource: "default",

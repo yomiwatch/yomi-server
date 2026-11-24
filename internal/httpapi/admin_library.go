@@ -496,7 +496,7 @@ func (a *API) enrichAfterScan(ctx context.Context) {
 	if _, err := a.cfg.Matcher.BackfillRatings(ctx, tmdb.BackfillLimit); err != nil {
 		a.log.Warn("looking up age ratings failed", "err", err)
 	}
-	a.ResumeRatingRefetch()
+	a.ResumeRefetches()
 }
 
 // adminItemJSON is a movie or series as the admin API shows it.

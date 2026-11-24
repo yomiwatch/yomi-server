@@ -248,15 +248,24 @@ export async function signOut(): Promise<void> {
   setAuth({ status: "signedOut" });
 }
 
+/** What POST /setup chooses besides the account. */
+export interface SetupRegion {
+  /** The admin screen's language ("nl" or "en"); also names the default household. */
+  language: string;
+  /** TMDB language of titles and descriptions ("de-DE"). */
+  metadataLanguage: string;
+  /** Omitted: the server derives it from `language`. */
+  ratingCountry?: string;
+}
+
 /**
  * POST /setup: creates the first administrator and signs in (onboarding
- * pending). `language` (the UI language) sets the server's rating country
- * and the default household's name.
+ * pending), with the language and region chosen.
  */
-export async function completeSetup(serverName: string, username: string, password: string, language: string): Promise<void> {
+export async function completeSetup(serverName: string, username: string, password: string, region: SetupRegion): Promise<void> {
   let res: SetupResponse;
   try {
-    res = await api<SetupResponse>("POST", "/setup", { serverName, username, password, language });
+    res = await api<SetupResponse>("POST", "/setup", { serverName, username, password, ...region });
   } catch (e) {
     // Someone else finished the first start meanwhile: go to sign-in.
     if (e instanceof ApiError && e.code === "already_set_up") {

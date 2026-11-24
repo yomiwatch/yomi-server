@@ -454,10 +454,11 @@ type resumingScanner struct {
 	resumed int
 }
 
-func (r *resumingScanner) ResumeRatingRefetch() { r.resumed++ }
+func (r *resumingScanner) ResumeRefetches() { r.resumed++ }
 
-// After the loop's enrichment an unfinished re-fetch of ratings resumes.
-func TestScanAllResumesRatingRefetch(t *testing.T) {
+// After the loop's enrichment unfinished re-fetches (of ratings and texts)
+// resume.
+func TestScanAllResumesRefetches(t *testing.T) {
 	d := testDB(t)
 	addLibraries(t, d)
 	sc := &resumingScanner{fakeScanner: &fakeScanner{}}

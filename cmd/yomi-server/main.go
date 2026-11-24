@@ -195,6 +195,7 @@ func run(cfg config.Config, log *slog.Logger) error {
 	})
 	addr.handler = api.TVHandler()
 	matcher.SetRatingCountry(api.RatingCountry)
+	tmdbClient.SetLanguage(api.MetadataLanguage)
 
 	// The address is applied before the admin listener opens, so no admin
 	// request (PUT /settings) can change it and then be overwritten by this.
@@ -225,7 +226,7 @@ func run(cfg config.Config, log *slog.Logger) error {
 		}
 	}()
 	log.Info("admin API on http", "port", cfg.HTTPPort)
-	api.ResumeRatingRefetch() // after both listeners are up: an unfinished re-fetch of age ratings (or the one after the upgrade)
+	api.ResumeRefetches() // after both listeners are up: an unfinished re-fetch of age ratings (or the one after the upgrade) or texts
 
 	if addressMode == httpapi.AddressUnset {
 		log.Info("no address for the TVs set up yet: Yomi Connect and the TV API stay off until you choose one in the admin screen")

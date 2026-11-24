@@ -39,20 +39,41 @@ func TestPick(t *testing.T) {
 }
 
 func TestSortTitle(t *testing.T) {
-	// Dutch titles: Dutch articles are stripped too (metadata is nl-NL).
-	for in, want := range map[string]string{
-		"De Avonden":    "avonden",
-		"Het Diner":     "diner",
-		"The Matrix":    "matrix",
-		"A Quiet Place": "quiet place",
-		"Een Vlucht":    "vlucht",
-		"Dune":          "dune",
-		"Debbie":        "debbie",
-		"the office":    "office",
-		"Amélie":        "amélie",
+	for _, c := range []struct{ lang, in, want string }{
+		// Dutch metadata: Dutch and English articles.
+		{"nl-NL", "De Avonden", "avonden"},
+		{"nl-NL", "Het Diner", "diner"},
+		{"nl-NL", "The Matrix", "matrix"},
+		{"nl-NL", "A Quiet Place", "quiet place"},
+		{"nl-NL", "Een Vlucht", "vlucht"},
+		{"nl-NL", "Dune", "dune"},
+		{"nl-NL", "Debbie", "debbie"},
+		{"nl-NL", "the office", "office"},
+		{"nl-NL", "Amélie", "amélie"},
+		{"nl-NL", "Die Hard", "die hard"},
+		{"en-US", "An American Tail", "american tail"},
+		{"en-US", "I Am Legend", "i am legend"},
+		{"en-US", "De Avonden", "de avonden"},
+		{"de-DE", "Das Boot", "boot"},
+		{"de-DE", "Die Hard", "hard"},
+		{"de-DE", "Ein Herz und eine Seele", "herz und eine seele"},
+		{"de-DE", "The Matrix", "matrix"},
+		{"fr-FR", "Le Fabuleux Destin", "fabuleux destin"},
+		{"fr-FR", "Les Choristes", "choristes"},
+		{"fr-FR", "L'Odyssée", "odyssée"},
+		{"fr-FR", "L’Odyssée", "odyssée"},
+		{"es-ES", "El Laberinto del Fauno", "laberinto del fauno"},
+		{"es-MX", "Los Otros", "otros"},
+		{"it-IT", "Il Postino", "postino"},
+		{"it-IT", "I Soliti Ignoti", "soliti ignoti"},
+		{"it-IT", "Gli Infedeli", "infedeli"},
+		{"pt-BR", "O Auto da Compadecida", "auto da compadecida"},
+		{"pt-PT", "Os Maias", "maias"},
+		{"ja-JP", "The Ring", "ring"},
+		{"", "De Avonden", "avonden"}, // no language: the default (Dutch)
 	} {
-		if got := SortTitle(in); got != want {
-			t.Errorf("SortTitle(%q) = %q, want %q", in, got, want)
+		if got := SortTitle(c.in, c.lang); got != c.want {
+			t.Errorf("SortTitle(%q, %q) = %q, want %q", c.in, c.lang, got, c.want)
 		}
 	}
 }
