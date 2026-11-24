@@ -659,7 +659,8 @@ previous result stays). `lastScanResult` is `{added, updated, removed, problems}
   file, series with at least one such episode, and such episodes. Once they are 5 seconds
   old, a status answers with them and counts again in the background, so the first status
   after a quiet while can show counts that are older than 5 seconds; the next one has the
-  fresh ones. Only the very first status after a start waits for the count.
+  fresh ones. The very first status after a start waits for the count, and so does the
+  first status after a scan or after deleting a library, so it shows what changed.
 - `GET /status` never waits for the disk: the free space of the transcode folder is checked
   in the background at most every 30 seconds, so `transcode_dir_full` appears (and goes
   away) with the status after that check.

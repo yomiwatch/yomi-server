@@ -234,6 +234,7 @@ func (a *API) deleteLibrary(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, apierr.CodeLibraryNotFound, "library not found")
 		return
 	}
+	a.counts.invalidate() // its titles are gone
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -267,6 +268,7 @@ func (a *API) claimScan(parent context.Context, id int64) (ctx context.Context, 
 		delete(a.scans, id)
 		delete(a.matching, id)
 		a.mu.Unlock()
+		a.counts.invalidate() // and after the TMDB matching that follows a scan
 		cancel(nil)
 	}, true
 }
@@ -339,6 +341,9 @@ func (a *API) isScanning(id int64) bool {
 // the library's last scan.
 func (a *API) runScan(ctx context.Context, id int64) (scan.Result, error) {
 	res, err := a.cfg.Scanner.ScanLibrary(ctx, id)
+	// GET /status counts what the scan added or removed from its next poll
+	// on, not only once the counts cache expires.
+	a.counts.invalidate()
 	if rerr := recordScan(context.WithoutCancel(ctx), a.db, id, res, err, context.Cause(ctx), a.now()); rerr != nil {
 		a.log.Warn("storing the last scan failed", "library", id, "err", rerr)
 	}
