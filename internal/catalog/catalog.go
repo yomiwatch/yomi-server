@@ -202,7 +202,10 @@ const sortAdded = `(CASE WHEN i.kind = 'series' THEN COALESCE((SELECT MAX(e.adde
 	JOIN items s2 ON e.parent_id = s2.id WHERE s2.parent_id = i.id), i.added_at) ELSE i.added_at END)`
 
 // episodesOf: playable episodes of series or season i (for profile @pid).
-var episodesOf = `FROM items e WHERE e.kind = 'episode' AND (e.parent_id = i.id
+// The unary + keeps SQLite from looking the episodes up through an
+// automatic index on kind (every series against every episode: seconds
+// with a few thousand episodes) instead of through items_parent_id.
+var episodesOf = `FROM items e WHERE +e.kind = 'episode' AND (e.parent_id = i.id
 	OR e.parent_id IN (SELECT s3.id FROM items s3 WHERE s3.parent_id = i.id AND s3.kind = 'season'))
 	AND ` + playableEp
 
@@ -723,16 +726,22 @@ func hasGoodFile(x string) string {
 	return `EXISTS (SELECT 1 FROM files fl WHERE fl.item_id = ` + x + `.id AND ` + goodFile + `)`
 }
 
+// countsQuery counts playable movies, series and episodes. A series counts
+// when an episode right under it, or under one of its seasons, has a good
+// file; both lookups go through items_parent_id, so the cost grows with the
+// number of items, not with series times episodes.
+var countsQuery = `SELECT
+		(SELECT COUNT(*) FROM items i WHERE i.kind = 'movie' AND ` + hasGoodFile("i") + `),
+		(SELECT COUNT(*) FROM items i WHERE i.kind = 'series' AND (
+			EXISTS (SELECT 1 FROM items e WHERE e.parent_id = i.id AND e.kind = 'episode' AND ` + hasGoodFile("e") + `)
+			OR EXISTS (SELECT 1 FROM items z JOIN items e ON e.parent_id = z.id
+				WHERE z.parent_id = i.id AND z.kind = 'season' AND e.kind = 'episode' AND ` + hasGoodFile("e") + `))),
+		(SELECT COUNT(*) FROM items i WHERE i.kind = 'episode' AND ` + hasGoodFile("i") + `)`
+
 // Counts counts playable movies, series with at least one playable episode
 // and playable episodes, for the admin overview: without age limits.
 func (c *Catalog) Counts(ctx context.Context) (Counts, error) {
 	var n Counts
-	err := c.db.QueryRowContext(ctx, `SELECT
-		(SELECT COUNT(*) FROM items i WHERE i.kind = 'movie' AND `+hasGoodFile("i")+`),
-		(SELECT COUNT(*) FROM items i WHERE i.kind = 'series' AND EXISTS (SELECT 1 FROM items e
-			WHERE e.kind = 'episode' AND `+hasGoodFile("e")+` AND (e.parent_id = i.id
-				OR e.parent_id IN (SELECT z.id FROM items z WHERE z.parent_id = i.id AND z.kind = 'season')))),
-		(SELECT COUNT(*) FROM items i WHERE i.kind = 'episode' AND `+hasGoodFile("i")+`)`).
-		Scan(&n.Movies, &n.Series, &n.Episodes)
+	err := c.db.QueryRowContext(ctx, countsQuery).Scan(&n.Movies, &n.Series, &n.Episodes)
 	return n, err
 }
