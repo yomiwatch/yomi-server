@@ -10,6 +10,32 @@ import (
 // slowRequestAfter: requests that take longer are logged ("slow request").
 var slowRequestAfter = 500 * time.Millisecond
 
+// expectedSlowAfter is the threshold of the routes in expectedSlow.
+var expectedSlowAfter = 10 * time.Second
+
+// expectedSlow are routes that are slow by design: hashing a password
+// (setup, sign-in, password changes, new administrators), the hardware
+// test, and starting playback or selecting a profile with a PIN (waiting
+// for ffmpeg, hashing the PIN).
+var expectedSlow = map[string]bool{
+	"POST /admin/api/v1/setup":                      true,
+	"POST /admin/api/v1/login":                      true,
+	"PUT /admin/api/v1/me/password":                 true,
+	"POST /admin/api/v1/admins":                     true,
+	"POST /admin/api/v1/admins/{id}/reset-password": true,
+	"POST /admin/api/v1/hardware/test":              true,
+	"POST /api/v1/play":                             true,
+	"POST /api/v1/profiles/{id}/select":             true,
+}
+
+// slowThreshold is how long a request on route may take before it is logged.
+func slowThreshold(route string) time.Duration {
+	if expectedSlow[route] {
+		return expectedSlowAfter
+	}
+	return slowRequestAfter
+}
+
 // statusRecorder remembers the status code a handler wrote.
 type statusRecorder struct {
 	http.ResponseWriter
@@ -52,6 +78,7 @@ func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter 
 // logSlow logs every request that takes longer than slowRequestAfter with
 // its route (the mux pattern, e.g. "GET /admin/api/v1/status"), path,
 // status and duration, so a slow page shows up in the container log.
+// Routes that are slow by design have their own threshold (expectedSlow).
 // Streams, subtitles and images are left out: their time is mostly the
 // transfer.
 func (a *API) logSlow(next http.Handler) http.Handler {
@@ -60,12 +87,12 @@ func (a *API) logSlow(next http.Handler) http.Handler {
 		rec := &statusRecorder{ResponseWriter: w}
 		next.ServeHTTP(rec, r)
 		d := time.Since(start)
-		if d <= slowRequestAfter {
-			return
-		}
 		route := r.Pattern // set by the ServeMux on this request
 		if route == "" {
 			route = r.Method + " (no route)"
+		}
+		if d <= slowThreshold(route) {
+			return
 		}
 		for _, skip := range []string{"/api/v1/stream/", "/api/v1/subtitles/", "/api/v1/images/"} {
 			// The path too: a stream or subtitle path carries a token.

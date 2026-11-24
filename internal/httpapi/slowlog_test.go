@@ -79,3 +79,39 @@ func TestSlowRequestsLogged(t *testing.T) {
 		t.Fatalf("no slow-request line for the TV home; got %v", byRoute)
 	}
 }
+
+// TestExpectedSlowRoutesHaveTheirOwnThreshold: hashing a password, the
+// hardware test and starting playback are slow by design; they are only
+// logged beyond expectedSlowAfter, so they do not drown the real problems.
+func TestExpectedSlowRoutesHaveTheirOwnThreshold(t *testing.T) {
+	var logs syncBuffer
+	e := newEnv(t, func(c *Config) { c.Logger = slog.New(slog.NewJSONHandler(&logs, nil)) })
+	e.setupAdmin()
+	old, oldExp := slowRequestAfter, expectedSlowAfter
+	slowRequestAfter = -time.Nanosecond
+	t.Cleanup(func() { slowRequestAfter, expectedSlowAfter = old, oldExp })
+
+	e.login("admin", "secret-password", false)
+	e.adminDo("POST", "/hardware/test", map[string]any{})
+	e.status()
+	routes := map[string]bool{}
+	for _, m := range slowLines(&logs) {
+		routes[m["route"].(string)] = true
+	}
+	if routes["POST /admin/api/v1/login"] || routes["POST /admin/api/v1/hardware/test"] {
+		t.Fatalf("expected-slow route logged below its threshold: %v", routes)
+	}
+	if !routes["GET /admin/api/v1/status"] {
+		t.Fatalf("status not logged: %v", routes)
+	}
+
+	expectedSlowAfter = -time.Nanosecond
+	e.login("admin", "secret-password", false)
+	found := false
+	for _, m := range slowLines(&logs) {
+		found = found || m["route"] == "POST /admin/api/v1/login"
+	}
+	if !found {
+		t.Fatal("login beyond its own threshold not logged")
+	}
+}
