@@ -46,7 +46,7 @@ func agesText(ages []int) string {
 }
 
 // settingRatingRefetch holds the marker of a re-fetch of ratings that is
-// not finished: {country, after}; see refetchJob. Set when the country
+// not finished: {country, after, failed}; see refetchJob. Set when the country
 // changes (and by migration v7).
 const settingRatingRefetch = "rating_refetch"
 
@@ -55,8 +55,8 @@ const settingRatingRefetch = "rating_refetch"
 func newRatingRefetch(a *API) *refetchJob {
 	return &refetchJob{a: a, key: settingRatingRefetch, field: "country", what: "age ratings",
 		current: a.ratingCountry,
-		run: func(ctx context.Context, after int64, save func(int64) error) (int, error) {
-			return a.cfg.Matcher.RefetchRatings(ctx, after, save)
+		run: func(ctx context.Context, after int64, retry []int64, save func(int64, []int64) error) (int, error) {
+			return a.cfg.Matcher.RefetchRatings(ctx, after, retry, save)
 		},
 		finished: a.stopDisallowedPlays,
 	}
@@ -116,6 +116,7 @@ func (a *API) applySetupLanguage(ctx context.Context, lang string, choice setupC
 	if err := a.setSetting(ctx, settingMetadataLanguage, metadata); err != nil {
 		return err
 	}
+	a.forgetMetadataLanguage()
 	_, err := a.db.ExecContext(ctx, `UPDATE households SET name = ? WHERE id = 1 AND name = 'Home'`, household)
 	return err
 }

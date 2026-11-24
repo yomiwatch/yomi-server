@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -53,8 +54,7 @@ func TestMetadataLanguageSetting(t *testing.T) {
 	wantStatus(t, w, http.StatusOK)
 	if l := decodeBody[struct {
 		MetadataLanguage string `json:"metadataLanguage"`
-		Language         string `json:"language"`
-	}](t, w); l.MetadataLanguage != "de-DE" || l.Language == "de-DE" {
+	}](t, w); l.MetadataLanguage != "de-DE" {
 		t.Fatalf("after PUT: %+v", l)
 	}
 	e.api.Wait()
@@ -70,7 +70,7 @@ func TestMetadataLanguageSetting(t *testing.T) {
 	if m := e.metadataMarker(); m != "" {
 		t.Fatalf("marker after a finished re-fetch %q", m)
 	}
-	// The same language again, or only the admin screen's language: nothing to do.
+	// The same language again (with the old, ignored language): nothing to do.
 	wantStatus(t, e.adminDo("PUT", "/settings", map[string]any{"metadataLanguage": "de-DE", "language": "en-US"}), http.StatusOK)
 	e.api.Wait()
 	if n := e.matcher.metadataRefetchCount(); n != 1 {
@@ -115,26 +115,29 @@ func TestSetupMetadataLanguage(t *testing.T) {
 func TestMetadataRefetchResumes(t *testing.T) {
 	e := newEnv(t)
 	e.setupAdmin()
-	e.matcher.mdRefetchHook = func(ctx context.Context, after int64, save func(int64) error) error {
-		if err := save(50); err != nil {
+	e.matcher.mdRefetchHook = func(ctx context.Context, after int64, save func(int64, []int64) error) error {
+		if err := save(50, []int64{7, 9}); err != nil {
 			return err
 		}
 		return tmdb.ErrNoKey
 	}
 	wantStatus(t, e.adminDo("PUT", "/settings", map[string]any{"metadataLanguage": "fr-FR"}), http.StatusOK)
 	e.api.Wait()
-	if m := e.metadataMarker(); m != `{"language":"fr-FR","after":50}` {
+	if m := e.metadataMarker(); m != `{"language":"fr-FR","after":50,"failed":[7,9]}` {
 		t.Fatalf("marker after the interruption %q", m)
 	}
 
 	// Still failing (TMDB down): the marker stays.
-	e.matcher.mdRefetchHook = func(ctx context.Context, after int64, save func(int64) error) error {
+	e.matcher.mdRefetchHook = func(ctx context.Context, after int64, save func(int64, []int64) error) error {
 		return errors.New("TMDB down")
 	}
 	e.api.ResumeMetadataRefetch()
 	e.api.Wait()
-	if m := e.metadataMarker(); m != `{"language":"fr-FR","after":50}` {
+	if m := e.metadataMarker(); m != `{"language":"fr-FR","after":50,"failed":[7,9]}` {
 		t.Fatalf("marker after a failure %q", m)
+	}
+	if got := fmt.Sprint(e.matcher.metadataRetries()); got != "[[] [7 9]]" {
+		t.Fatalf("retries %s", got)
 	}
 
 	// After an admin scan's enrichment.
@@ -173,8 +176,8 @@ func TestMetadataRefetchResumes(t *testing.T) {
 func TestMetadataLanguageChangeRestartsRefetch(t *testing.T) {
 	e := newEnv(t)
 	e.setupAdmin()
-	first := make(chan func(int64) error, 1)
-	e.matcher.mdRefetchHook = func(ctx context.Context, after int64, save func(int64) error) error {
+	first := make(chan func(int64, []int64) error, 1)
+	e.matcher.mdRefetchHook = func(ctx context.Context, after int64, save func(int64, []int64) error) error {
 		if e.api.MetadataLanguage() == "de-DE" {
 			first <- save
 			<-ctx.Done()
@@ -186,7 +189,7 @@ func TestMetadataLanguageChangeRestartsRefetch(t *testing.T) {
 	save := <-first
 	wantStatus(t, e.adminDo("PUT", "/settings", map[string]any{"metadataLanguage": "fr-FR"}), http.StatusOK)
 	e.api.Wait()
-	save(99)
+	save(99, nil)
 	if m := e.metadataMarker(); m != `{"language":"fr-FR","after":0}` {
 		t.Fatalf("marker %q", m)
 	}
@@ -281,4 +284,39 @@ func TestRatingSystemsOpenForSetup(t *testing.T) {
 	if got := decodeBody[[]ratingSystemResp](t, w); len(got) == 0 || got[0].Country != "NL" {
 		t.Fatalf("rating systems %+v", got)
 	}
+}
+
+// The admin screen's language is no longer a server setting: GET /settings
+// leaves it out and PUT /settings ignores it (older clients still send it).
+func TestSettingsLanguageIgnored(t *testing.T) {
+	e := newEnv(t)
+	e.setupAdmin()
+	w := e.adminDo("PUT", "/settings", map[string]any{"language": "Dutch", "serverName": "Home"})
+	wantStatus(t, w, http.StatusOK)
+	var got map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := got["language"]; ok || got["serverName"] != "Home" {
+		t.Fatalf("settings %v", got)
+	}
+}
+
+// The metadata language is read from the database once and kept until a
+// PUT /settings changes it.
+func TestMetadataLanguageCached(t *testing.T) {
+	e := newEnv(t)
+	e.setupAdmin()
+	if l := e.api.MetadataLanguage(); l != "en-US" {
+		t.Fatalf("MetadataLanguage() = %q", l)
+	}
+	e.db.Exec(`UPDATE settings SET value = 'it-IT' WHERE key = 'metadata_language'`)
+	if l := e.api.MetadataLanguage(); l != "en-US" {
+		t.Fatalf("MetadataLanguage() = %q, want the cached en-US", l)
+	}
+	wantStatus(t, e.adminDo("PUT", "/settings", map[string]any{"metadataLanguage": "es-ES"}), http.StatusOK)
+	if l := e.api.MetadataLanguage(); l != "es-ES" {
+		t.Fatalf("after PUT: %q", l)
+	}
+	e.api.Wait()
 }

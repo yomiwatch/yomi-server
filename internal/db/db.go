@@ -48,9 +48,14 @@ var schemaV6 string
 //go:embed schema_v7.sql
 var schemaV7 string
 
+// schemaV8: the TMDB source of each image (items.*_src).
+//
+//go:embed schema_v8.sql
+var schemaV8 string
+
 // migrations[i] takes the schema from version i to version i+1.
 // Append new migrations at the end; never change existing ones.
-var migrations = []string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5, schemaV6, schemaV7}
+var migrations = []string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5, schemaV6, schemaV7, schemaV8}
 
 // Open opens (and migrates) the database at path. ":memory:" gives an
 // in-memory database. The returned handle is the only writer: it has one

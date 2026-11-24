@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // metaEnv has Inception and Game of Thrones (season 1, episodes 1 and 2,
@@ -50,10 +53,21 @@ func newMetaEnv(t *testing.T) *metaEnv {
 	return e
 }
 
-func (e *metaEnv) refetch(after int64) (int, []int64, error) {
-	var saved []int64
-	n, err := e.m.RefetchMetadata(context.Background(), after, func(a int64) error { saved = append(saved, a); return nil })
-	return n, saved, err
+// savePoint is one resume point RefetchMetadata saved.
+type savePoint struct {
+	after  int64
+	failed []int64
+}
+
+func (s savePoint) String() string { return fmt.Sprintf("%d%v", s.after, s.failed) }
+
+func (e *metaEnv) refetch(after int64, retry ...int64) (int, []savePoint, error) {
+	var out []savePoint
+	n, err := e.m.RefetchMetadata(context.Background(), after, retry, func(a int64, failed []int64) error {
+		out = append(out, savePoint{a, append([]int64(nil), failed...)})
+		return nil
+	})
+	return n, out, err
 }
 
 func TestRefetchMetadata(t *testing.T) {
@@ -67,8 +81,8 @@ func TestRefetchMetadata(t *testing.T) {
 	if err != nil || n != 2 {
 		t.Fatalf("RefetchMetadata = %d, %v; want 2", n, err)
 	}
-	if fmt.Sprint(saved) != fmt.Sprint([]int64{e.series}) {
-		t.Fatalf("saved %v, want [%d]", saved, e.series)
+	if fmt.Sprint(saved) != fmt.Sprintf("[%d[]]", e.series) {
+		t.Fatalf("saved %v, want [%d[]]", saved, e.series)
 	}
 
 	mv := e.item(e.movie)
@@ -128,19 +142,20 @@ func TestRefetchMetadata(t *testing.T) {
 	}
 }
 
-// A transient failure keeps the old text and images; the pass goes on but
-// reports ErrMetadataRefetchIncomplete with a resume point before the item.
+// A transient failure keeps the old text and images; the pass goes on,
+// remembers the failed item apart from the resume point and reports
+// ErrMetadataRefetchIncomplete. The retry fetches only that item.
 func TestRefetchMetadataTransientKeepsText(t *testing.T) {
 	e := newMetaEnv(t)
 	e.lang = "de-DE"
 	old := e.item(e.movie)
 	e.fake.status["/movie/27205"] = []int{http.StatusInternalServerError}
-	n, saved, err := e.refetch(0)
+	n, saves, err := e.refetch(0)
 	if !errors.Is(err, ErrMetadataRefetchIncomplete) || n != 2 {
 		t.Fatalf("RefetchMetadata = %d, %v; want 2 and ErrMetadataRefetchIncomplete", n, err)
 	}
-	if fmt.Sprint(saved) != fmt.Sprint([]int64{e.movie - 1}) {
-		t.Fatalf("saved %v, want [%d]", saved, e.movie-1)
+	if fmt.Sprint(saves) != fmt.Sprintf("[%d[%d]]", e.series, e.movie) {
+		t.Fatalf("saved %v, want after the series with the movie failed", saves)
 	}
 	if got := e.item(e.movie); got != old {
 		t.Fatalf("movie changed after a failure: %+v", got)
@@ -148,21 +163,148 @@ func TestRefetchMetadataTransientKeepsText(t *testing.T) {
 	if e.item(e.series).title != "Game of Thrones DE" {
 		t.Fatal("the series after the failed movie was not fetched")
 	}
-	// A failing season keeps its texts too.
+	// The retry: only the failed movie, not the series after it.
+	e.db.Exec(`UPDATE items SET title = 'kept' WHERE id = ?`, e.series)
+	n, saves, err = e.refetch(e.series, e.movie)
+	if err != nil || n != 1 {
+		t.Fatalf("retry = %d, %v; want 1", n, err)
+	}
+	if fmt.Sprint(saves) != fmt.Sprintf("[%d[]]", e.series) {
+		t.Fatalf("saved %v after the retry", saves)
+	}
+	if e.item(e.movie).title != "Inception DE" || e.item(e.series).title != "kept" {
+		t.Fatalf("after the retry: movie %q, series %q", e.item(e.movie).title, e.item(e.series).title)
+	}
+
+	// A failing season keeps its texts and marks its series failed.
 	e.fake.status["/tv/1399/season/1"] = []int{http.StatusBadGateway}
 	e.db.Exec(`UPDATE items SET title = 'old' WHERE id = ?`, e.ep1)
-	if _, _, err := e.refetch(e.movie); !errors.Is(err, ErrMetadataRefetchIncomplete) {
-		t.Fatalf("err %v, want ErrMetadataRefetchIncomplete", err)
+	if _, saves, err := e.refetch(e.movie); !errors.Is(err, ErrMetadataRefetchIncomplete) || fmt.Sprint(saves) != fmt.Sprintf("[%d[%d]]", e.series, e.series) {
+		t.Fatalf("err %v saved %v", err, saves)
 	}
 	if e.item(e.ep1).title != "old" {
 		t.Fatal("episode changed after its season failed")
 	}
-	// The retry fills everything in.
+	if _, _, err := e.refetch(e.series, e.series); err != nil {
+		t.Fatal(err)
+	}
+	if e.item(e.ep1).title != "Der Winter naht" {
+		t.Fatal("not filled in by the retry")
+	}
+}
+
+// Failed items are capped: at the cap the pass stops with the resume
+// point at the last failed item, so nothing is skipped.
+func TestRefetchMetadataFailedCap(t *testing.T) {
+	e := newMenv(t)
+	old := maxRefetchFailed
+	maxRefetchFailed = 2
+	t.Cleanup(func() { maxRefetchFailed = old })
+	var ids []int64
+	for i := range 5 {
+		id := e.insert("movie", nil, fmt.Sprint("M", i), nil, nil, nil, "ok")
+		e.db.Exec(`UPDATE items SET tmdb_id = 1000 + id WHERE id = ?`, id)
+		e.fake.status[fmt.Sprintf("/movie/%d", 1000+id)] = []int{500}
+		ids = append(ids, id)
+	}
+	var saves []savePoint
+	n, err := e.m.RefetchMetadata(context.Background(), 0, nil, func(a int64, f []int64) error {
+		saves = append(saves, savePoint{a, append([]int64(nil), f...)})
+		return nil
+	})
+	if !errors.Is(err, ErrMetadataRefetchIncomplete) || n != 2 {
+		t.Fatalf("RefetchMetadata = %d, %v; want 2 and incomplete", n, err)
+	}
+	if fmt.Sprint(saves) != fmt.Sprintf("[%d[%d %d]]", ids[1], ids[0], ids[1]) {
+		t.Fatalf("saved %v", saves)
+	}
+}
+
+// Unchanged TMDB images are not downloaded again: same keys, no requests.
+func TestRefetchMetadataKeepsUnchangedImages(t *testing.T) {
+	e := newMetaEnv(t)
+	before, beforeSeries := e.item(e.movie), e.item(e.series)
+	requests := len(e.img.requested())
+	if _, _, err := e.refetch(0); err != nil { // the same language
+		t.Fatal(err)
+	}
+	if got := e.item(e.movie); got.poster != before.poster || got.logo != before.logo {
+		t.Fatalf("images replaced: %+v, was %+v", got, before)
+	}
+	if n := len(e.img.requested()); n != requests {
+		t.Fatalf("%d image downloads for unchanged images", n-requests)
+	}
+	// A new language with another poster: only that one is downloaded.
+	e.lang = "de-DE"
 	if _, _, err := e.refetch(0); err != nil {
 		t.Fatal(err)
 	}
-	if e.item(e.movie).title != "Inception DE" || e.item(e.ep1).title != "Der Winter naht" {
-		t.Fatal("not filled in by the retry")
+	if got := e.item(e.series); got.logo != beforeSeries.logo || got.poster == beforeSeries.poster {
+		t.Fatalf("series %+v, was %+v", got, beforeSeries)
+	}
+	got := append([]string(nil), e.img.requested()[requests:]...)
+	slices.Sort(got)
+	if fmt.Sprint(got) != "[/original/logo-de.png /w780/poster-de.jpg /w780/tvposter-de.jpg]" {
+		t.Fatalf("downloads %v", got)
+	}
+}
+
+// A season that times out is a transient failure of its series, not a
+// fatal error: the other seasons and items are still fetched.
+func TestRefetchMetadataSeasonTimeout(t *testing.T) {
+	e := newMetaEnv(t)
+	e.lang = "de-DE"
+	season2 := e.insert("season", e.series, "Season 2", nil, 2, nil, "ok")
+	e.db.Exec(`UPDATE items SET tmdb_id = 3625 WHERE id = ?`, season2)
+	e.fake.set("/tv/1399/season/2", "de-DE", map[string]any{"id": 3625, "name": "Staffel 2", "season_number": 2, "overview": "DE 2"})
+	e.m.c.http.Timeout = 300 * time.Millisecond
+	e.fake.hook = func(r *http.Request) {
+		if r.URL.Path == "/tv/1399/season/1" {
+			time.Sleep(600 * time.Millisecond)
+		}
+	}
+	_, saves, err := e.refetch(0)
+	if !errors.Is(err, ErrMetadataRefetchIncomplete) || fmt.Sprint(saves) != fmt.Sprintf("[%d[%d]]", e.series, e.series) {
+		t.Fatalf("err %v saved %v", err, saves)
+	}
+	if e.item(season2).title != "Staffel 2" {
+		t.Fatal("the season after the slow one was not fetched")
+	}
+}
+
+// Match manually does not wait for a whole metadata round: the Matcher's
+// lock is taken per item.
+func TestAssignDuringMetadataRefetch(t *testing.T) {
+	e := newMenv(t)
+	e.setInception()
+	for i := range 30 {
+		id := e.insert("movie", nil, fmt.Sprint("M", i), nil, nil, nil, "ok")
+		e.db.Exec(`UPDATE items SET tmdb_id = 1000 + id WHERE id = ?`, id)
+		e.fake.set(fmt.Sprintf("/movie/%d", 1000+id), "", map[string]any{"id": 1000 + id, "title": fmt.Sprint("T", i), "overview": "o"})
+	}
+	target := e.insert("movie", nil, "Inception", 2010, nil, nil, "unrecognized")
+	e.fake.hook = func(r *http.Request) { time.Sleep(15 * time.Millisecond) }
+	var finished atomic.Bool
+	done := make(chan error, 1)
+	go func() {
+		_, err := e.m.RefetchMetadata(context.Background(), 0, nil, func(int64, []int64) error { return nil })
+		finished.Store(true)
+		done <- err
+	}()
+	for {
+		if d, _, _ := e.m.MetadataRefetchProgress(); d >= 2 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if err := e.m.Assign(context.Background(), target, 27205); err != nil {
+		t.Fatal(err)
+	}
+	if finished.Load() {
+		t.Fatal("Assign waited for the whole metadata round")
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }
 

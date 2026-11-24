@@ -14,15 +14,30 @@ import (
 const (
 	settingMetadataLanguage = "metadata_language"
 	// settingMetadataRefetch holds the marker of a re-fetch of the texts
-	// that is not finished: {language, after}; see refetchJob.
+	// that is not finished: {language, after, failed}; see refetchJob.
 	settingMetadataRefetch = "metadata_refetch"
 )
 
 // MetadataLanguage returns the metadata language: the stored setting, else
 // tmdb.DefaultLanguage (installs from before the setting). tmdb.Client
-// reads it through SetLanguage.
+// reads it through SetLanguage, for every lookup, so it is read from the
+// database once and cached; storing it (PUT /settings, POST /setup) calls
+// forgetMetadataLanguage.
 func (a *API) MetadataLanguage() string {
-	return a.metadataLanguage(context.Background())
+	a.metaLangMu.Lock()
+	defer a.metaLangMu.Unlock()
+	if a.metaLang == "" {
+		a.metaLang = a.metadataLanguage(context.Background())
+	}
+	return a.metaLang
+}
+
+// forgetMetadataLanguage drops the cached metadata language, after it was
+// stored.
+func (a *API) forgetMetadataLanguage() {
+	a.metaLangMu.Lock()
+	a.metaLang = ""
+	a.metaLangMu.Unlock()
 }
 
 func (a *API) metadataLanguage(ctx context.Context) string {
@@ -37,8 +52,8 @@ func (a *API) metadataLanguage(ctx context.Context) string {
 func newMetadataRefetch(a *API) *refetchJob {
 	return &refetchJob{a: a, key: settingMetadataRefetch, field: "language", what: "titles and descriptions",
 		current: a.metadataLanguage,
-		run: func(ctx context.Context, after int64, save func(int64) error) (int, error) {
-			return a.cfg.Matcher.RefetchMetadata(ctx, after, save)
+		run: func(ctx context.Context, after int64, retry []int64, save func(int64, []int64) error) (int, error) {
+			return a.cfg.Matcher.RefetchMetadata(ctx, after, retry, save)
 		},
 	}
 }

@@ -44,14 +44,9 @@ type Matcher struct {
 	progMu              sync.Mutex
 	progDone, progTotal int
 	progRunning         bool
-	// RefetchRatings' own progress, so it and EnrichPending do not mix.
-	refDone, refTotal int
-	refRunning        bool
-	refGen            int // counts RefetchRatings runs; only the newest updates the progress
-	// RefetchMetadata's own progress, likewise.
-	mdDone, mdTotal int
-	mdRunning       bool
-	mdGen           int
+	// The own progress of RefetchRatings and RefetchMetadata, so they and
+	// EnrichPending do not mix.
+	ratingProg, metadataProg refetchProgress
 
 	hookMu   sync.Mutex
 	onImages func()       // see OnImages
@@ -489,48 +484,70 @@ type meta struct {
 
 var imageColumns = map[string]bool{"poster": true, "backdrop": true, "logo": true, "still": true}
 
+// imageColumnList are the image columns in a fixed order.
+var imageColumnList = []string{"poster", "backdrop", "logo", "still"}
+
+// storedImage is an image column of an item: the stored image's key and
+// the TMDB URL it was downloaded from ("" for images from before schema
+// version 8).
+type storedImage struct{ key, src string }
+
+// storedImages returns the image columns of the item matching where.
+func (m *Matcher) storedImages(ctx context.Context, where string, args ...any) (map[string]storedImage, bool, error) {
+	var v [8]string
+	err := m.db.QueryRowContext(ctx, `SELECT poster, poster_src, backdrop, backdrop_src, logo, logo_src, still, still_src
+		FROM items WHERE `+where, args...).Scan(&v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7])
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("look up item: %w", err)
+	}
+	out := map[string]storedImage{}
+	for i, col := range imageColumnList {
+		out[col] = storedImage{key: v[2*i], src: v[2*i+1]}
+	}
+	return out, true, nil
+}
+
 // save downloads the images and updates the item. Replaced old images are
 // removed; on an error the item stays unchanged and new downloads are
 // cleaned up.
 func (m *Matcher) save(ctx context.Context, id int64, md meta) error {
-	var old [4]string
 	var oldTMDB sql.NullInt64
-	if err := m.db.QueryRowContext(ctx, `SELECT poster, backdrop, logo, still, tmdb_id FROM items WHERE id = ?`, id).
-		Scan(&old[0], &old[1], &old[2], &old[3], &oldTMDB); err != nil {
+	if err := m.db.QueryRowContext(ctx, `SELECT tmdb_id FROM items WHERE id = ?`, id).Scan(&oldTMDB); err != nil {
 		return fmt.Errorf("look up item: %w", err)
 	}
-	oldByCol := map[string]string{"poster": old[0], "backdrop": old[1], "logo": old[2], "still": old[3]}
+	old, _, err := m.storedImages(ctx, `id = ?`, id)
+	if err != nil {
+		return err
+	}
 	sameTitle := oldTMDB.Valid && oldTMDB.Int64 == md.tmdbID
-	keys, fetched, err := m.fetchImages(ctx, id, md.images, sameTitle)
+	// A match (also a manual one of the same title) downloads everything again.
+	got, fetched, err := m.fetchImages(ctx, id, md.images, old, sameTitle, false)
 	if err != nil {
 		return err
 	}
 
 	q := `UPDATE items SET title = ?, sort_title = ?, overview = ?, tmdb_id = ?,
 		year = COALESCE(?, year), status = CASE WHEN status = 'problem' THEN 'problem' ELSE 'ok' END`
-	args := []any{md.title, SortTitle(md.title), md.overview, md.tmdbID, nullInt(md.year)}
+	args := []any{md.title, SortTitle(md.title, m.c.Language()), md.overview, md.tmdbID, nullInt(md.year)}
 	if md.setRating {
 		q += ", rating = ?"
 		args = append(args, nullRating(md.rating))
 	}
-	for _, col := range []string{"poster", "backdrop", "logo", "still"} {
-		if k, ok := keys[col]; ok {
-			q += ", " + col + " = ?"
-			args = append(args, k)
+	for _, col := range imageColumnList {
+		if g, ok := got[col]; ok {
+			q += ", " + col + " = ?, " + col + "_src = ?"
+			args = append(args, g.key, g.src)
 		}
 	}
 	args = append(args, id)
 	if _, err := m.db.ExecContext(ctx, q+" WHERE id = ?", args...); err != nil {
-		for _, k := range keys {
-			m.img.Remove(k)
-		}
+		m.removeNew(got)
 		return fmt.Errorf("store item: %w", err)
 	}
-	for col, k := range keys {
-		if o := oldByCol[col]; o != "" && o != k {
-			m.img.Remove(o)
-		}
-	}
+	m.removeReplaced(old, got)
 	if fetched {
 		m.imagesChanged()
 	}
@@ -538,44 +555,70 @@ func (m *Matcher) save(ctx context.Context, id int64, md meta) error {
 }
 
 // fetchImages downloads images (column → URL) for item id and returns the
-// new keys per column ("" = no image; a column is missing when it keeps
-// its image) and whether anything was downloaded. An image over the size
-// limit is skipped: with sameTitle the item keeps the image it has,
-// otherwise it gets none (another title's image does not fit). On an
-// error the new downloads are removed.
-func (m *Matcher) fetchImages(ctx context.Context, id int64, imgs map[string]string, sameTitle bool) (keys map[string]string, fetched bool, err error) {
-	keys = map[string]string{}
+// new image per column ("" key = no image; a column is missing when it
+// keeps its image) and whether anything was downloaded. With sameTitle the
+// current image is kept when the new one is over the size limit (else the
+// column gets none: another title's image does not fit), and with reuse
+// too when its source (old) did not change. On an error the new
+// downloads are removed.
+func (m *Matcher) fetchImages(ctx context.Context, id int64, imgs map[string]string, old map[string]storedImage, sameTitle, reuse bool) (got map[string]storedImage, fetched bool, err error) {
+	got = map[string]storedImage{}
 	defer func() {
 		if err != nil {
-			for _, k := range keys {
-				m.img.Remove(k)
-			}
+			m.removeNew(got)
 		}
 	}()
-	for col, u := range imgs {
-		if !imageColumns[col] {
-			return keys, false, fmt.Errorf("unknown image column %q", col)
+	for _, col := range imageColumnList {
+		u, ok := imgs[col]
+		if !ok {
+			continue
 		}
 		if u == "" {
-			keys[col] = ""
+			got[col] = storedImage{}
 			continue
+		}
+		if o := old[col]; reuse && sameTitle && o.key != "" && o.src == u {
+			continue // unchanged
 		}
 		k, err := m.img.Fetch(ctx, u)
 		if errors.Is(err, images.ErrTooLarge) {
 			// Better no new image than no metadata at all.
 			m.logger().Warn("image too large, skipped", "item", id, "kind", col, "url", u, "keptExisting", sameTitle)
 			if !sameTitle {
-				keys[col] = ""
+				got[col] = storedImage{}
 			}
 			continue
 		}
 		if err != nil {
-			return keys, false, err
+			return got, false, err
 		}
-		keys[col] = k
+		got[col] = storedImage{key: k, src: u}
 		fetched = true
 	}
-	return keys, fetched, nil
+	for col := range imgs {
+		if !imageColumns[col] {
+			return got, false, fmt.Errorf("unknown image column %q", col)
+		}
+	}
+	return got, fetched, nil
+}
+
+// removeNew removes the images fetchImages downloaded.
+func (m *Matcher) removeNew(got map[string]storedImage) {
+	for _, g := range got {
+		if g.key != "" {
+			m.img.Remove(g.key)
+		}
+	}
+}
+
+// removeReplaced removes the old images that got replaced.
+func (m *Matcher) removeReplaced(old, got map[string]storedImage) {
+	for col, g := range got {
+		if o := old[col].key; o != "" && o != g.key {
+			m.img.Remove(o)
+		}
+	}
 }
 
 func (m *Matcher) logger() *slog.Logger {

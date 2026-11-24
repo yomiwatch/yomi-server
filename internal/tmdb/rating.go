@@ -355,76 +355,33 @@ func (m *Matcher) backfillBatch(ctx context.Context, size int) (done int, more b
 }
 
 // ErrRefetchIncomplete is returned by RefetchRatings when some lookups
-// failed without an answer; the saved resume point lies before the first
-// of them, so a later call retries them.
+// failed without an answer; they are in the failed list of the saved
+// resume point, so a later call retries them.
 var ErrRefetchIncomplete = errors.New("some age ratings could not be looked up; they are retried later")
 
 // RefetchRatings looks up the age rating of the matched movies and series
-// with an id above after again, for the current rating country (after it
-// changed), in order of id and in batches of 50 (the Matcher's lock is
-// released between batches). The TMDB rating is replaced, also by none
-// when TMDB answers without a usable certification; a lookup that fails
-// without an answer keeps the old rating. Manual ratings (rating_override)
-// stay. After each batch save is called with the resume point: the id
-// after which a later call continues, kept before the first failed
-// lookup. Its progress is RefetchProgress. Returns how many items it
-// looked up; ErrRefetchIncomplete when lookups failed.
-func (m *Matcher) RefetchRatings(ctx context.Context, after int64, save func(after int64) error) (int, error) {
-	defer m.imagesChanged()
-	var total int
-	if err := m.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM items
-		WHERE kind IN ('movie', 'series') AND tmdb_id IS NOT NULL AND id > ?`, after).Scan(&total); err != nil {
-		return 0, fmt.Errorf("count matched items: %w", err)
-	}
-	var gen int
-	m.setProgress(func() {
-		m.refGen++
-		gen = m.refGen
-		m.refDone, m.refTotal, m.refRunning = 0, total, true
-	})
-	// A run that ends after a newer one started leaves its progress alone.
-	defer m.setProgress(func() {
-		if m.refGen == gen {
-			m.refRunning = false
+// of retry and with an id above after again, for the current rating
+// country (after it changed), in order of id (the Matcher's lock is held
+// per item). The TMDB rating is replaced, also by none when TMDB answers
+// without a usable certification; a lookup that fails without an answer
+// keeps the old rating and goes into the failed list. Manual ratings
+// (rating_override) stay. save is called with the resume point and the
+// failed items (see Matcher.refetch). Its progress is RefetchProgress.
+// Returns how many items it looked up; ErrRefetchIncomplete when lookups
+// failed.
+func (m *Matcher) RefetchRatings(ctx context.Context, after int64, retry []int64, save func(after int64, failed []int64) error) (int, error) {
+	return m.refetch(ctx, after, retry, save, &m.ratingProg, func(ctx context.Context, it unrated) (bool, error) {
+		r, transient, err := m.lookupRating(ctx, tmdbKind(it.kind), it.tmdbID)
+		if err != nil || transient {
+			return transient, err
 		}
-	})
-	step := func() {
-		m.setProgress(func() {
-			if m.refGen == gen {
-				m.refDone++
-			}
-		})
-	}
-	done := 0
-	var firstFailed int64 // 0: none
-	for {
-		n, last, failed, err := m.refetchBatch(ctx, after, step)
-		done += n
-		if failed != 0 && firstFailed == 0 {
-			firstFailed = failed
+		// Only if the item still has this match.
+		if _, err := m.db.ExecContext(ctx, `UPDATE items SET rating = ? WHERE id = ? AND tmdb_id = ?`,
+			nullRating(r), it.id, it.tmdbID); err != nil {
+			return false, fmt.Errorf("store rating: %w", err)
 		}
-		if err != nil {
-			return done, err
-		}
-		if n == 0 {
-			break
-		}
-		after = last
-		resume := after
-		if firstFailed != 0 {
-			resume = firstFailed - 1
-		}
-		if err := save(resume); err != nil {
-			return done, fmt.Errorf("save the resume point: %w", err)
-		}
-		if err := ctx.Err(); err != nil {
-			return done, err
-		}
-	}
-	if firstFailed != 0 {
-		return done, ErrRefetchIncomplete
-	}
-	return done, nil
+		return false, nil
+	}, ErrRefetchIncomplete)
 }
 
 // RefetchProgress reports the current (or last) RefetchRatings run: done
@@ -432,59 +389,7 @@ func (m *Matcher) RefetchRatings(ctx context.Context, after int64, save func(aft
 func (m *Matcher) RefetchProgress() (done, total int, running bool) {
 	m.progMu.Lock()
 	defer m.progMu.Unlock()
-	return m.refDone, m.refTotal, m.refRunning
-}
-
-// refetchBatch looks up the ratings of at most backfillBatchSize matched
-// items after id after; last is the highest id looked up, failed the
-// first id whose lookup failed without an answer (0: none).
-func (m *Matcher) refetchBatch(ctx context.Context, after int64, step func()) (done int, last, failed int64, err error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if !m.c.HasKey() {
-		return 0, 0, 0, ErrNoKey
-	}
-	rows, err := m.db.QueryContext(ctx, `SELECT id, kind, tmdb_id FROM items
-		WHERE kind IN ('movie', 'series') AND tmdb_id IS NOT NULL AND id > ?
-		ORDER BY id LIMIT ?`, after, backfillBatchSize)
-	if err != nil {
-		return 0, 0, 0, fmt.Errorf("look up matched items: %w", err)
-	}
-	var items []unrated
-	for rows.Next() {
-		var u unrated
-		if err := rows.Scan(&u.id, &u.kind, &u.tmdbID); err != nil {
-			rows.Close()
-			return 0, 0, 0, err
-		}
-		items = append(items, u)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return 0, 0, 0, err
-	}
-	for _, it := range items {
-		kind := "movie"
-		if it.kind == "series" {
-			kind = "tv"
-		}
-		r, transient, err := m.lookupRating(ctx, kind, it.tmdbID)
-		if err != nil {
-			return done, last, failed, err
-		}
-		if transient {
-			if failed == 0 {
-				failed = it.id
-			}
-		} else if _, err := m.db.ExecContext(ctx, `UPDATE items SET rating = ? WHERE id = ? AND tmdb_id = ?`,
-			nullRating(r), it.id, it.tmdbID); err != nil { // only if the item still has this match
-			return done, last, failed, fmt.Errorf("store rating: %w", err)
-		}
-		done++
-		last = it.id
-		step()
-	}
-	return done, last, failed, nil
+	return m.ratingProg.done, m.ratingProg.total, m.ratingProg.running
 }
 
 // nullRating turns a rating into a database value.

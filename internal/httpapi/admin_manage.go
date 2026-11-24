@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -29,8 +28,6 @@ const (
 	maxDeviceNameRunes = 60
 	defaultColor       = "amber"
 )
-
-var languageRe = regexp.MustCompile(`^[a-z]{2}(-[A-Z]{2})?$`)
 
 // profileColors are the eight colour keys a profile can have; the apps map
 // them to their own palette.
@@ -464,7 +461,6 @@ func (a *API) deleteDevice(w http.ResponseWriter, r *http.Request) {
 
 type settingsJSON struct {
 	ServerName    string `json:"serverName"`
-	Language      string `json:"language"`
 	HasOwnTMDBKey bool   `json:"hasOwnTmdbKey"`
 	TMDBKeySource string `json:"tmdbKeySource"` // "own", "connect", "builtin" or ""
 	CustomURL     string `json:"customUrl"`     // stored setting
@@ -487,7 +483,8 @@ type settingsJSON struct {
 	OnboardingDone bool   `json:"onboardingDone"` // the web UI's first-run onboarding is finished
 	RatingCountry  string `json:"ratingCountry"`  // ISO 3166-1, see GET /rating-systems
 	// MetadataLanguage is the language of titles and overviews from TMDB
-	// (TMDB format, e.g. "nl-NL"); Language is the admin screen's.
+	// (TMDB format, e.g. "nl-NL"). The admin screen's language is the
+	// browser's own choice, not a server setting.
 	MetadataLanguage string `json:"metadataLanguage"`
 }
 
@@ -520,15 +517,12 @@ func (a *API) effectiveMaxTranscodes(ctx context.Context) (int, string) {
 func (a *API) currentSettings(r *http.Request) settingsJSON {
 	ctx := r.Context()
 	ad := a.address()
-	s := settingsJSON{ServerName: a.serverName(ctx), Language: a.setting(ctx, "language"),
+	s := settingsJSON{ServerName: a.serverName(ctx),
 		CustomURL: a.setting(ctx, "custom_url"), CustomURLEffective: ad.customURL, AddressMode: ad.mode}
 	if s.CustomURLEffective != "" {
 		s.CustomURLSource = ad.source
 	}
 	s.CustomURLRejected = a.cfg.CustomURLRejected != "" && strings.TrimSpace(s.CustomURL) == a.cfg.CustomURLRejected
-	if s.Language == "" {
-		s.Language = "nl-NL"
-	}
 	s.HardwareMode = "auto"
 	if a.setting(ctx, settingHardwareMode) == "cpu" {
 		s.HardwareMode = "cpu"
@@ -561,7 +555,6 @@ func (a *API) getSettings(w http.ResponseWriter, r *http.Request) {
 func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 	var b struct {
 		ServerName *string `json:"serverName"`
-		Language   *string `json:"language"`
 		TMDBKey    *string `json:"tmdbKey"`
 		CustomURL  *string `json:"customUrl"`
 		// AddressMode: "unset", "connect" or "custom" (needs a custom URL).
@@ -606,13 +599,6 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		set["server_name"] = n
-	}
-	if b.Language != nil {
-		if !languageRe.MatchString(*b.Language) {
-			writeError(w, http.StatusBadRequest, apierr.CodeInvalidLanguage, "language must look like nl-NL")
-			return
-		}
-		set["language"] = *b.Language
 	}
 	if b.TMDBKey != nil {
 		k := strings.TrimSpace(*b.TMDBKey)
@@ -691,6 +677,9 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 		a.restartRatingRefetch() // after storing the country, under the re-fetch lock
 	case set["tmdb_key"] != "":
 		a.ResumeRatingRefetch()
+	}
+	if b.MetadataLanguage != nil {
+		a.forgetMetadataLanguage()
 	}
 	switch {
 	case refetchMetadata:

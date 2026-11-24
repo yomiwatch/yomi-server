@@ -110,16 +110,16 @@ type Matcher interface {
 	EnrichPending(ctx context.Context, force bool) (tmdb.EnrichResult, error)
 	Assign(ctx context.Context, itemID, tmdbID int64) error
 	BackfillRatings(ctx context.Context, limit int) (int, error)
-	// RefetchRatings looks up the ratings of the matched titles after id
-	// after again (after the rating country changed), calling save with
-	// the resume point after each batch.
-	RefetchRatings(ctx context.Context, after int64, save func(after int64) error) (int, error)
+	// RefetchRatings looks up the ratings of the matched titles of retry
+	// and after id after again (after the rating country changed), calling
+	// save with the resume point and the failed items.
+	RefetchRatings(ctx context.Context, after int64, retry []int64, save func(after int64, failed []int64) error) (int, error)
 	// RefetchProgress reports the current (or last) RefetchRatings run.
 	RefetchProgress() (done, total int, running bool)
-	// RefetchMetadata fetches the texts of the matched titles after id
-	// after again (after the metadata language changed), calling save
-	// with the resume point after each batch.
-	RefetchMetadata(ctx context.Context, after int64, save func(after int64) error) (int, error)
+	// RefetchMetadata fetches the texts of the matched titles of retry and
+	// after id after again (after the metadata language changed), calling
+	// save with the resume point and the failed items.
+	RefetchMetadata(ctx context.Context, after int64, retry []int64, save func(after int64, failed []int64) error) (int, error)
 	// MetadataRefetchProgress reports the current (or last)
 	// RefetchMetadata run.
 	MetadataRefetchProgress() (done, total int, running bool)
@@ -252,6 +252,11 @@ type API struct {
 	// texts of all matched titles after the rating country or the metadata
 	// language changed.
 	ratingRefetch, metadataRefetch *refetchJob
+
+	// metaLang caches the metadata language ("" = not read yet); see
+	// MetadataLanguage.
+	metaLangMu sync.Mutex
+	metaLang   string
 
 	bg sync.WaitGroup
 }

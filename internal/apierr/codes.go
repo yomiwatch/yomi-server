@@ -210,8 +210,6 @@ const (
 
 	// CodeInvalidServerName (400): server name must be 1 to 64 characters.
 	CodeInvalidServerName = "invalid_server_name"
-	// CodeInvalidLanguage (400): language must look like nl-NL.
-	CodeInvalidLanguage = "invalid_language"
 	// CodeInvalidRatingCountry (400): ratingCountry must be a country of GET /rating-systems.
 	CodeInvalidRatingCountry = "invalid_rating_country"
 	// CodeInvalidMetadataLanguage (400): metadataLanguage must be a TMDB language like nl-NL or en-US.
