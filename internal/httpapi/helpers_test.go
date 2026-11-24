@@ -261,6 +261,41 @@ type fakeMatcher struct {
 	refetched    int
 	refetchAfter []int64 // the after of each call
 	refetchHook  func(ctx context.Context, after int64, save func(int64) error) error
+	// mdRefetchAfter has the after of each RefetchMetadata call;
+	// mdRefetchHook, when set, runs inside it and gives its error.
+	mdRefetchAfter  []int64
+	mdRefetchHook   func(ctx context.Context, after int64, save func(int64) error) error
+	mdDone, mdTotal int
+	mdRunning       bool
+}
+
+func (m *fakeMatcher) RefetchMetadata(ctx context.Context, after int64, save func(int64) error) (int, error) {
+	m.mu.Lock()
+	m.mdRefetchAfter = append(m.mdRefetchAfter, after)
+	hook := m.mdRefetchHook
+	m.mu.Unlock()
+	if hook != nil {
+		return 0, hook(ctx, after, save)
+	}
+	return 0, nil
+}
+
+func (m *fakeMatcher) MetadataRefetchProgress() (int, int, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.mdDone, m.mdTotal, m.mdRunning
+}
+
+func (m *fakeMatcher) metadataRefetchCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.mdRefetchAfter)
+}
+
+func (m *fakeMatcher) metadataRefetchAfters() []int64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]int64(nil), m.mdRefetchAfter...)
 }
 
 func (m *fakeMatcher) RefetchRatings(ctx context.Context, after int64, save func(int64) error) (int, error) {

@@ -116,6 +116,13 @@ type Matcher interface {
 	RefetchRatings(ctx context.Context, after int64, save func(after int64) error) (int, error)
 	// RefetchProgress reports the current (or last) RefetchRatings run.
 	RefetchProgress() (done, total int, running bool)
+	// RefetchMetadata fetches the texts of the matched titles after id
+	// after again (after the metadata language changed), calling save
+	// with the resume point after each batch.
+	RefetchMetadata(ctx context.Context, after int64, save func(after int64) error) (int, error)
+	// MetadataRefetchProgress reports the current (or last)
+	// RefetchMetadata run.
+	MetadataRefetchProgress() (done, total int, running bool)
 	// Progress reports the current (or last) EnrichPending run.
 	Progress() (done, total int, running bool)
 }
@@ -311,6 +318,7 @@ func New(cfg Config) *API {
 	a.catalog.SetReader(cfg.ReadDB)
 	a.hardwarePending, a.addr = cfg.HardwarePending, ad
 	a.ratingRefetch = newRatingRefetch(a)
+	a.metadataRefetch = newMetadataRefetch(a)
 	return a
 }
 

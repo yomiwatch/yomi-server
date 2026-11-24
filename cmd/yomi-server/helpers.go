@@ -128,10 +128,10 @@ type libraryScanner interface {
 	ScanLibrary(ctx context.Context, libraryID int64) (scan.Result, error)
 }
 
-// ratingRefetchResumer is implemented by httpapi.API: it continues an
-// unfinished re-fetch of age ratings in the background.
-type ratingRefetchResumer interface {
-	ResumeRatingRefetch()
+// refetchResumer is implemented by httpapi.API: it continues unfinished
+// re-fetches (of age ratings and of texts) in the background.
+type refetchResumer interface {
+	ResumeRefetches()
 }
 
 type enricher interface {
@@ -205,8 +205,8 @@ func scanAll(ctx context.Context, d *sql.DB, sc libraryScanner, m enricher, ev *
 	if ctx.Err() != nil {
 		return
 	}
-	if r, ok := sc.(ratingRefetchResumer); ok {
-		r.ResumeRatingRefetch()
+	if r, ok := sc.(refetchResumer); ok {
+		r.ResumeRefetches()
 	}
 	// After the enrichment, so titles TMDB could not match count too.
 	for _, f := range follow {

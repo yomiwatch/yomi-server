@@ -355,7 +355,7 @@ be checked on the real server:
 The server uses the own key from the settings (`tmdbKey` via `PUT /admin/api/v1/settings`).
 If there is none, the key from Yomi Connect, and otherwise the built-in one. Without a key
 files are still scanned and can be watched, but without titles, overviews and images from
-TMDB. Metadata is fetched in Dutch (`nl-NL`), with English overviews as fallback.
+TMDB. Metadata comes in the metadata language, see [Metadata language](#metadata-language).
 Movies and series also get an age rating, see [Age ratings](#age-ratings).
 Ratings that are missing are looked up again after each scan (up to 2000 per scan, so a
 library upgraded from an earlier version fills in after the first scan). An
@@ -369,6 +369,34 @@ subtitle_not_found`. Favourites and progress from before the limit stay stored b
 Changing a profile's limit or a title's rating stops running playback that is no longer
 allowed. Profiles without a limit see everything.
 This product uses the TMDB API but is not endorsed or certified by TMDB.
+
+### Metadata language
+
+The **metadata language** (`metadataLanguage` in the settings, *Settings → General* in the
+admin screen) is the language of the titles, overviews, season and episode names and
+logos from TMDB, and of the manual TMDB search (*Match manually*). It is separate from the
+language of the admin screen (`language`). It is a TMDB language code: an ISO 639-1
+language and an ISO 3166-1 country, such as `nl-NL`, `en-US`, `de-DE`, `fr-FR` or
+`pt-BR`; the admin screen offers a list of common ones. At the first start it follows
+the language of the setup (Dutch → `nl-NL`, English → `en-US`); servers from before the
+setting use `nl-NL`.
+
+English (`en-US`) is the fallback: a title, overview, or season or episode name that TMDB
+does not have in the chosen language is taken from `en-US` (no second request when the
+language is `en-US`). A logo is picked in the chosen language, else in English, else
+one without text (language-neutral). Posters are the ones TMDB gives for the chosen
+language.
+
+Changing the metadata language fetches the title, overview, poster and logo of every
+matched movie and series again in the background, with the names and overviews of their
+matched seasons and episodes (shown as `metadataRefetch` in `GET /status`; a second change
+stops the first round and starts over). It never changes which TMDB title an item is
+matched to, and leaves age ratings (also those set by hand), years, backdrops, stills and
+season posters alone. A lookup that fails (TMDB unreachable, server error, timeout) keeps
+the old text and is retried; a title TMDB no longer knows stays as it is. As with age
+ratings the server remembers how far the round got (setting `metadata_refetch`), so a
+round cut off by a restart, a missing or rejected TMDB key or failed lookups continues
+later: at startup, after the next TMDB matching (scan) and when a TMDB key is set.
 
 ### Age ratings
 
@@ -572,7 +600,7 @@ internal_error`.
 |---------|------|----------|---------|
 | `GET /session` | | `200 {setUp, onboardingDone, admin, mustChangePassword}` | everything the web UI needs at startup in one call: `setUp` and `onboardingDone` as in `GET /setup`; `admin` is the signed-in administrator as in `GET /me` (`null` without a valid session cookie; never `401`), `mustChangePassword` whether that administrator must still change a temporary password (`false` when not signed in) |
 | `GET /setup` | | `200 {setUp, onboardingDone}` | has the first administrator been created; `onboardingDone` is whether the web UI's first-run onboarding is finished (`false` after a fresh setup, `true` on an install upgraded from an earlier version) |
-| `POST /setup` | `{serverName, username, password, language?}` | `201 {admin}` | create the first administrator and the server name, once; signs in (stay signed in); `language` is the admin screen's language (`nl` or `en`; absent: the browser's `Accept-Language`) and sets the rating country (`nl` → `NL`, otherwise `US`) and the name of the default household ("Thuis" or "Home") **Errors:** `409 already_set_up`, `400 invalid_server_name`, `400 invalid_username`, `400 password_too_short`, `400 password_too_long`, `429 rate_limited` |
+| `POST /setup` | `{serverName, username, password, language?}` | `201 {admin}` | create the first administrator and the server name, once; signs in (stay signed in); `language` is the admin screen's language (`nl` or `en`; absent: the browser's `Accept-Language`) and sets the rating country (`nl` → `NL`, otherwise `US`), the metadata language (`nl` → `nl-NL`, otherwise `en-US`) and the name of the default household ("Thuis" or "Home") **Errors:** `409 already_set_up`, `400 invalid_server_name`, `400 invalid_username`, `400 password_too_short`, `400 password_too_long`, `429 rate_limited` |
 | `POST /login` | `{username, password, staySignedIn}` | `200 {admin, mustChangePassword}` | sign in; with `staySignedIn` the cookie lasts 30 days, otherwise it is a browser-session cookie that the server forgets after 12 h without use **Errors:** `409 not_set_up`, `401 invalid_credentials` (also for an unknown username), `429 rate_limited` |
 | `POST /logout` (gated) | | `204` | end this session |
 | `GET /me` (gated) | | `200 {id, username, mustChangePassword, createdAt, lastLoginAt}` | who am I |
@@ -613,8 +641,8 @@ internal_error`.
 | `DELETE /devices/{id}` | | `204` | remove a TV |
 | `GET /devices/{id}/failures` | | `200 [{signature, count, lastFailedAt, active}]` | playback failures **Errors:** `404 device_not_found` |
 | `DELETE /devices/{id}/failures` | | `204` | clear a device's failures **Errors:** `404 device_not_found` |
-| `GET /settings` | | `200 {serverName, language, hasOwnTmdbKey, tmdbKeySource, customUrl, customUrlEffective, customUrlSource, customUrlRejected, addressMode, hardwareMode, maxTranscodes, maxTranscodesSource, transcodeDir, onboardingDone, ratingCountry}` | settings; `ratingCountry` is a country of `GET /rating-systems` (default `NL`); `onboardingDone` as in `GET /setup`; `tmdbKeySource` is `own`, `connect`, `builtin` or `""`; `customUrl` is the stored setting, `customUrlEffective` the custom URL in use (`""` if none) and `customUrlSource` where that came from: `env` (`YOMI_CUSTOM_URL`, wins), `setting` or `""`; `customUrlRejected` is `true` when the stored `customUrl` was rejected as invalid at startup and has not been changed since; `addressMode` is how TVs reach the server: `unset` (not set up: no Yomi Connect, no certificate, TV port closed), `connect` (Yomi Connect) or `custom` (own address; always with `YOMI_CUSTOM_URL`); `hardwareMode` is `auto` or `cpu`; `maxTranscodesSource` is `setting`, `env` or `default`; `transcodeDir` is read-only |
-| `PUT /settings` | any of `{serverName, language, tmdbKey, customUrl, addressMode, hardwareMode, maxTranscodes, onboardingDone, ratingCountry}` | `200` (as `GET /settings`) | change settings; absent fields stay; `maxTranscodes` is 1 to 8 (`null` clears it); `onboardingDone` is `true` or `false`; a changed `addressMode` (or `customUrl` while the mode is `custom`) takes effect right away: Yomi Connect and the TV port start or stop in the background, see `connect.state` in `GET /status`; `custom` needs a valid `customUrl` (sent along, or stored); with `YOMI_CUSTOM_URL` the change is stored but not applied; a new `ratingCountry` (case-insensitive) looks up all TMDB ratings again in the background (see [Age ratings](#age-ratings)) **Errors:** `400 invalid_server_name`, `400 invalid_language`, `400 invalid_tmdb_key`, `400 invalid_custom_url`, `400 invalid_address_mode`, `409 tv_port_in_use`, `400 invalid_hardware_mode`, `400 invalid_max_transcodes`, `400 invalid_rating_country` |
+| `GET /settings` | | `200 {serverName, language, hasOwnTmdbKey, tmdbKeySource, customUrl, customUrlEffective, customUrlSource, customUrlRejected, addressMode, hardwareMode, maxTranscodes, maxTranscodesSource, transcodeDir, onboardingDone, ratingCountry, metadataLanguage}` | settings; `language` is the admin screen's language; `metadataLanguage` is the TMDB language of titles and overviews (default `nl-NL`, see [Metadata language](#metadata-language)); `ratingCountry` is a country of `GET /rating-systems` (default `NL`); `onboardingDone` as in `GET /setup`; `tmdbKeySource` is `own`, `connect`, `builtin` or `""`; `customUrl` is the stored setting, `customUrlEffective` the custom URL in use (`""` if none) and `customUrlSource` where that came from: `env` (`YOMI_CUSTOM_URL`, wins), `setting` or `""`; `customUrlRejected` is `true` when the stored `customUrl` was rejected as invalid at startup and has not been changed since; `addressMode` is how TVs reach the server: `unset` (not set up: no Yomi Connect, no certificate, TV port closed), `connect` (Yomi Connect) or `custom` (own address; always with `YOMI_CUSTOM_URL`); `hardwareMode` is `auto` or `cpu`; `maxTranscodesSource` is `setting`, `env` or `default`; `transcodeDir` is read-only |
+| `PUT /settings` | any of `{serverName, language, tmdbKey, customUrl, addressMode, hardwareMode, maxTranscodes, onboardingDone, ratingCountry, metadataLanguage}` | `200` (as `GET /settings`) | change settings; absent fields stay; `maxTranscodes` is 1 to 8 (`null` clears it); `onboardingDone` is `true` or `false`; a changed `addressMode` (or `customUrl` while the mode is `custom`) takes effect right away: Yomi Connect and the TV port start or stop in the background, see `connect.state` in `GET /status`; `custom` needs a valid `customUrl` (sent along, or stored); with `YOMI_CUSTOM_URL` the change is stored but not applied; a new `ratingCountry` (case-insensitive) looks up all TMDB ratings again in the background (see [Age ratings](#age-ratings)); a new `metadataLanguage` (`xx-YY`, e.g. `de-DE`) fetches all titles and overviews again in the background (see [Metadata language](#metadata-language)) **Errors:** `400 invalid_server_name`, `400 invalid_language`, `400 invalid_tmdb_key`, `400 invalid_custom_url`, `400 invalid_address_mode`, `409 tv_port_in_use`, `400 invalid_hardware_mode`, `400 invalid_max_transcodes`, `400 invalid_rating_country`, `400 invalid_metadata_language` |
 | `GET /rating-systems` | | `200 [{country, name, levels: [{label, age}]}]` | the supported rating countries with their labels, by age ascending (one label per age); see [Age ratings](#age-ratings) |
 | `POST /hardware/test` | | `200` (the hardware result) | test the hardware again (max. 2 min; on timeout the previous result stays) **Errors:** `503 hardware_test_unavailable`, `504 hardware_test_timeout` |
 | `GET /status` | | `200` (see below) | everything the overview shows in one call |
@@ -649,7 +677,8 @@ previous result stays). `lastScanResult` is `{added, updated, removed, problems}
  connect: {state, registered, address, hostname, certificateExpiresAt, lastError, lastErrorDetail} | null,
  scans: [{libraryId, phase, done, total}],
  enrichment: {running, done, total},
- ratingRefetch: {running, done, total}}
+ ratingRefetch: {running, done, total},
+ metadataRefetch: {running, done, total}}
 ```
 
 - `ok` is true when `problems` is empty.
@@ -709,6 +738,9 @@ previous result stays). `lastScanResult` is `{added, updated, removed, problems}
 - `ratingRefetch` is the current or last round of looking up all age ratings again (after
   the rating country changed, or after the upgrade to this version): `done` of `total`
   movies and series (see [Age ratings](#age-ratings)).
+- `metadataRefetch` is the current or last round of fetching all titles and overviews
+  again after the metadata language changed: `done` of `total` movies and series (see
+  [Metadata language](#metadata-language)).
 
 Problem codes, in this order:
 
@@ -851,6 +883,7 @@ Admin API:
 | `invalid_server_name` | 400 | the server name must have 1 to 64 characters |
 | `invalid_language` | 400 | the language must look like `nl-NL` |
 | `invalid_rating_country` | 400 | `ratingCountry` must be a country of `GET /rating-systems` |
+| `invalid_metadata_language` | 400 | `metadataLanguage` must be a TMDB language like `nl-NL` or `en-US` |
 | `invalid_tmdb_key` | 400 | the TMDB key is too long or contains whitespace |
 | `invalid_custom_url` | 400 | the custom URL is not acceptable (the message says why); also when `addressMode` `custom` has no custom URL |
 | `invalid_address_mode` | 400 | `addressMode` must be `unset`, `connect` or `custom` |

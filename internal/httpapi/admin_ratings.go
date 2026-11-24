@@ -89,15 +89,18 @@ func setupLanguage(given string, r *http.Request) string {
 }
 
 // applySetupLanguage sets what follows from the language of the first
-// start: the rating country (nl: NL, en: US) and the name of the default
-// household ("Thuis" or "Home"; only while it still has the name the
-// database gave it).
+// start: the rating country (nl: NL, en: US), the metadata language (nl:
+// nl-NL, en: en-US) and the name of the default household ("Thuis" or
+// "Home"; only while it still has the name the database gave it).
 func (a *API) applySetupLanguage(ctx context.Context, lang string) error {
-	country, household := "US", "Home"
+	country, metadata, household := "US", "en-US", "Home"
 	if lang == "nl" {
-		country, household = "NL", "Thuis"
+		country, metadata, household = "NL", "nl-NL", "Thuis"
 	}
 	if err := a.setSetting(ctx, settingRatingCountry, country); err != nil {
+		return err
+	}
+	if err := a.setSetting(ctx, settingMetadataLanguage, metadata); err != nil {
 		return err
 	}
 	_, err := a.db.ExecContext(ctx, `UPDATE households SET name = ? WHERE id = 1 AND name = 'Home'`, household)
