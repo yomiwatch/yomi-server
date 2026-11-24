@@ -6,6 +6,7 @@ import { setLang } from "../i18n";
 import { forgetServerInfo } from "../auth";
 import { busyIntervalMs, idleIntervalMs, refreshStatus } from "../status";
 import { recentRefreshMs } from "./Overview";
+import { meta } from "../test-meta";
 
 type Reply = [number, unknown?];
 
@@ -48,7 +49,7 @@ function event(id: number, kind: string, data: Record<string, unknown>, ids: Par
 
 const events: Event[] = [
   event(3, "items_added", { count: 2, title: "The Rings of Power" }, { libraryId: 2 }),
-  event(2, "device_paired", { name: "Philips · Living room" }, { deviceId: 4 }),
+  event(2, "device_paired", { name: "Philips Living room" }, { deviceId: 4 }),
   event(1, "unrecognized", { path: "/media/films/film_2019_final.mkv", reason: "no_match" }, { itemId: 12, libraryId: 1 }),
 ];
 
@@ -102,15 +103,15 @@ describe("Overview", () => {
 
     const lib = card("Library");
     expect(within(lib).getByText("412 movies")).toBeTruthy();
-    expect(within(lib).getByText("38 series · 1,204 episodes")).toBeTruthy();
+    expect(within(lib).getByText(meta("38 series", "1,204 episodes"))).toBeTruthy();
 
     const watching = card("Now watching");
     expect(within(watching).getByText("1 device")).toBeTruthy();
-    expect(within(watching).getByText("Living room · MobLand S1 E4 · remuxing")).toBeTruthy();
+    expect(within(watching).getByText(meta("Living room", "MobLand S1 E4", "remuxing"))).toBeTruthy();
 
     const hw = card("Transcoding");
     expect(within(hw).getByText("Intel Quick Sync")).toBeTruthy();
-    expect(within(hw).getByText("4K: possible (2.5× real time) · hardware chosen automatically")).toBeTruthy();
+    expect(within(hw).getByText(meta("4K: possible (2.5× real time)", "hardware chosen automatically"))).toBeTruthy();
 
     const connect = card("Pairing service");
     expect(within(connect).getByText("Connected")).toBeTruthy();
@@ -183,7 +184,7 @@ describe("Overview", () => {
     start();
     const recent = await screen.findByRole("region", { name: "Recent" });
     expect(await within(recent).findByText("2 new files added to The Rings of Power")).toBeTruthy();
-    expect(within(recent).getByText("TV paired: Philips · Living room")).toBeTruthy();
+    expect(within(recent).getByText("TV paired: Philips Living room")).toBeTruthy();
     expect(within(recent).getByText("No match found for film_2019_final.mkv")).toBeTruthy();
     expect(within(recent).getAllByText("2 minutes ago")).toHaveLength(3);
     const link = within(recent).getByRole("link", { name: "Match manually" });
@@ -238,7 +239,7 @@ describe("Overview", () => {
     await vi.advanceTimersByTimeAsync(idleIntervalMs);
     expect(polls()).toBe(before + 1);
     const busy = await screen.findByRole("region", { name: "Busy" });
-    expect(within(busy).getByText("Matching with TMDB · 16 of 25")).toBeTruthy();
+    expect(within(busy).getByText(meta("Matching with TMDB", "16 of 25"))).toBeTruthy();
     expect((busy.querySelector(".progress-bar") as HTMLElement).style.width).toBe("64%");
     expect(within(busy).getByText(/Scanning/).textContent).toBe("Scanning Series");
     // The scan's matching phase is that enrichment: no second row for it.
@@ -349,12 +350,12 @@ describe("Overview", () => {
     status = { ...idle, scans: [{ libraryId: 2, phase: "walking", done: 1204, total: null }] };
     start();
     const busy = await screen.findByRole("region", { name: "Busy" });
-    const row = async () => (await within(busy).findByText("Looking for files · 1,204 found")).closest("li")!;
+    const row = async () => (await within(busy).findByText(meta("Looking for files", "1,204 found"))).closest("li")!;
     await waitFor(async () => expect((await row()).textContent).toContain("Scanning Series"));
     expect((await row()).querySelector(".progress-indeterminate")).not.toBeNull();
     status = { ...idle, scans: [{ libraryId: 2, phase: "probing", done: 300, total: 1204 }] };
     await refreshStatus();
-    expect(await within(busy).findByText("Reading files · 300 of 1,204")).toBeTruthy();
+    expect(await within(busy).findByText(meta("Reading files", "300 of 1,204"))).toBeTruthy();
     expect(busy.querySelector(".progress-indeterminate")).toBeNull();
   });
 
@@ -410,7 +411,7 @@ describe("Overview", () => {
     start();
     expect(await screen.findByText("Geen TMDB-sleutel: titels worden niet herkend")).toBeTruthy();
     expect(card("Bibliotheek")).toBeTruthy();
-    expect(within(card("Nu aan het kijken")).getByText("Living room · MobLand S1 E4 · ompakken")).toBeTruthy();
+    expect(within(card("Nu aan het kijken")).getByText(meta("Living room", "MobLand S1 E4", "ompakken"))).toBeTruthy();
     expect(await screen.findAllByText("2 minuten geleden")).toHaveLength(3);
   });
 });

@@ -2,7 +2,7 @@ import { cleanup, render } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Status } from "../api/types";
 import { setLang } from "../i18n";
-import { ProgressBar, scanFraction, scanOf, scanText } from "./ScanProgress";
+import { ProgressBar, scanFraction, scanOf, scanParts } from "./ScanProgress";
 
 afterEach(cleanup);
 
@@ -24,7 +24,7 @@ describe("scanOf", () => {
   });
 });
 
-describe("scanFraction and scanText", () => {
+describe("scanFraction and scanParts", () => {
   it("is indeterminate without a total", () => {
     expect(scanFraction({ phase: "queued", done: 0, total: null })).toBeNull();
     expect(scanFraction({ phase: "walking", done: 120, total: null })).toBeNull();
@@ -37,17 +37,17 @@ describe("scanFraction and scanText", () => {
   });
 
   it("names the phase with its counts", () => {
-    expect(scanText({ phase: "queued", done: 0, total: null })).toBe("Queued");
-    expect(scanText({ phase: "walking", done: 1204, total: null })).toBe("Looking for files · 1,204 found");
-    expect(scanText({ phase: "probing", done: 120, total: 1400 })).toBe("Reading files · 120 of 1,400");
-    expect(scanText({ phase: "matching", done: 3, total: 9 })).toBe("Matching with TMDB · 3 of 9");
+    expect(scanParts({ phase: "queued", done: 0, total: null })).toEqual(["Queued"]);
+    expect(scanParts({ phase: "walking", done: 1204, total: null })).toEqual(["Looking for files", "1,204 found"]);
+    expect(scanParts({ phase: "probing", done: 120, total: 1400 })).toEqual(["Reading files", "120 of 1,400"]);
+    expect(scanParts({ phase: "matching", done: 3, total: 9 })).toEqual(["Matching with TMDB", "3 of 9"]);
   });
 
   it("formats the found count in the UI language", () => {
     setLang("nl");
     try {
-      expect(scanText({ phase: "walking", done: 1204, total: null })).toBe("Bestanden zoeken · 1.204 gevonden");
-      expect(scanText({ phase: "probing", done: 1204, total: 2000 })).toBe("Bestanden lezen · 1.204 van 2.000");
+      expect(scanParts({ phase: "walking", done: 1204, total: null })).toEqual(["Bestanden zoeken", "1.204 gevonden"]);
+      expect(scanParts({ phase: "probing", done: 1204, total: 2000 })).toEqual(["Bestanden lezen", "1.204 van 2.000"]);
     } finally {
       setLang("en");
     }

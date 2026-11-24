@@ -11,6 +11,7 @@ import Select from "../components/Select";
 import Spinner from "../components/Spinner";
 import { createAction } from "../forms";
 import { errorText, lang, setLang, t, tParts, type Lang } from "../i18n";
+import { cachedQuery, fetchQuery, registerPrefetch } from "../queries";
 import AppPage, { currentUsername } from "./AppPage";
 import PasswordChangeForm from "./PasswordChangeForm";
 
@@ -57,8 +58,11 @@ const languages: { value: Lang; key: string }[] = [
   { value: "nl", key: "account.languageDutch" },
 ];
 
+registerPrefetch("/account", ["/me/sessions"]);
+
 export default function Account() {
-  const [sessions, setSessions] = createSignal<Session[]>();
+  // Shown at once when kept from an earlier visit, refreshed on mount.
+  const [sessions, setSessions] = createSignal<Session[] | undefined>(cachedQuery<Session[]>("/me/sessions"));
   const [loadError, setLoadError] = createSignal<ApiError>();
   const [confirmOpen, setConfirmOpen] = createSignal(false);
   // The other session to sign out, while its confirmation is open.
@@ -67,7 +71,7 @@ export default function Account() {
   async function load() {
     setLoadError(undefined);
     try {
-      setSessions(await api<Session[]>("GET", "/me/sessions"));
+      setSessions(await fetchQuery<Session[]>("/me/sessions"));
     } catch (e) {
       setLoadError(toApiError(e));
     }
@@ -115,8 +119,12 @@ export default function Account() {
         <div class="page-header-text">
           <h1>{t("account.title")}</h1>
           <p class="page-intro">
-            {tParts("account.signedInAs", { name: <strong class="text-strong">{currentUsername()}</strong> })}
-            <Show when={createdAt()}> · {t("account.adminSince", { date: createdAt() })}</Show>
+            <Show
+              when={createdAt()}
+              fallback={tParts("account.signedInAs", { name: <strong class="text-strong">{currentUsername()}</strong> })}
+            >
+              {tParts("account.signedInSince", { name: <strong class="text-strong">{currentUsername()}</strong>, date: createdAt() })}
+            </Show>
           </p>
         </div>
       </header>

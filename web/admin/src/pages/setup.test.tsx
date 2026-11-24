@@ -6,6 +6,7 @@ import { forgetServerInfo } from "../auth";
 import { setLang } from "../i18n";
 import { refreshStatus } from "../status";
 import type { Admin, Device, FolderListing, Household, Library, Settings } from "../api/types";
+import { meta } from "../test-meta";
 
 type Reply = [number, unknown?];
 type Call = { method: string; path: string; body: unknown };
@@ -35,13 +36,13 @@ function listing(path: string): FolderListing {
 async function pickFolder(user: ReturnType<typeof userEvent.setup>, name: string) {
   await user.click(await screen.findByRole("button", { name: "Browse" }));
   await user.click(await screen.findByRole("button", { name: new RegExp(`^${name}`) }));
-  await screen.findByText("0 folders · 4 video files here");
+  await screen.findByText("0 folders, 4 video files here");
   await user.click(screen.getByRole("button", { name: "Use this folder" }));
 }
 
 const library: Library = { id: 3, kind: "series", path: "/media/series", itemCount: 0, scanning: false, progress: null, lastScanAt: null, lastScanResult: null };
 
-const tv: Device = { id: 9, name: "Philips · Living room", householdId: 1, createdAt: "2026-11-23T10:00:00Z", lastSeen: "2026-11-23T10:00:00Z", capabilities: null, activeFailures: 0, lastFailedAt: null };
+const tv: Device = { id: 9, name: "Philips Living room", householdId: 1, createdAt: "2026-11-23T10:00:00Z", lastSeen: "2026-11-23T10:00:00Z", capabilities: null, activeFailures: 0, lastFailedAt: null };
 
 const oneHousehold: Household[] = [{ id: 1, name: "Home", profileCount: 2, deviceCount: 0 }];
 
@@ -126,7 +127,7 @@ describe("first start: library", () => {
     expect(browse.getAttribute("aria-expanded")).toBe("true");
     // A row click only opens the folder.
     await user.click(await screen.findByRole("button", { name: /^series/ }));
-    await screen.findByText("0 folders · 4 video files here");
+    await screen.findByText("0 folders, 4 video files here");
     expect((screen.getByLabelText("Folder") as HTMLInputElement).value).toBe("");
     await user.click(screen.getByRole("button", { name: "Use this folder" }));
     expect((screen.getByLabelText("Folder") as HTMLInputElement).value).toBe("/media/series");
@@ -170,12 +171,12 @@ describe("first start: library", () => {
     await waitFor(() => expect(called("POST", "/libraries/3/scan")).toHaveLength(1));
     expect(called("POST", "/libraries")[0].body).toEqual({ kind: "series", path: "/media/series" });
     const addedList = await screen.findByRole("region", { name: "Added" });
-    expect(await within(addedList).findByText("Looking for files · 120 found")).toBeTruthy();
+    expect(await within(addedList).findByText(meta("Looking for files", "120 found"))).toBeTruthy();
     expect(addedList.querySelector(".progress-indeterminate")).not.toBeNull();
     expect(within(addedList).getByText("/media/series")).toBeTruthy();
     phase = { libraryId: 3, phase: "probing", done: 30, total: 120 };
     await refreshStatus();
-    expect(await within(addedList).findByText("Reading files · 30 of 120")).toBeTruthy();
+    expect(await within(addedList).findByText(meta("Reading files", "30 of 120"))).toBeTruthy();
     expect(addedList.querySelector(".progress-indeterminate")).toBeNull();
     expect((addedList.querySelector(".progress-bar") as HTMLElement).style.width).toBe("25%");
     expect(screen.getByText("Scanning continues in the background. You can go ahead.")).toBeTruthy();
@@ -300,8 +301,14 @@ describe("first start: address", () => {
     routes["GET /session"] = () => [200, { setUp: true, onboardingDone: done, admin: me, mustChangePassword: false }];
     const user = start("/admin/setup/address");
     await user.click(await screen.findByRole("radio", { name: /Set up later/ }));
-    // Without an address there is no TV step.
-    expect(stepTexts()).toEqual(["Account", "Add a library", "3Address"]);
+    // Without an address the TV step stays, unavailable.
+    expect(stepTexts()).toEqual(["Account", "Add a library", "3Address", "4Pair a TV (not available until an address is set up)"]);
+    const tv = within(screen.getByRole("list", { name: "Steps" })).getAllByRole("listitem")[3];
+    expect(tv.classList.contains("step-disabled")).toBe(true);
+    expect(tv.querySelector("a")).toBeNull();
+    await user.click(screen.getByRole("radio", { name: /Automatic via Yomi Connect/ }));
+    expect(stepTexts()[3]).toBe("4Pair a TV");
+    await user.click(screen.getByRole("radio", { name: /Set up later/ }));
     expect(screen.queryByRole("button", { name: "Next: pair a TV" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Done, go to the overview" }));
     await at("/admin");
@@ -387,7 +394,7 @@ describe("first start: TV", () => {
     await user.paste("k7p-m4x");
     expect(pair.disabled).toBe(false);
     await user.click(pair);
-    expect(await screen.findByText("Paired: Philips · Living room")).toBeTruthy();
+    expect(await screen.findByText("Paired: Philips Living room")).toBeTruthy();
     expect(called("POST", "/devices/claim")[0].body).toEqual({ code: "K7PM4X" });
   });
 

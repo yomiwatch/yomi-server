@@ -2,8 +2,10 @@
 // "BeheerInstellen" / "BeheerInloggen"): the Yomi mark, optional first-start
 // steps, a card with a title and intro, and an optional note below. With a
 // title it is a page: it sets the document title and takes focus after a
-// page change (page.ts).
-import { children, createMemo, For, Show, type JSX } from "solid-js";
+// page change (page.ts). The steps are never wider than the card: they
+// share its width in equal columns (number above label), and on a phone only
+// the current step's label shows (the others stay for screen readers).
+import { children, For, Show, type JSX } from "solid-js";
 import { t } from "../i18n";
 import Icon from "./Icon";
 import { usePage } from "./page";
@@ -18,8 +20,9 @@ export interface AuthFrameProps {
   /** Shows the first-start steps with this one (1–4) current. */
   step?: number;
   /**
-   * Whether the TV step is shown (default true): not when the address is
-   * set up later, as pairing a TV needs an address.
+   * Whether the TV step is available (default true): not when the address
+   * is set up later, as pairing a TV needs an address. It is then shown
+   * muted, with a hint for screen readers.
    */
   tvStep?: boolean;
   /** A muted note below the card. */
@@ -37,7 +40,6 @@ export default function AuthFrame(props: AuthFrameProps) {
   // Resolved once: reading props.footer twice would build its elements twice.
   const footer = children(() => props.footer);
   let heading: HTMLHeadingElement | undefined;
-  const steps = createMemo(() => (props.tvStep === false ? setupSteps.slice(0, -1) : setupSteps));
   // The untitled frame is the loading screen: not a page of its own.
   if (props.title !== undefined) usePage(() => props.title ?? "", () => heading);
   return (
@@ -53,14 +55,29 @@ export default function AuthFrame(props: AuthFrameProps) {
       </div>
       <Show when={props.step}>
         {(step) => (
-          <ol class="steps" aria-label={t("setup.steps.label")}>
-            <For each={steps()}>
-              {(key, i) => (
-                <li class="step" classList={{ "step-current": i() + 1 === step(), "step-done": i() + 1 < step() }} aria-current={i() + 1 === step() ? "step" : undefined}>
-                  <span class="step-number">{i() + 1 < step() ? <Icon name="check" size={14} strokeWidth={3} /> : i() + 1}</span>
-                  {t(key)}
-                </li>
-              )}
+          <ol
+            class="steps"
+            classList={{ "steps-wide": props.wide, "steps-xwide": props.xwide }}
+            aria-label={t("setup.steps.label")}
+          >
+            <For each={setupSteps}>
+              {(key, i) => {
+                const n = i() + 1;
+                const unavailable = () => key === "setup.steps.tv" && props.tvStep === false;
+                return (
+                  <li
+                    class="step"
+                    classList={{ "step-current": n === step(), "step-done": n < step(), "step-disabled": unavailable() }}
+                    aria-current={n === step() ? "step" : undefined}
+                  >
+                    <span class="step-number">{n < step() ? <Icon name="check" size={14} strokeWidth={3} /> : n}</span>
+                    <span class="step-label">{t(key)}</span>
+                    <Show when={unavailable()}>
+                      <span class="sr-only"> {t("setup.steps.tvUnavailable")}</span>
+                    </Show>
+                  </li>
+                );
+              }}
             </For>
           </ol>
         )}

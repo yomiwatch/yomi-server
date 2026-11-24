@@ -4,12 +4,13 @@
 // go on to the address step.
 import { A } from "@solidjs/router";
 import { createEffect, createSignal, createUniqueId, For, on, onMount, Show } from "solid-js";
-import { api } from "../api/client";
 import type { Library } from "../api/types";
 import AuthFrame from "../components/AuthFrame";
 import LibraryForm from "../components/LibraryForm";
-import { ProgressBar, scanFraction, scanOf, scanText } from "../components/ScanProgress";
+import Meta from "../components/Meta";
+import { ProgressBar, scanFraction, scanOf, scanParts } from "../components/ScanProgress";
 import { t } from "../i18n";
+import { fetchQuery } from "../queries";
 import { refreshStatus, useStatus } from "../status";
 
 export default function SetupLibrary() {
@@ -25,7 +26,7 @@ export default function SetupLibrary() {
   async function loadLibraries() {
     const v = version;
     try {
-      const ls = await api<Library[]>("GET", "/libraries");
+      const ls = await fetchQuery<Library[]>("/libraries");
       if (v === version) setLibraries(ls);
     } catch {
       // The list is a convenience here; the next status poll tries again.
@@ -58,13 +59,13 @@ export default function SetupLibrary() {
     addedHeading?.focus();
   }
 
-  function stateText(lib: Library): string {
+  function stateParts(lib: Library): string[] {
     const scan = scanOf(status(), lib);
-    if (scan) return scanText(scan);
+    if (scan) return scanParts(scan);
     const r = lib.lastScanResult;
-    if (!r) return t("library.notScanned");
-    if ("error" in r) return r.error === "scan_stopped" ? t("library.scanStopped") : t("library.scanFailed");
-    return t("library.titles", { count: lib.itemCount });
+    if (!r) return [t("library.notScanned")];
+    if ("error" in r) return [r.error === "scan_stopped" ? t("library.scanStopped") : t("library.scanFailed")];
+    return [t("library.titles", { count: lib.itemCount })];
   }
 
   return (
@@ -101,7 +102,7 @@ export default function SetupLibrary() {
                   <code class="added-path">{lib.path}</code>
                   <span class="added-state">
                     <Show when={scanOf(status(), lib)}>{(scan) => <ProgressBar class="added-progress" fraction={scanFraction(scan())} />}</Show>
-                    <span>{stateText(lib)}</span>
+                    <Meta parts={stateParts(lib)} />
                   </span>
                 </li>
               )}

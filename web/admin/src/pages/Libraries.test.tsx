@@ -8,6 +8,7 @@ import { forgetServerInfo } from "../auth";
 import { setLang } from "../i18n";
 import { refreshStatus } from "../status";
 import { createSettle, fetchPages, scanSettleMs } from "./Libraries";
+import { meta } from "../test-meta";
 
 type Reply = [number, unknown?];
 
@@ -146,15 +147,16 @@ describe("Libraries", () => {
 
     const films = await screen.findByRole("region", { name: "Movies (films)" });
     expect(within(films).getByText("/media/films")).toBeTruthy();
-    expect(within(films).getByText("412 movies · last scanned 2 minutes ago")).toBeTruthy();
+    expect(within(films).getByText(meta("412 movies", "last scanned 2 minutes ago"))).toBeTruthy();
     expect(within(films).getByRole("button", { name: "Scan now" })).toBeTruthy();
     expect(within(films).queryByRole("button", { name: "Stop" })).toBeNull();
 
     const kids = libraryCard("Movies (kids)");
-    expect(within(kids).getByText("7 movies · Scan failed")).toBeTruthy();
+    expect(within(kids).getByText(meta("7 movies", "Scan failed"))).toBeTruthy();
 
     const series = libraryCard("Series");
-    expect(within(series).getByText("Reading files · 16 of 25")).toBeTruthy();
+    // The list shows without waiting for GET /status; the scan follows with it.
+    expect(await within(series).findByText(meta("Reading files", "16 of 25"))).toBeTruthy();
     expect((series.querySelector(".progress-bar") as HTMLElement).style.width).toBe("64%");
     expect(within(series).getByRole("button", { name: "Stop" })).toBeTruthy();
     expect(within(series).queryByRole("button", { name: "Scan now" })).toBeNull();
@@ -172,9 +174,9 @@ describe("Libraries", () => {
     };
     start();
     const films = await screen.findByRole("region", { name: "Movies (films)" });
-    expect(within(films).getByText("412 movies · last scanned 1 hour ago")).toBeTruthy();
+    expect(within(films).getByText(meta("412 movies", "last scanned 1 hour ago"))).toBeTruthy();
     release();
-    expect(await within(films).findByText("412 movies · last scanned 2 minutes ago")).toBeTruthy();
+    expect(await within(films).findByText(meta("412 movies", "last scanned 2 minutes ago"))).toBeTruthy();
   });
 
   it("stops a running scan", async () => {
@@ -408,11 +410,11 @@ describe("Libraries", () => {
     // A stored age without a label of its own (12) gets the nearest lower one.
     expect(Array.from(select.options).map((o) => [o.value, o.textContent])).toEqual([
       ["", "None of my own (use TMDB's rating)"],
-      ["0", "G / TV-G · all ages"],
-      ["10", "PG · 10 years"],
-      ["12", "PG · 12 years"],
-      ["13", "PG-13 · 13 years"],
-      ["17", "R · 17 years"],
+      ["0", "G / TV-G (all ages)"],
+      ["10", "PG (10 years)"],
+      ["12", "PG (12 years)"],
+      ["13", "PG-13 (13 years)"],
+      ["17", "R (17 years)"],
     ]);
     expect(select.value).toBe("12");
   });
@@ -465,7 +467,7 @@ describe("Libraries", () => {
     setLang("nl");
     start();
     const films = await screen.findByRole("region", { name: "Films (films)" });
-    expect(within(films).getByText("412 films · laatst gescand 2 minuten geleden")).toBeTruthy();
+    expect(within(films).getByText(meta("412 films", "laatst gescand 2 minuten geleden"))).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Niet herkend" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Zonder leeftijdskeuring" })).toBeTruthy();
   });
@@ -511,7 +513,7 @@ describe("Libraries", () => {
     started = true;
     await waitFor(() => expect(within(films).getByRole("button", { name: "Stop" }).getAttribute("aria-busy")).toBeNull(), { timeout: 5000 });
     expect(within(films).getByRole("button", { name: "Stop" })).toBe(button);
-    expect(within(films).getByText("Looking for files · 5 found")).toBeTruthy();
+    expect(within(films).getByText(meta("Looking for files", "5 found"))).toBeTruthy();
   });
 
   it("shows activity as soon as Scan now is clicked", async () => {
@@ -726,7 +728,7 @@ describe("Libraries unsaved changes", () => {
     // The picker starts at the library's own folder; choosing it again
     // confirms it without changing anything.
     await user.click(browse);
-    await within(dialog).findByText("0 folders · 412 video files here");
+    await within(dialog).findByText("0 folders, 412 video files here");
     await user.click(within(dialog).getByRole("button", { name: "Use this folder" }));
     expect((within(dialog).getByRole("textbox", { name: "Folder" }) as HTMLInputElement).value).toBe("/media/films");
     expect(within(dialog).getByText("Chosen: /media/films")).toBeTruthy();

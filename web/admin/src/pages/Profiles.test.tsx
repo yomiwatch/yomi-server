@@ -4,6 +4,7 @@ import App from "../App";
 import type { Device, Household, Profile, RatingSystem } from "../api/types";
 import { setLang } from "../i18n";
 import { forgetServerInfo } from "../auth";
+import { meta } from "../test-meta";
 
 type Reply = [number, unknown?];
 
@@ -58,7 +59,7 @@ function usCountry() {
   routes["GET /rating-systems"] = () => [200, [usRatings]];
 }
 
-const devices: Device[] = [device(7, "Philips · De Vries", 2), device(8, "Woonkamer", 1), device(9, "Slaapkamer", 1)];
+const devices: Device[] = [device(7, "Philips De Vries", 2), device(8, "Woonkamer", 1), device(9, "Slaapkamer", 1)];
 
 beforeEach(() => {
   calls = [];
@@ -133,11 +134,11 @@ describe("Profiles", () => {
     expect(await within(home).findByText("Jesse")).toBeTruthy();
     expect(within(home).getByText("Daan")).toBeTruthy();
     expect(within(home).queryByText("Lotte")).toBeNull();
-    expect(within(home).getByText("2 TVs · 3 profiles")).toBeTruthy();
+    expect(within(home).getByText(meta("2 TVs", "3 profiles"))).toBeTruthy();
 
     const other = screen.getByRole("region", { name: "Familie de Vries" });
     expect(within(other).getByText("Lotte")).toBeTruthy();
-    expect(within(other).getByText("1 TV · 2 profiles")).toBeTruthy();
+    expect(within(other).getByText(meta("1 TV", "2 profiles"))).toBeTruthy();
     expect(within(other).getByRole("button", { name: "Edit household" })).toBeTruthy();
 
     expect(screen.getByRole("button", { name: "Add household" })).toBeTruthy();
@@ -150,7 +151,7 @@ describe("Profiles", () => {
     start();
     const home = await screen.findByRole("region", { name: "Thuis" });
     expect(await within(home).findByText("Jesse")).toBeTruthy();
-    expect(within(home).getByText("2 TVs · 3 profiles")).toBeTruthy();
+    expect(within(home).getByText(meta("2 TVs", "3 profiles"))).toBeTruthy();
     expect(screen.getByText(/^Profiles belong to a household/)).toBeTruthy();
     fireEvent.click(within(home).getByRole("button", { name: "Edit household" }));
     const dialog = await screen.findByRole("dialog", { name: "Edit household" });
@@ -419,7 +420,7 @@ describe("Households", () => {
     fireEvent.click(within(other).getByRole("button", { name: "Edit household" }));
     const dialog = await screen.findByRole("dialog", { name: "Edit household" });
     expect((within(dialog).getByRole("textbox", { name: "Household name" }) as HTMLInputElement).value).toBe("Familie de Vries");
-    expect(await within(dialog).findByText("Philips · De Vries")).toBeTruthy();
+    expect(await within(dialog).findByText("Philips De Vries")).toBeTruthy();
     expect(within(dialog).queryByText(/Woonkamer/)).toBeNull();
     expect(within(dialog).getByText("Mark, Lotte")).toBeTruthy();
     expect(within(dialog).getByText("A household can only be deleted when it has no profiles or TVs left.")).toBeTruthy();

@@ -829,6 +829,21 @@
   color: var(--muted);
 }
 
+/* Meta: short facts in a line, set apart by space (no separator character). */
+.meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 14px;
+  row-gap: 2px;
+  min-width: 0;
+}
+
+.meta-item {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .row-actions {
   display: flex;
   flex-wrap: wrap;
@@ -1012,22 +1027,42 @@
   background: var(--line);
 }
 
+/* As wide as the card below (same max-width per card size), in equal
+   columns, so the steps never stick out beyond it. */
 .steps {
   list-style: none;
+  width: 100%;
+  max-width: 420px;
   margin: 0;
   padding: 0;
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px 20px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
   font-size: 14px;
 }
 
+.steps-wide {
+  max-width: 460px;
+}
+
+.steps-xwide {
+  max-width: 640px;
+}
+
 .step {
+  min-width: 0;
   display: flex;
+  flex-direction: column;
   align-items: center;
   gap: 8px;
+  text-align: center;
+  line-height: 1.3;
   color: var(--muted);
+}
+
+.step-label {
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .step-number {
@@ -1052,6 +1087,33 @@
   background: var(--accent);
   color: var(--on-accent);
   font-weight: 700;
+}
+
+/* Not available (pairing a TV without an address): dimmed, dashed. */
+.step-disabled {
+  opacity: 0.5;
+}
+
+.step-disabled .step-number {
+  border-style: dashed;
+}
+
+/* On a phone only the current step's label shows; the others stay for
+   screen readers (like .sr-only). */
+@media (max-width: 479.98px) {
+  .step:not(.step-current) .step-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+  }
+
+  .step-current .step-label {
+    font-size: 13px;
+  }
 }
 
 .checkbox-row {

@@ -90,9 +90,9 @@ describe("FolderBrowser", () => {
 
   it("shows what the shown folder itself holds", async () => {
     const { user } = renderBrowser();
-    expect(await screen.findByText("4 folders · 0 video files here")).toBeTruthy();
+    expect(await screen.findByText("4 folders, 0 video files here")).toBeTruthy();
     await user.click(await screen.findByRole("button", { name: /^films/ }));
-    expect(await screen.findByText("1 folder · 3 video files here")).toBeTruthy();
+    expect(await screen.findByText("1 folder, 3 video files here")).toBeTruthy();
   });
 
   it("moves focus into the new listing and announces it after navigating", async () => {
@@ -154,7 +154,7 @@ describe("FolderBrowser", () => {
     // /media/media contains the library: not choosable itself.
     expect((screen.getByRole("button", { name: "Use this folder" }) as HTMLButtonElement).disabled).toBe(true);
     await user.click(screen.getByRole("button", { name: /^tv/ }));
-    await screen.findByText("0 folders · 4 video files here");
+    await screen.findByText("0 folders, 4 video files here");
     const useThis = screen.getByRole("button", { name: "Use this folder" }) as HTMLButtonElement;
     expect(useThis.disabled).toBe(false);
     await user.click(useThis);

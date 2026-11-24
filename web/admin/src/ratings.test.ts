@@ -86,6 +86,23 @@ describe("useRatingSystem", () => {
     expect(system()?.name).toBe("Kijkwijzer");
   });
 
+  it("asks for the rating systems once per session, the country each time", async () => {
+    const urls: string[] = [];
+    const inner = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      urls.push(url.replace("/admin/api/v1", ""));
+      return inner(url, init);
+    });
+    const system = useRatingSystem();
+    await vi.waitFor(() => expect(system()?.name).toBe("MPA"));
+    forgetSettings();
+    settings = { ratingCountry: "NL" };
+    useRatingSystem();
+    await vi.waitFor(() => expect(currentRatingSystem()?.name).toBe("Kijkwijzer"));
+    expect(urls.filter((u) => u === "/rating-systems")).toHaveLength(1);
+    expect(urls.filter((u) => u === "/settings")).toHaveLength(2);
+  });
+
   it("stays unknown when the country has no system", async () => {
     settings = { ratingCountry: "ZZ" };
     const system = useRatingSystem();

@@ -48,6 +48,11 @@ export function loadSettings(maxAgeMs = settingsMaxAgeMs): Promise<Settings> {
   return p;
 }
 
+/** The last settings known this session, however old (undefined if none). */
+export function cachedSettings(): Settings | undefined {
+  return cached?.settings;
+}
+
 /** Keeps what PUT /settings answered, for the next loadSettings. */
 export function storeSettings(settings: Settings): void {
   stores++;

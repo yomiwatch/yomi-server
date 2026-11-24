@@ -2,7 +2,7 @@
 // (GET /folders) to choose a library folder. It starts at `value` when that
 // is inside the media folder, else at the media folder itself.
 // Clicking a folder only opens it; the breadcrumb leads back up. The head
-// shows what the shown folder itself holds ("12 folders · 3 video files
+// shows what the shown folder itself holds ("12 folders, 3 video files
 // here") and "Use this folder", which chooses it (onChoose). That is
 // disabled ("In use") when the shown folder is, contains or is inside
 // another library (from GET /libraries; when that fails the server checks on
@@ -27,6 +27,7 @@ import { createSignal, createUniqueId, For, onCleanup, onMount, Show, untrack } 
 import { api, toApiError, type ApiError } from "../api/client";
 import type { Folder, FolderListing, Library } from "../api/types";
 import { errorText, t } from "../i18n";
+import { fetchQuery } from "../queries";
 import Button from "./Button";
 import ErrorText from "./ErrorText";
 import Icon from "./Icon";
@@ -96,7 +97,7 @@ function fetchListing(path: string | undefined, q: string): Promise<FolderListin
   return api<FolderListing>("GET", qs ? `/folders?${qs}` : "/folders");
 }
 
-/** "12 folders · 3 video files here". */
+/** "12 folders, 3 video files here". */
 function contentsText(l: FolderListing): string {
   return t("folders.contents", {
     folders: t("folders.subfolders", { count: l.subfolders, n: l.subfolders }),
@@ -196,7 +197,8 @@ export default function FolderBrowser(props: FolderBrowserProps) {
   }
 
   onMount(() => {
-    api<Library[]>("GET", "/libraries").then(
+    // Shared with the page (Libraries, the first-start step) when it asks too.
+    fetchQuery<Library[]>("/libraries").then(
       (libs) => setLibraryPaths(libs.map((l) => l.path)),
       // The server rejects an overlapping folder on save anyway.
       () => {},

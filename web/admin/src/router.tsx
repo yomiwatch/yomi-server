@@ -7,6 +7,7 @@ import Button from "./components/Button";
 import ErrorText from "./components/ErrorText";
 import Spinner from "./components/Spinner";
 import { errorText, t } from "./i18n";
+import { prefetchPage } from "./queries";
 import Account from "./pages/Account";
 import Administrators from "./pages/Administrators";
 import Devices from "./pages/Devices";
@@ -87,7 +88,11 @@ function Guard(props: RouteSectionProps) {
   const path = createMemo(() => appPath(location.pathname));
   const target = createMemo(() => guardTarget(auth(), path()));
 
-  onMount(() => void refreshAuth());
+  onMount(() => {
+    // The page's lists are asked for together with GET /session, not after it.
+    prefetchPage(path());
+    void refreshAuth();
+  });
 
   createEffect(() => {
     const to = target();

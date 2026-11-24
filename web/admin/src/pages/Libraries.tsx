@@ -19,7 +19,8 @@ import ConfirmDialog from "../components/ConfirmDialog";
 import ErrorText from "../components/ErrorText";
 import Icon from "../components/Icon";
 import LoadError from "../components/LoadError";
-import { ProgressBar, scanFraction, scanOf, scanText, type ScanView } from "../components/ScanProgress";
+import Meta from "../components/Meta";
+import { ProgressBar, scanFraction, scanOf, scanParts, type ScanView } from "../components/ScanProgress";
 import Spinner from "../components/Spinner";
 import AddLibraryDialog from "../dialogs/AddLibraryDialog";
 import EditTitleDialog from "../dialogs/EditTitleDialog";
@@ -27,6 +28,7 @@ import { toServerTime } from "../clock";
 import { libraryNamer, relativeTime } from "../events";
 import { createAction } from "../forms";
 import { errorText, hasKey, t, tParts } from "../i18n";
+import { cachedQuery, fetchQuery, registerPrefetch } from "../queries";
 import { useRatingSystem } from "../ratings";
 import { refreshStatus, useStatus } from "../status";
 import AppPage from "./AppPage";
@@ -35,6 +37,10 @@ import AppPage from "./AppPage";
 export const unratedPageSize = 50;
 // The server's maximum page size.
 const maxPageSize = 200;
+
+const unratedPath = (offset: number, limit: number) => `/items?unrated=true&offset=${offset}&limit=${limit}`;
+
+registerPrefetch("/libraries", ["/libraries", "/unmatched", unratedPath(0, unratedPageSize)]);
 
 // Fetches the first `want` items in pages of at most `maxPage`, de-duplicated
 // by id. It stops early on a short page or when the total is reached, and
@@ -177,16 +183,17 @@ function LibraryCard(props: CardProps) {
 
   const countText = () => t(`libraries.count.${props.library.kind}`, { count: props.library.itemCount });
 
-  const lastScanText = () => {
+  /** The count and the last scan, shown as separate elements. */
+  const lastScanParts = (): string[] => {
     const lib = props.library;
     const r = lib.lastScanResult;
     if (r && "error" in r) {
       const reason =
         r.error === "scan_stopped" ? t("library.scanStopped") : r.error !== "scan_failed" && hasKey(`errors.${r.error}`) ? t(`errors.${r.error}`) : t("library.scanFailed");
-      return `${countText()} · ${reason}`;
+      return [countText(), reason];
     }
-    if (!lib.lastScanAt) return `${countText()} · ${t("library.notScanned")}`;
-    return `${countText()} · ${t("libraries.lastScanned", { time: relativeTime(lib.lastScanAt, props.now) })}`;
+    if (!lib.lastScanAt) return [countText(), t("library.notScanned")];
+    return [countText(), t("libraries.lastScanned", { time: relativeTime(lib.lastScanAt, props.now) })];
   };
 
   const error = () => scan.error() ?? stop.error();
@@ -199,11 +206,11 @@ function LibraryCard(props: CardProps) {
           {props.name}
         </h2>
         <code class="lib-card-path">{props.library.path}</code>
-        <Show when={shownScan()} fallback={<span class="lib-card-state">{lastScanText()}</span>}>
+        <Show when={shownScan()} fallback={<Meta class="lib-card-state" parts={lastScanParts()} />}>
           {(s) => (
             <div class="lib-card-progress">
               <ProgressBar class="lib-card-bar" fraction={scanFraction(s())} />
-              <span class="lib-card-state">{scanText(s())}</span>
+              <Meta class="lib-card-state" parts={scanParts(s())} />
             </div>
           )}
         </Show>
@@ -269,11 +276,12 @@ export default function Libraries() {
     navigate(`${location.pathname}${qs ? `?${qs}` : ""}${location.hash}`, { replace: true, scroll: false, resolve: false });
   }
 
-  const [libraries, setLibraries] = createSignal<Library[]>();
+  // Kept from an earlier visit: shown at once, refreshed on mount.
+  const [libraries, setLibraries] = createSignal<Library[] | undefined>(cachedQuery<Library[]>("/libraries"));
   const [librariesError, setLibrariesError] = createSignal<ApiError>();
-  const [unmatched, setUnmatched] = createSignal<UnmatchedItem[]>();
+  const [unmatched, setUnmatched] = createSignal<UnmatchedItem[] | undefined>(cachedQuery<UnmatchedItem[]>("/unmatched"));
   const [unmatchedError, setUnmatchedError] = createSignal<ApiError>();
-  const [unrated, setUnrated] = createSignal<ItemPage>();
+  const [unrated, setUnrated] = createSignal<ItemPage | undefined>(cachedQuery<ItemPage>(unratedPath(0, unratedPageSize)));
   const [unratedError, setUnratedError] = createSignal<ApiError>();
   const [moreError, setMoreError] = createSignal<ApiError>();
   const [loadingMore, setLoadingMore] = createSignal(false);
@@ -303,7 +311,7 @@ export default function Libraries() {
     const v = version;
     const n = ++librariesSeq;
     try {
-      const ls = await api<Library[]>("GET", "/libraries");
+      const ls = await fetchQuery<Library[]>("/libraries");
       if (n !== librariesSeq) return;
       if (v === version) setLibraries(ls);
       setLibrariesError(undefined);
@@ -316,7 +324,7 @@ export default function Libraries() {
   async function loadUnmatched(): Promise<UnmatchedItem[] | undefined> {
     const n = ++unmatchedSeq;
     try {
-      const list = await api<UnmatchedItem[]>("GET", "/unmatched");
+      const list = await fetchQuery<UnmatchedItem[]>("/unmatched");
       if (n !== unmatchedSeq) return list;
       setUnmatched(list);
       setUnmatchedError(undefined);
@@ -336,7 +344,7 @@ export default function Libraries() {
       const result = await fetchPages(
         want,
         maxPageSize,
-        (offset, limit) => api<ItemPage>("GET", `/items?unrated=true&offset=${offset}&limit=${limit}`),
+        (offset, limit) => fetchQuery<ItemPage>(unratedPath(offset, limit)),
         () => v !== unratedVersion,
       );
       if (!result) return;
@@ -355,7 +363,7 @@ export default function Libraries() {
     setLoadingMore(true);
     setMoreError(undefined);
     try {
-      const page = await api<ItemPage>("GET", `/items?unrated=true&offset=${cur.items.length}&limit=${unratedPageSize}`);
+      const page = await api<ItemPage>("GET", unratedPath(cur.items.length, unratedPageSize));
       if (v === unratedVersion) {
         const seen = new Set(cur.items.map((i) => i.id));
         setUnrated({ items: [...cur.items, ...page.items.filter((i) => !seen.has(i.id))], total: page.total });

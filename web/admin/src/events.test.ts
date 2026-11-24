@@ -52,7 +52,7 @@ describe("eventText", () => {
   });
 
   it("devices, hardware and administrators", () => {
-    expect(eventText(ev("device_paired", { name: "Philips · Living room" }, { deviceId: 4 }), ctx).text).toBe("TV paired: Philips · Living room");
+    expect(eventText(ev("device_paired", { name: "Philips Living room" }, { deviceId: 4 }), ctx).text).toBe("TV paired: Philips Living room");
     expect(eventText(ev("device_removed", { name: "Bedroom" }), ctx).text).toBe("TV removed: Bedroom");
     expect(eventText(ev("hardware_tested", { kind: "qsv" }), ctx).text).toBe("Hardware tested: Intel Quick Sync");
     expect(eventText(ev("admin_added", { username: "anna" }), ctx).text).toBe("Administrator added: anna");

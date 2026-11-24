@@ -34,7 +34,7 @@ export const maxResults = 20;
 const fallbackRatings: Rating[] = [0, 6, 9, 12, 14, 16, 18];
 
 /**
- * "PG-13 · 13 years" / "G · all ages"; just "12 years" / "All ages" without
+ * "PG-13 (13 years)" / "G (all ages)"; just "12 years" / "All ages" without
  * a label or when the label is the age itself. An age without a label of
  * its own gets the nearest lower one.
  */
@@ -257,10 +257,9 @@ export default function EditTitleDialog(props: EditTitleDialogProps) {
         <div class="title-head-text">
           <span class="title-head-name">{shownTitle()}</span>
           <code class="title-head-path">{item.path}</code>
-          <span class="title-head-status">
-            {tmdbId() === null ? t("editTitle.noMatch") : t("editTitle.matched")}
+          <span class="title-head-status meta">
+            <span>{tmdbId() === null ? t("editTitle.noMatch") : t("editTitle.matched")}</span>
             <Show when={!searchOpen()}>
-              {" · "}
               <button type="button" class="link-button" onClick={openSearch}>
                 {tmdbId() === null ? t("editTitle.searchMatch") : t("editTitle.changeMatch")}
               </button>

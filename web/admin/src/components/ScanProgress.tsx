@@ -30,13 +30,16 @@ function num(n: number): string {
   return new Intl.NumberFormat(lang()).format(n);
 }
 
-/** E.g. "Looking for files · 1,204 found" or "Reading files · 120 of 400". */
-export function scanText(s: ScanView): string {
+/**
+ * The phase and, when known, the count: ["Looking for files", "1,204 found"]
+ * or ["Reading files", "120 of 400"]. Shown as separate elements (Meta).
+ */
+export function scanParts(s: ScanView): string[] {
   const phase = t(`scan.phase.${s.phase}`);
-  if (s.phase === "queued") return phase;
-  if (s.phase === "walking") return `${phase} · ${t("scan.found", { count: s.done, n: num(s.done) })}`;
-  if (s.total === null) return phase;
-  return `${phase} · ${t("scan.of", { done: num(s.done), total: num(s.total) })}`;
+  if (s.phase === "queued") return [phase];
+  if (s.phase === "walking") return [phase, t("scan.found", { count: s.done, n: num(s.done) })];
+  if (s.total === null) return [phase];
+  return [phase, t("scan.of", { done: num(s.done), total: num(s.total) })];
 }
 
 /** A progress bar: filled to `fraction`, or indeterminate for null. Decorative (the text says it). */
