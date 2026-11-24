@@ -419,12 +419,19 @@ keys, PINs and passwords are never logged. Paths under `/api/v1/stream/` and
 
 A request (admin or TV API) that takes longer than 500 ms is logged as `"msg":"slow
 request"` with its `route` (e.g. `GET /admin/api/v1/status`), `path`, `status` and `ms`;
-streams, subtitles and images are left out. `docker logs yomi-server 2>&1 | grep "slow
-request"` shows which page is slow.
+streams, subtitles and images are left out. Routes that are slow by design (setup, sign-in,
+password changes, new administrators, `POST /hardware/test`, starting playback, selecting a
+profile) are only logged beyond 10 s. `docker logs yomi-server 2>&1 | grep "slow request"`
+shows which page is slow.
 
 The database (`/config/yomi.db`) runs in WAL mode with one writer connection (migrations,
 scans, enrichment, every change) and four read-only connections for the admin pages, the
-TV catalogue and token checks, so reading never waits behind a scan that is writing.
+TV catalogue and token checks. The "last seen" times of sign-ins and TVs are written in the
+background, so a page that only reads does not wait behind a scan that is writing (signing
+out an expired session and every change still go through the writer). It uses
+`synchronous=NORMAL`: a commit does not wait for the disk, which matters on Unraid's array;
+the trade-off is that a power cut can lose the last few seconds of changes, never the
+database itself.
 
 ## API overview
 
@@ -612,8 +619,10 @@ previous result stays). `lastScanResult` is `{added, updated, removed, problems}
 - `now` is the server time (RFC 3339, UTC), so the UI shows relative times against the
   server's clock (`GET /events` has it too).
 - `counts` are playable titles for the whole server (no age limits): movies with a usable
-  file, series with at least one such episode, and such episodes (once they are 5 seconds
-  old, a status answers with them and counts again in the background).
+  file, series with at least one such episode, and such episodes. Once they are 5 seconds
+  old, a status answers with them and counts again in the background, so the first status
+  after a quiet while can show counts that are older than 5 seconds; the next one has the
+  fresh ones. Only the very first status after a start waits for the count.
 - `GET /status` never waits for the disk: the free space of the transcode folder is checked
   in the background at most every 30 seconds, so `transcode_dir_full` appears (and goes
   away) with the status after that check.

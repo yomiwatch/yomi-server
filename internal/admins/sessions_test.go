@@ -63,6 +63,7 @@ func TestSessionExpiry(t *testing.T) {
 	} else if !sess.LastSeenAt.Equal(c.now()) {
 		t.Fatalf("last seen = %v, want %v", sess.LastSeenAt, c.now())
 	}
+	s.WaitTouches()      // last_seen_at is written in the background
 	c.advance(time.Hour) // 12 h after creation, 1 h after last use
 	if _, _, err := s.SessionAdmin(ctx, unused); !errors.Is(err, ErrNoSession) {
 		t.Fatalf("unused at 12 h: err = %v", err)
