@@ -117,3 +117,27 @@ func TestPlayAgeLimitSetDuringStart(t *testing.T) {
 		t.Fatalf("%d play records left", n)
 	}
 }
+
+func TestServerProfilesCarryMaxAge(t *testing.T) {
+	e := newEnv(t)
+	limited := e.profile("Kid")
+	free := e.profile("Adult")
+	e.limit(limited, 12)
+	devTok := e.pair("TV")
+	w := e.do(e.tv, "GET", "/api/v1/server", nil, withBearer(devTok))
+	wantStatus(t, w, 200)
+	body := decodeBody[struct {
+		Profiles []map[string]any `json:"profiles"`
+	}](t, w)
+	got := map[int64]any{}
+	for _, p := range body.Profiles {
+		v, ok := p["maxAge"]
+		if !ok {
+			t.Fatalf("profile without maxAge: %v", p)
+		}
+		got[int64(p["id"].(float64))] = v
+	}
+	if got[limited] != float64(12) || got[free] != nil || len(got) != 2 {
+		t.Fatalf("maxAge = %v", got)
+	}
+}

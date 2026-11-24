@@ -330,7 +330,7 @@ be checked on the real server:
 
 | Path in the container | Content |
 |-----------------------|---------|
-| `/config`    | database `yomi.db`, server key, certificates, images |
+| `/config`    | database `yomi.db`, server key, certificates, images (with their resized WebP versions) |
 | `/media`     | libraries (read-only); library folders must be inside it |
 | `/transcode` | temporary HLS sessions and subtitles; emptied at every start |
 
@@ -454,7 +454,7 @@ never with cookies.
 |---------|-------|---------|
 | `POST /devices/request` `{deviceName}` | – | local pairing code `{code, expiresAt}` |
 | `POST /devices/exchange` `{code, deviceName}` | – | approved code → `{deviceToken}` (`yd_…`) |
-| `GET /server` | device | `{name, version, profiles}`: the profiles of the TV's household only (see [Households](#households-and-age-limits)); each has `maxAge` |
+| `GET /server` | device | `{name, version, profiles}`: the profiles of the TV's household only (see [Households](#households-and-age-limits)), each `{id, name, color, hasPin, maxAge}`; `maxAge` is the profile's age limit (an age of [Age ratings](#age-ratings), 0–18) or `null` (no limit) |
 | `POST /profiles/{id}/select` `{pin}` | device | → `{sessionToken}` (`ys_…`); at most 5 PIN attempts per minute |
 | `PUT /capabilities` | device | what the TV can play |
 | `GET /home` | session | rows `{continueWatching, recentlyAdded}` |
@@ -463,13 +463,38 @@ never with cookies.
 | `GET /search?q=` | session | search by title `{items}` |
 | `GET /favorites`, `PUT/DELETE /favorites/{id}` | session | favourites (movies and series) |
 | `PUT /progress/{itemId}` `{positionS, durationS, sessionId?}` | session | progress (watched from 90 %); with `sessionId` also a keepalive for that session |
-| `POST /play` `{itemId, startSeconds, audioIndex, subtitleIndex}` | session | starts an HLS session → `playlistUrl`, decision, subtitles |
+| `POST /play` `{itemId, startSeconds, audioIndex, subtitleIndex}` | session | starts an HLS session → `{sessionId, playlistUrl, startSeconds, actualStartSeconds, durationS, decision, subtitles}`; `actualStartSeconds` is where the stream really starts, in title time (see below) |
 | `POST /play/{session}/failed` `{stage: "video"\|"audio"}` | session | playback failed (omit `stage` = both); 204, or 409 if there is no heavier step |
 | `POST /play/{session}/keepalive` | session | keep the session alive (204, 404 if it has already stopped) |
 | `DELETE /play/{session}` | session | stop the session |
 | `GET /stream/{token}/{session}/{file}` | in the path | playlist and fMP4 segments (4 s) |
 | `GET /subtitles/{fileId}/{name}` | in the path | subtitle as WebVTT |
-| `GET /images/{key}` | – | poster, backdrop, logo, still |
+| `GET /images/{key}?w=<width>` | – | poster, backdrop, logo, still; without `w` the original, with `w` a resized WebP (see below) |
+
+Images: with `w`, `GET /images/{key}` serves a resized WebP version (`Content-Type:
+image/webp`, same caching and security headers as the original). The server makes each
+version once, in the background at the lowest priority, soon after it downloads an image
+from TMDB, with quality 80; logos keep their transparency. A source narrower than a width
+is never upscaled (that version keeps the source size).
+
+| Kind | Widths (`w`) | Downloaded from TMDB at |
+|------|--------------|-------------------------|
+| backdrop | `1920`, `960` | `original` |
+| poster | `248` | `w780` |
+| logo | `640`, `300` | `original` |
+| still | `960` | `original` |
+
+A `w` without a version of exactly that width gets the nearest larger version of that
+image. If there is none (yet), the original is served with `Cache-Control: max-age=300`
+instead of a day, so the WebP is picked up once it exists; that is also the answer for
+SVG logos, which get no WebP versions, and for a `w` above the largest width. A `w` that is
+not a positive whole number is ignored (the original, cached for a day). Images from
+before an upgrade get their versions in a first background pass about two minutes after
+startup. An image that fails to resize keeps being served as the original and is tried
+again after a restart. This needs an ffmpeg with the `libwebp` encoder (the Docker image
+has one); without it the originals are served. An image over 25 MiB is skipped when
+matching: the title is matched without it, and keeps the image it had if it was already
+matched to the same TMDB title.
 
 Age limits: for a session whose profile has `maxAge`, titles without a rating or above the
 limit are left out of every list and `GET /items/{id}` answers `404 item_not_found` for
@@ -496,6 +521,18 @@ already finished (the playlist then has `#EXT-X-ENDLIST` and the player fetches 
 more). **The app sends `POST /play/{session}/keepalive` every 30 s while the player is
 paused** (or `PUT /progress` with `sessionId`). Seeking outside the part already made is
 done with a new `POST /play` with `startSeconds`.
+
+Start position: `startSeconds` in the response echoes the request; `actualStartSeconds` is
+the title time (seconds, never negative) where stream time 0 really is. A video transcode
+starts exactly at `startSeconds`, and `startSeconds` 0 always gives 0. When the video is
+copied (`method` `remux` or `audio`), ffmpeg starts the video at a keyframe: in MKV and MP4
+the one before `startSeconds` (up to one keyframe interval earlier); in containers without
+an index (MPEG-TS) the stream starts about at `startSeconds` and the first keyframe can
+follow a few seconds into it. The server measures this: it finds that keyframe in the
+file and its time in the first segment. If that fails or takes longer than 3 s,
+`actualStartSeconds` equals `startSeconds`. The app maps stream time 0 to
+`actualStartSeconds` for the timeline, the progress it reports, subtitle cue offsets and
+its "is this seek inside the part already made" check.
 
 `POST /play` returns `503` (`transcoder_busy`) with too many video transcodes, `507`
 (`transcode_dir_full`) if the transcode folder has less than 2 GiB free, `502`

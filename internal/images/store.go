@@ -32,10 +32,13 @@ var contentTypes = map[string]string{
 	"image/svg+xml": ".svg",
 }
 
-// Store keeps images in Dir as <key>.<ext>.
+// Store keeps images in Dir as <key>.<ext>, and their resized WebP
+// versions (see Widths) as <key>.w<width>.webp.
 type Store struct {
 	Dir    string
 	Client *http.Client
+	// Resizer makes the resized versions (MakeVariants); nil: none are made.
+	Resizer Resizer
 }
 
 // New returns a Store that keeps images in dir.
@@ -43,7 +46,11 @@ func New(dir string) *Store {
 	return &Store{Dir: dir, Client: &http.Client{Timeout: 30 * time.Second}}
 }
 
-// Fetch downloads the image at rawURL and returns the new key.
+// ErrTooLarge means the image is larger than the maximum size (25 MiB).
+var ErrTooLarge = errors.New("image too large")
+
+// Fetch downloads the image at rawURL and returns the new key. It only
+// downloads: the resized versions are made later (MakeVariants).
 func (s *Store) Fetch(ctx context.Context, rawURL string) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
@@ -81,7 +88,7 @@ func (s *Store) Fetch(ctx context.Context, rawURL string) (string, error) {
 		return "", fmt.Errorf("store image: %w", err)
 	}
 	if n > maxSize {
-		return "", errors.New("image too large")
+		return "", ErrTooLarge
 	}
 	if err := os.Rename(tmp.Name(), filepath.Join(s.Dir, key+ext)); err != nil {
 		return "", fmt.Errorf("store image: %w", err)
@@ -103,11 +110,16 @@ func (s *Store) Path(key string) (string, bool) {
 	return "", false
 }
 
-// Remove deletes the image for key (if it exists).
+// Remove deletes the image for key (if it exists) and its resized versions.
+// The image goes first, see makeVariant.
 func (s *Store) Remove(key string) {
+	if !validKey(key) {
+		return
+	}
 	if p, ok := s.Path(key); ok {
 		os.Remove(p)
 	}
+	s.removeVariants(key)
 }
 
 func extFor(rawURL, contentType string) string {

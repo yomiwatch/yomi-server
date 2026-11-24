@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -121,11 +122,12 @@ type profileJSON struct {
 	Name   string `json:"name"`
 	Color  string `json:"color"`
 	HasPin bool   `json:"hasPin"`
+	MaxAge *int   `json:"maxAge"` // age limit (an age of the rating systems, 0-18); null: no limit
 }
 
 // profiles returns the profiles of a household, as the TV sees them.
 func (a *API) profiles(ctx context.Context, householdID int64) ([]profileJSON, error) {
-	rows, err := a.rd.QueryContext(ctx, `SELECT id, name, color, pin_hash IS NOT NULL FROM profiles
+	rows, err := a.rd.QueryContext(ctx, `SELECT id, name, color, pin_hash IS NOT NULL, max_age FROM profiles
 		WHERE household_id = ? ORDER BY id`, householdID)
 	if err != nil {
 		return nil, err
@@ -134,8 +136,13 @@ func (a *API) profiles(ctx context.Context, householdID int64) ([]profileJSON, e
 	out := []profileJSON{}
 	for rows.Next() {
 		var p profileJSON
-		if err := rows.Scan(&p.ID, &p.Name, &p.Color, &p.HasPin); err != nil {
+		var maxAge sql.NullInt64
+		if err := rows.Scan(&p.ID, &p.Name, &p.Color, &p.HasPin, &maxAge); err != nil {
 			return nil, err
+		}
+		if maxAge.Valid {
+			v := int(maxAge.Int64)
+			p.MaxAge = &v
 		}
 		out = append(out, p)
 	}

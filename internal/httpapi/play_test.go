@@ -1,10 +1,17 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	"math"
 	"net/http"
+	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/yomiwatch/yomi-server/internal/play"
 )
@@ -13,8 +20,10 @@ type playResp struct {
 	SessionID    string  `json:"sessionId"`
 	PlaylistURL  string  `json:"playlistUrl"`
 	StartSeconds float64 `json:"startSeconds"`
-	DurationS    float64 `json:"durationS"`
-	Decision     struct {
+	// ActualStart is a pointer so a missing field fails the tests.
+	ActualStart *float64 `json:"actualStartSeconds"`
+	DurationS   float64  `json:"durationS"`
+	Decision    struct {
 		Method     string `json:"method"`
 		VideoCodec string `json:"videoCodec"`
 		AudioCodec string `json:"audioCodec"`
@@ -231,5 +240,122 @@ func TestPlayWarningsHaveCodes(t *testing.T) {
 	}](t, w)
 	if ws := p.Decision.Warnings; len(ws) != 1 || ws[0].Code != "subtitle_track_missing" || ws[0].Message == "" {
 		t.Fatalf("warnings = %+v", ws)
+	}
+}
+
+// fakeStartProbe answers SourceKeyframe and OutputKeyframe.
+type fakeStartProbe struct {
+	mu          sync.Mutex
+	source      float64
+	output      float64
+	sourceErr   error
+	sourceDelay time.Duration
+	sourceCalls []string
+	outputCalls []string
+}
+
+func (f *fakeStartProbe) SourceKeyframe(ctx context.Context, path string, t float64) (float64, error) {
+	f.mu.Lock()
+	f.sourceCalls = append(f.sourceCalls, fmt.Sprintf("%s@%v", path, t))
+	d, v, err := f.sourceDelay, f.source, f.sourceErr
+	f.mu.Unlock()
+	if d > 0 {
+		select {
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		case <-time.After(d):
+		}
+	}
+	return v, err
+}
+
+func (f *fakeStartProbe) OutputKeyframe(_ context.Context, initPath, segPath string) (float64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.outputCalls = append(f.outputCalls, filepath.Base(initPath)+"+"+filepath.Base(segPath))
+	return f.output, nil
+}
+
+func (f *fakeStartProbe) calls() (src, out []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.sourceCalls), slices.Clone(f.outputCalls)
+}
+
+func (f *fakeStartProbe) reset() {
+	f.mu.Lock()
+	f.sourceCalls, f.outputCalls = nil, nil
+	f.mu.Unlock()
+}
+
+func TestPlayActualStartSeconds(t *testing.T) {
+	fp := &fakeStartProbe{source: 750.25, output: 0.08}
+	e := newEnv(t, func(c *Config) { c.StartProbe = fp })
+	_, sesTok, _ := e.tvSession()
+	item, _ := e.movie("Alpha", probeH264, "")
+
+	// Remux: stream time 0 is the source keyframe minus where it is in the stream.
+	p := e.play(sesTok, item, 754.5)
+	if p.StartSeconds != 754.5 || p.ActualStart == nil || math.Abs(*p.ActualStart-750.17) > 1e-9 {
+		t.Fatalf("remux: startSeconds %v, actualStartSeconds %v", p.StartSeconds, p.ActualStart)
+	}
+	if src, out := fp.calls(); !slices.Equal(src, []string{"/media/movies/Alpha.mkv@754.5"}) || !slices.Equal(out, []string{"init.mp4+seg0.m4s"}) {
+		t.Fatalf("calls %v %v", src, out)
+	}
+
+	// From the beginning: 0, without looking anything up.
+	fp.reset()
+	if p := e.play(sesTok, item, 0); p.ActualStart == nil || *p.ActualStart != 0 {
+		t.Fatalf("start 0: actual %v", p.ActualStart)
+	}
+	if src, out := fp.calls(); len(src)+len(out) != 0 {
+		t.Fatalf("start 0 looked up %v %v", src, out)
+	}
+
+	// Lookup failed: the requested start.
+	fp.sourceErr = errors.New("ffprobe failed")
+	if p := e.play(sesTok, item, 754.5); p.ActualStart == nil || *p.ActualStart != 754.5 {
+		t.Fatalf("lookup failed: actual %v", p.ActualStart)
+	}
+	fp.sourceErr = nil
+
+	// Lookup too slow: bounded, then the requested start.
+	fp.sourceDelay = time.Minute
+	begin := time.Now()
+	if p := e.play(sesTok, item, 754.5); p.ActualStart == nil || *p.ActualStart != 754.5 {
+		t.Fatalf("slow lookup: actual %v", p.ActualStart)
+	}
+	if took := time.Since(begin); took > startProbeTimeout+2*time.Second {
+		t.Fatalf("slow lookup took %v", took)
+	}
+	fp.sourceDelay = 0
+
+	// Video transcode (burning in PGS): ffmpeg decodes up to startSeconds.
+	fp.reset()
+	w := e.do(e.tv, "POST", "/api/v1/play", map[string]any{"itemId": item, "startSeconds": 754.5, "subtitleIndex": 3}, withBearer(sesTok))
+	wantStatus(t, w, 200)
+	p = decodeBody[playResp](t, w)
+	if p.Decision.Method != "video" || p.ActualStart == nil || *p.ActualStart != 754.5 {
+		t.Fatalf("transcode: method %s, actual %v", p.Decision.Method, p.ActualStart)
+	}
+	if src, out := fp.calls(); len(src)+len(out) != 0 {
+		t.Fatalf("transcode looked up %v %v", src, out)
+	}
+}
+
+// The source lookup runs while ffmpeg starts, not after it.
+func TestPlayStartProbeRunsConcurrently(t *testing.T) {
+	fp := &fakeStartProbe{source: 10, output: 0}
+	e := newEnv(t, func(c *Config) { c.StartProbe = fp })
+	_, sesTok, _ := e.tvSession()
+	item, _ := e.movie("Alpha", probeH264, "")
+	var during []string
+	e.player.startHook = func() {
+		time.Sleep(200 * time.Millisecond) // ffmpeg starting
+		during, _ = fp.calls()
+	}
+	e.play(sesTok, item, 12)
+	if len(during) != 1 {
+		t.Fatalf("source lookup not started before the stream was ready: %v", during)
 	}
 }

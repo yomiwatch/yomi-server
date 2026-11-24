@@ -334,7 +334,7 @@ func TestImagesHeaders(t *testing.T) {
 	os.WriteFile(filepath.Join(e.images, svg+".svg"), []byte(`<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`), 0o644)
 
 	for key, ct := range map[string]string{jpg: "image/jpeg", svg: "image/svg+xml"} {
-		w := e.do(e.tv, "GET", "/api/v1/images/"+key+"?size=w780", nil)
+		w := e.do(e.tv, "GET", "/api/v1/images/"+key, nil)
 		wantStatus(t, w, 200)
 		h := w.Header()
 		if h.Get("Content-Type") != ct || h.Get("X-Content-Type-Options") != "nosniff" ||
@@ -344,6 +344,52 @@ func TestImagesHeaders(t *testing.T) {
 		}
 	}
 	w := e.do(e.tv, "GET", "/api/v1/images/"+strings.Repeat("c", 32), nil)
+	wantStatus(t, w, http.StatusNotFound)
+	wantError(t, w, "image_not_found")
+}
+
+func TestImagesWidthServesWebP(t *testing.T) {
+	e := newEnv(t)
+	key := strings.Repeat("a", 32)
+	svg := strings.Repeat("b", 32)
+	for name, body := range map[string]string{
+		key + ".jpg": "original", key + ".w960.webp": "webp960", key + ".w1920.webp": "webp1920",
+		svg + ".svg": "<svg/>",
+	} {
+		os.WriteFile(filepath.Join(e.images, name), []byte(body), 0o644)
+	}
+	const day, short = "max-age=86400", "max-age=300"
+	for _, c := range []struct {
+		query, body, ct, cache string
+	}{
+		{"", "original", "image/jpeg", day},
+		{"?w=960", "webp960", "image/webp", day},
+		{"?w=1920", "webp1920", "image/webp", day},
+		{"?w=360", "webp960", "image/webp", day},   // nearest larger
+		{"?w=1000", "webp1920", "image/webp", day}, // nearest larger
+		// No larger version (or not made yet): the original, cached
+		// briefly, so the WebP is picked up once it exists.
+		{"?w=3840", "original", "image/jpeg", short},
+		{"?w=abc", "original", "image/jpeg", day}, // not a width
+		{"?w=0", "original", "image/jpeg", day},
+		{"?w=-5", "original", "image/jpeg", day},
+	} {
+		w := e.do(e.tv, "GET", "/api/v1/images/"+key+c.query, nil)
+		wantStatus(t, w, 200)
+		h := w.Header()
+		if w.Body.String() != c.body || h.Get("Content-Type") != c.ct || h.Get("X-Content-Type-Options") != "nosniff" ||
+			h.Get("Content-Security-Policy") != "sandbox" || h.Get("Cache-Control") != c.cache {
+			t.Errorf("%q: body %q, headers %v", c.query, w.Body, h)
+		}
+	}
+	// An SVG has no WebP versions: always the original.
+	w := e.do(e.tv, "GET", "/api/v1/images/"+svg+"?w=300", nil)
+	wantStatus(t, w, 200)
+	if w.Header().Get("Content-Type") != "image/svg+xml" {
+		t.Fatalf("svg: %v", w.Header())
+	}
+	// An unknown key stays 404, also with a width.
+	w = e.do(e.tv, "GET", "/api/v1/images/"+strings.Repeat("c", 32)+"?w=960", nil)
 	wantStatus(t, w, http.StatusNotFound)
 	wantError(t, w, "image_not_found")
 }

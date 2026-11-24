@@ -167,9 +167,14 @@ func run(cfg config.Config, log *slog.Logger) error {
 	}
 
 	imgStore := images.New(filepath.Join(cfg.ConfigDir, "images"))
+	// The TV gets resized WebP versions of the images; variantWorker makes them.
+	imgStore.Resizer = images.FFmpeg{Path: cfg.FFmpeg}
 	var api *httpapi.API // the key function is only called after New
 	tmdbClient := tmdb.New(func() string { return api.TMDBKey() }, "", "")
 	matcher := tmdb.NewMatcher(database, tmdbClient, imgStore)
+	matcher.SetLogger(log)
+	variantWorker := tmdb.NewVariantWorker(database, imgStore, log)
+	matcher.OnImages(variantWorker.Nudge)
 	scanner := scan.New(database, func(ctx context.Context, path string) (probe.Info, []byte, error) {
 		return probe.Run(ctx, cfg.FFprobe, path)
 	}, time.Now)
@@ -177,7 +182,7 @@ func run(cfg config.Config, log *slog.Logger) error {
 	api = httpapi.New(httpapi.Config{
 		DB: database, ReadDB: readDB, Auth: authSvc, Player: httpapi.NewManagerPlayer(mgr), Connect: addr,
 		Scanner: scanner, Matcher: matcher, Search: tmdbClient, Images: imgStore, Events: eventLog,
-		Hardware: storedHW, HardwarePending: true, TranscodeDir: cfg.TranscodeDir,
+		StartProbe: probe.Starts{FFprobe: cfg.FFprobe}, Hardware: storedHW, HardwarePending: true, TranscodeDir: cfg.TranscodeDir,
 		MaxTranscodesEnv: envMaxTranscodes(cfg.MaxTranscodes),
 		RetestHardware: func(ctx context.Context) hw.Hardware {
 			return hw.Detect(ctx, cfg.FFmpeg, hw.DefaultRunner)
@@ -239,6 +244,13 @@ func run(cfg config.Config, log *slog.Logger) error {
 		log.Info("hardware", "kind", hardware.Kind, "device", hardware.Device, "h264", hardware.H264,
 			"hevc", hardware.HEVC, "tonemap", hardware.Tonemap, "speed4K", hardware.Speed4K)
 	})
+
+	// Resized WebP versions of the images, in the background at the lowest
+	// priority: a first sweep (images downloaded before this version, or
+	// left over from the last run) two minutes after startup, so the
+	// startup scan and hardware test usually go first; then after every
+	// round that downloaded images.
+	bg.Go(func() { variantWorker.Run(ctx, 2*time.Minute) })
 
 	// Through api, so loop scans can be stopped and their outcome is stored.
 	bg.Go(func() { scanLoop(ctx, database, api, matcher, eventLog, scanInterval, log) })

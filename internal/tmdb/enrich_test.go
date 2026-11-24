@@ -41,7 +41,8 @@ func newMenv(t *testing.T) *menv {
 	f := newFakeTMDB(t)
 	img := newImgServer(t)
 	store := images.New(t.TempDir())
-	return &menv{t: t, db: d, fake: f, img: img, store: store, lib: lib, m: NewMatcher(d, newTestClient(f, img), store)}
+	m := NewMatcher(d, newTestClient(f, img), store)
+	return &menv{t: t, db: d, fake: f, img: img, store: store, lib: lib, m: m}
 }
 
 func (e *menv) insert(kind string, parent any, title string, year, season, episode any, status string) int64 {
@@ -122,7 +123,7 @@ func TestMovieMatchedAndEnriched(t *testing.T) {
 	}
 	e.image(it.poster, "/w780/poster.jpg")
 	e.image(it.backdrop, "/original/backdrop.jpg")
-	e.image(it.logo, "/w500/logo-nl.png")
+	e.image(it.logo, "/original/logo-nl.png")
 	if q := e.fake.last("/search/movie").URL.Query(); q.Get("query") != "Inception" || q.Get("year") != "2010" {
 		t.Fatalf("search %v", q)
 	}
@@ -242,7 +243,7 @@ func TestSeriesWithSeasonAndEpisodes(t *testing.T) {
 	}
 	e.image(s.poster, "/w780/tvposter.jpg")
 	e.image(s.backdrop, "/original/tvbackdrop.jpg")
-	e.image(s.logo, "/w500/tvlogo.png")
+	e.image(s.logo, "/original/tvlogo.png")
 	if q := e.fake.last("/search/tv").URL.Query(); q.Get("query") != "Game of Thrones" || q.Get("first_air_date_year") != "2011" {
 		t.Fatalf("search %v", q)
 	}
@@ -258,8 +259,8 @@ func TestSeriesWithSeasonAndEpisodes(t *testing.T) {
 	if a2.tmdbID.Int64 != 63057 || a2.title != "NL The Kingsroad" || a2.overview != "EN 2" || a2.status != "problem" {
 		t.Fatalf("episode 2 %+v", a2)
 	}
-	e.image(a1.still, "/w780/still1.jpg")
-	e.image(a2.still, "/w780/still2.jpg")
+	e.image(a1.still, "/original/still1.jpg")
+	e.image(a2.still, "/original/still2.jpg")
 
 	// A new episode of an already matched series is filled in on the next round.
 	e.fake.set("/tv/1399/season/1", "nl-NL", map[string]any{"id": 3624, "name": "Season 1", "season_number": 1, "episodes": []map[string]any{
@@ -389,7 +390,7 @@ func TestImageSizesRequested(t *testing.T) {
 	e.insert("movie", nil, "Inception", 2010, nil, nil, "ok")
 	e.enrich(false)
 	got := e.img.requested()
-	for _, want := range []string{"/w780/poster.jpg", "/original/backdrop.jpg", "/w500/logo-nl.png"} {
+	for _, want := range []string{"/w780/poster.jpg", "/original/backdrop.jpg", "/original/logo-nl.png"} {
 		if !slices.Contains(got, want) {
 			t.Errorf("%s not requested: %v", want, got)
 		}
