@@ -106,7 +106,7 @@ func (a *API) deviceExchange(w http.ResponseWriter, r *http.Request) {
 	if id, err := a.auth.AuthenticateToken(r.Context(), tok); err == nil {
 		a.db.ExecContext(r.Context(), `UPDATE devices SET name = ? WHERE id = ? AND name = ''`, defaultDeviceName, id.DeviceID)
 		var name string
-		if err := a.db.QueryRowContext(r.Context(), `SELECT name FROM devices WHERE id = ?`, id.DeviceID).Scan(&name); err != nil {
+		if err := a.rd.QueryRowContext(r.Context(), `SELECT name FROM devices WHERE id = ?`, id.DeviceID).Scan(&name); err != nil {
 			a.log.Warn("reading the paired device failed", "err", err)
 		} else {
 			dev := id.DeviceID
@@ -125,7 +125,7 @@ type profileJSON struct {
 
 // profiles returns the profiles of a household, as the TV sees them.
 func (a *API) profiles(ctx context.Context, householdID int64) ([]profileJSON, error) {
-	rows, err := a.db.QueryContext(ctx, `SELECT id, name, color, pin_hash IS NOT NULL FROM profiles
+	rows, err := a.rd.QueryContext(ctx, `SELECT id, name, color, pin_hash IS NOT NULL FROM profiles
 		WHERE household_id = ? ORDER BY id`, householdID)
 	if err != nil {
 		return nil, err
@@ -267,7 +267,7 @@ func (a *API) putCapabilities(w http.ResponseWriter, r *http.Request) {
 // from the TV trial.
 func (a *API) deviceCapabilities(ctx context.Context, deviceID int64) play.Capabilities {
 	var s string
-	a.db.QueryRowContext(ctx, `SELECT capabilities_json FROM devices WHERE id = ?`, deviceID).Scan(&s)
+	a.rd.QueryRowContext(ctx, `SELECT capabilities_json FROM devices WHERE id = ?`, deviceID).Scan(&s)
 	var c capsJSON
 	if s == "" || json.Unmarshal([]byte(s), &c) != nil {
 		return play.DefaultCapabilities()

@@ -59,6 +59,7 @@ var (
 // Service manages devices, pairing codes, profile sessions and PINs.
 type Service struct {
 	db  *sql.DB
+	rd  *sql.DB // token lookups; db unless SetReader
 	now func() time.Time
 
 	exchangeTries *limiter // per IP
@@ -72,9 +73,19 @@ func New(db *sql.DB, now func() time.Time) *Service {
 	}
 	return &Service{
 		db:            db,
+		rd:            db,
 		now:           now,
 		exchangeTries: newLimiter(),
 		pinFailures:   newLimiter(),
+	}
+}
+
+// SetReader makes the service look up tokens read through r (read-only connections, see
+// db.OpenReader), so its reads do not wait behind the single writer
+// connection. nil keeps reading through the writer.
+func (s *Service) SetReader(r *sql.DB) {
+	if r != nil {
+		s.rd = r
 	}
 }
 

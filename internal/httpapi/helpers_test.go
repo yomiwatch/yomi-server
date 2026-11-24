@@ -353,13 +353,22 @@ type env struct {
 
 func newEnv(t *testing.T, opts ...func(*Config)) *env {
 	t.Helper()
-	d, err := db.Open(":memory:")
+	// A file, as in production: one writer connection plus read-only
+	// connections, so every test also covers which handle reads go to.
+	dbPath := filepath.Join(t.TempDir(), "yomi.db")
+	d, err := db.Open(dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { d.Close() })
+	rd, err := db.OpenReader(dbPath, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { rd.Close() })
 	c := &clock{t: time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)}
 	a := auth.New(d, c.now)
+	a.SetReader(rd)
 	// Resolved, so path checks behave the same where the temp dir is a
 	// symlink (macOS: /var -> /private/var).
 	media, err := filepath.EvalSymlinks(t.TempDir())
@@ -375,7 +384,7 @@ func newEnv(t *testing.T, opts ...func(*Config)) *env {
 		media: media, images: t.TempDir(),
 	}
 	cfg := Config{
-		DB: d, Auth: a, Player: e.player, Connect: e.connect, Scanner: e.scanner, Matcher: e.matcher,
+		DB: d, ReadDB: rd, Auth: a, Player: e.player, Connect: e.connect, Scanner: e.scanner, Matcher: e.matcher,
 		Images:   fakeImages{e.images},
 		Hardware: hw.Hardware{Kind: "cpu", H264: true},
 		RetestHardware: func(ctx context.Context) hw.Hardware {

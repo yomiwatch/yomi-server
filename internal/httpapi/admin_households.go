@@ -30,7 +30,7 @@ const householdSelect = `SELECT h.id, h.name,
 	FROM households h`
 
 func (a *API) households(ctx context.Context, where string, args ...any) ([]householdJSON, error) {
-	rows, err := a.db.QueryContext(ctx, householdSelect+" "+where+" ORDER BY h.id", args...)
+	rows, err := a.rd.QueryContext(ctx, householdSelect+" "+where+" ORDER BY h.id", args...)
 	if err != nil {
 		return nil, err
 	}
@@ -172,7 +172,7 @@ func (a *API) resolveHousehold(w http.ResponseWriter, ctx context.Context, id *i
 		return a.householdExists(w, ctx, *id)
 	}
 	var n, only int64
-	if err := a.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(MIN(id), 0) FROM households`).Scan(&n, &only); err != nil {
+	if err := a.rd.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(MIN(id), 0) FROM households`).Scan(&n, &only); err != nil {
 		a.internal(w, err)
 		return 0, false
 	}
@@ -186,7 +186,7 @@ func (a *API) resolveHousehold(w http.ResponseWriter, ctx context.Context, id *i
 // householdExists writes a 404 if household id does not exist.
 func (a *API) householdExists(w http.ResponseWriter, ctx context.Context, id int64) (int64, bool) {
 	var one int
-	err := a.db.QueryRowContext(ctx, `SELECT 1 FROM households WHERE id = ?`, id).Scan(&one)
+	err := a.rd.QueryRowContext(ctx, `SELECT 1 FROM households WHERE id = ?`, id).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, apierr.CodeHouseholdNotFound, "household not found")
 		return 0, false
@@ -212,7 +212,7 @@ func (a *API) stopDisallowedPlays(ctx context.Context) {
 	a.mu.Unlock()
 	for _, rec := range recs {
 		var same bool
-		err := a.db.QueryRowContext(ctx, `SELECT d.household_id = p.household_id FROM devices d, profiles p
+		err := a.rd.QueryRowContext(ctx, `SELECT d.household_id = p.household_id FROM devices d, profiles p
 			WHERE d.id = ? AND p.id = ?`, rec.deviceID, rec.profileID).Scan(&same)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			a.log.Warn("checking playback household failed", "err", err)

@@ -41,6 +41,7 @@ const (
 // Catalog answers questions about the library.
 type Catalog struct {
 	db  *sql.DB
+	rd  *sql.DB // reads; db unless SetReader
 	now func() time.Time
 	// ImageURL turns an image key into a URL ("" stays "").
 	ImageURL func(key string) string
@@ -51,7 +52,16 @@ func New(db *sql.DB, now func() time.Time) *Catalog {
 	if now == nil {
 		now = time.Now
 	}
-	return &Catalog{db: db, now: now, ImageURL: func(k string) string { return "/api/v1/images/" + k }}
+	return &Catalog{db: db, rd: db, now: now, ImageURL: func(k string) string { return "/api/v1/images/" + k }}
+}
+
+// SetReader makes the catalogue read through r (read-only connections, see
+// db.OpenReader), so its reads do not wait behind the single writer
+// connection. nil keeps reading through the writer.
+func (c *Catalog) SetReader(r *sql.DB) {
+	if r != nil {
+		c.rd = r
+	}
 }
 
 // Images are the image URLs of an item. Episodes and seasons inherit logo,
@@ -231,7 +241,7 @@ const episodeOrder = ` ORDER BY CASE WHEN i.season = 0 THEN 1 ELSE 0 END, i.seas
 // order) because baseSelect already uses @pid before them (see ageOK).
 func (c *Catalog) query(ctx context.Context, profileID int64, rest string, args ...any) ([]Item, error) {
 	args = append([]any{sql.Named("pid", profileID)}, args...)
-	rows, err := c.db.QueryContext(ctx, baseSelect+rest, args...)
+	rows, err := c.rd.QueryContext(ctx, baseSelect+rest, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query items: %w", err)
 	}
@@ -345,7 +355,7 @@ func (c *Catalog) List(ctx context.Context, profileID int64, q ListQuery) (ListR
 	q.Limit = min(q.Limit, maxPage)
 
 	var res ListResult
-	if err := c.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM items i
+	if err := c.rd.QueryRowContext(ctx, `SELECT COUNT(*) FROM items i
 		LEFT JOIN progress p ON p.item_id = i.id AND p.profile_id = @pid `+where,
 		sql.Named("pid", profileID), q.Kind).Scan(&res.Total); err != nil {
 		return ListResult{}, fmt.Errorf("count items: %w", err)
@@ -446,7 +456,7 @@ func (c *Catalog) continueWatching(ctx context.Context, profileID int64) ([]Item
 	}
 	// The age filter comes before the LIMIT, so hidden series cannot crowd
 	// allowed ones out.
-	rows, err := c.db.QueryContext(ctx, `SELECT s.parent_id, MAX(p.updated_at) FROM progress p
+	rows, err := c.rd.QueryContext(ctx, `SELECT s.parent_id, MAX(p.updated_at) FROM progress p
 		JOIN items e ON e.id = p.item_id AND e.kind = 'episode'
 		JOIN items s ON s.id = e.parent_id
 		WHERE p.profile_id = @pid AND s.parent_id IS NOT NULL AND `+ageOK("e")+`
@@ -608,7 +618,7 @@ func (c *Catalog) AddFavorite(ctx context.Context, profileID, itemID int64) erro
 func (c *Catalog) allowedKind(ctx context.Context, profileID, itemID int64) (string, error) {
 	var kind string
 	var ok bool
-	err := c.db.QueryRowContext(ctx, `SELECT i.kind, `+ageOK("i")+` FROM items i WHERE i.id = @id`,
+	err := c.rd.QueryRowContext(ctx, `SELECT i.kind, `+ageOK("i")+` FROM items i WHERE i.id = @id`,
 		sql.Named("pid", profileID), sql.Named("id", itemID)).Scan(&kind, &ok)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && !ok) {
 		return "", ErrNotFound
@@ -648,7 +658,7 @@ func (c *Catalog) Favorites(ctx context.Context, profileID int64) ([]Item, error
 // returned (with Problem set). A file without readable ffprobe data or
 // without video counts as a problem.
 func (c *Catalog) PlayableFile(ctx context.Context, itemID int64) (File, error) {
-	rows, err := c.db.QueryContext(ctx, `SELECT id, path, probe_json, problem FROM files WHERE item_id = ? ORDER BY id`, itemID)
+	rows, err := c.rd.QueryContext(ctx, `SELECT id, path, probe_json, problem FROM files WHERE item_id = ? ORDER BY id`, itemID)
 	if err != nil {
 		return File{}, fmt.Errorf("query files: %w", err)
 	}
@@ -687,7 +697,7 @@ func (c *Catalog) PlayableFile(ctx context.Context, itemID int64) (File, error) 
 func (c *Catalog) FileByID(ctx context.Context, id int64) (File, error) {
 	f := File{ID: id}
 	var pj string
-	err := c.db.QueryRowContext(ctx, `SELECT item_id, path, probe_json, problem FROM files WHERE id = ?`, id).
+	err := c.rd.QueryRowContext(ctx, `SELECT item_id, path, probe_json, problem FROM files WHERE id = ?`, id).
 		Scan(&f.ItemID, &f.Path, &pj, &f.Problem)
 	if errors.Is(err, sql.ErrNoRows) {
 		return File{}, ErrNotFound
@@ -742,6 +752,6 @@ var countsQuery = `SELECT
 // and playable episodes, for the admin overview: without age limits.
 func (c *Catalog) Counts(ctx context.Context) (Counts, error) {
 	var n Counts
-	err := c.db.QueryRowContext(ctx, countsQuery).Scan(&n.Movies, &n.Series, &n.Episodes)
+	err := c.rd.QueryRowContext(ctx, countsQuery).Scan(&n.Movies, &n.Series, &n.Episodes)
 	return n, err
 }
