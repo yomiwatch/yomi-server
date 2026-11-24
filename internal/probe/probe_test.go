@@ -2,7 +2,6 @@ package probe
 
 import (
 	"context"
-	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -156,64 +155,18 @@ func TestRunIntegration(t *testing.T) {
 	}
 }
 
-func TestKeyframeAtIntegration(t *testing.T) {
-	ffmpeg, err1 := exec.LookPath("ffmpeg")
-	ffprobe, err2 := exec.LookPath("ffprobe")
-	if err1 != nil || err2 != nil {
-		t.Skip("ffmpeg/ffprobe not found")
+func TestParsePacketsAndFirstKeyframe(t *testing.T) {
+	pkts, err := parsePackets([]byte(`{"packets":[
+		{"stream_index":0,"pts_time":"10.5","dts_time":"10.4","flags":"___"},
+		{"stream_index":0,"pts_time":"N/A","flags":"K__"},
+		{"stream_index":0,"pts_time":"12.0","dts_time":"11.92","flags":"K__"}]}`))
+	if err != nil || len(pkts) != 2 {
+		t.Fatalf("packets %v %v", pkts, err)
 	}
-	// Keyframes every 10 s (25 fps, GOP 250).
-	out := filepath.Join(t.TempDir(), "k.mkv")
-	cmd := exec.Command(ffmpeg, "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x120:rate=25:duration=30",
-		"-f", "lavfi", "-i", "sine=duration=30", "-c:v", "libx264", "-g", "250", "-keyint_min", "250",
-		"-sc_threshold", "0", "-c:a", "aac", out)
-	if b, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("ffmpeg: %v: %s", err, b)
+	if v, ok := firstKeyframe(pkts); !ok || v != 12.0 {
+		t.Errorf("first keyframe = %v %v", v, ok)
 	}
-	mp4 := filepath.Join(t.TempDir(), "k.mp4")
-	if b, err := exec.Command(ffmpeg, "-v", "error", "-i", out, "-c", "copy", mp4).CombinedOutput(); err != nil {
-		t.Fatalf("ffmpeg: %v: %s", err, b)
-	}
-	// What ffmpeg -ss <at> -i <file> -c copy really does (checked by hand
-	// with ffmpeg 9 and jellyfin-ffmpeg 7):
-	// with B-frames ffmpeg seeks 3/23 s earlier in containers that do not
-	// seek on pts (MKV), so -ss 10 lands on the keyframe at 0 there.
-	for _, c := range []struct {
-		file     string
-		at, want float64
-	}{
-		{out, 0, 0}, {out, 5, 0}, {out, 10, 0}, {out, 10.2, 10}, {out, 15, 10}, {out, 25.5, 20},
-		{mp4, 10.1, 10}, {mp4, 9.9, 0}, {mp4, 15, 10},
-	} {
-		got, err := KeyframeAt(context.Background(), ffprobe, c.file, c.at)
-		if err != nil {
-			t.Fatalf("%s at %v: %v", filepath.Ext(c.file), c.at, err)
-		}
-		// Some ffmpeg builds give the audio a priming offset (start time
-		// -0.023): the keyframe is then that much after the file's start.
-		if math.Abs(got-c.want) > 0.05 {
-			t.Errorf("%s: KeyframeAt(%v) = %v, want %v", filepath.Ext(c.file), c.at, got, c.want)
-		}
-	}
-}
-
-func TestParseKeyframe(t *testing.T) {
-	for _, c := range []struct {
-		name, json string
-		want       float64
-		ok         bool
-	}{
-		{"first packet key", `{"packets":[{"pts_time":"10.000000","flags":"K__"}],"format":{"start_time":"0.000000"}}`, 10, true},
-		{"start time subtracted", `{"packets":[{"pts_time":"111.400000","flags":"K__"}],"format":{"start_time":"101.400000"}}`, 10, true},
-		{"skips non-key packets", `{"packets":[{"pts_time":"5.0","flags":"___"},{"pts_time":"6.0","flags":"K_"}],"format":{"start_time":"0"}}`, 6, true},
-		{"dts when pts missing", `{"packets":[{"dts_time":"4.0","flags":"K"}],"format":{}}`, 4, true},
-		{"never negative", `{"packets":[{"pts_time":"0.9","flags":"K"}],"format":{"start_time":"1.0"}}`, 0, true},
-		{"no keyframe", `{"packets":[{"pts_time":"5.0","flags":"_"}],"format":{}}`, 0, false},
-		{"no packets", `{"format":{}}`, 0, false},
-	} {
-		got, ok, err := parseKeyframe([]byte(c.json))
-		if err != nil || ok != c.ok || math.Abs(got-c.want) > 1e-9 {
-			t.Errorf("%s: got %v %v %v, want %v %v", c.name, got, ok, err, c.want, c.ok)
-		}
+	if _, ok := firstKeyframe(pkts[:1]); ok {
+		t.Error("keyframe found without one")
 	}
 }

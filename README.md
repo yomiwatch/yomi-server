@@ -502,13 +502,16 @@ paused** (or `PUT /progress` with `sessionId`). Seeking outside the part already
 done with a new `POST /play` with `startSeconds`.
 
 Start position: `startSeconds` in the response echoes the request; `actualStartSeconds` is
-the title time (seconds) where stream time 0 really is. When the video is copied (`method`
-`remux` or `audio`), ffmpeg starts at a keyframe, usually the one before `startSeconds`
-(up to one keyframe interval earlier; in containers without an index, such as MPEG-TS,
-it can also be a bit later). A video transcode starts exactly at `startSeconds`, and
-`startSeconds` 0 always gives 0. The app maps stream time 0 to `actualStartSeconds` for
-the timeline, the progress it reports, subtitle cue offsets and its "is this seek inside
-the part already made" check.
+the title time (seconds, never negative) where stream time 0 really is. A video transcode
+starts exactly at `startSeconds`, and `startSeconds` 0 always gives 0. When the video is
+copied (`method` `remux` or `audio`), ffmpeg starts the video at a keyframe: in MKV and MP4
+the one before `startSeconds` (up to one keyframe interval earlier); in containers without
+an index (MPEG-TS) the stream starts about at `startSeconds` and the first keyframe can
+follow a few seconds into it. The server measures this: it finds that keyframe in the
+file and its time in the first segment. If that fails or takes longer than 3 s,
+`actualStartSeconds` equals `startSeconds`. The app maps stream time 0 to
+`actualStartSeconds` for the timeline, the progress it reports, subtitle cue offsets and
+its "is this seek inside the part already made" check.
 
 `POST /play` returns `503` (`transcoder_busy`) with too many video transcodes, `507`
 (`transcode_dir_full`) if the transcode folder has less than 2 GiB free, `502`

@@ -135,6 +135,17 @@ type ImageStore interface {
 	Variant(key string, width int) (string, bool)
 }
 
+// StartProbe looks up start positions with ffprobe (probe.SourceKeyframe
+// and probe.OutputKeyframe).
+type StartProbe interface {
+	// SourceKeyframe returns the title time of the keyframe a remux that
+	// seeks to t starts its video with.
+	SourceKeyframe(ctx context.Context, path string, t float64) (float64, error)
+	// OutputKeyframe returns the stream time of the first video keyframe
+	// of a session's first segment.
+	OutputKeyframe(ctx context.Context, initPath, segPath string) (float64, error)
+}
+
 // SubtitleFunc writes subtitle track index of path as WebVTT to w.
 type SubtitleFunc func(ctx context.Context, path string, index int, w io.Writer) error
 
@@ -149,11 +160,10 @@ type Config struct {
 	Matcher Matcher
 	Search  Searcher // nil: title search answers tmdb_no_key
 	Images  ImageStore
-	// Keyframe returns the title time of the keyframe where a remux that
-	// seeks to t starts (probe.KeyframeAt). nil: POST /play reports the
-	// requested start as the actual one.
-	Keyframe func(ctx context.Context, path string, t float64) (float64, error)
-	Events   *events.Log // nil: a new log on DB
+	// StartProbe finds where a remuxed stream really starts (for
+	// actualStartSeconds). nil: POST /play reports the requested start.
+	StartProbe StartProbe
+	Events     *events.Log // nil: a new log on DB
 
 	Hardware       hw.Hardware
 	RetestHardware func(ctx context.Context) hw.Hardware // "Test hardware again"

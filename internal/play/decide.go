@@ -68,6 +68,7 @@ type Decision struct {
 	SourceVideoCodec string // probe.Video.Codec
 	SourceHDR        string // "", "hdr10", "hlg", "dv", "dv-hdr10"
 	SourceWidth      int
+	SourceAudioCodec string // probe.Audio.Codec of the chosen track ("" = no audio)
 }
 
 func videoKey(v probe.Video) string {
@@ -175,7 +176,7 @@ func Decide(info probe.Info, caps Capabilities, req Request, failures []string) 
 		} else if i := slices.IndexFunc(info.Audio, func(x probe.Audio) bool { return x.Default }); i >= 0 {
 			a = info.Audio[i]
 		}
-		d.AudioIndex = a.Index
+		d.AudioIndex, d.SourceAudioCodec = a.Index, a.Codec
 		failed := slices.Contains(failures, AudioSignature(a))
 		if audioCopyable(a, caps) && !failed {
 			d.AudioCodec, d.AudioChannels = "copy", a.Channels

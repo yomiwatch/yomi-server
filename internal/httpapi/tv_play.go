@@ -107,9 +107,9 @@ type subtitleJSON struct {
 //
 // Seeking: ffmpeg seeks with -ss before -i, so the stream starts around
 // media time 0. A video transcode starts exactly at startSeconds; when the
-// video is copied (remux, audio transcode) the stream starts at the
-// keyframe ffmpeg lands on, usually the one before startSeconds. The
-// response echoes startSeconds and returns that real start as
+// video is copied (remux, audio transcode) the stream starts around the
+// keyframe ffmpeg lands on, usually the one before startSeconds (see
+// actualStart). The response echoes startSeconds and returns the real start as
 // actualStartSeconds; the app adds it to the player's time (stream time
 // 0 = actualStartSeconds). Seeking outside the part already made: the app
 // stops the session (DELETE) and requests a new one with startSeconds.
@@ -183,6 +183,8 @@ func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 	d := play.Decide(file.Info, caps, req, failures)
 	a.stopSessionsOf(dev.ID, prof.ID)
 
+	// Where the source keyframe is, looked up while ffmpeg starts.
+	srcKey := a.lookupSourceKeyframe(ctx, file.Path, body.StartSeconds)
 	s, err := a.startReady(ctx, file.Path, d, body.StartSeconds, hwInfo)
 	var nr notReadyError
 	var timeout readyTimeoutError
@@ -271,7 +273,7 @@ func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 		"sessionId":          rec.sessionID,
 		"playlistUrl":        "/api/v1/stream/" + tok + "/" + rec.sessionID + "/index.m3u8",
 		"startSeconds":       body.StartSeconds,
-		"actualStartSeconds": a.actualStart(ctx, file.Path, d, body.StartSeconds),
+		"actualStartSeconds": a.actualStart(ctx, s, d, body.StartSeconds, srcKey),
 		"durationS":          file.Info.DurationS,
 		"decision": decisionJSON{Method: d.Method, VideoCodec: d.VideoCodec, AudioCodec: d.AudioCodec,
 			AudioIndex: d.AudioIndex, AudioChannels: d.AudioChannels, Subtitle: d.Subtitle,
@@ -280,19 +282,65 @@ func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// actualStart returns the title time where the stream of d really starts:
-// startS for a video transcode (ffmpeg decodes up to it), otherwise the
-// keyframe ffmpeg's seek lands on. If that cannot be determined, startS.
-func (a *API) actualStart(ctx context.Context, path string, d play.Decision, startS float64) float64 {
-	if startS <= 0 || !d.VideoCopy || a.cfg.Keyframe == nil {
+// startProbeTimeout bounds each start position lookup, so it never
+// holds up playback for long.
+const startProbeTimeout = 3 * time.Second
+
+type keyframeResult struct {
+	t   float64
+	err error
+}
+
+// lookupSourceKeyframe starts looking up the source keyframe for startS in
+// the background (bounded by startProbeTimeout). nil: nothing to look up.
+func (a *API) lookupSourceKeyframe(ctx context.Context, path string, startS float64) <-chan keyframeResult {
+	if startS <= 0 || a.cfg.StartProbe == nil {
+		return nil
+	}
+	ch := make(chan keyframeResult, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(ctx, startProbeTimeout)
+		defer cancel()
+		t, err := a.cfg.StartProbe.SourceKeyframe(ctx, path, startS)
+		ch <- keyframeResult{t, err}
+	}()
+	return ch
+}
+
+// actualStart returns the title time of stream time 0 of s: startS for a
+// video transcode (ffmpeg decodes up to it), otherwise the source keyframe
+// the stream starts with minus its stream time in the first segment (how
+// ffmpeg shifts copied streams depends on the other streams and its
+// version, so it is measured). If that cannot be determined, startS.
+func (a *API) actualStart(ctx context.Context, s Stream, d play.Decision, startS float64, srcKey <-chan keyframeResult) float64 {
+	if srcKey == nil || !d.VideoCopy {
 		return startS
 	}
-	k, err := a.cfg.Keyframe(ctx, path, startS)
+	fail := func(err error) float64 {
+		a.log.Warn("looking up where the stream starts failed; reporting the requested start", "startSeconds", startS, "err", err)
+		return startS
+	}
+	var k keyframeResult
+	select {
+	case k = <-srcKey: // bounded by startProbeTimeout
+	case <-ctx.Done():
+		return startS
+	}
+	if k.err != nil {
+		return fail(k.err)
+	}
+	initPath, ok1 := s.Path("init.mp4")
+	segPath, ok2 := s.Path("seg0.m4s")
+	if !ok1 || !ok2 {
+		return fail(errors.New("no first segment"))
+	}
+	octx, cancel := context.WithTimeout(ctx, startProbeTimeout)
+	defer cancel()
+	out, err := a.cfg.StartProbe.OutputKeyframe(octx, initPath, segPath)
 	if err != nil {
-		a.log.Warn("looking up the keyframe of the start position failed", "path", path, "startSeconds", startS, "err", err)
-		return startS
+		return fail(err)
 	}
-	return k
+	return max(k.t-out, 0)
 }
 
 // stopSessionsOf stops the running sessions of a device and profile.
