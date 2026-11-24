@@ -297,7 +297,7 @@ func (a *API) stopSessionsOf(deviceID, profileID int64) {
 const failureThreshold = 2
 
 func (a *API) deviceFailures(ctx context.Context, deviceID int64) ([]string, error) {
-	rows, err := a.db.QueryContext(ctx, `SELECT signature FROM play_failures WHERE device_id = ? AND count >= ?`, deviceID, failureThreshold)
+	rows, err := a.rd.QueryContext(ctx, `SELECT signature FROM play_failures WHERE device_id = ? AND count >= ?`, deviceID, failureThreshold)
 	if err != nil {
 		return nil, err
 	}

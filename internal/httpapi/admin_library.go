@@ -34,7 +34,7 @@ type libraryJSON struct {
 }
 
 func (a *API) listLibraries(w http.ResponseWriter, r *http.Request) {
-	rows, err := a.db.QueryContext(r.Context(), `SELECT l.id, l.kind, l.path,
+	rows, err := a.rd.QueryContext(r.Context(), `SELECT l.id, l.kind, l.path,
 		(SELECT COUNT(*) FROM items i WHERE i.library_id = l.id AND i.kind IN ('movie', 'series')),
 		l.last_scan_at, l.last_scan_result
 		FROM libraries l ORDER BY l.id`)
@@ -115,7 +115,7 @@ func (a *API) checkLibraryPath(ctx context.Context, raw string, exceptID int64) 
 	if err != nil || !fi.IsDir() {
 		return "", &pathError{apierr.CodePathNotFolder, "this folder does not exist (or is not a folder)"}, nil
 	}
-	rows, err := a.db.QueryContext(ctx, `SELECT id, path FROM libraries WHERE id != ?`, exceptID)
+	rows, err := a.rd.QueryContext(ctx, `SELECT id, path FROM libraries WHERE id != ?`, exceptID)
 	if err != nil {
 		return "", nil, err
 	}
@@ -182,7 +182,7 @@ func (a *API) updateLibrary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var cur libraryJSON
-	err := a.db.QueryRowContext(r.Context(), `SELECT id, kind, path FROM libraries WHERE id = ?`, id).Scan(&cur.ID, &cur.Kind, &cur.Path)
+	err := a.rd.QueryRowContext(r.Context(), `SELECT id, kind, path FROM libraries WHERE id = ?`, id).Scan(&cur.ID, &cur.Kind, &cur.Path)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, apierr.CodeLibraryNotFound, "library not found")
 		return
@@ -468,7 +468,7 @@ func (a *API) stopScan(w http.ResponseWriter, r *http.Request) {
 // does not exist.
 func (a *API) libraryExists(w http.ResponseWriter, ctx context.Context, id int64) bool {
 	var exists bool
-	if err := a.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM libraries WHERE id = ?)`, id).Scan(&exists); err != nil {
+	if err := a.rd.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM libraries WHERE id = ?)`, id).Scan(&exists); err != nil {
 		a.internal(w, err)
 		return false
 	}
@@ -575,7 +575,7 @@ func seriesFolder(libPath, file string) string {
 }
 
 func (a *API) queryAdminItems(ctx context.Context, where string, args ...any) ([]adminItemJSON, error) {
-	rows, err := a.db.QueryContext(ctx, adminItemSelect+" "+where, args...)
+	rows, err := a.rd.QueryContext(ctx, adminItemSelect+" "+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -755,7 +755,7 @@ func (a *API) listAdminItems(w http.ResponseWriter, r *http.Request) {
 	lim = min(lim, maxAdminLimit)
 	const where = `WHERE i.kind IN ('movie', 'series') AND i.rating_override IS NULL AND i.rating IS NULL`
 	var total int
-	if err := a.db.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM items i `+where).Scan(&total); err != nil {
+	if err := a.rd.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM items i `+where).Scan(&total); err != nil {
 		a.internal(w, err)
 		return
 	}
@@ -770,7 +770,7 @@ func (a *API) listAdminItems(w http.ResponseWriter, r *http.Request) {
 // adminItem looks up movie or series id and writes a 404 if there is no
 // such movie or series; ok is false then.
 func (a *API) adminItem(w http.ResponseWriter, ctx context.Context, id int64) (adminItemJSON, bool) {
-	it, err := scanAdminItem(a.db.QueryRowContext(ctx, adminItemSelect+` WHERE i.id = ? AND i.kind IN ('movie', 'series')`, id))
+	it, err := scanAdminItem(a.rd.QueryRowContext(ctx, adminItemSelect+` WHERE i.id = ? AND i.kind IN ('movie', 'series')`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, apierr.CodeItemNotFound, "movie or series not found")
 		return it, false
@@ -808,7 +808,7 @@ func (a *API) setItemRating(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var kind string
-	err := a.db.QueryRowContext(r.Context(), `SELECT kind FROM items WHERE id = ?`, id).Scan(&kind)
+	err := a.rd.QueryRowContext(r.Context(), `SELECT kind FROM items WHERE id = ?`, id).Scan(&kind)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, apierr.CodeItemNotFound, "movie or series not found")
 		return
@@ -869,7 +869,7 @@ func (a *API) assignItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var kind string
-	err := a.db.QueryRowContext(r.Context(), `SELECT kind FROM items WHERE id = ?`, id).Scan(&kind)
+	err := a.rd.QueryRowContext(r.Context(), `SELECT kind FROM items WHERE id = ?`, id).Scan(&kind)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && kind != "movie" && kind != "series") {
 		writeError(w, http.StatusNotFound, apierr.CodeItemNotFound, "movie or series not found")
 		return

@@ -137,7 +137,10 @@ type SubtitleFunc func(ctx context.Context, path string, index int, w io.Writer)
 
 // Config holds the API's dependencies.
 type Config struct {
-	DB      *sql.DB
+	DB *sql.DB // the single writer (db.Open); also reads without ReadDB
+	// ReadDB holds read-only connections (db.OpenReader), so the admin
+	// pages and the TV catalogue never wait behind a write; nil: DB.
+	ReadDB  *sql.DB
 	Admins  *admins.Store // nil: a new store on DB
 	Auth    *auth.Service
 	Player  Player
@@ -185,7 +188,8 @@ type Config struct {
 // API serves the TV and admin APIs.
 type API struct {
 	cfg     Config
-	db      *sql.DB
+	db      *sql.DB // writes (and reads that must see them in a transaction)
+	rd      *sql.DB // plain reads: cfg.ReadDB, or db
 	auth    *auth.Service
 	catalog *catalog.Catalog
 	now     func() time.Time
@@ -216,9 +220,9 @@ type API struct {
 	// matching holds the libraries whose admin scan is done and that wait
 	// for the TMDB enrichment that follows it (phase "matching").
 	matching map[int64]bool
-	// counts and countsAt cache the title counts for GET /status.
-	counts   catalog.Counts
-	countsAt time.Time
+	// counts and freeSpace cache what GET /status shows (see refreshed).
+	counts    refreshed[catalog.Counts]
+	freeSpace refreshed[bool]
 
 	// refetchCancel stops the running re-fetch of ratings (nil: none) and
 	// refetchGen counts re-fetches; see refetchRatings.
@@ -243,11 +247,16 @@ func New(cfg Config) *API {
 	if cfg.Subtitles == nil {
 		cfg.Subtitles = ffmpegSubtitles(cfg.FFmpeg)
 	}
+	if cfg.ReadDB == nil {
+		cfg.ReadDB = cfg.DB
+	}
 	if cfg.Admins == nil {
 		cfg.Admins = admins.New(cfg.DB, cfg.Now)
+		cfg.Admins.SetReader(cfg.ReadDB)
 	}
 	if cfg.Events == nil {
 		cfg.Events = events.New(cfg.DB, cfg.Now)
+		cfg.Events.SetReader(cfg.ReadDB)
 	}
 	ad := address{mode: cfg.AddressMode}
 	if ad.mode == "" {
@@ -266,6 +275,7 @@ func New(cfg Config) *API {
 	a := &API{
 		cfg:           cfg,
 		db:            cfg.DB,
+		rd:            cfg.ReadDB,
 		auth:          cfg.Auth,
 		catalog:       catalog.New(cfg.DB, cfg.Now),
 		now:           cfg.Now,
@@ -282,6 +292,7 @@ func New(cfg Config) *API {
 		scans:         map[int64]context.CancelCauseFunc{},
 		matching:      map[int64]bool{},
 	}
+	a.catalog.SetReader(cfg.ReadDB)
 	a.hardwarePending, a.addr = cfg.HardwarePending, ad
 	return a
 }
@@ -338,7 +349,7 @@ func (a *API) currentHardware() hw.Hardware {
 
 func (a *API) setting(ctx context.Context, key string) string {
 	var v string
-	if err := a.db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, key).Scan(&v); err != nil {
+	if err := a.rd.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, key).Scan(&v); err != nil {
 		return ""
 	}
 	return v

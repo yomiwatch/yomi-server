@@ -90,7 +90,7 @@ func (a *API) browseFolders(w http.ResponseWriter, r *http.Request) {
 	})
 
 	var libs []string
-	rows, err := a.db.QueryContext(r.Context(), `SELECT path FROM libraries`)
+	rows, err := a.rd.QueryContext(r.Context(), `SELECT path FROM libraries`)
 	if err != nil {
 		a.internal(w, err)
 		return

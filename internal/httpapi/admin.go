@@ -118,7 +118,7 @@ func (a *API) AdminHandler() http.Handler {
 	}
 	mux.HandleFunc("GET /{$}", toUI)
 	mux.HandleFunc("GET /admin", toUI)
-	return a.checkHost(requireJSONForChanges(mux))
+	return a.logSlow(a.checkHost(requireJSONForChanges(mux)))
 }
 
 // allowedAdminHost: an IP address, a name without a dot (localhost, or a

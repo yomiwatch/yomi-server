@@ -81,7 +81,7 @@ func (s *Store) SessionAdmin(ctx context.Context, token string) (Admin, Session,
 	if token == "" {
 		return Admin{}, Session{}, ErrNoSession
 	}
-	se, err := scanSession(s.db.QueryRowContext(ctx,
+	se, err := scanSession(s.rd.QueryRowContext(ctx,
 		`SELECT `+sessionColumns+` FROM admin_sessions WHERE token_hash = ?`, hashSecret(token)))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Admin{}, Session{}, ErrNoSession
@@ -116,7 +116,7 @@ func (s *Store) SessionAdmin(ctx context.Context, token string) (Admin, Session,
 // first.
 func (s *Store) Sessions(ctx context.Context, adminID int64) ([]Session, error) {
 	now := s.now().Unix()
-	rows, err := s.db.QueryContext(ctx,
+	rows, err := s.rd.QueryContext(ctx,
 		`SELECT `+sessionColumns+` FROM admin_sessions WHERE admin_id = ? AND NOT `+expiredSQL+`
 		 ORDER BY last_seen_at DESC, id DESC`, adminID, now, now)
 	if err != nil {

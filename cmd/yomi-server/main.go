@@ -40,6 +40,9 @@ var (
 
 const scanInterval = 15 * time.Minute
 
+// readConns is the number of read-only database connections.
+const readConns = 4
+
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "reset-password" {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -85,11 +88,19 @@ func run(cfg config.Config, log *slog.Logger) error {
 	if err := os.MkdirAll(cfg.ConfigDir, 0o700); err != nil {
 		return fmt.Errorf("create config folder: %w", err)
 	}
-	database, err := db.Open(filepath.Join(cfg.ConfigDir, "yomi.db"))
+	dbPath := filepath.Join(cfg.ConfigDir, "yomi.db")
+	database, err := db.Open(dbPath) // the single writer; migrates
 	if err != nil {
 		return fmt.Errorf("open database: %w", err)
 	}
 	defer database.Close()
+	// Admin pages, the TV catalogue and token checks read here, so they
+	// never wait behind a scan or enrichment writing.
+	readDB, err := db.OpenReader(dbPath, readConns)
+	if err != nil {
+		return fmt.Errorf("open database: %w", err)
+	}
+	defer readDB.Close()
 
 	// Custom URL: YOMI_CUSTOM_URL, otherwise the setting.
 	envURL := cfg.CustomURL
@@ -129,7 +140,9 @@ func run(cfg config.Config, log *slog.Logger) error {
 	bg.Go(func() { mgr.Run(ctx) })
 
 	authSvc := auth.New(database, time.Now)
+	authSvc.SetReader(readDB)
 	eventLog := events.New(database, time.Now)
+	eventLog.SetReader(readDB)
 	// Yomi Connect and the TV port run only once an address is set up, and
 	// switch live when the admin changes it.
 	addr := newAddressController(ctx, cfg, log, func(c config.Config) connectService {
@@ -162,7 +175,7 @@ func run(cfg config.Config, log *slog.Logger) error {
 	}, time.Now)
 
 	api = httpapi.New(httpapi.Config{
-		DB: database, Auth: authSvc, Player: httpapi.NewManagerPlayer(mgr), Connect: addr,
+		DB: database, ReadDB: readDB, Auth: authSvc, Player: httpapi.NewManagerPlayer(mgr), Connect: addr,
 		Scanner: scanner, Matcher: matcher, Search: tmdbClient, Images: imgStore, Events: eventLog,
 		Hardware: storedHW, HardwarePending: true, TranscodeDir: cfg.TranscodeDir,
 		MaxTranscodesEnv: envMaxTranscodes(cfg.MaxTranscodes),

@@ -41,6 +41,7 @@ const (
 // Catalog answers questions about the library.
 type Catalog struct {
 	db  *sql.DB
+	rd  *sql.DB // reads; db unless SetReader
 	now func() time.Time
 	// ImageURL turns an image key into a URL ("" stays "").
 	ImageURL func(key string) string
@@ -51,7 +52,16 @@ func New(db *sql.DB, now func() time.Time) *Catalog {
 	if now == nil {
 		now = time.Now
 	}
-	return &Catalog{db: db, now: now, ImageURL: func(k string) string { return "/api/v1/images/" + k }}
+	return &Catalog{db: db, rd: db, now: now, ImageURL: func(k string) string { return "/api/v1/images/" + k }}
+}
+
+// SetReader makes the catalogue read through r (read-only connections, see
+// db.OpenReader), so its reads do not wait behind the single writer
+// connection. nil keeps reading through the writer.
+func (c *Catalog) SetReader(r *sql.DB) {
+	if r != nil {
+		c.rd = r
+	}
 }
 
 // Images are the image URLs of an item. Episodes and seasons inherit logo,
@@ -202,7 +212,10 @@ const sortAdded = `(CASE WHEN i.kind = 'series' THEN COALESCE((SELECT MAX(e.adde
 	JOIN items s2 ON e.parent_id = s2.id WHERE s2.parent_id = i.id), i.added_at) ELSE i.added_at END)`
 
 // episodesOf: playable episodes of series or season i (for profile @pid).
-var episodesOf = `FROM items e WHERE e.kind = 'episode' AND (e.parent_id = i.id
+// The unary + keeps SQLite from looking the episodes up through an
+// automatic index on kind (every series against every episode: seconds
+// with a few thousand episodes) instead of through items_parent_id.
+var episodesOf = `FROM items e WHERE +e.kind = 'episode' AND (e.parent_id = i.id
 	OR e.parent_id IN (SELECT s3.id FROM items s3 WHERE s3.parent_id = i.id AND s3.kind = 'season'))
 	AND ` + playableEp
 
@@ -228,7 +241,7 @@ const episodeOrder = ` ORDER BY CASE WHEN i.season = 0 THEN 1 ELSE 0 END, i.seas
 // order) because baseSelect already uses @pid before them (see ageOK).
 func (c *Catalog) query(ctx context.Context, profileID int64, rest string, args ...any) ([]Item, error) {
 	args = append([]any{sql.Named("pid", profileID)}, args...)
-	rows, err := c.db.QueryContext(ctx, baseSelect+rest, args...)
+	rows, err := c.rd.QueryContext(ctx, baseSelect+rest, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query items: %w", err)
 	}
@@ -342,7 +355,7 @@ func (c *Catalog) List(ctx context.Context, profileID int64, q ListQuery) (ListR
 	q.Limit = min(q.Limit, maxPage)
 
 	var res ListResult
-	if err := c.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM items i
+	if err := c.rd.QueryRowContext(ctx, `SELECT COUNT(*) FROM items i
 		LEFT JOIN progress p ON p.item_id = i.id AND p.profile_id = @pid `+where,
 		sql.Named("pid", profileID), q.Kind).Scan(&res.Total); err != nil {
 		return ListResult{}, fmt.Errorf("count items: %w", err)
@@ -443,7 +456,7 @@ func (c *Catalog) continueWatching(ctx context.Context, profileID int64) ([]Item
 	}
 	// The age filter comes before the LIMIT, so hidden series cannot crowd
 	// allowed ones out.
-	rows, err := c.db.QueryContext(ctx, `SELECT s.parent_id, MAX(p.updated_at) FROM progress p
+	rows, err := c.rd.QueryContext(ctx, `SELECT s.parent_id, MAX(p.updated_at) FROM progress p
 		JOIN items e ON e.id = p.item_id AND e.kind = 'episode'
 		JOIN items s ON s.id = e.parent_id
 		WHERE p.profile_id = @pid AND s.parent_id IS NOT NULL AND `+ageOK("e")+`
@@ -605,7 +618,7 @@ func (c *Catalog) AddFavorite(ctx context.Context, profileID, itemID int64) erro
 func (c *Catalog) allowedKind(ctx context.Context, profileID, itemID int64) (string, error) {
 	var kind string
 	var ok bool
-	err := c.db.QueryRowContext(ctx, `SELECT i.kind, `+ageOK("i")+` FROM items i WHERE i.id = @id`,
+	err := c.rd.QueryRowContext(ctx, `SELECT i.kind, `+ageOK("i")+` FROM items i WHERE i.id = @id`,
 		sql.Named("pid", profileID), sql.Named("id", itemID)).Scan(&kind, &ok)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && !ok) {
 		return "", ErrNotFound
@@ -645,7 +658,7 @@ func (c *Catalog) Favorites(ctx context.Context, profileID int64) ([]Item, error
 // returned (with Problem set). A file without readable ffprobe data or
 // without video counts as a problem.
 func (c *Catalog) PlayableFile(ctx context.Context, itemID int64) (File, error) {
-	rows, err := c.db.QueryContext(ctx, `SELECT id, path, probe_json, problem FROM files WHERE item_id = ? ORDER BY id`, itemID)
+	rows, err := c.rd.QueryContext(ctx, `SELECT id, path, probe_json, problem FROM files WHERE item_id = ? ORDER BY id`, itemID)
 	if err != nil {
 		return File{}, fmt.Errorf("query files: %w", err)
 	}
@@ -684,7 +697,7 @@ func (c *Catalog) PlayableFile(ctx context.Context, itemID int64) (File, error) 
 func (c *Catalog) FileByID(ctx context.Context, id int64) (File, error) {
 	f := File{ID: id}
 	var pj string
-	err := c.db.QueryRowContext(ctx, `SELECT item_id, path, probe_json, problem FROM files WHERE id = ?`, id).
+	err := c.rd.QueryRowContext(ctx, `SELECT item_id, path, probe_json, problem FROM files WHERE id = ?`, id).
 		Scan(&f.ItemID, &f.Path, &pj, &f.Problem)
 	if errors.Is(err, sql.ErrNoRows) {
 		return File{}, ErrNotFound
@@ -723,16 +736,22 @@ func hasGoodFile(x string) string {
 	return `EXISTS (SELECT 1 FROM files fl WHERE fl.item_id = ` + x + `.id AND ` + goodFile + `)`
 }
 
+// countsQuery counts playable movies, series and episodes. A series counts
+// when an episode right under it, or under one of its seasons, has a good
+// file; both lookups go through items_parent_id, so the cost grows with the
+// number of items, not with series times episodes.
+var countsQuery = `SELECT
+		(SELECT COUNT(*) FROM items i WHERE i.kind = 'movie' AND ` + hasGoodFile("i") + `),
+		(SELECT COUNT(*) FROM items i WHERE i.kind = 'series' AND (
+			EXISTS (SELECT 1 FROM items e WHERE e.parent_id = i.id AND e.kind = 'episode' AND ` + hasGoodFile("e") + `)
+			OR EXISTS (SELECT 1 FROM items z JOIN items e ON e.parent_id = z.id
+				WHERE z.parent_id = i.id AND z.kind = 'season' AND e.kind = 'episode' AND ` + hasGoodFile("e") + `))),
+		(SELECT COUNT(*) FROM items i WHERE i.kind = 'episode' AND ` + hasGoodFile("i") + `)`
+
 // Counts counts playable movies, series with at least one playable episode
 // and playable episodes, for the admin overview: without age limits.
 func (c *Catalog) Counts(ctx context.Context) (Counts, error) {
 	var n Counts
-	err := c.db.QueryRowContext(ctx, `SELECT
-		(SELECT COUNT(*) FROM items i WHERE i.kind = 'movie' AND `+hasGoodFile("i")+`),
-		(SELECT COUNT(*) FROM items i WHERE i.kind = 'series' AND EXISTS (SELECT 1 FROM items e
-			WHERE e.kind = 'episode' AND `+hasGoodFile("e")+` AND (e.parent_id = i.id
-				OR e.parent_id IN (SELECT z.id FROM items z WHERE z.parent_id = i.id AND z.kind = 'season')))),
-		(SELECT COUNT(*) FROM items i WHERE i.kind = 'episode' AND `+hasGoodFile("i")+`)`).
-		Scan(&n.Movies, &n.Series, &n.Episodes)
+	err := c.rd.QueryRowContext(ctx, countsQuery).Scan(&n.Movies, &n.Series, &n.Episodes)
 	return n, err
 }

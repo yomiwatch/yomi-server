@@ -113,7 +113,7 @@ func (s *Service) RequireSession(next http.Handler) http.Handler {
 func (s *Service) lookupDevice(ctx context.Context, raw string) (Device, error) {
 	var d Device
 	var seen int64
-	err := s.db.QueryRowContext(ctx,
+	err := s.rd.QueryRowContext(ctx,
 		`SELECT id, name, household_id, last_seen FROM devices WHERE token_hash = ?`, hashToken(raw)).
 		Scan(&d.ID, &d.Name, &d.HouseholdID, &seen)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -130,7 +130,7 @@ func (s *Service) lookupSession(ctx context.Context, raw string) (Device, Profil
 	var d Device
 	var p Profile
 	var sid, devSeen, sessSeen int64
-	err := s.db.QueryRowContext(ctx,
+	err := s.rd.QueryRowContext(ctx,
 		`SELECT st.id, st.last_seen, d.id, d.name, d.household_id, d.last_seen, p.id, p.name, p.color
 		 FROM session_tokens st
 		 JOIN devices d ON d.id = st.device_id

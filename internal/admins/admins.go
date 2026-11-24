@@ -43,6 +43,7 @@ type Admin struct {
 // Store reads and writes the admins and admin_sessions tables.
 type Store struct {
 	db   *sql.DB
+	rd   *sql.DB // session lookups and listings; db unless SetReader
 	now  func() time.Time
 	lock lockout
 
@@ -60,8 +61,17 @@ func New(db *sql.DB, now func() time.Time) *Store {
 	if err != nil {
 		dummy = fallbackDummyHash
 	}
-	return &Store{db: db, now: now, dummyHash: dummy,
+	return &Store{db: db, rd: db, now: now, dummyHash: dummy,
 		lock: lockout{m: map[string]*attempts{}, cap: maxLockoutKeys}}
+}
+
+// SetReader makes the store look up sessions and administrators read through r (read-only connections, see
+// db.OpenReader), so its reads do not wait behind the single writer
+// connection. nil keeps reading through the writer.
+func (s *Store) SetReader(r *sql.DB) {
+	if r != nil {
+		s.rd = r
+	}
 }
 
 // fallbackDummyHash is a fixed hash (600 000 iterations) of a password
@@ -183,7 +193,7 @@ func (s *Store) CreateFirst(ctx context.Context, username, password string) (Adm
 
 // Get returns the administrator with id; ErrNotFound if there is none.
 func (s *Store) Get(ctx context.Context, id int64) (Admin, error) {
-	a, err := scanAdmin(s.db.QueryRowContext(ctx, `SELECT `+adminColumns+` FROM admins WHERE id = ?`, id))
+	a, err := scanAdmin(s.rd.QueryRowContext(ctx, `SELECT `+adminColumns+` FROM admins WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Admin{}, ErrNotFound
 	}
@@ -192,7 +202,7 @@ func (s *Store) Get(ctx context.Context, id int64) (Admin, error) {
 
 // List returns all administrators by username.
 func (s *Store) List(ctx context.Context) ([]Admin, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+adminColumns+` FROM admins ORDER BY username`)
+	rows, err := s.rd.QueryContext(ctx, `SELECT `+adminColumns+` FROM admins ORDER BY username`)
 	if err != nil {
 		return nil, err
 	}
