@@ -137,7 +137,7 @@ If one of these tests fails, the plan changes substantially, so this test comes 
 
 ## TV trial results (2026-11-22, round 1: TV browser, page via GitHub Pages)
 
-Report: `yomi-app/proef/resultaten/2026-11-22-1415-61b1db5f.json`.
+Report: `yomi-test/probe/results/2026-11-22-1415-61b1db5f.json` (moved there from `yomi-app/proef/resultaten/`).
 
 - **Browser:** Chromium 112 (Opera TV/OMI base, `armv7l`), user agent contains `TitanOS/3.0`, `Philips, OLED760`. Viewport 1920×1080, pixel ratio 1 — the design at 1920×1080 fits 1-to-1.
 - **Public https → LAN https works.** From `https://flowan.github.io` the TV fetched `https://192-168-2-6.local-ip.sh:8443/ping` (HTTP 200) and played videos from the Mac. The router (gateway `192.168.2.254`) did not block the DNS answer pointing to a private IP. **The pairing approach of Yomi Connect (own subdomain pointing to the LAN IP + valid certificate) is thereby confirmed.**

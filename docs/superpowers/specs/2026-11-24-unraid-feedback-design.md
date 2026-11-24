@@ -16,7 +16,7 @@ that feel slow, and small visual bugs. Goal: a first start that is calm,
 explicit and fast.
 
 Non-goals: new features beyond the findings; TV app changes (another agent
-owns yomi-app; the TV app gets full URLs from Connect, so nothing changes
+owns yomi-tv; the TV app gets full URLs from Connect, so nothing changes
 there).
 
 ## Decisions (owner)
