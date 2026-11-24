@@ -132,8 +132,14 @@ and nothing changes; once an address is set, a taken TV port is fatal at startup
    (for example `http://192.168.1.10:8097/admin/`; `http://<server-ip>:8097/` leads there
    too). On the first start it walks you through these steps:
    1. **Account:** give the server a name (the TV shows it) and create the first
-      administrator with a username and a password of at least 8 characters. You are then
-      signed in.
+      administrator with a username and a password of at least 8 characters. Below that,
+      *Language and region* holds the language of the admin screen (it switches right
+      away), the language of titles and descriptions (see
+      [Metadata language](#metadata-language)) and the age ratings (see
+      [Age ratings](#age-ratings)). They are filled in from your browser's languages (for
+      example `de-AT` gives German titles and FSK ratings, `nl-BE` Flemish titles and
+      Belgian ratings), so usually there is nothing to change; all three can be changed
+      later. You are then signed in.
    2. **Libraries:** choose the type (movies or series) and click through the folders
       inside `/media` to the folder with your files, then *Add and scan*. Add as many
       libraries as you like; the scan continues in the background. *Do this later* skips
@@ -377,9 +383,10 @@ admin screen) is the language of the titles, overviews, season and episode names
 logos from TMDB, and of the manual TMDB search (*Match manually*). It is separate from the
 language of the admin screen (`language`). It is a TMDB language code: an ISO 639-1
 language and an ISO 3166-1 country, such as `nl-NL`, `en-US`, `de-DE`, `fr-FR` or
-`pt-BR`; the admin screen offers a list of common ones. At the first start it follows
-the language of the setup (Dutch → `nl-NL`, English → `en-US`); servers from before the
-setting use `nl-NL`.
+`pt-BR`; the admin screen offers a list of common ones. At the first start the setup
+page suggests one from the browser's languages (`metadataLanguage` in `POST /setup`;
+without it Dutch → `nl-NL`, otherwise `en-US`); servers from before the setting use
+`nl-NL`.
 
 English (`en-US`) is the fallback: a title, overview, or season or episode name that TMDB
 does not have in the chosen language is taken from `en-US` (no second request when the
@@ -402,7 +409,8 @@ later: at startup, after the next TMDB matching (scan) and when a TMDB key is se
 
 The server has one **rating country** (`ratingCountry` in the settings). It decides whose
 certifications are taken from TMDB and which labels the admin screen shows. At the first
-start it follows the language of the setup (Dutch → `NL`, English → `US`); servers from
+start the setup page suggests one from the browser's languages (`ratingCountry` in `POST
+/setup`; without it Dutch → `NL`, otherwise `US`); servers from
 before rating countries use `NL`. Every system maps its labels to an age, and titles and
 profiles store that age, so stored ratings and limits stay valid when the country changes.
 `GET /admin/api/v1/rating-systems` lists the systems:
@@ -586,12 +594,12 @@ still have to change a temporary password, every request except `GET /me`,
 `GET` (so also `POST /hardware/test`, `POST /logout` and `DELETE`) must have
 `Content-Type: application/json`, even without a body; otherwise `415`.
 
-Every route is listed once. Routes need the cookie session, except `GET /setup`, `POST /setup` and `POST /login`.
+Every route is listed once. Routes need the cookie session, except `GET /session`, `GET /setup`, `POST /setup`, `POST /login` and `GET /rating-systems` (static data the setup page shows before anyone is signed in).
 Routes marked (gated) also work while a temporary password must still be changed. Ids are numbers. Errors are `{error, code}`; the codes, with their status and meaning, are in
 [Error codes](#error-codes). Each row lists the errors specific to that route. These apply
 to every route and are not repeated: `403 host_not_allowed`, `415 json_required` (a
 changing request without `Content-Type: application/json`), `401 admin_unauthorized` (no
-session; not for `GET /setup`, `POST /setup` and `POST /login`), `403
+session; not for the open routes above), `403
 password_change_required` (except gated routes), `400 invalid_json` (a body that is not
 valid JSON), `404 not_found` (a malformed id in the path, or an unknown route) and `500
 internal_error`.
@@ -600,7 +608,7 @@ internal_error`.
 |---------|------|----------|---------|
 | `GET /session` | | `200 {setUp, onboardingDone, admin, mustChangePassword}` | everything the web UI needs at startup in one call: `setUp` and `onboardingDone` as in `GET /setup`; `admin` is the signed-in administrator as in `GET /me` (`null` without a valid session cookie; never `401`), `mustChangePassword` whether that administrator must still change a temporary password (`false` when not signed in) |
 | `GET /setup` | | `200 {setUp, onboardingDone}` | has the first administrator been created; `onboardingDone` is whether the web UI's first-run onboarding is finished (`false` after a fresh setup, `true` on an install upgraded from an earlier version) |
-| `POST /setup` | `{serverName, username, password, language?}` | `201 {admin}` | create the first administrator and the server name, once; signs in (stay signed in); `language` is the admin screen's language (`nl` or `en`; absent: the browser's `Accept-Language`) and sets the rating country (`nl` → `NL`, otherwise `US`), the metadata language (`nl` → `nl-NL`, otherwise `en-US`) and the name of the default household ("Thuis" or "Home") **Errors:** `409 already_set_up`, `400 invalid_server_name`, `400 invalid_username`, `400 password_too_short`, `400 password_too_long`, `429 rate_limited` |
+| `POST /setup` | `{serverName, username, password, language?}` | `201 {admin}` | create the first administrator and the server name, once; signs in (stay signed in); `language` is the admin screen's language (`nl` or `en`; absent: the browser's `Accept-Language`) and sets the name of the default household ("Thuis" or "Home"); optional `metadataLanguage` (as in `PUT /settings`) and `ratingCountry` (a country of `GET /rating-systems`, case-insensitive) are stored as given, and when absent follow `language`: `nl` → `nl-NL` and `NL`, otherwise `en-US` and `US`; invalid values are refused before anything is created **Errors:** `409 already_set_up`, `400 invalid_server_name`, `400 invalid_metadata_language`, `400 invalid_rating_country`, `400 invalid_username`, `400 password_too_short`, `400 password_too_long`, `429 rate_limited` |
 | `POST /login` | `{username, password, staySignedIn}` | `200 {admin, mustChangePassword}` | sign in; with `staySignedIn` the cookie lasts 30 days, otherwise it is a browser-session cookie that the server forgets after 12 h without use **Errors:** `409 not_set_up`, `401 invalid_credentials` (also for an unknown username), `429 rate_limited` |
 | `POST /logout` (gated) | | `204` | end this session |
 | `GET /me` (gated) | | `200 {id, username, mustChangePassword, createdAt, lastLoginAt}` | who am I |
@@ -643,7 +651,7 @@ internal_error`.
 | `DELETE /devices/{id}/failures` | | `204` | clear a device's failures **Errors:** `404 device_not_found` |
 | `GET /settings` | | `200 {serverName, language, hasOwnTmdbKey, tmdbKeySource, customUrl, customUrlEffective, customUrlSource, customUrlRejected, addressMode, hardwareMode, maxTranscodes, maxTranscodesSource, transcodeDir, onboardingDone, ratingCountry, metadataLanguage}` | settings; `language` is the admin screen's language; `metadataLanguage` is the TMDB language of titles and overviews (default `nl-NL`, see [Metadata language](#metadata-language)); `ratingCountry` is a country of `GET /rating-systems` (default `NL`); `onboardingDone` as in `GET /setup`; `tmdbKeySource` is `own`, `connect`, `builtin` or `""`; `customUrl` is the stored setting, `customUrlEffective` the custom URL in use (`""` if none) and `customUrlSource` where that came from: `env` (`YOMI_CUSTOM_URL`, wins), `setting` or `""`; `customUrlRejected` is `true` when the stored `customUrl` was rejected as invalid at startup and has not been changed since; `addressMode` is how TVs reach the server: `unset` (not set up: no Yomi Connect, no certificate, TV port closed), `connect` (Yomi Connect) or `custom` (own address; always with `YOMI_CUSTOM_URL`); `hardwareMode` is `auto` or `cpu`; `maxTranscodesSource` is `setting`, `env` or `default`; `transcodeDir` is read-only |
 | `PUT /settings` | any of `{serverName, language, tmdbKey, customUrl, addressMode, hardwareMode, maxTranscodes, onboardingDone, ratingCountry, metadataLanguage}` | `200` (as `GET /settings`) | change settings; absent fields stay; `maxTranscodes` is 1 to 8 (`null` clears it); `onboardingDone` is `true` or `false`; a changed `addressMode` (or `customUrl` while the mode is `custom`) takes effect right away: Yomi Connect and the TV port start or stop in the background, see `connect.state` in `GET /status`; `custom` needs a valid `customUrl` (sent along, or stored); with `YOMI_CUSTOM_URL` the change is stored but not applied; a new `ratingCountry` (case-insensitive) looks up all TMDB ratings again in the background (see [Age ratings](#age-ratings)); a new `metadataLanguage` (`xx-YY`, e.g. `de-DE`) fetches all titles and overviews again in the background (see [Metadata language](#metadata-language)) **Errors:** `400 invalid_server_name`, `400 invalid_language`, `400 invalid_tmdb_key`, `400 invalid_custom_url`, `400 invalid_address_mode`, `409 tv_port_in_use`, `400 invalid_hardware_mode`, `400 invalid_max_transcodes`, `400 invalid_rating_country`, `400 invalid_metadata_language` |
-| `GET /rating-systems` | | `200 [{country, name, levels: [{label, age}]}]` | the supported rating countries with their labels, by age ascending (one label per age); see [Age ratings](#age-ratings) |
+| `GET /rating-systems` | | `200 [{country, name, levels: [{label, age}]}]` | open (no session needed); the supported rating countries with their labels, by age ascending (one label per age); see [Age ratings](#age-ratings) |
 | `POST /hardware/test` | | `200` (the hardware result) | test the hardware again (max. 2 min; on timeout the previous result stays) **Errors:** `503 hardware_test_unavailable`, `504 hardware_test_timeout` |
 | `GET /status` | | `200` (see below) | everything the overview shows in one call |
 | `GET /events?limit=` | | `200 {now, events: [{id, at, kind, itemId, libraryId, deviceId, data}]}` | the "Recent" list: newest events first (`limit` default 50, max 200; see below) **Errors:** `400 invalid_paging` |

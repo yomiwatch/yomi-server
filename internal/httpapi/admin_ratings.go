@@ -88,14 +88,27 @@ func setupLanguage(given string, r *http.Request) string {
 	return "en"
 }
 
+// setupChoice is what POST /setup chose explicitly (validated; "": not
+// chosen).
+type setupChoice struct {
+	metadataLanguage, ratingCountry string
+}
+
 // applySetupLanguage sets what follows from the language of the first
-// start: the rating country (nl: NL, en: US), the metadata language (nl:
-// nl-NL, en: en-US) and the name of the default household ("Thuis" or
-// "Home"; only while it still has the name the database gave it).
-func (a *API) applySetupLanguage(ctx context.Context, lang string) error {
+// start: the rating country (nl: NL, en: US) and the metadata language
+// (nl: nl-NL, en: en-US), unless chosen, and the name of the default
+// household ("Thuis" or "Home"; only while it still has the name the
+// database gave it).
+func (a *API) applySetupLanguage(ctx context.Context, lang string, choice setupChoice) error {
 	country, metadata, household := "US", "en-US", "Home"
 	if lang == "nl" {
 		country, metadata, household = "NL", "nl-NL", "Thuis"
+	}
+	if choice.ratingCountry != "" {
+		country = choice.ratingCountry
+	}
+	if choice.metadataLanguage != "" {
+		metadata = choice.metadataLanguage
 	}
 	if err := a.setSetting(ctx, settingRatingCountry, country); err != nil {
 		return err

@@ -24,7 +24,6 @@ type ratingSystemResp struct {
 
 func TestRatingSystems(t *testing.T) {
 	e := newEnv(t)
-	wantStatus(t, e.do(e.admin, "GET", "/admin/api/v1/rating-systems", nil), http.StatusUnauthorized)
 	w := e.adminDo("GET", "/rating-systems", nil)
 	wantStatus(t, w, http.StatusOK)
 	got := decodeBody[[]ratingSystemResp](t, w)

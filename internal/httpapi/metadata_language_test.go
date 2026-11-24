@@ -210,3 +210,75 @@ func TestStatusMetadataRefetch(t *testing.T) {
 		t.Fatalf("metadataRefetch %+v", r)
 	}
 }
+
+// The setup can choose the metadata language and the rating country; the
+// household name keeps following the admin screen's language.
+func TestSetupLanguageAndRegion(t *testing.T) {
+	e := newEnv(t)
+	body := map[string]string{"serverName": "Yomi", "username": "admin", "password": "secret-password",
+		"language": "nl", "metadataLanguage": "de-DE", "ratingCountry": "be"}
+	w := e.do(e.admin, "POST", "/admin/api/v1/setup", body)
+	wantStatus(t, w, http.StatusCreated)
+	e.adminCookie = cookieFrom(t, w)
+	if l, c := e.metadataLanguage(), e.ratingCountry(); l != "de-DE" || c != "BE" {
+		t.Fatalf("metadataLanguage %q ratingCountry %q", l, c)
+	}
+	var name string
+	e.db.QueryRow(`SELECT name FROM households WHERE id = 1`).Scan(&name)
+	if name != "Thuis" {
+		t.Fatalf("household %q", name)
+	}
+	e.api.Wait()
+	if n, m := e.matcher.metadataRefetchCount(), e.matcher.refetchCount(); n != 0 || m != 0 {
+		t.Fatalf("re-fetches at setup: %d metadata, %d ratings", n, m)
+	}
+}
+
+// Invalid choices are refused before anything is created, so the setup
+// can be sent again.
+func TestSetupRefusesInvalidLanguageAndRegion(t *testing.T) {
+	e := newEnv(t)
+	base := map[string]any{"serverName": "Yomi", "username": "admin", "password": "secret-password", "language": "en"}
+	with := func(k string, v any) map[string]any {
+		b := map[string]any{k: v}
+		for k, v := range base {
+			b[k] = v
+		}
+		return b
+	}
+	for _, c := range []struct {
+		field string
+		value any
+		code  string
+	}{
+		{"metadataLanguage", "de", "invalid_metadata_language"},
+		{"metadataLanguage", "", "invalid_metadata_language"},
+		{"ratingCountry", "SE", "invalid_rating_country"},
+		{"ratingCountry", "", "invalid_rating_country"},
+	} {
+		w := e.do(e.admin, "POST", "/admin/api/v1/setup", with(c.field, c.value))
+		wantStatus(t, w, http.StatusBadRequest)
+		wantError(t, w, c.code)
+	}
+	var n int
+	e.db.QueryRow(`SELECT COUNT(*) FROM admins`).Scan(&n)
+	if n != 0 {
+		t.Fatalf("%d administrators after refused setups", n)
+	}
+	w := e.do(e.admin, "POST", "/admin/api/v1/setup", base)
+	wantStatus(t, w, http.StatusCreated)
+	e.adminCookie = cookieFrom(t, w)
+	if l, c := e.metadataLanguage(), e.ratingCountry(); l != "en-US" || c != "US" {
+		t.Fatalf("defaults: metadataLanguage %q ratingCountry %q", l, c)
+	}
+}
+
+// The setup page offers the rating countries before anyone is signed in.
+func TestRatingSystemsOpenForSetup(t *testing.T) {
+	e := newEnv(t)
+	w := e.do(e.admin, "GET", "/admin/api/v1/rating-systems", nil)
+	wantStatus(t, w, http.StatusOK)
+	if got := decodeBody[[]ratingSystemResp](t, w); len(got) == 0 || got[0].Country != "NL" {
+		t.Fatalf("rating systems %+v", got)
+	}
+}

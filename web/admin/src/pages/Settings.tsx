@@ -20,30 +20,12 @@ import Select from "../components/Select";
 import Spinner from "../components/Spinner";
 import { hardwareName, longDate } from "../events";
 import { createAction } from "../forms";
-import { errorText, hasKey, lang, t } from "../i18n";
+import { errorText, hasKey, t } from "../i18n";
+import { metadataLanguageOptions } from "../locale";
 import { countryName, useRatingSystems } from "../ratings";
 import { cachedSettings, loadSettings } from "../settings";
 import { refreshStatus, useStatus } from "../status";
 import AppPage from "./AppPage";
-
-/**
- * The metadata languages offered: common TMDB languages (the server takes
- * any "xx-YY"). Their names come from Intl in the UI language.
- */
-export const metadataLanguages = [
-  "nl-NL", "nl-BE", "en-US", "en-GB", "de-DE", "fr-FR", "es-ES", "es-MX", "it-IT", "pt-PT", "pt-BR",
-  "sv-SE", "da-DK", "no-NO", "fi-FI", "pl-PL", "cs-CZ", "hu-HU", "el-GR", "tr-TR", "ru-RU", "uk-UA",
-  "ja-JP", "ko-KR", "zh-CN", "zh-TW",
-];
-
-/** The name of a metadata language ("German (Germany)") in the UI language, or the code. */
-export function languageName(code: string): string {
-  try {
-    return new Intl.DisplayNames([lang()], { type: "language", languageDisplay: "standard" }).of(code) ?? code;
-  } catch {
-    return code;
-  }
-}
 
 /** The PUT /settings body: only the fields that changed. */
 export interface SettingsChanges {
@@ -376,13 +358,7 @@ export default function Settings() {
     return opts;
   };
 
-  const languageOptions = () => {
-    const codes = [...metadataLanguages];
-    const cur = metadataLanguage();
-    if (cur && !codes.includes(cur)) codes.push(cur);
-    const collator = new Intl.Collator(lang());
-    return codes.map((c) => ({ value: c, label: languageName(c) })).sort((a, b) => collator.compare(a.label, b.label));
-  };
+  const languageOptions = () => metadataLanguageOptions(metadataLanguage());
 
   const maxHint = () => {
     if (useDocker()) return t("settings.useDockerPending");
