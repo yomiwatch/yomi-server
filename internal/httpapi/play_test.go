@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -13,8 +14,10 @@ type playResp struct {
 	SessionID    string  `json:"sessionId"`
 	PlaylistURL  string  `json:"playlistUrl"`
 	StartSeconds float64 `json:"startSeconds"`
-	DurationS    float64 `json:"durationS"`
-	Decision     struct {
+	// ActualStart is a pointer so a missing field fails the tests.
+	ActualStart *float64 `json:"actualStartSeconds"`
+	DurationS   float64  `json:"durationS"`
+	Decision    struct {
 		Method     string `json:"method"`
 		VideoCodec string `json:"videoCodec"`
 		AudioCodec string `json:"audioCodec"`
@@ -231,5 +234,52 @@ func TestPlayWarningsHaveCodes(t *testing.T) {
 	}](t, w)
 	if ws := p.Decision.Warnings; len(ws) != 1 || ws[0].Code != "subtitle_track_missing" || ws[0].Message == "" {
 		t.Fatalf("warnings = %+v", ws)
+	}
+}
+
+func TestPlayActualStartSeconds(t *testing.T) {
+	type kfCall struct {
+		path string
+		at   float64
+	}
+	var calls []kfCall
+	var kfErr error
+	e := newEnv(t, func(c *Config) {
+		c.Keyframe = func(_ context.Context, path string, at float64) (float64, error) {
+			calls = append(calls, kfCall{path, at})
+			return 750.25, kfErr
+		}
+	})
+	_, sesTok, _ := e.tvSession()
+	item, _ := e.movie("Alpha", probeH264, "")
+
+	// Remux: the stream starts at the keyframe before startSeconds.
+	p := e.play(sesTok, item, 754.5)
+	if p.StartSeconds != 754.5 || p.ActualStart == nil || *p.ActualStart != 750.25 {
+		t.Fatalf("remux: startSeconds %v, actualStartSeconds %v", p.StartSeconds, p.ActualStart)
+	}
+	if len(calls) != 1 || calls[0] != (kfCall{"/media/movies/Alpha.mkv", 754.5}) {
+		t.Fatalf("keyframe calls = %+v", calls)
+	}
+
+	// From the beginning: 0, without looking anything up.
+	calls = nil
+	if p := e.play(sesTok, item, 0); p.ActualStart == nil || *p.ActualStart != 0 || len(calls) != 0 {
+		t.Fatalf("start 0: actual %v, calls %v", p.ActualStart, calls)
+	}
+
+	// Lookup failed: the requested start.
+	kfErr = errors.New("ffprobe failed")
+	if p := e.play(sesTok, item, 754.5); p.ActualStart == nil || *p.ActualStart != 754.5 {
+		t.Fatalf("lookup failed: actual %v", p.ActualStart)
+	}
+
+	// Video transcode (burning in PGS): ffmpeg decodes up to startSeconds.
+	calls = nil
+	w := e.do(e.tv, "POST", "/api/v1/play", map[string]any{"itemId": item, "startSeconds": 754.5, "subtitleIndex": 3}, withBearer(sesTok))
+	wantStatus(t, w, 200)
+	p = decodeBody[playResp](t, w)
+	if p.Decision.Method != "video" || p.ActualStart == nil || *p.ActualStart != 754.5 || len(calls) != 0 {
+		t.Fatalf("transcode: method %s, actual %v, calls %v", p.Decision.Method, p.ActualStart, calls)
 	}
 }

@@ -164,6 +164,9 @@ func run(cfg config.Config, log *slog.Logger) error {
 	api = httpapi.New(httpapi.Config{
 		DB: database, Auth: authSvc, Player: httpapi.NewManagerPlayer(mgr), Connect: addr,
 		Scanner: scanner, Matcher: matcher, Search: tmdbClient, Images: imgStore, Events: eventLog,
+		Keyframe: func(ctx context.Context, path string, t float64) (float64, error) {
+			return probe.KeyframeAt(ctx, cfg.FFprobe, path, t)
+		},
 		Hardware: storedHW, HardwarePending: true, TranscodeDir: cfg.TranscodeDir,
 		MaxTranscodesEnv: envMaxTranscodes(cfg.MaxTranscodes),
 		RetestHardware: func(ctx context.Context) hw.Hardware {

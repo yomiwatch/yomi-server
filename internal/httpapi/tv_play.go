@@ -102,17 +102,21 @@ type subtitleJSON struct {
 }
 
 // startPlay: POST /api/v1/play {itemId, startSeconds, audioIndex, subtitleIndex}
-// → {sessionId, playlistUrl, startSeconds, durationS, decision, subtitles}.
+// → {sessionId, playlistUrl, startSeconds, actualStartSeconds, durationS,
+// decision, subtitles}.
 //
 // Seeking: ffmpeg seeks with -ss before -i, so the stream starts around
-// media time 0, and when remuxing at the keyframe before startSeconds. The
-// response returns startSeconds; the app adds it to the player's time
-// (stream time 0 = startSeconds). Seeking outside the part already made:
-// the app stops the session (DELETE) and requests a new one with
-// startSeconds. playlistUrl and subtitle URLs are relative to the API base
-// and contain the session token, because HLS players send no headers.
-// subtitles only holds text tracks; their cues are in media time, so the
-// app subtracts startSeconds. If a text track is chosen, its conversion
+// media time 0. A video transcode starts exactly at startSeconds; when the
+// video is copied (remux, audio transcode) the stream starts at the
+// keyframe ffmpeg lands on, usually the one before startSeconds. The
+// response echoes startSeconds and returns that real start as
+// actualStartSeconds; the app adds it to the player's time (stream time
+// 0 = actualStartSeconds). Seeking outside the part already made: the app
+// stops the session (DELETE) and requests a new one with startSeconds.
+// playlistUrl and subtitle URLs are relative to the API base and contain
+// the session token, because HLS players send no headers. subtitles only
+// holds text tracks; their cues are in media time, so the app subtracts
+// actualStartSeconds. If a text track is chosen, its conversion
 // starts right away in the background.
 // A new request first stops the previous sessions of the same device and
 // profile (the app plays one thing at a time).
@@ -264,15 +268,31 @@ func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 		warnings = []play.Warning{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"sessionId":    rec.sessionID,
-		"playlistUrl":  "/api/v1/stream/" + tok + "/" + rec.sessionID + "/index.m3u8",
-		"startSeconds": body.StartSeconds,
-		"durationS":    file.Info.DurationS,
+		"sessionId":          rec.sessionID,
+		"playlistUrl":        "/api/v1/stream/" + tok + "/" + rec.sessionID + "/index.m3u8",
+		"startSeconds":       body.StartSeconds,
+		"actualStartSeconds": a.actualStart(ctx, file.Path, d, body.StartSeconds),
+		"durationS":          file.Info.DurationS,
 		"decision": decisionJSON{Method: d.Method, VideoCodec: d.VideoCodec, AudioCodec: d.AudioCodec,
 			AudioIndex: d.AudioIndex, AudioChannels: d.AudioChannels, Subtitle: d.Subtitle,
 			SubtitleIndex: d.SubtitleIndex, Warnings: warnings},
 		"subtitles": subs,
 	})
+}
+
+// actualStart returns the title time where the stream of d really starts:
+// startS for a video transcode (ffmpeg decodes up to it), otherwise the
+// keyframe ffmpeg's seek lands on. If that cannot be determined, startS.
+func (a *API) actualStart(ctx context.Context, path string, d play.Decision, startS float64) float64 {
+	if startS <= 0 || !d.VideoCopy || a.cfg.Keyframe == nil {
+		return startS
+	}
+	k, err := a.cfg.Keyframe(ctx, path, startS)
+	if err != nil {
+		a.log.Warn("looking up the keyframe of the start position failed", "path", path, "startSeconds", startS, "err", err)
+		return startS
+	}
+	return k
 }
 
 // stopSessionsOf stops the running sessions of a device and profile.

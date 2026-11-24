@@ -146,7 +146,11 @@ type Config struct {
 	Matcher Matcher
 	Search  Searcher // nil: title search answers tmdb_no_key
 	Images  ImageStore
-	Events  *events.Log // nil: a new log on DB
+	// Keyframe returns the title time of the keyframe where a remux that
+	// seeks to t starts (probe.KeyframeAt). nil: POST /play reports the
+	// requested start as the actual one.
+	Keyframe func(ctx context.Context, path string, t float64) (float64, error)
+	Events   *events.Log // nil: a new log on DB
 
 	Hardware       hw.Hardware
 	RetestHardware func(ctx context.Context) hw.Hardware // "Test hardware again"

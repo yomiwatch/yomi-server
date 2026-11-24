@@ -447,7 +447,7 @@ never with cookies.
 | `GET /search?q=` | session | search by title `{items}` |
 | `GET /favorites`, `PUT/DELETE /favorites/{id}` | session | favourites (movies and series) |
 | `PUT /progress/{itemId}` `{positionS, durationS, sessionId?}` | session | progress (watched from 90 %); with `sessionId` also a keepalive for that session |
-| `POST /play` `{itemId, startSeconds, audioIndex, subtitleIndex}` | session | starts an HLS session → `playlistUrl`, decision, subtitles |
+| `POST /play` `{itemId, startSeconds, audioIndex, subtitleIndex}` | session | starts an HLS session → `{sessionId, playlistUrl, startSeconds, actualStartSeconds, durationS, decision, subtitles}`; `actualStartSeconds` is where the stream really starts, in title time (see below) |
 | `POST /play/{session}/failed` `{stage: "video"\|"audio"}` | session | playback failed (omit `stage` = both); 204, or 409 if there is no heavier step |
 | `POST /play/{session}/keepalive` | session | keep the session alive (204, 404 if it has already stopped) |
 | `DELETE /play/{session}` | session | stop the session |
@@ -480,6 +480,15 @@ already finished (the playlist then has `#EXT-X-ENDLIST` and the player fetches 
 more). **The app sends `POST /play/{session}/keepalive` every 30 s while the player is
 paused** (or `PUT /progress` with `sessionId`). Seeking outside the part already made is
 done with a new `POST /play` with `startSeconds`.
+
+Start position: `startSeconds` in the response echoes the request; `actualStartSeconds` is
+the title time (seconds) where stream time 0 really is. When the video is copied (`method`
+`remux` or `audio`), ffmpeg starts at a keyframe, usually the one before `startSeconds`
+(up to one keyframe interval earlier; in containers without an index, such as MPEG-TS,
+it can also be a bit later). A video transcode starts exactly at `startSeconds`, and
+`startSeconds` 0 always gives 0. The app maps stream time 0 to `actualStartSeconds` for
+the timeline, the progress it reports, subtitle cue offsets and its "is this seek inside
+the part already made" check.
 
 `POST /play` returns `503` (`transcoder_busy`) with too many video transcodes, `507`
 (`transcode_dir_full`) if the transcode folder has less than 2 GiB free, `502`

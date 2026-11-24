@@ -2,6 +2,7 @@ package probe
 
 import (
 	"context"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -152,5 +153,64 @@ func TestRunIntegration(t *testing.T) {
 	}
 	if info.DurationS < 0.9 || info.DurationS > 1.5 || !strings.Contains(info.Container, "matroska") {
 		t.Fatalf("info: %+v", info)
+	}
+}
+
+func TestKeyframeAtIntegration(t *testing.T) {
+	ffmpeg, err1 := exec.LookPath("ffmpeg")
+	ffprobe, err2 := exec.LookPath("ffprobe")
+	if err1 != nil || err2 != nil {
+		t.Skip("ffmpeg/ffprobe not found")
+	}
+	// Keyframes every 10 s (25 fps, GOP 250).
+	out := filepath.Join(t.TempDir(), "k.mkv")
+	cmd := exec.Command(ffmpeg, "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x120:rate=25:duration=30",
+		"-f", "lavfi", "-i", "sine=duration=30", "-c:v", "libx264", "-g", "250", "-keyint_min", "250",
+		"-sc_threshold", "0", "-c:a", "aac", out)
+	if b, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("ffmpeg: %v: %s", err, b)
+	}
+	mp4 := filepath.Join(t.TempDir(), "k.mp4")
+	if b, err := exec.Command(ffmpeg, "-v", "error", "-i", out, "-c", "copy", mp4).CombinedOutput(); err != nil {
+		t.Fatalf("ffmpeg: %v: %s", err, b)
+	}
+	// What ffmpeg -ss <at> -i <file> -c copy really does (checked by hand):
+	// with B-frames ffmpeg seeks 3/23 s earlier in containers that do not
+	// seek on pts (MKV), so -ss 10 lands on the keyframe at 0 there.
+	for _, c := range []struct {
+		file     string
+		at, want float64
+	}{
+		{out, 0, 0}, {out, 5, 0}, {out, 10, 0}, {out, 10.2, 10}, {out, 15, 10}, {out, 25.5, 20},
+		{mp4, 10, 10}, {mp4, 9.9, 0}, {mp4, 15, 10},
+	} {
+		got, err := KeyframeAt(context.Background(), ffprobe, c.file, c.at)
+		if err != nil {
+			t.Fatalf("%s at %v: %v", filepath.Ext(c.file), c.at, err)
+		}
+		if math.Abs(got-c.want) > 0.001 {
+			t.Errorf("%s: KeyframeAt(%v) = %v, want %v", filepath.Ext(c.file), c.at, got, c.want)
+		}
+	}
+}
+
+func TestParseKeyframe(t *testing.T) {
+	for _, c := range []struct {
+		name, json string
+		want       float64
+		ok         bool
+	}{
+		{"first packet key", `{"packets":[{"pts_time":"10.000000","flags":"K__"}],"format":{"start_time":"0.000000"}}`, 10, true},
+		{"start time subtracted", `{"packets":[{"pts_time":"111.400000","flags":"K__"}],"format":{"start_time":"101.400000"}}`, 10, true},
+		{"skips non-key packets", `{"packets":[{"pts_time":"5.0","flags":"___"},{"pts_time":"6.0","flags":"K_"}],"format":{"start_time":"0"}}`, 6, true},
+		{"dts when pts missing", `{"packets":[{"dts_time":"4.0","flags":"K"}],"format":{}}`, 4, true},
+		{"never negative", `{"packets":[{"pts_time":"0.9","flags":"K"}],"format":{"start_time":"1.0"}}`, 0, true},
+		{"no keyframe", `{"packets":[{"pts_time":"5.0","flags":"_"}],"format":{}}`, 0, false},
+		{"no packets", `{"format":{}}`, 0, false},
+	} {
+		got, ok, err := parseKeyframe([]byte(c.json))
+		if err != nil || ok != c.ok || math.Abs(got-c.want) > 1e-9 {
+			t.Errorf("%s: got %v %v %v, want %v %v", c.name, got, ok, err, c.want, c.ok)
+		}
 	}
 }
