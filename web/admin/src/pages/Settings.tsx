@@ -22,7 +22,7 @@ import { hardwareName, longDate } from "../events";
 import { createAction } from "../forms";
 import { errorText, hasKey, t } from "../i18n";
 import { countryName, useRatingSystems } from "../ratings";
-import { loadSettings } from "../settings";
+import { cachedSettings, loadSettings } from "../settings";
 import { refreshStatus, useStatus } from "../status";
 import AppPage from "./AppPage";
 
@@ -141,11 +141,19 @@ export default function Settings() {
     try {
       // Fresh, or the request the navigation started on this page load.
       const s = await loadSettings(0);
+      // Shown from an earlier visit and changed meanwhile: keep the input.
+      if (dirty()) return;
       fill(s);
       fillAddress(s);
     } catch (e) {
       setLoadError(toApiError(e));
     }
+  }
+  // Settings known from an earlier visit show at once; load() refreshes them.
+  const kept = cachedSettings();
+  if (kept) {
+    fill(kept);
+    fillAddress(kept);
   }
   onMount(() => void load());
 

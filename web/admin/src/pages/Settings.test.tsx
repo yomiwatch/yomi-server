@@ -175,14 +175,14 @@ describe("Settings", () => {
     routes["POST /hardware/test"] = () => new Promise<Reply>((resolve) => (finish = resolve));
     start();
     await loaded();
-    await screen.findByRole("option", { name: "Automatic · found: CPU" });
+    await screen.findByRole("option", { name: "Automatic (found: CPU)" });
     const button = screen.getByRole("button", { name: "Test hardware again" });
     fireEvent.click(button);
     await waitFor(() => expect(button.getAttribute("aria-busy")).toBe("true"));
     expect(screen.getByText("Testing… this can take up to 2 minutes.")).toBeTruthy();
     const result: HardwareResult = { kind: "qsv", device: "/dev/dri/renderD128", h264: true, hevc: true, tonemap: true, speed4K: 3 };
     finish([200, result]);
-    expect(await screen.findByRole("option", { name: "Automatic · found: Intel Quick Sync" })).toBeTruthy();
+    expect(await screen.findByRole("option", { name: "Automatic (found: Intel Quick Sync)" })).toBeTruthy();
     expect(button.getAttribute("aria-busy")).toBeNull();
     expect(calls).toContain("POST /hardware/test");
   });

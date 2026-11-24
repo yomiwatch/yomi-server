@@ -5,6 +5,7 @@ import { createSignal } from "solid-js";
 import { api, ApiError, onAuthError } from "./api/client";
 import { resetServerTime } from "./clock";
 import { resetRatings } from "./ratings";
+import { forgetQueries } from "./queries";
 import { forgetSettings, loadSettings } from "./settings";
 import { ensureStatus, latestStatus, resetStatus } from "./status";
 import type { Admin, LoginResponse, SessionState, SetupResponse } from "./api/types";
@@ -106,15 +107,27 @@ export function setServerName(serverName: string): void {
   setServerInfo((i) => ({ ...i, serverName }));
 }
 
-/** Forgets the server name, version, settings, status, server clock and rating labels (on sign-out; tests). */
+/**
+ * Forgets the server name, version, settings, status, kept lists, server
+ * clock and rating labels (on sign-out; tests).
+ */
 export function forgetServerInfo(): void {
   resetStatus();
   forgetSettings();
+  forgetQueries();
   resetServerTime();
   resetRatings();
   serverInfoGeneration++;
   nameLoaded = versionLoaded = nameLoading = versionLoading = false;
   setServerInfo({ serverName: "", version: "" });
+}
+
+/** Back to the state of a fresh page load: nothing known, signed-in state unknown (tests). */
+export function resetAuth(): void {
+  forgetServerInfo();
+  setLoadError(undefined);
+  setSetupTaken(false);
+  setAuth({ status: "loading" });
 }
 
 // The page to return to after signing in or the forced password change,
@@ -164,6 +177,9 @@ export function setOnboardingDone(onboardingDone: boolean): void {
 // password_change_required from any request.
 function handleAuthError(err: ApiError): void {
   const s = auth();
+  // Still finding out (a page's prefetch answered before GET /session):
+  // refreshAuth decides, e.g. "setup" rather than sign-in on a new server.
+  if (s.status === "loading") return;
   if (err.status === 401) {
     if (s.status === "setup") return;
     forgetServerInfo();

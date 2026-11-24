@@ -1,7 +1,7 @@
 // Age rating labels. Profiles and titles store ages (0..18); the labels come
 // from GET /rating-systems, for the server's rating country (ratingCountry of
-// the shared settings, settings.ts). useRatingSystem() loads both (again on
-// each use) and shares the answer; a PUT /settings anywhere (the rating
+// the shared settings, settings.ts). useRatingSystem() loads both and shares
+// the answer: the systems once per session, the country (again) on each use; a PUT /settings anywhere (the rating
 // country select in Settings) switches the country at once. While they are
 // unknown (or failed) the UI shows plain ages. Settings lists all systems
 // (useRatingSystems), from the same load.
@@ -22,7 +22,11 @@ let generation = 0;
 function load(): Promise<void> {
   if (loading) return loading;
   const gen = generation;
-  loading = Promise.allSettled([api<RatingSystem[]>("GET", "/rating-systems"), loadSettings()]).then(
+  // The rating systems are built into the server: asked for once per
+  // session (again after a failure). The country is asked for each time.
+  const known = systems();
+  const sys = known ? Promise.resolve(known) : api<RatingSystem[]>("GET", "/rating-systems");
+  loading = Promise.allSettled([sys, loadSettings()]).then(
     ([sys, settings]) => {
       loading = undefined;
       if (gen !== generation) return;
@@ -47,7 +51,7 @@ onApiSuccess((method, path, data) => {
 
 /**
  * The rating system of the server's rating country (undefined while unknown).
- * Loads it (again); call it once per component.
+ * Loads it (the country again each time); call it once per component.
  */
 export function useRatingSystem(): Accessor<RatingSystem | undefined> {
   void load();

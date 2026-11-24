@@ -248,7 +248,7 @@ describe("sign-in", () => {
     const signInHeading = await screen.findByRole("heading", { name: "Sign in" });
     await at("/admin/signin");
     // The first page of a load: title set, focus left where the browser has it.
-    expect(document.title).toBe("Sign in · Yomi");
+    expect(document.title).toBe("Sign in – Yomi");
     expect(document.activeElement).not.toBe(signInHeading);
     const stay = screen.getByLabelText("Stay signed in on this device") as HTMLInputElement;
     expect(stay.checked).toBe(true);
@@ -261,7 +261,7 @@ describe("sign-in", () => {
     const heading = await screen.findByRole("heading", { level: 1, name: "Libraries" });
     // A client-side page change: focus on the new page's heading, title updated.
     await waitFor(() => expect(document.activeElement).toBe(heading));
-    expect(document.title).toBe("Libraries · Yomi");
+    expect(document.title).toBe("Libraries – Yomi");
     expect(await screen.findByText("Thuisserver")).toBeTruthy();
     expect(await screen.findByText("Version 1.2.3")).toBeTruthy();
   });

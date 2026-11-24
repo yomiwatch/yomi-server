@@ -18,6 +18,7 @@ import Icon from "../components/Icon";
 import Spinner from "../components/Spinner";
 import { createAction } from "../forms";
 import { errorText, t } from "../i18n";
+import { fetchQuery } from "../queries";
 
 /** The longest household name the server accepts. */
 const maxNameLength = 40;
@@ -53,7 +54,7 @@ export default function HouseholdDialog(props: HouseholdDialogProps) {
     if (!existing) return;
     setDevicesError(undefined);
     try {
-      const all = await api<Device[]>("GET", "/devices");
+      const all = await fetchQuery<Device[]>("/devices");
       setDevices(all.filter((d) => d.householdId === existing.id));
     } catch (e) {
       setDevicesError(toApiError(e));

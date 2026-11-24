@@ -8,15 +8,17 @@
 // are reloaded with each status, so the Busy list names them as they are now.
 import { A } from "@solidjs/router";
 import { createEffect, createSignal, For, on, onCleanup, onMount, Show, type JSX } from "solid-js";
-import { api, ApiError, toApiError } from "../api/client";
+import { ApiError, toApiError } from "../api/client";
 import type { AddressMode, Event, EventsResponse, Library, Status } from "../api/types";
 import { noteServerTime, toServerTime } from "../clock";
 import Button from "../components/Button";
 import ErrorText from "../components/ErrorText";
-import { ProgressBar, scanFraction, scanText } from "../components/ScanProgress";
+import Meta from "../components/Meta";
+import { ProgressBar, scanFraction, scanParts } from "../components/ScanProgress";
 import Spinner from "../components/Spinner";
 import { eventsOf, eventText, hardwareName, libraryNamer, longDate, relativeTime } from "../events";
 import { errorText, hasKey, lang, t, tParts } from "../i18n";
+import { cachedQuery, fetchQuery, registerPrefetch } from "../queries";
 import { loadSettings } from "../settings";
 import { refreshStatus, statusError, useStatus } from "../status";
 import AppPage from "./AppPage";
@@ -27,6 +29,10 @@ export const recentLimit = 20;
 export const recentMinIntervalMs = 15_000;
 /** The Recent list is reloaded at least this often while the tab is visible. */
 export const recentRefreshMs = 60_000;
+
+const recentPath = `/events?limit=${recentLimit}`;
+
+registerPrefetch("/", ["/libraries", recentPath]);
 
 // What, in a status, means the Recent list may have news.
 function signature(s: Status): string {
@@ -57,20 +63,22 @@ function Card(props: { id: string; title: string; value: string; children?: JSX.
 }
 
 /** A busy task: what, a bar (null: indeterminate) and how far. */
-function BusyRow(props: { label: JSX.Element; fraction: number | null; value: string }) {
+function BusyRow(props: { label: JSX.Element; fraction: number | null; value: string | string[] }) {
   return (
     <li class="ov-busy-row">
       <span class="ov-busy-label">{props.label}</span>
       <ProgressBar class="ov-busy-bar" fraction={props.fraction} />
-      <span class="ov-busy-value">{props.value}</span>
+      <Meta class="ov-busy-value" parts={typeof props.value === "string" ? [props.value] : props.value} />
     </li>
   );
 }
 
 export default function Overview() {
   const status = useStatus();
-  const [libraries, setLibraries] = createSignal<Library[]>([]);
-  const [events, setEvents] = createSignal<Event[]>();
+  // Kept from an earlier visit: shown at once, refreshed on mount.
+  const keptEvents = cachedQuery<EventsResponse>(recentPath);
+  const [libraries, setLibraries] = createSignal<Library[]>(cachedQuery<Library[]>("/libraries") ?? []);
+  const [events, setEvents] = createSignal<Event[] | undefined>(keptEvents && eventsOf(keptEvents).events.slice(0, recentLimit));
   const [eventsError, setEventsError] = createSignal<ApiError>();
   const [customHost, setCustomHost] = createSignal("");
   // From GET /settings, with the custom host; undefined from older servers.
@@ -91,7 +99,7 @@ export default function Overview() {
   async function loadLibraries() {
     const n = ++librariesSeq;
     try {
-      const libs = await api<Library[]>("GET", "/libraries");
+      const libs = await fetchQuery<Library[]>("/libraries");
       if (n === librariesSeq) setLibraries(libs);
     } catch {
       // The names stay as they were; the next status or reload tries again.
@@ -100,7 +108,7 @@ export default function Overview() {
 
   async function loadRecent() {
     lastLoad = Date.now();
-    const [, evs] = await Promise.allSettled([loadLibraries(), api<EventsResponse>("GET", `/events?limit=${recentLimit}`)]);
+    const [, evs] = await Promise.allSettled([loadLibraries(), fetchQuery<EventsResponse>(recentPath)]);
     if (evs.status === "fulfilled") {
       const r = eventsOf(evs.value);
       noteServerTime(r.now);
@@ -193,11 +201,11 @@ export default function Overview() {
   };
 
   // --- the cards ---
-  const watchingLine = (s: Status) => {
+  const watchingLine = (s: Status): string[] => {
     const w = s.watching?.[0];
-    if (!w) return t("overview.nothingPlaying");
+    if (!w) return [t("overview.nothingPlaying")];
     const method = hasKey(`overview.method.${w.method}`) ? t(`overview.method.${w.method}`) : w.method;
-    return [w.deviceName, w.title, method].join(" · ");
+    return [w.deviceName, w.title, method];
   };
 
   const hardwareValue = (s: Status) => {
@@ -206,13 +214,13 @@ export default function Overview() {
     return kind ? hardwareName(kind) : t("hardware.unknown");
   };
 
-  const hardwareLine = (s: Status) => {
+  const hardwareLine = (s: Status): string[] => {
     const speed = s.hardware?.speed4K ?? 0;
     const n = new Intl.NumberFormat(lang(), { maximumFractionDigits: 1 }).format(speed);
     const speedText =
       speed <= 0 ? t("overview.speedUnknown") : speed >= 1 ? t("overview.speedPossible", { speed: n }) : t("overview.speedTooSlow", { speed: n });
     const mode = s.hardware?.mode === "cpu" ? t("overview.modeCpu") : t("overview.modeAuto");
-    return `${speedText} · ${mode}`;
+    return [speedText, mode];
   };
 
   /** Yomi Connect is off or unregistered while an own address is in use: not a problem. */
@@ -320,15 +328,15 @@ export default function Overview() {
             <div class="ov-cards">
               <Card id="ov-library" title={t("overview.library")} value={t("overview.movies", { count: s().counts?.movies ?? 0 })}>
                 <div class="ov-card-sub">
-                  {`${t("overview.series", { count: s().counts?.series ?? 0 })} · ${t("overview.episodes", { count: s().counts?.episodes ?? 0 })}`}
+                  <Meta parts={[t("overview.series", { count: s().counts?.series ?? 0 }), t("overview.episodes", { count: s().counts?.episodes ?? 0 })]} />
                 </div>
               </Card>
               <Card id="ov-watching" title={t("overview.watching")} value={t("common.devices", { count: s().watching?.length ?? 0 })}>
-                <div class="ov-card-sub">{watchingLine(s())}</div>
+                <Meta class="ov-card-sub" parts={watchingLine(s())} />
               </Card>
               <Card id="ov-hardware" title={t("overview.transcoding")} value={hardwareValue(s())}>
                 <Show when={s().hardware}>
-                  <div class="ov-card-sub">{hardwareLine(s())}</div>
+                  <Meta class="ov-card-sub" parts={hardwareLine(s())} />
                 </Show>
               </Card>
               <Card id="ov-connect" title={t("overview.pairing")} value={connectValue(s())}>
@@ -350,7 +358,7 @@ export default function Overview() {
                       <BusyRow
                         label={tParts("overview.scanning", { library: <strong class="text-strong">{libraryName(scan.libraryId)}</strong> })}
                         fraction={scanFraction(scan)}
-                        value={scanText(scan)}
+                        value={scanParts(scan)}
                       />
                     )}
                   </For>
@@ -402,16 +410,9 @@ export default function Overview() {
                         <time class="ov-time" datetime={e.at}>
                           {relativeTime(e.at, toServerTime(now()))}
                         </time>
-                        <span class="ov-recent-text">
+                        <span class="ov-recent-text meta">
                           <span>{r().text}</span>
-                          <Show when={r().action}>
-                            {(a) => (
-                              <>
-                                {" · "}
-                                <A href={a().href}>{a().label}</A>
-                              </>
-                            )}
-                          </Show>
+                          <Show when={r().action}>{(a) => <A href={a().href}>{a().label}</A>}</Show>
                         </span>
                       </li>
                     );

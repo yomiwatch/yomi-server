@@ -1,5 +1,5 @@
 // Profiles (canvas "BeheerProfielen"): who watches on the TV, grouped by
-// household. Each household is a section with its name, "N TVs · N
+// household. Each household is a section with its name, "N TVs", "N
 // profiles" and "Edit household", also when there is only one (the default
 // household, which can be renamed).
 // A row shows the colour avatar, the name with the age limit chip (the label
@@ -8,15 +8,17 @@
 // profiles (the counts change with them).
 import { A } from "@solidjs/router";
 import { createSignal, For, onMount, Show } from "solid-js";
-import { api, toApiError, type ApiError } from "../api/client";
+import { toApiError, type ApiError } from "../api/client";
 import type { Household, Profile } from "../api/types";
 import Button from "../components/Button";
 import Icon from "../components/Icon";
 import LoadError from "../components/LoadError";
+import Meta from "../components/Meta";
 import Spinner from "../components/Spinner";
 import HouseholdDialog from "../dialogs/HouseholdDialog";
 import ProfileDialog, { ProfileAvatar } from "../dialogs/ProfileDialog";
 import { t, tParts } from "../i18n";
+import { cachedQuery, fetchQuery, registerPrefetch } from "../queries";
 import { currentRatingSystem, ratingLabel, useRatingSystem } from "../ratings";
 import AppPage from "./AppPage";
 
@@ -52,10 +54,20 @@ function ProfileRow(props: { profile: Profile; onEdit(): void }) {
   );
 }
 
+registerPrefetch("/profiles", ["/households", "/profiles"]);
+
+/** The lists kept from an earlier visit, if both are. */
+function cachedData(): Data | undefined {
+  const households = cachedQuery<Household[]>("/households");
+  const profiles = cachedQuery<Profile[]>("/profiles");
+  return households && profiles ? { households, profiles } : undefined;
+}
+
 export default function Profiles() {
   // Loads the rating labels for the age limit chips (and the profile dialog).
   useRatingSystem();
-  const [data, setData] = createSignal<Data>();
+  // Shown at once when kept from an earlier visit, refreshed on mount.
+  const [data, setData] = createSignal<Data | undefined>(cachedData());
   const [loadError, setLoadError] = createSignal<ApiError>();
   // Open dialogs: "add" or the profile / household to edit.
   const [profileDialog, setProfileDialog] = createSignal<{ existing?: Profile }>();
@@ -67,8 +79,8 @@ export default function Profiles() {
     const n = ++seq;
     try {
       const [households, profiles] = await Promise.all([
-        api<Household[]>("GET", "/households"),
-        api<Profile[]>("GET", "/profiles"),
+        fetchQuery<Household[]>("/households"),
+        fetchQuery<Profile[]>("/profiles"),
       ]);
       if (n !== seq) return;
       setData({ households, profiles });
@@ -143,7 +155,7 @@ export default function Profiles() {
                       <h2 id={`household-${id}`}>{h().name}</h2>
                       <span class="household-counts">
                         <Icon name="tv" size={16} />
-                        {t("profiles.tvs", { count: h().deviceCount })} · {t("profiles.profiles", { count: profilesOf(id).length })}
+                        <Meta parts={[t("profiles.tvs", { count: h().deviceCount }), t("profiles.profiles", { count: profilesOf(id).length })]} />
                       </span>
                       <span class="spacer" />
                       <Button variant="ghost" size="sm" onClick={() => setHouseholdDialog({ existing: h() })}>

@@ -1,6 +1,6 @@
 // Devices (canvas "BeheerApparaten"): pair a TV (PairForm) and the paired
-// TVs. A row shows the name, what it can play ("4K · HDR10 · H.265"), its
-// household (hidden with one household), "Watching · <title>" from the status
+// TVs. A row shows the name, what it can play ("4K", "HDR10", "H.265"), its
+// household (hidden with one household), "Watching <title>" from the status
 // or when it was last active, the number of active playback problems with
 // "Reset" (asks first; from the device's activeFailures) or "unknown" while
 // the list couldn't be refreshed, "Change" (name, household) and "Unpair" (asks first).
@@ -12,6 +12,7 @@ import Button from "../components/Button";
 import ConfirmDialog from "../components/ConfirmDialog";
 import Icon from "../components/Icon";
 import LoadError from "../components/LoadError";
+import Meta from "../components/Meta";
 import PairForm from "../components/PairForm";
 import Spinner from "../components/Spinner";
 import DeviceDialog from "../dialogs/DeviceDialog";
@@ -19,16 +20,18 @@ import { serverNow } from "../clock";
 import { relativeTime } from "../events";
 import { createAction } from "../forms";
 import { errorText, t } from "../i18n";
+import { cachedQuery, fetchQuery, registerPrefetch } from "../queries";
 import { useStatus } from "../status";
 import AppPage from "./AppPage";
 
 /**
  * What a TV can play in short: resolution, HDR formats and the best codec,
- * e.g. "4K · HDR10 · H.265". These are format names, the same in every
- * language; only "Capabilities unknown" (not reported yet) is translated.
+ * e.g. ["4K", "HDR10", "H.265"] (shown as separate elements, Meta). These
+ * are format names, the same in every language; only "Capabilities unknown"
+ * (not reported yet) is translated.
  */
-export function capabilitiesSummary(c: DeviceCapabilities | null): string {
-  if (!c) return t("devices.capsUnknown");
+export function capabilitiesSummary(c: DeviceCapabilities | null): string[] {
+  if (!c) return [t("devices.capsUnknown")];
   const video = (c.video ?? []).map((v) => v.toLowerCase());
   const parts: string[] = [];
   if (c.maxWidth >= 3840) parts.push("4K");
@@ -37,18 +40,21 @@ export function capabilitiesSummary(c: DeviceCapabilities | null): string {
   if (c.dolbyVision) parts.push("Dolby Vision");
   if (video.includes("hevc")) parts.push("H.265");
   else if (video.includes("h264")) parts.push("H.264");
-  return parts.length > 0 ? parts.join(" · ") : t("devices.capsUnknown");
+  return parts.length > 0 ? parts : [t("devices.capsUnknown")];
 }
 
-interface Data {
-  devices: Device[];
-  households: Household[];
-}
+registerPrefetch("/devices", ["/devices", "/households"]);
 
 export default function Devices() {
   const status = useStatus();
-  const [data, setData] = createSignal<Data>();
-  const [loadError, setLoadError] = createSignal<ApiError>();
+  // The lists kept from an earlier visit show at once, refreshed below.
+  const [devices, setDevices] = createSignal<Device[] | undefined>(cachedQuery<Device[]>("/devices"));
+  const [households, setHouseholds] = createSignal<Household[]>(cachedQuery<Household[]>("/households") ?? []);
+  // Each list fails on its own: a failed GET /households doesn't hide the
+  // devices, nor make their problem counts unknown.
+  const [devicesError, setDevicesError] = createSignal<ApiError>();
+  const [householdsError, setHouseholdsError] = createSignal<ApiError>();
+  const loadError = () => devicesError() ?? householdsError();
   const [editing, setEditing] = createSignal<Device>();
   const [confirmUnpair, setConfirmUnpair] = createSignal<Device>();
   const [confirmReset, setConfirmReset] = createSignal<Device>();
@@ -57,18 +63,32 @@ export default function Devices() {
   const [resetFailed, setResetFailed] = createSignal(false);
   let seq = 0;
 
-  async function load() {
+  // The list shows as soon as GET /devices answers; the households (only
+  // for the chip and the Change dialog) follow when they come.
+  function load() {
     const n = ++seq;
-    try {
-      const [devices, households] = await Promise.all([api<Device[]>("GET", "/devices"), api<Household[]>("GET", "/households")]);
-      if (n !== seq) return;
-      setData({ devices, households });
-      setLoadError(undefined);
-    } catch (e) {
-      if (n === seq) setLoadError(toApiError(e));
-    }
+    fetchQuery<Device[]>("/devices").then(
+      (list) => {
+        if (n !== seq) return;
+        setDevices(list);
+        setDevicesError(undefined);
+      },
+      (e: unknown) => {
+        if (n === seq) setDevicesError(toApiError(e));
+      },
+    );
+    fetchQuery<Household[]>("/households").then(
+      (list) => {
+        if (n !== seq) return;
+        setHouseholds(list);
+        setHouseholdsError(undefined);
+      },
+      (e: unknown) => {
+        if (n === seq) setHouseholdsError(toApiError(e));
+      },
+    );
   }
-  onMount(() => void load());
+  onMount(load);
 
   const unpair = createAction((id: number) => api<void>("DELETE", `/devices/${id}`));
   const reset = createAction((id: number) => api<void>("DELETE", `/devices/${id}/failures`));
@@ -83,7 +103,7 @@ export default function Devices() {
       return;
     }
     setConfirmUnpair(undefined);
-    void load();
+    load();
   }
 
   async function confirmResetNow() {
@@ -95,17 +115,16 @@ export default function Devices() {
       return;
     }
     setConfirmReset(undefined);
-    void load();
+    load();
   }
 
-  const households = () => data()?.households ?? [];
   const householdName = (id: number) => households().find((h) => h.id === id)?.name ?? "";
-  const byId = (id: number) => data()?.devices.find((d) => d.id === id);
+  const byId = (id: number) => devices()?.find((d) => d.id === id);
   /**
-   * The active playback problems of a device; null (unknown) while the list
-   * couldn't be refreshed, as the counts may be outdated.
+   * The active playback problems of a device; null (unknown) while the
+   * device list couldn't be refreshed, as the counts may be outdated.
    */
-  const problems = (d: Device): number | null => (loadError() ? null : d.activeFailures ?? 0);
+  const problems = (d: Device): number | null => (devicesError() ? null : d.activeFailures ?? 0);
   const watching = (id: number) => status()?.watching?.find((w) => w.deviceId === id);
 
   return (
@@ -122,7 +141,7 @@ export default function Devices() {
           <h2 id="devices-pair">{t("devices.pairTitle")}</h2>
           <p class="section-intro">{t("devices.pairIntro")}</p>
         </div>
-        <PairForm onPaired={() => void load()} />
+        <PairForm onPaired={() => load()} />
       </section>
 
       <section class="ov-section" aria-labelledby="devices-list">
@@ -130,20 +149,21 @@ export default function Devices() {
 
         <LoadError
           error={loadError()}
-          stale={data() !== undefined}
+          stale={devices() !== undefined}
           onRetry={() => {
-            setLoadError(undefined);
-            void load();
+            setDevicesError(undefined);
+            setHouseholdsError(undefined);
+            load();
           }}
         />
-        <Show when={!data() && !loadError()}>
+        <Show when={!devices() && !devicesError()}>
           <Spinner label />
         </Show>
 
-        <Show when={data()}>
-          <Show when={data()!.devices.length > 0} fallback={<p class="card-list profiles-empty">{t("devices.empty")}</p>}>
+        <Show when={devices()}>
+          <Show when={devices()!.length > 0} fallback={<p class="card-list profiles-empty">{t("devices.empty")}</p>}>
             <ul class="card-list device-list" aria-label={t("devices.listTitle")}>
-              <For each={data()!.devices.map((d) => d.id)}>
+              <For each={devices()!.map((d) => d.id)}>
                 {(id) => (
                   <Show when={byId(id)}>
                     {(d) => (
@@ -151,7 +171,7 @@ export default function Devices() {
                         <Icon name="tv" class="device-icon" />
                         <span class="row-main">
                           <span class="row-title">{d().name}</span>
-                          <span class="row-sub">{capabilitiesSummary(d().capabilities)}</span>
+                          <Meta class="row-sub" parts={capabilitiesSummary(d().capabilities)} />
                           <Show when={households().length > 1}>
                             <span class="chip">{householdName(d().householdId)}</span>
                           </Show>
@@ -220,7 +240,7 @@ export default function Devices() {
 
       <Show when={editing()} keyed>
         {(d) => (
-          <DeviceDialog device={d} households={households()} onClose={() => setEditing(undefined)} onChanged={() => void load()} />
+          <DeviceDialog device={d} households={households()} onClose={() => setEditing(undefined)} onChanged={() => load()} />
         )}
       </Show>
 
