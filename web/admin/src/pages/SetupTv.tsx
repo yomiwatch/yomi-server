@@ -1,9 +1,12 @@
-// First start, step 3 (canvas "BeheerInstellenTv"): pair a TV. "Done" and
+// First start, step 4 (canvas "BeheerInstellenTv"), only after an address
+// was chosen in step 3: pair a TV. "Done" and
 // "Later" both finish the first start (PUT /settings {onboardingDone: true})
-// and go to the overview.
+// and go to the overview. Reached without an address (a deep link, Back
+// after "Set up later") it leads back to the address step.
 import { useNavigate } from "@solidjs/router";
-import { createSignal, For } from "solid-js";
+import { createSignal, For, onMount } from "solid-js";
 import { api } from "../api/client";
+import { loadSettings } from "../settings";
 import { setOnboardingDone } from "../auth";
 import AuthFrame from "../components/AuthFrame";
 import Button from "../components/Button";
@@ -15,6 +18,17 @@ import { errorText, t, tParts } from "../i18n";
 export default function SetupTv() {
   const navigate = useNavigate();
   const [which, setWhich] = createSignal<"done" | "later">();
+  // Pairing needs an address: without one, step 3 comes first.
+  onMount(async () => {
+    try {
+      // Usually what step 3 just saved (shared copy: settings.ts), no request.
+      const s = await loadSettings();
+      if (s.addressMode === "unset" && s.customUrlSource !== "env") navigate("/setup/address", { replace: true });
+    } catch {
+      // Unknown: stay; pairing itself says what's wrong.
+    }
+  });
+
   const finish = createAction(() => api("PUT", "/settings", { onboardingDone: true }));
 
   // The clicked one shows it is busy; the other one is disabled meanwhile.
@@ -37,7 +51,7 @@ export default function SetupTv() {
 
   return (
     <AuthFrame
-      step={3}
+      step={4}
       xwide
       title={t("setupTv.title")}
       intro={t("setupTv.intro")}

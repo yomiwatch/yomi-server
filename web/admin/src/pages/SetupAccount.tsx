@@ -7,7 +7,7 @@ import Button from "../components/Button";
 import ErrorText from "../components/ErrorText";
 import Field from "../components/Field";
 import { createAction } from "../forms";
-import { errorText, t } from "../i18n";
+import { errorText, lang, t } from "../i18n";
 import { checkNewPassword } from "./PasswordChangeForm";
 
 // The suggested server name (the product name; not translated).
@@ -43,7 +43,7 @@ export default function SetupAccount() {
     const c = checkNewPassword(password(), repeat());
     setChecks(c);
     if (c.password || c.repeat) return;
-    void action.run(serverName().trim(), username().trim(), password());
+    void action.run(serverName().trim(), username().trim(), password(), lang());
   }
 
   return (
@@ -90,7 +90,7 @@ export default function SetupAccount() {
           onInput={(e) => setRepeat(e.currentTarget.value)}
           error={checks().repeat}
         />
-        <ErrorText>{otherError()}</ErrorText>
+        <ErrorText reserve>{otherError()}</ErrorText>
         <Button type="submit" variant="primary" class="btn-block" busy={action.pending()}>
           {t("setup.submit")}
         </Button>

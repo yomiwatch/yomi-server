@@ -3,9 +3,12 @@ import userEvent from "@testing-library/user-event";
 import { createRoot, createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
-import type { Item, Library, Status, TmdbResult, UnmatchedItem } from "../api/types";
+import type { FolderListing, Item, Library, RatingSystem, Status, TmdbResult, UnmatchedItem } from "../api/types";
+import { forgetServerInfo } from "../auth";
 import { setLang } from "../i18n";
+import { refreshStatus } from "../status";
 import { createSettle, fetchPages, scanSettleMs } from "./Libraries";
+import { meta } from "../test-meta";
 
 type Reply = [number, unknown?];
 
@@ -23,7 +26,7 @@ const idle: Status = {
   watching: [],
   hardware: { kind: "cpu", h264: true, hevc: true, speed4K: 0, mode: "auto" },
   connect: null,
-  scans: [{ libraryId: 3, progress: 0.64 }],
+  scans: [{ libraryId: 3, phase: "probing", done: 16, total: 25 }],
   enrichment: { running: false, done: 0, total: 0 },
 };
 
@@ -93,8 +96,7 @@ beforeEach(() => {
     { id: 3, kind: "series", path: "/media/series", itemCount: 38, scanning: true, progress: 0.64, lastScanAt: null, lastScanResult: null },
   ];
   routes = {
-    "GET /setup": () => [200, { setUp: true, onboardingDone: true }],
-    "GET /me": () => [200, { id: 1, username: "jesse", mustChangePassword: false, createdAt: "2026-01-02T10:00:00Z", lastLoginAt: null }],
+    "GET /session": () => [200, { setUp: true, onboardingDone: true, admin: { id: 1, username: "jesse", mustChangePassword: false, createdAt: "2026-01-02T10:00:00Z", lastLoginAt: null }, mustChangePassword: false }],
     "GET /settings": () => [200, { serverName: "Thuisserver", customUrl: "", onboardingDone: true }],
     "GET /status": () => [200, idle],
     "GET /libraries": () => [200, libraries],
@@ -123,6 +125,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  forgetServerInfo();
   vi.unstubAllGlobals();
   setLang("en");
   localStorage.clear();
@@ -144,17 +147,36 @@ describe("Libraries", () => {
 
     const films = await screen.findByRole("region", { name: "Movies (films)" });
     expect(within(films).getByText("/media/films")).toBeTruthy();
-    expect(within(films).getByText("412 movies · last scanned 2 minutes ago")).toBeTruthy();
+    expect(within(films).getByText(meta("412 movies", "last scanned 2 minutes ago"))).toBeTruthy();
     expect(within(films).getByRole("button", { name: "Scan now" })).toBeTruthy();
     expect(within(films).queryByRole("button", { name: "Stop" })).toBeNull();
 
     const kids = libraryCard("Movies (kids)");
-    expect(within(kids).getByText("7 movies · Scan failed")).toBeTruthy();
+    expect(within(kids).getByText(meta("7 movies", "Scan failed"))).toBeTruthy();
 
     const series = libraryCard("Series");
-    expect(within(series).getByText("Scanning · 64%")).toBeTruthy();
+    // The list shows without waiting for GET /status; the scan follows with it.
+    expect(await within(series).findByText(meta("Reading files", "16 of 25"))).toBeTruthy();
+    expect((series.querySelector(".progress-bar") as HTMLElement).style.width).toBe("64%");
     expect(within(series).getByRole("button", { name: "Stop" })).toBeTruthy();
     expect(within(series).queryByRole("button", { name: "Scan now" })).toBeNull();
+  });
+
+  it("updates the last scan time when the server's clock arrives", async () => {
+    // The server's clock is an hour behind; its status answers after the list.
+    const serverNow = Date.now() - 3_600_000;
+    libraries[0].lastScanAt = new Date(serverNow - 2 * 60_000).toISOString();
+    let release!: () => void;
+    const statusHeld = new Promise<void>((r) => (release = r));
+    routes["GET /status"] = async () => {
+      await statusHeld;
+      return [200, { ...idle, now: new Date(serverNow).toISOString() }];
+    };
+    start();
+    const films = await screen.findByRole("region", { name: "Movies (films)" });
+    expect(within(films).getByText(meta("412 movies", "last scanned 1 hour ago"))).toBeTruthy();
+    release();
+    expect(await within(films).findByText(meta("412 movies", "last scanned 2 minutes ago"))).toBeTruthy();
   });
 
   it("stops a running scan", async () => {
@@ -361,6 +383,60 @@ describe("Libraries", () => {
     expect(calls.filter((c) => c === "PUT /items/12/rating")).toHaveLength(2);
   });
 
+  it("labels the age ratings with those of the rating country", async () => {
+    const us: RatingSystem = {
+      country: "US",
+      name: "MPA",
+      levels: [
+        { label: "G", age: 0 },
+        { label: "TV-G", age: 0 },
+        { label: "PG", age: 10 },
+        { label: "PG-13", age: 13 },
+        { label: "R", age: 17 },
+      ],
+    };
+    routes["GET /settings"] = () => [200, { serverName: "Thuisserver", customUrl: "", onboardingDone: true, ratingCountry: "US" }];
+    routes["GET /rating-systems"] = () => [200, [us]];
+    routes["GET /items/99"] = () => [200, { ...unrated[0], id: 99, rating: 12, ratingSource: "manual", status: "ok" }];
+    start("/admin/libraries?item=99");
+    const noRating = await screen.findByRole("region", { name: "Without age rating" });
+    expect(
+      await within(noRating).findByText(
+        "TMDB has no MPA rating for these. Profiles with an age limit don't see these titles until you set a rating yourself.",
+      ),
+    ).toBeTruthy();
+    const dialog = await screen.findByRole("dialog", { name: "Edit title" });
+    const select = within(dialog).getByLabelText("Age rating") as HTMLSelectElement;
+    // A stored age without a label of its own (12) gets the nearest lower one.
+    expect(Array.from(select.options).map((o) => [o.value, o.textContent])).toEqual([
+      ["", "None of my own (use TMDB's rating)"],
+      ["0", "G / TV-G (all ages)"],
+      ["10", "PG (10 years)"],
+      ["12", "PG (12 years)"],
+      ["13", "PG-13 (13 years)"],
+      ["17", "R (17 years)"],
+    ]);
+    expect(select.value).toBe("12");
+  });
+
+  it("shows plain ages while the rating systems are unknown", async () => {
+    routes["GET /items/99"] = () => [200, { ...unrated[0], id: 99, rating: null, ratingSource: null, status: "ok" }];
+    start("/admin/libraries?item=99");
+    const dialog = await screen.findByRole("dialog", { name: "Edit title" });
+    const select = within(dialog).getByLabelText("Age rating") as HTMLSelectElement;
+    expect(Array.from(select.options).map((o) => o.textContent)).toEqual([
+      "No rating (hidden from child profiles)",
+      "All ages",
+      "6 years",
+      "9 years",
+      "12 years",
+      "14 years",
+      "16 years",
+      "18 years",
+    ]);
+    expect(screen.getByText(/^TMDB has no age rating for these/)).toBeTruthy();
+  });
+
   it("clears a rating of your own", async () => {
     routes["GET /items/99"] = () => [200, { ...unrated[0], id: 99, rating: 12, ratingSource: "manual", status: "ok" }];
     routes["PUT /items/99/rating"] = () => [200, { ...unrated[0], id: 99, rating: null, ratingSource: null }];
@@ -391,7 +467,7 @@ describe("Libraries", () => {
     setLang("nl");
     start();
     const films = await screen.findByRole("region", { name: "Films (films)" });
-    expect(within(films).getByText("412 films · laatst gescand 2 minuten geleden")).toBeTruthy();
+    expect(within(films).getByText(meta("412 films", "laatst gescand 2 minuten geleden"))).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Niet herkend" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Zonder leeftijdskeuring" })).toBeTruthy();
   });
@@ -414,8 +490,11 @@ describe("Libraries", () => {
     let started = false;
     routes["POST /libraries/1/scan"] = () => [204];
     // The server reports the scan a little later than the POST returns.
-    routes["GET /status"] = () => [200, started ? { ...idle, scans: [...idle.scans, { libraryId: 1, progress: 0.1 }] } : idle];
-    routes["GET /libraries"] = () => [200, libraries.map((l) => (l.id === 1 && started ? { ...l, scanning: true, progress: 0.1 } : l))];
+    routes["GET /status"] = () => [
+      200,
+      started ? { ...idle, scans: [...idle.scans, { libraryId: 1, phase: "walking", done: 5, total: null }] } : idle,
+    ];
+    routes["GET /libraries"] = () => [200, libraries.map((l) => (l.id === 1 && started ? { ...l, scanning: true, progress: null } : l))];
     start();
     const films = await screen.findByRole("region", { name: "Movies (films)" });
     const before = calls.length;
@@ -425,12 +504,27 @@ describe("Libraries", () => {
     await waitFor(() => expect(calls.slice(calls.indexOf("POST /libraries/1/scan"))).toContain("GET /status"));
     await waitFor(() => expect(calls.slice(calls.indexOf("POST /libraries/1/scan"))).toContain("GET /libraries"));
     await new Promise((r) => setTimeout(r, 20));
-    // …so the button stays busy instead of flickering to Stop and back.
+    // …so the button stays busy instead of flickering to Stop and back, and
+    // the card shows the scan as queued meanwhile.
     const button = within(films).getByRole("button", { name: "Scan now" });
     expect(button.getAttribute("aria-busy")).toBe("true");
+    expect(within(films).getByText("Queued")).toBeTruthy();
+    expect(films.querySelector(".progress-indeterminate")).not.toBeNull();
     started = true;
     await waitFor(() => expect(within(films).getByRole("button", { name: "Stop" }).getAttribute("aria-busy")).toBeNull(), { timeout: 5000 });
     expect(within(films).getByRole("button", { name: "Stop" })).toBe(button);
+    expect(within(films).getByText(meta("Looking for files", "5 found"))).toBeTruthy();
+  });
+
+  it("shows activity as soon as Scan now is clicked", async () => {
+    let answer!: (r: Reply) => void;
+    routes["POST /libraries/1/scan"] = () => new Promise<Reply>((resolve) => (answer = resolve));
+    start();
+    const films = await screen.findByRole("region", { name: "Movies (films)" });
+    fireEvent.click(within(films).getByRole("button", { name: "Scan now" }));
+    expect(await within(films).findByText("Queued")).toBeTruthy();
+    expect(films.querySelector(".progress-indeterminate")).not.toBeNull();
+    answer([202, { status: "started" }]);
   });
 
   it("keeps Stop busy until the status shows the scan has ended", async () => {
@@ -446,6 +540,28 @@ describe("Libraries", () => {
     expect(within(series).getByRole("button", { name: "Stop" }).getAttribute("aria-busy")).toBe("true");
     stopped = true;
     await waitFor(() => expect(within(series).getByRole("button", { name: "Scan now" }).getAttribute("aria-busy")).toBeNull(), { timeout: 5000 });
+  });
+
+  it("reloads the titles without a rating when the re-fetch of age ratings ends", async () => {
+    let refetching = true;
+    routes["GET /status"] = () => [
+      200,
+      { ...idle, scans: [], ratingRefetch: { running: refetching, done: refetching ? 1 : 2, total: 2 } },
+    ];
+    start();
+    const unratedList = await screen.findByRole("region", { name: "Without age rating" });
+    expect(await within(unratedList).findByText(/De Noorderlingen/)).toBeTruthy();
+    await waitFor(() => expect(calls).toContain("GET /status"));
+    const loads = () => calls.filter((c) => c === "GET /items?unrated=true&offset=0&limit=50").length;
+    const before = loads();
+    routes["GET /items?unrated=true&offset=0&limit=50"] = () => [200, { items: [], total: 0 }];
+    refetching = false;
+    await refreshStatus();
+    await waitFor(() => expect(loads()).toBe(before + 1));
+    expect(await within(unratedList).findByText("Every title has an age rating.")).toBeTruthy();
+    // Later statuses without a change don't reload it again.
+    await refreshStatus();
+    expect(loads()).toBe(before + 1);
   });
 
   it("keeps all shown titles without a rating when the list reloads", async () => {
@@ -587,6 +703,38 @@ describe("Libraries unsaved changes", () => {
     fireEvent.click(within(ask).getByRole("button", { name: "Keep editing" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Discard changes?" })).toBeNull());
     expect((within(dialog).getByRole("textbox", { name: "Folder" }) as HTMLInputElement).value).toBe("/media/andere");
+  });
+
+  it("Escape in the folder picker closes only the picker, and Use this folder keeps an unchanged path", async () => {
+    const films: FolderListing = { path: "/media/films", parent: "/media", folders: [], videoFiles: 412, subfolders: 0, truncated: false };
+    routes["GET /folders"] = () => [200, { path: "/media", parent: null, folders: [], videoFiles: 0, subfolders: 3, truncated: false }];
+    routes["GET /folders?path=%2Fmedia%2Ffilms"] = () => [200, films];
+    const user = userEvent.setup();
+    start();
+    const card = await screen.findByRole("region", { name: "Movies (films)" });
+    await user.click(within(card).getByRole("button", { name: "Edit" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit library" });
+    const browse = within(dialog).getByRole("button", { name: "Browse" });
+    await user.click(browse);
+    // Browse moves the focus into the picker.
+    const box = await within(dialog).findByRole("searchbox", { name: "Filter folders" });
+    expect(document.activeElement).toBe(box);
+    await user.keyboard("{Escape}");
+    expect(within(dialog).queryByRole("searchbox", { name: "Filter folders" })).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Edit library" })).toBe(dialog);
+    expect(screen.queryByRole("dialog", { name: "Discard changes?" })).toBeNull();
+    expect(document.activeElement).toBe(browse);
+
+    // The picker starts at the library's own folder; choosing it again
+    // confirms it without changing anything.
+    await user.click(browse);
+    await within(dialog).findByText("0 folders, 412 video files here");
+    await user.click(within(dialog).getByRole("button", { name: "Use this folder" }));
+    expect((within(dialog).getByRole("textbox", { name: "Folder" }) as HTMLInputElement).value).toBe("/media/films");
+    expect(within(dialog).getByText("Chosen: /media/films")).toBeTruthy();
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Save and scan" }));
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   it("closes the library dialog at once when nothing changed", async () => {

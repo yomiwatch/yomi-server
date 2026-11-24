@@ -7,6 +7,7 @@ import Button from "./components/Button";
 import ErrorText from "./components/ErrorText";
 import Spinner from "./components/Spinner";
 import { errorText, t } from "./i18n";
+import { prefetchPage } from "./queries";
 import Account from "./pages/Account";
 import Administrators from "./pages/Administrators";
 import Devices from "./pages/Devices";
@@ -15,6 +16,7 @@ import Libraries from "./pages/Libraries";
 import Overview from "./pages/Overview";
 import Profiles from "./pages/Profiles";
 import SetupAccount from "./pages/SetupAccount";
+import SetupAddress from "./pages/SetupAddress";
 import SetupLibrary from "./pages/SetupLibrary";
 import Settings from "./pages/Settings";
 import SetupTv from "./pages/SetupTv";
@@ -86,7 +88,11 @@ function Guard(props: RouteSectionProps) {
   const path = createMemo(() => appPath(location.pathname));
   const target = createMemo(() => guardTarget(auth(), path()));
 
-  onMount(() => void refreshAuth());
+  onMount(() => {
+    // The page's lists are asked for together with GET /session, not after it.
+    prefetchPage(path());
+    void refreshAuth();
+  });
 
   createEffect(() => {
     const to = target();
@@ -111,6 +117,7 @@ export default function AppRouter() {
     <Router base={routerBase} root={Guard}>
       <Route path="/setup" component={SetupAccount} />
       <Route path="/setup/library" component={SetupLibrary} />
+      <Route path="/setup/address" component={SetupAddress} />
       <Route path="/setup/tv" component={SetupTv} />
       <Route path="/signin" component={SignIn} />
       <Route path="/password" component={ForcePassword} />

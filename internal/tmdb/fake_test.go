@@ -101,16 +101,22 @@ type imgServer struct {
 	mu    sync.Mutex
 	paths []string
 	srv   *httptest.Server
+	big   map[string]bool // paths answered with an image over the size limit
 }
 
 func newImgServer(t *testing.T) *imgServer {
 	t.Helper()
-	s := &imgServer{}
+	s := &imgServer{big: map[string]bool{}}
 	s.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		s.paths = append(s.paths, r.URL.Path)
+		big := s.big[r.URL.Path]
 		s.mu.Unlock()
 		w.Header().Set("Content-Type", "image/jpeg")
+		if big {
+			w.Write(make([]byte, 26<<20))
+			return
+		}
 		w.Write([]byte("img:" + r.URL.Path))
 	}))
 	t.Cleanup(s.srv.Close)

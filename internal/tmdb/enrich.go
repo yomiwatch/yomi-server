@@ -5,18 +5,20 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"sync"
 
 	"github.com/yomiwatch/yomi-server/internal/images"
 )
 
-// Image sizes as they are stored.
+// Image sizes as they are downloaded from TMDB (images.Store adds resized
+// WebP versions, see images.Widths).
 const (
 	sizePoster   = "w780"
 	sizeBackdrop = "original"
-	sizeLogo     = "w500"
-	sizeStill    = "w780"
+	sizeLogo     = "original" // w500 is narrower than the 640 wide WebP
+	sizeStill    = "original" // the TV wants a 960 wide still; w780 is narrower
 )
 
 // EnrichResult counts what an enrichment round did.
@@ -36,9 +38,20 @@ type Matcher struct {
 
 	backfillAfter int64 // BackfillRatings: highest item id tried in the current pass (under mu)
 
+	countryMu sync.Mutex
+	country   func() string // the rating country; see SetRatingCountry
+
 	progMu              sync.Mutex
 	progDone, progTotal int
 	progRunning         bool
+	// RefetchRatings' own progress, so it and EnrichPending do not mix.
+	refDone, refTotal int
+	refRunning        bool
+	refGen            int // counts RefetchRatings runs; only the newest updates the progress
+
+	hookMu   sync.Mutex
+	onImages func()       // see OnImages
+	log      *slog.Logger // see SetLogger
 }
 
 // Progress reports the current (or last) EnrichPending run: how many of its
@@ -56,9 +69,55 @@ func (m *Matcher) setProgress(f func()) {
 	m.progMu.Unlock()
 }
 
+// SetRatingCountry sets where the Matcher reads the rating country (ISO
+// 3166-1, e.g. "NL") from; without it, or when f returns an unsupported
+// country, DefaultRatingCountry applies.
+func (m *Matcher) SetRatingCountry(f func() string) {
+	m.countryMu.Lock()
+	m.country = f
+	m.countryMu.Unlock()
+}
+
+func (m *Matcher) ratingCountry() string {
+	m.countryMu.Lock()
+	f := m.country
+	m.countryMu.Unlock()
+	if f != nil {
+		if c := f(); SupportedRatingCountry(c) {
+			return c
+		}
+	}
+	return DefaultRatingCountry
+}
+
 // NewMatcher creates a Matcher.
 func NewMatcher(db *sql.DB, c *Client, img *images.Store) *Matcher {
-	return &Matcher{db: db, c: c, img: img}
+	return &Matcher{db: db, c: c, img: img, log: slog.New(slog.DiscardHandler)}
+}
+
+// OnImages sets f, called (it must not block) after images were
+// downloaded and after every enrichment or rating re-fetch round, e.g. to
+// nudge a VariantWorker.
+func (m *Matcher) OnImages(f func()) {
+	m.hookMu.Lock()
+	m.onImages = f
+	m.hookMu.Unlock()
+}
+
+func (m *Matcher) imagesChanged() {
+	m.hookMu.Lock()
+	f := m.onImages
+	m.hookMu.Unlock()
+	if f != nil {
+		f()
+	}
+}
+
+// SetLogger sets where the Matcher logs skipped images.
+func (m *Matcher) SetLogger(l *slog.Logger) {
+	m.hookMu.Lock()
+	m.log = l
+	m.hookMu.Unlock()
 }
 
 var errNotFound = errors.New("not found on TMDB")
@@ -83,6 +142,7 @@ type pending struct {
 func (m *Matcher) EnrichPending(ctx context.Context, force bool) (EnrichResult, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	defer m.imagesChanged()
 	var res EnrichResult
 	if !m.c.HasKey() {
 		return res, ErrNoKey
@@ -437,6 +497,16 @@ func (m *Matcher) save(ctx context.Context, id int64, md meta) (err error) {
 			}
 		}
 	}()
+	var old [4]string
+	var oldTMDB sql.NullInt64
+	if err := m.db.QueryRowContext(ctx, `SELECT poster, backdrop, logo, still, tmdb_id FROM items WHERE id = ?`, id).
+		Scan(&old[0], &old[1], &old[2], &old[3], &oldTMDB); err != nil {
+		return fmt.Errorf("look up item: %w", err)
+	}
+	oldByCol := map[string]string{"poster": old[0], "backdrop": old[1], "logo": old[2], "still": old[3]}
+	sameTitle := oldTMDB.Valid && oldTMDB.Int64 == md.tmdbID
+
+	fetched := false
 	for col, u := range md.images {
 		if !imageColumns[col] {
 			return fmt.Errorf("unknown image column %q", col)
@@ -446,18 +516,21 @@ func (m *Matcher) save(ctx context.Context, id int64, md meta) (err error) {
 			continue
 		}
 		k, err := m.img.Fetch(ctx, u)
+		if errors.Is(err, images.ErrTooLarge) {
+			// Better no new image than no metadata at all. The same title
+			// keeps the image it has; another title's image does not fit.
+			m.logger().Warn("image too large, skipped", "item", id, "kind", col, "url", u, "keptExisting", sameTitle)
+			if !sameTitle {
+				keys[col] = ""
+			}
+			continue
+		}
 		if err != nil {
 			return err
 		}
 		keys[col] = k
+		fetched = true
 	}
-
-	var old [4]string
-	if err := m.db.QueryRowContext(ctx, `SELECT poster, backdrop, logo, still FROM items WHERE id = ?`, id).
-		Scan(&old[0], &old[1], &old[2], &old[3]); err != nil {
-		return fmt.Errorf("look up item: %w", err)
-	}
-	oldByCol := map[string]string{"poster": old[0], "backdrop": old[1], "logo": old[2], "still": old[3]}
 
 	q := `UPDATE items SET title = ?, sort_title = ?, overview = ?, tmdb_id = ?,
 		year = COALESCE(?, year), status = CASE WHEN status = 'problem' THEN 'problem' ELSE 'ok' END`
@@ -481,7 +554,16 @@ func (m *Matcher) save(ctx context.Context, id int64, md meta) (err error) {
 			m.img.Remove(o)
 		}
 	}
+	if fetched {
+		m.imagesChanged()
+	}
 	return nil
+}
+
+func (m *Matcher) logger() *slog.Logger {
+	m.hookMu.Lock()
+	defer m.hookMu.Unlock()
+	return m.log
 }
 
 func nullInt(n int) any {

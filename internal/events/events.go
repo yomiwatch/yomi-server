@@ -68,7 +68,17 @@ type Event struct {
 // Log reads and writes the events table.
 type Log struct {
 	db  *sql.DB
+	rd  *sql.DB // reads; db unless SetReader
 	now func() time.Time
+}
+
+// SetReader makes the log read through r (read-only connections, see
+// db.OpenReader), so its reads do not wait behind the single writer
+// connection. nil keeps reading through the writer.
+func (l *Log) SetReader(r *sql.DB) {
+	if r != nil {
+		l.rd = r
+	}
 }
 
 // New creates a Log; now defaults to time.Now.
@@ -76,7 +86,7 @@ func New(db *sql.DB, now func() time.Time) *Log {
 	if now == nil {
 		now = time.Now
 	}
-	return &Log{db: db, now: now}
+	return &Log{db: db, rd: db, now: now}
 }
 
 // Add stores e (At defaults to now; ID is ignored) and drops everything
@@ -111,7 +121,7 @@ func (l *Log) Add(ctx context.Context, e Event) error {
 // List returns the newest events first; limit is clamped to 1..MaxList.
 func (l *Log) List(ctx context.Context, limit int) ([]Event, error) {
 	limit = max(1, min(limit, MaxList))
-	rows, err := l.db.QueryContext(ctx, `SELECT id, at, kind, item_id, library_id, device_id, data_json
+	rows, err := l.rd.QueryContext(ctx, `SELECT id, at, kind, item_id, library_id, device_id, data_json
 		FROM events ORDER BY id DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err

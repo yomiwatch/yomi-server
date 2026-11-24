@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/yomiwatch/yomi-connect/protocol"
+	yomidb "github.com/yomiwatch/yomi-server/internal/db"
 )
 
 const (
@@ -58,8 +59,11 @@ var (
 
 // Service manages devices, pairing codes, profile sessions and PINs.
 type Service struct {
-	db  *sql.DB
-	now func() time.Time
+	db *sql.DB
+	rd *sql.DB // token lookups; db unless SetReader
+	// touch writes last_seen in the background (see db.Toucher).
+	touch *yomidb.Toucher
+	now   func() time.Time
 
 	exchangeTries *limiter // per IP
 	pinFailures   *limiter // per device
@@ -72,9 +76,23 @@ func New(db *sql.DB, now func() time.Time) *Service {
 	}
 	return &Service{
 		db:            db,
+		rd:            db,
+		touch:         yomidb.NewToucher(db, nil),
 		now:           now,
 		exchangeTries: newLimiter(),
 		pinFailures:   newLimiter(),
+	}
+}
+
+// WaitTouches waits until the background last_seen updates are done.
+func (s *Service) WaitTouches() { s.touch.Wait() }
+
+// SetReader makes the service look up tokens read through r (read-only connections, see
+// db.OpenReader), so its reads do not wait behind the single writer
+// connection. nil keeps reading through the writer.
+func (s *Service) SetReader(r *sql.DB) {
+	if r != nil {
+		s.rd = r
 	}
 }
 

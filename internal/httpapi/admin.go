@@ -45,6 +45,7 @@ func (a *API) AdminHandler() http.Handler {
 	gated := func(h http.HandlerFunc) http.Handler { return a.requireAdmin(true, h) }
 	const p = "/admin/api/v1"
 
+	mux.Handle("GET "+p+"/session", open(a.session))
 	mux.Handle("GET "+p+"/setup", open(a.setupStatus))
 	mux.Handle("POST "+p+"/setup", open(a.setup))
 	mux.Handle("POST "+p+"/login", open(a.login))
@@ -74,6 +75,7 @@ func (a *API) AdminHandler() http.Handler {
 	mux.Handle("GET "+p+"/items", auth(a.listAdminItems))
 	mux.Handle("GET "+p+"/items/{id}", auth(a.getAdminItem))
 	mux.Handle("PUT "+p+"/items/{id}/rating", auth(a.setItemRating))
+	mux.Handle("GET "+p+"/rating-systems", auth(a.listRatingSystems))
 
 	mux.Handle("GET "+p+"/households", auth(a.listHouseholds))
 	mux.Handle("POST "+p+"/households", auth(a.createHousehold))
@@ -116,7 +118,7 @@ func (a *API) AdminHandler() http.Handler {
 	}
 	mux.HandleFunc("GET /{$}", toUI)
 	mux.HandleFunc("GET /admin", toUI)
-	return a.checkHost(requireJSONForChanges(mux))
+	return a.logSlow(a.checkHost(requireJSONForChanges(mux)))
 }
 
 // allowedAdminHost: an IP address, a name without a dot (localhost, or a
@@ -137,8 +139,10 @@ func (a *API) allowedAdminHost(hostport string) bool {
 	case net.ParseIP(host) != nil, !strings.Contains(host, "."), strings.HasSuffix(host, ".local"):
 		return true
 	}
-	if u, err := url.Parse(a.cfg.CustomURL); err == nil && a.cfg.CustomURL != "" && strings.EqualFold(u.Hostname(), host) {
-		return true
+	if cu := a.address().customURL; cu != "" {
+		if u, err := url.Parse(cu); err == nil && strings.EqualFold(u.Hostname(), host) {
+			return true
+		}
 	}
 	if a.cfg.Connect != nil {
 		if h := a.cfg.Connect.Hostname(); h != "" && strings.EqualFold(h, host) {
@@ -249,6 +253,36 @@ func (a *API) setupStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"setUp": n > 0, "onboardingDone": a.onboardingDone(r.Context())})
 }
 
+// session: GET /session is what the web UI needs at startup in one call:
+// whether the server is set up, whether onboarding is finished, and the
+// signed-in administrator (null without a valid session cookie).
+func (a *API) session(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	n, err := a.admins.Count(ctx)
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	out := struct {
+		SetUp              bool       `json:"setUp"`
+		OnboardingDone     bool       `json:"onboardingDone"`
+		Admin              *adminJSON `json:"admin"`
+		MustChangePassword bool       `json:"mustChangePassword"`
+	}{SetUp: n > 0, OnboardingDone: a.onboardingDone(ctx)}
+	if c, err := r.Cookie(adminCookie); err == nil && c.Value != "" {
+		ad, _, err := a.admins.SessionAdmin(context.WithoutCancel(ctx), c.Value)
+		switch {
+		case err == nil:
+			j := toAdminJSON(ad)
+			out.Admin, out.MustChangePassword = &j, ad.MustChangePassword
+		case !errors.Is(err, admins.ErrNoSession):
+			a.internal(w, err)
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
 // setup creates the first administrator and the server name, once; after
 // that 409. The new administrator is signed in (stay signed in).
 func (a *API) setup(w http.ResponseWriter, r *http.Request) {
@@ -260,6 +294,7 @@ func (a *API) setup(w http.ResponseWriter, r *http.Request) {
 		ServerName string `json:"serverName"`
 		Username   string `json:"username"`
 		Password   string `json:"password"`
+		Language   string `json:"language"` // the admin UI's language; see setupLanguage
 	}
 	if !decode(w, r, &body) {
 		return
@@ -283,6 +318,10 @@ func (a *API) setup(w http.ResponseWriter, r *http.Request) {
 	}
 	// Only the setup that created the administrator sets the name.
 	if err := a.setSetting(r.Context(), "server_name", name); err != nil {
+		a.internal(w, err)
+		return
+	}
+	if err := a.applySetupLanguage(r.Context(), setupLanguage(body.Language, r)); err != nil {
 		a.internal(w, err)
 		return
 	}

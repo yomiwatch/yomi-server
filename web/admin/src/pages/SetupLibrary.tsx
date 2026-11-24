@@ -1,13 +1,16 @@
 // First start, step 2 (canvas "BeheerInstellenBibliotheek"): add one or
-// more libraries. Added libraries are listed with their scan progress
-// (GET /status polling); "Later" and "Next" both go on to the TV step.
+// more libraries. Added libraries are listed with their scan phase and
+// progress (GET /status polling, see ScanProgress); "Later" and "Next" both
+// go on to the address step.
 import { A } from "@solidjs/router";
 import { createEffect, createSignal, createUniqueId, For, on, onMount, Show } from "solid-js";
-import { api } from "../api/client";
 import type { Library } from "../api/types";
 import AuthFrame from "../components/AuthFrame";
 import LibraryForm from "../components/LibraryForm";
+import Meta from "../components/Meta";
+import { ProgressBar, scanFraction, scanOf, scanParts } from "../components/ScanProgress";
 import { t } from "../i18n";
+import { fetchQuery } from "../queries";
 import { refreshStatus, useStatus } from "../status";
 
 export default function SetupLibrary() {
@@ -23,7 +26,7 @@ export default function SetupLibrary() {
   async function loadLibraries() {
     const v = version;
     try {
-      const ls = await api<Library[]>("GET", "/libraries");
+      const ls = await fetchQuery<Library[]>("/libraries");
       if (v === version) setLibraries(ls);
     } catch {
       // The list is a convenience here; the next status poll tries again.
@@ -56,21 +59,13 @@ export default function SetupLibrary() {
     addedHeading?.focus();
   }
 
-  // 0..1 while scanning (null: no progress known yet), undefined when not.
-  function progressOf(lib: Library): number | null | undefined {
-    const s = status()?.scans?.find((x) => x.libraryId === lib.id);
-    if (s) return s.progress;
-    return lib.scanning ? lib.progress : undefined;
-  }
-
-  function stateText(lib: Library): string {
-    const p = progressOf(lib);
-    if (p === null) return t("library.scanningNoProgress");
-    if (p !== undefined) return t("library.scanning", { percent: Math.round(p * 100) });
+  function stateParts(lib: Library): string[] {
+    const scan = scanOf(status(), lib);
+    if (scan) return scanParts(scan);
     const r = lib.lastScanResult;
-    if (!r) return t("library.notScanned");
-    if ("error" in r) return r.error === "scan_stopped" ? t("library.scanStopped") : t("library.scanFailed");
-    return t("library.titles", { count: lib.itemCount });
+    if (!r) return [t("library.notScanned")];
+    if ("error" in r) return [r.error === "scan_stopped" ? t("library.scanStopped") : t("library.scanFailed")];
+    return [t("library.titles", { count: lib.itemCount })];
   }
 
   return (
@@ -82,10 +77,10 @@ export default function SetupLibrary() {
       note={libraries().length > 0 ? t("setupLibrary.note") : undefined}
       footer={
         <>
-          <A href="/setup/tv" class="link-quiet">
+          <A href="/setup/address" class="link-quiet">
             {t("setupLibrary.later")}
           </A>
-          <A href="/setup/tv" class="btn btn-secondary">
+          <A href="/setup/address" class="btn btn-secondary">
             {t("setupLibrary.next")}
           </A>
         </>
@@ -106,12 +101,8 @@ export default function SetupLibrary() {
                   <span class="added-kind">{t(`library.kind.${lib.kind}`)}</span>
                   <code class="added-path">{lib.path}</code>
                   <span class="added-state">
-                    <Show when={typeof progressOf(lib) === "number"}>
-                      <span class="progress added-progress" aria-hidden="true">
-                        <span class="progress-bar" style={{ width: `${Math.round((progressOf(lib) ?? 0) * 100)}%` }} />
-                      </span>
-                    </Show>
-                    <span>{stateText(lib)}</span>
+                    <Show when={scanOf(status(), lib)}>{(scan) => <ProgressBar class="added-progress" fraction={scanFraction(scan())} />}</Show>
+                    <Meta parts={stateParts(lib)} />
                   </span>
                 </li>
               )}

@@ -3,8 +3,11 @@ package admins
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/yomiwatch/yomi-server/internal/db"
 )
 
 func TestSessionBasics(t *testing.T) {
@@ -60,6 +63,7 @@ func TestSessionExpiry(t *testing.T) {
 	} else if !sess.LastSeenAt.Equal(c.now()) {
 		t.Fatalf("last seen = %v, want %v", sess.LastSeenAt, c.now())
 	}
+	s.WaitTouches()      // last_seen_at is written in the background
 	c.advance(time.Hour) // 12 h after creation, 1 h after last use
 	if _, _, err := s.SessionAdmin(ctx, unused); !errors.Is(err, ErrNoSession) {
 		t.Fatalf("unused at 12 h: err = %v", err)
@@ -162,5 +166,51 @@ func TestRevokeSession(t *testing.T) {
 	}
 	if _, _, err := s.SessionAdmin(ctx, tok); !errors.Is(err, ErrNoSession) {
 		t.Fatalf("revoked: err = %v", err)
+	}
+}
+
+// TestSessionAdminDoesNotWaitForWriter: a session check with a stale
+// last_seen_at answers while the writer is busy; the touch lands afterwards.
+func TestSessionAdminDoesNotWaitForWriter(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "yomi.db")
+	d, err := db.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Close() })
+	rd, err := db.OpenReader(path, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { rd.Close() })
+	c := &clock{t: time.Unix(1_800_000_000, 0)}
+	s := New(d, c.now)
+	s.SetReader(rd)
+	ctx := context.Background()
+	a := mustCreate(t, s, "jesse")
+	tok, _ := s.NewSession(ctx, a.ID, "", false)
+	c.advance(2 * time.Minute)
+
+	tx, err := d.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { _, _, err := s.SessionAdmin(ctx, tok); done <- err }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		tx.Rollback()
+		t.Fatal("session check waited for the writer to touch last_seen_at")
+	}
+	tx.Rollback()
+	s.WaitTouches()
+	var seen int64
+	d.QueryRow(`SELECT last_seen_at FROM admin_sessions`).Scan(&seen)
+	if seen != c.now().Unix() {
+		t.Fatalf("last_seen_at = %d; want %d", seen, c.now().Unix())
 	}
 }

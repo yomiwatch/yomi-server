@@ -16,6 +16,7 @@ import { createSignal, createUniqueId, onCleanup, onMount, Show } from "solid-js
 import { api } from "../api/client";
 import type { Device, Household } from "../api/types";
 import { createAction } from "../forms";
+import { cachedQuery, fetchQuery } from "../queries";
 import { errorText, t } from "../i18n";
 import Button from "./Button";
 import CodeInput, { codeLength } from "./CodeInput";
@@ -37,7 +38,7 @@ type Waiting = "no" | "yes" | "timedOut";
 
 export default function PairForm(props: PairFormProps) {
   const [code, setCode] = createSignal("");
-  const [households, setHouseholds] = createSignal<Household[]>([]);
+  const [households, setHouseholds] = createSignal<Household[]>(cachedQuery<Household[]>("/households") ?? []);
   const [household, setHousehold] = createSignal("");
   const [householdCheck, setHouseholdCheck] = createSignal<string>();
   const [waiting, setWaiting] = createSignal<Waiting>("no");
@@ -62,8 +63,9 @@ export default function PairForm(props: PairFormProps) {
 
   onMount(() => {
     // Without the list the select stays hidden; the server then answers
-    // household_required if one has to be chosen.
-    api<Household[]>("GET", "/households").then((hs) => {
+    // household_required if one has to be chosen. Shared with the page
+    // (Devices lists the households too).
+    fetchQuery<Household[]>("/households").then((hs) => {
       if (!disposed) setHouseholds(hs);
     }, () => {});
   });
@@ -79,7 +81,7 @@ export default function PairForm(props: PairFormProps) {
     const check = async () => {
       let devices: Device[] | undefined;
       try {
-        devices = await api<Device[]>("GET", "/devices");
+        devices = await fetchQuery<Device[]>("/devices");
       } catch {
         // Try again at the next tick.
       }
@@ -101,7 +103,7 @@ export default function PairForm(props: PairFormProps) {
   }
 
   const action = createAction(async (c: string, householdId: number | undefined) => {
-    const before = await api<Device[]>("GET", "/devices");
+    const before = await fetchQuery<Device[]>("/devices");
     await api("POST", "/devices/claim", householdId === undefined ? { code: c } : { code: c, householdId });
     return new Set(before.map((d) => d.id));
   });
@@ -174,7 +176,9 @@ export default function PairForm(props: PairFormProps) {
           <span class="field-hint" id={hintId}>
             {t("pair.hint")}
           </span>
-          <ErrorText id={errorId}>{codeError()}</ErrorText>
+          <ErrorText id={errorId} reserve>
+            {codeError()}
+          </ErrorText>
         </div>
       </form>
       <div role="status" class="pair-status">

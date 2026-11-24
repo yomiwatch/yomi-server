@@ -3,8 +3,12 @@
 // setup → /setup, signedOut → /signin, mustChange → /password.
 import { createSignal } from "solid-js";
 import { api, ApiError, onAuthError } from "./api/client";
-import { resetStatus } from "./status";
-import type { Admin, LoginResponse, SetupResponse, SetupState, Settings, Status } from "./api/types";
+import { resetServerTime } from "./clock";
+import { resetRatings } from "./ratings";
+import { forgetQueries } from "./queries";
+import { forgetSettings, loadSettings } from "./settings";
+import { ensureStatus, latestStatus, resetStatus } from "./status";
+import type { Admin, LoginResponse, SessionState, SetupResponse } from "./api/types";
 
 /** GET /me */
 export type Me = Admin;
@@ -39,7 +43,11 @@ export interface ServerInfo {
 }
 
 const [serverInfoSignal, setServerInfo] = createSignal<ServerInfo>({ serverName: "", version: "" });
-/** Server name (GET /settings) and version (GET /status) (reactive). */
+/**
+ * Server name (GET /settings) and version (GET /status) (reactive). Both
+ * come from the shared requests (settings.ts, status.ts), so a page that
+ * needs them too does not ask again.
+ */
 export const serverInfo = serverInfoSignal;
 
 /** Shown as the server name while GET /settings fails. */
@@ -63,7 +71,7 @@ export function loadServerInfo(): void {
   const gen = serverInfoGeneration;
   if (!nameLoaded && !nameLoading) {
     nameLoading = true;
-    api<Settings>("GET", "/settings").then(
+    loadSettings().then(
       (s) => {
         if (gen !== serverInfoGeneration) return;
         nameLoading = false;
@@ -81,17 +89,15 @@ export function loadServerInfo(): void {
   }
   if (!versionLoaded && !versionLoading) {
     versionLoading = true;
-    api<Status>("GET", "/status").then(
-      (s) => {
-        if (gen !== serverInfoGeneration) return;
-        versionLoading = false;
-        versionLoaded = true;
-        setServerInfo((i) => ({ ...i, version: typeof s.version === "string" ? s.version : "" }));
-      },
-      () => {
-        if (gen === serverInfoGeneration) versionLoading = false;
-      },
-    );
+    void ensureStatus().then(() => {
+      if (gen !== serverInfoGeneration) return;
+      versionLoading = false;
+      // Unknown after a failed request: the next page or status poll tries again.
+      const s = latestStatus();
+      if (!s) return;
+      versionLoaded = true;
+      setServerInfo((i) => ({ ...i, version: typeof s.version === "string" ? s.version : "" }));
+    });
   }
 }
 
@@ -101,12 +107,27 @@ export function setServerName(serverName: string): void {
   setServerInfo((i) => ({ ...i, serverName }));
 }
 
-/** Forgets the server name, version and status (on sign-out; tests). */
+/**
+ * Forgets the server name, version, settings, status, kept lists, server
+ * clock and rating labels (on sign-out; tests).
+ */
 export function forgetServerInfo(): void {
   resetStatus();
+  forgetSettings();
+  forgetQueries();
+  resetServerTime();
+  resetRatings();
   serverInfoGeneration++;
   nameLoaded = versionLoaded = nameLoading = versionLoading = false;
   setServerInfo({ serverName: "", version: "" });
+}
+
+/** Back to the state of a fresh page load: nothing known, signed-in state unknown (tests). */
+export function resetAuth(): void {
+  forgetServerInfo();
+  setLoadError(undefined);
+  setSetupTaken(false);
+  setAuth({ status: "loading" });
 }
 
 // The page to return to after signing in or the forced password change,
@@ -156,6 +177,9 @@ export function setOnboardingDone(onboardingDone: boolean): void {
 // password_change_required from any request.
 function handleAuthError(err: ApiError): void {
   const s = auth();
+  // Still finding out (a page's prefetch answered before GET /session):
+  // refreshAuth decides, e.g. "setup" rather than sign-in on a new server.
+  if (s.status === "loading") return;
   if (err.status === 401) {
     if (s.status === "setup") return;
     forgetServerInfo();
@@ -167,39 +191,36 @@ function handleAuthError(err: ApiError): void {
 onAuthError(handleAuthError);
 
 /**
- * Finds out the state from the server: GET /setup (not set up → "setup"),
- * then GET /me (→ signedIn or mustChange; 401 → signedOut). Any other
- * failure stays "loading" with `loadError` set (the screen offers a retry).
+ * Finds out the state from the server in one call, GET /session: not set
+ * up → "setup", no admin (or 401) → signedOut, else signedIn or mustChange.
+ * Any other failure stays "loading" with `loadError` set (the screen offers
+ * a retry).
  */
 export async function refreshAuth(): Promise<void> {
   setLoadError(undefined);
   setAuth({ status: "loading" });
+  let s: SessionState;
   try {
-    const setup = await api<SetupState>("GET", "/setup");
-    if (!setup.setUp) {
-      setAuth({ status: "setup" });
+    s = await api<SessionState>("GET", "/session");
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 401) {
+      setAuth({ status: "signedOut" });
       return;
     }
-    let me: Me;
-    try {
-      me = await api<Me>("GET", "/me");
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 401) {
-        setAuth({ status: "signedOut" });
-        return;
-      }
-      throw e;
-    }
-    setAuth(me.mustChangePassword ? { status: "mustChange", me } : { status: "signedIn", me, onboardingDone: setup.onboardingDone });
-  } catch (e) {
     setLoadError(e instanceof ApiError ? e : new ApiError(0, "internal_error", String(e)));
+    return;
   }
+  if (!s.setUp) setAuth({ status: "setup" });
+  else if (!s.admin) setAuth({ status: "signedOut" });
+  else if (s.mustChangePassword || s.admin.mustChangePassword) setAuth({ status: "mustChange", me: s.admin });
+  else setAuth({ status: "signedIn", me: s.admin, onboardingDone: s.onboardingDone });
 }
 
+/** After signing in or the forced change: GET /session for whether onboarding is done. */
 async function enterSignedIn(me: Me): Promise<void> {
-  const setup = await api<SetupState>("GET", "/setup");
+  const s = await api<SessionState>("GET", "/session");
   signedOutOnPurpose = false;
-  setAuth({ status: "signedIn", me: { ...me, mustChangePassword: false }, onboardingDone: setup.onboardingDone });
+  setAuth({ status: "signedIn", me: { ...me, mustChangePassword: false }, onboardingDone: s.onboardingDone });
 }
 
 /** POST /login; rejects with the ApiError (invalid_credentials, rate_limited…). */
@@ -227,11 +248,15 @@ export async function signOut(): Promise<void> {
   setAuth({ status: "signedOut" });
 }
 
-/** POST /setup: creates the first administrator and signs in (onboarding pending). */
-export async function completeSetup(serverName: string, username: string, password: string): Promise<void> {
+/**
+ * POST /setup: creates the first administrator and signs in (onboarding
+ * pending). `language` (the UI language) sets the server's rating country
+ * and the default household's name.
+ */
+export async function completeSetup(serverName: string, username: string, password: string, language: string): Promise<void> {
   let res: SetupResponse;
   try {
-    res = await api<SetupResponse>("POST", "/setup", { serverName, username, password });
+    res = await api<SetupResponse>("POST", "/setup", { serverName, username, password, language });
   } catch (e) {
     // Someone else finished the first start meanwhile: go to sign-in.
     if (e instanceof ApiError && e.code === "already_set_up") {
@@ -247,7 +272,7 @@ export async function completeSetup(serverName: string, username: string, passwo
 /**
  * PUT /me/password. After a forced change the state becomes signedIn; the
  * other sessions of this administrator end on the server. Once the PUT
- * succeeded it never rejects: when the follow-up GET /setup fails, the whole
+ * succeeded it never rejects: when the follow-up GET /session fails, the whole
  * state is loaded again (the loading screen offers a retry if that fails too).
  */
 export async function changePassword(currentPassword: string, newPassword: string): Promise<void> {

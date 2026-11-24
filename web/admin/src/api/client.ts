@@ -59,6 +59,17 @@ export function onAuthError(handler: AuthHandler | undefined): void {
   authHandler = handler;
 }
 
+type SuccessListener = (method: Method, path: string, data: unknown) => void;
+const successListeners: SuccessListener[] = [];
+
+/**
+ * Calls `listener` after every successful request with its answer (e.g. to
+ * keep a shared copy of what a PUT changed, wherever it was made).
+ */
+export function onApiSuccess(listener: SuccessListener): void {
+  successListeners.push(listener);
+}
+
 function isAuthError(err: ApiError): boolean {
   return (
     (err.status === 401 && err.code === "admin_unauthorized") ||
@@ -131,5 +142,6 @@ export async function api<T>(method: Method, path: string, body?: unknown, optio
     if (isAuthError(err)) authHandler?.(err);
     throw err;
   }
+  for (const l of successListeners) l(method, path, data);
   return data as T;
 }

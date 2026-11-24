@@ -1,18 +1,25 @@
 // Overview (canvas "BeheerOverzicht"): the status pill, four cards
-// (library, now watching, transcoding, pairing service), what is busy and
-// the recent events. Everything comes from the shared GET /status poller;
-// the Recent list is reloaded when the status changes (at most every 15 s)
+// (library, now watching, transcoding, pairing service), what is busy (a
+// scan with its phase, see ScanProgress; the TMDB enrichment unless a scan
+// shows it as its matching phase; the re-fetch of age ratings) and the
+// recent events. Everything comes from the shared GET /status poller; the
+// Recent list is reloaded when the status changes (at most every 15 s)
 // and every minute while the tab is visible. While scans run, the libraries
 // are reloaded with each status, so the Busy list names them as they are now.
 import { A } from "@solidjs/router";
 import { createEffect, createSignal, For, on, onCleanup, onMount, Show, type JSX } from "solid-js";
-import { api, ApiError, toApiError } from "../api/client";
-import type { Event, Library, Settings, Status } from "../api/types";
+import { ApiError, toApiError } from "../api/client";
+import type { AddressMode, Event, EventsResponse, Library, Status } from "../api/types";
+import { noteServerTime, toServerTime } from "../clock";
 import Button from "../components/Button";
 import ErrorText from "../components/ErrorText";
+import Meta from "../components/Meta";
+import { ProgressBar, scanFraction, scanParts } from "../components/ScanProgress";
 import Spinner from "../components/Spinner";
-import { eventText, hardwareName, libraryNamer, longDate, relativeTime } from "../events";
+import { eventsOf, eventText, hardwareName, libraryNamer, longDate, relativeTime } from "../events";
 import { errorText, hasKey, lang, t, tParts } from "../i18n";
+import { cachedQuery, fetchQuery, registerPrefetch } from "../queries";
+import { loadSettings } from "../settings";
 import { refreshStatus, statusError, useStatus } from "../status";
 import AppPage from "./AppPage";
 
@@ -23,21 +30,24 @@ export const recentMinIntervalMs = 15_000;
 /** The Recent list is reloaded at least this often while the tab is visible. */
 export const recentRefreshMs = 60_000;
 
+const recentPath = `/events?limit=${recentLimit}`;
+
+registerPrefetch("/", ["/libraries", recentPath]);
+
 // What, in a status, means the Recent list may have news.
 function signature(s: Status): string {
   return JSON.stringify([
     s.scans?.map((x) => x.libraryId),
     s.enrichment?.running,
+    s.ratingRefetch?.running,
     s.counts,
     s.problems,
     s.hardware?.kind,
+    s.hardwareTesting,
     s.connect?.registered,
+    s.connect?.state,
     s.connect?.certificateExpiresAt,
   ]);
-}
-
-function percent(p: number): number {
-  return Math.max(0, Math.min(100, Math.round(p * 100)));
 }
 
 function Card(props: { id: string; title: string; value: string; children?: JSX.Element }) {
@@ -52,24 +62,30 @@ function Card(props: { id: string; title: string; value: string; children?: JSX.
   );
 }
 
-function BusyRow(props: { label: JSX.Element; fraction: number; value: string }) {
+/** A busy task: what, a bar (null: indeterminate) and how far. */
+function BusyRow(props: { label: JSX.Element; fraction: number | null; value: string | string[] }) {
   return (
     <li class="ov-busy-row">
       <span class="ov-busy-label">{props.label}</span>
-      <span class="progress ov-busy-bar" aria-hidden="true">
-        <span class="progress-bar" style={{ width: `${percent(props.fraction)}%` }} />
-      </span>
-      <span class="ov-busy-value">{props.value}</span>
+      <ProgressBar class="ov-busy-bar" fraction={props.fraction} />
+      <Meta class="ov-busy-value" parts={typeof props.value === "string" ? [props.value] : props.value} />
     </li>
   );
 }
 
 export default function Overview() {
   const status = useStatus();
-  const [libraries, setLibraries] = createSignal<Library[]>([]);
-  const [events, setEvents] = createSignal<Event[]>();
+  // Kept from an earlier visit: shown at once, refreshed on mount.
+  const keptEvents = cachedQuery<EventsResponse>(recentPath);
+  const [libraries, setLibraries] = createSignal<Library[]>(cachedQuery<Library[]>("/libraries") ?? []);
+  const [events, setEvents] = createSignal<Event[] | undefined>(keptEvents && eventsOf(keptEvents).events.slice(0, recentLimit));
   const [eventsError, setEventsError] = createSignal<ApiError>();
   const [customHost, setCustomHost] = createSignal("");
+  // From GET /settings, with the custom host; undefined from older servers.
+  const [addressMode, setAddressMode] = createSignal<AddressMode>();
+  // Whether GET /settings has answered (or failed) at least once.
+  const [settingsSettled, setSettingsSettled] = createSignal(false);
+  // Browser time, ticking; shown on the server's clock (toServerTime).
   const [now, setNow] = createSignal(Date.now());
 
   let lastLoad = 0;
@@ -83,7 +99,7 @@ export default function Overview() {
   async function loadLibraries() {
     const n = ++librariesSeq;
     try {
-      const libs = await api<Library[]>("GET", "/libraries");
+      const libs = await fetchQuery<Library[]>("/libraries");
       if (n === librariesSeq) setLibraries(libs);
     } catch {
       // The names stay as they were; the next status or reload tries again.
@@ -92,9 +108,11 @@ export default function Overview() {
 
   async function loadRecent() {
     lastLoad = Date.now();
-    const [, evs] = await Promise.allSettled([loadLibraries(), api<Event[]>("GET", `/events?limit=${recentLimit}`)]);
+    const [, evs] = await Promise.allSettled([loadLibraries(), fetchQuery<EventsResponse>(recentPath)]);
     if (evs.status === "fulfilled") {
-      setEvents(evs.value.slice(0, recentLimit));
+      const r = eventsOf(evs.value);
+      noteServerTime(r.now);
+      setEvents(r.events.slice(0, recentLimit));
       setEventsError(undefined);
     } else if (!events()) {
       setEventsError(toApiError(evs.reason));
@@ -150,11 +168,13 @@ export default function Overview() {
       if (lastSignature !== undefined && (s.scans?.length ?? 0) > 0) void loadLibraries();
       lastSignature = sig;
       // Without (a registered) Yomi Connect the pairing card shows the host
-      // of the custom URL in effect, if any.
+      // of the custom URL in effect, if any, or that no address is set up.
       if (!s.connect?.registered && !settingsAsked) {
         settingsAsked = true;
-        api<Settings>("GET", "/settings").then(
+        loadSettings().then(
           (st) => {
+            setAddressMode(st.addressMode);
+            setSettingsSettled(true);
             try {
               setCustomHost(st.customUrlEffective ? new URL(st.customUrlEffective).host : "");
             } catch {
@@ -164,6 +184,7 @@ export default function Overview() {
           // Ask again with the next status.
           () => {
             settingsAsked = false;
+            setSettingsSettled(true);
           },
         );
       }
@@ -180,35 +201,62 @@ export default function Overview() {
   };
 
   // --- the cards ---
-  const watchingLine = (s: Status) => {
+  const watchingLine = (s: Status): string[] => {
     const w = s.watching?.[0];
-    if (!w) return t("overview.nothingPlaying");
+    if (!w) return [t("overview.nothingPlaying")];
     const method = hasKey(`overview.method.${w.method}`) ? t(`overview.method.${w.method}`) : w.method;
-    return [w.deviceName, w.title, method].join(" · ");
+    return [w.deviceName, w.title, method];
   };
 
-  const hardwareLine = (s: Status) => {
+  const hardwareValue = (s: Status) => {
+    if (s.hardwareTesting) return t("overview.hardwareTesting");
+    const kind = s.hardware?.kind;
+    return kind ? hardwareName(kind) : t("hardware.unknown");
+  };
+
+  const hardwareLine = (s: Status): string[] => {
     const speed = s.hardware?.speed4K ?? 0;
     const n = new Intl.NumberFormat(lang(), { maximumFractionDigits: 1 }).format(speed);
     const speedText =
       speed <= 0 ? t("overview.speedUnknown") : speed >= 1 ? t("overview.speedPossible", { speed: n }) : t("overview.speedTooSlow", { speed: n });
     const mode = s.hardware?.mode === "cpu" ? t("overview.modeCpu") : t("overview.modeAuto");
-    return `${speedText} · ${mode}`;
+    return [speedText, mode];
   };
 
   /** Yomi Connect is off or unregistered while an own address is in use: not a problem. */
   const connectUnused = (s: Status) => (!s.connect || !s.connect.registered) && customHost() !== "";
 
+  /**
+   * No address chosen yet: Yomi Connect isn't contacted and TVs can't pair.
+   * The live state wins; the settings (read once) only count without it.
+   */
+  const notSetUp = (s: Status) => {
+    if (customHost() !== "") return false;
+    const state = s.connect?.state;
+    return state !== undefined ? state === "not_set_up" : addressMode() === "unset";
+  };
+
+  /**
+   * An older server (no state) without a registration: what to show depends
+   * on the settings (own address or not), so wait for them.
+   */
+  const waitingForSettings = (s: Status) => s.connect?.state === undefined && !s.connect?.registered && !settingsSettled();
+
   const connectValue = (s: Status) => {
     const c = s.connect;
+    if (waitingForSettings(s)) return t("common.loading");
+    if (notSetUp(s)) return t("overview.notSetUp");
     if (connectUnused(s)) return t("overview.notUsedOwnAddress");
     if (!c) return t("overview.notUsed");
-    if (c.lastError) return t("overview.connectProblem");
+    if (c.state === "starting") return t("overview.connectStarting");
+    if (c.state === "registered") return t("overview.connected");
+    if (c.lastError || c.state === "error") return t("overview.connectProblem");
     return c.registered ? t("overview.connected") : t("overview.notRegistered");
   };
 
   const connectLines = (s: Status): string[] => {
     const c = s.connect;
+    if (waitingForSettings(s) || notSetUp(s)) return [];
     if (connectUnused(s)) return [customHost()];
     if (!c) return [];
     const lines: string[] = [];
@@ -219,11 +267,25 @@ export default function Overview() {
     if (c.hostname || c.address) lines.push(c.hostname || c.address);
     const until = c.certificateExpiresAt ? longDate(c.certificateExpiresAt) : "";
     if (until) lines.push(t("overview.certificateUntil", { date: until }));
+    else if (c.state === "starting") lines.push(t("overview.certificateRequesting"));
     else if (problems(s).includes("certificate_missing")) lines.push(t("overview.certificateWaiting"));
     return lines;
   };
 
-  const busy = (s: Status) => (s.scans?.length ?? 0) > 0 || s.enrichment?.running === true;
+  /**
+   * The enrichment as its own row: not while a scan is in its matching
+   * phase, whose row shows that same round.
+   */
+  const enrichmentRow = (s: Status) => s.enrichment?.running === true && !(s.scans ?? []).some((x) => x.phase === "matching");
+
+  const refetchText = (s: Status) => {
+    const r = s.ratingRefetch;
+    if (!r || r.total <= 0) return "";
+    const n = new Intl.NumberFormat(lang());
+    return t("scan.of", { done: n.format(r.done), total: n.format(r.total) });
+  };
+
+  const busy = (s: Status) => (s.scans?.length ?? 0) > 0 || s.enrichment?.running === true || s.ratingRefetch?.running === true;
 
   return (
     <AppPage nav="overview">
@@ -266,17 +328,24 @@ export default function Overview() {
             <div class="ov-cards">
               <Card id="ov-library" title={t("overview.library")} value={t("overview.movies", { count: s().counts?.movies ?? 0 })}>
                 <div class="ov-card-sub">
-                  {`${t("overview.series", { count: s().counts?.series ?? 0 })} · ${t("overview.episodes", { count: s().counts?.episodes ?? 0 })}`}
+                  <Meta parts={[t("overview.series", { count: s().counts?.series ?? 0 }), t("overview.episodes", { count: s().counts?.episodes ?? 0 })]} />
                 </div>
               </Card>
               <Card id="ov-watching" title={t("overview.watching")} value={t("common.devices", { count: s().watching?.length ?? 0 })}>
-                <div class="ov-card-sub">{watchingLine(s())}</div>
+                <Meta class="ov-card-sub" parts={watchingLine(s())} />
               </Card>
-              <Card id="ov-hardware" title={t("overview.transcoding")} value={s().hardware?.kind ? hardwareName(s().hardware.kind) : t("hardware.unknown")}>
-                <div class="ov-card-sub">{hardwareLine(s())}</div>
+              <Card id="ov-hardware" title={t("overview.transcoding")} value={hardwareValue(s())}>
+                <Show when={s().hardware}>
+                  <Meta class="ov-card-sub" parts={hardwareLine(s())} />
+                </Show>
               </Card>
               <Card id="ov-connect" title={t("overview.pairing")} value={connectValue(s())}>
                 <For each={connectLines(s())}>{(line) => <div class="ov-card-sub">{line}</div>}</For>
+                <Show when={notSetUp(s())}>
+                  <div class="ov-card-sub">
+                    <A href="/settings">{t("overview.setUpInSettings")}</A>
+                  </div>
+                </Show>
               </Card>
             </div>
 
@@ -288,16 +357,23 @@ export default function Overview() {
                     {(scan) => (
                       <BusyRow
                         label={tParts("overview.scanning", { library: <strong class="text-strong">{libraryName(scan.libraryId)}</strong> })}
-                        fraction={scan.progress}
-                        value={`${percent(scan.progress)}%`}
+                        fraction={scanFraction(scan)}
+                        value={scanParts(scan)}
                       />
                     )}
                   </For>
-                  <Show when={s().enrichment?.running}>
+                  <Show when={enrichmentRow(s())}>
                     <BusyRow
                       label={t("overview.enrichment")}
                       fraction={s().enrichment.total > 0 ? s().enrichment.done / s().enrichment.total : 0}
                       value={`${s().enrichment.done}/${s().enrichment.total}`}
+                    />
+                  </Show>
+                  <Show when={s().ratingRefetch?.running}>
+                    <BusyRow
+                      label={t("overview.ratingRefetch")}
+                      fraction={s().ratingRefetch!.total > 0 ? Math.min(1, s().ratingRefetch!.done / s().ratingRefetch!.total) : null}
+                      value={refetchText(s())}
                     />
                   </Show>
                 </ul>
@@ -332,18 +408,11 @@ export default function Overview() {
                     return (
                       <li class="ov-recent-row">
                         <time class="ov-time" datetime={e.at}>
-                          {relativeTime(e.at, now())}
+                          {relativeTime(e.at, toServerTime(now()))}
                         </time>
-                        <span class="ov-recent-text">
+                        <span class="ov-recent-text meta">
                           <span>{r().text}</span>
-                          <Show when={r().action}>
-                            {(a) => (
-                              <>
-                                {" · "}
-                                <A href={a().href}>{a().label}</A>
-                              </>
-                            )}
-                          </Show>
+                          <Show when={r().action}>{(a) => <A href={a().href}>{a().label}</A>}</Show>
                         </span>
                       </li>
                     );

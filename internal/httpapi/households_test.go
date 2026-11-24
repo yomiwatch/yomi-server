@@ -92,8 +92,8 @@ func serverProfileIDs(t *testing.T, e *env, devTok string) []int64 {
 	}](t, w)
 	ids := []int64{}
 	for _, p := range body.Profiles {
-		// The TV shape stays {id, name, color, hasPin}.
-		if len(p) != 4 || p["name"] == nil || p["color"] == nil || p["hasPin"] == nil {
+		// The TV shape is {id, name, color, hasPin, maxAge}.
+		if len(p) != 5 || p["name"] == nil || p["color"] == nil || p["hasPin"] == nil {
 			t.Fatalf("profile shape = %v", p)
 		}
 		ids = append(ids, int64(p["id"].(float64)))

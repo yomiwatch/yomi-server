@@ -13,6 +13,17 @@ export interface SetupState {
   onboardingDone: boolean;
 }
 
+/**
+ * GET /session: everything the start of the app needs in one call (instead
+ * of GET /setup, then GET /me). `admin` is null when not signed in.
+ */
+export interface SessionState {
+  setUp: boolean;
+  onboardingDone: boolean;
+  admin: Admin | null;
+  mustChangePassword: boolean;
+}
+
 /** An administrator; also GET /me. */
 export interface Admin {
   id: number;
@@ -90,26 +101,30 @@ export interface ScanStarted {
 export interface Folder {
   name: string;
   path: string;
-  videoFiles: number;
-  videoFilesCapped: boolean;
-  subfolders: number;
+  hasSubfolders: boolean;
+  /** Is, contains or is inside a library. */
   inUse: boolean;
-  unreadable: boolean;
 }
 
-/** GET /folders?path= */
+/** GET /folders?path=&q= */
 export interface FolderListing {
   path: string;
   /** null at the media folder. */
   parent: string | null;
+  /** The folders matching `q` (case-insensitive substring), at most 1000. */
   folders: Folder[];
+  /** Video files directly in `path`. */
+  videoFiles: number;
+  /** Folders directly in `path` (all of them, whatever `q`). */
+  subfolders: number;
+  /** More folders match than were sent. */
   truncated: boolean;
 }
 
 export type ItemKind = "movie" | "series";
 
-/** Kijkwijzer age: 0 = AL. */
-export type Rating = 0 | 6 | 9 | 12 | 14 | 16 | 18;
+/** An age rating as an age 0..18 (0: all ages); labels come from GET /rating-systems. */
+export type Rating = number;
 
 /** A movie or series: GET /items/{id}, PUT /items/{id}/rating, GET /items?unrated=true items. */
 export interface Item {
@@ -167,7 +182,8 @@ export interface HouseholdCreated {
 /** A profile colour key; hex values and order in colors.ts. */
 export type ProfileColor = "amber" | "green" | "blue" | "purple" | "pink" | "coral" | "lime" | "sand";
 
-export type MaxAge = 6 | 9 | 12 | 14 | 16;
+/** A profile age limit (an age of the rating systems). */
+export type MaxAge = number;
 
 /** GET /profiles entry; POST /profiles (201). */
 export interface Profile {
@@ -225,15 +241,21 @@ export interface Failure {
 export type HardwareMode = "auto" | "cpu";
 export type HardwareKind = "vaapi" | "qsv" | "nvenc" | "cpu";
 
+/**
+ * How TVs reach the server: not set up yet (no Yomi Connect, no TV port),
+ * automatic through Yomi Connect, or an own https address (customUrl).
+ */
+export type AddressMode = "unset" | "connect" | "custom";
+
 /** GET /settings; PUT /settings. */
 export interface Settings {
   serverName: string;
   language: string;
   hasOwnTmdbKey: boolean;
   tmdbKeySource: "own" | "connect" | "builtin" | "";
-  /** The stored setting; takes effect after a restart. */
+  /** The stored setting; with addressMode "custom" it is applied right away. */
   customUrl: string;
-  /** The custom URL in use since startup ("" if none). */
+  /** The custom URL in use now ("" if none): YOMI_CUSTOM_URL, or the setting in "custom" mode. */
   customUrlEffective: string;
   /** Where customUrlEffective came from: YOMI_CUSTOM_URL ("env") or the setting. */
   customUrlSource: "env" | "setting" | "";
@@ -242,6 +264,10 @@ export interface Settings {
    * since): a restart will not apply it. Optional only for older servers.
    */
   customUrlRejected?: boolean;
+  /** Takes effect without a restart; YOMI_CUSTOM_URL forces "custom". */
+  addressMode: AddressMode;
+  /** ISO 3166-1 alpha-2 country whose age ratings are used (GET /rating-systems). */
+  ratingCountry: string;
   hardwareMode: HardwareMode;
   /** Effective limit. */
   maxTranscodes: number;
@@ -249,6 +275,21 @@ export interface Settings {
   /** Read-only. */
   transcodeDir: string;
   onboardingDone: boolean;
+}
+
+/** A label of an age rating system and the age (0–18) it stands for. */
+export interface RatingLevel {
+  label: string;
+  age: number;
+}
+
+/** GET /rating-systems entry: one country's age ratings. */
+export interface RatingSystem {
+  /** ISO 3166-1 alpha-2, as in Settings.ratingCountry. */
+  country: string;
+  /** E.g. "Kijkwijzer". */
+  name: string;
+  levels: RatingLevel[];
 }
 
 /** POST /hardware/test: the hardware test result. */
@@ -288,7 +329,15 @@ export interface StatusHardware {
   mode: HardwareMode;
 }
 
+/**
+ * The pairing service: no address chosen yet, registering / requesting the
+ * certificate, registered, or failing.
+ */
+export type ConnectState = "not_set_up" | "starting" | "registered" | "error";
+
 export interface StatusConnect {
+  /** Optional only for older servers (they report registered/lastError only). */
+  state?: ConnectState;
   registered: boolean;
   address: string;
   /** "" while not registered. */
@@ -299,18 +348,42 @@ export interface StatusConnect {
   lastErrorDetail: string | null;
 }
 
+export type ScanPhase = "queued" | "walking" | "probing" | "matching";
+
+/** A scan in GET /status. */
+export interface ScanStatus {
+  libraryId: number;
+  phase: ScanPhase;
+  /** Walking: files found so far; probing / matching: files done. */
+  done: number;
+  /** null while unknown (queued, walking). */
+  total: number | null;
+}
+
 /** GET /status */
 export interface Status {
+  /** The server's clock (relative times are computed against it; clock.ts). */
+  now?: Time;
   ok: boolean;
   problems: StatusProblem[];
   version: string;
   counts: { movies: number; series: number; episodes: number };
   watching: Watching[];
-  hardware: StatusHardware;
+  /** null while the first hardware test at startup runs (see hardwareTesting). */
+  hardware: StatusHardware | null;
+  /** The hardware test at startup still runs. Optional only for older servers. */
+  hardwareTesting?: boolean;
   /** null without Yomi Connect. */
   connect: StatusConnect | null;
-  scans: { libraryId: number; progress: number }[];
+  /** Every started scan, also the queued ones. */
+  scans: ScanStatus[];
   enrichment: { running: boolean; done: number; total: number };
+  /**
+   * The current or last round of looking up all age ratings again (after
+   * the rating country changed): done of total movies and series. Optional
+   * only for older servers.
+   */
+  ratingRefetch?: { running: boolean; done: number; total: number };
 }
 
 export type EventKind =
@@ -324,6 +397,12 @@ export type EventKind =
   | "certificate_failed"
   | "admin_added"
   | "admin_removed";
+
+/**
+ * GET /events: the list, or (servers that send their clock along) the list
+ * with `now`. Read it with eventsOf (events.ts).
+ */
+export type EventsResponse = Event[] | { now: Time; events: Event[] };
 
 /** GET /events entry. `data` depends on `kind` (README "Events"). */
 export interface Event {

@@ -119,6 +119,11 @@ func BuildArgs(path string, d Decision, startS float64, hwInfo hw.Hardware, outD
 			a = append(a, "-c:a", "aac", "-b:a", "192k", "-ac", "2")
 		default:
 			a = append(a, "-c:a", "copy")
+			if d.SourceAudioCodec == "aac" {
+				// AAC from MPEG-TS has ADTS headers, which fMP4 does not
+				// take; for other AAC the filter changes nothing.
+				a = append(a, "-bsf:a", "aac_adtstoasc")
+			}
 		}
 	}
 

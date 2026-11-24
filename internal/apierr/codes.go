@@ -156,7 +156,7 @@ const (
 	CodeTMDBIDNotFound = "tmdb_id_not_found"
 	// CodeTMDBFailed (502): matching failed; TMDB may be unreachable.
 	CodeTMDBFailed = "tmdb_failed"
-	// CodeInvalidRating (400): rating must be 0, 6, 9, 12, 14, 16, 18 or null.
+	// CodeInvalidRating (400): rating must be an age of GET /rating-systems or null.
 	CodeInvalidRating = "invalid_rating"
 	// CodeNotRateable (400): only movies and series have a rating (seasons and episodes inherit it).
 	CodeNotRateable = "not_rateable"
@@ -169,7 +169,7 @@ const (
 	CodeInvalidProfileName = "invalid_profile_name"
 	// CodeInvalidColor (400): colour must be one of the eight colour keys.
 	CodeInvalidColor = "invalid_color"
-	// CodeInvalidMaxAge (400): maxAge must be 6, 9, 12, 14, 16 or null.
+	// CodeInvalidMaxAge (400): maxAge must be an age of GET /rating-systems (not 0 or 18) or null.
 	CodeInvalidMaxAge = "invalid_max_age"
 	// CodeInvalidPIN (400): a PIN must be exactly 4 digits.
 	CodeInvalidPIN = "invalid_pin"
@@ -212,10 +212,16 @@ const (
 	CodeInvalidServerName = "invalid_server_name"
 	// CodeInvalidLanguage (400): language must look like nl-NL.
 	CodeInvalidLanguage = "invalid_language"
+	// CodeInvalidRatingCountry (400): ratingCountry must be a country of GET /rating-systems.
+	CodeInvalidRatingCountry = "invalid_rating_country"
 	// CodeInvalidTMDBKey (400): the TMDB key is too long or contains whitespace.
 	CodeInvalidTMDBKey = "invalid_tmdb_key"
 	// CodeInvalidCustomURL (400): the custom URL is not acceptable (the message says why).
 	CodeInvalidCustomURL = "invalid_custom_url"
+	// CodeInvalidAddressMode (400): addressMode must be unset, connect or custom.
+	CodeInvalidAddressMode = "invalid_address_mode"
+	// CodeTVPortInUse (409): the TV API's port is used by another program, so the address cannot be set up.
+	CodeTVPortInUse = "tv_port_in_use"
 	// CodeInvalidHardwareMode (400): hardwareMode must be auto or cpu.
 	CodeInvalidHardwareMode = "invalid_hardware_mode"
 	// CodeInvalidMaxTranscodes (400): maxTranscodes must be a whole number from 1 to 8 (or null).

@@ -74,14 +74,14 @@ below. ffmpeg and ffprobe (version ≥ 6.1) must then be in the `PATH` or be poi
 ### Developing the admin web UI
 
 The admin web UI lives in `web/admin` (Solid + TypeScript + Vite, Node 24). Start a server on
-port 8096 (for example `go run ./cmd/yomi-server` with the environment variables below), then:
+port 8097 (for example `go run ./cmd/yomi-server` with the environment variables below), then:
 
 ```sh
 cd web/admin && npm ci && npm run dev
 ```
 
 Vite serves the UI at `http://localhost:5173/admin/` with hot reload and proxies `/admin/api`
-to the server on `127.0.0.1:8096`. Checks:
+to the server on `127.0.0.1:8097`. Checks:
 
 ```sh
 npm run typecheck   # TypeScript
@@ -98,19 +98,39 @@ with a local code and a second administrator; `a11y.spec.ts` checks the main scr
 axe at 1280 and 390 px wide. Both are skipped when `go`, `ffmpeg` or `ffprobe` is missing.
 `npm run e2e -- smoke` runs only the smoke test.
 
+### Ports
+
+Yomi uses port **8097** for the admin screen (http) and **8098** for the TV API (https).
+These are not 8096 and 8443 on purpose: Jellyfin and Emby use 8096, and 8443 is used by
+many other programs (UniFi, for example), and Yomi is meant to run next to them. If a port
+is still taken, the server stops at startup with a message that names the port and the
+setting to change. The TV port only opens once an address is chosen: if it is taken at
+that moment, choosing the address in the admin screen fails live with `409 tv_port_in_use`
+and nothing changes; once an address is set, a taken TV port is fatal at startup.
+
+- **Bridge network:** change the *host* port in the container settings (the *TV API* and
+  *Admin* port entries); keep the container ports as they are.
+- **Host network (the default):** set the `YOMI_HTTP_PORT` (admin screen) and
+  `YOMI_HTTPS_PORT` (TV API) variables. The WebUI link in the template always points to
+  8097, so open the admin screen on your own port by hand.
+
 ## First start
 
-1. The server tests the hardware (a few seconds), empties `/transcode` and registers with
-   Yomi Connect.
-2. **Certificate:** without a custom URL the server requests a certificate for
-   `<id>.s.yomi.watch` through Yomi Connect. The log then says *"requesting a
-   certificate…"*. The TV can only connect once the certificate is there, and on the first
-   start that can take a few minutes. After that the certificate is kept in `/config` and
-   renewed automatically. The certificate library (CertMagic) also writes its own lines to
-   the log.
-3. Open the admin screen in a browser on your home network: `http://<server-ip>:8096/admin/`
-   (for example `http://192.168.1.10:8096/admin/`; `http://<server-ip>:8096/` leads there
-   too). On the first start it walks you through three steps:
+1. The server empties `/transcode` and opens the admin screen right away; the hardware test
+   (a few seconds) runs in the background. Until you choose an address for the TVs (the
+   *Address* step below, or *Settings*), the server contacts nobody: no Yomi Connect, no
+   certificate request, and the TV port (8098) stays closed.
+2. **Certificate:** once you choose *Automatic via Yomi Connect*, the server registers with
+   Yomi Connect and requests a certificate for `<id>.s.yomi.watch` through it, without a
+   restart. The log then says *"requesting a certificate…"*. The TV can only connect once
+   the certificate is there, and the first time that can take a few minutes. After that the
+   certificate is kept in `/config` and renewed automatically. The certificate library
+   (CertMagic) also writes its own lines to the log. An install upgraded from an earlier
+   version keeps working as before: it starts with Yomi Connect when it was registered, or
+   with its own address when a custom URL was stored.
+3. Open the admin screen in a browser on your home network: `http://<server-ip>:8097/admin/`
+   (for example `http://192.168.1.10:8097/admin/`; `http://<server-ip>:8097/` leads there
+   too). On the first start it walks you through these steps:
    1. **Account:** give the server a name (the TV shows it) and create the first
       administrator with a username and a password of at least 8 characters. You are then
       signed in.
@@ -118,8 +138,12 @@ axe at 1280 and 390 px wide. Both are skipped when `go`, `ffmpeg` or `ffprobe` i
       inside `/media` to the folder with your files, then *Add and scan*. Add as many
       libraries as you like; the scan continues in the background. *Do this later* skips
       this step.
-   3. **Pair a TV:** open Yomi on the TV and enter the 6-character code it shows (see
-      [Pairing](#pairing)), or choose *Do this later*.
+   3. **Address:** how TVs reach the server: *Automatic via Yomi Connect* (pre-selected),
+      *Own address* (an https URL behind your own proxy, see [Custom URL](#custom-url)) or
+      *Set up later* (then nothing is contacted and TVs cannot pair yet; set it up later
+      in *Settings*).
+   4. **Pair a TV** (only after choosing an address): open Yomi on the TV and enter the
+      6-character code it shows (see [Pairing](#pairing)), or choose *Do this later*.
 
    After that you land on the overview. In the menu on the left (behind the menu button on
    a phone) you manage libraries, profiles and households, administrators, devices and
@@ -143,6 +167,12 @@ Earlier versions had one admin password and no usernames. After the upgrade that
 still works: sign in with the username `admin` and your old password. You can then add
 your own account under Administrators (`POST /admins`), sign in with it and delete `admin`
 afterwards (`DELETE /admins/{id}`).
+
+Age ratings keep using the Dutch Kijkwijzer (rating country `NL`); choose another country
+under Settings (see [Age ratings](#age-ratings)). Because a US certification is now
+converted to the stricter Kijkwijzer age (for example PG-13 becomes 14 instead of 12), the
+first start after the upgrade looks up the ratings of all matched titles once more in the
+background; ratings set by hand stay.
 
 ## Forgot your password?
 
@@ -170,14 +200,15 @@ container.
 
 A **household** is a group of TVs and profiles. A TV that is paired into a household only
 shows the profiles of that household, so two families can share one server without seeing
-each other's profiles. There is always at least one household (created at setup); add more
+each other's profiles. There is always at least one household (created at setup and named after the setup
+language: "Thuis" in Dutch, "Home" in English; rename it with `PUT /households/{id}`); add more
 with `POST /households` and choose the household when you claim a TV
 (`householdId`) and when you add a profile. With only one household you can leave
 `householdId` out. A household must be empty (no profiles or TVs) before it can be removed.
 
-A profile can have an **age limit** (`maxAge`: 6, 9, 12, 14 or 16; `null` = none). It only
-sees titles whose Kijkwijzer rating is known and at most that age; everything else is
-hidden (see [TMDB](#tmdb)). Ratings come from TMDB and can be set by hand per title.
+A profile can have an **age limit** (`maxAge`: an age of the server's rating country, see
+[Age ratings](#age-ratings); `null` = none). It only sees titles whose rating is known and
+at most that age; everything else is hidden. Ratings come from TMDB and can be set by hand per title.
 Use `GET /items?unrated=true` to find titles that still have no rating (they stay hidden
 from limited profiles until they have one).
 
@@ -201,11 +232,12 @@ Do you have your own domain with a reverse proxy and certificate (Nginx Proxy Ma
 SWAG, Caddy)? Then the pairing service can hand out that address instead of an
 `s.yomi.watch` address:
 
-- Set `YOMI_CUSTOM_URL=https://yomi.example.com`, or set `customUrl` via
-  `PUT /admin/api/v1/settings`. If both are set, the environment variable wins.
-  **A change in the settings only takes effect after a restart of the container.**
-- The TV API then runs on plain **http** on port 8443. Your proxy provides https and
-  forwards to `http://<server-ip>:8443`. Let the proxy send `X-Forwarded-For`: the server
+- Choose *Own address* in the admin screen (`PUT /admin/api/v1/settings` with
+  `{"addressMode": "custom", "customUrl": "https://yomi.example.com"}`); it takes effect
+  right away. Or set `YOMI_CUSTOM_URL=https://yomi.example.com`: the environment variable
+  always wins and makes the address read-only in the admin screen.
+- The TV API then runs on plain **http** on port 8098. Your proxy provides https and
+  forwards to `http://<server-ip>:8098`. Let the proxy send `X-Forwarded-For`: the server
   trusts its last element only if the request comes from the local network (your proxy).
 - No certificate is requested then. Pairing with a code keeps working.
 
@@ -293,12 +325,12 @@ be checked on the real server:
 
 | Port | Protocol | Use |
 |------|----------|-----|
-| 8443 | https (http with a custom URL) | TV API `/api/v1/...` |
-| 8096 | http | admin web UI `/admin/` and admin API `/admin/api/v1/...` (only use it on your home network) |
+| 8098 | https (http with a custom URL) | TV API `/api/v1/...`; only open once an address for the TVs is set up |
+| 8097 | http | admin web UI `/admin/` and admin API `/admin/api/v1/...` (only use it on your home network) |
 
 | Path in the container | Content |
 |-----------------------|---------|
-| `/config`    | database `yomi.db`, server key, certificates, images |
+| `/config`    | database `yomi.db`, server key, certificates, images (with their resized WebP versions) |
 | `/media`     | libraries (read-only); library folders must be inside it |
 | `/transcode` | temporary HLS sessions and subtitles; emptied at every start |
 
@@ -310,7 +342,7 @@ be checked on the real server:
 | `YOMI_ADVERTISE_IP` | automatic | LAN address handed to Yomi Connect (needed with bridge) |
 | `YOMI_CUSTOM_URL` | empty | your own https address behind your own proxy |
 | `YOMI_ADMIN_HOSTS` | empty | extra hostnames for the admin API, separated by commas |
-| `YOMI_HTTPS_PORT` / `YOMI_HTTP_PORT` | `8443` / `8096` | ports |
+| `YOMI_HTTPS_PORT` / `YOMI_HTTP_PORT` | `8098` / `8097` | ports |
 | `YOMI_MAX_TRANSCODES` | `2` | concurrent video transcodes (a value set in the admin UI wins) |
 | `YOMI_TMDB_KEY` | empty | fallback TMDB key (normally built in at build time) |
 | `YOMI_CONFIG_DIR` / `YOMI_MEDIA_DIR` / `YOMI_TRANSCODE_DIR` | `/config` / `/media` / `/transcode` | paths |
@@ -324,9 +356,7 @@ The server uses the own key from the settings (`tmdbKey` via `PUT /admin/api/v1/
 If there is none, the key from Yomi Connect, and otherwise the built-in one. Without a key
 files are still scanned and can be watched, but without titles, overviews and images from
 TMDB. Metadata is fetched in Dutch (`nl-NL`), with English overviews as fallback.
-Movies and series also get a Kijkwijzer age rating (AL, 6, 9, 12, 14, 16, 18): the Dutch
-certification at TMDB, otherwise the US one mapped to the nearest age (G and TV-Y/TV-G → AL,
-PG and TV-Y7 → 6, TV-PG → 9, PG-13 → 12, TV-14 → 14, R and TV-MA → 16, NC-17 → 18).
+Movies and series also get an age rating, see [Age ratings](#age-ratings).
 Ratings that are missing are looked up again after each scan (up to 2000 per scan, so a
 library upgraded from an earlier version fills in after the first scan). An
 administrator can set a rating by hand (`PUT /admin/api/v1/items/{id}/rating`); that
@@ -340,12 +370,68 @@ Changing a profile's limit or a title's rating stops running playback that is no
 allowed. Profiles without a limit see everything.
 This product uses the TMDB API but is not endorsed or certified by TMDB.
 
+### Age ratings
+
+The server has one **rating country** (`ratingCountry` in the settings). It decides whose
+certifications are taken from TMDB and which labels the admin screen shows. At the first
+start it follows the language of the setup (Dutch → `NL`, English → `US`); servers from
+before rating countries use `NL`. Every system maps its labels to an age, and titles and
+profiles store that age, so stored ratings and limits stay valid when the country changes.
+`GET /admin/api/v1/rating-systems` lists the systems:
+
+| Country | System | Labels → age |
+|---------|--------|--------------|
+| `NL` | Kijkwijzer | AL 0, 6, 9, 12, 14, 16, 18 |
+| `US` | MPA / TV Parental Guidelines | G / TV-Y / TV-G 0, TV-Y7 7, PG / TV-PG 10, PG-13 13, TV-14 14, R / TV-MA 17, NC-17 18 |
+| `GB` | BBFC | U 0, PG 8, 12A / 12 12, 15 15, 18 18 (R18 → 18) |
+| `DE` | FSK | FSK 0, FSK 6, FSK 12, FSK 16, FSK 18 |
+| `FR` | CNC / CSA | TP 0 (TMDB's `U`), 10, 12, 16, 18 (also `-10` … `-18`) |
+| `BE` | Kijkwijzer | AL 0 (also KT, EA and TMDB's `KT/EA`), 6, 9, 12, 14, 16 (also KNT, ENA and `KNT/ENA`), 18 |
+
+A movie gets the certification of the rating country (of the theatrical release if it
+has one, else any other), a series that country's content rating. When TMDB has none for
+the country, the US one is used, converted to the country's system by taking the lowest
+label at or above its age (the stricter choice; for example PG-13 (13) becomes 14 in the
+Netherlands and R (17) becomes 18). Without either the title stays unrated.
+
+The valid stored ages are the union of all systems: ratings `0`, `6`, `7`, `8`, `9`, `10`,
+`12`, `13`, `14`, `15`, `16`, `17`, `18`; profile limits the same without `0` and `18`.
+A stored age without an exact label in the current system (after a change of country)
+is shown with the nearest lower label.
+
+Changing the rating country looks up the TMDB rating of every matched movie and series
+again in the background (shown as `ratingRefetch` in `GET /status`; a second change stops
+the first round and starts over). A title for which TMDB answers without a usable
+certification for the new country becomes unrated until a later lookup finds one; a
+lookup that fails (TMDB unreachable, server error, timeout) keeps the old rating and is
+retried. Ratings set by hand stay, and so do the profiles' limits. Playback that is no
+longer allowed afterwards stops. The server remembers how far the round got (setting
+`rating_refetch`), so a round cut off by a restart, a missing or rejected TMDB key or
+failed lookups continues later: at startup, after the next TMDB matching (scan) and when a
+TMDB key is set.
+
 ### Log
 
 The log consists of JSON lines (`log/slog`) on stderr: `docker logs yomi-server`. Tokens,
 keys, PINs and passwords are never logged. Paths under `/api/v1/stream/` and
 `/api/v1/subtitles/` contain a token and are redacted. The container has a health check
 (`yomi-server -healthcheck`) on the admin port.
+
+A request (admin or TV API) that takes longer than 500 ms is logged as `"msg":"slow
+request"` with its `route` (e.g. `GET /admin/api/v1/status`), `path`, `status` and `ms`;
+streams, subtitles and images are left out. Routes that are slow by design (setup, sign-in,
+password changes, new administrators, `POST /hardware/test`, starting playback, selecting a
+profile) are only logged beyond 10 s. `docker logs yomi-server 2>&1 | grep "slow request"`
+shows which page is slow.
+
+The database (`/config/yomi.db`) runs in WAL mode with one writer connection (migrations,
+scans, enrichment, every change) and four read-only connections for the admin pages, the
+TV catalogue and token checks. The "last seen" times of sign-ins and TVs are written in the
+background, so a page that only reads does not wait behind a scan that is writing (signing
+out an expired session and every change still go through the writer). It uses
+`synchronous=NORMAL`: a commit does not wait for the disk, which matters on Unraid's array;
+the trade-off is that a power cut can lose the last few seconds of changes, never the
+database itself.
 
 ## API overview
 
@@ -358,7 +444,7 @@ All JSON is camelCase. Every error has the same shape:
 `error` is an English message for logs and developers; the TV app and the admin UI
 translate `code`. The codes are stable (see [Error codes](#error-codes)).
 
-### TV API (`/api/v1`, port 8443)
+### TV API (`/api/v1`, port 8098)
 
 CORS is open (`Access-Control-Allow-Origin: *`), with Private Network Access. Every
 `OPTIONS` request gets 204. Authentication is done with `Authorization: Bearer <token>`,
@@ -368,7 +454,7 @@ never with cookies.
 |---------|-------|---------|
 | `POST /devices/request` `{deviceName}` | – | local pairing code `{code, expiresAt}` |
 | `POST /devices/exchange` `{code, deviceName}` | – | approved code → `{deviceToken}` (`yd_…`) |
-| `GET /server` | device | `{name, version, profiles}`: the profiles of the TV's household only (see [Households](#households-and-age-limits)); each has `maxAge` |
+| `GET /server` | device | `{name, version, profiles}`: the profiles of the TV's household only (see [Households](#households-and-age-limits)), each `{id, name, color, hasPin, maxAge}`; `maxAge` is the profile's age limit (an age of [Age ratings](#age-ratings), 0–18) or `null` (no limit) |
 | `POST /profiles/{id}/select` `{pin}` | device | → `{sessionToken}` (`ys_…`); at most 5 PIN attempts per minute |
 | `PUT /capabilities` | device | what the TV can play |
 | `GET /home` | session | rows `{continueWatching, recentlyAdded}` |
@@ -377,13 +463,38 @@ never with cookies.
 | `GET /search?q=` | session | search by title `{items}` |
 | `GET /favorites`, `PUT/DELETE /favorites/{id}` | session | favourites (movies and series) |
 | `PUT /progress/{itemId}` `{positionS, durationS, sessionId?}` | session | progress (watched from 90 %); with `sessionId` also a keepalive for that session |
-| `POST /play` `{itemId, startSeconds, audioIndex, subtitleIndex}` | session | starts an HLS session → `playlistUrl`, decision, subtitles |
+| `POST /play` `{itemId, startSeconds, audioIndex, subtitleIndex}` | session | starts an HLS session → `{sessionId, playlistUrl, startSeconds, actualStartSeconds, durationS, decision, subtitles}`; `actualStartSeconds` is where the stream really starts, in title time (see below) |
 | `POST /play/{session}/failed` `{stage: "video"\|"audio"}` | session | playback failed (omit `stage` = both); 204, or 409 if there is no heavier step |
 | `POST /play/{session}/keepalive` | session | keep the session alive (204, 404 if it has already stopped) |
 | `DELETE /play/{session}` | session | stop the session |
 | `GET /stream/{token}/{session}/{file}` | in the path | playlist and fMP4 segments (4 s) |
 | `GET /subtitles/{fileId}/{name}` | in the path | subtitle as WebVTT |
-| `GET /images/{key}` | – | poster, backdrop, logo, still |
+| `GET /images/{key}?w=<width>` | – | poster, backdrop, logo, still; without `w` the original, with `w` a resized WebP (see below) |
+
+Images: with `w`, `GET /images/{key}` serves a resized WebP version (`Content-Type:
+image/webp`, same caching and security headers as the original). The server makes each
+version once, in the background at the lowest priority, soon after it downloads an image
+from TMDB, with quality 80; logos keep their transparency. A source narrower than a width
+is never upscaled (that version keeps the source size).
+
+| Kind | Widths (`w`) | Downloaded from TMDB at |
+|------|--------------|-------------------------|
+| backdrop | `1920`, `960` | `original` |
+| poster | `248` | `w780` |
+| logo | `640`, `300` | `original` |
+| still | `960` | `original` |
+
+A `w` without a version of exactly that width gets the nearest larger version of that
+image. If there is none (yet), the original is served with `Cache-Control: max-age=300`
+instead of a day, so the WebP is picked up once it exists; that is also the answer for
+SVG logos, which get no WebP versions, and for a `w` above the largest width. A `w` that is
+not a positive whole number is ignored (the original, cached for a day). Images from
+before an upgrade get their versions in a first background pass about two minutes after
+startup. An image that fails to resize keeps being served as the original and is tried
+again after a restart. This needs an ffmpeg with the `libwebp` encoder (the Docker image
+has one); without it the originals are served. An image over 25 MiB is skipped when
+matching: the title is matched without it, and keeps the image it had if it was already
+matched to the same TMDB title.
 
 Age limits: for a session whose profile has `maxAge`, titles without a rating or above the
 limit are left out of every list and `GET /items/{id}` answers `404 item_not_found` for
@@ -411,6 +522,18 @@ more). **The app sends `POST /play/{session}/keepalive` every 30 s while the pla
 paused** (or `PUT /progress` with `sessionId`). Seeking outside the part already made is
 done with a new `POST /play` with `startSeconds`.
 
+Start position: `startSeconds` in the response echoes the request; `actualStartSeconds` is
+the title time (seconds, never negative) where stream time 0 really is. A video transcode
+starts exactly at `startSeconds`, and `startSeconds` 0 always gives 0. When the video is
+copied (`method` `remux` or `audio`), ffmpeg starts the video at a keyframe: in MKV and MP4
+the one before `startSeconds` (up to one keyframe interval earlier); in containers without
+an index (MPEG-TS) the stream starts about at `startSeconds` and the first keyframe can
+follow a few seconds into it. The server measures this: it finds that keyframe in the
+file and its time in the first segment. If that fails or takes longer than 3 s,
+`actualStartSeconds` equals `startSeconds`. The app maps stream time 0 to
+`actualStartSeconds` for the timeline, the progress it reports, subtitle cue offsets and
+its "is this seek inside the part already made" check.
+
 `POST /play` returns `503` (`transcoder_busy`) with too many video transcodes, `507`
 (`transcode_dir_full`) if the transcode folder has less than 2 GiB free, `502`
 (`ffmpeg_failed`) if ffmpeg exited with an error, and `502` (`stream_not_ready`) if ffmpeg
@@ -427,7 +550,7 @@ Reports via `/failed` count per device and per signature (e.g. `hevc-main10-hdr1
 the server choose a heavier step. They can be cleared in the admin API
 (`DELETE /devices/{id}/failures`).
 
-### Admin API (`/admin/api/v1`, port 8096)
+### Admin API (`/admin/api/v1`, port 8097)
 
 Only accessible with the session cookie you get after `setup` or `login`. While you
 still have to change a temporary password, every request except `GET /me`,
@@ -447,8 +570,9 @@ internal_error`.
 
 | Request | Body | Response | Purpose |
 |---------|------|----------|---------|
+| `GET /session` | | `200 {setUp, onboardingDone, admin, mustChangePassword}` | everything the web UI needs at startup in one call: `setUp` and `onboardingDone` as in `GET /setup`; `admin` is the signed-in administrator as in `GET /me` (`null` without a valid session cookie; never `401`), `mustChangePassword` whether that administrator must still change a temporary password (`false` when not signed in) |
 | `GET /setup` | | `200 {setUp, onboardingDone}` | has the first administrator been created; `onboardingDone` is whether the web UI's first-run onboarding is finished (`false` after a fresh setup, `true` on an install upgraded from an earlier version) |
-| `POST /setup` | `{serverName, username, password}` | `201 {admin}` | create the first administrator and the server name, once; signs in (stay signed in) **Errors:** `409 already_set_up`, `400 invalid_server_name`, `400 invalid_username`, `400 password_too_short`, `400 password_too_long`, `429 rate_limited` |
+| `POST /setup` | `{serverName, username, password, language?}` | `201 {admin}` | create the first administrator and the server name, once; signs in (stay signed in); `language` is the admin screen's language (`nl` or `en`; absent: the browser's `Accept-Language`) and sets the rating country (`nl` → `NL`, otherwise `US`) and the name of the default household ("Thuis" or "Home") **Errors:** `409 already_set_up`, `400 invalid_server_name`, `400 invalid_username`, `400 password_too_short`, `400 password_too_long`, `429 rate_limited` |
 | `POST /login` | `{username, password, staySignedIn}` | `200 {admin, mustChangePassword}` | sign in; with `staySignedIn` the cookie lasts 30 days, otherwise it is a browser-session cookie that the server forgets after 12 h without use **Errors:** `409 not_set_up`, `401 invalid_credentials` (also for an unknown username), `429 rate_limited` |
 | `POST /logout` (gated) | | `204` | end this session |
 | `GET /me` (gated) | | `200 {id, username, mustChangePassword, createdAt, lastLoginAt}` | who am I |
@@ -466,19 +590,19 @@ internal_error`.
 | `DELETE /libraries/{id}` | | `204` | remove a library **Errors:** `404 library_not_found`, `409 library_scanning` |
 | `POST /libraries/{id}/scan` | | `202 {status: "started"}` | scan and TMDB enrichment in the background **Errors:** `404 library_not_found`, `409 library_scanning`, `503 scan_unavailable` |
 | `POST /libraries/{id}/scan/stop` | | `204` | stop the running scan of this library (from the admin API or the scan loop); the scan records `lastScanResult {error: "scan_stopped"}`. After the folder walk of an admin scan, a stop only stops the TMDB matching that follows (nothing new is recorded); a scan still waiting for another library's scan stops when it gets its turn **Errors:** `404 library_not_found`, `409 scan_not_running` |
-| `GET /folders?path=` | | `200 {path, parent, folders: [{name, path, videoFiles, videoFilesCapped, subfolders, inUse, unreadable}], truncated}` | folder browser for choosing a library path; `path` defaults to the media folder; `parent` is `null` at the media folder; hidden folders are left out; `inUse` = inside or around a library; at most 500 folders (`truncated`) **Errors:** `400 path_outside_media`, `400 path_not_folder`, `404 folder_not_found`, `403 folder_not_readable` |
+| `GET /folders?path=&q=` | | `200 {path, parent, folders: [{name, path, hasSubfolders, inUse}], videoFiles, subfolders, truncated}` | folder browser for choosing a library path; `path` defaults to the media folder; `parent` is `null` at the media folder; `q` keeps the folders whose name contains it (case-insensitive); hidden folders are left out; `videoFiles` and `subfolders` count what is directly in `path` (not filtered by `q`); nothing below the listed folders is counted, `hasSubfolders` only looks one level down (`true` when a very large folder could not be checked); `inUse` = inside or around a library; at most 1000 folders (`truncated`: more match, filter with `q`) **Errors:** `400 path_outside_media`, `400 path_not_folder`, `404 folder_not_found`, `403 folder_not_readable` |
 | `GET /unmatched` | | `200 [{id, kind, title, year, libraryId, path, tmdbId, rating, ratingSource, status, suggestedQuery, suggestedYear}]` | unrecognised items (`year` is `null` when unknown; the suggestions come from the file name, or the series folder, to pre-fill the search) |
 | `POST /items/{id}/assign` | `{tmdbId}` | `204` | match an item by hand; `404 item_not_found`, `404 tmdb_id_not_found` **Errors:** `400 invalid_tmdb_id`, `404 item_not_found` (also for seasons and episodes), `404 tmdb_id_not_found`, `503 tmdb_no_key`, `503 tmdb_unavailable`, `502 tmdb_failed` |
 | `GET /tmdb/search?kind=movie\|series&q=&year=` | | `200 [{tmdbId, title, year, overview, posterUrl}]` | search TMDB by title for manual matching, at most 20 (`year` and `posterUrl` may be `null`); `q` is 1-200 characters, `year` (optional) 1870-2100 **Errors:** `400 invalid_query` (bad `kind`, `q` or `year`), `503 tmdb_no_key`, `502 tmdb_failed` |
 | `GET /items?unrated=true&offset=&limit=` | | `200 {items, total}` | movies and series without an age rating, by title (items as in `/unmatched`; `path` is the first file or the series folder; `limit` default 50, max 200) **Errors:** `400 invalid_query` (without `unrated=true`), `400 invalid_paging` |
 | `GET /items/{id}` | | `200` (item as in `/unmatched`) | one movie or series; `404 item_not_found` **Errors:** `404 item_not_found` |
-| `PUT /items/{id}/rating` | `{rating}` (required; `null` clears) | `200` (the item) | set the age rating by hand (`0` = AL, `6`, `9`, `12`, `14`, `16`, `18`; `null` clears it so TMDB's applies again); seasons and episodes inherit the series' rating **Errors:** `404 item_not_found`, `400 not_rateable` (season or episode), `400 invalid_rating` (also when `rating` is missing) |
+| `PUT /items/{id}/rating` | `{rating}` (required; `null` clears) | `200` (the item) | set the age rating by hand (an age of [Age ratings](#age-ratings): `0`, `6`, `7`, `8`, `9`, `10`, `12`, `13`, `14`, `15`, `16`, `17` or `18`; `null` clears it so TMDB's applies again); seasons and episodes inherit the series' rating **Errors:** `404 item_not_found`, `400 not_rateable` (season or episode), `400 invalid_rating` (also when `rating` is missing) |
 | `GET /households` | | `200 [{id, name, profileCount, deviceCount}]` | households |
 | `POST /households` | `{name}` | `201 {id, name}` | add a household (name 1-40 characters) **Errors:** `400 invalid_household_name` |
 | `PUT /households/{id}` | `{name}` | `200 {id, name, profileCount, deviceCount}` | rename a household **Errors:** `404 household_not_found`, `400 invalid_household_name` |
 | `DELETE /households/{id}` | | `204` | remove an empty household; its pending pairing codes are dropped **Errors:** `404 household_not_found`, `409 household_not_empty`, `409 last_household` |
 | `GET /profiles` | | `200 [{id, name, color, hasPin, householdId, maxAge}]` | profiles |
-| `POST /profiles` | `{name, color?, householdId?, maxAge?, pin?}` | `201 {id, name, color, hasPin, householdId, maxAge}` | add a profile (optional `pin`: 4 digits); `color` is a colour key (default `amber`); `householdId` is required when there is more than one household (`400 household_required`); `maxAge` is `6`, `9`, `12`, `14`, `16` or `null` (no limit) **Errors:** `400 profile_name_required`, `400 invalid_profile_name`, `400 invalid_color`, `400 invalid_max_age`, `400 invalid_pin`, `400 household_required`, `404 household_not_found` |
+| `POST /profiles` | `{name, color?, householdId?, maxAge?, pin?}` | `201 {id, name, color, hasPin, householdId, maxAge}` | add a profile (optional `pin`: 4 digits); `color` is a colour key (default `amber`); `householdId` is required when there is more than one household (`400 household_required`); `maxAge` is an age of [Age ratings](#age-ratings) other than `0` and `18` (`6`, `7`, `8`, `9`, `10`, `12`, `13`, `14`, `15`, `16`, `17`) or `null` (no limit) **Errors:** `400 profile_name_required`, `400 invalid_profile_name`, `400 invalid_color`, `400 invalid_max_age`, `400 invalid_pin`, `400 household_required`, `404 household_not_found` |
 | `PUT /profiles/{id}` | `{name?, color?, householdId?, maxAge?}` | `204` | change a profile; absent fields stay; `maxAge: null` removes the limit; changing `householdId` signs the profile out on TVs of other households; playback that is no longer allowed stops **Errors:** `404 profile_not_found`, `400 invalid_profile_name`, `400 invalid_color`, `400 invalid_max_age`, `404 household_not_found` |
 | `DELETE /profiles/{id}` | | `204` | remove a profile **Errors:** `404 profile_not_found` |
 | `PUT /profiles/{id}/pin` | `{pin}` | `204` | set the PIN (exactly 4 digits) **Errors:** `404 profile_not_found`, `400 invalid_pin` |
@@ -489,17 +613,19 @@ internal_error`.
 | `DELETE /devices/{id}` | | `204` | remove a TV |
 | `GET /devices/{id}/failures` | | `200 [{signature, count, lastFailedAt, active}]` | playback failures **Errors:** `404 device_not_found` |
 | `DELETE /devices/{id}/failures` | | `204` | clear a device's failures **Errors:** `404 device_not_found` |
-| `GET /settings` | | `200 {serverName, language, hasOwnTmdbKey, tmdbKeySource, customUrl, customUrlEffective, customUrlSource, customUrlRejected, hardwareMode, maxTranscodes, maxTranscodesSource, transcodeDir, onboardingDone}` | settings; `onboardingDone` as in `GET /setup`; `tmdbKeySource` is `own`, `connect`, `builtin` or `""`; `customUrl` is the stored setting (takes effect after a restart), `customUrlEffective` the custom URL in use since startup (`""` if none) and `customUrlSource` where that came from: `env` (`YOMI_CUSTOM_URL`, wins), `setting` or `""`; `customUrlRejected` is `true` when the stored `customUrl` was rejected as invalid at startup and has not been changed since (a restart will not apply it); `hardwareMode` is `auto` or `cpu`; `maxTranscodesSource` is `setting`, `env` or `default`; `transcodeDir` is read-only |
-| `PUT /settings` | any of `{serverName, language, tmdbKey, customUrl, hardwareMode, maxTranscodes, onboardingDone}` | `200` (as `GET /settings`) | change settings; absent fields stay; `maxTranscodes` is 1 to 8 (`null` clears it); `onboardingDone` is `true` or `false` **Errors:** `400 invalid_server_name`, `400 invalid_language`, `400 invalid_tmdb_key`, `400 invalid_custom_url`, `400 invalid_hardware_mode`, `400 invalid_max_transcodes` |
+| `GET /settings` | | `200 {serverName, language, hasOwnTmdbKey, tmdbKeySource, customUrl, customUrlEffective, customUrlSource, customUrlRejected, addressMode, hardwareMode, maxTranscodes, maxTranscodesSource, transcodeDir, onboardingDone, ratingCountry}` | settings; `ratingCountry` is a country of `GET /rating-systems` (default `NL`); `onboardingDone` as in `GET /setup`; `tmdbKeySource` is `own`, `connect`, `builtin` or `""`; `customUrl` is the stored setting, `customUrlEffective` the custom URL in use (`""` if none) and `customUrlSource` where that came from: `env` (`YOMI_CUSTOM_URL`, wins), `setting` or `""`; `customUrlRejected` is `true` when the stored `customUrl` was rejected as invalid at startup and has not been changed since; `addressMode` is how TVs reach the server: `unset` (not set up: no Yomi Connect, no certificate, TV port closed), `connect` (Yomi Connect) or `custom` (own address; always with `YOMI_CUSTOM_URL`); `hardwareMode` is `auto` or `cpu`; `maxTranscodesSource` is `setting`, `env` or `default`; `transcodeDir` is read-only |
+| `PUT /settings` | any of `{serverName, language, tmdbKey, customUrl, addressMode, hardwareMode, maxTranscodes, onboardingDone, ratingCountry}` | `200` (as `GET /settings`) | change settings; absent fields stay; `maxTranscodes` is 1 to 8 (`null` clears it); `onboardingDone` is `true` or `false`; a changed `addressMode` (or `customUrl` while the mode is `custom`) takes effect right away: Yomi Connect and the TV port start or stop in the background, see `connect.state` in `GET /status`; `custom` needs a valid `customUrl` (sent along, or stored); with `YOMI_CUSTOM_URL` the change is stored but not applied; a new `ratingCountry` (case-insensitive) looks up all TMDB ratings again in the background (see [Age ratings](#age-ratings)) **Errors:** `400 invalid_server_name`, `400 invalid_language`, `400 invalid_tmdb_key`, `400 invalid_custom_url`, `400 invalid_address_mode`, `409 tv_port_in_use`, `400 invalid_hardware_mode`, `400 invalid_max_transcodes`, `400 invalid_rating_country` |
+| `GET /rating-systems` | | `200 [{country, name, levels: [{label, age}]}]` | the supported rating countries with their labels, by age ascending (one label per age); see [Age ratings](#age-ratings) |
 | `POST /hardware/test` | | `200` (the hardware result) | test the hardware again (max. 2 min; on timeout the previous result stays) **Errors:** `503 hardware_test_unavailable`, `504 hardware_test_timeout` |
 | `GET /status` | | `200` (see below) | everything the overview shows in one call |
-| `GET /events?limit=` | | `200 [{id, at, kind, itemId, libraryId, deviceId, data}]` | the "Recent" list: newest events first (`limit` default 50, max 200; see below) **Errors:** `400 invalid_paging` |
+| `GET /events?limit=` | | `200 {now, events: [{id, at, kind, itemId, libraryId, deviceId, data}]}` | the "Recent" list: newest events first (`limit` default 50, max 200; see below) **Errors:** `400 invalid_paging` |
 
 #### Libraries
 
 `itemCount` counts movies and series. `scanning` is true while a scan (from the admin API
 or the scan loop that runs every 15 minutes) is running, including the TMDB matching after
-an admin scan; `progress` (0..1) is set while the files are being walked, else `null`.
+an admin scan; `progress` (0..1) is set while the files are being walked (`0`) and probed,
+else `null`. `GET /status` has the phase of every scan (see [Status](#status)).
 `lastScanAt` (RFC 3339) and `lastScanResult` describe the last finished scan and are
 `null` before the first one. A scan cut off because the server stops is not recorded (the
 previous result stays). `lastScanResult` is `{added, updated, removed, problems}`
@@ -516,25 +642,43 @@ previous result stays). `lastScanResult` is `{added, updated, removed, problems}
 `GET /status` →
 
 ```
-{ok, problems: [code], version,
+{ok, problems: [code], version, now,
  counts: {movies, series, episodes},
  watching: [{deviceId, deviceName, profileName, itemId, title, method}],
- hardware: {kind, h264, hevc, speed4K, mode},
- connect: {registered, address, hostname, certificateExpiresAt, lastError, lastErrorDetail} | null,
- scans: [{libraryId, progress}],
- enrichment: {running, done, total}}
+ hardware: {kind, h264, hevc, speed4K, mode} | null, hardwareTesting,
+ connect: {state, registered, address, hostname, certificateExpiresAt, lastError, lastErrorDetail} | null,
+ scans: [{libraryId, phase, done, total}],
+ enrichment: {running, done, total},
+ ratingRefetch: {running, done, total}}
 ```
 
 - `ok` is true when `problems` is empty.
+- `now` is the server time (RFC 3339, UTC), so the UI shows relative times against the
+  server's clock (`GET /events` has it too).
 - `counts` are playable titles for the whole server (no age limits): movies with a usable
-  file, series with at least one such episode, and such episodes (refreshed at most every
-  5 seconds).
+  file, series with at least one such episode, and such episodes. Once they are 5 seconds
+  old, a status answers with them and counts again in the background, so the first status
+  after a quiet while can show counts that are older than 5 seconds; the next one has the
+  fresh ones. The very first status after a start waits for the count, and so does the
+  first status after a scan or after deleting a library, so it shows what changed.
+- `GET /status` never waits for the disk: the free space of the transcode folder is checked
+  in the background at most every 30 seconds, so `transcode_dir_full` appears (and goes
+  away) with the status after that check.
 - `watching` lists the running playback sessions (a session the TV stopped using is left
   out once it is idle beyond its timeout, and is then stopped); `title` is the movie's or episode's own
   title and `method` is as in the TV API (`remux`, `audio` or `video`).
 - `hardware` is the last hardware test (`kind` `vaapi`, `qsv`, `nvenc` or `cpu`;
-  `speed4K` × realtime, `0` = unknown) with `mode` from the settings (`auto` or `cpu`).
-- `connect` is `null` without Yomi Connect. `address` is the address last set at Yomi
+  `speed4K` × realtime, `0` = unknown) with `mode` from the settings (`auto` or `cpu`); it
+  is `null` while the hardware test at startup still runs (`hardwareTesting` is then
+  `true`; playback meanwhile uses the result stored at the previous start). `POST
+  /hardware/test` during that time ends it: its result counts and the startup test's later
+  result is dropped.
+- `connect` is `null` without Yomi Connect. `state` is `not_set_up` while no address is set
+  up (`addressMode` `unset`, `custom` without a usable URL, or a change of address that
+  failed and could not restore the previous one; then there are no Yomi Connect problems
+  and the other fields are empty), `starting` while the server registers,
+  `registered` once it is registered (check `certificateExpiresAt` for the certificate)
+  and `error` while `lastError` is set. `address` is the address last set at Yomi
   Connect (`<ip>:<port>` or the custom URL), `hostname` the server's name
   (`<id>.s.yomi.watch`, `""` while not registered), `certificateExpiresAt` (RFC 3339) the
   expiry of the TV API certificate (`null` when there is none yet, and always with a custom
@@ -549,9 +693,22 @@ previous result stays). `lastScanResult` is `{added, updated, removed, problems}
   | `lan_address_failed` | no LAN address could be found to hand to Yomi Connect (set `YOMI_ADVERTISE_IP`) |
   | `address_failed` | setting the address at Yomi Connect failed |
   | `config_failed` | fetching the configuration (TMDB key) from Yomi Connect failed |
-- `scans` are the libraries whose files are being walked, with their progress (0..1).
+- `scans` lists every started scan (admin scans and the scan loop's), by library id, with
+  its `phase`:
+
+  | `phase` | Meaning | `done` / `total` |
+  |---------|---------|------------------|
+  | `queued` | waiting for another library's scan (one scan runs at a time) | `0` / `null` |
+  | `walking` | looking for video files | files found so far / `null` |
+  | `probing` | comparing the found files with the database and probing new and changed ones | files handled / files found |
+  | `matching` | TMDB matching after an admin scan (the scan loop matches once after all libraries; see `enrichment`) | as `enrichment` while it runs, else `0` / `null` |
+
+  `total: null` means the end is not known yet (show an indeterminate bar).
 - `enrichment` is the current or last TMDB matching round: `done` of `total` movies, series
   and series with new episodes.
+- `ratingRefetch` is the current or last round of looking up all age ratings again (after
+  the rating country changed, or after the upgrade to this version): `done` of `total`
+  movies and series (see [Age ratings](#age-ratings)).
 
 Problem codes, in this order:
 
@@ -559,7 +716,7 @@ Problem codes, in this order:
 |------|---------|
 | `no_libraries` | no library has been added yet |
 | `no_tmdb_key` | no TMDB key (own, from Yomi Connect or built in): titles are not recognised |
-| `connect_not_registered` | the server is not registered with Yomi Connect (yet); not with a custom URL in effect |
+| `connect_not_registered` | the server is not registered with Yomi Connect (yet); not with a custom URL in effect, and not while no address is set up |
 | `certificate_missing` | the server is registered but has no certificate for the TV API yet (not with a custom URL) |
 | `certificate_expiring` | the certificate expires within 14 days (or has expired) |
 | `transcode_dir_full` | the free space in the transcode folder is below the minimum playback needs |
@@ -670,12 +827,12 @@ Admin API:
 | `tmdb_failed` | 502 | matching failed; TMDB may be unreachable |
 | `invalid_query` | 400 | `GET /items` without `unrated=true` (the only filter so far) |
 | `invalid_paging` | 400 | `GET /items`: `offset` or `limit` is not a non-negative number; `GET /events`: `limit` is not |
-| `invalid_rating` | 400 | `rating` must be `0`, `6`, `9`, `12`, `14`, `16`, `18` or `null` |
+| `invalid_rating` | 400 | `rating` must be an age of `GET /rating-systems` (`0`, `6`, `7`, `8`, `9`, `10`, `12`, `13`, `14`, `15`, `16`, `17`, `18`) or `null` |
 | `not_rateable` | 400 | only movies and series have a rating; seasons and episodes use the rating of their series |
 | `profile_name_required` | 400 | `name` missing when creating a profile |
 | `invalid_profile_name` | 400 | the name must have 1 to 64 characters |
 | `invalid_color` | 400 | the colour must be one of `amber`, `green`, `blue`, `purple`, `pink`, `coral`, `lime`, `sand` |
-| `invalid_max_age` | 400 | `maxAge` must be `6`, `9`, `12`, `14`, `16` or `null` (no limit) |
+| `invalid_max_age` | 400 | `maxAge` must be an age of `GET /rating-systems` other than `0` and `18`, or `null` (no limit) |
 | `invalid_pin` | 400 | a PIN must be exactly 4 digits |
 | `profile_not_found` | 404 | the profile does not exist |
 | `pairing_code_unknown` | 404 | the code is unknown here and at Yomi Connect (or has expired locally) |
@@ -693,8 +850,11 @@ Admin API:
 | `invalid_household_name` | 400 | a household name must have 1 to 40 characters |
 | `invalid_server_name` | 400 | the server name must have 1 to 64 characters |
 | `invalid_language` | 400 | the language must look like `nl-NL` |
+| `invalid_rating_country` | 400 | `ratingCountry` must be a country of `GET /rating-systems` |
 | `invalid_tmdb_key` | 400 | the TMDB key is too long or contains whitespace |
-| `invalid_custom_url` | 400 | the custom URL is not acceptable (the message says why) |
+| `invalid_custom_url` | 400 | the custom URL is not acceptable (the message says why); also when `addressMode` `custom` has no custom URL |
+| `invalid_address_mode` | 400 | `addressMode` must be `unset`, `connect` or `custom` |
+| `tv_port_in_use` | 409 | the TV API's port is used by another program, so the address cannot be set up (set `YOMI_HTTPS_PORT` to a free port) |
 | `invalid_hardware_mode` | 400 | `hardwareMode` must be `auto` or `cpu` |
 | `invalid_max_transcodes` | 400 | `maxTranscodes` must be a whole number from 1 to 8, or `null` |
 | `hardware_test_unavailable` | 503 | hardware testing is not available |

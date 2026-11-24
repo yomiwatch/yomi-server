@@ -5,6 +5,7 @@ import App from "../App";
 import type { Device, Household, Status } from "../api/types";
 import { setLang } from "../i18n";
 import { capabilitiesSummary } from "./Devices";
+import { meta } from "../test-meta";
 
 type Reply = [number, unknown?];
 
@@ -58,8 +59,7 @@ beforeEach(() => {
   households = [thuis, deVries];
   devices = [woonkamer, zolder];
   routes = {
-    "GET /setup": () => [200, { setUp: true, onboardingDone: true }],
-    "GET /me": () => [200, { id: 1, username: "jesse", mustChangePassword: false, createdAt: "2026-01-02T10:00:00Z", lastLoginAt: null }],
+    "GET /session": () => [200, { setUp: true, onboardingDone: true, admin: { id: 1, username: "jesse", mustChangePassword: false, createdAt: "2026-01-02T10:00:00Z", lastLoginAt: null }, mustChangePassword: false }],
     "GET /settings": () => [200, { serverName: "Thuisserver", customUrl: "", onboardingDone: true }],
     "GET /status": () => [200, status([{ deviceId: 7, deviceName: "Woonkamer", profileName: "Jesse", itemId: 1, title: "MobLand", method: "remux" }])],
     "GET /households": () => [200, households],
@@ -111,12 +111,10 @@ async function row(name: string): Promise<HTMLElement> {
 
 describe("capabilitiesSummary", () => {
   it("names resolution, HDR and codec", () => {
-    expect(capabilitiesSummary(woonkamer.capabilities)).toBe("4K · HDR10 · H.265");
-    expect(capabilitiesSummary({ video: ["HEVC"], audio: [], hdr10: true, hlg: false, dolbyVision: true, maxWidth: 3840 })).toBe(
-      "4K · HDR10 · Dolby Vision · H.265",
-    );
-    expect(capabilitiesSummary({ video: ["h264"], audio: [], hdr10: false, hlg: false, dolbyVision: false, maxWidth: 1920 })).toBe("1080p · H.264");
-    expect(capabilitiesSummary(null)).toBe("Capabilities unknown");
+    expect(capabilitiesSummary(woonkamer.capabilities)).toEqual(["4K", "HDR10", "H.265"]);
+    expect(capabilitiesSummary({ video: ["HEVC"], audio: [], hdr10: true, hlg: false, dolbyVision: true, maxWidth: 3840 })).toEqual(["4K", "HDR10", "Dolby Vision", "H.265"]);
+    expect(capabilitiesSummary({ video: ["h264"], audio: [], hdr10: false, hlg: false, dolbyVision: false, maxWidth: 1920 })).toEqual(["1080p", "H.264"]);
+    expect(capabilitiesSummary(null)).toEqual(["Capabilities unknown"]);
   });
 });
 
@@ -124,9 +122,9 @@ describe("Devices", () => {
   it("lists devices with capabilities, household, watching and last active", async () => {
     start();
     const tv = await row("Woonkamer");
-    expect(within(tv).getByText("4K · HDR10 · H.265")).toBeTruthy();
+    expect(within(tv).getByText(meta("4K", "HDR10", "H.265"))).toBeTruthy();
     expect(within(tv).getByText("Thuis")).toBeTruthy();
-    expect(await within(tv).findByText("Watching · MobLand")).toBeTruthy();
+    expect(await within(tv).findByText("Watching MobLand")).toBeTruthy();
     const other = await row("Zolder");
     expect(within(other).getByText("Capabilities unknown")).toBeTruthy();
     expect(within(other).getByText("Familie de Vries")).toBeTruthy();
@@ -152,7 +150,10 @@ describe("Devices", () => {
     };
     start();
     await row("Woonkamer");
-    await waitFor(() => expect(calls.filter((c) => c === "GET /households").length).toBeGreaterThan(1));
+    // One GET /households serves the list and the pair form.
+    await waitFor(() => expect(calls).toContain("GET /households"));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(calls.filter((c) => c === "GET /households")).toHaveLength(1);
     screen.getByLabelText("Character 1 of 6").focus();
     await user.paste("K7PM4X");
     await user.click(screen.getByRole("button", { name: "Pair" }));
@@ -230,6 +231,32 @@ describe("Devices", () => {
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(within(screen.getByRole("list", { name: "Paired devices" })).queryByText("Zolder")).toBeNull());
     expect(screen.queryByText(/^Couldn't refresh/)).toBeNull();
+  });
+
+  it("shows the devices when only GET /households fails, with the error and a retry", async () => {
+    devices = devices.map((d) => (d.id === 8 ? { ...d, activeFailures: 2 } : d));
+    routes["GET /households"] = () => [500, { error: "boom", code: "internal_error" }];
+    start();
+    const tv = await row("Zolder");
+    expect(await screen.findByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(screen.getByText(/^Couldn't refresh/)).toBeTruthy();
+    // The device list itself is fresh: its counts are known.
+    expect(within(tv).getByText("2 playback problems")).toBeTruthy();
+    expect(within(tv).queryByText("Playback problems unknown")).toBeNull();
+    routes["GET /households"] = () => [200, households];
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await within(tv).findByText("Familie de Vries")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
+  it("shows the error without a list or spinner when only GET /devices fails", async () => {
+    routes["GET /devices"] = () => [500, { error: "boom", code: "internal_error" }];
+    start();
+    expect(await screen.findByRole("button", { name: "Try again" })).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByRole("list", { name: "Paired devices" })).toBeNull();
+    expect(screen.queryByText(/^Couldn't refresh/)).toBeNull();
+    expect(document.querySelector(".ov-section .spinner")).toBeNull();
   });
 
   it("says the playback problems are unknown while the list is stale", async () => {

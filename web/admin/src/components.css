@@ -365,8 +365,11 @@
   padding: 11px 20px;
 }
 
+/* The text colour too: .btn-danger:hover:not(:disabled) is more specific
+   than .btn-danger.btn-solid and would make the text red on red. */
 .btn-danger.btn-solid:hover:not(:disabled) {
   background: var(--danger-soft);
+  color: var(--on-accent);
 }
 
 .btn-danger.btn-solid .spinner {
@@ -388,7 +391,7 @@
   font-size: 14px;
 }
 
-.btn-sm.btn-danger {
+.btn-sm.btn-danger:not(.btn-solid) {
   padding-left: 6px;
   padding-right: 6px;
 }
@@ -474,14 +477,19 @@
   font-size: 16px;
 }
 
-/* The global outline is the focus indicator; the border follows it. */
-.input:focus-visible {
-  border-color: var(--accent);
-}
-
 .input[aria-invalid="true"] {
   border: 2px solid #f87171;
   padding: 11px 13px;
+}
+
+/* One focus indicator for text fields and selects: the border turns accent
+   and thickens inward (an inset ring, so nothing moves); no visible outline
+   next to it. The outline is transparent, not none: forced-colors mode drops
+   the box-shadow but draws the outline. After the invalid rule, so a field with an error shows its focus too. */
+.input:focus-visible {
+  outline: 2px solid transparent;
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 .input:disabled {
@@ -513,6 +521,15 @@
   margin-top: 2px;
 }
 
+/* The error line under a field, reserved (one line high) so the form does
+   not move when an error appears. Pulled closer to its field and to the
+   next one: the gaps around an empty line would be a lot of space. */
+.field-error {
+  min-height: 21px;
+  margin-top: -4px;
+  margin-bottom: -8px;
+}
+
 /* A form: fields stacked; .form-row puts some side by side on wide screens. */
 .form {
   display: flex;
@@ -520,10 +537,12 @@
   gap: 20px;
 }
 
+/* Tops aligned: every field reserves its error line, so labels and inputs
+   line up whatever hints or errors the fields below them have. */
 .form-row {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
+  align-items: flex-start;
   gap: 16px;
 }
 
@@ -734,12 +753,15 @@
   padding: 0;
 }
 
-.code-box:focus-visible {
-  border-color: var(--accent);
-}
-
 .code-box[aria-invalid="true"] {
   border-color: #f87171;
+}
+
+/* Like .input: one indicator, a transparent outline for forced colors. */
+.code-box:focus-visible {
+  outline: 2px solid transparent;
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 @media (max-width: 400px) {
@@ -807,6 +829,21 @@
   color: var(--muted);
 }
 
+/* Meta: short facts in a line, set apart by space (no separator character). */
+.meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 14px;
+  row-gap: 2px;
+  min-width: 0;
+}
+
+.meta-item {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .row-actions {
   display: flex;
   flex-wrap: wrap;
@@ -865,9 +902,34 @@
 }
 
 .progress-bar {
+  display: block;
   height: 100%;
   border-radius: 3px;
   background: var(--accent);
+}
+
+/* No total known yet: a short bar moves back and forth. */
+.progress-indeterminate .progress-bar {
+  width: 35%;
+  animation: progress-slide 1.6s ease-in-out infinite alternate;
+}
+
+@keyframes progress-slide {
+  from {
+    transform: translateX(-10%);
+  }
+  to {
+    transform: translateX(195%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress-indeterminate .progress-bar {
+    width: 100%;
+    opacity: 0.4;
+    animation: none;
+    transform: none;
+  }
 }
 
 @media (max-width: 759.98px) {
@@ -965,22 +1027,42 @@
   background: var(--line);
 }
 
+/* As wide as the card below (same max-width per card size), in equal
+   columns, so the steps never stick out beyond it. */
 .steps {
   list-style: none;
+  width: 100%;
+  max-width: 420px;
   margin: 0;
   padding: 0;
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px 20px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
   font-size: 14px;
 }
 
+.steps-wide {
+  max-width: 460px;
+}
+
+.steps-xwide {
+  max-width: 640px;
+}
+
 .step {
+  min-width: 0;
   display: flex;
+  flex-direction: column;
   align-items: center;
   gap: 8px;
+  text-align: center;
+  line-height: 1.3;
   color: var(--muted);
+}
+
+.step-label {
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .step-number {
@@ -1005,6 +1087,33 @@
   background: var(--accent);
   color: var(--on-accent);
   font-weight: 700;
+}
+
+/* Not available (pairing a TV without an address): dimmed, dashed. */
+.step-disabled {
+  opacity: 0.5;
+}
+
+.step-disabled .step-number {
+  border-style: dashed;
+}
+
+/* On a phone only the current step's label shows; the others stay for
+   screen readers (like .sr-only). */
+@media (max-width: 479.98px) {
+  .step:not(.step-current) .step-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+  }
+
+  .step-current .step-label {
+    font-size: 13px;
+  }
 }
 
 .checkbox-row {
@@ -1141,6 +1250,11 @@
   flex: 1 1 100%;
 }
 
+/* A footer with only a forward action: keep it on the right. */
+.auth-footer-end {
+  margin-left: auto;
+}
+
 /* A quiet link or link-like button ("Do this later"). */
 .link-quiet {
   border: 0;
@@ -1269,10 +1383,74 @@
   min-width: 0;
 }
 
-.folder-head > .btn,
-.folder-head > .folder-meta {
+.folder-pick {
+  display: flex;
+  gap: 10px;
+}
+
+.folder-pick .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.folder-pick .btn {
+  flex-shrink: 0;
+  min-height: 48px;
+}
+
+.folder-chosen {
+  font-size: 13px;
+  color: var(--ok);
+  overflow-wrap: anywhere;
+}
+
+.folder-chosen:empty {
+  display: none;
+}
+
+.folder-choose {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.folder-contents {
+  flex: 1 1 160px;
+}
+
+.folder-choose > .btn,
+.folder-choose > .folder-meta {
   flex-shrink: 0;
   white-space: nowrap;
+}
+
+.folder-filter {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.folder-filter-input {
+  min-height: 40px;
+  padding: 8px 12px;
+  font-size: 15px;
+}
+
+/* A fixed height that scrolls inside, so a huge folder doesn't push the form away. */
+.folder-list {
+  height: 360px;
+  max-height: 50vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.folder-more {
+  color: var(--muted);
+  flex: 0 0 auto;
 }
 
 .folder-crumbs ol {
@@ -2151,7 +2329,9 @@
   color: var(--muted);
 }
 
-.btn-danger:disabled {
+/* A disabled text-only danger button; the solid one keeps its colours
+   (dimmed by .btn:disabled). */
+.btn-danger:not(.btn-solid):disabled {
   color: var(--muted);
 }
 
@@ -2291,8 +2471,51 @@
   min-width: 0;
 }
 
-.settings-save {
-  justify-content: flex-end;
+/* The save bar: shown only while something changed; sticks to the bottom
+   of the window while the form goes on below it. */
+.save-bar {
+  position: sticky;
+  bottom: 16px;
+  z-index: 10;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+  padding: 14px 16px 14px 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+}
+
+.save-bar-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: 600;
+}
+
+.save-bar-text:focus {
+  outline: none;
+}
+
+/* An error of Save floats just above the bar: the bar keeps its height, so
+   Save and Discard stay under the pointer. */
+.save-bar-error {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 8px);
+  padding: 10px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+}
+
+.save-bar-actions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
 }
 
 .settings-note {
@@ -2407,5 +2630,22 @@
 
   .settings-status dd + dt {
     margin-top: 8px;
+  }
+
+  .save-bar {
+    bottom: 8px;
+    padding: 12px;
+  }
+
+  .save-bar-text {
+    flex-basis: 100%;
+  }
+
+  .save-bar-actions {
+    flex: 1 1 100%;
+  }
+
+  .save-bar-actions .btn {
+    flex: 1 1 0;
   }
 }

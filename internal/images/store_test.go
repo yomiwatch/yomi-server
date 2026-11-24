@@ -2,6 +2,7 @@ package images
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -104,4 +105,16 @@ func TestRemove(t *testing.T) {
 		t.Fatal("image still present after Remove")
 	}
 	s.Remove("../../x") // must do nothing
+}
+
+func TestFetchTooLarge(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		w.Write(make([]byte, maxSize+1))
+	}))
+	t.Cleanup(srv.Close)
+	s := New(t.TempDir())
+	if _, err := s.Fetch(context.Background(), srv.URL+"/big.png"); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("err = %v, want ErrTooLarge", err)
+	}
 }

@@ -4,9 +4,12 @@
 // (GET /items?unrated=true, 50 at a time) with the "Edit title" dialog; and
 // the Unraid mapping hint. Scan progress comes from the shared GET /status
 // poller; while a scan runs the list is reloaded with each status, and when
-// a scan ends the two title lists are reloaded too.
+// a scan ends the two title lists are reloaded too (the unrated one also when
+// a re-fetch of age ratings ends).
 // Deep link from the Overview: /libraries?item=<id>#unmatched scrolls to the
 // unrecognised files and opens "Edit title" for that item.
+// A running scan shows its phase (ScanProgress); from the click on Scan now
+// until the status lists the scan, the card shows it as queued.
 import { useLocation, useNavigate, useSearchParams } from "@solidjs/router";
 import { createEffect, createSignal, For, on, onCleanup, onMount, Show, type Accessor } from "solid-js";
 import { api, ApiError, toApiError } from "../api/client";
@@ -16,12 +19,17 @@ import ConfirmDialog from "../components/ConfirmDialog";
 import ErrorText from "../components/ErrorText";
 import Icon from "../components/Icon";
 import LoadError from "../components/LoadError";
+import Meta from "../components/Meta";
+import { ProgressBar, scanFraction, scanOf, scanParts, type ScanView } from "../components/ScanProgress";
 import Spinner from "../components/Spinner";
 import AddLibraryDialog from "../dialogs/AddLibraryDialog";
 import EditTitleDialog from "../dialogs/EditTitleDialog";
+import { toServerTime } from "../clock";
 import { libraryNamer, relativeTime } from "../events";
 import { createAction } from "../forms";
 import { errorText, hasKey, t, tParts } from "../i18n";
+import { cachedQuery, fetchQuery, registerPrefetch } from "../queries";
+import { useRatingSystem } from "../ratings";
 import { refreshStatus, useStatus } from "../status";
 import AppPage from "./AppPage";
 
@@ -29,6 +37,10 @@ import AppPage from "./AppPage";
 export const unratedPageSize = 50;
 // The server's maximum page size.
 const maxPageSize = 200;
+
+const unratedPath = (offset: number, limit: number) => `/items?unrated=true&offset=${offset}&limit=${limit}`;
+
+registerPrefetch("/libraries", ["/libraries", "/unmatched", unratedPath(0, unratedPageSize)]);
 
 // Fetches the first `want` items in pages of at most `maxPage`, de-duplicated
 // by id. It stops early on a short page or when the total is reached, and
@@ -96,15 +108,14 @@ export function createSettle(actual: Accessor<boolean | undefined>, timeoutMs = 
   };
 }
 
-function percent(p: number): number {
-  return Math.max(0, Math.min(100, Math.round(p * 100)));
-}
+/** Shown from the click on Scan now until the status lists the scan. */
+const starting: ScanView = { phase: "queued", done: 0, total: null };
 
 interface CardProps {
   library: Library;
   name: string;
-  /** 0..1 while scanning (null: no progress known yet), undefined when not. */
-  progress: number | null | undefined;
+  /** The running scan (status, or the library while the status lags), undefined when none. */
+  scan: ScanView | undefined;
   /** Whether the latest status lists a scan of this library (undefined: no status yet). */
   statusScanning: boolean | undefined;
   now: number;
@@ -137,7 +148,7 @@ function LibraryCard(props: CardProps) {
     return true;
   });
 
-  const scanning = () => props.progress !== undefined;
+  const scanning = () => props.scan !== undefined;
 
   // After Scan now / Stop the button stays busy until the status (and the
   // library list) show the new state, so it doesn't flicker back meanwhile.
@@ -161,6 +172,9 @@ function LibraryCard(props: CardProps) {
     }
   }
 
+  // The scan shown: also from the click on Scan now until the status has it.
+  const shownScan = () => props.scan ?? (scan.pending() || settle.target() === true ? starting : undefined);
+
   // What the button offers: while waiting, still the action that was clicked.
   const offersStop = () => {
     const target = settle.target();
@@ -169,16 +183,17 @@ function LibraryCard(props: CardProps) {
 
   const countText = () => t(`libraries.count.${props.library.kind}`, { count: props.library.itemCount });
 
-  const lastScanText = () => {
+  /** The count and the last scan, shown as separate elements. */
+  const lastScanParts = (): string[] => {
     const lib = props.library;
     const r = lib.lastScanResult;
     if (r && "error" in r) {
       const reason =
         r.error === "scan_stopped" ? t("library.scanStopped") : r.error !== "scan_failed" && hasKey(`errors.${r.error}`) ? t(`errors.${r.error}`) : t("library.scanFailed");
-      return `${countText()} · ${reason}`;
+      return [countText(), reason];
     }
-    if (!lib.lastScanAt) return `${countText()} · ${t("library.notScanned")}`;
-    return `${countText()} · ${t("libraries.lastScanned", { time: relativeTime(lib.lastScanAt, props.now) })}`;
+    if (!lib.lastScanAt) return [countText(), t("library.notScanned")];
+    return [countText(), t("libraries.lastScanned", { time: relativeTime(lib.lastScanAt, props.now) })];
   };
 
   const error = () => scan.error() ?? stop.error();
@@ -191,19 +206,13 @@ function LibraryCard(props: CardProps) {
           {props.name}
         </h2>
         <code class="lib-card-path">{props.library.path}</code>
-        <Show when={scanning()} fallback={<span class="lib-card-state">{lastScanText()}</span>}>
-          <div class="lib-card-progress">
-            <Show when={props.progress !== null}>
-              <span class="progress lib-card-bar" aria-hidden="true">
-                <span class="progress-bar" style={{ width: `${percent(props.progress ?? 0)}%` }} />
-              </span>
-            </Show>
-            <span class="lib-card-state">
-              {props.progress === null || props.progress === undefined
-                ? t("libraries.scanningNoProgress")
-                : t("libraries.scanning", { percent: percent(props.progress) })}
-            </span>
-          </div>
+        <Show when={shownScan()} fallback={<Meta class="lib-card-state" parts={lastScanParts()} />}>
+          {(s) => (
+            <div class="lib-card-progress">
+              <ProgressBar class="lib-card-bar" fraction={scanFraction(s())} />
+              <Meta class="lib-card-state" parts={scanParts(s())} />
+            </div>
+          )}
         </Show>
         <Show when={error()}>{(e) => <ErrorText>{errorText(e())}</ErrorText>}</Show>
       </div>
@@ -250,6 +259,8 @@ function DeleteLibraryDialog(props: { library: Library; onClose(): void; onDelet
 
 export default function Libraries() {
   const status = useStatus();
+  // The rating labels, for the unrated list and the Edit title dialog.
+  const ratingSystem = useRatingSystem();
   const location = useLocation();
   const navigate = useNavigate();
   const [params] = useSearchParams<{ item?: string }>();
@@ -265,14 +276,16 @@ export default function Libraries() {
     navigate(`${location.pathname}${qs ? `?${qs}` : ""}${location.hash}`, { replace: true, scroll: false, resolve: false });
   }
 
-  const [libraries, setLibraries] = createSignal<Library[]>();
+  // Kept from an earlier visit: shown at once, refreshed on mount.
+  const [libraries, setLibraries] = createSignal<Library[] | undefined>(cachedQuery<Library[]>("/libraries"));
   const [librariesError, setLibrariesError] = createSignal<ApiError>();
-  const [unmatched, setUnmatched] = createSignal<UnmatchedItem[]>();
+  const [unmatched, setUnmatched] = createSignal<UnmatchedItem[] | undefined>(cachedQuery<UnmatchedItem[]>("/unmatched"));
   const [unmatchedError, setUnmatchedError] = createSignal<ApiError>();
-  const [unrated, setUnrated] = createSignal<ItemPage>();
+  const [unrated, setUnrated] = createSignal<ItemPage | undefined>(cachedQuery<ItemPage>(unratedPath(0, unratedPageSize)));
   const [unratedError, setUnratedError] = createSignal<ApiError>();
   const [moreError, setMoreError] = createSignal<ApiError>();
   const [loadingMore, setLoadingMore] = createSignal(false);
+  // Browser time, ticking; shown on the server's clock (toServerTime).
   const [now, setNow] = createSignal(Date.now());
   // A deep link to a title that could not be opened.
   const [notice, setNotice] = createSignal<string>();
@@ -298,7 +311,7 @@ export default function Libraries() {
     const v = version;
     const n = ++librariesSeq;
     try {
-      const ls = await api<Library[]>("GET", "/libraries");
+      const ls = await fetchQuery<Library[]>("/libraries");
       if (n !== librariesSeq) return;
       if (v === version) setLibraries(ls);
       setLibrariesError(undefined);
@@ -311,7 +324,7 @@ export default function Libraries() {
   async function loadUnmatched(): Promise<UnmatchedItem[] | undefined> {
     const n = ++unmatchedSeq;
     try {
-      const list = await api<UnmatchedItem[]>("GET", "/unmatched");
+      const list = await fetchQuery<UnmatchedItem[]>("/unmatched");
       if (n !== unmatchedSeq) return list;
       setUnmatched(list);
       setUnmatchedError(undefined);
@@ -331,7 +344,7 @@ export default function Libraries() {
       const result = await fetchPages(
         want,
         maxPageSize,
-        (offset, limit) => api<ItemPage>("GET", `/items?unrated=true&offset=${offset}&limit=${limit}`),
+        (offset, limit) => fetchQuery<ItemPage>(unratedPath(offset, limit)),
         () => v !== unratedVersion,
       );
       if (!result) return;
@@ -350,7 +363,7 @@ export default function Libraries() {
     setLoadingMore(true);
     setMoreError(undefined);
     try {
-      const page = await api<ItemPage>("GET", `/items?unrated=true&offset=${cur.items.length}&limit=${unratedPageSize}`);
+      const page = await api<ItemPage>("GET", unratedPath(cur.items.length, unratedPageSize));
       if (v === unratedVersion) {
         const seen = new Set(cur.items.map((i) => i.id));
         setUnrated({ items: [...cur.items, ...page.items.filter((i) => !seen.has(i.id))], total: page.total });
@@ -432,10 +445,15 @@ export default function Libraries() {
 
   // While a library scans, reload the list with each status (so a finished
   // scan shows its result); when a scan ends, reload the title lists too.
+  // When a re-fetch of age ratings ends, the titles without one may have changed.
   let lastScanIds: string | undefined;
+  let lastRefetching: boolean | undefined;
   createEffect(
     on(status, (s) => {
       if (!s) return;
+      const refetching = s.ratingRefetch?.running === true;
+      if (lastRefetching === true && !refetching) void loadUnrated();
+      lastRefetching = refetching;
       const ids = (s.scans ?? []).map((x) => x.libraryId);
       const key = [...ids].sort((a, b) => a - b).join(",");
       const prev = lastScanIds;
@@ -450,11 +468,6 @@ export default function Libraries() {
     }),
   );
 
-  function progressOf(lib: Library): number | null | undefined {
-    const s = status()?.scans?.find((x) => x.libraryId === lib.id);
-    if (s) return s.progress;
-    return lib.scanning ? lib.progress : undefined;
-  }
 
   const statusScanning = (id: number): boolean | undefined => {
     const s = status();
@@ -511,9 +524,9 @@ export default function Libraries() {
                       <LibraryCard
                         library={lib()}
                         name={libraryName(id)}
-                        progress={progressOf(lib())}
+                        scan={scanOf(status(), lib())}
                         statusScanning={statusScanning(id)}
-                        now={now()}
+                        now={toServerTime(now())}
                         onScanStarted={() => markScanning(id)}
                         onStopped={() => {
                           void loadLibraries();
@@ -576,7 +589,9 @@ export default function Libraries() {
       <section class="ov-section" aria-labelledby="lib-unrated">
         <div class="section-head">
           <h2 id="lib-unrated">{t("libraries.unratedTitle")}</h2>
-          <p class="section-intro">{t("libraries.unratedIntro")}</p>
+          <p class="section-intro">
+            {ratingSystem() ? t("libraries.unratedIntroSystem", { system: ratingSystem()!.name }) : t("libraries.unratedIntro")}
+          </p>
         </div>
         <LoadError
           error={unratedError()}

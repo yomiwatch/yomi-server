@@ -32,6 +32,16 @@ describe("catalogs", () => {
     expect(missing).toEqual([]);
   });
 
+  it("calls an age rating a leeftijdskeuring in Dutch, everywhere", () => {
+    const nlText = nl as Record<string, string>;
+    expect(nlKeys.filter((k) => /classificatie/i.test(nlText[k]))).toEqual([]);
+    expect(nlText["settings.ratingCountry"]).toBe("Leeftijdskeuring");
+  });
+
+  it("names Discard in the Dutch save bar for what it does", () => {
+    expect((nl as Record<string, string>)["settings.discard"]).toBe("Ongedaan maken");
+  });
+
   it("uses the same placeholders in both languages", () => {
     const names = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
     const mismatched = enKeys.filter(

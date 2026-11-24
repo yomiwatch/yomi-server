@@ -48,6 +48,12 @@ describe("PairForm", () => {
     expect(screen.queryByLabelText("Household")).toBeNull();
   });
 
+  it("reserves the error line under the code", async () => {
+    const { container } = render(() => <PairForm onPaired={() => {}} />);
+    await waitFor(() => expect(calls).toContain("GET /households"));
+    expect(container.querySelector(".pair-form .field-error")).not.toBeNull();
+  });
+
   it("does nothing more once unmounted while claiming", async () => {
     let answer!: (r: Reply) => void;
     routes["POST /devices/claim"] = () => new Promise<Reply>((resolve) => (answer = resolve));

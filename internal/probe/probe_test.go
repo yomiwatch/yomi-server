@@ -154,3 +154,19 @@ func TestRunIntegration(t *testing.T) {
 		t.Fatalf("info: %+v", info)
 	}
 }
+
+func TestParsePacketsAndFirstKeyframe(t *testing.T) {
+	pkts, err := parsePackets([]byte(`{"packets":[
+		{"stream_index":0,"pts_time":"10.5","dts_time":"10.4","flags":"___"},
+		{"stream_index":0,"pts_time":"N/A","flags":"K__"},
+		{"stream_index":0,"pts_time":"12.0","dts_time":"11.92","flags":"K__"}]}`))
+	if err != nil || len(pkts) != 2 {
+		t.Fatalf("packets %v %v", pkts, err)
+	}
+	if v, ok := firstKeyframe(pkts); !ok || v != 12.0 {
+		t.Errorf("first keyframe = %v %v", v, ok)
+	}
+	if _, ok := firstKeyframe(pkts[:1]); ok {
+		t.Error("keyframe found without one")
+	}
+}

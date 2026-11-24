@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { Event, Library } from "./api/types";
-import { eventText, libraryNamer } from "./events";
+import { eventsOf, eventText, libraryNamer, relativeTime } from "./events";
 import { setLang } from "./i18n";
 
 afterEach(() => setLang("en"));
@@ -52,7 +52,7 @@ describe("eventText", () => {
   });
 
   it("devices, hardware and administrators", () => {
-    expect(eventText(ev("device_paired", { name: "Philips · Living room" }, { deviceId: 4 }), ctx).text).toBe("TV paired: Philips · Living room");
+    expect(eventText(ev("device_paired", { name: "Philips Living room" }, { deviceId: 4 }), ctx).text).toBe("TV paired: Philips Living room");
     expect(eventText(ev("device_removed", { name: "Bedroom" }), ctx).text).toBe("TV removed: Bedroom");
     expect(eventText(ev("hardware_tested", { kind: "qsv" }), ctx).text).toBe("Hardware tested: Intel Quick Sync");
     expect(eventText(ev("admin_added", { username: "anna" }), ctx).text).toBe("Administrator added: anna");
@@ -107,5 +107,31 @@ describe("libraryNamer", () => {
     expect(name(3)).toBe("Movies (kids)");
     expect(name(9)).toBe("a library");
     expect(name(null)).toBe("a library");
+  });
+});
+
+describe("relativeTime", () => {
+  const now = Date.parse("2026-11-24T12:00:00Z");
+
+  it("counts back from the given (server) time", () => {
+    expect(relativeTime("2026-11-24T11:58:00Z", now)).toBe("2 minutes ago");
+    expect(relativeTime("2026-11-24T09:00:00Z", now)).toBe("3 hours ago");
+  });
+
+  it("says just now for a time in the future (clocks that differ a little)", () => {
+    expect(relativeTime("2026-11-24T12:00:30Z", now)).toBe("now");
+    expect(relativeTime("2026-11-24T13:05:00Z", now)).toBe("now");
+  });
+});
+
+describe("eventsOf", () => {
+  const e = ev("admin_added", { username: "anna" });
+
+  it("reads a plain list", () => {
+    expect(eventsOf([e])).toEqual({ events: [e], now: undefined });
+  });
+
+  it("reads a list with the server's clock", () => {
+    expect(eventsOf({ now: "2026-11-24T12:00:00Z", events: [e] })).toEqual({ events: [e], now: "2026-11-24T12:00:00Z" });
   });
 });

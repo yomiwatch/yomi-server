@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -56,7 +57,7 @@ func (a *API) TVHandler() http.Handler {
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, apierr.CodeNotFound, "not found")
 	})
-	return cors(mux)
+	return a.logSlow(cors(mux))
 }
 
 func (a *API) deviceRequest(w http.ResponseWriter, r *http.Request) {
@@ -106,7 +107,7 @@ func (a *API) deviceExchange(w http.ResponseWriter, r *http.Request) {
 	if id, err := a.auth.AuthenticateToken(r.Context(), tok); err == nil {
 		a.db.ExecContext(r.Context(), `UPDATE devices SET name = ? WHERE id = ? AND name = ''`, defaultDeviceName, id.DeviceID)
 		var name string
-		if err := a.db.QueryRowContext(r.Context(), `SELECT name FROM devices WHERE id = ?`, id.DeviceID).Scan(&name); err != nil {
+		if err := a.rd.QueryRowContext(r.Context(), `SELECT name FROM devices WHERE id = ?`, id.DeviceID).Scan(&name); err != nil {
 			a.log.Warn("reading the paired device failed", "err", err)
 		} else {
 			dev := id.DeviceID
@@ -121,11 +122,12 @@ type profileJSON struct {
 	Name   string `json:"name"`
 	Color  string `json:"color"`
 	HasPin bool   `json:"hasPin"`
+	MaxAge *int   `json:"maxAge"` // age limit (an age of the rating systems, 0-18); null: no limit
 }
 
 // profiles returns the profiles of a household, as the TV sees them.
 func (a *API) profiles(ctx context.Context, householdID int64) ([]profileJSON, error) {
-	rows, err := a.db.QueryContext(ctx, `SELECT id, name, color, pin_hash IS NOT NULL FROM profiles
+	rows, err := a.rd.QueryContext(ctx, `SELECT id, name, color, pin_hash IS NOT NULL, max_age FROM profiles
 		WHERE household_id = ? ORDER BY id`, householdID)
 	if err != nil {
 		return nil, err
@@ -134,8 +136,13 @@ func (a *API) profiles(ctx context.Context, householdID int64) ([]profileJSON, e
 	out := []profileJSON{}
 	for rows.Next() {
 		var p profileJSON
-		if err := rows.Scan(&p.ID, &p.Name, &p.Color, &p.HasPin); err != nil {
+		var maxAge sql.NullInt64
+		if err := rows.Scan(&p.ID, &p.Name, &p.Color, &p.HasPin, &maxAge); err != nil {
 			return nil, err
+		}
+		if maxAge.Valid {
+			v := int(maxAge.Int64)
+			p.MaxAge = &v
 		}
 		out = append(out, p)
 	}
@@ -267,7 +274,7 @@ func (a *API) putCapabilities(w http.ResponseWriter, r *http.Request) {
 // from the TV trial.
 func (a *API) deviceCapabilities(ctx context.Context, deviceID int64) play.Capabilities {
 	var s string
-	a.db.QueryRowContext(ctx, `SELECT capabilities_json FROM devices WHERE id = ?`, deviceID).Scan(&s)
+	a.rd.QueryRowContext(ctx, `SELECT capabilities_json FROM devices WHERE id = ?`, deviceID).Scan(&s)
 	var c capsJSON
 	if s == "" || json.Unmarshal([]byte(s), &c) != nil {
 		return play.DefaultCapabilities()

@@ -10,22 +10,29 @@ import type { AdminCreated, AdminListEntry, TemporaryPassword } from "../api/typ
 import Button from "../components/Button";
 import ConfirmDialog from "../components/ConfirmDialog";
 import LoadError from "../components/LoadError";
+import Meta from "../components/Meta";
 import Spinner from "../components/Spinner";
 import AddAdminDialog from "../dialogs/AddAdminDialog";
 import TempPasswordDialog from "../dialogs/TempPasswordDialog";
+import { serverNow } from "../clock";
 import { relativeTime } from "../events";
 import { createAction } from "../forms";
 import { errorText, t } from "../i18n";
+import { cachedQuery, fetchQuery, registerPrefetch } from "../queries";
 import AppPage from "./AppPage";
 
-function signInLine(a: AdminListEntry): string {
-  if (a.you) return t("administrators.signedInNow");
-  const last = a.lastLoginAt ? t("administrators.lastSignIn", { time: relativeTime(a.lastLoginAt, Date.now()) }) : t("administrators.neverSignedIn");
-  return a.mustChangePassword ? `${last} · ${t("administrators.mustChange")}` : last;
+/** When the administrator last signed in and, if so, that a password is still to be chosen. */
+function signInParts(a: AdminListEntry): string[] {
+  if (a.you) return [t("administrators.signedInNow")];
+  const last = a.lastLoginAt ? t("administrators.lastSignIn", { time: relativeTime(a.lastLoginAt, serverNow()) }) : t("administrators.neverSignedIn");
+  return a.mustChangePassword ? [last, t("administrators.mustChange")] : [last];
 }
 
+registerPrefetch("/administrators", ["/admins"]);
+
 export default function Administrators() {
-  const [admins, setAdmins] = createSignal<AdminListEntry[]>();
+  // Shown at once when kept from an earlier visit, refreshed on mount.
+  const [admins, setAdmins] = createSignal<AdminListEntry[] | undefined>(cachedQuery<AdminListEntry[]>("/admins"));
   const [loadError, setLoadError] = createSignal<ApiError>();
   const [adding, setAdding] = createSignal(false);
   const [shown, setShown] = createSignal<{ username: string; password: string }>();
@@ -39,7 +46,7 @@ export default function Administrators() {
   async function load() {
     const n = ++seq;
     try {
-      const list = await api<AdminListEntry[]>("GET", "/admins");
+      const list = await fetchQuery<AdminListEntry[]>("/admins");
       if (n !== seq) return;
       setAdmins(list);
       setLoadError(undefined);
@@ -127,7 +134,7 @@ export default function Administrators() {
                           <span class="badge">{t("administrators.you")}</span>
                         </Show>
                       </span>
-                      <span class="row-sub">{signInLine(a())}</span>
+                      <Meta class="row-sub" parts={signInParts(a())} />
                     </span>
                     <Show
                       when={!a().you}

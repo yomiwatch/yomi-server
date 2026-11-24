@@ -157,7 +157,7 @@ describe("page title and focus", () => {
   it("sets the document title and leaves focus alone on the first page", () => {
     viewport(1280);
     renderLayout();
-    expect(document.title).toBe("Profiles · Yomi");
+    expect(document.title).toBe("Profiles – Yomi");
     expect(document.activeElement).toBe(document.body);
   });
 

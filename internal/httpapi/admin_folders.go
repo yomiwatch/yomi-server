@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"errors"
-	"io"
 	"io/fs"
 	"net/http"
 	"os"
@@ -17,40 +16,47 @@ import (
 
 // Work limits of one request. Variables so tests can lower them.
 var (
-	// folderEntryBudget: entries visited per listed folder.
-	folderEntryBudget = 10000
-	// requestEntryBudget: entries visited by all counting walks together.
+	// subfolderEntryBudget: entries read per listed folder to find out
+	// whether it has a subfolder.
+	subfolderEntryBudget = 2000
+	// requestEntryBudget: entries read by all those checks together.
 	requestEntryBudget = 50000
 )
 
 // maxListedFolders is the number of folders one response lists at most.
-const maxListedFolders = 500
+const maxListedFolders = 1000
 
 type folderJSON struct {
-	Name             string `json:"name"`
-	Path             string `json:"path"`
-	VideoFiles       int    `json:"videoFiles"`
-	VideoFilesCapped bool   `json:"videoFilesCapped"`
-	Subfolders       int    `json:"subfolders"`
-	InUse            bool   `json:"inUse"`
-	Unreadable       bool   `json:"unreadable"`
+	Name string `json:"name"`
+	Path string `json:"path"`
+	// HasSubfolders: the folder has a visible subfolder (also true when
+	// that could not be determined within the work limits).
+	HasSubfolders bool `json:"hasSubfolders"`
+	InUse         bool `json:"inUse"`
 }
 
 type foldersJSON struct {
 	Path    string       `json:"path"`
 	Parent  *string      `json:"parent"`
 	Folders []folderJSON `json:"folders"`
-	// Truncated: more than maxListedFolders folders exist; the rest is left out.
+	// VideoFiles and Subfolders count what is directly in Path (not
+	// filtered by q).
+	VideoFiles int `json:"videoFiles"`
+	Subfolders int `json:"subfolders"`
+	// Truncated: more than maxListedFolders folders match; the rest is left out.
 	Truncated bool `json:"truncated"`
 }
 
-// browseFolders lists the sub folders of a folder inside MediaDir.
+// browseFolders: GET /folders?path=&q= lists the subfolders of a folder
+// inside MediaDir whose name contains q (case-insensitive), without
+// looking deeper than one level below them.
 func (a *API) browseFolders(w http.ResponseWriter, r *http.Request) {
 	media := filepath.Clean(a.cfg.MediaDir)
 	p := media
 	if q := strings.TrimSpace(r.URL.Query().Get("path")); q != "" {
 		p = filepath.Clean(q)
 	}
+	filter := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
 	rmedia := resolve(media)
 	if a.cfg.MediaDir == "" || !filepath.IsAbs(p) || !within(media, p) || !within(rmedia, resolve(p)) {
 		writeError(w, http.StatusBadRequest, apierr.CodePathOutsideMedia, "the folder must be inside "+media)
@@ -84,7 +90,7 @@ func (a *API) browseFolders(w http.ResponseWriter, r *http.Request) {
 	})
 
 	var libs []string
-	rows, err := a.db.QueryContext(r.Context(), `SELECT path FROM libraries`)
+	rows, err := a.rd.QueryContext(r.Context(), `SELECT path FROM libraries`)
 	if err != nil {
 		a.internal(w, err)
 		return
@@ -111,16 +117,22 @@ func (a *API) browseFolders(w http.ResponseWriter, r *http.Request) {
 	budget := requestEntryBudget
 	for _, e := range entries {
 		child := filepath.Join(p, e.Name())
-		rchild, ok := listableFolder(rmedia, child, e.Name())
+		rchild, ok := listableFolder(rmedia, child, e)
 		if !ok {
+			if isVideoEntry(child, e) {
+				out.VideoFiles++
+			}
+			continue
+		}
+		out.Subfolders++
+		if filter != "" && !strings.Contains(strings.ToLower(e.Name()), filter) {
 			continue
 		}
 		if len(out.Folders) == maxListedFolders {
 			out.Truncated = true
-			break
+			continue // keep counting
 		}
-		f := folderJSON{Name: e.Name(), Path: child}
-		f.VideoFiles, f.VideoFilesCapped, f.Subfolders, f.Unreadable = countVideos(rchild, rmedia, &budget)
+		f := folderJSON{Name: e.Name(), Path: child, HasSubfolders: hasSubfolder(rchild, rmedia, &budget)}
 		for _, l := range libs {
 			if within(l, child) || within(child, l) || within(l, rchild) || within(rchild, l) {
 				f.InUse = true
@@ -132,10 +144,27 @@ func (a *API) browseFolders(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// listableFolder reports whether path (an entry called name) is a visible
-// folder whose real location is inside rmedia, and returns that location.
-func listableFolder(rmedia, path, name string) (string, bool) {
-	if strings.HasPrefix(name, ".") {
+// isVideoEntry reports whether entry e at path is a visible video file
+// (or a symlink to a file), as the scanner would pick it up.
+func isVideoEntry(path string, e fs.DirEntry) bool {
+	if strings.HasPrefix(e.Name(), ".") || !scan.IsVideoFile(e.Name()) {
+		return false
+	}
+	if e.Type().IsRegular() {
+		return true
+	}
+	if e.Type()&fs.ModeSymlink == 0 {
+		return false
+	}
+	fi, err := os.Stat(path)
+	return err == nil && fi.Mode().IsRegular()
+}
+
+// listableFolder reports whether entry e at path is a visible folder
+// (or a symlink to one) whose real location is inside rmedia, and returns
+// that location.
+func listableFolder(rmedia, path string, e fs.DirEntry) (string, bool) {
+	if strings.HasPrefix(e.Name(), ".") || !e.IsDir() && e.Type()&fs.ModeSymlink == 0 {
 		return "", false
 	}
 	fi, err := os.Stat(path)
@@ -146,54 +175,35 @@ func listableFolder(rmedia, path, name string) (string, bool) {
 	return r, within(rmedia, r)
 }
 
-// countVideos counts video files below dir (a resolved path; directory
-// symlinks below it are not followed) and the folders directly in it that
-// listableFolder accepts. It stops after folderEntryBudget visited entries,
-// or when the shared request budget is used up (capped is then true). dir
-// that cannot be read is reported as unreadable.
-func countVideos(dir, rmedia string, shared *int) (videos int, capped bool, subfolders int, unreadable bool) {
-	visited := 0
-	stack := []string{dir}
-	for len(stack) > 0 {
-		cur := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		f, err := os.Open(cur)
-		if err != nil {
-			if cur == dir {
-				unreadable = true
-				return
-			}
-			continue
-		}
-		for {
-			batch, err := f.ReadDir(256)
-			for _, d := range batch {
-				if visited >= folderEntryBudget || *shared <= 0 {
-					f.Close()
-					return videos, true, subfolders, false
-				}
-				visited++
-				*shared--
-				path := filepath.Join(cur, d.Name())
-				if cur == dir {
-					if _, ok := listableFolder(rmedia, path, d.Name()); ok {
-						subfolders++
-					}
-				}
-				if d.IsDir() {
-					stack = append(stack, path)
-				} else if scan.IsVideoFile(d.Name()) {
-					videos++
-				}
-			}
-			if err != nil {
-				if err != io.EOF && cur == dir && len(stack) == 0 && visited == 0 {
-					unreadable = true
-				}
-				break
-			}
-		}
-		f.Close()
+// hasSubfolder reports whether dir (a resolved path) has a folder that
+// listableFolder accepts. It reads at most subfolderEntryBudget entries,
+// and no more than the shared request budget allows; when a budget runs
+// out first the answer is true (unknown: the folder can still be opened).
+// A folder that cannot be read has none.
+func hasSubfolder(dir, rmedia string, shared *int) bool {
+	if *shared <= 0 {
+		return true
 	}
-	return
+	f, err := os.Open(dir)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	visited := 0
+	for {
+		batch, err := f.ReadDir(256)
+		for _, d := range batch {
+			if visited >= subfolderEntryBudget || *shared <= 0 {
+				return true
+			}
+			visited++
+			*shared--
+			if _, ok := listableFolder(rmedia, filepath.Join(dir, d.Name()), d); ok {
+				return true
+			}
+		}
+		if err != nil { // io.EOF or a read error
+			return false
+		}
+	}
 }

@@ -3,8 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
 import type { Event, Library, Status } from "../api/types";
 import { setLang } from "../i18n";
-import { busyIntervalMs, idleIntervalMs } from "../status";
+import { forgetServerInfo } from "../auth";
+import { busyIntervalMs, idleIntervalMs, refreshStatus } from "../status";
 import { recentRefreshMs } from "./Overview";
+import { meta } from "../test-meta";
 
 type Reply = [number, unknown?];
 
@@ -30,7 +32,11 @@ const idle: Status = {
   enrichment: { running: false, done: 0, total: 0 },
 };
 
-const scanning: Status = { ...idle, scans: [{ libraryId: 2, progress: 0.64 }], enrichment: { running: true, done: 12, total: 40 } };
+const scanning: Status = {
+  ...idle,
+  scans: [{ libraryId: 2, phase: "matching", done: 16, total: 25 }],
+  enrichment: { running: true, done: 12, total: 40 },
+};
 
 const libraries: Library[] = [
   { id: 1, kind: "movies", path: "/media/films", itemCount: 412, scanning: false, progress: null, lastScanAt: null, lastScanResult: null },
@@ -43,7 +49,7 @@ function event(id: number, kind: string, data: Record<string, unknown>, ids: Par
 
 const events: Event[] = [
   event(3, "items_added", { count: 2, title: "The Rings of Power" }, { libraryId: 2 }),
-  event(2, "device_paired", { name: "Philips · Living room" }, { deviceId: 4 }),
+  event(2, "device_paired", { name: "Philips Living room" }, { deviceId: 4 }),
   event(1, "unrecognized", { path: "/media/films/film_2019_final.mkv", reason: "no_match" }, { itemId: 12, libraryId: 1 }),
 ];
 
@@ -53,8 +59,7 @@ beforeEach(() => {
   calls = [];
   status = idle;
   routes = {
-    "GET /setup": () => [200, { setUp: true, onboardingDone: true }],
-    "GET /me": () => [200, { id: 1, username: "jesse", mustChangePassword: false, createdAt: "2026-01-02T10:00:00Z", lastLoginAt: null }],
+    "GET /session": () => [200, { setUp: true, onboardingDone: true, admin: { id: 1, username: "jesse", mustChangePassword: false, createdAt: "2026-01-02T10:00:00Z", lastLoginAt: null }, mustChangePassword: false }],
     "GET /settings": () => [200, { serverName: "Thuisserver", customUrl: "", onboardingDone: true }],
     "GET /status": () => [200, status],
     "GET /libraries": () => [200, libraries],
@@ -66,13 +71,14 @@ beforeEach(() => {
     const method = init.method ?? "GET";
     calls.push(`${method} ${path}`);
     const handler = routes[`${method} ${path}`];
-    const [code, data] = handler ? handler() : [404, { error: "not found", code: "not_found" }];
+    const [code, data] = handler ? await handler() : [404, { error: "not found", code: "not_found" }];
     return new Response(JSON.stringify(data), { status: code, headers: { "Content-Type": "application/json" } });
   });
 });
 
 afterEach(() => {
   cleanup();
+  forgetServerInfo();
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -97,15 +103,15 @@ describe("Overview", () => {
 
     const lib = card("Library");
     expect(within(lib).getByText("412 movies")).toBeTruthy();
-    expect(within(lib).getByText("38 series · 1,204 episodes")).toBeTruthy();
+    expect(within(lib).getByText(meta("38 series", "1,204 episodes"))).toBeTruthy();
 
     const watching = card("Now watching");
     expect(within(watching).getByText("1 device")).toBeTruthy();
-    expect(within(watching).getByText("Living room · MobLand S1 E4 · remuxing")).toBeTruthy();
+    expect(within(watching).getByText(meta("Living room", "MobLand S1 E4", "remuxing"))).toBeTruthy();
 
     const hw = card("Transcoding");
     expect(within(hw).getByText("Intel Quick Sync")).toBeTruthy();
-    expect(within(hw).getByText("4K: possible (2.5× real time) · hardware chosen automatically")).toBeTruthy();
+    expect(within(hw).getByText(meta("4K: possible (2.5× real time)", "hardware chosen automatically"))).toBeTruthy();
 
     const connect = card("Pairing service");
     expect(within(connect).getByText("Connected")).toBeTruthy();
@@ -178,11 +184,39 @@ describe("Overview", () => {
     start();
     const recent = await screen.findByRole("region", { name: "Recent" });
     expect(await within(recent).findByText("2 new files added to The Rings of Power")).toBeTruthy();
-    expect(within(recent).getByText("TV paired: Philips · Living room")).toBeTruthy();
+    expect(within(recent).getByText("TV paired: Philips Living room")).toBeTruthy();
     expect(within(recent).getByText("No match found for film_2019_final.mkv")).toBeTruthy();
     expect(within(recent).getAllByText("2 minutes ago")).toHaveLength(3);
     const link = within(recent).getByRole("link", { name: "Match manually" });
     expect(link.getAttribute("href")).toBe("/admin/libraries?item=12#unmatched");
+  });
+
+  it("computes the relative times against the server's clock", async () => {
+    // The server's clock is an hour behind: its events and its now both are.
+    const serverNow = Date.now() - 3_600_000;
+    status = { ...idle, now: new Date(serverNow).toISOString() };
+    const at = (minutes: number) => new Date(serverNow - minutes * 60_000).toISOString();
+    routes["GET /events?limit=20"] = () => [
+      200,
+      { now: new Date(serverNow).toISOString(), events: [{ ...events[0], at: at(2) }, { ...events[1], at: at(-10) }] },
+    ];
+    start();
+    const recent = await screen.findByRole("region", { name: "Recent" });
+    expect(await within(recent).findByText("2 minutes ago")).toBeTruthy();
+    // Ahead of the server's clock: just now, never "in 10 minutes".
+    expect(within(recent).getByText("now")).toBeTruthy();
+    expect(within(recent).queryByText(/hour/)).toBeNull();
+  });
+
+  it("asks GET /status and GET /settings once on a full load", async () => {
+    status = { ...idle, connect: null };
+    start();
+    const connect = await screen.findByRole("region", { name: "Pairing service" });
+    expect(await within(connect).findByText("Not used")).toBeTruthy();
+    expect(await screen.findByText("Version 1.2.3")).toBeTruthy();
+    expect(await screen.findByText("Thuisserver")).toBeTruthy();
+    expect(calls.filter((c) => c === "GET /status")).toHaveLength(1);
+    expect(calls.filter((c) => c === "GET /settings")).toHaveLength(1);
   });
 
   it("shows an empty Recent list", async () => {
@@ -205,10 +239,12 @@ describe("Overview", () => {
     await vi.advanceTimersByTimeAsync(idleIntervalMs);
     expect(polls()).toBe(before + 1);
     const busy = await screen.findByRole("region", { name: "Busy" });
-    expect(within(busy).getByText("64%")).toBeTruthy();
+    expect(within(busy).getByText(meta("Matching with TMDB", "16 of 25"))).toBeTruthy();
+    expect((busy.querySelector(".progress-bar") as HTMLElement).style.width).toBe("64%");
     expect(within(busy).getByText(/Scanning/).textContent).toBe("Scanning Series");
-    expect(within(busy).getByText("Fetching covers and descriptions from TMDB")).toBeTruthy();
-    expect(within(busy).getByText("12/40")).toBeTruthy();
+    // The scan's matching phase is that enrichment: no second row for it.
+    expect(within(busy).queryByText("Fetching covers and descriptions from TMDB")).toBeNull();
+    expect(within(busy).getAllByRole("listitem")).toHaveLength(1);
 
     // While busy it polls every 2 s; the scan ends and Busy goes away.
     status = idle;
@@ -246,9 +282,81 @@ describe("Overview", () => {
     // 15 s between Recent reloads.
     const added: Library = { ...libraries[1], id: 3, kind: "movies", path: "/media/kids" };
     routes["GET /libraries"] = () => [200, [...libraries, added]];
-    status = { ...scanning, scans: [...scanning.scans, { libraryId: 3, progress: 0.1 }] };
+    status = { ...scanning, scans: [...scanning.scans, { libraryId: 3, phase: "queued", done: 0, total: null }] };
     await vi.advanceTimersByTimeAsync(busyIntervalMs);
     await waitFor(() => expect(within(busy).getAllByText(/Scanning/).map((e) => e.textContent)).toContain("Scanning Movies (kids)"));
+    // A queued scan shows as such, with a bar that has no total.
+    const queued = within(busy)
+      .getAllByText(/Scanning/)
+      .find((e) => e.textContent === "Scanning Movies (kids)")!
+      .closest("li")!;
+    expect(within(queued).getByText("Queued")).toBeTruthy();
+    expect(queued.querySelector(".progress-indeterminate")).not.toBeNull();
+  });
+
+  it("shows the enrichment of the scan loop (no scan matching) as its own Busy row", async () => {
+    status = { ...idle, enrichment: { running: true, done: 12, total: 40 } };
+    start();
+    const busy = await screen.findByRole("region", { name: "Busy" });
+    expect(within(busy).getByText("Fetching covers and descriptions from TMDB")).toBeTruthy();
+    expect(within(busy).getByText("12/40")).toBeTruthy();
+  });
+
+  it("shows the re-fetch of age ratings in Busy and polls every 2 s while it runs (fake timers)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    status = { ...idle, ratingRefetch: { running: true, done: 120, total: 400 } };
+    start();
+    const busy = await screen.findByRole("region", { name: "Busy" });
+    const row = within(busy).getByText("Fetching age ratings again").closest("li")!;
+    expect(within(row).getByText("120 of 400")).toBeTruthy();
+    expect((row.querySelector(".progress-bar") as HTMLElement).style.width).toBe("30%");
+    const polls = () => calls.filter((c) => c === "GET /status").length;
+    const before = polls();
+    // Total not known yet: an indeterminate bar.
+    status = { ...idle, ratingRefetch: { running: true, done: 0, total: 0 } };
+    await vi.advanceTimersByTimeAsync(busyIntervalMs);
+    expect(polls()).toBe(before + 1);
+    await waitFor(() => expect(within(busy).getByText("Fetching age ratings again").closest("li")!.querySelector(".progress-indeterminate")).not.toBeNull());
+    const loads = () => calls.filter((c) => c === "GET /events?limit=20").length;
+    const recentBefore = loads();
+    // It ends: Busy goes away and Recent reloads.
+    status = idle;
+    await vi.advanceTimersByTimeAsync(busyIntervalMs);
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Busy" })).toBeNull());
+    await vi.advanceTimersByTimeAsync(15_000);
+    await waitFor(() => expect(loads()).toBeGreaterThan(recentBefore));
+  });
+
+  it("speaks Dutch about the re-fetch of age ratings", async () => {
+    setLang("nl");
+    status = { ...idle, ratingRefetch: { running: true, done: 1200, total: 4000 } };
+    start();
+    expect(await screen.findByText("Leeftijdskeuringen opnieuw ophalen")).toBeTruthy();
+    expect(screen.getByText("1.200 van 4.000")).toBeTruthy();
+  });
+
+  it("says Testing while the first hardware test runs", async () => {
+    status = { ...idle, hardware: null, hardwareTesting: true };
+    start();
+    const hw = await screen.findByRole("region", { name: "Transcoding" });
+    expect(within(hw).getByText("Testing…")).toBeTruthy();
+    expect(within(hw).queryByText("Unknown")).toBeNull();
+    status = { ...idle, hardwareTesting: false };
+    await refreshStatus();
+    expect(await within(hw).findByText("Intel Quick Sync")).toBeTruthy();
+  });
+
+  it("shows the phase of each scan in Busy", async () => {
+    status = { ...idle, scans: [{ libraryId: 2, phase: "walking", done: 1204, total: null }] };
+    start();
+    const busy = await screen.findByRole("region", { name: "Busy" });
+    const row = async () => (await within(busy).findByText(meta("Looking for files", "1,204 found"))).closest("li")!;
+    await waitFor(async () => expect((await row()).textContent).toContain("Scanning Series"));
+    expect((await row()).querySelector(".progress-indeterminate")).not.toBeNull();
+    status = { ...idle, scans: [{ libraryId: 2, phase: "probing", done: 300, total: 1204 }] };
+    await refreshStatus();
+    expect(await within(busy).findByText(meta("Reading files", "300 of 1,204"))).toBeTruthy();
+    expect(busy.querySelector(".progress-indeterminate")).toBeNull();
   });
 
   it("puts the status pill in a live region", async () => {
@@ -303,7 +411,87 @@ describe("Overview", () => {
     start();
     expect(await screen.findByText("Geen TMDB-sleutel: titels worden niet herkend")).toBeTruthy();
     expect(card("Bibliotheek")).toBeTruthy();
-    expect(within(card("Nu aan het kijken")).getByText("Living room · MobLand S1 E4 · ompakken")).toBeTruthy();
+    expect(within(card("Nu aan het kijken")).getByText(meta("Living room", "MobLand S1 E4", "ompakken"))).toBeTruthy();
     expect(await screen.findAllByText("2 minuten geleden")).toHaveLength(3);
+  });
+});
+
+describe("Overview pairing card", () => {
+  const notSetUp: Status = {
+    ...idle,
+    connect: { state: "not_set_up", registered: false, address: "", hostname: "", certificateExpiresAt: null, lastError: "", lastErrorDetail: null },
+  };
+
+  it("says Not set up with a link to Settings when no address is chosen", async () => {
+    status = notSetUp;
+    routes["GET /settings"] = () => [200, { serverName: "Thuisserver", customUrl: "", customUrlEffective: "", customUrlSource: "", addressMode: "unset", onboardingDone: true }];
+    start();
+    const connect = await screen.findByRole("region", { name: "Pairing service" });
+    expect(await within(connect).findByText("Not set up")).toBeTruthy();
+    const link = within(connect).getByRole("link", { name: "Set up an address in Settings" });
+    expect(link.getAttribute("href")).toBe("/admin/settings");
+    expect(within(connect).queryByText("Not registered")).toBeNull();
+    expect(within(connect).queryByText("Waiting for the certificate")).toBeNull();
+  });
+
+  it("says Not set up from the settings when the status has no Yomi Connect", async () => {
+    status = { ...idle, connect: null };
+    routes["GET /settings"] = () => [200, { serverName: "Thuisserver", customUrl: "", customUrlEffective: "", customUrlSource: "", addressMode: "unset", onboardingDone: true }];
+    start();
+    const connect = await screen.findByRole("region", { name: "Pairing service" });
+    expect(await within(connect).findByText("Not set up")).toBeTruthy();
+    expect(within(connect).queryByText("Not used")).toBeNull();
+  });
+
+  it("shows the progress while Yomi Connect starts", async () => {
+    status = { ...notSetUp, connect: { ...notSetUp.connect!, state: "starting" } };
+    routes["GET /settings"] = () => [200, { serverName: "Thuisserver", customUrl: "", customUrlEffective: "", customUrlSource: "", addressMode: "connect", onboardingDone: true }];
+    start();
+    const connect = await screen.findByRole("region", { name: "Pairing service" });
+    expect(await within(connect).findByText("Setting up…")).toBeTruthy();
+    expect(within(connect).getByText("Requesting certificate…")).toBeTruthy();
+    expect(within(connect).queryByRole("link")).toBeNull();
+  });
+
+  it("shows a Yomi Connect error by state", async () => {
+    status = { ...notSetUp, connect: { ...notSetUp.connect!, state: "error", lastError: "register_failed" } };
+    routes["GET /settings"] = () => [200, { serverName: "Thuisserver", customUrl: "", customUrlEffective: "", customUrlSource: "", addressMode: "connect", onboardingDone: true }];
+    start();
+    const connect = await screen.findByRole("region", { name: "Pairing service" });
+    expect(await within(connect).findByText("Connection problem")).toBeTruthy();
+    expect(within(connect).getByText("Registering with Yomi Connect failed")).toBeTruthy();
+  });
+
+  it("goes by the state, not by an older settings answer", async () => {
+    status = { ...notSetUp, connect: { ...notSetUp.connect!, state: "starting" } };
+    // The settings still say unset (read before the address was chosen).
+    routes["GET /settings"] = () => [200, { serverName: "Thuisserver", customUrl: "", customUrlEffective: "", customUrlSource: "", addressMode: "unset", onboardingDone: true }];
+    start();
+    const connect = await screen.findByRole("region", { name: "Pairing service" });
+    expect(await within(connect).findByText("Setting up…")).toBeTruthy();
+    await waitFor(() => expect(calls).toContain("GET /settings"));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(within(connect).queryByText("Not set up")).toBeNull();
+  });
+
+  it("doesn't flash Not registered on an older server before the settings answer", async () => {
+    status = { ...idle, connect: { ...idle.connect!, registered: false, hostname: "", certificateExpiresAt: null } };
+    let answer!: (r: Reply) => void;
+    const pending = new Promise<Reply>((resolve) => (answer = resolve));
+    routes["GET /settings"] = () => pending as unknown as Reply;
+    start();
+    const connect = await screen.findByRole("region", { name: "Pairing service" });
+    await waitFor(() => expect(calls).toContain("GET /settings"));
+    expect(within(connect).queryByText("Not registered")).toBeNull();
+    answer([200, { serverName: "Thuisserver", customUrl: "", customUrlEffective: "https://yomi.example.org/", customUrlSource: "env", onboardingDone: true }]);
+    expect(await within(connect).findByText("Not used (own address)")).toBeTruthy();
+    expect(within(connect).queryByText("Not registered")).toBeNull();
+  });
+
+  it("shows Connected by state", async () => {
+    status = { ...idle, connect: { ...idle.connect!, state: "registered" } };
+    start();
+    const connect = await screen.findByRole("region", { name: "Pairing service" });
+    expect(await within(connect).findByText("Connected")).toBeTruthy();
   });
 });

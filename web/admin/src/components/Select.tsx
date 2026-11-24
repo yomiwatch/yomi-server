@@ -1,4 +1,5 @@
-// A labelled <select> with an optional hint and error, wired like Field.
+// A labelled <select> with an optional hint and error, wired like Field
+// (reserved error line, autocomplete off).
 import { createUniqueId, For, splitProps, type JSX } from "solid-js";
 import ErrorText from "./ErrorText";
 
@@ -32,6 +33,7 @@ export default function Select(props: SelectProps) {
       </label>
       <select
         class="input select"
+        autocomplete="off"
         {...rest}
         id={id}
         aria-describedby={describedBy()}
@@ -51,7 +53,9 @@ export default function Select(props: SelectProps) {
           {local.hint}
         </span>
       )}
-      <ErrorText id={errorId}>{local.error}</ErrorText>
+      <ErrorText id={errorId} reserve>
+        {local.error}
+      </ErrorText>
     </div>
   );
 }

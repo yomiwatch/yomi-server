@@ -21,6 +21,7 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/connect"
 	"github.com/yomiwatch/yomi-server/internal/events"
 	"github.com/yomiwatch/yomi-server/internal/hw"
+	"github.com/yomiwatch/yomi-server/internal/tmdb"
 )
 
 const (
@@ -48,7 +49,7 @@ type adminProfileJSON struct {
 }
 
 func (a *API) adminProfiles(ctx context.Context) ([]adminProfileJSON, error) {
-	rows, err := a.db.QueryContext(ctx, `SELECT id, name, color, pin_hash IS NOT NULL, household_id, max_age
+	rows, err := a.rd.QueryContext(ctx, `SELECT id, name, color, pin_hash IS NOT NULL, household_id, max_age
 		FROM profiles ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -91,9 +92,6 @@ type profileBody struct {
 	maxAge *int
 }
 
-// profileMaxAges are the valid profile age limits.
-var profileMaxAges = []int{6, 9, 12, 14, 16}
-
 // checkProfile validates b (and fills in b.maxAge) and writes a 400 if it
 // is invalid; ok is false then.
 func checkProfile(w http.ResponseWriter, b *profileBody) bool {
@@ -110,9 +108,10 @@ func checkProfile(w http.ResponseWriter, b *profileBody) bool {
 			"colour must be one of "+strings.Join(profileColors, ", "))
 		return false
 	}
-	age, ok := parseAge(b.MaxAge, profileMaxAges)
+	age, ok := parseAge(b.MaxAge, tmdb.ProfileAges())
 	if !ok {
-		writeError(w, http.StatusBadRequest, apierr.CodeInvalidMaxAge, "maxAge must be 6, 9, 12, 14, 16 or null (no limit)")
+		writeError(w, http.StatusBadRequest, apierr.CodeInvalidMaxAge,
+			"maxAge must be "+agesText(tmdb.ProfileAges())+" (an age of GET /rating-systems), or null (no limit)")
 		return false
 	}
 	b.maxAge = age
@@ -274,7 +273,7 @@ type deviceJSON struct {
 }
 
 func (a *API) adminDevices(ctx context.Context, where string, args ...any) ([]deviceJSON, error) {
-	rows, err := a.db.QueryContext(ctx, `SELECT id, name, household_id, created_at, last_seen, capabilities_json,
+	rows, err := a.rd.QueryContext(ctx, `SELECT id, name, household_id, created_at, last_seen, capabilities_json,
 		(SELECT COUNT(*) FROM play_failures f WHERE f.device_id = devices.id AND f.count >= ?),
 		(SELECT COALESCE(MAX(f.last_failed), 0) FROM play_failures f WHERE f.device_id = devices.id)
 		FROM devices `+where+` ORDER BY id`, append([]any{failureThreshold}, args...)...)
@@ -432,7 +431,7 @@ func (a *API) deleteDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var name string
-	err := a.db.QueryRowContext(r.Context(), `SELECT name FROM devices WHERE id = ?`, id).Scan(&name)
+	err := a.rd.QueryRowContext(r.Context(), `SELECT name FROM devices WHERE id = ?`, id).Scan(&name)
 	known := err == nil
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		a.internal(w, err)
@@ -468,25 +467,30 @@ type settingsJSON struct {
 	Language      string `json:"language"`
 	HasOwnTMDBKey bool   `json:"hasOwnTmdbKey"`
 	TMDBKeySource string `json:"tmdbKeySource"` // "own", "connect", "builtin" or ""
-	CustomURL     string `json:"customUrl"`     // stored setting (takes effect after a restart)
-	// CustomURLEffective is the custom URL in use since startup ("" if none);
+	CustomURL     string `json:"customUrl"`     // stored setting
+	// CustomURLEffective is the custom URL in use ("" if none);
 	// CustomURLSource says where it came from: "env", "setting" or "".
 	CustomURLEffective string `json:"customUrlEffective"`
 	CustomURLSource    string `json:"customUrlSource"`
 	// CustomURLRejected: the stored customUrl was rejected as invalid at
 	// startup (and not changed since), so a restart will not apply it.
 	CustomURLRejected bool `json:"customUrlRejected"`
+	// AddressMode is the address mode in effect: "unset", "connect" or
+	// "custom" (always custom with YOMI_CUSTOM_URL).
+	AddressMode string `json:"addressMode"`
 
 	HardwareMode        string `json:"hardwareMode"`        // "auto" or "cpu"
 	MaxTranscodes       int    `json:"maxTranscodes"`       // effective limit
 	MaxTranscodesSource string `json:"maxTranscodesSource"` // "setting", "env" or "default"
 	TranscodeDir        string `json:"transcodeDir"`        // read-only
 
-	OnboardingDone bool `json:"onboardingDone"` // the web UI's first-run onboarding is finished
+	OnboardingDone bool   `json:"onboardingDone"` // the web UI's first-run onboarding is finished
+	RatingCountry  string `json:"ratingCountry"`  // ISO 3166-1, see GET /rating-systems
 }
 
 const (
 	settingHardwareMode  = "hardware_mode"
+	settingAddressMode   = "address_mode"
 	settingMaxTranscodes = "max_transcodes"
 	// settingOnboardingDone is "true" once the web UI's onboarding is
 	// finished; migration v5 sets it for installs from before accounts.
@@ -512,10 +516,11 @@ func (a *API) effectiveMaxTranscodes(ctx context.Context) (int, string) {
 
 func (a *API) currentSettings(r *http.Request) settingsJSON {
 	ctx := r.Context()
+	ad := a.address()
 	s := settingsJSON{ServerName: a.serverName(ctx), Language: a.setting(ctx, "language"),
-		CustomURL: a.setting(ctx, "custom_url"), CustomURLEffective: a.cfg.CustomURL}
+		CustomURL: a.setting(ctx, "custom_url"), CustomURLEffective: ad.customURL, AddressMode: ad.mode}
 	if s.CustomURLEffective != "" {
-		s.CustomURLSource = a.cfg.CustomURLSource
+		s.CustomURLSource = ad.source
 	}
 	s.CustomURLRejected = a.cfg.CustomURLRejected != "" && strings.TrimSpace(s.CustomURL) == a.cfg.CustomURLRejected
 	if s.Language == "" {
@@ -528,6 +533,7 @@ func (a *API) currentSettings(r *http.Request) settingsJSON {
 	s.MaxTranscodes, s.MaxTranscodesSource = a.effectiveMaxTranscodes(ctx)
 	s.TranscodeDir = a.cfg.TranscodeDir
 	s.OnboardingDone = a.onboardingDone(ctx)
+	s.RatingCountry = a.ratingCountry(ctx)
 	switch {
 	case a.setting(ctx, "tmdb_key") != "":
 		s.HasOwnTMDBKey, s.TMDBKeySource = true, "own"
@@ -545,24 +551,38 @@ func (a *API) getSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 // putSettings only changes the fields that are sent. tmdbKey "" clears the
-// own key, customUrl "" clears the custom URL (takes effect after a
-// restart).
+// own key, customUrl "" clears the custom URL. A changed addressMode, or
+// customUrl while the mode is custom, takes effect right away (not with
+// YOMI_CUSTOM_URL, which always wins).
 func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 	var b struct {
 		ServerName *string `json:"serverName"`
 		Language   *string `json:"language"`
 		TMDBKey    *string `json:"tmdbKey"`
 		CustomURL  *string `json:"customUrl"`
+		// AddressMode: "unset", "connect" or "custom" (needs a custom URL).
+		AddressMode *string `json:"addressMode"`
 
 		HardwareMode  *string         `json:"hardwareMode"`
 		MaxTranscodes json.RawMessage `json:"maxTranscodes"` // absent: unchanged; null: clear
 
-		OnboardingDone *bool `json:"onboardingDone"`
+		OnboardingDone *bool   `json:"onboardingDone"`
+		RatingCountry  *string `json:"ratingCountry"`
 	}
 	if !decode(w, r, &b) {
 		return
 	}
 	set := map[string]string{}
+	refetch := false
+	if b.RatingCountry != nil {
+		c := strings.ToUpper(strings.TrimSpace(*b.RatingCountry))
+		if !tmdb.SupportedRatingCountry(c) {
+			writeError(w, http.StatusBadRequest, apierr.CodeInvalidRatingCountry, "ratingCountry must be a country of GET /rating-systems")
+			return
+		}
+		set[settingRatingCountry] = c
+		refetch = c != a.ratingCountry(r.Context())
+	}
 	if b.ServerName != nil {
 		n, ok := validServerName(*b.ServerName)
 		if !ok {
@@ -596,6 +616,15 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		set["custom_url"] = u
 	}
+	if b.AddressMode != nil {
+		switch *b.AddressMode {
+		case AddressUnset, AddressConnect, AddressCustom:
+			set[settingAddressMode] = *b.AddressMode
+		default:
+			writeError(w, http.StatusBadRequest, apierr.CodeInvalidAddressMode, "addressMode must be unset, connect or custom")
+			return
+		}
+	}
 	if b.HardwareMode != nil {
 		if *b.HardwareMode != "auto" && *b.HardwareMode != "cpu" {
 			writeError(w, http.StatusBadRequest, apierr.CodeInvalidHardwareMode, "hardwareMode must be auto or cpu")
@@ -619,23 +648,116 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 			set[settingMaxTranscodes] = strconv.Itoa(n)
 		}
 	}
-	for k, v := range set {
-		if err := a.setSetting(r.Context(), k, v); err != nil {
-			a.internal(w, err)
+	// The address is applied live first; if storing then fails, that is
+	// undone, so what runs and what is stored agree.
+	var undo func()
+	if b.AddressMode != nil || b.CustomURL != nil {
+		a.addrMu.Lock()
+		defer a.addrMu.Unlock()
+		var ok bool
+		if undo, ok = a.applyAddress(w, r, b.AddressMode, b.CustomURL); !ok {
 			return
 		}
 	}
-	if clearMax {
-		if _, err := a.db.ExecContext(r.Context(), `DELETE FROM settings WHERE key = ?`, settingMaxTranscodes); err != nil {
-			a.internal(w, err)
-			return
+	if err := a.storeSettings(r.Context(), set, clearMax); err != nil {
+		if undo != nil {
+			undo()
 		}
+		a.internal(w, err)
+		return
 	}
 	if b.MaxTranscodes != nil {
 		n, _ := a.effectiveMaxTranscodes(r.Context())
 		a.cfg.Player.SetMaxTranscodes(n)
 	}
+	switch {
+	case refetch:
+		a.restartRatingRefetch() // after storing the country, under the re-fetch lock
+	case set["tmdb_key"] != "":
+		a.ResumeRatingRefetch()
+	}
 	writeJSON(w, http.StatusOK, a.currentSettings(r))
+}
+
+// storeSettings writes set (and removes max_transcodes with clearMax) in
+// one transaction: all or nothing.
+func (a *API) storeSettings(ctx context.Context, set map[string]string, clearMax bool) error {
+	tx, err := a.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for k, v := range set {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO settings(key, value) VALUES(?, ?)
+			ON CONFLICT(key) DO UPDATE SET value = excluded.value`, k, v); err != nil {
+			return err
+		}
+	}
+	if clearMax {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM settings WHERE key = ?`, settingMaxTranscodes); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// applyAddress puts a changed address mode or custom URL into effect
+// (validated already; nil means unchanged), before it is stored; a.addrMu
+// is locked. It answers the request and returns false on an error; on
+// success undo (nil when nothing changed) restores the previous address.
+// With YOMI_CUSTOM_URL nothing changes.
+func (a *API) applyAddress(w http.ResponseWriter, r *http.Request, mode, customURL *string) (undo func(), ok bool) {
+	cur := a.address()
+	if cur.source == "env" {
+		return nil, true
+	}
+	next := address{mode: cur.mode}
+	if mode != nil {
+		next.mode = *mode
+	}
+	if next.mode == AddressCustom {
+		u := strings.TrimSpace(a.setting(r.Context(), "custom_url"))
+		if customURL != nil {
+			u = strings.TrimSpace(*customURL)
+		} else if u != "" && protocol.ValidCustomURL(u, connect.Zone) != nil {
+			u = "" // the stored one was rejected
+		}
+		if u == "" {
+			writeError(w, http.StatusBadRequest, apierr.CodeInvalidCustomURL, "an own address needs a custom URL")
+			return nil, false
+		}
+		next.customURL, next.source = u, "setting"
+	}
+	if next == cur {
+		return nil, true
+	}
+	if err := a.setAddress(next); err != nil {
+		if errors.Is(err, ErrTVPortInUse) {
+			writeError(w, http.StatusConflict, apierr.CodeTVPortInUse, err.Error())
+		} else {
+			a.internal(w, err)
+		}
+		return nil, false
+	}
+	return func() {
+		if err := a.setAddress(cur); err != nil {
+			a.log.Error("restoring the previous address failed", "err", err)
+		}
+	}, true
+}
+
+// setAddress applies ad live (through cfg.Address) and makes it the
+// address in effect.
+func (a *API) setAddress(ad address) error {
+	if a.cfg.Address != nil {
+		if err := a.cfg.Address.ApplyAddress(ad.mode, ad.customURL); err != nil {
+			return err
+		}
+	}
+	a.mu.Lock()
+	a.addr = ad
+	a.mu.Unlock()
+	return nil
 }
 
 // hardwareRetestTimeout caps "Test hardware again"; a variable for tests.
@@ -656,13 +778,16 @@ func (a *API) retestHardware(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusGatewayTimeout, apierr.CodeHardwareTestTimeout, "the hardware test took too long; the previous setting stays in use")
 		return
 	}
+	a.hwMu.Lock()
 	if err := hw.Save(ctx, a.db, h); err != nil {
+		a.hwMu.Unlock()
 		a.internal(w, err)
 		return
 	}
 	a.mu.Lock()
-	a.hardware = h
+	a.hardware, a.hardwarePending = h, false // a retest also ends the first test
 	a.mu.Unlock()
+	a.hwMu.Unlock()
 	a.event(ctx, events.Event{Kind: events.KindHardwareTested, Data: map[string]any{"kind": h.Kind}})
 	writeJSON(w, http.StatusOK, h)
 }
@@ -682,7 +807,7 @@ func (a *API) deviceExists(w http.ResponseWriter, r *http.Request) (int64, bool)
 		return 0, false
 	}
 	var one int
-	err := a.db.QueryRowContext(r.Context(), `SELECT 1 FROM devices WHERE id = ?`, id).Scan(&one)
+	err := a.rd.QueryRowContext(r.Context(), `SELECT 1 FROM devices WHERE id = ?`, id).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, apierr.CodeDeviceNotFound, "device not found")
 		return 0, false
@@ -700,7 +825,7 @@ func (a *API) listFailures(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	rows, err := a.db.QueryContext(r.Context(), `SELECT signature, count, last_failed FROM play_failures
+	rows, err := a.rd.QueryContext(r.Context(), `SELECT signature, count, last_failed FROM play_failures
 		WHERE device_id = ? ORDER BY signature`, id)
 	if err != nil {
 		a.internal(w, err)
@@ -775,7 +900,16 @@ type statusHardwareJSON struct {
 	Mode    string  `json:"mode"` // "auto" or "cpu", as in the settings
 }
 
+// Connect states in GET /status.
+const (
+	connectNotSetUp    = "not_set_up" // address mode unset (or custom without a usable URL)
+	connectStarting    = "starting"   // registering with Yomi Connect
+	connectRegistered  = "registered"
+	connectStateFailed = "error" // the last call to Yomi Connect failed (lastError)
+)
+
 type statusConnectJSON struct {
+	State                string     `json:"state"` // connectNotSetUp, connectStarting, ...
 	Registered           bool       `json:"registered"`
 	Address              string     `json:"address"`
 	Hostname             string     `json:"hostname"`
@@ -784,9 +918,14 @@ type statusConnectJSON struct {
 	LastErrorDetail      *string    `json:"lastErrorDetail"` // Yomi Connect's machine code, or null
 }
 
+// statusScanJSON is a started scan: phase "queued", "walking" (done:
+// video files found so far, total null), "probing" (done of total files)
+// or "matching" (TMDB enrichment: done of total, total null while unknown).
 type statusScanJSON struct {
-	LibraryID int64   `json:"libraryId"`
-	Progress  float64 `json:"progress"`
+	LibraryID int64  `json:"libraryId"`
+	Phase     string `json:"phase"`
+	Done      int    `json:"done"`
+	Total     *int   `json:"total"`
 }
 
 type statusEnrichmentJSON struct {
@@ -801,33 +940,39 @@ type statusJSON struct {
 	Version    string               `json:"version"`
 	Counts     catalog.Counts       `json:"counts"`
 	Watching   []watchingJSON       `json:"watching"`
-	Hardware   statusHardwareJSON   `json:"hardware"`
+	Hardware   *statusHardwareJSON  `json:"hardware"` // null while the first hardware test runs
 	Connect    *statusConnectJSON   `json:"connect"`
 	Scans      []statusScanJSON     `json:"scans"`
 	Enrichment statusEnrichmentJSON `json:"enrichment"`
+	// RatingRefetch: looking up the ratings again after the rating
+	// country changed (or after the upgrade to version 7).
+	RatingRefetch statusEnrichmentJSON `json:"ratingRefetch"`
+
+	Now             time.Time `json:"now"` // server time, so the UI can show relative times
+	HardwareTesting bool      `json:"hardwareTesting"`
 }
 
 // countsTTL is how long GET /status reuses the title counts.
 const countsTTL = 5 * time.Second
 
-// cachedCounts returns the catalog counts, at most countsTTL old.
+// cachedCounts returns the catalog counts, refreshed in the background
+// once they are countsTTL old.
 func (a *API) cachedCounts(ctx context.Context) (catalog.Counts, error) {
-	now := a.now()
-	a.mu.Lock()
-	if !a.countsAt.IsZero() && now.Sub(a.countsAt) < countsTTL {
-		c := a.counts
-		a.mu.Unlock()
-		return c, nil
+	c, _, err := get(a, &a.counts, ctx, countsTTL, true, a.catalog.Counts)
+	return c, err
+}
+
+// transcodeDirFull reports whether the last free-space check of the
+// transcode folder found too little space (false until the first check,
+// which runs in the background, is done).
+func (a *API) transcodeDirFull() bool {
+	fs, ok := a.cfg.Player.(freeSpaceChecker)
+	if !ok {
+		return false
 	}
-	a.mu.Unlock()
-	c, err := a.catalog.Counts(ctx)
-	if err != nil {
-		return c, err
-	}
-	a.mu.Lock()
-	a.counts, a.countsAt = c, now
-	a.mu.Unlock()
-	return c, nil
+	free, known, _ := get(a, &a.freeSpace, context.Background(), freeSpaceTTL, false,
+		func(context.Context) (bool, error) { return fs.FreeSpaceOK(), nil })
+	return known && !free
 }
 
 // watching lists the playback sessions that are still alive, oldest first.
@@ -863,9 +1008,10 @@ func (a *API) watching(ctx context.Context) ([]watchingJSON, error) {
 		}
 		a.mu.Unlock()
 		// An idle session the player has not reaped yet is stopped now:
-		// without its record the TV could not fetch from it anyway.
+		// without its record the TV could not fetch from it anyway. In the
+		// background: stopping waits for ffmpeg and removes its folder.
 		for _, sid := range forgotten {
-			a.cfg.Player.Stop(sid)
+			a.background(func(context.Context) { a.cfg.Player.Stop(sid) })
 		}
 	}
 
@@ -875,7 +1021,7 @@ func (a *API) watching(ctx context.Context) ([]watchingJSON, error) {
 	out := []watchingJSON{}
 	for _, rec := range alive {
 		wj := watchingJSON{DeviceID: rec.deviceID, ItemID: rec.itemID, Method: rec.decision.Method}
-		err := a.db.QueryRowContext(ctx, `SELECT COALESCE((SELECT name FROM devices WHERE id = ?), ''),
+		err := a.rd.QueryRowContext(ctx, `SELECT COALESCE((SELECT name FROM devices WHERE id = ?), ''),
 			COALESCE((SELECT name FROM profiles WHERE id = ?), ''), COALESCE((SELECT title FROM items WHERE id = ?), '')`,
 			rec.deviceID, rec.profileID, rec.itemID).Scan(&wj.DeviceName, &wj.ProfileName, &wj.Title)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -889,10 +1035,10 @@ func (a *API) watching(ctx context.Context) ([]watchingJSON, error) {
 // status: GET /status is everything the admin overview shows in one call.
 func (a *API) status(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	out := statusJSON{Problems: []string{}, Version: a.cfg.Version, Watching: []watchingJSON{}, Scans: []statusScanJSON{}}
+	out := statusJSON{Problems: []string{}, Version: a.cfg.Version, Now: a.now().UTC(), Watching: []watchingJSON{}, Scans: []statusScanJSON{}}
 
 	var libraries int
-	if err := a.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM libraries`).Scan(&libraries); err != nil {
+	if err := a.rd.QueryRowContext(ctx, `SELECT COUNT(*) FROM libraries`).Scan(&libraries); err != nil {
 		a.internal(w, err)
 		return
 	}
@@ -909,21 +1055,23 @@ func (a *API) status(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h := a.currentHardware()
-	out.Hardware = statusHardwareJSON{Kind: h.Kind, H264: h.H264, HEVC: h.HEVC, Speed4K: h.Speed4K, Mode: "auto"}
-	if a.setting(ctx, settingHardwareMode) == "cpu" {
-		out.Hardware.Mode = "cpu"
+	a.mu.Lock()
+	h, pending := a.hardware, a.hardwarePending
+	a.mu.Unlock()
+	out.HardwareTesting = pending
+	if !pending {
+		out.Hardware = &statusHardwareJSON{Kind: h.Kind, H264: h.H264, HEVC: h.HEVC, Speed4K: h.Speed4K, Mode: "auto"}
+		if a.setting(ctx, settingHardwareMode) == "cpu" {
+			out.Hardware.Mode = "cpu"
+		}
 	}
 
-	if a.cfg.Scanner != nil {
-		for id, p := range a.cfg.Scanner.Progress() {
-			out.Scans = append(out.Scans, statusScanJSON{id, p})
-		}
-		slices.SortFunc(out.Scans, func(x, y statusScanJSON) int { return cmp.Compare(x.LibraryID, y.LibraryID) })
-	}
+	out.Scans = a.scanStates()
 	if a.cfg.Matcher != nil {
 		e := &out.Enrichment
 		e.Done, e.Total, e.Running = a.cfg.Matcher.Progress()
+		rf := &out.RatingRefetch
+		rf.Done, rf.Total, rf.Running = a.cfg.Matcher.RefetchProgress()
 	}
 
 	if libraries == 0 {
@@ -932,22 +1080,37 @@ func (a *API) status(w http.ResponseWriter, r *http.Request) {
 	if a.TMDBKey() == "" {
 		out.Problems = append(out.Problems, problemNoTMDBKey)
 	}
-	if a.cfg.Connect != nil {
+	ad := a.address()
+	if r, ok := a.cfg.Address.(interface{ Running() bool }); ok && !r.Running() {
+		ad = address{mode: AddressUnset} // a failed switch left nothing running
+	}
+	if a.cfg.Connect != nil && !ad.active() {
+		// Not set up: Yomi Connect is not used, so nothing is a problem.
+		out.Connect = &statusConnectJSON{State: connectNotSetUp}
+	} else if a.cfg.Connect != nil {
 		st := a.cfg.Connect.Status()
 		out.Connect = &statusConnectJSON{Registered: st.Registered, Address: st.Address,
 			Hostname: a.cfg.Connect.Hostname(), LastError: st.LastError}
+		switch {
+		case st.LastError != "":
+			out.Connect.State = connectStateFailed
+		case st.Registered:
+			out.Connect.State = connectRegistered
+		default:
+			out.Connect.State = connectStarting
+		}
 		if st.LastErrorDetail != "" {
 			d := st.LastErrorDetail
 			out.Connect.LastErrorDetail = &d
 		}
 		// With a custom URL in effect the TVs reach the server through the
 		// user's own proxy; the UI shows Connect as "not used (own address)".
-		if !st.Registered && a.cfg.CustomURL == "" {
+		if !st.Registered && ad.customURL == "" {
 			out.Problems = append(out.Problems, problemConnectNotRegistered)
 		}
 		// With a custom URL the user's own proxy has the certificate; before
 		// registering there can be none.
-		if a.cfg.CustomURL == "" && st.Registered {
+		if ad.customURL == "" && st.Registered {
 			if exp := st.CertificateExpiresAt; exp != nil {
 				t := exp.UTC()
 				out.Connect.CertificateExpiresAt = &t
@@ -959,7 +1122,7 @@ func (a *API) status(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if fs, ok := a.cfg.Player.(freeSpaceChecker); ok && !fs.FreeSpaceOK() {
+	if a.transcodeDirFull() {
 		out.Problems = append(out.Problems, problemTranscodeDirFull)
 	}
 	out.OK = len(out.Problems) == 0

@@ -24,7 +24,9 @@ func (e *env) eventList() []events.Event {
 	e.t.Helper()
 	w := e.adminDo("GET", "/events", nil)
 	wantStatus(e.t, w, http.StatusOK)
-	return decodeBody[[]events.Event](e.t, w)
+	return decodeBody[struct {
+		Events []events.Event `json:"events"`
+	}](e.t, w).Events
 }
 
 // eventsOf returns the events of one kind, newest first.
@@ -76,7 +78,9 @@ func TestEventsAfterScan(t *testing.T) {
 	// limit
 	w := e.adminDo("GET", "/events?limit=1", nil)
 	wantStatus(t, w, http.StatusOK)
-	if l := decodeBody[[]events.Event](t, w); len(l) != 1 || l[0].Kind != "scan_failed" {
+	if l := decodeBody[struct {
+		Events []events.Event `json:"events"`
+	}](t, w).Events; len(l) != 1 || l[0].Kind != "scan_failed" {
 		t.Fatalf("limit=1: %+v", l)
 	}
 	w = e.adminDo("GET", "/events?limit=x", nil)

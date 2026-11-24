@@ -23,6 +23,7 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/connect"
 	"github.com/yomiwatch/yomi-server/internal/db"
 	"github.com/yomiwatch/yomi-server/internal/hw"
+	"github.com/yomiwatch/yomi-server/internal/images"
 	"github.com/yomiwatch/yomi-server/internal/play"
 	"github.com/yomiwatch/yomi-server/internal/scan"
 	"github.com/yomiwatch/yomi-server/internal/tmdb"
@@ -74,9 +75,20 @@ type fakePlayer struct {
 	// idle marks sessions as idle beyond their timeout but not reaped yet:
 	// they exist, but Alive reports false.
 	idle map[string]bool
+	// slowHook runs (outside the lock) in FreeSpaceOK and Stop, which
+	// touch the disk in the real player.
+	slowHook   func()
+	freeChecks int // calls of FreeSpaceOK
 }
 
 func (p *fakePlayer) FreeSpaceOK() bool {
+	p.mu.Lock()
+	hook := p.slowHook
+	p.freeChecks++
+	p.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return !p.diskFull
@@ -145,6 +157,12 @@ func (p *fakePlayer) Alive(id string) bool {
 
 func (p *fakePlayer) Stop(id string) {
 	p.mu.Lock()
+	hook := p.slowHook
+	p.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.stopped = append(p.stopped, id)
 	delete(p.sessions, id)
@@ -189,6 +207,8 @@ type fakeScanner struct {
 	scanned []int64
 	// scan, when set, does the scan instead (for example to add items).
 	scan func(ctx context.Context, id int64) (scan.Result, error)
+	// progress is what Progress reports.
+	progress map[int64]scan.Progress
 }
 
 func (s *fakeScanner) ScanLibrary(ctx context.Context, id int64) (scan.Result, error) {
@@ -201,7 +221,28 @@ func (s *fakeScanner) ScanLibrary(ctx context.Context, id int64) (scan.Result, e
 	}
 	return scan.Result{Added: 1}, nil
 }
-func (s *fakeScanner) Progress() map[int64]float64 { return map[int64]float64{} }
+func (s *fakeScanner) Progress() map[int64]scan.Progress {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := map[int64]scan.Progress{}
+	for k, v := range s.progress {
+		out[k] = v
+	}
+	return out
+}
+
+func (s *fakeScanner) setProgress(lib int64, p *scan.Progress) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.progress == nil {
+		s.progress = map[int64]scan.Progress{}
+	}
+	if p == nil {
+		delete(s.progress, lib)
+	} else {
+		s.progress[lib] = *p
+	}
+}
 
 type fakeMatcher struct {
 	mu            sync.Mutex
@@ -215,6 +256,31 @@ type fakeMatcher struct {
 	progRunning         bool
 	// enrichHook, when set, runs inside EnrichPending.
 	enrichHook func(ctx context.Context)
+	// refetched counts RefetchRatings calls; refetchHook, when set, runs
+	// inside it and gives its error.
+	refetched    int
+	refetchAfter []int64 // the after of each call
+	refetchHook  func(ctx context.Context, after int64, save func(int64) error) error
+}
+
+func (m *fakeMatcher) RefetchRatings(ctx context.Context, after int64, save func(int64) error) (int, error) {
+	m.mu.Lock()
+	m.refetched++
+	m.refetchAfter = append(m.refetchAfter, after)
+	hook := m.refetchHook
+	m.mu.Unlock()
+	if hook != nil {
+		return 0, hook(ctx, after, save)
+	}
+	return 0, nil
+}
+
+func (m *fakeMatcher) RefetchProgress() (int, int, bool) { return 0, 0, false }
+
+func (m *fakeMatcher) refetchCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.refetched
 }
 
 func (m *fakeMatcher) setProgress(done, total int, running bool) {
@@ -250,18 +316,6 @@ func (m *fakeMatcher) BackfillRatings(ctx context.Context, limit int) (int, erro
 func (m *fakeMatcher) Assign(ctx context.Context, itemID, tmdbID int64) error {
 	m.assigned = append(m.assigned, [2]int64{itemID, tmdbID})
 	return m.err
-}
-
-type fakeImages struct{ dir string }
-
-func (f fakeImages) Path(key string) (string, bool) {
-	for _, ext := range []string{".jpg", ".png", ".webp", ".svg"} {
-		p := filepath.Join(f.dir, key+ext)
-		if _, err := os.Stat(p); err == nil {
-			return p, true
-		}
-	}
-	return "", false
 }
 
 // --- test environment ---
@@ -305,13 +359,22 @@ type env struct {
 
 func newEnv(t *testing.T, opts ...func(*Config)) *env {
 	t.Helper()
-	d, err := db.Open(":memory:")
+	// A file, as in production: one writer connection plus read-only
+	// connections, so every test also covers which handle reads go to.
+	dbPath := filepath.Join(t.TempDir(), "yomi.db")
+	d, err := db.Open(dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { d.Close() })
+	rd, err := db.OpenReader(dbPath, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { rd.Close() })
 	c := &clock{t: time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)}
 	a := auth.New(d, c.now)
+	a.SetReader(rd)
 	// Resolved, so path checks behave the same where the temp dir is a
 	// symlink (macOS: /var -> /private/var).
 	media, err := filepath.EvalSymlinks(t.TempDir())
@@ -327,8 +390,8 @@ func newEnv(t *testing.T, opts ...func(*Config)) *env {
 		media: media, images: t.TempDir(),
 	}
 	cfg := Config{
-		DB: d, Auth: a, Player: e.player, Connect: e.connect, Scanner: e.scanner, Matcher: e.matcher,
-		Images:   fakeImages{e.images},
+		DB: d, ReadDB: rd, Auth: a, Player: e.player, Connect: e.connect, Scanner: e.scanner, Matcher: e.matcher,
+		Images:   images.New(e.images),
 		Hardware: hw.Hardware{Kind: "cpu", H264: true},
 		RetestHardware: func(ctx context.Context) hw.Hardware {
 			return hw.Hardware{Kind: "vaapi", Device: "/dev/dri/renderD128", H264: true, HEVC: true}
