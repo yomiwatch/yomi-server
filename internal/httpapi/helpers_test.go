@@ -74,9 +74,20 @@ type fakePlayer struct {
 	// idle marks sessions as idle beyond their timeout but not reaped yet:
 	// they exist, but Alive reports false.
 	idle map[string]bool
+	// slowHook runs (outside the lock) in FreeSpaceOK and Stop, which
+	// touch the disk in the real player.
+	slowHook   func()
+	freeChecks int // calls of FreeSpaceOK
 }
 
 func (p *fakePlayer) FreeSpaceOK() bool {
+	p.mu.Lock()
+	hook := p.slowHook
+	p.freeChecks++
+	p.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return !p.diskFull
@@ -144,6 +155,12 @@ func (p *fakePlayer) Alive(id string) bool {
 }
 
 func (p *fakePlayer) Stop(id string) {
+	p.mu.Lock()
+	hook := p.slowHook
+	p.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.stopped = append(p.stopped, id)

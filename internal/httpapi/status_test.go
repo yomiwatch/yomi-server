@@ -96,14 +96,17 @@ func TestStatusOKWhenAllFine(t *testing.T) {
 		t.Fatalf("status = %s", w.Body)
 	}
 
-	// Counts are cached for 5 s.
+	// Counts are cached for 5 s; after that a status answers with the
+	// cached counts at once and counts again in the background.
 	e.movie("Beta", probeH264, "")
 	if n := e.status().Counts.Movies; n != 1 {
 		t.Fatalf("movies within 5 s = %d, want the cached 1", n)
 	}
 	e.clock.add(6 * time.Second)
+	e.status()
+	e.api.Wait()
 	if n := e.status().Counts.Movies; n != 2 {
-		t.Fatalf("movies after 6 s = %d, want 2", n)
+		t.Fatalf("movies after 6 s and a refresh = %d, want 2", n)
 	}
 }
 
@@ -170,6 +173,8 @@ func TestStatusProblems(t *testing.T) {
 	t.Run("transcode folder full", func(t *testing.T) {
 		e := newEnv(t)
 		e.player.diskFull = true
+		e.status() // starts the check in the background
+		e.api.Wait()
 		if s := e.status(); s.OK || !slices.Equal(s.Problems, []string{"transcode_dir_full"}) {
 			t.Fatalf("problems %v", s.Problems)
 		}
@@ -251,6 +256,7 @@ func TestStatusWatchingStopsIdleSessions(t *testing.T) {
 	if s := e.status(); len(s.Watching) != 0 {
 		t.Fatalf("idle session still watching: %+v", s.Watching)
 	}
+	e.api.Wait() // stopping happens in the background
 	e.player.mu.Lock()
 	stopped := slices.Contains(e.player.stopped, sid)
 	e.player.mu.Unlock()
@@ -544,5 +550,51 @@ func TestScanStopDuringMatching(t *testing.T) {
 	l := e.library(e.lib)
 	if l.Scanning || l.LastScanResult["added"] != 1.0 || l.LastScanResult["error"] != nil {
 		t.Fatalf("after stopping the matching: %+v", l)
+	}
+}
+
+// TestStatusDoesNotWaitForSlowChecks: GET /status is polled every few
+// seconds, so it never waits for the file system: the free-space check of
+// the transcode folder (statfs, which can spin up a disk on Unraid) and
+// stopping an idle session (ffmpeg exit, removing its folder) happen in the
+// background, and their outcome shows in a later status.
+func TestStatusDoesNotWaitForSlowChecks(t *testing.T) {
+	e := newEnv(t)
+	_, sesTok, _ := e.tvSession()
+	item, _ := e.movie("Alpha", probeH264, "")
+	e.play(sesTok, item, 0)
+	release := make(chan struct{})
+	e.player.mu.Lock()
+	for id := range e.player.sessions {
+		e.player.idle = map[string]bool{id: true}
+	}
+	e.player.diskFull = true
+	e.player.slowHook = func() { <-release }
+	e.player.freeChecks = 0
+	e.player.mu.Unlock()
+
+	done := make(chan statusResp, 1)
+	go func() { done <- e.status() }()
+	select {
+	case s := <-done:
+		if len(s.Watching) != 0 || len(s.Problems) != 0 {
+			t.Fatalf("first status: watching %+v problems %v; want none yet", s.Watching, s.Problems)
+		}
+	case <-time.After(3 * time.Second):
+		close(release)
+		t.Fatal("GET /status waited for the free-space check or for stopping a session")
+	}
+	// While the check still runs, later polls do not start another one.
+	e.status()
+	close(release)
+	e.api.Wait()
+	if s := e.status(); !slices.Equal(s.Problems, []string{"transcode_dir_full"}) {
+		t.Fatalf("problems after the check = %v; want transcode_dir_full", s.Problems)
+	}
+	e.player.mu.Lock()
+	n := e.player.freeChecks
+	e.player.mu.Unlock()
+	if n != 1 {
+		t.Fatalf("free-space checks = %d; want 1 (cached for a while)", n)
 	}
 }

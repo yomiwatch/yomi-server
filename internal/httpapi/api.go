@@ -220,9 +220,9 @@ type API struct {
 	// matching holds the libraries whose admin scan is done and that wait
 	// for the TMDB enrichment that follows it (phase "matching").
 	matching map[int64]bool
-	// counts and countsAt cache the title counts for GET /status.
-	counts   catalog.Counts
-	countsAt time.Time
+	// counts and freeSpace cache what GET /status shows (see refreshed).
+	counts    refreshed[catalog.Counts]
+	freeSpace refreshed[bool]
 
 	// refetchCancel stops the running re-fetch of ratings (nil: none) and
 	// refetchGen counts re-fetches; see refetchRatings.

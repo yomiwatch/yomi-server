@@ -955,24 +955,24 @@ type statusJSON struct {
 // countsTTL is how long GET /status reuses the title counts.
 const countsTTL = 5 * time.Second
 
-// cachedCounts returns the catalog counts, at most countsTTL old.
+// cachedCounts returns the catalog counts, refreshed in the background
+// once they are countsTTL old.
 func (a *API) cachedCounts(ctx context.Context) (catalog.Counts, error) {
-	now := a.now()
-	a.mu.Lock()
-	if !a.countsAt.IsZero() && now.Sub(a.countsAt) < countsTTL {
-		c := a.counts
-		a.mu.Unlock()
-		return c, nil
+	c, _, err := get(a, &a.counts, ctx, countsTTL, true, a.catalog.Counts)
+	return c, err
+}
+
+// transcodeDirFull reports whether the last free-space check of the
+// transcode folder found too little space (false until the first check,
+// which runs in the background, is done).
+func (a *API) transcodeDirFull() bool {
+	fs, ok := a.cfg.Player.(freeSpaceChecker)
+	if !ok {
+		return false
 	}
-	a.mu.Unlock()
-	c, err := a.catalog.Counts(ctx)
-	if err != nil {
-		return c, err
-	}
-	a.mu.Lock()
-	a.counts, a.countsAt = c, now
-	a.mu.Unlock()
-	return c, nil
+	free, known, _ := get(a, &a.freeSpace, context.Background(), freeSpaceTTL, false,
+		func(context.Context) (bool, error) { return fs.FreeSpaceOK(), nil })
+	return known && !free
 }
 
 // watching lists the playback sessions that are still alive, oldest first.
@@ -1008,9 +1008,10 @@ func (a *API) watching(ctx context.Context) ([]watchingJSON, error) {
 		}
 		a.mu.Unlock()
 		// An idle session the player has not reaped yet is stopped now:
-		// without its record the TV could not fetch from it anyway.
+		// without its record the TV could not fetch from it anyway. In the
+		// background: stopping waits for ffmpeg and removes its folder.
 		for _, sid := range forgotten {
-			a.cfg.Player.Stop(sid)
+			a.background(func(context.Context) { a.cfg.Player.Stop(sid) })
 		}
 	}
 
@@ -1121,7 +1122,7 @@ func (a *API) status(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if fs, ok := a.cfg.Player.(freeSpaceChecker); ok && !fs.FreeSpaceOK() {
+	if a.transcodeDirFull() {
 		out.Problems = append(out.Problems, problemTranscodeDirFull)
 	}
 	out.OK = len(out.Problems) == 0
