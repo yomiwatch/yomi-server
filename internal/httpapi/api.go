@@ -241,11 +241,10 @@ type API struct {
 	counts    refreshed[catalog.Counts]
 	freeSpace refreshed[bool]
 
-	// refetchCancel stops the running re-fetch of ratings (nil: none) and
-	// refetchGen counts re-fetches; see refetchRatings.
-	refetchMu     sync.Mutex
-	refetchCancel context.CancelFunc
-	refetchGen    int
+	// ratingRefetch and metadataRefetch re-fetch the age ratings and the
+	// texts of all matched titles after the rating country or the metadata
+	// language changed.
+	ratingRefetch, metadataRefetch *refetchJob
 
 	bg sync.WaitGroup
 }
@@ -311,6 +310,7 @@ func New(cfg Config) *API {
 	}
 	a.catalog.SetReader(cfg.ReadDB)
 	a.hardwarePending, a.addr = cfg.HardwarePending, ad
+	a.ratingRefetch = newRatingRefetch(a)
 	return a
 }
 

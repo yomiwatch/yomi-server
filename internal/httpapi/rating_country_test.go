@@ -318,7 +318,9 @@ func TestRatingRefetchResumeRacesCountryChange(t *testing.T) {
 		}()
 		wg.Wait()
 		e.api.Wait()
-		var m refetchMarker
+		var m struct {
+			Country string `json:"country"`
+		}
 		json.Unmarshal([]byte(e.refetchMarker()), &m)
 		if cur := e.api.RatingCountry(); m.Country != cur {
 			t.Fatalf("round %d: marker for %q, current country %q", i, m.Country, cur)
