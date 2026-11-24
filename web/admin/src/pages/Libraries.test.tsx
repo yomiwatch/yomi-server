@@ -564,6 +564,26 @@ describe("Libraries", () => {
     expect(loads()).toBe(before + 1);
   });
 
+  it("reloads the title lists when the re-fetch of titles and descriptions ends", async () => {
+    let refetching = true;
+    routes["GET /status"] = () => [
+      200,
+      { ...idle, scans: [], metadataRefetch: { running: refetching, done: refetching ? 1 : 2, total: 2 } },
+    ];
+    start();
+    const unratedList = await screen.findByRole("region", { name: "Without age rating" });
+    expect(await within(unratedList).findByText(/De Noorderlingen/)).toBeTruthy();
+    await waitFor(() => expect(calls).toContain("GET /status"));
+    const loads = () => calls.filter((c) => c === "GET /items?unrated=true&offset=0&limit=50").length;
+    const before = loads();
+    routes["GET /items?unrated=true&offset=0&limit=50"] = () => [200, { items: [{ ...unrated[0], title: "Die Nordlichter" }], total: 1 }];
+    refetching = false;
+    await refreshStatus();
+    expect(await within(unratedList).findByText(/Die Nordlichter/)).toBeTruthy();
+    await refreshStatus();
+    expect(loads()).toBe(before + 1);
+  });
+
   it("keeps all shown titles without a rating when the list reloads", async () => {
     const many: Item[] = Array.from({ length: 80 }, (_, i) => ({ ...unrated[0], id: 1000 + i, title: `Title ${i}`, year: null }));
     const page = (offset: number, limit: number) => {

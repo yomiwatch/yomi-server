@@ -28,7 +28,12 @@ let again = false;
 let generation = 0;
 
 function busy(s: Status | undefined): boolean {
-  return (s?.scans?.length ?? 0) > 0 || s?.enrichment?.running === true || s?.ratingRefetch?.running === true;
+  return (
+    (s?.scans?.length ?? 0) > 0 ||
+    s?.enrichment?.running === true ||
+    s?.ratingRefetch?.running === true ||
+    s?.metadataRefetch?.running === true
+  );
 }
 
 function hidden(): boolean {

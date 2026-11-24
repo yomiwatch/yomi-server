@@ -268,6 +268,11 @@ export interface Settings {
   addressMode: AddressMode;
   /** ISO 3166-1 alpha-2 country whose age ratings are used (GET /rating-systems). */
   ratingCountry: string;
+  /**
+   * TMDB language of titles, descriptions and logos ("nl-NL", "en-US", …);
+   * English fills in what is missing. `language` is the admin screen's.
+   */
+  metadataLanguage: string;
   hardwareMode: HardwareMode;
   /** Effective limit. */
   maxTranscodes: number;
@@ -384,6 +389,12 @@ export interface Status {
    * only for older servers.
    */
   ratingRefetch?: { running: boolean; done: number; total: number };
+  /**
+   * The current or last round of fetching all titles and descriptions
+   * again (after the metadata language changed): done of total movies and
+   * series. Optional only for older servers.
+   */
+  metadataRefetch?: { running: boolean; done: number; total: number };
 }
 
 export type EventKind =

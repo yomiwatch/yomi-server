@@ -23,6 +23,7 @@ const baseSettings: Settings = {
   customUrlSource: "",
   addressMode: "connect",
   ratingCountry: "NL",
+  metadataLanguage: "nl-NL",
   hardwareMode: "auto",
   maxTranscodes: 2,
   maxTranscodesSource: "default",
@@ -537,6 +538,63 @@ describe("Settings save bar field errors", () => {
     await waitFor(() => expect(name.getAttribute("aria-invalid")).toBe("true"));
     expect(document.activeElement).toBe(name);
     expect(screen.getByText("Check the highlighted fields.")).toBeTruthy();
+  });
+});
+
+describe("Settings metadata language", () => {
+  const select = async () => (await screen.findByLabelText("Language of titles and descriptions")) as HTMLSelectElement;
+
+  it("shows the metadata language, not the admin screen's, with a hint", async () => {
+    settings = { ...baseSettings, language: "en-US", metadataLanguage: "de-DE" };
+    start();
+    await loaded();
+    expect((await select()).value).toBe("de-DE");
+    expect(screen.getByRole("option", { name: "German (Germany)" })).toBeTruthy();
+    expect(screen.getByRole("option", { name: "English (United States)" })).toBeTruthy();
+    expect(screen.getByRole("option", { name: "Portuguese (Brazil)" })).toBeTruthy();
+    expect(
+      screen.getByText("English is used for anything that is missing in this language. Changing it fetches all titles and descriptions again in the background."),
+    ).toBeTruthy();
+  });
+
+  it("sends only the chosen metadata language", async () => {
+    start();
+    await loaded();
+    fireEvent.change(await select(), { target: { value: "fr-FR" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(bodies["PUT /settings"]).toEqual({ metadataLanguage: "fr-FR" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Save" })).toBeNull());
+    expect((await select()).value).toBe("fr-FR");
+  });
+
+  it("keeps a stored language that is not in the list", async () => {
+    settings = { ...baseSettings, metadataLanguage: "is-IS" };
+    start();
+    await loaded();
+    expect((await select()).value).toBe("is-IS");
+  });
+
+  it("shows a refused language at the field", async () => {
+    routes["PUT /settings"] = () => [400, { error: "bad", code: "invalid_metadata_language" }];
+    start();
+    await loaded();
+    const s = await select();
+    fireEvent.change(s, { target: { value: "fr-FR" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(s.getAttribute("aria-invalid")).toBe("true"));
+    expect(screen.getByText("Choose a language from the list.")).toBeTruthy();
+  });
+
+  it("speaks Dutch", async () => {
+    setLang("nl");
+    settings = { ...baseSettings, metadataLanguage: "de-DE" };
+    start();
+    const s = (await screen.findByLabelText("Taal van titels en beschrijvingen")) as HTMLSelectElement;
+    expect(s.value).toBe("de-DE");
+    expect(screen.getByRole("option", { name: "Duits (Duitsland)" })).toBeTruthy();
+    expect(
+      screen.getByText("Wat in deze taal ontbreekt, komt in het Engels. Na een wijziging worden alle titels en beschrijvingen op de achtergrond opnieuw opgehaald."),
+    ).toBeTruthy();
   });
 });
 

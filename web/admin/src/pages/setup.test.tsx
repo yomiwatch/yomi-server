@@ -56,6 +56,7 @@ const freshSettings: Settings = {
   customUrlSource: "",
   addressMode: "unset",
   ratingCountry: "US",
+  metadataLanguage: "en-US",
   hardwareMode: "auto",
   maxTranscodes: 2,
   maxTranscodesSource: "default",

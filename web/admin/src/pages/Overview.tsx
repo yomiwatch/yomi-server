@@ -40,6 +40,7 @@ function signature(s: Status): string {
     s.scans?.map((x) => x.libraryId),
     s.enrichment?.running,
     s.ratingRefetch?.running,
+    s.metadataRefetch?.running,
     s.counts,
     s.problems,
     s.hardware?.kind,
@@ -278,14 +279,19 @@ export default function Overview() {
    */
   const enrichmentRow = (s: Status) => s.enrichment?.running === true && !(s.scans ?? []).some((x) => x.phase === "matching");
 
-  const refetchText = (s: Status) => {
-    const r = s.ratingRefetch;
-    if (!r || r.total <= 0) return "";
+  type Refetch = { running: boolean; done: number; total: number };
+  const refetchText = (r: Refetch) => {
+    if (r.total <= 0) return "";
     const n = new Intl.NumberFormat(lang());
     return t("scan.of", { done: n.format(r.done), total: n.format(r.total) });
   };
+  const refetchFraction = (r: Refetch) => (r.total > 0 ? Math.min(1, r.done / r.total) : null);
 
-  const busy = (s: Status) => (s.scans?.length ?? 0) > 0 || s.enrichment?.running === true || s.ratingRefetch?.running === true;
+  const busy = (s: Status) =>
+    (s.scans?.length ?? 0) > 0 ||
+    s.enrichment?.running === true ||
+    s.ratingRefetch?.running === true ||
+    s.metadataRefetch?.running === true;
 
   return (
     <AppPage nav="overview">
@@ -369,12 +375,11 @@ export default function Overview() {
                       value={`${s().enrichment.done}/${s().enrichment.total}`}
                     />
                   </Show>
-                  <Show when={s().ratingRefetch?.running}>
-                    <BusyRow
-                      label={t("overview.ratingRefetch")}
-                      fraction={s().ratingRefetch!.total > 0 ? Math.min(1, s().ratingRefetch!.done / s().ratingRefetch!.total) : null}
-                      value={refetchText(s())}
-                    />
+                  <Show when={s().ratingRefetch?.running && s().ratingRefetch}>
+                    {(r) => <BusyRow label={t("overview.ratingRefetch")} fraction={refetchFraction(r())} value={refetchText(r())} />}
+                  </Show>
+                  <Show when={s().metadataRefetch?.running && s().metadataRefetch}>
+                    {(r) => <BusyRow label={t("overview.metadataRefetch")} fraction={refetchFraction(r())} value={refetchText(r())} />}
                   </Show>
                 </ul>
               </section>

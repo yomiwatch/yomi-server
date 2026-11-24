@@ -20,22 +20,35 @@ import Select from "../components/Select";
 import Spinner from "../components/Spinner";
 import { hardwareName, longDate } from "../events";
 import { createAction } from "../forms";
-import { errorText, hasKey, t } from "../i18n";
+import { errorText, hasKey, lang, t } from "../i18n";
 import { countryName, useRatingSystems } from "../ratings";
 import { cachedSettings, loadSettings } from "../settings";
 import { refreshStatus, useStatus } from "../status";
 import AppPage from "./AppPage";
 
-/** The metadata languages offered (values as the server stores them). */
-const languages = [
-  { value: "nl-NL", key: "settings.languageNl" },
-  { value: "en-US", key: "settings.languageEn" },
+/**
+ * The metadata languages offered: common TMDB languages (the server takes
+ * any "xx-YY"). Their names come from Intl in the UI language.
+ */
+export const metadataLanguages = [
+  "nl-NL", "nl-BE", "en-US", "en-GB", "de-DE", "fr-FR", "es-ES", "es-MX", "it-IT", "pt-PT", "pt-BR",
+  "sv-SE", "da-DK", "no-NO", "fi-FI", "pl-PL", "cs-CZ", "hu-HU", "el-GR", "tr-TR", "ru-RU", "uk-UA",
+  "ja-JP", "ko-KR", "zh-CN", "zh-TW",
 ];
+
+/** The name of a metadata language ("German (Germany)") in the UI language, or the code. */
+export function languageName(code: string): string {
+  try {
+    return new Intl.DisplayNames([lang()], { type: "language", languageDisplay: "standard" }).of(code) ?? code;
+  } catch {
+    return code;
+  }
+}
 
 /** The PUT /settings body: only the fields that changed. */
 export interface SettingsChanges {
   serverName?: string;
-  language?: string;
+  metadataLanguage?: string;
   ratingCountry?: string;
   tmdbKey?: string;
   addressMode?: AddressMode;
@@ -57,7 +70,7 @@ export default function Settings() {
 
   // The main form.
   const [serverName, setServerNameInput] = createSignal("");
-  const [language, setLanguage] = createSignal("");
+  const [metadataLanguage, setMetadataLanguage] = createSignal("");
   const [ratingCountry, setRatingCountry] = createSignal("");
   // The rating countries offered (shared with the rating labels, ratings.ts);
   // without them the current one stays.
@@ -99,7 +112,7 @@ export default function Settings() {
   function fill(s: SettingsData) {
     setSettings(s);
     setServerNameInput(s.serverName);
-    setLanguage(s.language);
+    setMetadataLanguage(s.metadataLanguage);
     setRatingCountry(s.ratingCountry ?? "");
     setTmdbChoice(s.hasOwnTmdbKey ? "own" : "default");
     setTmdbKey("");
@@ -161,7 +174,7 @@ export default function Settings() {
   function changes(s: SettingsData): SettingsChanges | undefined {
     const c: SettingsChanges = {};
     if (serverName() !== s.serverName) c.serverName = serverName();
-    if (language() !== s.language) c.language = language();
+    if (metadataLanguage() !== s.metadataLanguage) c.metadataLanguage = metadataLanguage();
     if (ratingCountry() !== (s.ratingCountry ?? "")) c.ratingCountry = ratingCountry();
     if (!addressFromEnv()) {
       const mode = addressMode();
@@ -278,6 +291,7 @@ export default function Settings() {
     invalid_tmdb_key: "tmdbKey",
     invalid_max_transcodes: "maxTranscodes",
     invalid_custom_url: "customUrl",
+    invalid_metadata_language: "metadataLanguage",
   };
   const fieldError = (field: string) => {
     const e = save.error();
@@ -363,10 +377,11 @@ export default function Settings() {
   };
 
   const languageOptions = () => {
-    const opts = languages.map((l) => ({ value: l.value, label: t(l.key) }));
-    const cur = language();
-    if (cur && !opts.some((o) => o.value === cur)) opts.push({ value: cur, label: cur });
-    return opts;
+    const codes = [...metadataLanguages];
+    const cur = metadataLanguage();
+    if (cur && !codes.includes(cur)) codes.push(cur);
+    const collator = new Intl.Collator(lang());
+    return codes.map((c) => ({ value: c, label: languageName(c) })).sort((a, b) => collator.compare(a.label, b.label));
   };
 
   const maxHint = () => {
@@ -474,10 +489,12 @@ export default function Settings() {
                   onInput={(e) => setServerNameInput(e.currentTarget.value)}
                 />
                 <Select
-                  label={t("settings.language")}
-                  value={language()}
+                  label={t("settings.metadataLanguage")}
+                  hint={t("settings.metadataLanguageHint")}
+                  value={metadataLanguage()}
                   options={languageOptions()}
-                  onChange={setLanguage}
+                  error={fieldError("metadataLanguage")}
+                  onChange={setMetadataLanguage}
                 />
                 <Show when={ratingOptions().length > 0}>
                   <Select
