@@ -15,7 +15,6 @@ let signals: Record<string, AbortSignal | undefined>;
 
 const baseSettings: Settings = {
   serverName: "Thuisserver",
-  language: "nl-NL",
   hasOwnTmdbKey: false,
   tmdbKeySource: "builtin",
   customUrl: "",
@@ -544,8 +543,8 @@ describe("Settings save bar field errors", () => {
 describe("Settings metadata language", () => {
   const select = async () => (await screen.findByLabelText("Language of titles and descriptions")) as HTMLSelectElement;
 
-  it("shows the metadata language, not the admin screen's, with a hint", async () => {
-    settings = { ...baseSettings, language: "en-US", metadataLanguage: "de-DE" };
+  it("shows the metadata language with a hint", async () => {
+    settings = { ...baseSettings, metadataLanguage: "de-DE" };
     start();
     await loaded();
     expect((await select()).value).toBe("de-DE");

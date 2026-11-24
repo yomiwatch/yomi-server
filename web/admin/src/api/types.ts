@@ -250,7 +250,6 @@ export type AddressMode = "unset" | "connect" | "custom";
 /** GET /settings; PUT /settings. */
 export interface Settings {
   serverName: string;
-  language: string;
   hasOwnTmdbKey: boolean;
   tmdbKeySource: "own" | "connect" | "builtin" | "";
   /** The stored setting; with addressMode "custom" it is applied right away. */
@@ -270,7 +269,8 @@ export interface Settings {
   ratingCountry: string;
   /**
    * TMDB language of titles, descriptions and logos ("nl-NL", "en-US", …);
-   * English fills in what is missing. `language` is the admin screen's.
+   * English fills in what is missing. (The admin screen's language is
+   * kept per browser, not on the server.)
    */
   metadataLanguage: string;
   hardwareMode: HardwareMode;

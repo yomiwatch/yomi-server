@@ -26,7 +26,7 @@ export const fallbackMetadataLanguage = "en-US";
 const languageAliases: Record<string, string> = { nb: "no", nn: "no" };
 
 // Rating countries for a browser language whose region has no rating system.
-const languageCountries: Record<string, string> = { nl: "NL", de: "DE" };
+const languageCountries: Record<string, string> = { nl: "NL", de: "DE", fr: "FR", en: "US" };
 
 /** The browser's languages, most preferred first. */
 export function browserLanguages(): readonly string[] {
@@ -61,8 +61,8 @@ export function suggestMetadataLanguage(browser: readonly string[]): string {
 /**
  * The rating country for the browser's languages, one of `countries`: for
  * the first one that matches, its region when it has a rating system
- * ("nl-BE" → BE), else its language's country ("de-AT" → DE, "nl" → NL);
- * else US.
+ * ("nl-BE" → BE), else its language's country ("de-AT" → DE, "fr-CA" → FR,
+ * "en-AU" → US, "nl" → NL); else US.
  */
 export function suggestRatingCountry(browser: readonly string[], countries: readonly string[]): string {
   for (const tag of browser) {
