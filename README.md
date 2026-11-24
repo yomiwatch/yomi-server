@@ -417,6 +417,15 @@ keys, PINs and passwords are never logged. Paths under `/api/v1/stream/` and
 `/api/v1/subtitles/` contain a token and are redacted. The container has a health check
 (`yomi-server -healthcheck`) on the admin port.
 
+A request (admin or TV API) that takes longer than 500 ms is logged as `"msg":"slow
+request"` with its `route` (e.g. `GET /admin/api/v1/status`), `path`, `status` and `ms`;
+streams, subtitles and images are left out. `docker logs yomi-server 2>&1 | grep "slow
+request"` shows which page is slow.
+
+The database (`/config/yomi.db`) runs in WAL mode with one writer connection (migrations,
+scans, enrichment, every change) and four read-only connections for the admin pages, the
+TV catalogue and token checks, so reading never waits behind a scan that is writing.
+
 ## API overview
 
 All JSON is camelCase. Every error has the same shape:
@@ -603,8 +612,11 @@ previous result stays). `lastScanResult` is `{added, updated, removed, problems}
 - `now` is the server time (RFC 3339, UTC), so the UI shows relative times against the
   server's clock (`GET /events` has it too).
 - `counts` are playable titles for the whole server (no age limits): movies with a usable
-  file, series with at least one such episode, and such episodes (refreshed at most every
-  5 seconds).
+  file, series with at least one such episode, and such episodes (once they are 5 seconds
+  old, a status answers with them and counts again in the background).
+- `GET /status` never waits for the disk: the free space of the transcode folder is checked
+  in the background at most every 30 seconds, so `transcode_dir_full` appears (and goes
+  away) with the status after that check.
 - `watching` lists the running playback sessions (a session the TV stopped using is left
   out once it is idle beyond its timeout, and is then stopped); `title` is the movie's or episode's own
   title and `method` is as in the TV API (`remux`, `audio` or `video`).
