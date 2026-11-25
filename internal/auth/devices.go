@@ -63,6 +63,9 @@ var (
 	ErrInvalidSecretHash = errors.New("secretHash must be base64url (no padding) of a SHA-256 hash")
 	// ErrUnknownDevice: MoveDevice on a device that does not exist.
 	ErrUnknownDevice = errors.New("unknown device")
+	// ErrDeviceLocked: the device is locked to a profile and cannot move
+	// to another household.
+	ErrDeviceLocked = errors.New("device is locked to a profile")
 )
 
 // Service manages devices, pairing codes, profile sessions and PINs.
@@ -286,17 +289,68 @@ func (s *Service) MoveDevice(ctx context.Context, deviceID, householdID int64) e
 		return err
 	}
 	defer tx.Rollback()
-	res, err := tx.ExecContext(ctx, `UPDATE devices SET household_id = ? WHERE id = ?`, householdID, deviceID)
+	res, err := tx.ExecContext(ctx,
+		`UPDATE devices SET household_id = ? WHERE id = ? AND locked_profile_id IS NULL`, householdID, deviceID)
 	if err != nil {
 		return fmt.Errorf("move device: %w", err)
 	}
 	if n, _ := res.RowsAffected(); n != 1 {
-		return ErrUnknownDevice
+		var one int
+		err := tx.QueryRowContext(ctx, `SELECT 1 FROM devices WHERE id = ?`, deviceID).Scan(&one)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrUnknownDevice
+		}
+		if err != nil {
+			return fmt.Errorf("move device: %w", err)
+		}
+		return ErrDeviceLocked
 	}
 	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM session_tokens WHERE device_id = ?
 		 AND profile_id IN (SELECT id FROM profiles WHERE household_id != ?)`, deviceID, householdID); err != nil {
 		return fmt.Errorf("revoke sessions: %w", err)
+	}
+	return tx.Commit()
+}
+
+// LockDevice locks a device to one profile of its household, or unlocks it
+// (profileID 0). Session tokens of other profiles on the device are revoked
+// at once. A profile of another household is ErrUnknownProfile.
+func (s *Service) LockDevice(ctx context.Context, deviceID, profileID int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var res sql.Result
+	if profileID == 0 {
+		res, err = tx.ExecContext(ctx, `UPDATE devices SET locked_profile_id = NULL WHERE id = ?`, deviceID)
+	} else {
+		var one int
+		err := tx.QueryRowContext(ctx,
+			`SELECT 1 FROM profiles p JOIN devices d ON d.household_id = p.household_id
+			 WHERE p.id = ? AND d.id = ?`, profileID, deviceID).Scan(&one)
+		if errors.Is(err, sql.ErrNoRows) {
+			var dev int
+			if e := tx.QueryRowContext(ctx, `SELECT 1 FROM devices WHERE id = ?`, deviceID).Scan(&dev); errors.Is(e, sql.ErrNoRows) {
+				return ErrUnknownDevice
+			}
+			return ErrUnknownProfile
+		}
+		if err != nil {
+			return fmt.Errorf("look up profile: %w", err)
+		}
+		res, err = tx.ExecContext(ctx, `UPDATE devices SET locked_profile_id = ? WHERE id = ?`, profileID, deviceID)
+		if err == nil {
+			_, err = tx.ExecContext(ctx,
+				`DELETE FROM session_tokens WHERE device_id = ? AND profile_id != ?`, deviceID, profileID)
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("lock device: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return ErrUnknownDevice
 	}
 	return tx.Commit()
 }

@@ -29,6 +29,8 @@ const (
 	CodeWrongPIN = "wrong_pin"
 	// CodeTooManyPINAttempts (429): 5 wrong PINs on this device within a minute.
 	CodeTooManyPINAttempts = "too_many_pin_attempts"
+	// CodeProfileLocked (403): the device is locked to another profile.
+	CodeProfileLocked = "profile_locked"
 
 	// --- TV API: catalogue ---
 
@@ -194,6 +196,8 @@ const (
 	CodeDeviceNotFound = "device_not_found"
 	// CodeInvalidDeviceName (400): a device name must be 1 to 60 characters.
 	CodeInvalidDeviceName = "invalid_device_name"
+	// CodeDeviceLockedToProfile (409): the device is locked to a profile and cannot move to another household; unlock it first.
+	CodeDeviceLockedToProfile = "device_locked_to_profile"
 
 	// --- admin API: households ---
 

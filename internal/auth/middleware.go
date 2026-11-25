@@ -16,6 +16,12 @@ type Device struct {
 	ID          int64
 	Name        string
 	HouseholdID int64
+	// LockedProfileID is the only profile this device may use; 0: none.
+	LockedProfileID int64
+	// UserID is the user a browser device belongs to; 0: none (a TV).
+	UserID int64
+	// Kind is "tv" or "browser".
+	Kind string
 }
 
 // Profile is the profile chosen for a session.
@@ -114,8 +120,9 @@ func (s *Service) lookupDevice(ctx context.Context, raw string) (Device, error) 
 	var d Device
 	var seen int64
 	err := s.rd.QueryRowContext(ctx,
-		`SELECT id, name, household_id, last_seen FROM devices WHERE token_hash = ?`, hashToken(raw)).
-		Scan(&d.ID, &d.Name, &d.HouseholdID, &seen)
+		`SELECT id, name, household_id, kind, COALESCE(locked_profile_id, 0), COALESCE(user_id, 0), last_seen
+		 FROM devices WHERE token_hash = ?`, hashToken(raw)).
+		Scan(&d.ID, &d.Name, &d.HouseholdID, &d.Kind, &d.LockedProfileID, &d.UserID, &seen)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Device{}, ErrInvalidToken
 	}
@@ -131,13 +138,14 @@ func (s *Service) lookupSession(ctx context.Context, raw string) (Device, Profil
 	var p Profile
 	var sid, devSeen, sessSeen int64
 	err := s.rd.QueryRowContext(ctx,
-		`SELECT st.id, st.last_seen, d.id, d.name, d.household_id, d.last_seen, p.id, p.name, p.color
+		`SELECT st.id, st.last_seen, d.id, d.name, d.household_id, d.kind, COALESCE(d.locked_profile_id, 0), COALESCE(d.user_id, 0), d.last_seen, p.id, p.name, p.color
 		 FROM session_tokens st
 		 JOIN devices d ON d.id = st.device_id
 		 JOIN profiles p ON p.id = st.profile_id
-		 WHERE st.token_hash = ? AND p.household_id = d.household_id AND st.last_seen > ?`,
+		 WHERE st.token_hash = ? AND p.household_id = d.household_id AND st.last_seen > ?
+		   AND (d.locked_profile_id IS NULL OR d.locked_profile_id = p.id)`,
 		hashToken(raw), s.now().Add(-sessionIdle).Unix()).
-		Scan(&sid, &sessSeen, &d.ID, &d.Name, &d.HouseholdID, &devSeen, &p.ID, &p.Name, &p.Color)
+		Scan(&sid, &sessSeen, &d.ID, &d.Name, &d.HouseholdID, &d.Kind, &d.LockedProfileID, &d.UserID, &devSeen, &p.ID, &p.Name, &p.Color)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Device{}, Profile{}, ErrInvalidToken
 	}

@@ -88,6 +88,7 @@ func (a *API) AdminHandler() http.Handler {
 	mux.Handle("POST "+p+"/profiles", auth(a.createProfile))
 	mux.Handle("PUT "+p+"/profiles/{id}", auth(a.updateProfile))
 	mux.Handle("DELETE "+p+"/profiles/{id}", auth(a.deleteProfile))
+	mux.Handle("GET "+p+"/profiles/{id}/dependents", auth(a.profileDependentsHandler))
 	mux.Handle("PUT "+p+"/profiles/{id}/pin", auth(a.setPIN))
 	mux.Handle("DELETE "+p+"/profiles/{id}/pin", auth(a.clearPIN))
 

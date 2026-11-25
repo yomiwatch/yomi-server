@@ -200,7 +200,16 @@ func (a *API) deleteProfile(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	res, err := a.db.ExecContext(r.Context(), `DELETE FROM profiles WHERE id = ?`, id)
+	ctx := r.Context()
+	// The devices locked to the profile go with it (foreign key cascade, as
+	// do the users tied to the profile): read them first, to stop their
+	// playbacks and report their removal.
+	_, devs, err := a.profileDependents(ctx, id)
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	res, err := a.db.ExecContext(ctx, `DELETE FROM profiles WHERE id = ?`, id)
 	if err != nil {
 		a.internal(w, err)
 		return
@@ -209,7 +218,82 @@ func (a *API) deleteProfile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, apierr.CodeProfileNotFound, "profile not found")
 		return
 	}
+	for _, d := range devs {
+		// No deviceId: the device is gone (and the reference would be cleared).
+		a.event(ctx, events.Event{Kind: events.KindDeviceRemoved, Data: map[string]any{"name": d.Name}})
+		a.stopDevicePlays(d.ID, 0)
+	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+type dependentUser struct {
+	ID       int64  `json:"id"`
+	Username string `json:"username"`
+}
+
+type dependentDevice struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
+// profileDependents returns the users tied to a profile and the devices
+// locked to it: what deleting the profile deletes with it.
+func (a *API) profileDependents(ctx context.Context, id int64) ([]dependentUser, []dependentDevice, error) {
+	users := []dependentUser{}
+	rows, err := a.rd.QueryContext(ctx, `SELECT id, username FROM users WHERE profile_id = ? ORDER BY id`, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var u dependentUser
+		if err := rows.Scan(&u.ID, &u.Username); err != nil {
+			return nil, nil, err
+		}
+		users = append(users, u)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	devs := []dependentDevice{}
+	rows2, err := a.rd.QueryContext(ctx, `SELECT id, name FROM devices WHERE locked_profile_id = ? ORDER BY id`, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows2.Close()
+	for rows2.Next() {
+		var d dependentDevice
+		if err := rows2.Scan(&d.ID, &d.Name); err != nil {
+			return nil, nil, err
+		}
+		devs = append(devs, d)
+	}
+	return users, devs, rows2.Err()
+}
+
+// profileDependentsHandler: GET /admin/api/v1/profiles/{id}/dependents,
+// for the confirmation before deleting a profile.
+func (a *API) profileDependentsHandler(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	var one int
+	err := a.rd.QueryRowContext(r.Context(), `SELECT 1 FROM profiles WHERE id = ?`, id).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, apierr.CodeProfileNotFound, "profile not found")
+		return
+	}
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	users, devs, err := a.profileDependents(r.Context(), id)
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"users": users, "devices": devs})
 }
 
 func (a *API) pinError(w http.ResponseWriter, err error) {
@@ -256,12 +340,14 @@ func (a *API) clearPIN(w http.ResponseWriter, r *http.Request) {
 // --- devices ---
 
 type deviceJSON struct {
-	ID           int64     `json:"id"`
-	Name         string    `json:"name"`
-	HouseholdID  int64     `json:"householdId"`
-	CreatedAt    time.Time `json:"createdAt"`
-	LastSeen     time.Time `json:"lastSeen"`
-	Capabilities *capsJSON `json:"capabilities"`
+	ID          int64  `json:"id"`
+	Name        string `json:"name"`
+	HouseholdID int64  `json:"householdId"`
+	// LockedProfileID is the only profile the device may use; null: none.
+	LockedProfileID *int64    `json:"lockedProfileId"`
+	CreatedAt       time.Time `json:"createdAt"`
+	LastSeen        time.Time `json:"lastSeen"`
+	Capabilities    *capsJSON `json:"capabilities"`
 	// ActiveFailures is the number of failure signatures that count (as
 	// "active" in GET /devices/{id}/failures); LastFailedAt the latest
 	// failure of any signature, nil without one.
@@ -270,7 +356,7 @@ type deviceJSON struct {
 }
 
 func (a *API) adminDevices(ctx context.Context, where string, args ...any) ([]deviceJSON, error) {
-	rows, err := a.rd.QueryContext(ctx, `SELECT id, name, household_id, created_at, last_seen, capabilities_json,
+	rows, err := a.rd.QueryContext(ctx, `SELECT id, name, household_id, locked_profile_id, created_at, last_seen, capabilities_json,
 		(SELECT COUNT(*) FROM play_failures f WHERE f.device_id = devices.id AND f.count >= ?),
 		(SELECT COALESCE(MAX(f.last_failed), 0) FROM play_failures f WHERE f.device_id = devices.id)
 		FROM devices `+where+` ORDER BY id`, append([]any{failureThreshold}, args...)...)
@@ -283,10 +369,14 @@ func (a *API) adminDevices(ctx context.Context, where string, args ...any) ([]de
 		var d deviceJSON
 		var created, seen, lastFailed int64
 		var caps string
-		if err := rows.Scan(&d.ID, &d.Name, &d.HouseholdID, &created, &seen, &caps, &d.ActiveFailures, &lastFailed); err != nil {
+		var locked sql.NullInt64
+		if err := rows.Scan(&d.ID, &d.Name, &d.HouseholdID, &locked, &created, &seen, &caps, &d.ActiveFailures, &lastFailed); err != nil {
 			return nil, err
 		}
 		d.CreatedAt, d.LastSeen = time.Unix(created, 0).UTC(), time.Unix(seen, 0).UTC()
+		if locked.Valid {
+			d.LockedProfileID = &locked.Int64
+		}
 		if lastFailed > 0 {
 			t := time.Unix(lastFailed, 0).UTC()
 			d.LastFailedAt = &t
@@ -302,6 +392,40 @@ func (a *API) adminDevices(ctx context.Context, where string, args ...any) ([]de
 	return out, rows.Err()
 }
 
+// lockDevice locks (or, with 0, unlocks) a device; on failure it writes the
+// error response and returns false.
+func (a *API) lockDevice(w http.ResponseWriter, ctx context.Context, deviceID, profileID int64) bool {
+	err := a.auth.LockDevice(ctx, deviceID, profileID)
+	switch {
+	case err == nil:
+		return true
+	case errors.Is(err, auth.ErrUnknownDevice):
+		writeError(w, http.StatusNotFound, apierr.CodeDeviceNotFound, "device not found")
+	case errors.Is(err, auth.ErrUnknownProfile):
+		writeError(w, http.StatusNotFound, apierr.CodeProfileNotFound, "profile not found")
+	default:
+		a.internal(w, err)
+	}
+	return false
+}
+
+// stopDevicePlays stops the playbacks on a device whose profile is not keep
+// (keep 0: all of them).
+func (a *API) stopDevicePlays(deviceID, keep int64) {
+	a.mu.Lock()
+	var stop []string
+	for sid, rec := range a.plays {
+		if rec.deviceID == deviceID && (keep == 0 || rec.profileID != keep) {
+			stop = append(stop, sid)
+			delete(a.plays, sid)
+		}
+	}
+	a.mu.Unlock()
+	for _, sid := range stop {
+		a.cfg.Player.Stop(sid)
+	}
+}
+
 func (a *API) listDevices(w http.ResponseWriter, r *http.Request) {
 	ds, err := a.adminDevices(r.Context(), "")
 	if err != nil {
@@ -311,9 +435,12 @@ func (a *API) listDevices(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, ds)
 }
 
-// updateDevice: PUT /admin/api/v1/devices/{id} {name?, householdId?}.
+// updateDevice: PUT /admin/api/v1/devices/{id} {name?, householdId?, lockedProfileId?}.
 // Moving a TV to another household ends its sessions of profiles of the old
-// household at once; it keeps its device token.
+// household at once; it keeps its device token. A device locked to a
+// profile cannot move (unlock it first). lockedProfileId locks the device
+// to a profile of its household (ending the sessions of other profiles),
+// null unlocks it.
 func (a *API) updateDevice(w http.ResponseWriter, r *http.Request) {
 	id, ok := a.deviceExists(w, r)
 	if !ok {
@@ -322,11 +449,25 @@ func (a *API) updateDevice(w http.ResponseWriter, r *http.Request) {
 	var b struct {
 		Name        *string `json:"name"`
 		HouseholdID *int64  `json:"householdId"`
+		// LockedProfileID: absent = unchanged, null = unlock.
+		LockedProfileID json.RawMessage `json:"lockedProfileId"`
 	}
 	if !decode(w, r, &b) {
 		return
 	}
 	ctx := r.Context()
+	var lock *int64 // nil: unchanged; 0: unlock
+	if len(b.LockedProfileID) > 0 {
+		var v *int64
+		if err := json.Unmarshal(b.LockedProfileID, &v); err != nil || (v != nil && *v <= 0) {
+			writeError(w, http.StatusBadRequest, apierr.CodeInvalidJSON, "lockedProfileId must be a profile id or null")
+			return
+		}
+		lock = new(int64)
+		if v != nil {
+			*lock = *v
+		}
+	}
 	if b.Name != nil {
 		n := strings.TrimSpace(*b.Name)
 		if n == "" || utf8.RuneCountInString(n) > maxDeviceNameRunes {
@@ -346,17 +487,30 @@ func (a *API) updateDevice(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if lock != nil && *lock == 0 && !a.lockDevice(w, ctx, id, 0) {
+		return
+	}
 	if b.HouseholdID != nil {
 		err := a.auth.MoveDevice(ctx, id, *b.HouseholdID)
-		if errors.Is(err, auth.ErrUnknownDevice) {
+		switch {
+		case errors.Is(err, auth.ErrUnknownDevice):
 			writeError(w, http.StatusNotFound, apierr.CodeDeviceNotFound, "device not found")
 			return
-		}
-		if err != nil {
+		case errors.Is(err, auth.ErrDeviceLocked):
+			writeError(w, http.StatusConflict, apierr.CodeDeviceLockedToProfile,
+				"the device is locked to a profile; unlock it before moving it")
+			return
+		case err != nil:
 			a.internal(w, err)
 			return
 		}
 		a.stopDisallowedPlays(ctx)
+	}
+	if lock != nil && *lock != 0 {
+		if !a.lockDevice(w, ctx, id, *lock) {
+			return
+		}
+		a.stopDevicePlays(id, *lock)
 	}
 	ds, err := a.adminDevices(ctx, "WHERE id = ?", id)
 	if err != nil {
@@ -442,18 +596,7 @@ func (a *API) deleteDevice(w http.ResponseWriter, r *http.Request) {
 		// No deviceId: the device is gone (and the reference would be cleared).
 		a.event(r.Context(), events.Event{Kind: events.KindDeviceRemoved, Data: map[string]any{"name": name}})
 	}
-	a.mu.Lock()
-	var stop []string
-	for sid, rec := range a.plays {
-		if rec.deviceID == id {
-			stop = append(stop, sid)
-			delete(a.plays, sid)
-		}
-	}
-	a.mu.Unlock()
-	for _, sid := range stop {
-		a.cfg.Player.Stop(sid)
-	}
+	a.stopDevicePlays(id, 0)
 	w.WriteHeader(http.StatusNoContent)
 }
 

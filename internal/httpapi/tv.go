@@ -134,9 +134,11 @@ type profileJSON struct {
 }
 
 // profiles returns the profiles of a household, as the TV sees them.
-func (a *API) profiles(ctx context.Context, householdID int64) ([]profileJSON, error) {
+// A device locked to a profile sees only that profile (lockedID != 0); a
+// lock never falls back to the whole household.
+func (a *API) profiles(ctx context.Context, householdID, lockedID int64) ([]profileJSON, error) {
 	rows, err := a.rd.QueryContext(ctx, `SELECT id, name, color, pin_hash IS NOT NULL, max_age FROM profiles
-		WHERE household_id = ? ORDER BY id`, householdID)
+		WHERE household_id = ? AND (? = 0 OR id = ?) ORDER BY id`, householdID, lockedID, lockedID)
 	if err != nil {
 		return nil, err
 	}
@@ -168,7 +170,7 @@ func (a *API) serverName(ctx context.Context) string {
 // household.
 func (a *API) serverInfo(w http.ResponseWriter, r *http.Request) {
 	d, _ := auth.DeviceFromContext(r.Context())
-	ps, err := a.profiles(r.Context(), d.HouseholdID)
+	ps, err := a.profiles(r.Context(), d.HouseholdID, d.LockedProfileID)
 	if err != nil {
 		a.internal(w, err)
 		return
@@ -196,6 +198,8 @@ func (a *API) selectProfile(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, auth.ErrUnknownProfile):
 		writeError(w, http.StatusNotFound, apierr.CodeProfileNotFound, err.Error())
+	case errors.Is(err, auth.ErrProfileLocked):
+		writeError(w, http.StatusForbidden, apierr.CodeProfileLocked, err.Error())
 	case errors.Is(err, auth.ErrWrongPIN):
 		if errors.Is(err, auth.ErrPINLocked) {
 			// Someone keeps entering wrong PINs: tell the administrators.

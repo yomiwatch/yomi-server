@@ -694,16 +694,17 @@ internal_error`.
 | `GET /households` | | `200 [{id, name, profileCount, deviceCount, libraryIds}]` | households; `libraryIds` are the libraries the household's TVs and profiles can see |
 | `POST /households` | `{name, libraryIds?}` | `201 {id, name, libraryIds}` | add a household (name 1-40 characters); `libraryIds` absent: every library **Errors:** `400 invalid_household_name`, `404 library_not_found` |
 | `PUT /households/{id}` | `{name, libraryIds?}` | `200 {id, name, profileCount, deviceCount, libraryIds}` | rename a household; `libraryIds` (when present) replaces the libraries it can see (titles of other libraries disappear from its TVs and its playback stops) **Errors:** `404 household_not_found`, `400 invalid_household_name`, `404 library_not_found` |
-| `DELETE /households/{id}` | | `204` | remove an empty household; its pending pairing codes are dropped **Errors:** `404 household_not_found`, `409 household_not_empty`, `409 last_household` |
+| `DELETE /households/{id}` | | `204` | remove a household without profiles or TVs; its pending pairing codes are dropped (users and invitations of the household go with it) **Errors:** `404 household_not_found`, `409 household_not_empty`, `409 last_household` |
 | `GET /profiles` | | `200 [{id, name, color, hasPin, householdId, maxAge}]` | profiles |
 | `POST /profiles` | `{name, color?, householdId?, maxAge?, pin?}` | `201 {id, name, color, hasPin, householdId, maxAge}` | add a profile (optional `pin`: 4 digits); `color` is a colour key (default `amber`); `householdId` is required when there is more than one household (`400 household_required`); `maxAge` is an age of [Age ratings](#age-ratings) other than `0` and `18` (`6`, `7`, `8`, `9`, `10`, `12`, `13`, `14`, `15`, `16`, `17`) or `null` (no limit) **Errors:** `400 profile_name_required`, `400 invalid_profile_name`, `400 invalid_color`, `400 invalid_max_age`, `400 invalid_pin`, `400 household_required`, `404 household_not_found` |
 | `PUT /profiles/{id}` | `{name?, color?, householdId?, maxAge?}` | `204` | change a profile; absent fields stay; `maxAge: null` removes the limit; changing `householdId` signs the profile out on TVs of other households; playback that is no longer allowed stops **Errors:** `404 profile_not_found`, `400 invalid_profile_name`, `400 invalid_color`, `400 invalid_max_age`, `404 household_not_found` |
-| `DELETE /profiles/{id}` | | `204` | remove a profile **Errors:** `404 profile_not_found` |
+| `DELETE /profiles/{id}` | | `204` | remove a profile; the devices locked to it and the users tied to it are removed with it (see `/dependents`), and playback on those devices stops **Errors:** `404 profile_not_found` |
+| `GET /profiles/{id}/dependents` | | `200 {users: [{id, username}], devices: [{id, name}]}` | what deleting the profile deletes too: the users tied to it and the devices locked to it, for the confirmation **Errors:** `404 profile_not_found` |
 | `PUT /profiles/{id}/pin` | `{pin}` | `204` | set the PIN (exactly 4 digits) **Errors:** `404 profile_not_found`, `400 invalid_pin` |
 | `DELETE /profiles/{id}/pin` | | `204` | clear the PIN **Errors:** `404 profile_not_found` |
-| `GET /devices` | | `200 [{id, name, householdId, createdAt, lastSeen, capabilities, activeFailures, lastFailedAt}]` | paired TVs; `activeFailures` is the number of playback failures that count (the `active` ones of `GET /devices/{id}/failures`), `lastFailedAt` the latest failure of any kind (`null` without one, and also when all failures were recorded before schema version 3, which had no time) |
+| `GET /devices` | | `200 [{id, name, householdId, lockedProfileId, createdAt, lastSeen, capabilities, activeFailures, lastFailedAt}]` | paired TVs; `lockedProfileId` is the only profile the device may use (`null`: none; a locked device lists and accepts only that profile, which still asks its PIN); `activeFailures` is the number of playback failures that count (the `active` ones of `GET /devices/{id}/failures`), `lastFailedAt` the latest failure of any kind (`null` without one, and also when all failures were recorded before schema version 3, which had no time) |
 | `POST /devices/claim` | `{code, householdId?}` | `200 {source: "local"\|"connect"}` | pair a TV by its code; it joins the chosen household (`householdId` is required when there is more than one); a local code is approved here, otherwise the code is claimed at Yomi Connect **Errors:** `400 household_required`, `404 household_not_found`, `404 pairing_code_unknown`, `404 pairing_code_expired`, `409 pairing_code_used`, `503 connect_not_registered`, `503 connect_no_address`, `502 connect_unreachable`, `429 rate_limited` |
-| `PUT /devices/{id}` | `{name?, householdId?}` | `200` (the device) | rename a TV (1-60 characters) or move it to another household; sessions of profiles of the old household end at once **Errors:** `404 device_not_found`, `400 invalid_device_name`, `404 household_not_found` |
+| `PUT /devices/{id}` | `{name?, householdId?, lockedProfileId?}` | `200` (the device) | rename a TV (1-60 characters), move it to another household (sessions of profiles of the old household end at once), or lock it to a profile of its household (`lockedProfileId`; sessions of other profiles end at once; `null` unlocks) **Errors:** `404 device_not_found`, `400 invalid_device_name`, `404 household_not_found`, `404 profile_not_found`, `409 device_locked_to_profile` (moving a locked device) |
 | `DELETE /devices/{id}` | | `204` | remove a TV |
 | `GET /devices/{id}/failures` | | `200 [{signature, count, lastFailedAt, active}]` | playback failures **Errors:** `404 device_not_found` |
 | `DELETE /devices/{id}/failures` | | `204` | clear a device's failures **Errors:** `404 device_not_found` |
@@ -862,6 +863,7 @@ TV API:
 | `profile_not_found` | 404 | the profile does not exist |
 | `wrong_pin` | 403 | PIN missing or incorrect |
 | `too_many_pin_attempts` | 429 | 5 wrong PINs on this device within a minute, or the profile is locked on this device after repeated wrong PINs |
+| `profile_locked` | 403 | the device is locked to another profile |
 | `item_not_found` | 404 | the item does not exist (for `POST /play`: or has no playable file) |
 | `invalid_query` | 400 | invalid `kind`, `filter` or `sort` |
 | `invalid_paging` | 400 | `offset` or `limit` is not a non-negative number |
@@ -943,6 +945,7 @@ Admin API:
 | `connect_unreachable` | 502 | Yomi Connect is unreachable or returned an unexpected error |
 | `device_not_found` | 404 | the device does not exist |
 | `invalid_device_name` | 400 | a device name must have 1 to 60 characters |
+| `device_locked_to_profile` | 409 | the device is locked to a profile and cannot move to another household; unlock it first |
 | `household_not_found` | 404 | the household does not exist |
 | `household_not_empty` | 409 | the household still has profiles or devices; move or remove them first |
 | `last_household` | 409 | the last household cannot be deleted |

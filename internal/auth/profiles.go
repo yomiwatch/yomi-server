@@ -28,6 +28,8 @@ var (
 	// ErrUnknownProfile: profile does not exist (or, for SelectProfile,
 	// belongs to another household than the device).
 	ErrUnknownProfile = errors.New("unknown profile")
+	// ErrProfileLocked: the device is locked to another profile.
+	ErrProfileLocked = errors.New("this device is locked to another profile")
 	// ErrInvalidPIN: a PIN consists of exactly 4 digits.
 	ErrInvalidPIN = errors.New("PIN must be 4 digits")
 	// ErrPINLocked: a wrong PIN that locked the profile on this device for
@@ -106,7 +108,9 @@ func (s *Service) ClearPIN(ctx context.Context, profileID int64) error {
 // row lock the profile on that device for longer (see pinLockFor; the
 // locking attempt returns ErrPINLocked), also across restarts; the right
 // PIN or a new PIN resets the count. A profile of another household than
-// the device is treated as unknown.
+// the device is treated as unknown. A device locked to a profile refuses
+// every other profile with ErrProfileLocked; the PIN of the locked profile
+// is still asked.
 func (s *Service) SelectProfile(ctx context.Context, deviceID, profileID int64, pin string) (string, error) {
 	key := strconv.FormatInt(deviceID, 10)
 	// Reserve the attempt before the (slow) derivation, so concurrent
@@ -118,14 +122,19 @@ func (s *Service) SelectProfile(ctx context.Context, deviceID, profileID int64, 
 	defer func() { s.pinFailures.finish(key, failed, s.now()) }()
 
 	var hash, salt []byte
+	var locked int64
 	err := s.db.QueryRowContext(ctx,
-		`SELECT p.pin_hash, p.pin_salt FROM profiles p JOIN devices d ON d.household_id = p.household_id
-		 WHERE p.id = ? AND d.id = ?`, profileID, deviceID).Scan(&hash, &salt)
+		`SELECT p.pin_hash, p.pin_salt, COALESCE(d.locked_profile_id, 0)
+		 FROM profiles p JOIN devices d ON d.household_id = p.household_id
+		 WHERE p.id = ? AND d.id = ?`, profileID, deviceID).Scan(&hash, &salt, &locked)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrUnknownProfile
 	}
 	if err != nil {
 		return "", fmt.Errorf("look up profile: %w", err)
+	}
+	if locked != 0 && locked != profileID {
+		return "", ErrProfileLocked
 	}
 	if hash != nil {
 		var failures int
