@@ -172,6 +172,12 @@ func (a *API) updateProfile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if b.HouseholdID != nil {
+		if err := a.auth.MoveProfile(r.Context(), id, *b.HouseholdID); err != nil {
+			a.pinError(w, err) // maps ErrUnknownProfile to 404
+			return
+		}
+	}
 	res, err := a.db.ExecContext(r.Context(), `UPDATE profiles SET name = COALESCE(?, name), color = COALESCE(?, color),
 		max_age = CASE WHEN ? THEN ? ELSE max_age END
 		WHERE id = ?`, b.Name, b.Color, b.MaxAge != nil, b.maxAge, id)
@@ -182,12 +188,6 @@ func (a *API) updateProfile(w http.ResponseWriter, r *http.Request) {
 	if n, _ := res.RowsAffected(); n == 0 {
 		writeError(w, http.StatusNotFound, apierr.CodeProfileNotFound, "profile not found")
 		return
-	}
-	if b.HouseholdID != nil {
-		if err := a.auth.MoveProfile(r.Context(), id, *b.HouseholdID); err != nil {
-			a.pinError(w, err) // maps ErrUnknownProfile to 404
-			return
-		}
 	}
 	if b.HouseholdID != nil || b.MaxAge != nil {
 		a.stopDisallowedPlays(r.Context())
@@ -302,6 +302,9 @@ func (a *API) pinError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, apierr.CodeInvalidPIN, err.Error())
 	case errors.Is(err, auth.ErrUnknownProfile):
 		writeError(w, http.StatusNotFound, apierr.CodeProfileNotFound, "profile not found")
+	case errors.Is(err, auth.ErrProfileHasDependents):
+		writeError(w, http.StatusConflict, apierr.CodeProfileHasDependents,
+			"a device is locked to the profile or a user is tied to it; remove or unlock them first")
 	default:
 		a.internal(w, err)
 	}
@@ -392,23 +395,6 @@ func (a *API) adminDevices(ctx context.Context, where string, args ...any) ([]de
 	return out, rows.Err()
 }
 
-// lockDevice locks (or, with 0, unlocks) a device; on failure it writes the
-// error response and returns false.
-func (a *API) lockDevice(w http.ResponseWriter, ctx context.Context, deviceID, profileID int64) bool {
-	err := a.auth.LockDevice(ctx, deviceID, profileID)
-	switch {
-	case err == nil:
-		return true
-	case errors.Is(err, auth.ErrUnknownDevice):
-		writeError(w, http.StatusNotFound, apierr.CodeDeviceNotFound, "device not found")
-	case errors.Is(err, auth.ErrUnknownProfile):
-		writeError(w, http.StatusNotFound, apierr.CodeProfileNotFound, "profile not found")
-	default:
-		a.internal(w, err)
-	}
-	return false
-}
-
 // stopDevicePlays stops the playbacks on a device whose profile is not keep
 // (keep 0: all of them).
 func (a *API) stopDevicePlays(deviceID, keep int64) {
@@ -481,35 +467,26 @@ func (a *API) updateDevice(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if b.Name != nil {
-		if _, err := a.db.ExecContext(ctx, `UPDATE devices SET name = ? WHERE id = ?`, *b.Name, id); err != nil {
-			a.internal(w, err)
-			return
-		}
-	}
-	if lock != nil && *lock == 0 && !a.lockDevice(w, ctx, id, 0) {
+	u := auth.DeviceUpdate{Name: b.Name, HouseholdID: b.HouseholdID, LockedProfileID: lock}
+	switch err := a.auth.UpdateDevice(ctx, id, u); {
+	case errors.Is(err, auth.ErrUnknownDevice):
+		writeError(w, http.StatusNotFound, apierr.CodeDeviceNotFound, "device not found")
+		return
+	case errors.Is(err, auth.ErrUnknownProfile):
+		writeError(w, http.StatusNotFound, apierr.CodeProfileNotFound, "profile not found")
+		return
+	case errors.Is(err, auth.ErrDeviceLocked):
+		writeError(w, http.StatusConflict, apierr.CodeDeviceLockedToProfile,
+			"the device is locked to a profile; unlock it before moving it")
+		return
+	case err != nil:
+		a.internal(w, err)
 		return
 	}
 	if b.HouseholdID != nil {
-		err := a.auth.MoveDevice(ctx, id, *b.HouseholdID)
-		switch {
-		case errors.Is(err, auth.ErrUnknownDevice):
-			writeError(w, http.StatusNotFound, apierr.CodeDeviceNotFound, "device not found")
-			return
-		case errors.Is(err, auth.ErrDeviceLocked):
-			writeError(w, http.StatusConflict, apierr.CodeDeviceLockedToProfile,
-				"the device is locked to a profile; unlock it before moving it")
-			return
-		case err != nil:
-			a.internal(w, err)
-			return
-		}
 		a.stopDisallowedPlays(ctx)
 	}
 	if lock != nil && *lock != 0 {
-		if !a.lockDevice(w, ctx, id, *lock) {
-			return
-		}
 		a.stopDevicePlays(id, *lock)
 	}
 	ds, err := a.adminDevices(ctx, "WHERE id = ?", id)

@@ -170,3 +170,101 @@ func TestDeleteEmptyHouseholdWithUsers(t *testing.T) {
 		t.Fatalf("leftover users/invitations = %d, %v", n, err)
 	}
 }
+
+func TestMoveProfileWithLockedDeviceRefused(t *testing.T) {
+	e := newEnv(t)
+	h2 := e.household("Other")
+	tok := e.pairIn("TV", 1)
+	a := e.profile("A")
+	wantStatus(t, e.lock(e.deviceID(tok), a), 200)
+	w := e.adminDo("PUT", "/profiles/"+itoa(a), map[string]any{"name": "Renamed", "householdId": h2})
+	wantStatus(t, w, http.StatusConflict)
+	wantError(t, w, "profile_has_dependents")
+	var hh int64
+	var name string
+	if err := e.db.QueryRow(`SELECT household_id, name FROM profiles WHERE id = ?`, a).Scan(&hh, &name); err != nil || hh != 1 || name != "A" {
+		t.Fatalf("profile = %d %q, %v; want unchanged", hh, name, err)
+	}
+	// Same household is no move; unlocking makes a move possible.
+	wantStatus(t, e.adminDo("PUT", "/profiles/"+itoa(a), map[string]any{"householdId": 1}), 204)
+	wantStatus(t, e.lock(e.deviceID(tok), 0), 200)
+	wantStatus(t, e.adminDo("PUT", "/profiles/"+itoa(a), map[string]any{"householdId": h2}), 204)
+}
+
+func TestMoveProfileWithProfileUserRefused(t *testing.T) {
+	e := newEnv(t)
+	h2 := e.household("Other")
+	a := e.profile("A")
+	e.addUser("anna", 1, a)
+	w := e.adminDo("PUT", "/profiles/"+itoa(a), map[string]any{"householdId": h2})
+	wantStatus(t, w, http.StatusConflict)
+	wantError(t, w, "profile_has_dependents")
+}
+
+func TestUpdateDeviceIsAtomic(t *testing.T) {
+	e := newEnv(t)
+	h2 := e.household("Other")
+	tok := e.pairIn("TV", 1)
+	id := e.deviceID(tok)
+	e.profile("A")
+	foreign := e.profileIn("F", 1) // in household 1, not in h2
+	w := e.adminDo("PUT", "/devices/"+itoa(id), map[string]any{"name": "New", "householdId": h2, "lockedProfileId": foreign})
+	wantStatus(t, w, http.StatusNotFound)
+	wantError(t, w, "profile_not_found")
+	for _, d := range e.devices() {
+		if d.ID == id && (d.HouseholdID != 1 || d.Name != "TV") {
+			t.Fatalf("device = %+v, want unchanged", d)
+		}
+	}
+	// A locked device renamed and "moved" to its own household: no 409.
+	wantStatus(t, e.lock(id, foreign), 200)
+	wantStatus(t, e.adminDo("PUT", "/devices/"+itoa(id), map[string]any{"name": "Same", "householdId": 1}), 200)
+	// A refused move does not rename.
+	w = e.adminDo("PUT", "/devices/"+itoa(id), map[string]any{"name": "Nope", "householdId": h2})
+	wantStatus(t, w, http.StatusConflict)
+	for _, d := range e.devices() {
+		if d.ID == id && d.Name != "Same" {
+			t.Fatalf("name = %q, want Same", d.Name)
+		}
+	}
+	// Unlock and move together works.
+	wantStatus(t, e.adminDo("PUT", "/devices/"+itoa(id), map[string]any{"householdId": h2, "lockedProfileId": nil}), 200)
+	if e.deviceHousehold(id) != h2 {
+		t.Fatal("device not moved")
+	}
+}
+
+func TestLockingStopsPlaysOfOtherProfiles(t *testing.T) {
+	e := newEnv(t)
+	tok := e.pair("TV")
+	a, b := e.profile("A"), e.profile("B")
+	item, _ := e.movie("Alpha", probeH264, "")
+	// A play of the locked profile goes on ...
+	pa := e.play(e.selectProfile(tok, a), item, 0)
+	wantStatus(t, e.lock(e.deviceID(tok), a), 200)
+	if len(e.player.stopped) != 0 {
+		t.Fatalf("stopped = %v, want none (%s is the locked profile's)", e.player.stopped, pa.SessionID)
+	}
+	// ... one of another profile stops when the lock is set.
+	wantStatus(t, e.lock(e.deviceID(tok), 0), 200)
+	pb := e.play(e.selectProfile(tok, b), item, 0)
+	e.player.stopped = nil
+	wantStatus(t, e.lock(e.deviceID(tok), a), 200)
+	if len(e.player.stopped) != 1 || e.player.stopped[0] != pb.SessionID {
+		t.Fatalf("stopped = %v, want [%s]", e.player.stopped, pb.SessionID)
+	}
+}
+
+func TestDeleteProfileStopsLockedDevicePlays(t *testing.T) {
+	e := newEnv(t)
+	tok := e.pair("TV")
+	a := e.profile("A")
+	sess := e.selectProfile(tok, a)
+	item, _ := e.movie("Alpha", probeH264, "")
+	p := e.play(sess, item, 0)
+	wantStatus(t, e.lock(e.deviceID(tok), a), 200)
+	wantStatus(t, e.adminDo("DELETE", "/profiles/"+itoa(a), nil), http.StatusNoContent)
+	if len(e.player.stopped) != 1 || e.player.stopped[0] != p.SessionID {
+		t.Fatalf("stopped = %v, want [%s]", e.player.stopped, p.SessionID)
+	}
+}

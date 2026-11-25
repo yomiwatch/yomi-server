@@ -30,6 +30,9 @@ var (
 	ErrUnknownProfile = errors.New("unknown profile")
 	// ErrProfileLocked: the device is locked to another profile.
 	ErrProfileLocked = errors.New("this device is locked to another profile")
+	// ErrProfileHasDependents: the profile has a device locked to it or a
+	// user tied to it, so it cannot move to another household.
+	ErrProfileHasDependents = errors.New("a device is locked to the profile or a user is tied to it")
 	// ErrInvalidPIN: a PIN consists of exactly 4 digits.
 	ErrInvalidPIN = errors.New("PIN must be 4 digits")
 	// ErrPINLocked: a wrong PIN that locked the profile on this device for
@@ -195,7 +198,8 @@ func (s *Service) SelectProfile(ctx context.Context, deviceID, profileID int64, 
 	return token, nil
 }
 
-// MoveProfile moves a profile to householdID and revokes its session tokens
+// MoveProfile moves a profile to householdID (ErrProfileHasDependents while
+// a device is locked to it or a user is tied to it) and revokes its session tokens
 // on devices outside that household at once.
 func (s *Service) MoveProfile(ctx context.Context, profileID, householdID int64) error {
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -203,12 +207,24 @@ func (s *Service) MoveProfile(ctx context.Context, profileID, householdID int64)
 		return err
 	}
 	defer tx.Rollback()
-	res, err := tx.ExecContext(ctx, `UPDATE profiles SET household_id = ? WHERE id = ?`, householdID, profileID)
+	res, err := tx.ExecContext(ctx,
+		`UPDATE profiles SET household_id = ? WHERE id = ? AND (household_id = ?
+		 OR (NOT EXISTS (SELECT 1 FROM devices WHERE locked_profile_id = profiles.id)
+		     AND NOT EXISTS (SELECT 1 FROM users WHERE profile_id = profiles.id)))`,
+		householdID, profileID, householdID)
 	if err != nil {
 		return fmt.Errorf("move profile: %w", err)
 	}
 	if n, _ := res.RowsAffected(); n != 1 {
-		return ErrUnknownProfile
+		var one int
+		err := tx.QueryRowContext(ctx, `SELECT 1 FROM profiles WHERE id = ?`, profileID).Scan(&one)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrUnknownProfile
+		}
+		if err != nil {
+			return fmt.Errorf("move profile: %w", err)
+		}
+		return ErrProfileHasDependents
 	}
 	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM session_tokens WHERE profile_id = ?

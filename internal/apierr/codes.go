@@ -171,6 +171,8 @@ const (
 	CodeProfileNameRequired = "profile_name_required"
 	// CodeInvalidProfileName (400): name must be 1 to 64 characters.
 	CodeInvalidProfileName = "invalid_profile_name"
+	// CodeProfileHasDependents (409): a device is locked to the profile or a user is tied to it, so it cannot move to another household.
+	CodeProfileHasDependents = "profile_has_dependents"
 	// CodeInvalidColor (400): colour must be one of the eight colour keys.
 	CodeInvalidColor = "invalid_color"
 	// CodeInvalidMaxAge (400): maxAge must be an age of GET /rating-systems (not 0 or 18) or null.

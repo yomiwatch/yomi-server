@@ -697,7 +697,7 @@ internal_error`.
 | `DELETE /households/{id}` | | `204` | remove a household without profiles or TVs; its pending pairing codes are dropped (users and invitations of the household go with it) **Errors:** `404 household_not_found`, `409 household_not_empty`, `409 last_household` |
 | `GET /profiles` | | `200 [{id, name, color, hasPin, householdId, maxAge}]` | profiles |
 | `POST /profiles` | `{name, color?, householdId?, maxAge?, pin?}` | `201 {id, name, color, hasPin, householdId, maxAge}` | add a profile (optional `pin`: 4 digits); `color` is a colour key (default `amber`); `householdId` is required when there is more than one household (`400 household_required`); `maxAge` is an age of [Age ratings](#age-ratings) other than `0` and `18` (`6`, `7`, `8`, `9`, `10`, `12`, `13`, `14`, `15`, `16`, `17`) or `null` (no limit) **Errors:** `400 profile_name_required`, `400 invalid_profile_name`, `400 invalid_color`, `400 invalid_max_age`, `400 invalid_pin`, `400 household_required`, `404 household_not_found` |
-| `PUT /profiles/{id}` | `{name?, color?, householdId?, maxAge?}` | `204` | change a profile; absent fields stay; `maxAge: null` removes the limit; changing `householdId` signs the profile out on TVs of other households; playback that is no longer allowed stops **Errors:** `404 profile_not_found`, `400 invalid_profile_name`, `400 invalid_color`, `400 invalid_max_age`, `404 household_not_found` |
+| `PUT /profiles/{id}` | `{name?, color?, householdId?, maxAge?}` | `204` | change a profile; absent fields stay; `maxAge: null` removes the limit; changing `householdId` signs the profile out on TVs of other households; playback that is no longer allowed stops **Errors:** `404 profile_not_found`, `400 invalid_profile_name`, `400 invalid_color`, `400 invalid_max_age`, `404 household_not_found`, `409 profile_has_dependents` (moving a profile that has a locked device or a tied user) |
 | `DELETE /profiles/{id}` | | `204` | remove a profile; the devices locked to it and the users tied to it are removed with it (see `/dependents`), and playback on those devices stops **Errors:** `404 profile_not_found` |
 | `GET /profiles/{id}/dependents` | | `200 {users: [{id, username}], devices: [{id, name}]}` | what deleting the profile deletes too: the users tied to it and the devices locked to it, for the confirmation **Errors:** `404 profile_not_found` |
 | `PUT /profiles/{id}/pin` | `{pin}` | `204` | set the PIN (exactly 4 digits) **Errors:** `404 profile_not_found`, `400 invalid_pin` |
@@ -937,6 +937,7 @@ Admin API:
 | `invalid_max_age` | 400 | `maxAge` must be an age of `GET /rating-systems` other than `0` and `18`, or `null` (no limit) |
 | `invalid_pin` | 400 | a PIN must be exactly 4 digits |
 | `profile_not_found` | 404 | the profile does not exist |
+| `profile_has_dependents` | 409 | a device is locked to the profile or a user is tied to it, so the profile cannot move to another household |
 | `pairing_code_unknown` | 404 | the code is unknown here and at Yomi Connect (or has expired locally) |
 | `pairing_code_expired` | 404 | the code has expired at Yomi Connect |
 | `pairing_code_used` | 409 | the code has already been used |
