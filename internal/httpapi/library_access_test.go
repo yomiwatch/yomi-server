@@ -54,6 +54,7 @@ func TestPlayHiddenLibrary404(t *testing.T) {
 	e.hideLibrary(e.lib)
 	w := e.do(e.tv, "POST", "/api/v1/play", map[string]any{"itemId": m, "startSeconds": 0}, withBearer(sesTok))
 	wantStatus(t, w, http.StatusNotFound)
+	wantError(t, w, "item_not_found")
 	if e.player.startCount() != 0 {
 		t.Fatal("a title of a hidden library was started")
 	}
@@ -114,13 +115,13 @@ func TestRemovingLibraryStopsPlay(t *testing.T) {
 func TestHouseholdLibraryIDsValidated(t *testing.T) {
 	e := newEnv(t)
 	w := e.adminDo("PUT", "/households/1", map[string]any{"name": "Home", "libraryIds": []int64{e.lib, 9999}})
-	wantStatus(t, w, http.StatusBadRequest)
+	wantStatus(t, w, http.StatusNotFound)
 	wantError(t, w, "library_not_found")
 	if got := e.householdLibraries(1); !slices.Equal(got, []int64{e.lib}) {
 		t.Fatalf("a refused change was applied: %v", got)
 	}
 	w = e.adminDo("POST", "/households", map[string]any{"name": "New", "libraryIds": []int64{9999}})
-	wantStatus(t, w, http.StatusBadRequest)
+	wantStatus(t, w, http.StatusNotFound)
 	wantError(t, w, "library_not_found")
 	w = e.adminDo("POST", "/households", map[string]any{"name": "New", "libraryIds": []int64{}})
 	wantStatus(t, w, http.StatusCreated)
@@ -162,7 +163,7 @@ func TestNewLibraryOnlyChosenHouseholds(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := e.adminDo("POST", "/libraries", map[string]any{"kind": "movies", "path": filepath.Join(e.media, "x"), "householdIds": []int64{9999}})
-	wantStatus(t, w, http.StatusBadRequest)
+	wantStatus(t, w, http.StatusNotFound)
 	wantError(t, w, "household_not_found")
 	if len(e.libraryRows()) != 2 {
 		t.Fatalf("a refused library was created: %v", e.libraryRows())

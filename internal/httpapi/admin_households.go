@@ -75,7 +75,7 @@ func (a *API) householdLibraryIDs(ctx context.Context, household int64) ([]int64
 }
 
 // setHouseholdLibraries replaces the libraries of a household. An unknown
-// library writes 400 library_not_found and returns false (the caller rolls
+// library writes 404 library_not_found and returns false (the caller rolls
 // back).
 func setHouseholdLibraries(ctx context.Context, tx *sql.Tx, w http.ResponseWriter, household int64, libs []int64) (bool, error) {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM household_libraries WHERE household_id = ?`, household); err != nil {
@@ -87,7 +87,7 @@ func setHouseholdLibraries(ctx context.Context, tx *sql.Tx, w http.ResponseWrite
 			return false, err
 		}
 		if !exists {
-			writeError(w, http.StatusBadRequest, apierr.CodeLibraryNotFound, "library not found")
+			writeError(w, http.StatusNotFound, apierr.CodeLibraryNotFound, "library not found")
 			return false, nil
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO household_libraries(household_id, library_id) VALUES(?, ?)`, household, l); err != nil {

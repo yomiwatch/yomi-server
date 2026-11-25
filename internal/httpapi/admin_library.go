@@ -193,7 +193,7 @@ func (a *API) createLibrary(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 			if !exists {
-				writeError(w, http.StatusBadRequest, apierr.CodeHouseholdNotFound, "household not found")
+				writeError(w, http.StatusNotFound, apierr.CodeHouseholdNotFound, "household not found")
 				return
 			}
 			if _, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO household_libraries(household_id, library_id) VALUES(?, ?)`, h, id); err != nil {
