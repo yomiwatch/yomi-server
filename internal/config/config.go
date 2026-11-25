@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/yomiwatch/yomi-connect/client"
 	"github.com/yomiwatch/yomi-connect/protocol"
 )
 
@@ -44,6 +45,11 @@ func Load(getenv func(string) string) (Config, error) {
 	c.MediaDir = str("YOMI_MEDIA_DIR", "/media")
 	c.TranscodeDir = str("YOMI_TRANSCODE_DIR", "/transcode")
 	c.ConnectURL = str("YOMI_CONNECT_URL", "https://connect.yomi.watch")
+	// The Connect client refuses every call to a URL that is not https
+	// (http only for localhost); say so at start rather than in every call.
+	if err := client.New(c.ConnectURL, nil, "").Err(); err != nil {
+		return Config{}, fmt.Errorf("YOMI_CONNECT_URL must be an https URL (http only for localhost), without user, query or fragment (got %q)", c.ConnectURL)
+	}
 	c.FFmpeg = str("YOMI_FFMPEG", "ffmpeg")
 	c.FFprobe = str("YOMI_FFPROBE", "ffprobe")
 	c.BuiltinTMDBKey = str("YOMI_TMDB_KEY", "")

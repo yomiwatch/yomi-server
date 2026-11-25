@@ -33,7 +33,7 @@ func TestIdentityCreatedOnce(t *testing.T) {
 		t.Fatal("key not reused")
 	}
 
-	if err := saveIdentityID(dir, "srv123"); err != nil {
+	if err := saveIdentity(dir, identity{id: "srv123"}); err != nil {
 		t.Fatal(err)
 	}
 	k3, id, err := LoadOrCreateIdentity(dir)

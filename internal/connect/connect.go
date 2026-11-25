@@ -76,8 +76,13 @@ type Service struct {
 	id       string
 	cl       *client.Client // nil while not registered
 	tmdbKey  string
-	lastAddr string        // last address set successfully
-	cfgOK    bool          // TMDB key fetched at least once
+	lastAddr string // last address set successfully
+	cfgOK    bool   // TMDB key fetched at least once
+	// addressSet: an address was set at Connect for id (see identityJSON).
+	addressSet bool
+	// rejected counts signed calls in a row that Connect refused with
+	// invalid_signature; see noteSigned.
+	rejected int
 	lastErr  *connectError // last failed call to Yomi Connect; nil after a success
 
 	acmeMu      sync.Mutex
@@ -165,6 +170,10 @@ func (s *Service) begin(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	ident, err := readIdentity(s.cfg.ConfigDir)
+	if err != nil {
+		return err
+	}
 	var key string
 	err = s.db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, tmdbSetting).Scan(&key)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -175,7 +184,7 @@ func (s *Service) begin(ctx context.Context) error {
 	if s.started {
 		return errors.New("yomi connect: Start was already called")
 	}
-	s.started, s.priv, s.tmdbKey = true, priv, key
+	s.started, s.priv, s.tmdbKey, s.addressSet = true, priv, key, ident.addressSet
 	if id != "" {
 		s.setClientLocked(id)
 	}
@@ -337,6 +346,7 @@ func (s *Service) Claim(ctx context.Context, code string, householdID int64) err
 		return ErrNotRegistered
 	}
 	res, err := cl.ClaimPairing(ctx, c)
+	s.noteSigned(cl, err)
 	if err != nil {
 		var ce *client.Error
 		if !errors.As(err, &ce) {
@@ -417,9 +427,20 @@ func (s *Service) ensureRegistered(ctx context.Context) error {
 	s.mu.RLock()
 	priv := s.priv
 	s.mu.RUnlock()
-	reg := client.New(s.opt.BaseURL, priv, "")
-	reg.Now = s.now
-	res, err := reg.Register(ctx)
+	res, err := s.register(ctx, priv)
+	if isCode(err, protocol.CodePublicKeyTaken) {
+		// Connect knows this key under an id this server lost (identity.json
+		// gone, identity.key kept). That id cannot be recovered: register
+		// with a new key.
+		s.log.Warn("Yomi Connect already knows this server key under a lost id; registering with a new key")
+		if priv, err = newKey(s.cfg.ConfigDir); err != nil {
+			return err
+		}
+		s.mu.Lock()
+		s.priv = priv
+		s.mu.Unlock()
+		res, err = s.register(ctx, priv)
+	}
 	if err != nil {
 		return s.track(kindRegister, ErrCodeRegister, fmt.Errorf("register: %w", err))
 	}
@@ -427,15 +448,79 @@ func (s *Service) ensureRegistered(ctx context.Context) error {
 		return s.track(kindRegister, ErrCodeRegister, errors.New("register: Yomi Connect returned no id"))
 	}
 	s.track(kindRegister, "", nil)
-	if err := saveIdentityID(s.cfg.ConfigDir, res.ID); err != nil {
+	if err := saveIdentity(s.cfg.ConfigDir, identity{id: res.ID}); err != nil {
 		return err
 	}
 	s.mu.Lock()
 	s.setClientLocked(res.ID)
+	s.addressSet, s.rejected = false, 0
 	s.mu.Unlock()
 	s.log.Info("registered with Yomi Connect", "hostname", res.ID+"."+Zone)
 	s.startACME()
 	return nil
+}
+
+func (s *Service) register(ctx context.Context, priv ed25519.PrivateKey) (protocol.RegisterResponse, error) {
+	reg := client.New(s.opt.BaseURL, priv, "")
+	reg.Now = s.now
+	return reg.Register(ctx)
+}
+
+// isCode reports whether err is an error from Yomi Connect with this code.
+func isCode(err error, code string) bool {
+	var ce *client.Error
+	return errors.As(err, &ce) && ce.Code == code
+}
+
+// rejectLimit: after this many signed calls in a row refused with
+// invalid_signature, a registration that never got an address is taken
+// as removed by Connect.
+const rejectLimit = 3
+
+// noteSigned records the outcome of a signed call. Connect removes a
+// registration that never set an address after 7 days; every signed call
+// then fails with invalid_signature. When that happens rejectLimit times
+// in a row and no address was ever set for this id, the registration is
+// forgotten so the next sync registers again. A registration with an
+// address is never dropped this way: the same error also means a wrong
+// clock, and its hostname (which TVs use) must survive that.
+func (s *Service) noteSigned(cl *client.Client, err error) {
+	if !s.forgetIfRemoved(cl, err) {
+		return
+	}
+	// The certificate is for the old hostname; the new registration starts
+	// its own. (acmeMu is taken after s.mu is released: startACMELocked
+	// takes s.mu while holding acmeMu.)
+	s.acmeMu.Lock()
+	s.acmeStarted = false
+	s.acmeMu.Unlock()
+}
+
+// forgetIfRemoved is noteSigned's bookkeeping; true when the registration
+// was forgotten.
+func (s *Service) forgetIfRemoved(cl *client.Client, err error) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if cl != s.cl {
+		return false // the registration changed meanwhile
+	}
+	if !isCode(err, protocol.CodeInvalidSignature) {
+		if err == nil {
+			s.rejected = 0
+		}
+		return false
+	}
+	s.rejected++
+	if s.rejected < rejectLimit || s.addressSet {
+		return false
+	}
+	if err := saveIdentity(s.cfg.ConfigDir, identity{}); err != nil {
+		s.log.Error("forgetting the removed registration failed", "err", err)
+		return false
+	}
+	s.log.Warn("Yomi Connect no longer knows this server (registered without an address); registering again", "id", s.id)
+	s.id, s.cl, s.lastAddr, s.rejected = "", nil, "", 0
+	return true
 }
 
 // updateAddress determines the address and only sets it if it changed.
@@ -467,12 +552,21 @@ func (s *Service) updateAddress(ctx context.Context) error {
 	if same {
 		return nil
 	}
-	if err := set(); err != nil {
+	err := set()
+	s.noteSigned(cl, err)
+	if err != nil {
 		return s.track(kindAddress, ErrCodeAddress, fmt.Errorf("set address: %w", err))
 	}
 	s.track(kindAddress, "", nil)
 	s.mu.Lock()
 	s.lastAddr = addr
+	if !s.addressSet && cl == s.cl {
+		if err := saveIdentity(s.cfg.ConfigDir, identity{id: s.id, addressSet: true}); err != nil {
+			s.log.Error("storing identity failed", "err", err)
+		} else {
+			s.addressSet = true
+		}
+	}
 	s.mu.Unlock()
 	s.log.Info("address at Yomi Connect updated", "address", addr)
 	return nil
@@ -484,6 +578,7 @@ func (s *Service) refreshConfig(ctx context.Context) error {
 		return ErrNotRegistered
 	}
 	res, err := cl.Config(ctx)
+	s.noteSigned(cl, err)
 	if err != nil {
 		return s.track(kindConfig, ErrCodeConfig, fmt.Errorf("fetch configuration: %w", err))
 	}
@@ -535,7 +630,12 @@ func (s *Service) run(ctx context.Context, synced bool) {
 			if !synced {
 				continue
 			}
-			if err := s.updateAddress(ctx); err != nil && ctx.Err() == nil {
+			update := s.updateAddress
+			if s.current() == nil {
+				// The registration was dropped (noteSigned): register again.
+				update = s.sync
+			}
+			if err := update(ctx); err != nil && ctx.Err() == nil {
 				s.log.Warn("updating address failed", "err", err)
 			}
 		case <-cfgT.C:

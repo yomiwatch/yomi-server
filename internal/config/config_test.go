@@ -102,3 +102,16 @@ func TestTrustedProxies(t *testing.T) {
 		}
 	}
 }
+
+func TestConnectURL(t *testing.T) {
+	for _, ok := range []string{"https://connect.example.com", "http://localhost:8080", "http://127.0.0.1:9", "http://[::1]:9"} {
+		if c, err := Load(env(map[string]string{"YOMI_CONNECT_URL": ok})); err != nil || c.ConnectURL != ok {
+			t.Errorf("YOMI_CONNECT_URL=%q: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"http://connect.example.com", "connect.example.com", "https://u:p@connect.example.com", "ftp://x"} {
+		if _, err := Load(env(map[string]string{"YOMI_CONNECT_URL": bad})); err == nil || !strings.Contains(err.Error(), "YOMI_CONNECT_URL") {
+			t.Errorf("YOMI_CONNECT_URL=%q: err = %v, want an error about YOMI_CONNECT_URL", bad, err)
+		}
+	}
+}
