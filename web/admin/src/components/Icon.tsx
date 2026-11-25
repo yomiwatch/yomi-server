@@ -10,7 +10,6 @@ export type IconName =
   | "shield"
   | "tv"
   | "sliders"
-  | "play"
   | "check"
   | "chevronRight"
   | "close"
@@ -22,7 +21,7 @@ export type IconName =
   | "series"
   | "checkCircle";
 
-// Stroke icons draw with currentColor strokes; "play" is filled.
+// Stroke icons draw with currentColor strokes.
 const paths: Record<IconName, () => JSX.Element> = {
   overview: () => (
     <>
@@ -61,7 +60,6 @@ const paths: Record<IconName, () => JSX.Element> = {
       <circle cx="18" cy="18" r="2" />
     </>
   ),
-  play: () => <path d="M8 5v14l11-7z" fill="currentColor" stroke="none" />,
   check: () => <path d="M5 12l5 5 9-10" />,
   chevronRight: () => <path d="M9 6l6 6-6 6" />,
   close: () => <path d="M6 6l12 12M18 6L6 18" />,

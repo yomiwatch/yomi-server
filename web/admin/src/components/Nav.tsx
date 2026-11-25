@@ -4,6 +4,7 @@
 import { For, Show } from "solid-js";
 import { t } from "../i18n";
 import Icon, { type IconName } from "./Icon";
+import Mark from "./Mark";
 
 export type NavKey = "overview" | "libraries" | "profiles" | "administrators" | "devices" | "settings" | "account";
 
@@ -30,7 +31,7 @@ export function Brand() {
   return (
     <div class="brand">
       <span class="brand-mark">
-        <Icon name="play" size={16} />
+        <Mark size={26} />
       </span>
       <span class="brand-text">
         <span class="brand-name">Yomi</span>

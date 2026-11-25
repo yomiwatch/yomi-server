@@ -8,6 +8,7 @@
 import { createEffect, createSignal, onCleanup, Show, type Accessor, type JSX } from "solid-js";
 import { t } from "../i18n";
 import Icon from "./Icon";
+import Mark from "./Mark";
 import { focusables, trapTab } from "./focus";
 import Nav, { type NavKey } from "./Nav";
 import { usePage } from "./page";
@@ -94,7 +95,7 @@ export default function Layout(props: LayoutProps) {
       <Show when={phone()}>
         <header class="topbar">
           <span class="brand-mark" aria-hidden="true">
-            <Icon name="play" size={16} />
+            <Mark size={24} />
           </span>
           <span class="topbar-title">{pageName()}</span>
           <button
