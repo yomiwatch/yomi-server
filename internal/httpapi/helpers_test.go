@@ -196,7 +196,7 @@ func (c *fakeConnect) Claim(ctx context.Context, code string, householdID int64)
 	if c.claimErr != nil {
 		return c.claimErr
 	}
-	return c.auth.RecordConnectClaim(ctx, code, c.now().Add(5*time.Minute), householdID)
+	return c.auth.RecordConnectClaim(ctx, code, c.now().Add(5*time.Minute), householdID, "")
 }
 func (c *fakeConnect) TMDBKey() string  { return c.key }
 func (c *fakeConnect) Hostname() string { return "abc.s.yomi.watch" }

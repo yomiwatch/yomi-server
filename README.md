@@ -204,7 +204,9 @@ It prints a new temporary password, which you must change at your next sign-in. 
 signs that administrator out everywhere. The command works while the server is running.
 The command does not clear the sign-in lockout, which is kept in the running server. The
 lockout only applies to the address the failed attempts came from (10 per username within
-15 minutes): sign in from another device, wait 15 minutes or restart the container.
+15 minutes): sign in from another device, wait 15 minutes or restart the container. Behind
+a reverse proxy, set `YOMI_TRUSTED_PROXIES` (see [Behind a reverse proxy](#behind-a-reverse-proxy)),
+or every visitor counts as the proxy's address and shares one lockout.
 
 ## Households and age limits
 
@@ -233,6 +235,13 @@ from limited profiles until they have one).
    claims the code at Yomi Connect.
 3. The TV gets the server address, fetches a device token and shows the profiles.
 
+A code is bound to the TV that asked for it. The TV makes a secret, sends only its hash
+when it asks for the code (to the server directly, or through Yomi Connect, which hands it
+to the server that claims the code), and must show the secret itself when it exchanges the
+approved code. Someone who only saw the code on the screen can therefore not take the TV's
+place by exchanging it first. Codes from older TV apps carry no hash and are exchanged as
+before.
+
 You remove a paired device with *Unpair* on the *Devices* page
 (`DELETE /admin/api/v1/devices/{id}`).
 
@@ -250,10 +259,27 @@ SWAG, Caddy)? Then the pairing service can hand out that address instead of an
   forwards to `http://<server-ip>:8098`. Let the proxy send `X-Forwarded-For`: the server
   trusts its last element only if the request comes from the local network (your proxy).
 - No certificate is requested then. Pairing with a code keeps working.
+- If your proxy runs in a Docker network rather than on the local network, also set
+  `YOMI_TRUSTED_PROXIES` (below).
 
 If you want to reach the admin API under your own name, put that name in
 `YOMI_ADMIN_HOSTS` (names separated by commas). IP addresses, names without a dot
 (`tower`) and `.local` names always work.
+
+## Behind a reverse proxy
+
+Limits and the sign-in lockout count per client address. Behind a reverse proxy every
+request seems to come from the proxy, so all visitors would share one limit: someone who
+types a wrong password ten times would lock you out too. Name your proxy in
+`YOMI_TRUSTED_PROXIES`, as addresses or networks separated by commas, for example
+`YOMI_TRUSTED_PROXIES=172.18.0.0/16` for a proxy container in that Docker network.
+
+For requests from those addresses the server reads `X-Forwarded-For` (admin API and TV
+API). It reads the list from the right and takes the first address that is not itself a
+trusted proxy; anything left of that can be made up by the client and never counts.
+Without the setting, `X-Forwarded-For` never counts on the admin API, and on the TV API
+only as described under [Custom URL](#custom-url). Only name addresses that really are
+your proxy: whoever connects from them can choose the address the server sees.
 
 ## Hardware acceleration
 
@@ -352,6 +378,7 @@ be checked on the real server:
 | `YOMI_ADVERTISE_IP` | automatic | LAN address handed to Yomi Connect (needed with bridge) |
 | `YOMI_CUSTOM_URL` | empty | your own https address behind your own proxy |
 | `YOMI_ADMIN_HOSTS` | empty | extra hostnames for the admin API, separated by commas |
+| `YOMI_TRUSTED_PROXIES` | empty | reverse proxies (addresses or networks such as `172.18.0.0/16`, separated by commas) whose `X-Forwarded-For` counts; see [Behind a reverse proxy](#behind-a-reverse-proxy) |
 | `YOMI_HTTPS_PORT` / `YOMI_HTTP_PORT` | `8098` / `8097` | ports |
 | `YOMI_MAX_TRANSCODES` | `2` | concurrent video transcodes (a value set in the admin UI wins) |
 | `YOMI_TMDB_KEY` | empty | fallback TMDB key (normally built in at build time) |
@@ -501,8 +528,8 @@ never with cookies.
 
 | Request | Token | Purpose |
 |---------|-------|---------|
-| `POST /devices/request` `{deviceName}` | – | local pairing code `{code, expiresAt}` |
-| `POST /devices/exchange` `{code, deviceName}` | – | approved code → `{deviceToken}` (`yd_…`) |
+| `POST /devices/request` `{deviceName, secretHash}` | – | local pairing code `{code, expiresAt}`. `secretHash` (optional, but sent by current TV apps): base64url without padding of SHA-256 over a secret only the TV knows; it binds the code to this TV |
+| `POST /devices/exchange` `{code, deviceName, secret}` | – | approved code → `{deviceToken}` (`yd_…`). For a code with a secret hash (local, or given to Yomi Connect), `secret` must match; otherwise `invalid_pairing_code`, and the code stays usable for the TV |
 | `GET /server` | device | `{name, version, profiles}`: the profiles of the TV's household only (see [Households](#households-and-age-limits)), each `{id, name, color, hasPin, maxAge}`; `maxAge` is the profile's age limit (an age of [Age ratings](#age-ratings), 0–18) or `null` (no limit) |
 | `POST /profiles/{id}/select` `{pin}` | device | → `{sessionToken}` (`ys_…`); at most 5 PIN attempts per minute; every 5 wrong PINs in a row lock the profile on that TV, for 1 minute, then 2, 4 … at most a day (also after a restart; the right PIN or a new PIN resets this, and every lock is a `pin_locked` event). A session token unused for 12 hours expires (`401`): choose the profile again |
 | `PUT /capabilities` | device | what the TV can play |
@@ -821,7 +848,8 @@ TV API:
 | Code | Status | Meaning |
 |------|--------|---------|
 | `unauthorized` | 401 | no, or an invalid or expired, device/session token |
-| `invalid_pairing_code` | 400 | pairing code unknown, not approved yet, expired or already used |
+| `invalid_pairing_code` | 400 | pairing code unknown, not approved yet, expired or already used, or the secret of a bound code is missing or wrong |
+| `invalid_secret_hash` | 400 | `secretHash` is not base64url (no padding) of a SHA-256 hash |
 | `profile_not_found` | 404 | the profile does not exist |
 | `wrong_pin` | 403 | PIN missing or incorrect |
 | `too_many_pin_attempts` | 429 | 5 wrong PINs on this device within a minute, or the profile is locked on this device after repeated wrong PINs |

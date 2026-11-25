@@ -178,6 +178,7 @@
   "errors.rate_limited": "Te veel pogingen. Wacht even en probeer het opnieuw.",
   "errors.unauthorized": "Dit apparaat is niet ingelogd.",
   "errors.invalid_pairing_code": "Deze koppelcode is onbekend, verlopen of al gebruikt.",
+  "errors.invalid_secret_hash": "De tv stuurde een ongeldig koppelgeheim.",
   "errors.profile_not_found": "Dit profiel bestaat niet (meer).",
   "errors.wrong_pin": "Verkeerde pincode.",
   "errors.too_many_pin_attempts": "Te vaak een verkeerde pincode. Probeer het over een minuut opnieuw.",

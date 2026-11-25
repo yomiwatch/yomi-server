@@ -288,7 +288,7 @@ func (a *API) session(w http.ResponseWriter, r *http.Request) {
 // setup creates the first administrator and the server name, once; after
 // that 409. The new administrator is signed in (stay signed in).
 func (a *API) setup(w http.ResponseWriter, r *http.Request) {
-	if !a.setupLimit.hit(clientKey(remoteIP(r)), setupLimit, a.now()) {
+	if !a.setupLimit.hit(clientKey(a.adminClientIP(r)), setupLimit, a.now()) {
 		writeError(w, http.StatusTooManyRequests, apierr.CodeRateLimited, "too many attempts, try again in a minute")
 		return
 	}
@@ -355,7 +355,7 @@ func (a *API) setup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) login(w http.ResponseWriter, r *http.Request) {
-	client := clientKey(remoteIP(r))
+	client := clientKey(a.adminClientIP(r))
 	if !a.loginLimit.hit(client, loginLimit, a.now()) {
 		writeError(w, http.StatusTooManyRequests, apierr.CodeRateLimited, "too many attempts, try again in a minute")
 		return

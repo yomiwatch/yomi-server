@@ -148,14 +148,14 @@ func TestClaimStoresHousehold(t *testing.T) {
 	ctx := t.Context()
 	h2 := addHousehold(t, d, "Grandparents")
 
-	code, _, err := s.RequestLocalCode(ctx, "Bedroom")
+	code, _, err := s.RequestLocalCode(ctx, "Bedroom", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Approve(ctx, code, h2); err != nil {
 		t.Fatal(err)
 	}
-	tok, err := s.Exchange(ctx, code, "", "10.0.0.1")
+	tok, err := s.Exchange(ctx, code, "", "10.0.0.1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,10 +167,10 @@ func TestClaimStoresHousehold(t *testing.T) {
 		t.Fatalf("local: device household = %d, want %d", got, h2)
 	}
 
-	if err := s.RecordConnectClaim(ctx, "K7P4QX", c.now().Add(5*time.Minute), h2); err != nil {
+	if err := s.RecordConnectClaim(ctx, "K7P4QX", c.now().Add(5*time.Minute), h2, ""); err != nil {
 		t.Fatal(err)
 	}
-	tok, err = s.Exchange(ctx, "K7P4QX", "Kitchen", "10.0.0.1")
+	tok, err = s.Exchange(ctx, "K7P4QX", "Kitchen", "10.0.0.1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +193,7 @@ func TestExchangeWithoutHouseholdUsesLowest(t *testing.T) {
 		c.now().Add(5*time.Minute).Unix()); err != nil {
 		t.Fatal(err)
 	}
-	tok, err := s.Exchange(ctx, "K7P4QX", "Kitchen", "10.0.0.1")
+	tok, err := s.Exchange(ctx, "K7P4QX", "Kitchen", "10.0.0.1", "")
 	if err != nil {
 		t.Fatal(err)
 	}

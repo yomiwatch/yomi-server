@@ -67,6 +67,9 @@ func (a *API) deviceRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		DeviceName string `json:"deviceName"`
+		// SecretHash binds the code to this TV: exchanging it then needs
+		// the secret (see auth.SecretHash). Optional for older TVs.
+		SecretHash string `json:"secretHash"`
 	}
 	if !decode(w, r, &body) {
 		return
@@ -75,7 +78,11 @@ func (a *API) deviceRequest(w http.ResponseWriter, r *http.Request) {
 	if name == "" {
 		name = defaultDeviceName
 	}
-	code, exp, err := a.auth.RequestLocalCode(r.Context(), name)
+	code, exp, err := a.auth.RequestLocalCode(r.Context(), name, body.SecretHash)
+	if errors.Is(err, auth.ErrInvalidSecretHash) {
+		writeError(w, http.StatusBadRequest, apierr.CodeInvalidSecretHash, err.Error())
+		return
+	}
 	if err != nil {
 		a.internal(w, err)
 		return
@@ -87,11 +94,12 @@ func (a *API) deviceExchange(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Code       string `json:"code"`
 		DeviceName string `json:"deviceName"`
+		Secret     string `json:"secret"` // needed when the code was requested with a secretHash
 	}
 	if !decode(w, r, &body) {
 		return
 	}
-	tok, err := a.auth.Exchange(r.Context(), body.Code, body.DeviceName, a.tvClientIP(r))
+	tok, err := a.auth.Exchange(r.Context(), body.Code, body.DeviceName, a.tvClientIP(r), body.Secret)
 	switch {
 	case errors.Is(err, auth.ErrTooManyAttempts):
 		writeError(w, http.StatusTooManyRequests, apierr.CodeRateLimited, err.Error())

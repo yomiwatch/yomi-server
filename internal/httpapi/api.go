@@ -181,6 +181,7 @@ type Config struct {
 	Subtitles      SubtitleFunc                          // default ffmpeg
 	SubtitleDir    string                                // cache for WebVTT, e.g. <TranscodeDir>/subs
 	AdminHosts     []string                              // extra allowed Host names for the admin API
+	TrustedProxies []netip.Prefix                        // reverse proxies whose X-Forwarded-For counts
 
 	// HardwarePending: the first hardware test still runs; Hardware is
 	// then the stored result of an earlier start (or zero) and /status
@@ -394,8 +395,7 @@ func (a *API) setSetting(ctx context.Context, key, value string) error {
 	return err
 }
 
-// remoteIP is the direct connection address. The admin API only uses this:
-// X-Forwarded-For never counts there.
+// remoteIP is the direct connection address.
 func remoteIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
@@ -416,6 +416,58 @@ func clientKey(ip string) string {
 	return p.String()
 }
 
+// adminClientIP is the admin client's address: the connection address,
+// unless that is a trusted proxy (TrustedProxies); then the address its
+// X-Forwarded-For names.
+func (a *API) adminClientIP(r *http.Request) string {
+	peer := remoteIP(r)
+	if ip, ok := a.forwardedFor(r, peer); ok {
+		return ip
+	}
+	return peer
+}
+
+func (a *API) trustedProxy(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	for _, p := range a.cfg.TrustedProxies {
+		if p.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// forwardedFor returns the client address from X-Forwarded-For when peer is
+// a trusted proxy. The list is read from the right: each proxy appends the
+// address it got the request from, so the rightmost entry that is not
+// itself a trusted proxy is the client. Entries left of it can be made up
+// by the client and never count. ok is false when peer is not trusted or
+// the header holds no usable address.
+func (a *API) forwardedFor(r *http.Request, peer string) (string, bool) {
+	p, err := netip.ParseAddr(peer)
+	if err != nil || len(a.cfg.TrustedProxies) == 0 || !a.trustedProxy(p) {
+		return "", false
+	}
+	var parts []string
+	for _, v := range r.Header.Values("X-Forwarded-For") {
+		parts = append(parts, strings.Split(v, ",")...)
+	}
+	last := ""
+	for i := len(parts) - 1; i >= 0; i-- {
+		ip, err := netip.ParseAddr(strings.TrimSpace(parts[i]))
+		if err != nil {
+			// Garbage from a client: stop at the last proxy-set address.
+			break
+		}
+		last = ip.Unmap().String()
+		if !a.trustedProxy(ip) {
+			return last, true
+		}
+	}
+	// Only proxies (or nothing usable): the leftmost trusted entry, if any.
+	return last, last != ""
+}
+
 func privatePeer(s string) bool {
 	ip := net.ParseIP(s)
 	return ip != nil && (ip.IsLoopback() || ip.IsPrivate())
@@ -429,6 +481,9 @@ func privatePeer(s string) bool {
 // the custom_url setting while the address mode is custom.
 func (a *API) tvClientIP(r *http.Request) string {
 	peer := remoteIP(r)
+	if ip, ok := a.forwardedFor(r, peer); ok {
+		return ip
+	}
 	if a.address().customURL == "" || !privatePeer(peer) {
 		return peer
 	}

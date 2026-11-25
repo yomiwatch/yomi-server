@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
@@ -57,6 +58,9 @@ var (
 	ErrCodeExpired = errors.New("pairing code has already expired")
 	// ErrCodeInUse: RecordConnectClaim with a code that is already in use.
 	ErrCodeInUse = errors.New("pairing code is already in use")
+	// ErrInvalidSecretHash: a pairing secret hash that is not base64url
+	// (no padding) of 32 bytes.
+	ErrInvalidSecretHash = errors.New("secretHash must be base64url (no padding) of a SHA-256 hash")
 	// ErrUnknownDevice: MoveDevice on a device that does not exist.
 	ErrUnknownDevice = errors.New("unknown device")
 )
@@ -101,8 +105,13 @@ func (s *Service) SetReader(r *sql.DB) {
 }
 
 // RequestLocalCode creates a local pairing code (valid for 10 minutes) that
-// the administrator must approve before the TV can exchange it.
-func (s *Service) RequestLocalCode(ctx context.Context, deviceName string) (string, time.Time, error) {
+// the administrator must approve before the TV can exchange it. secretHash
+// (see SecretHash) binds the code to the TV that requested it: Exchange
+// then requires the secret. Empty: the code is not bound (older TVs).
+func (s *Service) RequestLocalCode(ctx context.Context, deviceName, secretHash string) (string, time.Time, error) {
+	if !validSecretHash(secretHash) {
+		return "", time.Time{}, ErrInvalidSecretHash
+	}
 	now := s.now()
 	exp := now.Add(codeTTL)
 	if err := s.purgeExpired(ctx, now); err != nil {
@@ -114,9 +123,9 @@ func (s *Service) RequestLocalCode(ctx context.Context, deviceName string) (stri
 			return "", time.Time{}, err
 		}
 		res, err := s.db.ExecContext(ctx,
-			`INSERT INTO pairing_codes(code, source, device_name, expires_at) VALUES(?, 'local', ?, ?)
+			`INSERT INTO pairing_codes(code, source, device_name, expires_at, secret_hash) VALUES(?, 'local', ?, ?, ?)
 			 ON CONFLICT(code) DO NOTHING`,
-			code, cleanName(deviceName), exp.Unix())
+			code, cleanName(deviceName), exp.Unix(), nullable(secretHash))
 		if err != nil {
 			return "", time.Time{}, fmt.Errorf("store pairing code: %w", err)
 		}
@@ -149,11 +158,17 @@ func (s *Service) Approve(ctx context.Context, code string, householdID int64) e
 
 // RecordConnectClaim records that the server has claimed code at Yomi
 // Connect. The code is thereby approved; valid until expires, at most 10
-// minutes. The TV that exchanges it joins householdID.
-func (s *Service) RecordConnectClaim(ctx context.Context, code string, expires time.Time, householdID int64) error {
+// minutes. The TV that exchanges it joins householdID. secretHash is the
+// hash the TV gave Yomi Connect when it asked for the code (empty from an
+// older TV or Connect); as with RequestLocalCode, Exchange then requires
+// the secret.
+func (s *Service) RecordConnectClaim(ctx context.Context, code string, expires time.Time, householdID int64, secretHash string) error {
 	c, ok := protocol.NormalizeCode(code)
 	if !ok {
 		return ErrInvalidCode
+	}
+	if !validSecretHash(secretHash) {
+		return ErrInvalidSecretHash
 	}
 	now := s.now()
 	if limit := now.Add(codeTTL); expires.After(limit) {
@@ -166,10 +181,11 @@ func (s *Service) RecordConnectClaim(ctx context.Context, code string, expires t
 		return err
 	}
 	res, err := s.db.ExecContext(ctx,
-		`INSERT INTO pairing_codes(code, source, expires_at, approved, household_id) VALUES(?, 'connect', ?, 1, ?)
-		 ON CONFLICT(code) DO UPDATE SET expires_at = excluded.expires_at, household_id = excluded.household_id
+		`INSERT INTO pairing_codes(code, source, expires_at, approved, household_id, secret_hash) VALUES(?, 'connect', ?, 1, ?, ?)
+		 ON CONFLICT(code) DO UPDATE SET expires_at = excluded.expires_at, household_id = excluded.household_id,
+		   secret_hash = excluded.secret_hash
 		 WHERE pairing_codes.source = 'connect' AND pairing_codes.used = 0`,
-		c, expires.Unix(), householdID)
+		c, expires.Unix(), householdID, nullable(secretHash))
 	if err != nil {
 		return fmt.Errorf("store pairing code: %w", err)
 	}
@@ -183,8 +199,10 @@ func (s *Service) RecordConnectClaim(ctx context.Context, code string, expires t
 // device token. 10 attempts per minute are allowed per IP. deviceName may
 // be empty; the code's name is used then. The device joins the code's
 // household; a code without one (from before households) joins the
-// household with the lowest id.
-func (s *Service) Exchange(ctx context.Context, code, deviceName, clientIP string) (string, error) {
+// household with the lowest id. A code bound to a TV (a secret hash was
+// given) is only exchanged with that TV's secret; a wrong or missing secret
+// gets ErrInvalidCode, like an unknown code, and leaves the code usable.
+func (s *Service) Exchange(ctx context.Context, code, deviceName, clientIP, secret string) (string, error) {
 	now := s.now()
 	if !s.exchangeTries.hit(clientIP, exchangeLimit, now) {
 		return "", ErrTooManyAttempts
@@ -205,15 +223,19 @@ func (s *Service) Exchange(ctx context.Context, code, deviceName, clientIP strin
 
 	var codeName string
 	var household sql.NullInt64
+	var secretHash sql.NullString
 	err = tx.QueryRowContext(ctx,
-		`SELECT device_name, COALESCE(household_id, (SELECT MIN(id) FROM households)) FROM pairing_codes
+		`SELECT device_name, COALESCE(household_id, (SELECT MIN(id) FROM households)), secret_hash FROM pairing_codes
 		 WHERE code = ? AND approved = 1 AND used = 0 AND device_id IS NULL AND expires_at > ?`,
-		c, now.Unix()).Scan(&codeName, &household)
+		c, now.Unix()).Scan(&codeName, &household, &secretHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrInvalidCode
 	}
 	if err != nil {
 		return "", fmt.Errorf("look up pairing code: %w", err)
+	}
+	if secretHash.Valid && !secretMatches(secret, secretHash.String) {
+		return "", ErrInvalidCode
 	}
 	if !household.Valid {
 		return "", errors.New("no household to pair into")
@@ -409,4 +431,38 @@ func (l *limiter) prune(now time.Time) {
 			delete(l.m, k)
 		}
 	}
+}
+
+// maxSecretLen bounds a pairing secret; the TV sends 43 characters.
+const maxSecretLen = 256
+
+// SecretHash is the hash a TV sends for its pairing secret: base64url
+// without padding of SHA-256 over the secret's bytes.
+func SecretHash(secret string) string {
+	h := sha256.Sum256([]byte(secret))
+	return base64.RawURLEncoding.EncodeToString(h[:])
+}
+
+// validSecretHash: empty (not bound), or base64url without padding of 32
+// bytes.
+func validSecretHash(h string) bool {
+	if h == "" {
+		return true
+	}
+	b, err := base64.RawURLEncoding.Strict().DecodeString(h)
+	return err == nil && len(b) == sha256.Size
+}
+
+func secretMatches(secret, hash string) bool {
+	if secret == "" || len(secret) > maxSecretLen {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(SecretHash(secret)), []byte(hash)) == 1
+}
+
+func nullable(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
 }

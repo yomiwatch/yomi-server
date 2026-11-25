@@ -3,6 +3,7 @@ package config
 
 import (
 	"fmt"
+	"net/netip"
 	"strconv"
 	"strings"
 
@@ -23,6 +24,11 @@ type Config struct {
 	BuiltinTMDBKey                    string
 	ACMEStaging                       bool     // YOMI_ACME_STAGING=1: Let's Encrypt staging
 	AdminHosts                        []string // YOMI_ADMIN_HOSTS: extra hostnames for the admin API
+	// TrustedProxies (YOMI_TRUSTED_PROXIES): reverse proxies whose
+	// X-Forwarded-For is believed, as networks (a bare address is a /32 or
+	// /128). Empty: X-Forwarded-For only counts as before (TV API behind
+	// the custom URL).
+	TrustedProxies []netip.Prefix
 }
 
 // Load reads the configuration via getenv and validates it.
@@ -89,5 +95,33 @@ func Load(getenv func(string) string) (Config, error) {
 		}
 		c.AdminHosts = append(c.AdminHosts, h)
 	}
+	for _, p := range strings.Split(str("YOMI_TRUSTED_PROXIES", ""), ",") {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		pfx, err := parsePrefix(p)
+		if err != nil {
+			return Config{}, fmt.Errorf("YOMI_TRUSTED_PROXIES must contain comma-separated IP addresses or networks such as 172.18.0.0/16 (got %q)", p)
+		}
+		c.TrustedProxies = append(c.TrustedProxies, pfx)
+	}
 	return c, nil
+}
+
+// parsePrefix reads a network ("10.0.0.0/8") or a single address.
+func parsePrefix(s string) (netip.Prefix, error) {
+	if strings.Contains(s, "/") {
+		p, err := netip.ParsePrefix(s)
+		if err != nil {
+			return netip.Prefix{}, err
+		}
+		return p.Masked(), nil
+	}
+	a, err := netip.ParseAddr(s)
+	if err != nil {
+		return netip.Prefix{}, err
+	}
+	a = a.Unmap()
+	return netip.PrefixFrom(a, a.BitLen()), nil
 }

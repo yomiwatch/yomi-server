@@ -21,6 +21,8 @@ const (
 	CodeUnauthorized = "unauthorized"
 	// CodeInvalidPairingCode (400): pairing code unknown, not approved, expired or used.
 	CodeInvalidPairingCode = "invalid_pairing_code"
+	// CodeInvalidSecretHash (400): secretHash is not base64url (no padding) of a SHA-256 hash.
+	CodeInvalidSecretHash = "invalid_secret_hash"
 	// CodeProfileNotFound (404): the profile does not exist.
 	CodeProfileNotFound = "profile_not_found"
 	// CodeWrongPIN (403): PIN missing or incorrect.

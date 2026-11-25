@@ -323,7 +323,8 @@ func (s *Service) TMDBKey() string {
 }
 
 // Claim links a code shown on the TV to this server and records the claim
-// so the TV can exchange the code; the TV joins householdID. Errors from Yomi Connect are mapped by
+// so the TV can exchange the code; the TV joins householdID. A code the TV
+// bound to a secret (through Connect) is only exchanged with that secret. Errors from Yomi Connect are mapped by
 // their machine code (client.Error.Code), not by message text; an error
 // without a code (an older Yomi Connect) is mapped by its HTTP status.
 func (s *Service) Claim(ctx context.Context, code string, householdID int64) error {
@@ -335,7 +336,8 @@ func (s *Service) Claim(ctx context.Context, code string, householdID int64) err
 	if cl == nil {
 		return ErrNotRegistered
 	}
-	if err := cl.ClaimPairing(ctx, c); err != nil {
+	res, err := cl.ClaimPairing(ctx, c)
+	if err != nil {
 		var ce *client.Error
 		if !errors.As(err, &ce) {
 			s.log.Warn("claim pairing code: Yomi Connect not reached", "err", err)
@@ -361,7 +363,9 @@ func (s *Service) Claim(ctx context.Context, code string, householdID int64) err
 			return ErrUnavailable
 		}
 	}
-	return s.auth.RecordConnectClaim(ctx, c, s.now().Add(claimTTL), householdID)
+	// The hash the TV gave Connect binds the code to that TV (empty from an
+	// older TV or Connect).
+	return s.auth.RecordConnectClaim(ctx, c, s.now().Add(claimTTL), householdID, res.SecretHash)
 }
 
 func (s *Service) isStarted() bool {

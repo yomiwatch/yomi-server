@@ -101,6 +101,15 @@ func (f *fakeConnect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		switch req.Code {
 		case "ABC234":
+			// No body, as an older Connect answers: the code is not bound.
+		case "BND234":
+			// A code the TV bound to a secret.
+			f.claims = append(f.claims, req.Code)
+			json.NewEncoder(w).Encode(protocol.ClaimResponse{SecretHash: boundHash})
+			return
+		case "BAD234":
+			json.NewEncoder(w).Encode(protocol.ClaimResponse{SecretHash: "not a hash"})
+			return
 		case "EXP234":
 			f.fail(w, 410, protocol.CodePairingCodeExpired, "pairing code expired")
 			return
@@ -391,6 +400,41 @@ func TestClaim(t *testing.T) {
 	var approved, household int
 	if err := e.db.QueryRow(`SELECT source, approved, household_id FROM pairing_codes WHERE code = 'ABC234'`).Scan(&src, &approved, &household); err != nil || src != "connect" || approved != 1 || household != 2 {
 		t.Fatalf("pairing code %q %d household %d %v", src, approved, household, err)
+	}
+}
+
+// boundHash is the secret hash the fake Connect returns for BND234.
+var boundHash = auth.SecretHash("tv-secret")
+
+func TestClaimStoresTheTVsSecretHash(t *testing.T) {
+	e := newEnv(t)
+	e.cfg.AdvertiseIP = "10.0.0.2"
+	s := e.service(Options{})
+	if err := s.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "registration", func() bool { return len(e.fake.snapshot().addresses) == 1 })
+	if err := s.Claim(t.Context(), "BND234", 1); err != nil {
+		t.Fatal(err)
+	}
+	var hash sql.NullString
+	if err := e.db.QueryRow(`SELECT secret_hash FROM pairing_codes WHERE code = 'BND234'`).Scan(&hash); err != nil || hash.String != boundHash {
+		t.Fatalf("secret_hash %v %v, want %q", hash, err, boundHash)
+	}
+	if err := s.Claim(t.Context(), "ABC234", 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.QueryRow(`SELECT secret_hash FROM pairing_codes WHERE code = 'ABC234'`).Scan(&hash); err != nil || hash.Valid {
+		t.Fatalf("an older Connect's claim: secret_hash %v %v, want NULL", hash, err)
+	}
+	// A malformed hash is not stored as an unbound code.
+	if err := s.Claim(t.Context(), "BAD234", 1); err == nil {
+		t.Fatal("a malformed secret hash was accepted")
+	}
+	var n int
+	e.db.QueryRow(`SELECT COUNT(*) FROM pairing_codes WHERE code = 'BAD234'`).Scan(&n)
+	if n != 0 {
+		t.Fatal("BAD234 was recorded")
 	}
 }
 
