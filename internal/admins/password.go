@@ -1,7 +1,6 @@
 package admins
 
 import (
-	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -12,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/yomiwatch/yomi-server/internal/kdf"
 )
 
 const (
@@ -38,7 +39,7 @@ func HashPassword(pw string) (string, error) {
 	if _, err := rand.Read(salt); err != nil {
 		return "", err
 	}
-	key, err := pbkdf2.Key(sha256.New, pw, salt, PasswordIterations, passwordKeyLen)
+	key, err := kdf.Key(pw, salt, PasswordIterations, passwordKeyLen)
 	if err != nil {
 		return "", err
 	}
@@ -62,7 +63,7 @@ func CheckPassword(stored, pw string) bool {
 	if err1 != nil || err2 != nil {
 		return false
 	}
-	got, err := pbkdf2.Key(sha256.New, pw, salt, iter, len(want))
+	got, err := kdf.Key(pw, salt, iter, len(want))
 	return err == nil && subtle.ConstantTimeCompare(got, want) == 1
 }
 

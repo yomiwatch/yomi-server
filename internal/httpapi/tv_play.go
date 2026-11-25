@@ -2,6 +2,9 @@ package httpapi
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"math"
@@ -9,7 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
+	"sync"
 	"time"
 
 	"github.com/yomiwatch/yomi-server/internal/apierr"
@@ -26,9 +29,13 @@ const (
 )
 
 // playRecord ties an HLS session to the device and profile that started
-// it; only they may fetch the stream, report failures and stop it.
+// it; only they may report failures and stop it. The stream and subtitle
+// URLs carry key instead of the session token (HLS players send no
+// headers): a URL that ends up in a proxy log or cache is only good for
+// this session and dies with it.
 type playRecord struct {
 	sessionID string
+	key       string
 	deviceID  int64
 	profileID int64
 	itemID    int64
@@ -74,15 +81,6 @@ func (a *API) startReady(ctx context.Context, path string, d play.Decision, star
 	return s, nil
 }
 
-func bearerToken(r *http.Request) string {
-	h := r.Header.Get("Authorization")
-	const p = "Bearer "
-	if len(h) <= len(p) || !strings.EqualFold(h[:len(p)], p) {
-		return ""
-	}
-	return strings.TrimSpace(h[len(p):])
-}
-
 type decisionJSON struct {
 	Method        string         `json:"method"`
 	VideoCodec    string         `json:"videoCodec"`
@@ -113,13 +111,14 @@ type subtitleJSON struct {
 // actualStartSeconds; the app adds it to the player's time (stream time
 // 0 = actualStartSeconds). Seeking outside the part already made: the app
 // stops the session (DELETE) and requests a new one with startSeconds.
-// playlistUrl and subtitle URLs are relative to the API base and contain
-// the session token, because HLS players send no headers. subtitles only
-// holds text tracks; their cues are in media time, so the app subtracts
-// actualStartSeconds. If a text track is chosen, its conversion
+// playlistUrl and subtitle URLs are relative to the API base and contain a
+// key of this session (not the session token), because HLS players send no
+// headers. subtitles only holds text tracks; their cues are in media time,
+// so the app subtracts actualStartSeconds. If a text track is chosen, its conversion
 // starts right away in the background.
-// A new request first stops the previous sessions of the same device and
-// profile (the app plays one thing at a time).
+// A new request first stops the previous sessions of the same device, of
+// any profile (a TV plays one thing at a time); requests of one device
+// start one after the other.
 func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	dev, _ := auth.DeviceFromContext(ctx)
@@ -181,7 +180,14 @@ func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 	}
 	caps := a.deviceCapabilities(ctx, dev.ID)
 	d := play.Decide(file.Info, caps, req, failures)
-	a.stopSessionsOf(dev.ID, prof.ID)
+	// One start at a time per device, and each start replaces the device's
+	// previous session: parallel requests cannot pile up ffmpeg processes.
+	unlock, err := a.playLocks.lock(ctx, dev.ID)
+	if err != nil {
+		return // the client gave up
+	}
+	defer unlock()
+	a.stopSessionsOf(dev.ID)
 
 	// Where the source keyframe is, looked up while ffmpeg starts.
 	// Only needed when the video is copied (a retry only gets heavier).
@@ -214,7 +220,7 @@ func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	switch {
-	case errors.Is(err, play.ErrBusy):
+	case errors.Is(err, play.ErrBusy), errors.Is(err, play.ErrTooManySessions):
 		writeError(w, http.StatusServiceUnavailable, apierr.CodeTranscoderBusy, err.Error())
 		return
 	case errors.Is(err, play.ErrNoSpace):
@@ -232,7 +238,13 @@ func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rec := &playRecord{sessionID: s.SessionID(), deviceID: dev.ID, profileID: prof.ID, itemID: body.ItemID,
+	key, err := newStreamKey()
+	if err != nil {
+		a.cfg.Player.Stop(s.SessionID())
+		a.internal(w, err)
+		return
+	}
+	rec := &playRecord{sessionID: s.SessionID(), key: key, deviceID: dev.ID, profileID: prof.ID, itemID: body.ItemID,
 		fileID: file.ID, decision: d, info: file.Info, started: a.now()}
 	a.mu.Lock()
 	for id, old := range a.plays {
@@ -260,14 +272,14 @@ func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 		a.startSubtitle(file.ID, d.SubtitleIndex, file.Path)
 	}
 
-	tok := bearerToken(r)
+	base := "/api/v1/stream/" + rec.key + "/" + rec.sessionID + "/"
 	subs := []subtitleJSON{}
 	for _, st := range file.Info.Subtitles {
 		if !isTextTrack(st) {
 			continue
 		}
 		subs = append(subs, subtitleJSON{Index: st.Index, Language: st.Language, Title: st.Title,
-			URL: fmt.Sprintf("/api/v1/subtitles/%d/%d.vtt?t=%s", file.ID, st.Index, tok)})
+			URL: fmt.Sprintf("%ssubtitles/%d.vtt", base, st.Index)})
 	}
 	warnings := d.Warnings
 	if warnings == nil {
@@ -275,7 +287,7 @@ func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"sessionId":          rec.sessionID,
-		"playlistUrl":        "/api/v1/stream/" + tok + "/" + rec.sessionID + "/index.m3u8",
+		"playlistUrl":        base + "index.m3u8",
 		"startSeconds":       body.StartSeconds,
 		"actualStartSeconds": a.actualStart(ctx, s, d, body.StartSeconds, srcKey),
 		"durationS":          file.Info.DurationS,
@@ -347,12 +359,12 @@ func (a *API) actualStart(ctx context.Context, s Stream, d play.Decision, startS
 	return max(k.t-out, 0)
 }
 
-// stopSessionsOf stops the running sessions of a device and profile.
-func (a *API) stopSessionsOf(deviceID, profileID int64) {
+// stopSessionsOf stops the running sessions of a device.
+func (a *API) stopSessionsOf(deviceID int64) {
 	a.mu.Lock()
 	var stop []string
 	for id, rec := range a.plays {
-		if rec.deviceID == deviceID && rec.profileID == profileID {
+		if rec.deviceID == deviceID {
 			stop = append(stop, id)
 			delete(a.plays, id)
 		}
@@ -553,15 +565,33 @@ func (a *API) stopPlay(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// urlIdentity checks a token from the URL; only a session token (with a
-// profile) counts.
-func (a *API) urlIdentity(w http.ResponseWriter, r *http.Request, raw string) (auth.Identity, bool) {
-	id, err := a.auth.AuthenticateToken(r.Context(), raw)
-	if err != nil || id.ProfileID == 0 {
-		writeError(w, http.StatusUnauthorized, apierr.CodeUnauthorized, "not signed in or invalid token")
-		return auth.Identity{}, false
+// newStreamKey returns the random key of a session's stream URLs.
+func newStreamKey() (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
 	}
-	return id, true
+	return hex.EncodeToString(b), nil
+}
+
+// streamRecord returns the session of a stream or subtitle URL
+// ({token}/{session}) if the key matches, and marks the session as used;
+// otherwise it answers 404 and returns nil. A stopped session's URLs no
+// longer work.
+func (a *API) streamRecord(w http.ResponseWriter, r *http.Request) *playRecord {
+	sessionID, key := r.PathValue("session"), r.PathValue("token")
+	a.mu.Lock()
+	rec := a.plays[sessionID]
+	a.mu.Unlock()
+	if rec == nil || subtle.ConstantTimeCompare([]byte(rec.key), []byte(key)) != 1 {
+		writeError(w, http.StatusNotFound, apierr.CodeSessionNotFound, "playback session not found")
+		return nil
+	}
+	if !a.touchSession(sessionID) {
+		writeError(w, http.StatusNotFound, apierr.CodeSessionStopped, "playback session has stopped")
+		return nil
+	}
+	return rec
 }
 
 var streamTypes = map[string]string{
@@ -571,21 +601,17 @@ var streamTypes = map[string]string{
 }
 
 // stream: GET /api/v1/stream/{token}/{session}/{file} serves playlist and
-// segments. The token is in the path: hls.js drops the query for segments
-// that are relative to the playlist.
+// segments; {token} is the session's stream key (see playRecord). It is in
+// the path: hls.js drops the query for segments that are relative to the
+// playlist.
 func (a *API) stream(w http.ResponseWriter, r *http.Request) {
-	id, ok := a.urlIdentity(w, r, r.PathValue("token"))
-	if !ok {
+	rec := a.streamRecord(w, r)
+	if rec == nil {
 		return
 	}
-	sessionID := r.PathValue("session")
-	if a.record(sessionID, id.DeviceID, id.ProfileID) == nil {
-		writeError(w, http.StatusNotFound, apierr.CodeSessionNotFound, "playback session not found")
-		return
-	}
-	s, ok := a.cfg.Player.Get(sessionID)
+	s, ok := a.cfg.Player.Get(rec.sessionID)
 	if !ok {
-		a.forget(sessionID)
+		a.forget(rec.sessionID)
 		writeError(w, http.StatusNotFound, apierr.CodeSessionStopped, "playback session has stopped")
 		return
 	}
@@ -612,4 +638,44 @@ func (a *API) stream(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-cache")
 	}
 	http.ServeContent(w, r, "", fi.ModTime(), f)
+}
+
+// keyedLock is a mutex per key (a device), whose waiters can give up.
+type keyedLock struct {
+	mu sync.Mutex
+	m  map[int64]*keyedLockEntry
+}
+
+type keyedLockEntry struct {
+	ch    chan struct{} // holds one value while locked
+	users int           // holders and waiters (under keyedLock.mu)
+}
+
+// lock waits until key is free or ctx ends (then the error). unlock frees it.
+func (l *keyedLock) lock(ctx context.Context, key int64) (unlock func(), err error) {
+	l.mu.Lock()
+	if l.m == nil {
+		l.m = map[int64]*keyedLockEntry{}
+	}
+	e := l.m[key]
+	if e == nil {
+		e = &keyedLockEntry{ch: make(chan struct{}, 1)}
+		l.m[key] = e
+	}
+	e.users++
+	l.mu.Unlock()
+	release := func() {
+		l.mu.Lock()
+		if e.users--; e.users == 0 {
+			delete(l.m, key)
+		}
+		l.mu.Unlock()
+	}
+	select {
+	case e.ch <- struct{}{}:
+		return func() { <-e.ch; release() }, nil
+	case <-ctx.Done():
+		release()
+		return nil, ctx.Err()
+	}
 }

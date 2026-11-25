@@ -74,12 +74,12 @@ func (f *fakeConnect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(protocol.RegisterResponse{ID: "srv1", Hostname: "srv1.s.yomi.watch"})
 		return
 	}
-	id, ts, sig, err := protocol.ParseAuth(r.Header.Get("Authorization"))
-	if err != nil || id != "srv1" || f.pub == nil {
+	auth, err := protocol.ParseAuth(r.Header.Get("Authorization"))
+	if err != nil || auth.ID != "srv1" || f.pub == nil {
 		f.fail(w, 401, protocol.CodeInvalidSignature, "unauthorised")
 		return
 	}
-	if err := protocol.VerifyRequest(f.pub, r.Method, r.URL.Path, ts, body, sig, time.Now()); err != nil {
+	if err := protocol.VerifyRequest(f.pub, auth, r.Method, r.URL.Path, body, time.Now()); err != nil {
 		f.fail(w, 401, protocol.CodeInvalidSignature, err.Error())
 		return
 	}
@@ -277,6 +277,19 @@ func TestTMDBRefresh(t *testing.T) {
 	}
 	e.fake.set(func(f *fakeConnect) { f.tmdbKey = "new" })
 	waitFor(t, "new tmdb key", func() bool { return s.TMDBKey() == "new" })
+
+	// An empty key never replaces a working one (also not the stored one).
+	before := e.fake.snapshot().configs
+	e.fake.set(func(f *fakeConnect) { f.tmdbKey = "" })
+	waitFor(t, "two more config fetches", func() bool { return e.fake.snapshot().configs >= before+2 })
+	if s.TMDBKey() != "new" {
+		t.Fatalf("key after an empty one: %q", s.TMDBKey())
+	}
+	var stored string
+	e.db.QueryRow(`SELECT value FROM settings WHERE key = 'connect_tmdb_key'`).Scan(&stored)
+	if stored != "new" {
+		t.Fatalf("stored key after an empty one: %q", stored)
+	}
 }
 
 func TestStartConnectUnreachable(t *testing.T) {

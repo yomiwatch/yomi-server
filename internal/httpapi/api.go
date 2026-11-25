@@ -15,6 +15,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/netip"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -230,6 +231,8 @@ type API struct {
 	mu       sync.Mutex
 	hardware hw.Hardware
 	plays    map[string]*playRecord
+	// playLocks serialises POST /play per device.
+	playLocks keyedLock
 	// hardwarePending (under mu): the first hardware test still runs.
 	// hwMu serialises storing a hardware result with using it.
 	hardwarePending bool
@@ -399,6 +402,18 @@ func remoteIP(r *http.Request) string {
 		return r.RemoteAddr
 	}
 	return host
+}
+
+// clientKey is the key a client's attempts are limited under: its IPv4
+// address, or the /64 network of an IPv6 address (one device or network
+// can pick any address in its /64, so per address would not limit it).
+func clientKey(ip string) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil || !a.Is6() || a.Is4In6() {
+		return ip
+	}
+	p, _ := a.Prefix(64)
+	return p.String()
 }
 
 func privatePeer(s string) bool {

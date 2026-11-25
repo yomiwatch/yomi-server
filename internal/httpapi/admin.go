@@ -288,7 +288,7 @@ func (a *API) session(w http.ResponseWriter, r *http.Request) {
 // setup creates the first administrator and the server name, once; after
 // that 409. The new administrator is signed in (stay signed in).
 func (a *API) setup(w http.ResponseWriter, r *http.Request) {
-	if !a.setupLimit.hit(remoteIP(r), setupLimit, a.now()) {
+	if !a.setupLimit.hit(clientKey(remoteIP(r)), setupLimit, a.now()) {
 		writeError(w, http.StatusTooManyRequests, apierr.CodeRateLimited, "too many attempts, try again in a minute")
 		return
 	}
@@ -355,7 +355,8 @@ func (a *API) setup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) login(w http.ResponseWriter, r *http.Request) {
-	if !a.loginLimit.hit(remoteIP(r), loginLimit, a.now()) {
+	client := clientKey(remoteIP(r))
+	if !a.loginLimit.hit(client, loginLimit, a.now()) {
 		writeError(w, http.StatusTooManyRequests, apierr.CodeRateLimited, "too many attempts, try again in a minute")
 		return
 	}
@@ -374,7 +375,7 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, apierr.CodeNotSetUp, "create the first administrator first")
 		return
 	}
-	ad, err := a.admins.Authenticate(r.Context(), body.Username, body.Password)
+	ad, err := a.admins.AuthenticateFrom(r.Context(), client, body.Username, body.Password)
 	switch {
 	case errors.Is(err, admins.ErrInvalidCredentials):
 		writeError(w, http.StatusUnauthorized, apierr.CodeInvalidCredentials, "incorrect username or password")

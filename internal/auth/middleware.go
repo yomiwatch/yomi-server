@@ -51,9 +51,9 @@ func ProfileFromContext(ctx context.Context) (Profile, bool) {
 	return p, ok
 }
 
-// AuthenticateToken checks a device (yd_) or session token (ys_), for
-// example from the URL of HLS segments. Only a session token yields a
-// ProfileID.
+// AuthenticateToken checks a device (yd_) or session token (ys_). Only a
+// session token yields a ProfileID. A session token unused for sessionIdle
+// is invalid.
 func (s *Service) AuthenticateToken(ctx context.Context, raw string) (Identity, error) {
 	switch {
 	case strings.HasPrefix(raw, devicePrefix):
@@ -135,7 +135,8 @@ func (s *Service) lookupSession(ctx context.Context, raw string) (Device, Profil
 		 FROM session_tokens st
 		 JOIN devices d ON d.id = st.device_id
 		 JOIN profiles p ON p.id = st.profile_id
-		 WHERE st.token_hash = ? AND p.household_id = d.household_id`, hashToken(raw)).
+		 WHERE st.token_hash = ? AND p.household_id = d.household_id AND st.last_seen > ?`,
+		hashToken(raw), s.now().Add(-sessionIdle).Unix()).
 		Scan(&sid, &sessSeen, &d.ID, &d.Name, &d.HouseholdID, &devSeen, &p.ID, &p.Name, &p.Color)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Device{}, Profile{}, ErrInvalidToken

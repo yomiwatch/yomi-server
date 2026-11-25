@@ -16,6 +16,7 @@
 //	certificate_failed  {code}
 //	admin_added         {username}
 //	admin_removed       {username}
+//	pin_locked          {profile, device} deviceId; repeated wrong PINs locked a profile on a device
 package events
 
 import (
@@ -42,6 +43,7 @@ const (
 	KindCertificateFailed  = "certificate_failed"
 	KindAdminAdded         = "admin_added"
 	KindAdminRemoved       = "admin_removed"
+	KindPINLocked          = "pin_locked"
 )
 
 const (

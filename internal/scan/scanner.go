@@ -29,6 +29,9 @@ type Scanner struct {
 	db     *sql.DB
 	prober Prober
 	now    func() time.Time
+	// mediaDir: library roots and the targets of symlinked files must be
+	// inside it (after following symlinks). "" = only inside the root.
+	mediaDir string
 
 	scanMu sync.Mutex // one scan at a time
 
@@ -62,6 +65,12 @@ func IsVideoFile(name string) bool { return videoExts[strings.ToLower(filepath.E
 func New(db *sql.DB, prober func(ctx context.Context, path string) (probe.Info, []byte, error), now func() time.Time) *Scanner {
 	return &Scanner{db: db, prober: prober, now: now, progress: map[int64]Progress{}}
 }
+
+// SetMediaDir confines scans to dir (the container's media folder): a
+// library root that resolves outside it is not scanned, and a symlinked
+// file whose target is outside it is skipped. Without it, a symlinked file
+// must point inside its library root. Call it before scanning.
+func (s *Scanner) SetMediaDir(dir string) { s.mediaDir = dir }
 
 // Progress returns the progress of each library being scanned (or
 // waiting to be scanned) now.
@@ -117,7 +126,7 @@ func (s *Scanner) ScanLibrary(ctx context.Context, libraryID int64) (Result, err
 	}
 
 	s.setProgress(libraryID, Progress{Phase: PhaseWalking})
-	found, err := walk(root, func(n int) { s.setProgress(libraryID, Progress{Phase: PhaseWalking, Done: n}) })
+	found, err := walk(root, s.mediaDir, func(n int) { s.setProgress(libraryID, Progress{Phase: PhaseWalking, Done: n}) })
 	if err != nil {
 		return res, err
 	}
@@ -171,12 +180,24 @@ func (s *Scanner) ScanLibrary(ctx context.Context, libraryID int64) (Result, err
 
 // walk collects all video files under root, skipping hidden files and
 // folders (including macOS "._" files). A root that is a symlink is
-// followed; the returned paths stay under the configured root. onFile is
-// called with the number of files found so far after each one.
-func walk(root string, onFile func(n int)) ([]foundFile, error) {
+// followed; the returned paths stay under the configured root. A root that
+// resolves outside mediaDir is an error, and a symlinked file is only
+// followed when its target is inside mediaDir (or, without mediaDir, inside
+// the root), so a planted link cannot expose other files. onFile is called
+// with the number of files found so far after each one.
+func walk(root, mediaDir string, onFile func(n int)) ([]foundFile, error) {
 	resolved, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		return nil, fmt.Errorf("folder %s could not be read: %w", root, err)
+	}
+	boundary := resolved
+	if mediaDir != "" {
+		if boundary, err = filepath.EvalSymlinks(mediaDir); err != nil {
+			return nil, fmt.Errorf("media folder %s could not be read: %w", mediaDir, err)
+		}
+		if !within(boundary, resolved) {
+			return nil, fmt.Errorf("folder %s is outside the media folder %s", root, mediaDir)
+		}
 	}
 	if fi, err := os.Stat(resolved); err != nil {
 		return nil, fmt.Errorf("folder %s could not be read: %w", root, err)
@@ -205,8 +226,12 @@ func walk(root string, onFile func(n int)) ([]foundFile, error) {
 			return err
 		}
 		if d.Type()&fs.ModeSymlink != 0 {
-			// Follow symlinks to files.
-			info, err = os.Stat(p)
+			// Follow symlinks to files, but only to files inside the boundary.
+			target, err := filepath.EvalSymlinks(p)
+			if err != nil || !within(boundary, target) {
+				return nil
+			}
+			info, err = os.Stat(target)
 			if err != nil || !info.Mode().IsRegular() {
 				return nil
 			}
@@ -442,4 +467,11 @@ func (s *Scanner) pruneItems(ctx context.Context, lib int64) error {
 		}
 	}
 	return nil
+}
+
+// within reports whether child is parent or inside it (both cleaned,
+// symlinks already resolved).
+func within(parent, child string) bool {
+	rel, err := filepath.Rel(parent, child)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }

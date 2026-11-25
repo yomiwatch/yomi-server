@@ -129,14 +129,14 @@ func TestLoginWithUsername(t *testing.T) {
 	c := cookieFrom(t, w)
 	wantStatus(t, e.as(c, "GET", "/me", nil), 200)
 
-	// The per-username lockout (from many addresses) answers 429, also
-	// for the right password.
+	// The lockout counts per username and address: wrong passwords from
+	// many other addresses do not lock the account (e.login signs in from
+	// a new address each time). Locking one address: see
+	// TestAdminLockoutDoesNotBlockOtherAddresses.
 	for range 10 {
 		e.login("admin", "wrong-password", false)
 	}
-	w = e.login("admin", "secret-password", false)
-	wantStatus(t, w, http.StatusTooManyRequests)
-	wantError(t, w, "rate_limited")
+	wantStatus(t, e.login("admin", "secret-password", false), http.StatusOK)
 }
 
 func TestStaySignedInCookie(t *testing.T) {

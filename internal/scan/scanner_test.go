@@ -469,7 +469,7 @@ func TestWalkReportsFoundFiles(t *testing.T) {
 		os.WriteFile(p, []byte("a"), 0o644)
 	}
 	var counts []int
-	found, err := walk(root, func(n int) { counts = append(counts, n) })
+	found, err := walk(root, "", func(n int) { counts = append(counts, n) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -651,5 +651,73 @@ func TestMatchedItemReturnsToOKWhenProblemClears(t *testing.T) {
 	}
 	if st := find(e.items(), "movie")[0].status; st != "ok" {
 		t.Fatalf("after the problem cleared: status %q, want ok (the item is matched)", st)
+	}
+}
+
+func TestSymlinkedFilesStayInsideMediaDir(t *testing.T) {
+	e := newEnv(t)
+	media := filepath.Join(e.root, "media")
+	e.s.SetMediaDir(media)
+	movies := e.library("movies", "media/movies")
+	e.write("media/movies/Dune (2021).mkv", "a")
+	e.write("media/downloads/Alien (1979).mkv", "a")
+	outside := e.write("secret/Heat (1995).mkv", "a")
+	// Inside the media folder (another folder there): followed.
+	if err := os.Symlink(filepath.Join(media, "downloads", "Alien (1979).mkv"), filepath.Join(media, "movies", "Alien (1979).mkv")); err != nil {
+		t.Fatal(err)
+	}
+	// Outside it: skipped, also through a relative link.
+	if err := os.Symlink(outside, filepath.Join(media, "movies", "Heat (1995).mkv")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../../secret/Heat (1995).mkv", filepath.Join(media, "movies", "Heat 2 (1995).mkv")); err != nil {
+		t.Fatal(err)
+	}
+	if r := e.scan(movies); r != (Result{Added: 2}) {
+		t.Fatalf("scan: %+v, want the two files inside the media folder", r)
+	}
+	if c := e.count(`SELECT COUNT(*) FROM files WHERE path LIKE '%Heat%'`); c != 0 {
+		t.Fatalf("%d files outside the media folder scanned", c)
+	}
+}
+
+func TestSymlinkedFilesWithoutMediaDirStayInsideRoot(t *testing.T) {
+	e := newEnv(t)
+	movies := e.library("movies", "movies")
+	e.write("movies/Dune (2021).mkv", "a")
+	outside := e.write("elsewhere/Heat (1995).mkv", "a")
+	if err := os.Symlink(outside, filepath.Join(e.root, "movies", "Heat (1995).mkv")); err != nil {
+		t.Fatal(err)
+	}
+	if r := e.scan(movies); r != (Result{Added: 1}) {
+		t.Fatalf("scan: %+v", r)
+	}
+}
+
+func TestLibraryRootRepointedOutsideMediaDir(t *testing.T) {
+	e := newEnv(t)
+	media := filepath.Join(e.root, "media")
+	e.s.SetMediaDir(media)
+	e.write("media/real/Dune (2021).mkv", "a")
+	e.write("outside/Heat (1995).mkv", "a")
+	link := filepath.Join(media, "movies")
+	if err := os.Symlink(filepath.Join(media, "real"), link); err != nil {
+		t.Fatal(err)
+	}
+	res, _ := e.db.Exec(`INSERT INTO libraries(kind, path) VALUES('movies', ?)`, link)
+	lib, _ := res.LastInsertId()
+	if r := e.scan(lib); r != (Result{Added: 1}) {
+		t.Fatalf("scan: %+v", r)
+	}
+	// The folder is replaced by a link out of the media folder: refused.
+	os.Remove(link)
+	if err := os.Symlink(filepath.Join(e.root, "outside"), link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.s.ScanLibrary(context.Background(), lib); err == nil {
+		t.Fatal("a library root outside the media folder was scanned")
+	}
+	if c := e.count(`SELECT COUNT(*) FROM files WHERE path LIKE '%Heat%'`); c != 0 {
+		t.Fatal("a file outside the media folder was added")
 	}
 }

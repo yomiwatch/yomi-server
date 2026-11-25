@@ -2,14 +2,15 @@ package auth
 
 import (
 	"context"
-	"crypto/pbkdf2"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/subtle"
 	"database/sql"
 	"errors"
 	"fmt"
 	"strconv"
+	"time"
+
+	"github.com/yomiwatch/yomi-server/internal/kdf"
 )
 
 const (
@@ -29,7 +30,31 @@ var (
 	ErrUnknownProfile = errors.New("unknown profile")
 	// ErrInvalidPIN: a PIN consists of exactly 4 digits.
 	ErrInvalidPIN = errors.New("PIN must be 4 digits")
+	// ErrPINLocked: a wrong PIN that locked the profile on this device for
+	// a while (every pinLockEvery wrong PINs). It is an ErrWrongPIN too.
+	ErrPINLocked = fmt.Errorf("%w; too many wrong PINs, locked for a while", ErrWrongPIN)
 )
+
+const (
+	// pinLockEvery wrong PINs in a row (per device and profile) lock the
+	// profile on that device: the first time for a minute, then each time
+	// twice as long, at most maxPINLock.
+	pinLockEvery = 5
+	maxPINLock   = 24 * time.Hour
+)
+
+// pinLockFor is the lock after failures wrong PINs in a row (a multiple of
+// pinLockEvery).
+func pinLockFor(failures int) time.Duration {
+	n := failures/pinLockEvery - 1
+	if n < 0 {
+		n = 0
+	}
+	if n >= 11 { // 2^11 minutes is more than a day
+		return maxPINLock
+	}
+	return min(time.Minute<<n, maxPINLock)
+}
 
 // constantTimeEqual is a variable so tests can check that the comparison
 // is timing-safe.
@@ -48,7 +73,7 @@ func validPIN(pin string) bool {
 }
 
 func derivePIN(pin string, salt []byte) ([]byte, error) {
-	return pbkdf2.Key(sha256.New, pin, salt, pinIterations, pinKeyLen)
+	return kdf.Key(pin, salt, pinIterations, pinKeyLen)
 }
 
 // SetPIN sets a profile's PIN (4 digits) and revokes that profile's
@@ -77,8 +102,11 @@ func (s *Service) ClearPIN(ctx context.Context, profileID int64) error {
 // SelectProfile selects a profile on a device and returns a session token.
 // If the profile has a PIN, pin must match. After 5 wrong attempts within a
 // minute the device refuses every attempt (including the correct one) until
-// the window has passed. A profile of another household than the device is
-// treated as unknown.
+// the window has passed. On top of that, every pinLockEvery wrong PINs in a
+// row lock the profile on that device for longer (see pinLockFor; the
+// locking attempt returns ErrPINLocked), also across restarts; the right
+// PIN or a new PIN resets the count. A profile of another household than
+// the device is treated as unknown.
 func (s *Service) SelectProfile(ctx context.Context, deviceID, profileID int64, pin string) (string, error) {
 	key := strconv.FormatInt(deviceID, 10)
 	// Reserve the attempt before the (slow) derivation, so concurrent
@@ -100,6 +128,17 @@ func (s *Service) SelectProfile(ctx context.Context, deviceID, profileID int64, 
 		return "", fmt.Errorf("look up profile: %w", err)
 	}
 	if hash != nil {
+		var failures int
+		var lockedUntil int64
+		err := s.db.QueryRowContext(ctx,
+			`SELECT failures, locked_until FROM pin_failures WHERE device_id = ? AND profile_id = ?`,
+			deviceID, profileID).Scan(&failures, &lockedUntil)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return "", fmt.Errorf("look up PIN failures: %w", err)
+		}
+		if s.now().Unix() < lockedUntil {
+			return "", ErrTooManyAttempts
+		}
 		ok := false
 		if validPIN(pin) {
 			got, err := derivePIN(pin, salt)
@@ -110,13 +149,34 @@ func (s *Service) SelectProfile(ctx context.Context, deviceID, profileID int64, 
 		}
 		if !ok {
 			failed = true
-			return "", ErrWrongPIN
+			failures++
+			wrong := ErrWrongPIN
+			if failures%pinLockEvery == 0 {
+				lockedUntil = s.now().Add(pinLockFor(failures)).Unix()
+				wrong = ErrPINLocked
+			}
+			if _, err := s.db.ExecContext(ctx,
+				`INSERT INTO pin_failures(device_id, profile_id, failures, locked_until) VALUES(?, ?, ?, ?)
+				 ON CONFLICT(device_id, profile_id) DO UPDATE SET failures = excluded.failures, locked_until = excluded.locked_until`,
+				deviceID, profileID, failures, lockedUntil); err != nil {
+				return "", fmt.Errorf("store PIN failure: %w", err)
+			}
+			return "", wrong
+		}
+		if _, err := s.db.ExecContext(ctx,
+			`DELETE FROM pin_failures WHERE device_id = ? AND profile_id = ?`, deviceID, profileID); err != nil {
+			return "", fmt.Errorf("reset PIN failures: %w", err)
 		}
 	}
 	now := s.now()
 	token, th, err := newToken(sessionPrefix)
 	if err != nil {
 		return "", err
+	}
+	// Expired sessions are never valid again: purge them here.
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM session_tokens WHERE last_seen <= ?`,
+		now.Add(-sessionIdle).Unix()); err != nil {
+		return "", fmt.Errorf("purge sessions: %w", err)
 	}
 	if _, err := s.db.ExecContext(ctx,
 		`INSERT INTO session_tokens(token_hash, device_id, profile_id, created_at, last_seen) VALUES(?, ?, ?, ?, ?)`,
@@ -167,6 +227,9 @@ func (s *Service) setPINColumns(ctx context.Context, profileID int64, hash, salt
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM session_tokens WHERE profile_id = ?`, profileID); err != nil {
 		return fmt.Errorf("revoke sessions: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM pin_failures WHERE profile_id = ?`, profileID); err != nil {
+		return fmt.Errorf("reset PIN failures: %w", err)
 	}
 	return tx.Commit()
 }

@@ -193,3 +193,71 @@ func TestSetAndClearPINRevokeSessions(t *testing.T) {
 		t.Fatalf("session after ClearPIN: %v", err)
 	}
 }
+
+func TestPINLockEscalates(t *testing.T) {
+	s, d, c := newTest(t)
+	ctx := t.Context()
+	_, dev := pairDevice(t, s, "tv")
+	p := addProfile(t, d, "A")
+	if err := s.SetPIN(ctx, p, "1234"); err != nil {
+		t.Fatal(err)
+	}
+	// wrong5 enters 5 wrong PINs; the 5th sets a lock.
+	wrong5 := func(round int) {
+		t.Helper()
+		for i := range 5 {
+			_, err := s.SelectProfile(ctx, dev, p, "0000")
+			if !errors.Is(err, ErrWrongPIN) {
+				t.Fatalf("round %d attempt %d: %v", round, i+1, err)
+			}
+			if locked := errors.Is(err, ErrPINLocked); locked != (i == 4) {
+				t.Fatalf("round %d attempt %d: locked = %v", round, i+1, locked)
+			}
+		}
+	}
+	// Each round of 5 wrong PINs doubles the lock: 1, 2, 4 minutes.
+	for round, lock := range []time.Duration{time.Minute, 2 * time.Minute, 4 * time.Minute} {
+		wrong5(round + 1)
+		c.add(lock - time.Second)
+		if _, err := s.SelectProfile(ctx, dev, p, "1234"); !errors.Is(err, ErrTooManyAttempts) {
+			t.Fatalf("round %d: right PIN just before the lock ends: %v", round+1, err)
+		}
+		c.add(time.Second)
+	}
+	// The lock survives a restart (it is in the database).
+	wrong5(4)
+	s2 := New(d, c.now)
+	if _, err := s2.SelectProfile(ctx, dev, p, "1234"); !errors.Is(err, ErrTooManyAttempts) {
+		t.Fatalf("after a restart: %v", err)
+	}
+	c.add(8 * time.Minute)
+	// The right PIN resets the count: the next lock is 1 minute again.
+	if _, err := s2.SelectProfile(ctx, dev, p, "1234"); err != nil {
+		t.Fatal(err)
+	}
+	s = s2
+	wrong5(5)
+	c.add(time.Minute)
+	if _, err := s.SelectProfile(ctx, dev, p, "1234"); err != nil {
+		t.Fatalf("after a reset the lock should be 1 minute: %v", err)
+	}
+	// A new PIN clears the count.
+	wrong5(6)
+	if err := s.SetPIN(ctx, p, "5678"); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	d.QueryRow(`SELECT COUNT(*) FROM pin_failures`).Scan(&n)
+	if n != 0 {
+		t.Fatalf("pin_failures rows after a new PIN: %d", n)
+	}
+}
+
+func TestPINLockIsCapped(t *testing.T) {
+	if got := pinLockFor(5 * 40); got != maxPINLock {
+		t.Fatalf("lock after 200 failures = %v, want %v", got, maxPINLock)
+	}
+	if got := pinLockFor(5); got != time.Minute {
+		t.Fatalf("first lock = %v", got)
+	}
+}
