@@ -715,3 +715,59 @@ func TestMigrationV8ImageSources(t *testing.T) {
 		t.Fatalf("poster %q sources %q", poster, src)
 	}
 }
+
+func TestMigrationV11(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "yomi.db")
+	old := openAt(t, path, 10)
+	stmts := []string{
+		`INSERT INTO households(id,name,created_at) VALUES(2,'Other',1)`,
+		`INSERT INTO libraries(id,kind,path) VALUES(1,'movies','/media/f'),(2,'series','/media/s')`,
+		`INSERT INTO profiles(id,name,household_id) VALUES(1,'p',1)`,
+		`INSERT INTO devices(id,name,token_hash) VALUES(1,'tv','h1')`,
+	}
+	for _, s := range stmts {
+		if _, err := old.Exec(s); err != nil {
+			t.Fatalf("%s: %v", s, err)
+		}
+	}
+	old.Close()
+
+	d, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+
+	var n int
+	d.QueryRow(`SELECT COUNT(*) FROM household_libraries`).Scan(&n)
+	if n != 4 {
+		t.Fatalf("household_libraries pairs = %d, want 4", n)
+	}
+	var kind string
+	var locked, userID sql.NullInt64
+	if err := d.QueryRow(`SELECT kind, locked_profile_id, user_id FROM devices WHERE id=1`).Scan(&kind, &locked, &userID); err != nil {
+		t.Fatal(err)
+	}
+	if kind != "tv" || locked.Valid || userID.Valid {
+		t.Fatalf("device = %q %v %v", kind, locked, userID)
+	}
+
+	if _, err := d.Exec(`INSERT INTO users(username,password_hash,household_id,profile_id,can_manage,created_at) VALUES('a','x',1,1,1,1)`); err == nil {
+		t.Fatal("user with profile and can_manage=1 must violate the CHECK")
+	}
+	if _, err := d.Exec(`INSERT INTO users(username,password_hash,household_id,profile_id,can_manage,created_at) VALUES('a','x',1,1,0,1)`); err != nil {
+		t.Fatal(err)
+	}
+
+	// Deleting a profile deletes the devices locked to it.
+	if _, err := d.Exec(`UPDATE devices SET locked_profile_id=1 WHERE id=1`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`DELETE FROM profiles WHERE id=1`); err != nil {
+		t.Fatal(err)
+	}
+	d.QueryRow(`SELECT COUNT(*) FROM devices WHERE id=1`).Scan(&n)
+	if n != 0 {
+		t.Fatal("device locked to a deleted profile must be deleted")
+	}
+}
