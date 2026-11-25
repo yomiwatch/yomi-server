@@ -517,3 +517,26 @@ func TestDummyHashEager(t *testing.T) {
 		t.Fatalf("fallback dummy hash = %q", fallbackDummyHash)
 	}
 }
+
+func TestLockoutPerSource(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newStore(t)
+	id := mustCreate(t, s, "jesse").ID
+	for range lockoutMax {
+		s.AuthenticateFrom(ctx, "10.0.0.66", "jesse", "wrong-password")
+	}
+	if _, err := s.AuthenticateFrom(ctx, "10.0.0.66", "jesse", "secret-password"); !errors.Is(err, ErrTooManyAttempts) {
+		t.Fatalf("guessing address: err = %v, want ErrTooManyAttempts", err)
+	}
+	// Someone guessing from one address does not lock the owner out elsewhere.
+	if _, err := s.AuthenticateFrom(ctx, "10.0.0.2", "jesse", "secret-password"); err != nil {
+		t.Fatalf("other address: %v", err)
+	}
+	// A password reset lifts the lock for every address.
+	if _, err := s.ResetPassword(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if n := s.lock.len(); n != 0 {
+		t.Fatalf("lockout entries after reset: %d", n)
+	}
+}

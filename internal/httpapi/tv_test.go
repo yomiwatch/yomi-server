@@ -49,8 +49,6 @@ func TestWithoutTokenIs401(t *testing.T) {
 		{"PUT", "/api/v1/progress/1"},
 		{"POST", "/api/v1/play"},
 		{"DELETE", "/api/v1/play/sessa"},
-		{"GET", "/api/v1/stream/invalid/sessa/index.m3u8"},
-		{"GET", "/api/v1/subtitles/1/2.vtt"},
 	} {
 		w := e.do(e.tv, c.method, c.path, nil)
 		if w.Code != http.StatusUnauthorized {
@@ -58,6 +56,13 @@ func TestWithoutTokenIs401(t *testing.T) {
 			continue
 		}
 		wantError(t, w, "unauthorized")
+	}
+	// Stream and subtitle URLs carry a session key instead of a token: a
+	// wrong one is an unknown session.
+	for _, p := range []string{"/api/v1/stream/invalid/sessa/index.m3u8", "/api/v1/stream/invalid/sessa/subtitles/2.vtt"} {
+		w := e.do(e.tv, "GET", p, nil)
+		wantStatus(t, w, http.StatusNotFound)
+		wantError(t, w, "session_not_found")
 	}
 }
 

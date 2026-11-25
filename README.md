@@ -30,8 +30,9 @@ its own https address with a certificate and pairs TV and server with a code.
      temporary files. Do not use `/tmp`: on Unraid that is in RAM, and an HLS session
      keeps all its segments until it stops; when remuxing the folder grows to the size of
      the whole film (tens of GB for a 4K remux). ffmpeg reads at most 2× realtime, and with
-     less than 2 GiB free no new session starts (`507`). This folder is emptied at every
-     start, so use a folder that is only for Yomi.
+     less than 2 GiB free no new session starts (`507`); below 1 GiB the server stops the
+     newest running session (one every 10 s) until there is room again. This folder is
+     emptied at every start, so use a folder that is only for Yomi.
 4. Hardware acceleration: keep the *GPU (/dev/dri)* device for Intel or AMD (without a GPU
    you can remove it); see [Hardware acceleration](#hardware-acceleration).
 5. Start the container. The container starts as root, sets the owner of `/config` and
@@ -198,9 +199,9 @@ yomi-server reset-password <username>
 
 It prints a new temporary password, which you must change at your next sign-in. It also
 signs that administrator out everywhere. The command works while the server is running.
-The sign-in lockout after too many failed attempts is kept in the running server and is not
-cleared by this command: if sign-in is still blocked, wait 15 minutes or restart the
-container.
+The command does not clear the sign-in lockout, which is kept in the running server. The
+lockout only applies to the address the failed attempts came from (10 per username within
+15 minutes): sign in from another device, wait 15 minutes or restart the container.
 
 ## Households and age limits
 
@@ -458,8 +459,8 @@ TMDB key is set. The round handles one title at a time.
 ### Log
 
 The log consists of JSON lines (`log/slog`) on stderr: `docker logs yomi-server`. Tokens,
-keys, PINs and passwords are never logged. Paths under `/api/v1/stream/` and
-`/api/v1/subtitles/` contain a token and are redacted. The container has a health check
+keys, PINs and passwords are never logged. Paths under `/api/v1/stream/` (playlists,
+segments and subtitles) contain a session key and are redacted. The container has a health check
 (`yomi-server -healthcheck`) on the admin port.
 
 A request (admin or TV API) that takes longer than 500 ms is logged as `"msg":"slow
@@ -500,7 +501,7 @@ never with cookies.
 | `POST /devices/request` `{deviceName}` | – | local pairing code `{code, expiresAt}` |
 | `POST /devices/exchange` `{code, deviceName}` | – | approved code → `{deviceToken}` (`yd_…`) |
 | `GET /server` | device | `{name, version, profiles}`: the profiles of the TV's household only (see [Households](#households-and-age-limits)), each `{id, name, color, hasPin, maxAge}`; `maxAge` is the profile's age limit (an age of [Age ratings](#age-ratings), 0–18) or `null` (no limit) |
-| `POST /profiles/{id}/select` `{pin}` | device | → `{sessionToken}` (`ys_…`); at most 5 PIN attempts per minute |
+| `POST /profiles/{id}/select` `{pin}` | device | → `{sessionToken}` (`ys_…`); at most 5 PIN attempts per minute. A session token unused for 12 hours expires (`401`): choose the profile again |
 | `PUT /capabilities` | device | what the TV can play |
 | `GET /home` | session | rows `{continueWatching, recentlyAdded}` |
 | `GET /items?kind=movie\|series&filter=all\|unwatched&sort=recent\|title&offset=&limit=` | session | overview `{total, items}` |
@@ -512,8 +513,8 @@ never with cookies.
 | `POST /play/{session}/failed` `{stage: "video"\|"audio"}` | session | playback failed (omit `stage` = both); 204, or 409 if there is no heavier step |
 | `POST /play/{session}/keepalive` | session | keep the session alive (204, 404 if it has already stopped) |
 | `DELETE /play/{session}` | session | stop the session |
-| `GET /stream/{token}/{session}/{file}` | in the path | playlist and fMP4 segments (4 s) |
-| `GET /subtitles/{fileId}/{name}` | in the path | subtitle as WebVTT |
+| `GET /stream/{key}/{session}/{file}` | key in the path | playlist and fMP4 segments (4 s) |
+| `GET /stream/{key}/{session}/subtitles/{index}.vtt` | key in the path | a text subtitle of the session's file as WebVTT |
 | `GET /images/{key}?w=<width>` | – | poster, backdrop, logo, still; without `w` the original, with `w` a resized WebP (see below) |
 
 Images: with `w`, `GET /images/{key}` serves a resized WebP version (`Content-Type:
@@ -579,7 +580,16 @@ file and its time in the first segment. If that fails or takes longer than 3 s,
 `actualStartSeconds` for the timeline, the progress it reports, subtitle cue offsets and
 its "is this seek inside the part already made" check.
 
-`POST /play` returns `503` (`transcoder_busy`) with too many video transcodes, `507`
+Stream and subtitle URLs (`playlistUrl`, `subtitles[].url`) do not contain the session
+token but a random key of that playback session: HLS players send no headers, and a URL
+that ends up in a proxy log only opens that one session, until it stops. A wrong key
+gives `404 session_not_found`.
+
+A device has one playback session at a time: `POST /play` stops the device's previous
+session (of any profile), and requests of one device start one after the other.
+
+`POST /play` returns `503` (`transcoder_busy`) with too many video transcodes or more than
+8 running sessions in total, `507`
 (`transcode_dir_full`) if the transcode folder has less than 2 GiB free, `502`
 (`ffmpeg_failed`) if ffmpeg exited with an error, and `502` (`stream_not_ready`) if ffmpeg
 did not deliver a playlist within 15 s; the app may simply try again then. Only when
@@ -800,13 +810,13 @@ Both APIs:
 | `not_found` | 404 | unknown route, or malformed id in the path |
 | `internal_error` | 500 | unexpected server error (details in the log) |
 | `invalid_json` | 400 | the request body is not valid JSON |
-| `rate_limited` | 429 | too many attempts (pairing request or exchange per address, admin setup or login per address, claims at Yomi Connect); try again in a minute. Also 10 failed sign-ins for one username within 15 minutes, and 5 wrong current passwords per administrator within 15 minutes |
+| `rate_limited` | 429 | too many attempts (pairing request or exchange per address, admin setup or login per address (an IPv6 address counts per /64), claims at Yomi Connect); try again in a minute. Also 10 failed sign-ins for one username from one address within 15 minutes (other addresses can still sign in), and 5 wrong current passwords per administrator within 15 minutes |
 
 TV API:
 
 | Code | Status | Meaning |
 |------|--------|---------|
-| `unauthorized` | 401 | no, or an invalid, device/session token (also for a token in a stream or subtitle URL) |
+| `unauthorized` | 401 | no, or an invalid or expired, device/session token |
 | `invalid_pairing_code` | 400 | pairing code unknown, not approved yet, expired or already used |
 | `profile_not_found` | 404 | the profile does not exist |
 | `wrong_pin` | 403 | PIN missing or incorrect |
@@ -821,11 +831,11 @@ TV API:
 | `invalid_start_position` | 400 | `startSeconds` negative or not a number |
 | `age_restricted` | 403 | the title is above the profile's age limit, or has no age rating while the profile has a limit |
 | `file_unreadable` | 409 | the file could not be read properly (ffprobe failed, or no video stream) |
-| `transcoder_busy` | 503 | too many concurrent video transcodes |
+| `transcoder_busy` | 503 | too many concurrent video transcodes, or too many playback sessions in total (8) |
 | `transcode_dir_full` | 507 | less than 2 GiB free in the transcode folder |
 | `ffmpeg_failed` | 502 | ffmpeg exited with an error for this file (also after the retry) |
 | `stream_not_ready` | 502 | ffmpeg did not deliver a playlist in time; try again |
-| `session_not_found` | 404 | unknown playback session, or not of this device and profile |
+| `session_not_found` | 404 | unknown playback session, not of this device and profile, or a wrong key in a stream or subtitle URL |
 | `session_stopped` | 404 | the playback session has stopped (or was reaped) |
 | `invalid_stage` | 400 | `stage` is not `video` or `audio` |
 | `no_heavier_step` | 409 | `/failed`: there is nothing heavier left to fall back to |

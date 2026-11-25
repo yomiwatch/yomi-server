@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/yomiwatch/yomi-server/internal/play"
 )
 
 // --- 1: X-Forwarded-For ---
@@ -64,14 +66,14 @@ func TestLimiterIsBounded(t *testing.T) {
 func TestSubtitleExtractedOnceForConcurrentRequests(t *testing.T) {
 	e := newEnv(t)
 	_, sesTok, _ := e.tvSession()
-	_, fileID := e.movie("Alpha", probeH264, "")
+	item, _ := e.movie("Alpha", probeH264, "")
 	gate := make(chan struct{})
 	e.subHook = func(ctx context.Context, path string, index int, w io.Writer) error {
 		<-gate
 		_, err := io.WriteString(w, "WEBVTT\n\n00:10.000 --> 00:11.000\nHello\n")
 		return err
 	}
-	url := "/api/v1/subtitles/" + itoa(fileID) + "/2.vtt?t=" + sesTok
+	url := e.play(sesTok, item, 0).subURL(2)
 	var wg sync.WaitGroup
 	results := make([]*httptest.ResponseRecorder, 3)
 	for i := range results {
@@ -103,11 +105,12 @@ func TestSubtitleExtractedOnceForConcurrentRequests(t *testing.T) {
 
 func TestSubtitleExtractionsAreBounded(t *testing.T) {
 	e := newEnv(t)
-	_, sesTok, _ := e.tvSession()
-	var files []int64
+	// One session per device: three devices, each playing another file.
+	var urls []string
 	for _, title := range []string{"A", "B", "C"} {
-		_, f := e.movie(title, probeH264, "")
-		files = append(files, f)
+		item, _ := e.movie(title, probeH264, "")
+		dev := e.pair("TV " + title)
+		urls = append(urls, e.play(e.selectProfile(dev, e.profile("P"+title)), item, 0).subURL(2))
 	}
 	gate := make(chan struct{})
 	var cur, peak atomic.Int32
@@ -125,11 +128,11 @@ func TestSubtitleExtractionsAreBounded(t *testing.T) {
 		return err
 	}
 	var wg sync.WaitGroup
-	for _, f := range files {
+	for _, u := range urls {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			wantStatus(t, e.do(e.tv, "GET", "/api/v1/subtitles/"+itoa(f)+"/2.vtt?t="+sesTok, nil), 200)
+			wantStatus(t, e.do(e.tv, "GET", u, nil), 200)
 		}()
 	}
 	eventually(t, "two extractions", func() bool { return cur.Load() == 2 })
@@ -147,7 +150,7 @@ func TestSubtitleExtractionsAreBounded(t *testing.T) {
 func TestSubtitleRequestCanceledExtractionContinues(t *testing.T) {
 	e := newEnv(t)
 	_, sesTok, _ := e.tvSession()
-	_, fileID := e.movie("Alpha", probeH264, "")
+	item, _ := e.movie("Alpha", probeH264, "")
 	gate := make(chan struct{})
 	var extCtxErr atomic.Value
 	e.subHook = func(ctx context.Context, path string, index int, w io.Writer) error {
@@ -156,7 +159,7 @@ func TestSubtitleRequestCanceledExtractionContinues(t *testing.T) {
 		_, err := io.WriteString(w, "WEBVTT\n")
 		return err
 	}
-	url := "/api/v1/subtitles/" + itoa(fileID) + "/2.vtt?t=" + sesTok
+	url := e.play(sesTok, item, 0).subURL(2)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan *httptest.ResponseRecorder)
 	go func() {
@@ -204,26 +207,64 @@ func TestSubtitleListOnlyTextCodecs(t *testing.T) {
 	if len(p.Subtitles) != 1 || p.Subtitles[0].Index != 2 {
 		t.Fatalf("subtitles = %+v, want only mov_text", p.Subtitles)
 	}
-	wantStatus(t, e.do(e.tv, "GET", "/api/v1/subtitles/"+itoa(fileID)+"/1.vtt?t="+sesTok, nil), http.StatusNotFound)
+	_ = fileID
+	wantStatus(t, e.do(e.tv, "GET", p.subURL(1), nil), http.StatusNotFound)
 }
 
 // --- 5: a new /play stops the previous one ---
 
-func TestNewPlayStopsPreviousSessionOfSameProfile(t *testing.T) {
+func TestNewPlayStopsPreviousSessionOfDevice(t *testing.T) {
 	e := newEnv(t)
 	devTok, sesTok, _ := e.tvSession()
 	item, _ := e.movie("Alpha", probeH264, "")
-	first := e.play(sesTok, item, 0)
-	other := e.selectProfile(devTok, e.profile("Bob"))
-	bob := e.play(other, item, 0)
+	// Another device keeps its session.
+	dev2 := e.pair("Bedroom")
+	elsewhere := e.play(e.selectProfile(dev2, e.profile("Cas")), item, 0)
 
+	first := e.play(sesTok, item, 0)
 	second := e.play(sesTok, item, 600)
-	if len(e.player.stopped) != 1 || e.player.stopped[0] != first.SessionID {
-		t.Fatalf("stopped = %v, want [%s]", e.player.stopped, first.SessionID)
+	// Another profile on the same TV: that TV plays one thing at a time.
+	bob := e.play(e.selectProfile(devTok, e.profile("Bob")), item, 0)
+	if len(e.player.stopped) != 2 || e.player.stopped[0] != first.SessionID || e.player.stopped[1] != second.SessionID {
+		t.Fatalf("stopped = %v, want [%s %s]", e.player.stopped, first.SessionID, second.SessionID)
 	}
 	wantStatus(t, e.do(e.tv, "GET", first.PlaylistURL, nil), http.StatusNotFound)
-	wantStatus(t, e.do(e.tv, "GET", second.PlaylistURL, nil), 200)
+	wantStatus(t, e.do(e.tv, "GET", second.PlaylistURL, nil), http.StatusNotFound)
 	wantStatus(t, e.do(e.tv, "GET", bob.PlaylistURL, nil), 200)
+	wantStatus(t, e.do(e.tv, "GET", elsewhere.PlaylistURL, nil), 200)
+}
+
+func TestParallelPlaysOfOneDeviceLeaveOneSession(t *testing.T) {
+	e := newEnv(t)
+	_, sesTok, _ := e.tvSession()
+	item, _ := e.movie("Alpha", probeH264, "")
+	e.player.startHook = func() { time.Sleep(5 * time.Millisecond) } // widen the race
+	var wg sync.WaitGroup
+	for range 10 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			w := e.do(e.tv, "POST", "/api/v1/play", map[string]any{"itemId": item}, withBearer(sesTok))
+			wantStatus(t, w, 200)
+		}()
+	}
+	wg.Wait()
+	e.player.mu.Lock()
+	running := len(e.player.sessions)
+	e.player.mu.Unlock()
+	if running != 1 {
+		t.Fatalf("%d sessions running after 10 parallel starts, want 1", running)
+	}
+}
+
+func TestTooManySessionsIsBusy(t *testing.T) {
+	e := newEnv(t)
+	_, sesTok, _ := e.tvSession()
+	item, _ := e.movie("Alpha", probeH264, "")
+	e.player.startErr = play.ErrTooManySessions
+	w := e.do(e.tv, "POST", "/api/v1/play", map[string]any{"itemId": item}, withBearer(sesTok))
+	wantStatus(t, w, http.StatusServiceUnavailable)
+	wantError(t, w, "transcoder_busy")
 }
 
 // --- 6: Host check and setup limit ---
@@ -267,4 +308,55 @@ func TestSetupRateLimited(t *testing.T) {
 	wantStatus(t, w, http.StatusTooManyRequests)
 	wantStatus(t, e.do(e.admin, "POST", "/admin/api/v1/setup", setupBody("secret-password"),
 		withRemote("192.168.1.51:1")), http.StatusCreated)
+}
+
+// --- Security: a guessing device cannot lock the owner out ---
+
+func TestAdminLockoutDoesNotBlockOtherAddresses(t *testing.T) {
+	e := newEnv(t)
+	e.setupAdmin()
+	attacker := withRemote("192.168.2.66:1")
+	// Ten wrong passwords from one address (within the per-address limit).
+	for i := range 10 {
+		w := e.do(e.admin, "POST", "/admin/api/v1/login", loginBody("admin", "wrong-wrong-wrong"), attacker)
+		wantStatus(t, w, http.StatusUnauthorized)
+		if i%5 == 4 {
+			e.clock.add(time.Minute)
+		}
+	}
+	w := e.do(e.admin, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"), attacker)
+	wantStatus(t, w, http.StatusTooManyRequests)
+	// The owner, from another address, still signs in.
+	w = e.do(e.admin, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"), withRemote("192.168.2.10:1"))
+	wantStatus(t, w, http.StatusOK)
+}
+
+func TestAdminLoginLimitPerIPv6Network(t *testing.T) {
+	e := newEnv(t)
+	e.setupAdmin()
+	// Every attempt from another address in the same /64.
+	for i := range 5 {
+		w := e.do(e.admin, "POST", "/admin/api/v1/login", loginBody("admin", "wrong-wrong-wrong"),
+			withRemote("[fd00:1:2:3::"+strconv.Itoa(i+1)+"]:1"))
+		wantStatus(t, w, http.StatusUnauthorized)
+	}
+	w := e.do(e.admin, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"), withRemote("[fd00:1:2:3::99]:1"))
+	wantStatus(t, w, http.StatusTooManyRequests)
+	// Another /64 is another client.
+	w = e.do(e.admin, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"), withRemote("[fd00:1:2:4::1]:1"))
+	wantStatus(t, w, http.StatusOK)
+}
+
+func TestClientKey(t *testing.T) {
+	for in, want := range map[string]string{
+		"192.168.1.5":        "192.168.1.5",
+		"fd00:1:2:3:aaaa::1": "fd00:1:2:3::/64",
+		"::ffff:192.168.1.5": "::ffff:192.168.1.5",
+		"not an address":     "not an address",
+		"2001:db8::1%eth0":   "2001:db8::/64",
+	} {
+		if got := clientKey(in); got != want {
+			t.Errorf("clientKey(%q) = %q, want %q", in, got, want)
+		}
+	}
 }

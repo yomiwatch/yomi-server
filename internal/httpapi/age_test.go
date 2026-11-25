@@ -55,15 +55,18 @@ func TestSubtitlesAgeRestricted(t *testing.T) {
 	m12, f12 := e.movie("Twelve", probeH264, "")
 	e.rate(m16, 16)
 	e.rate(m12, 12)
-	e.limit(pid, 12)
 
-	w := e.do(e.tv, "GET", "/api/v1/subtitles/"+itoa(f16)+"/2.vtt?t="+sesTok, nil)
-	wantStatus(t, w, http.StatusNotFound)
-	wantError(t, w, "subtitle_not_found")
+	_, _ = f16, f12
+	// A session started before the limit was lowered: its subtitle is not
+	// served any more (whether the session is still there or not).
+	p16 := e.play(sesTok, m16, 0)
+	e.limit(pid, 12)
+	wantStatus(t, e.do(e.tv, "GET", p16.subURL(2), nil), http.StatusNotFound)
 	if e.subCalls() != 0 {
 		t.Fatal("subtitle of a restricted title was converted")
 	}
-	wantStatus(t, e.do(e.tv, "GET", "/api/v1/subtitles/"+itoa(f12)+"/2.vtt?t="+sesTok, nil), http.StatusOK)
+	p12 := e.play(sesTok, m12, 0)
+	wantStatus(t, e.do(e.tv, "GET", p12.subURL(2), nil), http.StatusOK)
 }
 
 func TestAgeLimitStopsRunningPlayback(t *testing.T) {

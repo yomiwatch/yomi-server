@@ -460,3 +460,60 @@ func TestAliveFinishedSession(t *testing.T) {
 		t.Fatal("finished session alive past the finished idle timeout")
 	}
 }
+
+func TestTooManySessions(t *testing.T) {
+	t.Setenv("YOMI_FAKE_FFMPEG", "1")
+	m := mustManager(t, ManagerConfig{Dir: t.TempDir(), FFmpeg: os.Args[0], MaxTranscodes: 2, MaxSessions: 3})
+	var ids []string
+	for range 3 {
+		s, err := m.Start(context.Background(), "/m/a.mkv", remuxDecision, 0, hw.Hardware{Kind: "cpu"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, s.ID)
+	}
+	// Remux counts towards the total, not only video.
+	if _, err := m.Start(context.Background(), "/m/a.mkv", remuxDecision, 0, hw.Hardware{Kind: "cpu"}); !errors.Is(err, ErrTooManySessions) {
+		t.Fatalf("err = %v, want ErrTooManySessions", err)
+	}
+	m.Stop(ids[0])
+	if _, err := m.Start(context.Background(), "/m/a.mkv", remuxDecision, 0, hw.Hardware{Kind: "cpu"}); err != nil {
+		t.Fatalf("after a stop: %v", err)
+	}
+}
+
+func TestReapStopsNewestSessionWhenDiskRunsLow(t *testing.T) {
+	t.Setenv("YOMI_FAKE_FFMPEG", "1")
+	clock := &fakeClock{t: time.Unix(1_000_000, 0)}
+	var mu sync.Mutex
+	free := uint64(10 << 30)
+	m := mustManager(t, ManagerConfig{Dir: t.TempDir(), FFmpeg: os.Args[0], MaxTranscodes: 2, Now: clock.Now,
+		FreeSpace: func(string) (uint64, error) { mu.Lock(); defer mu.Unlock(); return free, nil }})
+	setFree := func(n uint64) { mu.Lock(); free = n; mu.Unlock() }
+	older, err := m.Start(context.Background(), "/m/a.mkv", remuxDecision, 0, hw.Hardware{Kind: "cpu"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock.Add(time.Second)
+	newer, err := m.Start(context.Background(), "/m/b.mkv", remuxDecision, 0, hw.Hardware{Kind: "cpu"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Below the start minimum but above the stop floor: running sessions go on.
+	setFree(DefaultMinFree - 1)
+	m.Reap()
+	if !has(m, older.ID) || !has(m, newer.ID) {
+		t.Fatal("a session was stopped above the stop floor")
+	}
+	// Below the floor: one session per round, the newest first.
+	setFree(DefaultMinFree/2 - 1)
+	m.Reap()
+	if has(m, newer.ID) || !has(m, older.ID) {
+		t.Fatalf("after one round: newer %v, older %v; want only the newer stopped", has(m, newer.ID), has(m, older.ID))
+	}
+	m.Reap()
+	if has(m, older.ID) {
+		t.Fatal("older session not stopped in the next round")
+	}
+}

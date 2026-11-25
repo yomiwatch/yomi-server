@@ -138,24 +138,24 @@ func (l *limitWriter) Write(p []byte) (int, error) {
 	return l.w.Write(p)
 }
 
-// subtitles: GET /api/v1/subtitles/{fileId}/{index}.vtt?t=<session token>
-// serves a text subtitle track as WebVTT, from the cache or after
-// conversion (which already starts at POST /play with a chosen text
-// track). The request waits for the conversion as long as the client
-// waits.
+// subtitles: GET /api/v1/stream/{token}/{session}/subtitles/{index}.vtt
+// serves a text subtitle track of the session's file as WebVTT, from the
+// cache or after conversion (which already starts at POST /play with a
+// chosen text track). {token} is the session's stream key. The request
+// waits for the conversion as long as the client waits.
 //
 // Times: the cues are in media time (from the start of the file), while
 // the stream starts at startSeconds (stream time 0 = startSeconds). The app
 // subtracts startSeconds from the cue times (or shifts the track).
 func (a *API) subtitles(w http.ResponseWriter, r *http.Request) {
-	id, ok := a.urlIdentity(w, r, r.URL.Query().Get("t"))
-	if !ok {
+	rec := a.streamRecord(w, r)
+	if rec == nil {
 		return
 	}
-	fileID, err := strconv.ParseInt(r.PathValue("fileId"), 10, 64)
+	fileID := rec.fileID
 	idxStr, isVTT := strings.CutSuffix(r.PathValue("name"), ".vtt")
-	index, err2 := strconv.Atoi(idxStr)
-	if err != nil || err2 != nil || !isVTT {
+	index, err := strconv.Atoi(idxStr)
+	if err != nil || !isVTT {
 		writeError(w, http.StatusNotFound, apierr.CodeSubtitleNotFound, "subtitle not found")
 		return
 	}
@@ -168,8 +168,9 @@ func (a *API) subtitles(w http.ResponseWriter, r *http.Request) {
 		a.internal(w, err)
 		return
 	}
-	// A file of a title above the profile's age limit does not exist for it.
-	if allowed, err := a.catalog.Allowed(r.Context(), id.ProfileID, f.ItemID); err != nil {
+	// A file of a title above the profile's age limit does not exist for it
+	// (the limit may have been lowered since the session started).
+	if allowed, err := a.catalog.Allowed(r.Context(), rec.profileID, f.ItemID); err != nil {
 		a.internal(w, err)
 		return
 	} else if !allowed {

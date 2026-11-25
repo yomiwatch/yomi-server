@@ -94,7 +94,7 @@ func (a *API) logSlow(next http.Handler) http.Handler {
 		if d <= slowThreshold(route) {
 			return
 		}
-		for _, skip := range []string{"/api/v1/stream/", "/api/v1/subtitles/", "/api/v1/images/"} {
+		for _, skip := range []string{"/api/v1/stream/", "/api/v1/images/"} {
 			// The path too: a stream or subtitle path carries a token.
 			if strings.Contains(route, skip) || strings.HasPrefix(r.URL.Path, skip) {
 				return

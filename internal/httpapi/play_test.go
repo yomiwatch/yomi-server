@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -35,6 +36,14 @@ type playResp struct {
 	} `json:"subtitles"`
 }
 
+// streamBase is the stream URL prefix of a session ("/api/v1/stream/<key>/<session>/").
+func (p playResp) streamBase() string { return strings.TrimSuffix(p.PlaylistURL, "index.m3u8") }
+
+// subURL is the URL of subtitle track index of a session.
+func (p playResp) subURL(index int) string {
+	return p.streamBase() + "subtitles/" + itoa(int64(index)) + ".vtt"
+}
+
 func (e *env) play(tok string, item int64, startS float64) playResp {
 	e.t.Helper()
 	w := e.do(e.tv, "POST", "/api/v1/play", map[string]any{"itemId": item, "startSeconds": startS}, withBearer(tok))
@@ -52,15 +61,17 @@ func TestPlayReturnsPlaylistAndDecision(t *testing.T) {
 	if call.path != "/media/movies/Alpha.mkv" || call.startS != 754.5 || call.d.Method != "remux" {
 		t.Fatalf("Start call = %+v", call)
 	}
-	if p.SessionID == "" || p.PlaylistURL != "/api/v1/stream/"+sesTok+"/"+p.SessionID+"/index.m3u8" {
+	// A key of this session in the URL, never the session token.
+	if p.SessionID == "" || !regexp.MustCompile(`^/api/v1/stream/[0-9a-f]{64}/`+p.SessionID+`/index\.m3u8$`).MatchString(p.PlaylistURL) ||
+		strings.Contains(p.PlaylistURL, sesTok) {
 		t.Fatalf("playlistUrl = %q", p.PlaylistURL)
 	}
 	if p.Decision.Method != "remux" || p.Decision.VideoCodec != "copy" || p.StartSeconds != 754.5 || p.DurationS != 6000 {
 		t.Fatalf("response = %+v", p)
 	}
-	// Only text subtitles, with the token in the query.
-	if len(p.Subtitles) != 1 || p.Subtitles[0].Index != 2 ||
-		p.Subtitles[0].URL != "/api/v1/subtitles/"+itoa(fileID)+"/2.vtt?t="+sesTok {
+	// Only text subtitles, under the session's stream URL.
+	_ = fileID
+	if len(p.Subtitles) != 1 || p.Subtitles[0].Index != 2 || p.Subtitles[0].URL != p.subURL(2) {
 		t.Fatalf("subtitles = %+v", p.Subtitles)
 	}
 
@@ -123,25 +134,30 @@ func TestPlayBusyAndNotReady(t *testing.T) {
 	}
 }
 
-func TestStreamNeedsOwnSessionToken(t *testing.T) {
+func TestStreamNeedsSessionKey(t *testing.T) {
 	e := newEnv(t)
 	devTok, sesTok, _ := e.tvSession()
 	item, _ := e.movie("Alpha", probeH264, "")
 	p := e.play(sesTok, item, 0)
 	tail := "/" + p.SessionID + "/index.m3u8"
 
-	// Device token in the URL: no profile → 401.
-	wantStatus(t, e.do(e.tv, "GET", "/api/v1/stream/"+devTok+tail, nil), http.StatusUnauthorized)
-	// Another profile on the same device → not its session.
-	other := e.selectProfile(devTok, e.profile("Bob"))
-	wantStatus(t, e.do(e.tv, "GET", "/api/v1/stream/"+other+tail, nil), http.StatusNotFound)
-	// Another device → not its session.
+	// Tokens are no keys: neither the session nor the device token works.
+	for _, tok := range []string{sesTok, devTok, strings.Repeat("0", 64)} {
+		w := e.do(e.tv, "GET", "/api/v1/stream/"+tok+tail, nil)
+		wantStatus(t, w, http.StatusNotFound)
+		wantError(t, w, "session_not_found")
+	}
+	// The key of another session does not open this one.
 	dev2 := e.pair("Bedroom")
 	ses2 := e.selectProfile(dev2, e.profile("Cas"))
-	wantStatus(t, e.do(e.tv, "GET", "/api/v1/stream/"+ses2+tail, nil), http.StatusNotFound)
+	p2 := e.play(ses2, item, 0)
+	key2 := strings.Split(p2.PlaylistURL, "/")[4]
+	wantStatus(t, e.do(e.tv, "GET", "/api/v1/stream/"+key2+tail, nil), http.StatusNotFound)
 	wantStatus(t, e.do(e.tv, "DELETE", "/api/v1/play/"+p.SessionID, nil, withBearer(ses2)), http.StatusNotFound)
-	// The owner may.
+	// The session's own URLs work, also after the session token expired or
+	// was revoked (e.g. a PIN change): the key belongs to the session.
 	wantStatus(t, e.do(e.tv, "GET", p.PlaylistURL, nil), 200)
+	wantStatus(t, e.do(e.tv, "GET", p.subURL(2), nil), 200)
 }
 
 func TestStopPlay(t *testing.T) {
@@ -200,7 +216,7 @@ func TestPlayFailedRecordsSignature(t *testing.T) {
 	wantStatus(t, e.do(e.tv, "POST", "/api/v1/play/unknown/failed", map[string]string{}, withBearer(sesTok)), http.StatusNotFound)
 }
 
-func TestSubtitlesNeedSessionToken(t *testing.T) {
+func TestSubtitlesNeedSessionKey(t *testing.T) {
 	e := newEnv(t)
 	devTok, sesTok, _ := e.tvSession()
 	item, fileID := e.movie("Alpha", probeH264, "")
@@ -214,14 +230,22 @@ func TestSubtitlesNeedSessionToken(t *testing.T) {
 	if len(e.subs) != 1 || e.subs[0] != 2 {
 		t.Fatalf("converted track = %v", e.subs)
 	}
-	base := "/api/v1/subtitles/" + itoa(fileID)
-	wantStatus(t, e.do(e.tv, "GET", base+"/2.vtt?t="+devTok, nil), http.StatusUnauthorized)
-	w = e.do(e.tv, "GET", base+"/3.vtt?t="+sesTok, nil) // PGS
+	_, _ = devTok, fileID
+	w = e.do(e.tv, "GET", "/api/v1/stream/"+sesTok+"/"+p.SessionID+"/subtitles/2.vtt", nil)
+	wantStatus(t, w, http.StatusNotFound)
+	wantError(t, w, "session_not_found")
+	w = e.do(e.tv, "GET", p.subURL(3), nil) // PGS
 	wantStatus(t, w, http.StatusNotFound)
 	wantError(t, w, "subtitle_is_image")
-	w = e.do(e.tv, "GET", base+"/0.vtt?t="+sesTok, nil) // video
+	w = e.do(e.tv, "GET", p.subURL(0), nil) // video
 	wantStatus(t, w, http.StatusNotFound)
 	wantError(t, w, "subtitle_not_found")
+	w = e.do(e.tv, "GET", p.streamBase()+"subtitles/x.vtt", nil)
+	wantStatus(t, w, http.StatusNotFound)
+	wantError(t, w, "subtitle_not_found")
+	// Once the session stops, its subtitle URLs stop too.
+	wantStatus(t, e.do(e.tv, "DELETE", "/api/v1/play/"+p.SessionID, nil, withBearer(sesTok)), http.StatusNoContent)
+	wantStatus(t, e.do(e.tv, "GET", p.Subtitles[0].URL, nil), http.StatusNotFound)
 }
 
 func TestPlayWarningsHaveCodes(t *testing.T) {

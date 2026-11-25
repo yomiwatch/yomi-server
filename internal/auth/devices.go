@@ -33,7 +33,11 @@ const (
 	usedCodeKeep = time.Hour // keep used codes this long after expiry
 
 	lastSeenEvery = time.Minute
-	maxNameRunes  = 64
+	// sessionIdle: a session token unused for this long is no longer valid.
+	// The TV app keeps it only in memory, so this only means choosing the
+	// profile (and entering its PIN) again after a long pause.
+	sessionIdle  = 12 * time.Hour
+	maxNameRunes = 64
 
 	devicePrefix  = "yd_"
 	sessionPrefix = "ys_"

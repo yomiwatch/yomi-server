@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func do(t *testing.T, h http.Handler, token string) *httptest.ResponseRecorder {
@@ -131,5 +132,39 @@ func TestAuthenticateTokenDeviceToken(t *testing.T) {
 		if _, err := s.AuthenticateToken(t.Context(), bad); err == nil {
 			t.Errorf("token %q accepted", bad)
 		}
+	}
+}
+
+func TestSessionExpiresWhenIdle(t *testing.T) {
+	s, d, c := newTest(t)
+	_, dev := pairDevice(t, s, "tv")
+	p := addProfile(t, d, "A")
+	h := s.RequireSession(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+
+	// Used regularly: it stays valid well past the idle limit.
+	sess, _ := s.SelectProfile(t.Context(), dev, p, "")
+	for range 3 {
+		c.add(sessionIdle - time.Hour)
+		if w := do(t, h, sess); w.Code != 200 {
+			t.Fatalf("used session: status %d", w.Code)
+		}
+		s.WaitTouches()
+	}
+
+	// Unused for longer than the idle limit: refused.
+	c.add(sessionIdle + time.Minute)
+	expect401(t, do(t, h, sess), "idle session")
+	if _, err := s.AuthenticateToken(t.Context(), sess); err == nil {
+		t.Fatal("AuthenticateToken accepted an idle session")
+	}
+
+	// A new selection purges expired rows.
+	if _, err := s.SelectProfile(t.Context(), dev, p, ""); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	d.QueryRow(`SELECT COUNT(*) FROM session_tokens`).Scan(&n)
+	if n != 1 {
+		t.Fatalf("session rows after purge: %d, want 1", n)
 	}
 }

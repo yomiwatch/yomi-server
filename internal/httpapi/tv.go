@@ -51,7 +51,7 @@ func (a *API) TVHandler() http.Handler {
 	mux.Handle("DELETE /api/v1/play/{session}", ses(a.stopPlay))
 	// Token in the URL: HLS players and <track> send no headers.
 	mux.HandleFunc("GET /api/v1/stream/{token}/{session}/{file}", a.stream)
-	mux.HandleFunc("GET /api/v1/subtitles/{fileId}/{name}", a.subtitles)
+	mux.HandleFunc("GET /api/v1/stream/{token}/{session}/subtitles/{name}", a.subtitles)
 	mux.HandleFunc("GET /api/v1/images/{key}", a.image)
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {

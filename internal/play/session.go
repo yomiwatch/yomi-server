@@ -35,6 +35,15 @@ const DefaultMinFree = 2 << 30 // 2 GiB
 // ErrBusy means the maximum number of concurrent video transcodes has been reached.
 var ErrBusy = errors.New("too many concurrent video transcodes, try again later")
 
+// ErrTooManySessions means the maximum number of running sessions (of any
+// kind) has been reached.
+var ErrTooManySessions = errors.New("too many concurrent playback sessions, try again later")
+
+// DefaultMaxSessions bounds the running sessions of any kind (remux and
+// audio transcodes too): each is an ffmpeg process that reads the source
+// and fills the transcode folder.
+const DefaultMaxSessions = 8
+
 const (
 	stderrTail   = 4096
 	reapInterval = 10 * time.Second
@@ -46,6 +55,7 @@ type ManagerConfig struct {
 	Dir           string        // folder for sessions, e.g. /transcode
 	FFmpeg        string        // default "ffmpeg"
 	MaxTranscodes int           // default 2
+	MaxSessions   int           // running sessions of any kind; default DefaultMaxSessions
 	IdleTimeout   time.Duration // default 60 s, for sessions whose ffmpeg is still running
 	// FinishedIdleTimeout applies to sessions whose ffmpeg finished cleanly
 	// (playlist with ENDLIST): the player then fetches nothing while it is
@@ -71,6 +81,7 @@ type Session struct {
 	ID      string
 	Dir     string
 	IsVideo bool // counts towards MaxTranscodes
+	started time.Time
 
 	cancel   context.CancelFunc
 	done     chan struct{}
@@ -90,6 +101,9 @@ func NewManager(cfg ManagerConfig) (*Manager, error) {
 	}
 	if cfg.MaxTranscodes <= 0 {
 		cfg.MaxTranscodes = 2
+	}
+	if cfg.MaxSessions <= 0 {
+		cfg.MaxSessions = DefaultMaxSessions
 	}
 	if cfg.IdleTimeout <= 0 {
 		cfg.IdleTimeout = 60 * time.Second
@@ -160,16 +174,20 @@ func (m *Manager) Start(ctx context.Context, filePath string, d Decision, startS
 	if m.closed {
 		return nil, ErrClosed
 	}
-	if isVideo {
-		n := 0
-		for _, s := range m.sessions {
-			if s.IsVideo && s.running() {
-				n++
+	running, video := 0, 0
+	for _, s := range m.sessions {
+		if s.running() {
+			running++
+			if s.IsVideo {
+				video++
 			}
 		}
-		if n >= m.cfg.MaxTranscodes { // read under m.mu, see SetMaxTranscodes
-			return nil, ErrBusy
-		}
+	}
+	if isVideo && video >= m.cfg.MaxTranscodes { // read under m.mu, see SetMaxTranscodes
+		return nil, ErrBusy
+	}
+	if running >= m.cfg.MaxSessions {
+		return nil, ErrTooManySessions
 	}
 
 	id, err := newID()
@@ -184,8 +202,9 @@ func (m *Manager) Start(ctx context.Context, filePath string, d Decision, startS
 	pctx, cancel := context.WithCancel(m.ctx)
 	cmd := exec.CommandContext(pctx, m.cfg.FFmpeg, BuildArgs(filePath, d, startS, hwInfo, dir)...)
 	cmd.WaitDelay = 5 * time.Second
-	s := &Session{ID: id, Dir: dir, IsVideo: isVideo, cancel: cancel, done: make(chan struct{}),
-		stderr: &tailBuffer{}, lastUsed: m.cfg.Now()}
+	now := m.cfg.Now()
+	s := &Session{ID: id, Dir: dir, IsVideo: isVideo, started: now, cancel: cancel, done: make(chan struct{}),
+		stderr: &tailBuffer{}, lastUsed: now}
 	cmd.Stderr = s.stderr
 	if err := cmd.Start(); err != nil {
 		cancel()
@@ -280,23 +299,42 @@ func (m *Manager) Stop(id string) {
 }
 
 // Reap stops sessions that have not been used for longer than IdleTimeout
-// (or FinishedIdleTimeout if ffmpeg finished cleanly).
+// (or FinishedIdleTimeout if ffmpeg finished cleanly). When the transcode
+// folder runs out of space (below half of MinFree, so sessions are not
+// stopped as soon as new ones are refused), it also stops the newest
+// running session: one per round, as stopping one frees its space.
 func (m *Manager) Reap() {
-	var idle []*Session
+	low := m.diskLow()
+	var stop []*Session
 	m.mu.Lock()
 	// Decide and remove under the lock, so a concurrent Get does not return
 	// a session that is stopped right after.
 	now := m.cfg.Now()
+	var newest *Session
 	for id, s := range m.sessions {
 		if m.idle(s, now) {
-			idle = append(idle, s)
+			stop = append(stop, s)
 			delete(m.sessions, id)
+		} else if low && s.running() && (newest == nil || s.started.After(newest.started)) {
+			newest = s
 		}
 	}
+	if newest != nil {
+		slog.Warn("transcode folder almost full: stopping the newest playback session", "session", newest.ID)
+		stop = append(stop, newest)
+		delete(m.sessions, newest.ID)
+	}
 	m.mu.Unlock()
-	for _, s := range idle {
+	for _, s := range stop {
 		s.stop()
 	}
+}
+
+// diskLow reports whether the transcode folder has less than half of
+// MinFree left. Unknown free space is not low (as in FreeSpaceOK).
+func (m *Manager) diskLow() bool {
+	free, err := m.cfg.FreeSpace(m.cfg.Dir)
+	return err == nil && free < m.cfg.MinFree/2
 }
 
 // Run calls Reap every 10 s until ctx is done and then stops all sessions.

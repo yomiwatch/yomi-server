@@ -66,7 +66,7 @@ func New(db *sql.DB, now func() time.Time) *Store {
 		dummy = fallbackDummyHash
 	}
 	return &Store{db: db, rd: db, touch: yomidb.NewToucher(db, nil), now: now, dummyHash: dummy,
-		lock: lockout{m: map[string]*attempts{}, cap: maxLockoutKeys}}
+		lock: lockout{m: map[lockKey]*attempts{}, cap: maxLockoutKeys}}
 }
 
 // SetReader makes the store look up sessions and administrators read through r (read-only connections, see
@@ -222,12 +222,20 @@ func (s *Store) List(ctx context.Context) ([]Admin, error) {
 	return list, rows.Err()
 }
 
-// Authenticate checks a username and password and records the sign-in
-// time. Wrong password, unknown and invalid usernames all give
-// ErrInvalidCredentials. After lockoutMax failures for one username within
-// lockoutWindow every attempt gives ErrTooManyAttempts until the window
-// has passed, also with the right password.
+// Authenticate is AuthenticateFrom without a source (one shared lockout
+// per username), for callers such as the command line.
 func (s *Store) Authenticate(ctx context.Context, username, password string) (Admin, error) {
+	return s.AuthenticateFrom(ctx, "", username, password)
+}
+
+// AuthenticateFrom checks a username and password and records the sign-in
+// time. Wrong password, unknown and invalid usernames all give
+// ErrInvalidCredentials. After lockoutMax failures for one username from
+// one source (the client's address) within lockoutWindow, every attempt of
+// that username from that source gives ErrTooManyAttempts until the window
+// has passed, also with the right password. Other sources are not locked:
+// someone guessing from one device cannot lock the owner out.
+func (s *Store) AuthenticateFrom(ctx context.Context, source, username, password string) (Admin, error) {
 	u, err := NormalizeUsername(username)
 	if err != nil {
 		// No account can have this name; not counted, so arbitrary input
@@ -237,12 +245,13 @@ func (s *Store) Authenticate(ctx context.Context, username, password string) (Ad
 	now := s.now()
 	// The attempt is reserved before the (slow) password check, so
 	// concurrent attempts cannot all pass the lockout check.
-	r := s.lock.reserve(u, now)
+	key := lockKey{user: u, source: source}
+	r := s.lock.reserve(key, now)
 	if r == reserveRefused {
 		return Admin{}, ErrTooManyAttempts
 	}
 	outcome := attemptFailed
-	defer func() { s.lock.finish(u, r, outcome) }()
+	defer func() { s.lock.finish(key, r, outcome) }()
 	// Over-long passwords are refused before the database lookup, for
 	// existing and unknown usernames alike: checking only after the
 	// lookup would skip the PBKDF2 for existing users but not for unknown
@@ -394,12 +403,16 @@ func (s *Store) ResetPasswordByName(ctx context.Context, username string) (strin
 }
 
 const (
-	lockoutMax     = 10               // failures per username ...
+	lockoutMax     = 10               // failures per username and source ...
 	lockoutWindow  = 15 * time.Minute // ... within this window
-	maxLockoutKeys = 10000            // bound on the number of tracked usernames
+	maxLockoutKeys = 10000            // bound on the number of tracked keys
 )
 
-// attempts is the lockout state of one username.
+// lockKey is what the lockout counts per: a normalized username from one
+// source (client address; "" for callers without one).
+type lockKey struct{ user, source string }
+
+// attempts is the lockout state of one lockKey.
 type attempts struct {
 	start    time.Time // start of the window (first attempt)
 	failures int       // failed attempts in the window
@@ -421,18 +434,18 @@ const (
 	reserveUntracked                    // allowed, but the map is full of locked entries
 )
 
-// lockout counts failed sign-ins per normalized username, in memory. An
+// lockout counts failed sign-ins per lockKey, in memory. An
 // attempt is reserved (in flight) before the password is checked and
 // turned into a failure or a reset when it finishes, so failures plus
 // attempts in flight never exceed lockoutMax.
 type lockout struct {
 	mu        sync.Mutex
-	m         map[string]*attempts
+	m         map[lockKey]*attempts
 	cap       int
 	lastPrune time.Time
 }
 
-func (l *lockout) reserve(u string, now time.Time) reservation {
+func (l *lockout) reserve(u lockKey, now time.Time) reservation {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	a, ok := l.m[u]
@@ -465,7 +478,7 @@ const (
 )
 
 // finish ends a tracked attempt.
-func (l *lockout) finish(u string, r reservation, o outcome) {
+func (l *lockout) finish(u lockKey, r reservation, o outcome) {
 	if r != reserveTracked {
 		return
 	}
@@ -502,25 +515,30 @@ func (l *lockout) makeRoom(now time.Time) bool {
 	if len(l.m) < l.cap {
 		return true
 	}
-	var oldest string
+	var oldest lockKey
 	var t time.Time
+	found := false
 	for k, a := range l.m {
-		if a.evictable(now) && (oldest == "" || a.start.Before(t)) {
-			oldest, t = k, a.start
+		if a.evictable(now) && (!found || a.start.Before(t)) {
+			oldest, t, found = k, a.start, true
 		}
 	}
-	if oldest == "" {
+	if !found {
 		return false
 	}
 	delete(l.m, oldest)
 	return true
 }
 
+// reset lifts the lockout of username u from every source.
 func (l *lockout) reset(u string) {
 	l.mu.Lock()
-	if a, ok := l.m[u]; ok {
+	for k, a := range l.m {
+		if k.user != u {
+			continue
+		}
 		if a.inflight == 0 {
-			delete(l.m, u)
+			delete(l.m, k)
 		} else {
 			a.failures = 0
 		}

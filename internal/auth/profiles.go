@@ -118,6 +118,11 @@ func (s *Service) SelectProfile(ctx context.Context, deviceID, profileID int64, 
 	if err != nil {
 		return "", err
 	}
+	// Expired sessions are never valid again: purge them here.
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM session_tokens WHERE last_seen <= ?`,
+		now.Add(-sessionIdle).Unix()); err != nil {
+		return "", fmt.Errorf("purge sessions: %w", err)
+	}
 	if _, err := s.db.ExecContext(ctx,
 		`INSERT INTO session_tokens(token_hash, device_id, profile_id, created_at, last_seen) VALUES(?, ?, ?, ?, ?)`,
 		th, deviceID, profileID, now.Unix(), now.Unix()); err != nil {
