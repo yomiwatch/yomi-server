@@ -6,6 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/yomiwatch/yomi-server/internal/events"
 )
 
 func TestPNAPreflightOnStreamURL(t *testing.T) {
@@ -397,4 +400,28 @@ func TestImagesWidthServesWebP(t *testing.T) {
 	w = e.do(e.tv, "GET", "/api/v1/images/"+strings.Repeat("c", 32)+"?w=960", nil)
 	wantStatus(t, w, http.StatusNotFound)
 	wantError(t, w, "image_not_found")
+}
+
+func TestPINLockIsAnEvent(t *testing.T) {
+	e := newEnv(t)
+	devTok := e.pair("Tv")
+	pid := e.profile("Child")
+	wantStatus(t, e.adminDo("PUT", "/profiles/"+itoa(pid)+"/pin", map[string]string{"pin": "1234"}), http.StatusNoContent)
+	for i := range 5 {
+		w := e.do(e.tv, "POST", "/api/v1/profiles/"+itoa(pid)+"/select", map[string]string{"pin": "0000"}, withBearer(devTok))
+		wantStatus(t, w, http.StatusForbidden)
+		wantError(t, w, "wrong_pin")
+		if n := len(e.eventsOf(events.KindPINLocked)); n != 0 && i < 4 {
+			t.Fatalf("event after %d wrong PINs", i+1)
+		}
+	}
+	evs := e.eventsOf(events.KindPINLocked)
+	if len(evs) != 1 || evs[0].Data["profile"] != "Child" || evs[0].Data["device"] != "Tv" || evs[0].DeviceID == nil {
+		t.Fatalf("pin_locked events = %+v", evs)
+	}
+	// The first lock lasts a minute.
+	w := e.do(e.tv, "POST", "/api/v1/profiles/"+itoa(pid)+"/select", map[string]string{"pin": "1234"}, withBearer(devTok))
+	wantStatus(t, w, http.StatusTooManyRequests)
+	e.clock.add(time.Minute)
+	wantStatus(t, e.do(e.tv, "POST", "/api/v1/profiles/"+itoa(pid)+"/select", map[string]string{"pin": "1234"}, withBearer(devTok)), 200)
 }

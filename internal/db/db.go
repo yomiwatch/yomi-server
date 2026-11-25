@@ -53,9 +53,14 @@ var schemaV7 string
 //go:embed schema_v8.sql
 var schemaV8 string
 
+// schemaV9: wrong PINs per device and profile (pin_failures).
+//
+//go:embed schema_v9.sql
+var schemaV9 string
+
 // migrations[i] takes the schema from version i to version i+1.
 // Append new migrations at the end; never change existing ones.
-var migrations = []string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5, schemaV6, schemaV7, schemaV8}
+var migrations = []string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5, schemaV6, schemaV7, schemaV8, schemaV9}
 
 // Open opens (and migrates) the database at path. ":memory:" gives an
 // in-memory database. The returned handle is the only writer: it has one

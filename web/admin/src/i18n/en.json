@@ -345,6 +345,7 @@
   "events.certificateFailed": "Renewing the certificate failed. The TVs keep using the current one until it expires.",
   "events.adminAdded": "Administrator added: {username}",
   "events.adminRemoved": "Administrator removed: {username}",
+  "events.pinLocked": "Too many wrong PINs for {profile} on {device}: locked for a while",
   "events.unknown": "Event: {kind}",
   "events.someLibrary": "a library",
   "events.libraryWithFolder": "{kind} ({folder})",

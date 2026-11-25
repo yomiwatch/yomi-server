@@ -189,6 +189,16 @@ func (a *API) selectProfile(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, auth.ErrUnknownProfile):
 		writeError(w, http.StatusNotFound, apierr.CodeProfileNotFound, err.Error())
 	case errors.Is(err, auth.ErrWrongPIN):
+		if errors.Is(err, auth.ErrPINLocked) {
+			// Someone keeps entering wrong PINs: tell the administrators.
+			var name string
+			if err := a.rd.QueryRowContext(r.Context(), `SELECT name FROM profiles WHERE id = ?`, id).Scan(&name); err != nil {
+				a.log.Warn("reading the locked profile failed", "err", err)
+			}
+			dev := d.ID
+			a.event(r.Context(), events.Event{Kind: events.KindPINLocked, DeviceID: &dev,
+				Data: map[string]any{"profile": name, "device": d.Name}})
+		}
 		writeError(w, http.StatusForbidden, apierr.CodeWrongPIN, err.Error())
 	case errors.Is(err, auth.ErrTooManyAttempts):
 		writeError(w, http.StatusTooManyRequests, apierr.CodeTooManyPINAttempts, err.Error())

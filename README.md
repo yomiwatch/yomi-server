@@ -164,6 +164,9 @@ and nothing changes; once an address is set, a taken TV port is fatal at startup
 4. The server scans at startup, then every 15 minutes, and whenever you start a scan on
    the *Libraries* page. After every scan new movies and series are looked up at TMDB.
 
+A symlinked video file is only picked up when it points inside the media folder; a library
+folder that has become a link out of the media folder is not scanned.
+
 File names, inside the library folder: movies as `Title (2020).mkv` or
 `Title (2020)/Title (2020).mkv`, series as `Series/Season 1/Series S01E01.mkv` (Dutch
 folder names such as `Seizoen 1` are recognised too).
@@ -501,7 +504,7 @@ never with cookies.
 | `POST /devices/request` `{deviceName}` | – | local pairing code `{code, expiresAt}` |
 | `POST /devices/exchange` `{code, deviceName}` | – | approved code → `{deviceToken}` (`yd_…`) |
 | `GET /server` | device | `{name, version, profiles}`: the profiles of the TV's household only (see [Households](#households-and-age-limits)), each `{id, name, color, hasPin, maxAge}`; `maxAge` is the profile's age limit (an age of [Age ratings](#age-ratings), 0–18) or `null` (no limit) |
-| `POST /profiles/{id}/select` `{pin}` | device | → `{sessionToken}` (`ys_…`); at most 5 PIN attempts per minute. A session token unused for 12 hours expires (`401`): choose the profile again |
+| `POST /profiles/{id}/select` `{pin}` | device | → `{sessionToken}` (`ys_…`); at most 5 PIN attempts per minute; every 5 wrong PINs in a row lock the profile on that TV, for 1 minute, then 2, 4 … at most a day (also after a restart; the right PIN or a new PIN resets this, and every lock is a `pin_locked` event). A session token unused for 12 hours expires (`401`): choose the profile again |
 | `PUT /capabilities` | device | what the TV can play |
 | `GET /home` | session | rows `{continueWatching, recentlyAdded}` |
 | `GET /items?kind=movie\|series&filter=all\|unwatched&sort=recent\|title&offset=&limit=` | session | overview `{total, items}` |
@@ -797,6 +800,7 @@ not apply or the item, library or device is gone.
 | `certificate_renewed` | `{expiresAt?}` (RFC 3339) | |
 | `certificate_failed` | `{code: "certificate_failed"}` | |
 | `admin_added` / `admin_removed` | `{username}` | |
+| `pin_locked` | `{profile, device}` (names) | `deviceId` |
 
 ### Error codes
 
@@ -820,7 +824,7 @@ TV API:
 | `invalid_pairing_code` | 400 | pairing code unknown, not approved yet, expired or already used |
 | `profile_not_found` | 404 | the profile does not exist |
 | `wrong_pin` | 403 | PIN missing or incorrect |
-| `too_many_pin_attempts` | 429 | 5 wrong PINs on this device within a minute |
+| `too_many_pin_attempts` | 429 | 5 wrong PINs on this device within a minute, or the profile is locked on this device after repeated wrong PINs |
 | `item_not_found` | 404 | the item does not exist (for `POST /play`: or has no playable file) |
 | `invalid_query` | 400 | invalid `kind`, `filter` or `sort` |
 | `invalid_paging` | 400 | `offset` or `limit` is not a non-negative number |

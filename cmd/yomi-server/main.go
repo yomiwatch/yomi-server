@@ -178,6 +178,7 @@ func run(cfg config.Config, log *slog.Logger) error {
 	scanner := scan.New(database, func(ctx context.Context, path string) (probe.Info, []byte, error) {
 		return probe.Run(ctx, cfg.FFprobe, path)
 	}, time.Now)
+	scanner.SetMediaDir(cfg.MediaDir)
 
 	api = httpapi.New(httpapi.Config{
 		DB: database, ReadDB: readDB, Auth: authSvc, Player: httpapi.NewManagerPlayer(mgr), Connect: addr,
@@ -283,7 +284,7 @@ func run(cfg config.Config, log *slog.Logger) error {
 func newServer(ctx context.Context, port int, h http.Handler, tlsCfg *tls.Config, log *slog.Logger, name string) *http.Server {
 	return &http.Server{
 		Addr:              ":" + strconv.Itoa(port),
-		Handler:           h,
+		Handler:           readBodyWithin(h),
 		TLSConfig:         tlsCfg,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,

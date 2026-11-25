@@ -407,7 +407,8 @@ export type EventKind =
   | "certificate_renewed"
   | "certificate_failed"
   | "admin_added"
-  | "admin_removed";
+  | "admin_removed"
+  | "pin_locked";
 
 /**
  * GET /events: the list, or (servers that send their clock along) the list

@@ -57,6 +57,9 @@ describe("eventText", () => {
     expect(eventText(ev("hardware_tested", { kind: "qsv" }), ctx).text).toBe("Hardware tested: Intel Quick Sync");
     expect(eventText(ev("admin_added", { username: "anna" }), ctx).text).toBe("Administrator added: anna");
     expect(eventText(ev("admin_removed", { username: "anna" }), ctx).text).toBe("Administrator removed: anna");
+    expect(eventText(ev("pin_locked", { profile: "Kids", device: "Tv" }), ctx).text).toBe(
+      "Too many wrong PINs for Kids on Tv: locked for a while",
+    );
   });
 
   it("certificates", () => {

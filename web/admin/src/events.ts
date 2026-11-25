@@ -113,6 +113,8 @@ export function eventText(e: Event, ctx: EventContext): EventText {
       return { text: t("events.adminAdded", { username: str(d.username) }) };
     case "admin_removed":
       return { text: t("events.adminRemoved", { username: str(d.username) }) };
+    case "pin_locked":
+      return { text: t("events.pinLocked", { profile: str(d.profile), device: str(d.device) }) };
     default:
       return { text: t("events.unknown", { kind: e.kind }) };
   }

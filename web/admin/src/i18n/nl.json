@@ -345,6 +345,7 @@
   "events.certificateFailed": "Het certificaat vernieuwen is mislukt. De tv's gebruiken het huidige tot het verloopt.",
   "events.adminAdded": "Beheerder toegevoegd: {username}",
   "events.adminRemoved": "Beheerder verwijderd: {username}",
+  "events.pinLocked": "Te vaak een verkeerde pincode voor {profile} op {device}: tijdelijk geblokkeerd",
   "events.unknown": "Gebeurtenis: {kind}",
   "events.someLibrary": "een bibliotheek",
   "events.libraryWithFolder": "{kind} ({folder})",

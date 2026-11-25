@@ -484,6 +484,12 @@ func (s *Service) refreshConfig(ctx context.Context) error {
 		return s.track(kindConfig, ErrCodeConfig, fmt.Errorf("fetch configuration: %w", err))
 	}
 	s.track(kindConfig, "", nil)
+	if res.TMDBKey == "" {
+		// Never wipe a working key: an empty one (a fault, or a hostile
+		// service) keeps the key fetched before.
+		s.log.Warn("Yomi Connect sent no TMDB key; keeping the previous one")
+		return nil
+	}
 	if _, err := s.db.ExecContext(ctx,
 		`INSERT INTO settings(key, value) VALUES(?, ?)
 		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`, tmdbSetting, res.TMDBKey); err != nil && ctx.Err() == nil {
