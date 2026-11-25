@@ -249,42 +249,20 @@ func (s *Store) Delete(ctx context.Context, id int64) error {
 // source gives ErrTooManyAttempts until the window has passed, also with
 // the right password.
 func (s *Store) AuthenticateFrom(ctx context.Context, source, username, password string) (User, error) {
-	u, err := accounts.NormalizeUsername(username)
-	if err != nil {
-		// No account can have this name; not counted, so arbitrary input
-		// does not fill the lockout map.
-		return User{}, ErrInvalidCredentials
-	}
-	now := s.now()
-	// Reserved before the (slow) password check, so concurrent attempts
-	// cannot all pass the lockout check.
-	r := s.lock.Reserve(u, source, now)
-	if r.Refused() {
-		return User{}, ErrTooManyAttempts
-	}
-	outcome := accounts.Failed
-	defer func() { s.lock.Finish(r, outcome, s.now()) }()
-	// Refused before the lookup for existing and unknown names alike, so
-	// timing does not reveal which usernames exist.
-	if len(password) > accounts.MaxPasswordLen {
-		return User{}, ErrInvalidCredentials
-	}
-	var id int64
-	var hash string
-	err = s.db.QueryRowContext(ctx, `SELECT id, password_hash FROM users WHERE username = ?`, u).Scan(&id, &hash)
+	id, err := accounts.Authenticate(ctx, s.lock, s.dummyHash, s.now, source, username, password,
+		func(ctx context.Context, name string) (id int64, hash string, err error) {
+			err = s.db.QueryRowContext(ctx, `SELECT id, password_hash FROM users WHERE username = ?`, name).Scan(&id, &hash)
+			return
+		})
 	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		accounts.CheckPassword(s.dummyHash, password)
+	case errors.Is(err, accounts.ErrInvalidCredentials):
 		return User{}, ErrInvalidCredentials
+	case errors.Is(err, accounts.ErrTooManyAttempts):
+		return User{}, ErrTooManyAttempts
 	case err != nil:
-		outcome = accounts.Aborted // a database error is not a failed attempt
 		return User{}, err
 	}
-	if !accounts.CheckPassword(hash, password) {
-		return User{}, ErrInvalidCredentials
-	}
-	outcome = accounts.Succeeded
-	if _, err := s.db.ExecContext(ctx, `UPDATE users SET last_login_at = ? WHERE id = ?`, now.Unix(), id); err != nil {
+	if _, err := s.db.ExecContext(ctx, `UPDATE users SET last_login_at = ? WHERE id = ?`, s.now().Unix(), id); err != nil {
 		return User{}, err
 	}
 	return s.Get(ctx, id)

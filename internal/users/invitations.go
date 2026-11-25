@@ -257,6 +257,17 @@ func (s *Store) AcceptInvitation(ctx context.Context, token, username, password 
 		return User{}, err
 	}
 	household := hh.Int64
+	if hh.Valid && profile.Valid {
+		// The profile may have moved since the invitation was created.
+		var ok bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM profiles WHERE id = ? AND household_id = ?)`,
+			profile.Int64, household).Scan(&ok); err != nil {
+			return User{}, err
+		}
+		if !ok {
+			return User{}, ErrInvitationInvalid // rolled back: the invitation stays open
+		}
+	}
 	if !hh.Valid {
 		res, err := tx.ExecContext(ctx, `INSERT INTO households(name, created_at) VALUES(?, ?)`, newName, now)
 		if err != nil {

@@ -2,6 +2,7 @@ package users
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"reflect"
 	"sort"
@@ -205,5 +206,29 @@ func TestOpenInvitations(t *testing.T) {
 	e.clk.advance(InviteTTL + time.Second)
 	if all, _ := e.s.OpenInvitations(ctx, 0); len(all) != 0 {
 		t.Fatalf("expired still open: %d", len(all))
+	}
+}
+
+func TestAcceptFailsWhenProfileMovedHousehold(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	h1, h2 := e.household(t, "A"), e.household(t, "B")
+	p := e.profile(t, h1, "kid")
+	inv, tok, err := e.s.CreateInvitation(ctx, NewInvitation{HouseholdID: h1, ProfileID: p})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.exec(t, `UPDATE profiles SET household_id = ? WHERE id = ?`, h2, p)
+	if _, err := e.s.AcceptInvitation(ctx, tok, "anna", goodPW); !errors.Is(err, ErrInvitationInvalid) {
+		t.Fatalf("got %v", err)
+	}
+	var used sql.NullInt64
+	if err := e.d.QueryRow(`SELECT used_at FROM invitations WHERE id = ?`, inv.ID).Scan(&used); err != nil || used.Valid {
+		t.Fatalf("invitation consumed: %v %v", used, err)
+	}
+	var n int
+	e.d.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&n)
+	if n != 0 {
+		t.Fatalf("%d users", n)
 	}
 }

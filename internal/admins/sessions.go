@@ -13,11 +13,9 @@ import (
 const (
 	// StaySignedInTTL is how long a "stay signed in" session lasts after
 	// it was created.
-	StaySignedInTTL = 30 * 24 * time.Hour
+	StaySignedInTTL = accounts.StaySignedInTTL
 	// IdleTTL is how long any other session lasts after its last use.
-	IdleTTL = 12 * time.Hour
-	// touchInterval: last_seen_at is written at most this often.
-	touchInterval = time.Minute
+	IdleTTL = accounts.IdleTTL
 )
 
 // Session is a sign-in session of an administrator (the token itself is
@@ -31,16 +29,8 @@ type Session struct {
 	StaySignedIn bool
 }
 
-// expiredSQL matches expired sessions (the same rule as Session.expired);
-// both parameters are now.Unix().
-var expiredSQL = fmt.Sprintf(`((stay_signed_in = 1 AND created_at <= ? - %d) OR (stay_signed_in = 0 AND last_seen_at <= ? - %d))`,
-	int64(StaySignedInTTL/time.Second), int64(IdleTTL/time.Second))
-
 func (s Session) expired(now time.Time) bool {
-	if s.StaySignedIn {
-		return !now.Before(s.CreatedAt.Add(StaySignedInTTL))
-	}
-	return !now.Before(s.LastSeenAt.Add(IdleTTL))
+	return accounts.SessionExpired(s.StaySignedIn, s.CreatedAt, s.LastSeenAt, now)
 }
 
 const sessionColumns = `id, admin_id, created_at, last_seen_at, user_agent, stay_signed_in`
@@ -63,7 +53,7 @@ func (s *Store) NewSession(ctx context.Context, adminID int64, userAgent string,
 		return "", err
 	}
 	now := s.now().Unix()
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM admin_sessions WHERE `+expiredSQL, now, now); err != nil {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM admin_sessions WHERE `+accounts.SessionExpiredSQL, now, now); err != nil {
 		return "", err
 	}
 	_, err = s.db.ExecContext(ctx,
@@ -105,7 +95,7 @@ func (s *Store) SessionAdmin(ctx context.Context, token string) (Admin, Session,
 	if err != nil {
 		return Admin{}, Session{}, err
 	}
-	if now.Sub(se.LastSeenAt) >= touchInterval {
+	if accounts.SessionNeedsTouch(se.LastSeenAt, now) {
 		// In the background, so the request does not wait for the writer.
 		s.touch.Touch(fmt.Sprint("admin-session:", se.ID),
 			`UPDATE admin_sessions SET last_seen_at = ? WHERE id = ?`, now.Unix(), se.ID)
@@ -122,7 +112,7 @@ func (s *Store) WaitTouches() { s.touch.Wait() }
 func (s *Store) Sessions(ctx context.Context, adminID int64) ([]Session, error) {
 	now := s.now().Unix()
 	rows, err := s.rd.QueryContext(ctx,
-		`SELECT `+sessionColumns+` FROM admin_sessions WHERE admin_id = ? AND NOT `+expiredSQL+`
+		`SELECT `+sessionColumns+` FROM admin_sessions WHERE admin_id = ? AND NOT `+accounts.SessionExpiredSQL+`
 		 ORDER BY last_seen_at DESC, id DESC`, adminID, now, now)
 	if err != nil {
 		return nil, err

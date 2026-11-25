@@ -230,45 +230,20 @@ func (s *Store) Authenticate(ctx context.Context, username, password string) (Ad
 // has passed, also with the right password. Other sources are not locked:
 // someone guessing from one device cannot lock the owner out.
 func (s *Store) AuthenticateFrom(ctx context.Context, source, username, password string) (Admin, error) {
-	u, err := NormalizeUsername(username)
-	if err != nil {
-		// No account can have this name; not counted, so arbitrary input
-		// does not fill the lockout map.
-		return Admin{}, ErrInvalidCredentials
-	}
-	now := s.now()
-	// The attempt is reserved before the (slow) password check, so
-	// concurrent attempts cannot all pass the lockout check.
-	r := s.lock.Reserve(u, source, now)
-	if r.Refused() {
-		return Admin{}, ErrTooManyAttempts
-	}
-	outcome := accounts.Failed
-	defer func() { s.lock.Finish(r, outcome, s.now()) }()
-	// Over-long passwords are refused before the database lookup, for
-	// existing and unknown usernames alike: checking only after the
-	// lookup would skip the PBKDF2 for existing users but not for unknown
-	// ones (dummy hash), and the timing difference would reveal which
-	// usernames exist.
-	if len(password) > MaxPasswordLen {
-		return Admin{}, ErrInvalidCredentials
-	}
-	var id int64
-	var hash string
-	err = s.db.QueryRowContext(ctx, `SELECT id, password_hash FROM admins WHERE username = ?`, u).Scan(&id, &hash)
+	id, err := accounts.Authenticate(ctx, s.lock, s.dummyHash, s.now, source, username, password,
+		func(ctx context.Context, name string) (id int64, hash string, err error) {
+			err = s.db.QueryRowContext(ctx, `SELECT id, password_hash FROM admins WHERE username = ?`, name).Scan(&id, &hash)
+			return
+		})
 	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		CheckPassword(s.dummyHash, password)
+	case errors.Is(err, accounts.ErrInvalidCredentials):
 		return Admin{}, ErrInvalidCredentials
+	case errors.Is(err, accounts.ErrTooManyAttempts):
+		return Admin{}, ErrTooManyAttempts
 	case err != nil:
-		outcome = accounts.Aborted // a database error is not a failed attempt
 		return Admin{}, err
 	}
-	if !CheckPassword(hash, password) {
-		return Admin{}, ErrInvalidCredentials
-	}
-	outcome = accounts.Succeeded
-	if _, err := s.db.ExecContext(ctx, `UPDATE admins SET last_login_at = ? WHERE id = ?`, now.Unix(), id); err != nil {
+	if _, err := s.db.ExecContext(ctx, `UPDATE admins SET last_login_at = ? WHERE id = ?`, s.now().Unix(), id); err != nil {
 		return Admin{}, err
 	}
 	return s.Get(ctx, id)
