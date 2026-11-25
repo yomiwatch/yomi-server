@@ -80,8 +80,33 @@ func (s *Service) AuthenticateToken(ctx context.Context, raw string) (Identity, 
 }
 
 // UserCookie is the name of the cookie that holds a user's browser
-// session token (yu_...) on the TV origin.
-const UserCookie = "yomi_user"
+// session token (yu_...) on the TV origin. The __Host- prefix makes
+// browsers refuse it with a Domain or a Path other than /, so another host
+// of the same site (a sibling *.yomi.watch server) cannot plant one that
+// shadows it.
+const UserCookie = "__Host-yomi_user"
+
+// UserCookieValue returns the value of the request's user cookie; false
+// when there is none, it is empty, or there is more than one (a planted
+// cookie next to the real one: neither is trusted).
+func UserCookieValue(r *http.Request) (string, bool) {
+	var v string
+	n := 0
+	for _, c := range r.Cookies() {
+		if c.Name == UserCookie {
+			v = c.Value
+			n++
+		}
+	}
+	return v, n == 1 && v != ""
+}
+
+// IsJSON reports whether the request has Content-Type: application/json.
+// Both CSRF guards (the admin API and cookie requests on the TV API) use it.
+func IsJSON(r *http.Request) bool {
+	mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	return err == nil && mt == "application/json"
+}
 
 // SetCookieLookup makes RequireDevice accept the user cookie when a
 // request has no bearer token: f returns the browser device of the
@@ -117,26 +142,21 @@ func (s *Service) RequireDevice(next http.Handler) http.Handler {
 }
 
 func (s *Service) requireCookieDevice(w http.ResponseWriter, r *http.Request, next http.Handler) {
-	c, err := r.Cookie(UserCookie)
-	if err != nil || c.Value == "" || s.cookieLookup == nil {
+	tok, ok := UserCookieValue(r)
+	if !ok || s.cookieLookup == nil {
 		unauthorized(w)
 		return
 	}
-	if r.Method != http.MethodGet && r.Method != http.MethodHead && !isJSON(r) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead && !IsJSON(r) {
 		apierr.Write(w, http.StatusUnsupportedMediaType, apierr.CodeJSONRequired, "request must have Content-Type: application/json")
 		return
 	}
-	d, err := s.cookieLookup(r.Context(), c.Value)
+	d, err := s.cookieLookup(r.Context(), tok)
 	if err != nil {
 		fail(w, err)
 		return
 	}
 	next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), deviceKey, d)))
-}
-
-func isJSON(r *http.Request) bool {
-	mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	return err == nil && mt == "application/json"
 }
 
 // RequireSession only lets through requests with a valid session token and

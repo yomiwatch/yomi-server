@@ -14,7 +14,8 @@ import (
 )
 
 // Users sign in on the TV origin (/api/v1/web/...) with the cookie
-// yomi_user: HttpOnly, Secure, SameSite=Strict, Path=/. Its value is the
+// __Host-yomi_user: HttpOnly, Secure, SameSite=Strict, Path=/, no Domain;
+// a request with more than one of them counts as signed out. Its value is the
 // user session token; it never appears in a response body. Every session
 // has its own browser device (kind 'browser', locked to the user's profile
 // when the user has one), which RequireDevice finds through the cookie;
@@ -61,18 +62,18 @@ func (a *API) requireUser(next http.HandlerFunc) http.Handler {
 // cookieUser returns the user of the request's cookie; false without a
 // valid one.
 func (a *API) cookieUser(r *http.Request) (webUser, bool, error) {
-	c, err := r.Cookie(userCookie)
-	if err != nil || c.Value == "" {
+	tok, ok := auth.UserCookieValue(r)
+	if !ok {
 		return webUser{}, false, nil
 	}
-	u, se, err := a.users.SessionUser(r.Context(), c.Value)
+	u, se, err := a.users.SessionUser(r.Context(), tok)
 	if errors.Is(err, users.ErrNoSession) {
 		return webUser{}, false, nil
 	}
 	if err != nil {
 		return webUser{}, false, err
 	}
-	return webUser{user: u, session: se, token: c.Value}, true, nil
+	return webUser{user: u, session: se, token: tok}, true, nil
 }
 
 // cookieDevice is the auth cookie lookup: the browser device of the
@@ -139,10 +140,7 @@ func (a *API) startUserSession(w http.ResponseWriter, r *http.Request, u users.U
 	// NewSession deleted the expired sessions; their browser devices (and
 	// the profile sessions on them) go too. Only older ones: a device of a
 	// sign-in happening right now has no session yet.
-	if _, err := a.db.ExecContext(ctx,
-		`DELETE FROM devices WHERE kind = 'browser' AND created_at < ?
-		   AND NOT EXISTS (SELECT 1 FROM user_sessions s WHERE s.device_id = devices.id)`,
-		a.now().Add(-time.Minute).Unix()); err != nil {
+	if err := a.removeOrphanBrowsers(ctx); err != nil {
 		a.log.Warn("removing browser devices without a session failed", "err", err)
 	}
 	c := &http.Cookie{Name: userCookie, Value: tok, Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode}
@@ -151,6 +149,37 @@ func (a *API) startUserSession(w http.ResponseWriter, r *http.Request, u users.U
 		c.Expires = a.now().Add(users.StaySignedInTTL)
 	}
 	http.SetCookie(w, c)
+	return nil
+}
+
+// removeOrphanBrowsers deletes the browser devices (over a minute old)
+// whose user session is gone, stopping their playbacks.
+func (a *API) removeOrphanBrowsers(ctx context.Context) error {
+	rows, err := a.db.QueryContext(ctx,
+		`SELECT id FROM devices WHERE kind = 'browser' AND created_at < ?
+		   AND NOT EXISTS (SELECT 1 FROM user_sessions s WHERE s.device_id = devices.id)`,
+		a.now().Add(-time.Minute).Unix())
+	if err != nil {
+		return err
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		ids = append(ids, id)
+	}
+	rows.Close() // before the deletes: the writer is a single connection
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err := a.deleteBrowserDevice(ctx, id); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -182,10 +211,15 @@ func clearUserCookie(w http.ResponseWriter) {
 		HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})
 }
 
+// webLimitKey is the key of the client's attempts of kind in webLimit.
+func (a *API) webLimitKey(r *http.Request, kind string) string {
+	return kind + ":" + clientKey(a.tvClientIP(r))
+}
+
 // webLimited counts an attempt of kind from the client and answers 429
 // rate_limited (returning true) when it is over webLimit in a minute.
 func (a *API) webLimited(w http.ResponseWriter, r *http.Request, kind string) bool {
-	if a.webLimit.hit(kind+":"+clientKey(a.tvClientIP(r)), webLimit, a.now()) {
+	if a.webLimit.hit(a.webLimitKey(r, kind), webLimit, a.now()) {
 		return false
 	}
 	writeError(w, http.StatusTooManyRequests, apierr.CodeRateLimited, "too many attempts, try again in a minute")
@@ -239,6 +273,9 @@ func (a *API) webLogin(w http.ResponseWriter, r *http.Request) {
 		a.internal(w, err)
 		return
 	}
+	// A sign-in that worked gives its slot back, so several people behind
+	// one address can sign in; failed ones keep counting.
+	a.webLimit.refund(a.webLimitKey(r, "login"), a.now())
 	if err := a.startUserSession(w, r, u, body.StaySignedIn); err != nil {
 		a.internal(w, err)
 		return

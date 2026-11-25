@@ -343,7 +343,7 @@ func TestUserAddedEventOnAccept(t *testing.T) {
 func TestUserCookieRejectedOnAdminAPI(t *testing.T) {
 	e := newEnv(t, withWebURL)
 	for _, path := range []string{"/users", "/invitations"} {
-		w := e.do(e.admin, "GET", "/admin/api/v1"+path, nil, withCookie(&http.Cookie{Name: "yomi_user", Value: "whatever"}))
+		w := e.do(e.admin, "GET", "/admin/api/v1"+path, nil, withCookie(&http.Cookie{Name: userCookie, Value: "whatever"}))
 		wantStatus(t, w, 401)
 		wantError(t, w, apierr.CodeAdminUnauthorized)
 	}

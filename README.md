@@ -534,15 +534,20 @@ translate `code`. The codes are stable (see [Error codes](#error-codes)).
 CORS is open (`Access-Control-Allow-Origin: *`), with Private Network Access. Every
 `OPTIONS` request gets 204. TVs authenticate with `Authorization: Bearer <token>`. A
 user in a browser on the server's own address signs in with `/web/login` and gets the
-cookie `yomi_user` (`HttpOnly; Secure; SameSite=Strict; Path=/`; with `staySignedIn` it
+cookie `__Host-yomi_user` (`HttpOnly; Secure; SameSite=Strict; Path=/`, no `Domain`; with `staySignedIn` it
 lasts 30 days, otherwise it is a browser-session cookie that the server forgets after
 12 h without use); the session token is never in a response body. Each sign-in makes a
 browser device in the user's household, locked to the user's profile when the user has
 one. The cookie counts as that device on the routes marked "device" when there is no
 bearer token (a bearer token always wins); a cookie request with a method other than
 `GET`/`HEAD` must have `Content-Type: application/json` (otherwise `415 json_required`).
-The browser then selects a profile and uses the `ys_…` session token like a TV. CORS
-never allows credentials, so other sites cannot use the cookie.
+The browser then selects a profile and uses the `ys_…` session token like a TV. Against
+other sites (including other Yomi servers under `yomi.watch`, which can count as the
+same site, so `SameSite` alone is not relied on): CORS never allows credentials, so a
+cross-site request that needs a preflight (every JSON request) is never sent with the
+cookie; changing cookie requests must be JSON; and the `__Host-` prefix stops another
+host from planting the cookie. A request with more than one `__Host-yomi_user` cookie
+counts as signed out.
 
 | Request | Token | Purpose |
 |---------|-------|---------|
@@ -551,7 +556,7 @@ never allows credentials, so other sites cannot use the cookie.
 | `GET /server` | device | `{name, version, profiles}`: the profiles of the TV's household only (see [Households](#households-and-age-limits)), each `{id, name, color, hasPin, maxAge}`; `maxAge` is the profile's age limit (an age of [Age ratings](#age-ratings), 0–18) or `null` (no limit) |
 | `POST /profiles/{id}/select` `{pin}` | device | → `{sessionToken}` (`ys_…`); at most 5 PIN attempts per minute; every 5 wrong PINs in a row lock the profile on that TV, for 1 minute, then 2, 4 … at most a day (also after a restart; the right PIN or a new PIN resets this, and every lock is a `pin_locked` event). A session token unused for 12 hours expires (`401`): choose the profile again |
 | `PUT /capabilities` | device | what the TV can play |
-| `POST /web/login` `{username, password, staySignedIn}` | – | → `{user}` and the cookie; ends the session the request's cookie had. Sign-in, accepting an invitation and using a password link each allow 5 attempts per address per minute (an IPv6 address counts per /64). **Errors:** `401 invalid_credentials` (also for an unknown username), `429 rate_limited` |
+| `POST /web/login` `{username, password, staySignedIn}` | – | → `{user}` and the cookie; ends the session the request's cookie had. Sign-in, accepting an invitation and using a password link each allow 5 attempts per address per minute (an IPv6 address counts per /64); a successful sign-in does not count. **Errors:** `401 invalid_credentials` (also for an unknown username), `429 rate_limited` |
 | `POST /web/logout` | cookie | → `204`; deletes the session and its browser device (also `204` without a valid cookie) |
 | `GET /web/me` | cookie | → `{user, household: {id, name}, profile}`; `profile` is the user's profile (as in `GET /server`) or `null` for the whole household. **Errors:** `401 user_unauthorized` |
 | `GET /web/invitations/{token}` | – | → `{label, serverName, household, newHouseholdName, profile, invitedBy, expiresAt}`; `household` is `{name}` of an existing household or `null` when `newHouseholdName` is made on acceptance; `profile` `null` for the whole household; `invitedBy` the administrator or user who made it (`null` when gone). **Errors:** `410 invitation_invalid` |

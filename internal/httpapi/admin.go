@@ -14,6 +14,7 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/admins"
 	"github.com/yomiwatch/yomi-server/internal/adminui"
 	"github.com/yomiwatch/yomi-server/internal/apierr"
+	"github.com/yomiwatch/yomi-server/internal/auth"
 	"github.com/yomiwatch/yomi-server/internal/tmdb"
 )
 
@@ -180,7 +181,7 @@ func requireJSONForChanges(next http.Handler) http.Handler {
 		switch r.Method {
 		case http.MethodGet, http.MethodHead:
 		default:
-			if !isJSON(r) {
+			if !auth.IsJSON(r) {
 				writeError(w, http.StatusUnsupportedMediaType, apierr.CodeJSONRequired, "request must have Content-Type: application/json")
 				return
 			}

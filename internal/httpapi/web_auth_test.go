@@ -81,8 +81,8 @@ func TestWebLoginSetsStrictCookie(t *testing.T) {
 	w := e.webLogin("Anna", userPassword, false, withHeader("User-Agent", "Firefox "+strings.Repeat("x", 300)))
 	wantStatus(t, w, http.StatusOK)
 	c := userCookieFrom(t, w)
-	if !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteStrictMode || c.Path != "/" {
-		t.Fatalf("cookie = %+v, want HttpOnly, Secure, SameSite=Strict, Path=/", c)
+	if c.Name != "__Host-yomi_user" || !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteStrictMode || c.Path != "/" || c.Domain != "" {
+		t.Fatalf("cookie = %+v, want __Host-yomi_user, HttpOnly, Secure, SameSite=Strict, Path=/, no Domain", c)
 	}
 	if w.Header().Get("Access-Control-Allow-Origin") != "*" || w.Header().Get("Access-Control-Allow-Credentials") != "" {
 		t.Fatalf("CORS headers = %v; want * and never Allow-Credentials", w.Header())
@@ -148,6 +148,18 @@ func TestWebLoginRateLimited(t *testing.T) {
 	w := e.webLogin("anna", userPassword, false, from)
 	wantStatus(t, w, http.StatusTooManyRequests)
 	wantError(t, w, apierr.CodeRateLimited)
+	// A successful sign-in gives its slot back: a household behind one
+	// address can sign in many times; failed attempts keep counting.
+	nat := withRemote("10.2.2.2:5")
+	for i := range 8 {
+		if w := e.webLogin("anna", userPassword, false, nat); w.Code != http.StatusOK {
+			t.Fatalf("sign-in %d behind one address: %d %s", i+1, w.Code, w.Body)
+		}
+	}
+	for range 5 {
+		e.webLogin("anna", "wrong-password", false, nat)
+	}
+	wantStatus(t, e.webLogin("anna", userPassword, false, nat), http.StatusTooManyRequests)
 	// Per address: another one still signs in; after a minute this one too.
 	wantStatus(t, e.webLogin("anna", userPassword, false, withRemote("10.1.1.2:5")), http.StatusOK)
 	e.clock.add(time.Minute)
@@ -519,4 +531,21 @@ func TestExpiredSessionDeviceRemovedAtNextSignIn(t *testing.T) {
 	if n != 0 {
 		t.Fatalf("%d profile sessions left of the expired browser", n)
 	}
+}
+
+func TestTwoUserCookiesRejected(t *testing.T) {
+	e := newEnv(t)
+	e.newUser("anna", e.household("Home"), 0, false)
+	c := e.webCookie("anna")
+	tossed := &http.Cookie{Name: userCookie, Value: "yu_tossed"}
+	for _, pair := range [][2]*http.Cookie{{tossed, c}, {c, c}} {
+		opts := []reqOpt{withCookie(pair[0]), withCookie(pair[1])}
+		w := e.webDo("GET", "/me", nil, opts...)
+		wantStatus(t, w, http.StatusUnauthorized)
+		wantError(t, w, apierr.CodeUserUnauthorized)
+		wantStatus(t, e.do(e.tv, "GET", "/api/v1/server", nil, opts...), http.StatusUnauthorized)
+	}
+	// The old name means nothing.
+	wantStatus(t, e.webDo("GET", "/me", nil, withCookie(&http.Cookie{Name: "yomi_user", Value: c.Value})), http.StatusUnauthorized)
+	wantStatus(t, e.webDo("GET", "/me", nil, withCookie(c)), http.StatusOK)
 }
