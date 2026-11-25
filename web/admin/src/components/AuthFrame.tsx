@@ -8,6 +8,7 @@
 import { children, For, Show, type JSX } from "solid-js";
 import { t } from "../i18n";
 import Icon from "./Icon";
+import Mark from "./Mark";
 import { usePage } from "./page";
 
 /** The first-start steps, in order (1-based `step`); the TV one is last. */
@@ -46,7 +47,7 @@ export default function AuthFrame(props: AuthFrameProps) {
     <div class="auth-page">
       <div class="brand auth-brand">
         <span class="brand-mark">
-          <Icon name="play" size={20} />
+          <Mark size={32} />
         </span>
         <span class="brand-text">
           <span class="brand-name">Yomi</span>
