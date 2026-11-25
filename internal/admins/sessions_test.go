@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yomiwatch/yomi-server/internal/accounts"
 	"github.com/yomiwatch/yomi-server/internal/db"
 )
 
@@ -25,7 +26,7 @@ func TestSessionBasics(t *testing.T) {
 	if err := s.db.QueryRowContext(ctx, `SELECT token_hash FROM admin_sessions`).Scan(&stored); err != nil {
 		t.Fatal(err)
 	}
-	if stored == tok || stored != hashSecret(tok) {
+	if stored == tok || stored != accounts.HashSecret(tok) {
 		t.Fatal("token must be stored as its sha256")
 	}
 	got, sess, err := s.SessionAdmin(ctx, tok)

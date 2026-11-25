@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yomiwatch/yomi-server/internal/accounts"
 	"github.com/yomiwatch/yomi-server/internal/admins"
 	"github.com/yomiwatch/yomi-server/internal/db"
 )
@@ -23,9 +24,9 @@ func resetEnv(dir string, extra map[string]string) func(string) string {
 
 func seedAdmins(t *testing.T, dir string, names ...string) {
 	t.Helper()
-	old := admins.PasswordIterations
-	admins.PasswordIterations = 1000
-	t.Cleanup(func() { admins.PasswordIterations = old })
+	old := accounts.PasswordIterations
+	accounts.PasswordIterations = 1000
+	t.Cleanup(func() { accounts.PasswordIterations = old })
 	d, err := db.Open(filepath.Join(dir, "yomi.db"))
 	if err != nil {
 		t.Fatal(err)

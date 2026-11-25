@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/yomiwatch/yomi-server/internal/accounts"
 )
 
 const (
@@ -56,7 +58,7 @@ func scanSession(row scanner) (Session, error) {
 // NewSession starts a session for adminID and returns its token (32 random
 // bytes, base64url). Expired sessions of all administrators are deleted.
 func (s *Store) NewSession(ctx context.Context, adminID int64, userAgent string, stay bool) (string, error) {
-	tok, err := newToken()
+	tok, err := accounts.NewToken()
 	if err != nil {
 		return "", err
 	}
@@ -67,7 +69,7 @@ func (s *Store) NewSession(ctx context.Context, adminID int64, userAgent string,
 	_, err = s.db.ExecContext(ctx,
 		`INSERT INTO admin_sessions(token_hash, admin_id, created_at, last_seen_at, user_agent, stay_signed_in)
 		 VALUES(?, ?, ?, ?, ?, ?)`,
-		hashSecret(tok), adminID, now, now, userAgent, stay)
+		accounts.HashSecret(tok), adminID, now, now, userAgent, stay)
 	if err != nil {
 		return "", err
 	}
@@ -82,7 +84,7 @@ func (s *Store) SessionAdmin(ctx context.Context, token string) (Admin, Session,
 		return Admin{}, Session{}, ErrNoSession
 	}
 	se, err := scanSession(s.rd.QueryRowContext(ctx,
-		`SELECT `+sessionColumns+` FROM admin_sessions WHERE token_hash = ?`, hashSecret(token)))
+		`SELECT `+sessionColumns+` FROM admin_sessions WHERE token_hash = ?`, accounts.HashSecret(token)))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Admin{}, Session{}, ErrNoSession
 	}
@@ -155,13 +157,13 @@ func (s *Store) RevokeSession(ctx context.Context, adminID, sessionID int64) err
 // RevokeToken ends the session of token (sign out); an unknown token is
 // not an error.
 func (s *Store) RevokeToken(ctx context.Context, token string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM admin_sessions WHERE token_hash = ?`, hashSecret(token))
+	_, err := s.db.ExecContext(ctx, `DELETE FROM admin_sessions WHERE token_hash = ?`, accounts.HashSecret(token))
 	return err
 }
 
 // RevokeOthers ends all sessions of adminID except the one of keepToken.
 func (s *Store) RevokeOthers(ctx context.Context, adminID int64, keepToken string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM admin_sessions WHERE admin_id = ? AND token_hash != ?`,
-		adminID, hashSecret(keepToken))
+		adminID, accounts.HashSecret(keepToken))
 	return err
 }

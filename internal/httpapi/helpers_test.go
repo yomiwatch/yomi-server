@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yomiwatch/yomi-server/internal/admins"
+	"github.com/yomiwatch/yomi-server/internal/accounts"
 	"github.com/yomiwatch/yomi-server/internal/auth"
 	"github.com/yomiwatch/yomi-server/internal/connect"
 	"github.com/yomiwatch/yomi-server/internal/db"
@@ -30,7 +30,7 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	admins.PasswordIterations = 1000 // fast tests; admins.TestPasswordIterationsDefault checks the real value
+	accounts.PasswordIterations = 1000 // fast tests; accounts.TestPasswordIterationsDefault checks the real value
 	os.Exit(m.Run())
 }
 

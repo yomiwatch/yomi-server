@@ -11,11 +11,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yomiwatch/yomi-server/internal/accounts"
 	"github.com/yomiwatch/yomi-server/internal/db"
 )
 
 func TestMain(m *testing.M) {
-	PasswordIterations = 1000 // fast tests; TestPasswordIterationsDefault checks the real value
+	accounts.PasswordIterations = 1000 // fast tests; accounts.TestPasswordIterationsDefault checks the real value
 	os.Exit(m.Run())
 }
 
@@ -55,25 +56,6 @@ func mustCreate(t *testing.T, s *Store, username string) Admin {
 		t.Fatalf("create %q: %v", username, err)
 	}
 	return a
-}
-
-func TestPasswordIterationsDefault(t *testing.T) {
-	if DefaultPasswordIterations != 600000 {
-		t.Fatalf("PBKDF2 iterations = %d, want 600000", DefaultPasswordIterations)
-	}
-	h, err := HashPassword("secret-password")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.HasPrefix(h, "pbkdf2-sha256$") {
-		t.Fatalf("hash format = %q", h)
-	}
-	if !CheckPassword(h, "secret-password") || CheckPassword(h, "other-password") {
-		t.Fatal("password check is wrong")
-	}
-	if strings.Contains(h, "secret") {
-		t.Fatal("password stored readably")
-	}
 }
 
 func TestCreateFirstOnlyOnce(t *testing.T) {
@@ -404,19 +386,19 @@ func TestLockout(t *testing.T) {
 func TestLockoutMapBounded(t *testing.T) {
 	ctx := context.Background()
 	s, c := newStore(t)
-	if s.lock.cap != maxLockoutKeys || maxLockoutKeys != 10000 {
-		t.Fatalf("cap = %d, want 10000", s.lock.cap)
+	if maxLockoutKeys != 10000 {
+		t.Fatalf("maxLockoutKeys = %d, want 10000", maxLockoutKeys)
 	}
-	s.lock.cap = 100
+	s.lock = accounts.NewLockout(lockoutMax, lockoutWindow, 100)
 	for i := range 150 {
 		s.Authenticate(ctx, fmt.Sprintf("user%d", i), "wrong-password")
 	}
-	if n := s.lock.len(); n > 100 {
+	if n := s.lock.Len(); n > 100 {
 		t.Fatalf("lockout map has %d keys, cap 100", n)
 	}
 	c.advance(lockoutWindow)
 	s.Authenticate(ctx, "someone", "wrong-password")
-	if n := s.lock.len(); n != 1 {
+	if n := s.lock.Len(); n != 1 {
 		t.Fatalf("expired entries not pruned: %d keys", n)
 	}
 }
@@ -426,10 +408,10 @@ func TestLockoutConcurrent(t *testing.T) {
 	s, _ := newStore(t)
 	// A slower hash widens the window between the lockout check and the
 	// recorded failure.
-	old := PasswordIterations
-	PasswordIterations = 100000
+	old := accounts.PasswordIterations
+	accounts.PasswordIterations = 100000
 	mustCreate(t, s, "jesse")
-	PasswordIterations = old
+	accounts.PasswordIterations = old
 
 	var wg sync.WaitGroup
 	var mu sync.Mutex
@@ -475,7 +457,7 @@ func TestOverlongPassword(t *testing.T) {
 func TestLockoutEvictionKeepsLocked(t *testing.T) {
 	ctx := context.Background()
 	s, c := newStore(t)
-	s.lock.cap = 3
+	s.lock = accounts.NewLockout(lockoutMax, lockoutWindow, 3)
 	lockUser := func(u string) {
 		for range lockoutMax {
 			s.Authenticate(ctx, u, "wrong-password")
@@ -500,7 +482,7 @@ func TestLockoutEvictionKeepsLocked(t *testing.T) {
 			t.Fatalf("extra: err = %v, want ErrInvalidCredentials", err)
 		}
 	}
-	if n := s.lock.len(); n != 3 {
+	if n := s.lock.Len(); n != 3 {
 		t.Fatalf("lockout map has %d keys, want 3", n)
 	}
 	if _, err := s.Authenticate(ctx, "locked1", "wrong-password"); !errors.Is(err, ErrTooManyAttempts) {
@@ -512,9 +494,6 @@ func TestDummyHashEager(t *testing.T) {
 	s, _ := newStore(t)
 	if !strings.HasPrefix(s.dummyHash, "pbkdf2-sha256$") {
 		t.Fatalf("dummy hash not built in New: %q", s.dummyHash)
-	}
-	if !strings.HasPrefix(fallbackDummyHash, "pbkdf2-sha256$600000$") {
-		t.Fatalf("fallback dummy hash = %q", fallbackDummyHash)
 	}
 }
 
@@ -536,7 +515,7 @@ func TestLockoutPerSource(t *testing.T) {
 	if _, err := s.ResetPassword(ctx, id); err != nil {
 		t.Fatal(err)
 	}
-	if n := s.lock.len(); n != 0 {
+	if n := s.lock.Len(); n != 0 {
 		t.Fatalf("lockout entries after reset: %d", n)
 	}
 }
