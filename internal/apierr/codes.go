@@ -238,4 +238,13 @@ const (
 	CodeHardwareTestUnavailable = "hardware_test_unavailable"
 	// CodeHardwareTestTimeout (504): the hardware test took too long; the previous result stays.
 	CodeHardwareTestTimeout = "hardware_test_timeout"
+
+	// --- admin API: users and invitations ---
+
+	// CodeInvalidBinding (400): the household, profile and canManage do not go together (a profile of another household, or canManage with a profile; a new household needs a name and no profile).
+	CodeInvalidBinding = "invalid_binding"
+	// CodeInvitationNotFound (404): the invitation does not exist, or is already used, revoked or expired.
+	CodeInvitationNotFound = "invitation_not_found"
+	// CodeAddressNotSet (409): no address is chosen yet, so there is no link to give out; choose one in the settings first.
+	CodeAddressNotSet = "address_not_set"
 )

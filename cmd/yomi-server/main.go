@@ -193,6 +193,7 @@ func run(cfg config.Config, log *slog.Logger) error {
 		TrustedProxies: cfg.TrustedProxies,
 		MediaDir:       cfg.MediaDir, CustomURL: cfg.CustomURL, CustomURLSource: customURLSource, CustomURLRejected: customURLRejected, BuiltinTMDBKey: cfg.BuiltinTMDBKey,
 		AddressMode: addressMode, Address: addr,
+		WebURL: func() string { return webURL(api.CustomURL(), addr.Hostname(), cfg.HTTPSPort) },
 		FFmpeg: cfg.FFmpeg, Version: version, Logger: log, Context: ctx,
 	})
 	addr.handler = api.TVHandler()

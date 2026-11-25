@@ -32,6 +32,7 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/play"
 	"github.com/yomiwatch/yomi-server/internal/scan"
 	"github.com/yomiwatch/yomi-server/internal/tmdb"
+	"github.com/yomiwatch/yomi-server/internal/users"
 )
 
 // Player starts and manages HLS sessions; NewManagerPlayer in production.
@@ -164,6 +165,7 @@ type Config struct {
 	// pages and the TV catalogue never wait behind a write; nil: DB.
 	ReadDB  *sql.DB
 	Admins  *admins.Store // nil: a new store on DB
+	Users   *users.Store  // nil: a new store on DB
 	Auth    *auth.Service
 	Player  Player
 	Connect Connect // nil: no Yomi Connect
@@ -175,6 +177,11 @@ type Config struct {
 	// actualStartSeconds). nil: POST /play reports the requested start.
 	StartProbe StartProbe
 	Events     *events.Log // nil: a new log on DB
+	// WebURL gives the https base address of the TV API, which the links
+	// to users (invitations, password links) start with: the custom URL,
+	// or https://<Connect hostname>:<HTTPS port>. "" while no address is
+	// chosen. nil: always "". It is a func so an address change is seen.
+	WebURL func() string
 
 	Hardware       hw.Hardware
 	RetestHardware func(ctx context.Context) hw.Hardware // "Test hardware again"
@@ -226,6 +233,7 @@ type API struct {
 	setupLimit    *limiter // admin setup per IP
 	passwordLimit *limiter // wrong current passwords per admin (PUT /me/password)
 	admins        *admins.Store
+	users         *users.Store
 	events        *events.Log
 	subs          *subtitleCache
 
@@ -286,6 +294,10 @@ func New(cfg Config) *API {
 		cfg.Admins = admins.New(cfg.DB, cfg.Now)
 		cfg.Admins.SetReader(cfg.ReadDB)
 	}
+	if cfg.Users == nil {
+		cfg.Users = users.New(cfg.DB, cfg.Now)
+		cfg.Users.SetReader(cfg.ReadDB)
+	}
 	if cfg.Events == nil {
 		cfg.Events = events.New(cfg.DB, cfg.Now)
 		cfg.Events.SetReader(cfg.ReadDB)
@@ -317,6 +329,7 @@ func New(cfg Config) *API {
 		setupLimit:    newLimiter(),
 		passwordLimit: newWindowLimiter(passwordWindow),
 		admins:        cfg.Admins,
+		users:         cfg.Users,
 		events:        cfg.Events,
 		subs:          newSubtitleCache(cfg.SubtitleDir, cfg.Subtitles),
 		hardware:      cfg.Hardware,
@@ -374,6 +387,10 @@ func (a *API) address() address {
 	defer a.mu.Unlock()
 	return a.addr
 }
+
+// CustomURL returns the custom URL in effect ("" when the address mode is
+// not custom, or the stored URL was rejected).
+func (a *API) CustomURL() string { return a.address().customURL }
 
 func (a *API) currentHardware() hw.Hardware {
 	a.mu.Lock()

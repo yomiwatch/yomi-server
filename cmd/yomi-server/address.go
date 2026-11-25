@@ -343,3 +343,16 @@ func (l *tvListener) Accept() (net.Conn, error) {
 	}
 	return conn, nil
 }
+
+// webURL is the https base address the TVs and browsers reach the server
+// at: the custom URL when set, otherwise the Yomi Connect name with the
+// TV port; "" while no address is chosen (httpapi.Config.WebURL).
+func webURL(customURL, hostname string, httpsPort int) string {
+	if customURL != "" {
+		return customURL
+	}
+	if hostname == "" {
+		return ""
+	}
+	return "https://" + hostname + ":" + strconv.Itoa(httpsPort)
+}

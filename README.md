@@ -678,6 +678,15 @@ internal_error`.
 | `POST /admins` | `{username}` | `201 {admin, temporaryPassword}` | add an administrator; the temporary password is shown only here and must be changed at the first sign-in **Errors:** `400 invalid_username`, `409 username_taken` |
 | `DELETE /admins/{id}` | | `204` | remove another administrator **Errors:** `404 admin_not_found`, `409 cannot_delete_self`, `409 last_admin` |
 | `POST /admins/{id}/reset-password` | | `200 {temporaryPassword}` | new temporary password for another administrator; ends that administrator's sessions **Errors:** `404 admin_not_found`, `409 cannot_reset_self` (use `PUT /me/password`) |
+| `GET /users` | | `200 {users: [{id, username, householdId, profileId, canManage, createdAt, lastLoginAt, locked}]}` | the users (watcher accounts), by household and name; `profileId` is `null` for a user of the whole household; `locked` is `true` while sign-ins are blocked after too many wrong passwords |
+| `PUT /users/{id}` | `{householdId, profileId, canManage}` | `200` (the user) | set household, profile (`null`: the whole household) and manage right; `canManage` needs `profileId: null`; any change ends the user's sessions and browser devices **Errors:** `404 not_found`, `404 household_not_found`, `404 profile_not_found`, `400 invalid_binding` (profile of another household, or `canManage` with a profile) |
+| `DELETE /users/{id}` | | `204` | remove a user with their sessions and browser devices **Errors:** `404 not_found` |
+| `POST /users/{id}/password-link` | | `200 {url, expiresAt}` | a single-use link (7 days) to set a new password, to pass on to the user; an earlier unused link stops working **Errors:** `404 not_found`, `409 address_not_set` |
+| `DELETE /users/{id}/sessions` | | `204` | sign the user out everywhere **Errors:** `404 not_found` |
+| `GET /invitations` | | `200 {invitations: [{id, label, householdId, newHouseholdName, libraryIds, profileId, canManage, createdAt, expiresAt, createdBy}]}` | the open invitations, newest first; `householdId` is `null` when accepting makes a new household (`newHouseholdName`, with `libraryIds`); `createdBy` is the name of who made it (`null` when that account is gone) |
+| `POST /invitations` | `{label, householdId, newHouseholdName, libraryIds, profileId, canManage}` | `201 {invitation, url}` | invite someone; `householdId: null` makes a new household called `newHouseholdName` (1 to 40 characters) that sees `libraryIds` (no `profileId` then); the link in `url` is valid for 7 days and is shown only here and after a reissue **Errors:** `404 household_not_found`, `404 profile_not_found`, `404 library_not_found`, `400 invalid_binding`, `400 invalid_household_name`, `409 address_not_set` |
+| `POST /invitations/{id}/reissue` | | `200 {url}` | a new link for an open invitation; the old link stops working and the expiry stays **Errors:** `404 invitation_not_found`, `409 address_not_set` |
+| `DELETE /invitations/{id}` | | `204` | withdraw an open invitation **Errors:** `404 invitation_not_found` |
 | `GET /libraries` | | `200 [{id, kind, path, itemCount, scanning, progress, lastScanAt, lastScanResult}]` | libraries (see below) |
 | `POST /libraries` | `{kind: "movies"\|"series", path, householdIds?}` | `201` (a library as in `GET /libraries`) | add a library; the path must be inside the media folder; `householdIds` are the households that can see it (absent: every household) **Errors:** `400 invalid_library_kind`, `404 household_not_found`, `400 path_not_absolute`, `400 path_outside_media`, `400 path_not_folder`, `400 path_overlaps_library`, `409 library_exists` |
 | `PUT /libraries/{id}` | `{kind?, path?}` | `200` (a library; scan fields only reliable in `GET /libraries`) | change a library **Errors:** `404 library_not_found`, `400 invalid_library_kind`, the path errors of `POST /libraries`, `409 library_exists` |
@@ -838,6 +847,9 @@ not apply or the item, library or device is gone.
 | `certificate_failed` | `{code: "certificate_failed"}` | |
 | `admin_added` / `admin_removed` | `{username}` | |
 | `pin_locked` | `{profile, device}` (names) | `deviceId` |
+| `user_added` | `{username, household}` (names): someone accepted an invitation | |
+| `user_removed` | `{username}` | |
+| `invitation_created` | `{label, household}`: `household` is the name of the new household when the invitation makes one | |
 
 ### Error codes
 
@@ -963,3 +975,6 @@ Admin API:
 | `invalid_max_transcodes` | 400 | `maxTranscodes` must be a whole number from 1 to 8, or `null` |
 | `hardware_test_unavailable` | 503 | hardware testing is not available |
 | `hardware_test_timeout` | 504 | the hardware test took longer than 2 minutes; the previous result stays |
+| `invalid_binding` | 400 | the household, profile and `canManage` do not go together: a profile of another household, `canManage` with a profile, or a new household without a name or with a profile |
+| `invitation_not_found` | 404 | the invitation does not exist, or is already used, withdrawn or expired |
+| `address_not_set` | 409 | no address is chosen yet, so there is no link to give out; choose one in the settings first |

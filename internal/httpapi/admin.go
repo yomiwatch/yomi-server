@@ -63,6 +63,16 @@ func (a *API) AdminHandler() http.Handler {
 	mux.Handle("DELETE "+p+"/admins/{id}", auth(a.deleteAdmin))
 	mux.Handle("POST "+p+"/admins/{id}/reset-password", auth(a.resetAdminPassword))
 
+	mux.Handle("GET "+p+"/users", auth(a.listUsers))
+	mux.Handle("PUT "+p+"/users/{id}", auth(a.updateUser))
+	mux.Handle("DELETE "+p+"/users/{id}", auth(a.deleteUser))
+	mux.Handle("POST "+p+"/users/{id}/password-link", auth(a.createPasswordLink))
+	mux.Handle("DELETE "+p+"/users/{id}/sessions", auth(a.revokeUserSessions))
+	mux.Handle("GET "+p+"/invitations", auth(a.listInvitations))
+	mux.Handle("POST "+p+"/invitations", auth(a.createInvitation))
+	mux.Handle("POST "+p+"/invitations/{id}/reissue", auth(a.reissueInvitation))
+	mux.Handle("DELETE "+p+"/invitations/{id}", auth(a.revokeInvitation))
+
 	mux.Handle("GET "+p+"/libraries", auth(a.listLibraries))
 	mux.Handle("POST "+p+"/libraries", auth(a.createLibrary))
 	mux.Handle("PUT "+p+"/libraries/{id}", auth(a.updateLibrary))

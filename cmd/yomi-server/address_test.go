@@ -373,3 +373,19 @@ func TestAddressControllerFailedSwitchRestores(t *testing.T) {
 		t.Fatal("TV API still open")
 	}
 }
+
+func TestWebURL(t *testing.T) {
+	for _, c := range []struct {
+		custom, host string
+		port         int
+		want         string
+	}{
+		{"https://tv.example.org", "abc.s.yomi.watch", 8098, "https://tv.example.org"},
+		{"", "abc.s.yomi.watch", 8098, "https://abc.s.yomi.watch:8098"},
+		{"", "", 8098, ""},
+	} {
+		if got := webURL(c.custom, c.host, c.port); got != c.want {
+			t.Errorf("webURL(%q, %q, %d) = %q, want %q", c.custom, c.host, c.port, got, c.want)
+		}
+	}
+}

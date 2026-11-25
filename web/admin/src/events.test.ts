@@ -60,6 +60,9 @@ describe("eventText", () => {
     expect(eventText(ev("pin_locked", { profile: "Kids", device: "Tv" }), ctx).text).toBe(
       "Too many wrong PINs for Kids on Tv: locked for a while",
     );
+    expect(eventText(ev("user_added", { username: "anna", household: "Home" }), ctx).text).toBe("anna joined Home");
+    expect(eventText(ev("user_removed", { username: "anna" }), ctx).text).toBe("User removed: anna");
+    expect(eventText(ev("invitation_created", { label: "Oma", household: "Home" }), ctx).text).toBe("Invitation “Oma” made for Home");
   });
 
   it("certificates", () => {

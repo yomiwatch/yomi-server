@@ -16,6 +16,9 @@
 //	certificate_failed  {code}
 //	admin_added         {username}
 //	admin_removed       {username}
+//	user_added          {username, household} a user accepted an invitation
+//	user_removed        {username}
+//	invitation_created  {label, household} household is the name of the new household when the invitation makes one
 //	pin_locked          {profile, device} deviceId; repeated wrong PINs locked a profile on a device
 package events
 
@@ -44,6 +47,9 @@ const (
 	KindAdminAdded         = "admin_added"
 	KindAdminRemoved       = "admin_removed"
 	KindPINLocked          = "pin_locked"
+	KindUserAdded          = "user_added"
+	KindUserRemoved        = "user_removed"
+	KindInvitationCreated  = "invitation_created"
 )
 
 const (
