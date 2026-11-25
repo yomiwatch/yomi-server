@@ -152,6 +152,9 @@ func (a *API) libraryPath(w http.ResponseWriter, ctx context.Context, raw string
 type libraryBody struct {
 	Kind string `json:"kind"`
 	Path string `json:"path"`
+	// HouseholdIDs (create only): the households that get the library;
+	// absent: every household.
+	HouseholdIDs *[]int64 `json:"householdIds"`
 }
 
 func (a *API) createLibrary(w http.ResponseWriter, r *http.Request) {
@@ -167,12 +170,44 @@ func (a *API) createLibrary(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	res, err := a.db.ExecContext(r.Context(), `INSERT INTO libraries(kind, path) VALUES(?, ?)`, b.Kind, p)
+	ctx := r.Context()
+	tx, err := a.db.BeginTx(ctx, nil)
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, `INSERT INTO libraries(kind, path) VALUES(?, ?)`, b.Kind, p)
 	if err != nil {
 		writeError(w, http.StatusConflict, apierr.CodeLibraryExists, "this folder already is a library")
 		return
 	}
 	id, _ := res.LastInsertId()
+	if b.HouseholdIDs == nil {
+		_, err = tx.ExecContext(ctx, `INSERT INTO household_libraries(household_id, library_id) SELECT id, ? FROM households`, id)
+	}
+	if err == nil && b.HouseholdIDs != nil {
+		for _, h := range *b.HouseholdIDs {
+			var exists bool
+			if err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM households WHERE id = ?)`, h).Scan(&exists); err != nil {
+				break
+			}
+			if !exists {
+				writeError(w, http.StatusBadRequest, apierr.CodeHouseholdNotFound, "household not found")
+				return
+			}
+			if _, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO household_libraries(household_id, library_id) VALUES(?, ?)`, h, id); err != nil {
+				break
+			}
+		}
+	}
+	if err == nil {
+		err = tx.Commit()
+	}
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
 	writeJSON(w, http.StatusCreated, libraryJSON{ID: id, Kind: b.Kind, Path: p})
 }
 
@@ -235,6 +270,7 @@ func (a *API) deleteLibrary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.counts.invalidate() // its titles are gone
+	a.stopDisallowedPlays(r.Context())
 	w.WriteHeader(http.StatusNoContent)
 }
 

@@ -119,6 +119,20 @@ type subtitleJSON struct {
 // A new request first stops the previous sessions of the same device, of
 // any profile (a TV plays one thing at a time); requests of one device
 // start one after the other.
+// denyPlay answers a play request the profile may not make: a title of a
+// library the household does not have does not exist for it (404); other
+// titles are above the age limit (403).
+func (a *API) denyPlay(ctx context.Context, w http.ResponseWriter, profileID, itemID int64) {
+	if in, err := a.catalog.InLibrary(ctx, profileID, itemID); err != nil {
+		a.internal(w, err)
+		return
+	} else if !in {
+		writeError(w, http.StatusNotFound, apierr.CodeItemNotFound, "item not found or has no playable file")
+		return
+	}
+	writeError(w, http.StatusForbidden, apierr.CodeAgeRestricted, "this title is not available for this profile")
+}
+
 func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	dev, _ := auth.DeviceFromContext(ctx)
@@ -149,7 +163,7 @@ func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 		a.internal(w, err)
 		return
 	} else if !ok {
-		writeError(w, http.StatusForbidden, apierr.CodeAgeRestricted, "this title is not available for this profile")
+		a.denyPlay(ctx, w, prof.ID, body.ItemID)
 		return
 	}
 	if file.Problem != "" || file.Info.Video.Codec == "" {
@@ -263,7 +277,7 @@ func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			a.internal(w, err)
 		} else {
-			writeError(w, http.StatusForbidden, apierr.CodeAgeRestricted, "this title is not available for this profile")
+			a.denyPlay(ctx, w, prof.ID, body.ItemID)
 		}
 		return
 	}

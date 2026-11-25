@@ -175,11 +175,20 @@ const goodFile = `fl.problem = '' AND fl.probe_json != ''`
 // profileMaxAge: the age limit of profile @pid (NULL: no limit).
 const profileMaxAge = `(SELECT pa.max_age FROM profiles pa WHERE pa.id = @pid)`
 
-// ageOK returns the age condition for item alias x and profile @pid: true
-// if the profile has no age limit, or if the effective rating (manual
-// override, else TMDB) of the item's root is known and at most the limit.
-// The root is the item itself for a movie or series and its series for a
-// season or episode, so a series is visible or hidden as a whole.
+// libraryOK: item alias x is in a library of profile @pid's household.
+func libraryOK(x string) string {
+	return x + `.library_id IN (SELECT hl.library_id FROM household_libraries hl
+		WHERE hl.household_id = (SELECT pl.household_id FROM profiles pl WHERE pl.id = @pid))`
+}
+
+// ageOK returns the access condition for item alias x and profile @pid. It
+// holds if the item's library is one of the profile's household's libraries
+// (an episode or season has the library of its series), and if the profile
+// has no age limit or the effective rating (manual override, else TMDB) of
+// the item's root is known and at most the limit. The root is the item
+// itself for a movie or series and its series for a season or episode, so a
+// series is visible or hidden as a whole. Every catalogue query and
+// Allowed use it, so both rules apply everywhere.
 //
 // Parameters: SQLite numbers @pid at its first appearance and each
 // anonymous ? after the highest number so far, while positional arguments
@@ -190,8 +199,9 @@ func ageOK(x string) string {
 	root := `CASE ` + x + `.kind WHEN 'season' THEN ` + x + `.parent_id
 		WHEN 'episode' THEN COALESCE((SELECT rs.parent_id FROM items rs WHERE rs.id = ` + x + `.parent_id AND rs.kind = 'season'), ` + x + `.parent_id)
 		ELSE ` + x + `.id END`
-	return `(` + profileMaxAge + ` IS NULL OR COALESCE((SELECT COALESCE(r.rating_override, r.rating) FROM items r
-		WHERE r.id = ` + root + `) <= ` + profileMaxAge + `, 0))`
+	return `(` + libraryOK(x) + `
+		AND (` + profileMaxAge + ` IS NULL OR COALESCE((SELECT COALESCE(r.rating_override, r.rating) FROM items r
+		WHERE r.id = ` + root + `) <= ` + profileMaxAge + `, 0)))`
 }
 
 // playableCond: movie or episode i with at least one usable file, allowed
@@ -637,8 +647,8 @@ func (c *Catalog) allowedKind(ctx context.Context, profileID, itemID int64) (str
 	return kind, nil
 }
 
-// Allowed reports whether the profile's age limit allows the item (false
-// for an unknown item). For play and subtitles, which address items and
+// Allowed reports whether the profile's household has the item's library
+// and the profile's age limit allows the item (false for an unknown item). For play and subtitles, which address items and
 // files directly.
 func (c *Catalog) Allowed(ctx context.Context, profileID, itemID int64) (bool, error) {
 	_, err := c.allowedKind(ctx, profileID, itemID)
@@ -646,6 +656,23 @@ func (c *Catalog) Allowed(ctx context.Context, profileID, itemID int64) (bool, e
 		return false, nil
 	}
 	return err == nil, err
+}
+
+// InLibrary reports whether the item is in a library of the profile's
+// household (false for an unknown item), apart from any age limit. Play uses
+// it to answer "not found" for a hidden library but "age restricted" for a
+// title the household has.
+func (c *Catalog) InLibrary(ctx context.Context, profileID, itemID int64) (bool, error) {
+	var ok bool
+	err := c.rd.QueryRowContext(ctx, `SELECT `+libraryOK("i")+` FROM items i WHERE i.id = @id`,
+		sql.Named("pid", profileID), sql.Named("id", itemID)).Scan(&ok)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("look up item library: %w", err)
+	}
+	return ok, nil
 }
 
 // RemoveFavorite removes an item from the favourites (idempotent).

@@ -22,6 +22,8 @@ type householdJSON struct {
 	Name         string `json:"name"`
 	ProfileCount int    `json:"profileCount"`
 	DeviceCount  int    `json:"deviceCount"`
+	// LibraryIDs: the libraries this household's TVs and profiles can see.
+	LibraryIDs []int64 `json:"libraryIds"`
 }
 
 const householdSelect = `SELECT h.id, h.name,
@@ -43,7 +45,56 @@ func (a *API) households(ctx context.Context, where string, args ...any) ([]hous
 		}
 		out = append(out, h)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	for i := range out {
+		if out[i].LibraryIDs, err = a.householdLibraryIDs(ctx, out[i].ID); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func (a *API) householdLibraryIDs(ctx context.Context, household int64) ([]int64, error) {
+	rows, err := a.rd.QueryContext(ctx, `SELECT library_id FROM household_libraries WHERE household_id = ? ORDER BY library_id`, household)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := []int64{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// setHouseholdLibraries replaces the libraries of a household. An unknown
+// library writes 400 library_not_found and returns false (the caller rolls
+// back).
+func setHouseholdLibraries(ctx context.Context, tx *sql.Tx, w http.ResponseWriter, household int64, libs []int64) (bool, error) {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM household_libraries WHERE household_id = ?`, household); err != nil {
+		return false, err
+	}
+	for _, l := range libs {
+		var exists bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM libraries WHERE id = ?)`, l).Scan(&exists); err != nil {
+			return false, err
+		}
+		if !exists {
+			writeError(w, http.StatusBadRequest, apierr.CodeLibraryNotFound, "library not found")
+			return false, nil
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO household_libraries(household_id, library_id) VALUES(?, ?)`, household, l); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 func (a *API) listHouseholds(w http.ResponseWriter, r *http.Request) {
@@ -55,35 +106,63 @@ func (a *API) listHouseholds(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, hs)
 }
 
-// householdName decodes {name}, trims it and checks 1 to 40 characters; it
+// householdName decodes {name, libraryIds?}, trims it and checks 1 to 40 characters; it
 // writes the error response itself.
-func householdName(w http.ResponseWriter, r *http.Request) (string, bool) {
+func householdName(w http.ResponseWriter, r *http.Request) (string, *[]int64, bool) {
 	var b struct {
-		Name string `json:"name"`
+		Name       string   `json:"name"`
+		LibraryIDs *[]int64 `json:"libraryIds"`
 	}
 	if !decode(w, r, &b) {
-		return "", false
+		return "", nil, false
 	}
 	n := strings.TrimSpace(b.Name)
 	if n == "" || utf8.RuneCountInString(n) > maxHouseholdNameRunes {
 		writeError(w, http.StatusBadRequest, apierr.CodeInvalidHouseholdName, "household name must have 1 to 40 characters")
-		return "", false
+		return "", nil, false
 	}
-	return n, true
+	return n, b.LibraryIDs, true
 }
 
 func (a *API) createHousehold(w http.ResponseWriter, r *http.Request) {
-	name, ok := householdName(w, r)
+	name, libs, ok := householdName(w, r)
 	if !ok {
 		return
 	}
-	res, err := a.db.ExecContext(r.Context(), `INSERT INTO households(name, created_at) VALUES(?, ?)`, name, a.now().Unix())
+	ctx := r.Context()
+	tx, err := a.db.BeginTx(ctx, nil)
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, `INSERT INTO households(name, created_at) VALUES(?, ?)`, name, a.now().Unix())
 	if err != nil {
 		a.internal(w, err)
 		return
 	}
 	id, _ := res.LastInsertId()
-	writeJSON(w, http.StatusCreated, householdJSON{ID: id, Name: name})
+	if libs == nil { // like a new library: everything, unless chosen
+		_, err = tx.ExecContext(ctx, `INSERT INTO household_libraries(household_id, library_id) SELECT ?, id FROM libraries`, id)
+	} else {
+		var done bool
+		if done, err = setHouseholdLibraries(ctx, tx, w, id, *libs); err == nil && !done {
+			return
+		}
+	}
+	if err == nil {
+		err = tx.Commit()
+	}
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	ids, err := a.householdLibraryIDs(ctx, id)
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, householdJSON{ID: id, Name: name, LibraryIDs: ids})
 }
 
 func (a *API) updateHousehold(w http.ResponseWriter, r *http.Request) {
@@ -91,11 +170,18 @@ func (a *API) updateHousehold(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	name, ok := householdName(w, r)
+	name, libs, ok := householdName(w, r)
 	if !ok {
 		return
 	}
-	res, err := a.db.ExecContext(r.Context(), `UPDATE households SET name = ? WHERE id = ?`, name, id)
+	ctx := r.Context()
+	tx, err := a.db.BeginTx(ctx, nil)
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, `UPDATE households SET name = ? WHERE id = ?`, name, id)
 	if err != nil {
 		a.internal(w, err)
 		return
@@ -103,6 +189,23 @@ func (a *API) updateHousehold(w http.ResponseWriter, r *http.Request) {
 	if n, _ := res.RowsAffected(); n == 0 {
 		writeError(w, http.StatusNotFound, apierr.CodeHouseholdNotFound, "household not found")
 		return
+	}
+	if libs != nil {
+		done, err := setHouseholdLibraries(ctx, tx, w, id, *libs)
+		if err != nil {
+			a.internal(w, err)
+			return
+		}
+		if !done {
+			return
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		a.internal(w, err)
+		return
+	}
+	if libs != nil {
+		a.stopDisallowedPlays(ctx) // titles of a removed library
 	}
 	hs, err := a.households(r.Context(), "WHERE h.id = ?", id)
 	if err != nil || len(hs) != 1 {
@@ -200,8 +303,8 @@ func (a *API) householdExists(w http.ResponseWriter, ctx context.Context, id int
 
 // stopDisallowedPlays stops playback sessions whose device and profile are
 // no longer in the same household (after moving a device or a profile),
-// and sessions whose title the profile's age limit no longer allows (after
-// changing a limit or a rating). Moved tokens already stopped working;
+// and sessions whose title the profile no longer may see (after changing an
+// age limit, a rating or the household's libraries). Moved tokens already stopped working;
 // this ends ffmpeg right away.
 func (a *API) stopDisallowedPlays(ctx context.Context) {
 	a.mu.Lock()
@@ -221,7 +324,7 @@ func (a *API) stopDisallowedPlays(ctx context.Context) {
 		if same {
 			allowed, err := a.catalog.Allowed(ctx, rec.profileID, rec.itemID)
 			if err != nil {
-				a.log.Warn("checking playback age limit failed", "err", err)
+				a.log.Warn("checking playback access failed", "err", err)
 				continue
 			}
 			if allowed {

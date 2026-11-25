@@ -469,6 +469,9 @@ func newEnv(t *testing.T, opts ...func(*Config)) *env {
 		t.Fatal(err)
 	}
 	e.lib, _ = r.LastInsertId()
+	if _, err := d.Exec(`INSERT INTO household_libraries(household_id, library_id) SELECT id, ? FROM households`, e.lib); err != nil {
+		t.Fatal(err)
+	}
 	return e
 }
 

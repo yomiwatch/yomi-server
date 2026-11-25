@@ -42,6 +42,9 @@ func newSeed(t *testing.T) (*Catalog, *seed) {
 		t.Fatal(err)
 	}
 	lib, _ := r.LastInsertId()
+	if _, err := d.Exec(`INSERT INTO household_libraries(household_id, library_id) SELECT id, ? FROM households`, lib); err != nil {
+		t.Fatal(err)
+	}
 	clock := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
 	return New(d, func() time.Time { return clock }), &seed{t: t, d: d, lib: lib, now: 1000, clock: &clock}
 }
