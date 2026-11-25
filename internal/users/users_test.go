@@ -1,0 +1,440 @@
+package users
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/yomiwatch/yomi-server/internal/accounts"
+	"github.com/yomiwatch/yomi-server/internal/admins"
+	"github.com/yomiwatch/yomi-server/internal/db"
+)
+
+func TestMain(m *testing.M) {
+	accounts.PasswordIterations = 1000
+	os.Exit(m.Run())
+}
+
+type clock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *clock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *clock) advance(d time.Duration) {
+	c.mu.Lock()
+	c.t = c.t.Add(d)
+	c.mu.Unlock()
+}
+
+type env struct {
+	s   *Store
+	d   *sql.DB
+	clk *clock
+}
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	d, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Close() })
+	c := &clock{t: time.Unix(1_800_000_000, 0)}
+	return &env{s: New(d, c.now), d: d, clk: c}
+}
+
+func (e *env) exec(t *testing.T, q string, args ...any) int64 {
+	t.Helper()
+	res, err := e.d.Exec(q, args...)
+	if err != nil {
+		t.Fatalf("%s: %v", q, err)
+	}
+	id, _ := res.LastInsertId()
+	return id
+}
+
+func (e *env) household(t *testing.T, name string) int64 {
+	return e.exec(t, `INSERT INTO households(name, created_at) VALUES(?, 0)`, name)
+}
+
+func (e *env) profile(t *testing.T, household int64, name string) int64 {
+	return e.exec(t, `INSERT INTO profiles(name, household_id) VALUES(?, ?)`, name, household)
+}
+
+func (e *env) library(t *testing.T, path string) int64 {
+	return e.exec(t, `INSERT INTO libraries(kind, path) VALUES('movies', ?)`, path)
+}
+
+func (e *env) device(t *testing.T, household, userID int64, kind string) int64 {
+	var uid any
+	if userID != 0 {
+		uid = userID
+	}
+	return e.exec(t, `INSERT INTO devices(name, token_hash, household_id, kind, user_id) VALUES('d', ?, ?, ?, ?)`,
+		fmt.Sprint("dev-", deviceSeq.Add(1)), household, kind, uid)
+}
+
+var deviceSeq atomic.Int64
+
+const goodPW = "correct-horse"
+
+// newUser creates a user in household hh through an invitation.
+func (e *env) newUser(t *testing.T, name string, hh, profile int64, manage bool) User {
+	t.Helper()
+	ctx := context.Background()
+	_, tok, err := e.s.CreateInvitation(ctx, NewInvitation{HouseholdID: hh, ProfileID: profile, CanManage: manage})
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := e.s.AcceptInvitation(ctx, tok, name, goodPW)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u
+}
+
+func TestPasswordTooShort(t *testing.T) {
+	e := newEnv(t)
+	hh := e.household(t, "H")
+	_, tok, err := e.s.CreateInvitation(context.Background(), NewInvitation{HouseholdID: hh})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.s.AcceptInvitation(context.Background(), tok, "anna", strings.Repeat("a", 9)); !errors.Is(err, accounts.ErrPasswordTooShort) {
+		t.Fatalf("9 chars: %v", err)
+	}
+	// A rejected password does not burn the invitation.
+	if _, err := e.s.AcceptInvitation(context.Background(), tok, "anna", strings.Repeat("a", 10)); err != nil {
+		t.Fatalf("10 chars: %v", err)
+	}
+}
+
+func TestUsernameTakenAmongUsers(t *testing.T) {
+	e := newEnv(t)
+	hh := e.household(t, "H")
+	e.newUser(t, "anna", hh, 0, false)
+	_, tok, _ := e.s.CreateInvitation(context.Background(), NewInvitation{HouseholdID: hh})
+	if _, err := e.s.AcceptInvitation(context.Background(), tok, "Anna", goodPW); !errors.Is(err, ErrUsernameTaken) {
+		t.Fatalf("got %v", err)
+	}
+	// The token is not burned by a taken name.
+	if _, err := e.s.AcceptInvitation(context.Background(), tok, "bob", goodPW); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+}
+
+func TestSameNameAsAdminAllowed(t *testing.T) {
+	e := newEnv(t)
+	a := admins.New(e.d, e.clk.now)
+	if _, err := a.Create(context.Background(), "anna", "secret-password", false); err != nil {
+		t.Fatal(err)
+	}
+	hh := e.household(t, "H")
+	e.newUser(t, "anna", hh, 0, false)
+}
+
+func TestSetBindingRejectsProfileOfOtherHousehold(t *testing.T) {
+	e := newEnv(t)
+	h1, h2 := e.household(t, "A"), e.household(t, "B")
+	p2 := e.profile(t, h2, "p")
+	u := e.newUser(t, "anna", h1, 0, false)
+	err := e.s.SetBinding(context.Background(), u.ID, Binding{HouseholdID: h1, ProfileID: p2})
+	if !errors.Is(err, ErrInvalidBinding) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestSetBindingRejectsManageWithProfile(t *testing.T) {
+	e := newEnv(t)
+	h1 := e.household(t, "A")
+	p := e.profile(t, h1, "p")
+	u := e.newUser(t, "anna", h1, 0, false)
+	err := e.s.SetBinding(context.Background(), u.ID, Binding{HouseholdID: h1, ProfileID: p, CanManage: true})
+	if !errors.Is(err, ErrInvalidBinding) {
+		t.Fatalf("got %v", err)
+	}
+	if err := e.s.SetBinding(context.Background(), u.ID, Binding{HouseholdID: 9999}); !errors.Is(err, ErrInvalidBinding) {
+		t.Fatalf("missing household: %v", err)
+	}
+	if err := e.s.SetBinding(context.Background(), 9999, Binding{HouseholdID: h1}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing user: %v", err)
+	}
+}
+
+// bindingFixture returns a user with a session and a browser device.
+func bindingFixture(t *testing.T) (*env, User, string, int64) {
+	e := newEnv(t)
+	h1 := e.household(t, "A")
+	u := e.newUser(t, "anna", h1, 0, false)
+	dev := e.device(t, h1, u.ID, "browser")
+	tok, err := e.s.NewSession(context.Background(), u.ID, dev, "ua", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e, u, tok, dev
+}
+
+func assertEnded(t *testing.T, e *env, tok string, dev int64) {
+	t.Helper()
+	if _, _, err := e.s.SessionUser(context.Background(), tok); !errors.Is(err, ErrNoSession) {
+		t.Fatalf("session still valid: %v", err)
+	}
+	var n int
+	e.d.QueryRow(`SELECT COUNT(*) FROM devices WHERE id = ?`, dev).Scan(&n)
+	if n != 0 {
+		t.Fatal("browser device still exists")
+	}
+}
+
+func TestHouseholdChangeEndsSessions(t *testing.T) {
+	e, u, tok, dev := bindingFixture(t)
+	h2 := e.household(t, "B")
+	if err := e.s.SetBinding(context.Background(), u.ID, Binding{HouseholdID: h2}); err != nil {
+		t.Fatal(err)
+	}
+	assertEnded(t, e, tok, dev)
+}
+
+func TestProfileChangeEndsSessions(t *testing.T) {
+	e, u, tok, dev := bindingFixture(t)
+	p := e.profile(t, u.HouseholdID, "p")
+	if err := e.s.SetBinding(context.Background(), u.ID, Binding{HouseholdID: u.HouseholdID, ProfileID: p}); err != nil {
+		t.Fatal(err)
+	}
+	assertEnded(t, e, tok, dev)
+	got, _ := e.s.Get(context.Background(), u.ID)
+	if got.ProfileID != p {
+		t.Fatalf("profile = %d", got.ProfileID)
+	}
+}
+
+func TestManageChangeEndsSessions(t *testing.T) {
+	e, u, tok, dev := bindingFixture(t)
+	if err := e.s.SetBinding(context.Background(), u.ID, Binding{HouseholdID: u.HouseholdID, CanManage: true}); err != nil {
+		t.Fatal(err)
+	}
+	assertEnded(t, e, tok, dev)
+}
+
+func TestSetBindingUnchangedKeepsSessions(t *testing.T) {
+	e, u, tok, _ := bindingFixture(t)
+	if err := e.s.SetBinding(context.Background(), u.ID, Binding{HouseholdID: u.HouseholdID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.s.SessionUser(context.Background(), tok); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAuthenticateLockout(t *testing.T) {
+	e := newEnv(t)
+	hh := e.household(t, "H")
+	e.newUser(t, "anna", hh, 0, false)
+	ctx := context.Background()
+	for i := 0; i < 10; i++ {
+		if _, err := e.s.AuthenticateFrom(ctx, "1.2.3.4", "anna", "wrong-password"); !errors.Is(err, ErrInvalidCredentials) {
+			t.Fatalf("attempt %d: %v", i, err)
+		}
+	}
+	if _, err := e.s.AuthenticateFrom(ctx, "1.2.3.4", "anna", goodPW); !errors.Is(err, ErrTooManyAttempts) {
+		t.Fatalf("got %v", err)
+	}
+	if !e.s.Locked("Anna") {
+		t.Fatal("not locked")
+	}
+}
+
+func TestAuthenticate(t *testing.T) {
+	e := newEnv(t)
+	hh := e.household(t, "H")
+	e.newUser(t, "anna", hh, 0, false)
+	ctx := context.Background()
+	if _, err := e.s.AuthenticateFrom(ctx, "s", "nobody", goodPW); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("unknown: %v", err)
+	}
+	e.clk.advance(time.Hour)
+	u, err := e.s.AuthenticateFrom(ctx, "s", "ANNA", goodPW)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.LastLoginAt == nil || !u.LastLoginAt.Equal(e.clk.now()) {
+		t.Fatalf("last login = %v", u.LastLoginAt)
+	}
+}
+
+func TestChangePassword(t *testing.T) {
+	e := newEnv(t)
+	hh := e.household(t, "H")
+	u := e.newUser(t, "anna", hh, 0, false)
+	ctx := context.Background()
+	if err := e.s.ChangePassword(ctx, u.ID, "wrong", "another-password"); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("got %v", err)
+	}
+	if err := e.s.ChangePassword(ctx, u.ID, goodPW, "short"); !errors.Is(err, accounts.ErrPasswordTooShort) {
+		t.Fatalf("got %v", err)
+	}
+	if err := e.s.ChangePassword(ctx, u.ID, goodPW, "another-password"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.s.AuthenticateFrom(ctx, "", "anna", "another-password"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSessionsLifecycle(t *testing.T) {
+	e, u, tok, _ := bindingFixture(t)
+	ctx := context.Background()
+	if !strings.HasPrefix(tok, "yu_") {
+		t.Fatalf("token %q", tok)
+	}
+	got, se, err := e.s.SessionUser(ctx, tok)
+	if err != nil || got.ID != u.ID || se.UserID != u.ID || se.UserAgent != "ua" {
+		t.Fatalf("%+v %+v %v", got, se, err)
+	}
+	e.clk.advance(IdleTTL + time.Second)
+	if _, _, err := e.s.SessionUser(ctx, tok); !errors.Is(err, ErrNoSession) {
+		t.Fatalf("idle: %v", err)
+	}
+	dev := e.device(t, u.HouseholdID, u.ID, "browser")
+	keep, _ := e.s.NewSession(ctx, u.ID, dev, "", true)
+	other, _ := e.s.NewSession(ctx, u.ID, dev, "", true)
+	if err := e.s.RevokeOthers(ctx, u.ID, keep); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.s.SessionUser(ctx, other); !errors.Is(err, ErrNoSession) {
+		t.Fatal("other survived")
+	}
+	e.clk.advance(StaySignedInTTL - time.Hour)
+	if _, _, err := e.s.SessionUser(ctx, keep); err != nil {
+		t.Fatalf("stay: %v", err)
+	}
+	if err := e.s.RevokeToken(ctx, keep); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.s.SessionUser(ctx, keep); !errors.Is(err, ErrNoSession) {
+		t.Fatal("revoked survived")
+	}
+}
+
+func TestRevokeAllKeepsTVDevices(t *testing.T) {
+	e, u, tok, dev := bindingFixture(t)
+	tv := e.device(t, u.HouseholdID, 0, "tv")
+	if err := e.s.RevokeAll(context.Background(), u.ID); err != nil {
+		t.Fatal(err)
+	}
+	assertEnded(t, e, tok, dev)
+	var n int
+	e.d.QueryRow(`SELECT COUNT(*) FROM devices WHERE id = ?`, tv).Scan(&n)
+	if n != 1 {
+		t.Fatal("tv device deleted")
+	}
+}
+
+func TestPasswordLinkSingleUseAndRevokesSessions(t *testing.T) {
+	e, u, tok, dev := bindingFixture(t)
+	ctx := context.Background()
+	link, exp, err := e.s.CreatePasswordLink(ctx, u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !exp.Equal(e.clk.now().Add(PasswordLinkTTL)) {
+		t.Fatalf("expires %v", exp)
+	}
+	if got, err := e.s.PasswordLinkUser(ctx, link); err != nil || got.ID != u.ID {
+		t.Fatalf("%v %v", got, err)
+	}
+	if _, err := e.s.UsePasswordLink(ctx, link, "short"); !errors.Is(err, accounts.ErrPasswordTooShort) {
+		t.Fatalf("short: %v", err)
+	}
+	for i := 0; i < 10; i++ {
+		e.s.AuthenticateFrom(ctx, "", "anna", "wrong-password")
+	}
+	if _, err := e.s.UsePasswordLink(ctx, link, "brand-new-password"); err != nil {
+		t.Fatal(err)
+	}
+	assertEnded(t, e, tok, dev)
+	if e.s.Locked("anna") {
+		t.Fatal("lockout not reset")
+	}
+	if _, err := e.s.AuthenticateFrom(ctx, "", "anna", "brand-new-password"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.s.UsePasswordLink(ctx, link, "yet-another-password"); !errors.Is(err, ErrPasswordLinkInvalid) {
+		t.Fatalf("reuse: %v", err)
+	}
+	if _, err := e.s.PasswordLinkUser(ctx, link); !errors.Is(err, ErrPasswordLinkInvalid) {
+		t.Fatalf("lookup used: %v", err)
+	}
+}
+
+func TestPasswordLinkExpires(t *testing.T) {
+	e := newEnv(t)
+	u := e.newUser(t, "anna", e.household(t, "H"), 0, false)
+	link, _, _ := e.s.CreatePasswordLink(context.Background(), u.ID)
+	e.clk.advance(PasswordLinkTTL + time.Second)
+	if _, err := e.s.PasswordLinkUser(context.Background(), link); !errors.Is(err, ErrPasswordLinkInvalid) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestNewPasswordLinkReplacesOld(t *testing.T) {
+	e := newEnv(t)
+	u := e.newUser(t, "anna", e.household(t, "H"), 0, false)
+	ctx := context.Background()
+	old, _, _ := e.s.CreatePasswordLink(ctx, u.ID)
+	cur, _, err := e.s.CreatePasswordLink(ctx, u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.s.PasswordLinkUser(ctx, old); !errors.Is(err, ErrPasswordLinkInvalid) {
+		t.Fatalf("old: %v", err)
+	}
+	if _, err := e.s.PasswordLinkUser(ctx, cur); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.s.CreatePasswordLink(ctx, 9999); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown user: %v", err)
+	}
+}
+
+func TestListGetDelete(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	h1, h2 := e.household(t, "A"), e.household(t, "B")
+	e.newUser(t, "zed", h1, 0, false)
+	e.newUser(t, "amy", h1, 0, false)
+	b := e.newUser(t, "bob", h2, 0, false)
+	all, _ := e.s.List(ctx, 0)
+	if len(all) != 3 || all[0].Username != "amy" || all[1].Username != "zed" || all[2].Username != "bob" {
+		t.Fatalf("%+v", all)
+	}
+	one, _ := e.s.List(ctx, h2)
+	if len(one) != 1 {
+		t.Fatalf("%+v", one)
+	}
+	dev := e.device(t, h2, b.ID, "browser")
+	tok, _ := e.s.NewSession(ctx, b.ID, dev, "", false)
+	if err := e.s.Delete(ctx, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	assertEnded(t, e, tok, dev)
+	if _, err := e.s.Get(ctx, b.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatal(err)
+	}
+	if err := e.s.Delete(ctx, b.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatal(err)
+	}
+}

@@ -1,0 +1,154 @@
+package users
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/yomiwatch/yomi-server/internal/accounts"
+	"github.com/yomiwatch/yomi-server/internal/admins"
+)
+
+const (
+	// StaySignedInTTL is how long a "stay signed in" session lasts after
+	// it was created.
+	StaySignedInTTL = admins.StaySignedInTTL
+	// IdleTTL is how long any other session lasts after its last use.
+	IdleTTL = admins.IdleTTL
+	// touchInterval: last_seen_at is written at most this often.
+	touchInterval = time.Minute
+
+	sessionPrefix = "yu_"
+)
+
+// Session is a browser session of a user (the token itself is only stored
+// as its sha256).
+type Session struct {
+	ID, UserID, DeviceID int64
+	CreatedAt            time.Time
+	LastSeenAt           time.Time
+	UserAgent            string
+	StaySignedIn         bool
+}
+
+// expiredSQL matches expired sessions (the same rule as Session.expired);
+// both parameters are now.Unix().
+var expiredSQL = fmt.Sprintf(`((stay_signed_in = 1 AND created_at <= ? - %d) OR (stay_signed_in = 0 AND last_seen_at <= ? - %d))`,
+	int64(StaySignedInTTL/time.Second), int64(IdleTTL/time.Second))
+
+func (s Session) expired(now time.Time) bool {
+	if s.StaySignedIn {
+		return !now.Before(s.CreatedAt.Add(StaySignedInTTL))
+	}
+	return !now.Before(s.LastSeenAt.Add(IdleTTL))
+}
+
+const sessionColumns = `id, user_id, device_id, created_at, last_seen_at, user_agent, stay_signed_in`
+
+func scanSession(row scanner) (Session, error) {
+	var se Session
+	var created, seen int64
+	if err := row.Scan(&se.ID, &se.UserID, &se.DeviceID, &created, &seen, &se.UserAgent, &se.StaySignedIn); err != nil {
+		return Session{}, err
+	}
+	se.CreatedAt, se.LastSeenAt = time.Unix(created, 0), time.Unix(seen, 0)
+	return se, nil
+}
+
+// NewSession starts a session for userID on browser device deviceID and
+// returns its token ("yu_" and 32 random bytes, base64url). Expired
+// sessions of all users are deleted.
+func (s *Store) NewSession(ctx context.Context, userID, deviceID int64, userAgent string, stay bool) (string, error) {
+	raw, err := accounts.NewToken()
+	if err != nil {
+		return "", err
+	}
+	tok := sessionPrefix + raw
+	now := s.now().Unix()
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM user_sessions WHERE `+expiredSQL, now, now); err != nil {
+		return "", err
+	}
+	_, err = s.db.ExecContext(ctx,
+		`INSERT INTO user_sessions(token_hash, user_id, device_id, created_at, last_seen_at, user_agent, stay_signed_in)
+		 VALUES(?, ?, ?, ?, ?, ?, ?)`,
+		accounts.HashSecret(tok), userID, deviceID, now, now, userAgent, stay)
+	if err != nil {
+		return "", err
+	}
+	return tok, nil
+}
+
+// SessionUser returns the user and session for token; ErrNoSession for an
+// unknown or expired token (an expired one is deleted). last_seen_at is
+// updated at most once a minute.
+func (s *Store) SessionUser(ctx context.Context, token string) (User, Session, error) {
+	if token == "" {
+		return User{}, Session{}, ErrNoSession
+	}
+	se, err := scanSession(s.rd.QueryRowContext(ctx,
+		`SELECT `+sessionColumns+` FROM user_sessions WHERE token_hash = ?`, accounts.HashSecret(token)))
+	if errors.Is(err, sql.ErrNoRows) {
+		return User{}, Session{}, ErrNoSession
+	}
+	if err != nil {
+		return User{}, Session{}, err
+	}
+	now := s.now()
+	if se.expired(now) {
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM user_sessions WHERE id = ?`, se.ID); err != nil {
+			return User{}, Session{}, err
+		}
+		return User{}, Session{}, ErrNoSession
+	}
+	u, err := s.Get(ctx, se.UserID)
+	if errors.Is(err, ErrNotFound) {
+		return User{}, Session{}, ErrNoSession
+	}
+	if err != nil {
+		return User{}, Session{}, err
+	}
+	if now.Sub(se.LastSeenAt) >= touchInterval {
+		// In the background, so the request does not wait for the writer.
+		s.touch.Touch(fmt.Sprint("user-session:", se.ID),
+			`UPDATE user_sessions SET last_seen_at = ? WHERE id = ?`, now.Unix(), se.ID)
+		se.LastSeenAt = time.Unix(now.Unix(), 0)
+	}
+	return u, se, nil
+}
+
+// WaitTouches waits until the background last_seen_at updates are done.
+func (s *Store) WaitTouches() { s.touch.Wait() }
+
+// RevokeToken ends the session of token (sign out); an unknown token is
+// not an error.
+func (s *Store) RevokeToken(ctx context.Context, token string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM user_sessions WHERE token_hash = ?`, accounts.HashSecret(token))
+	return err
+}
+
+// RevokeOthers ends all sessions of userID except the one of keepToken.
+func (s *Store) RevokeOthers(ctx context.Context, userID int64, keepToken string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM user_sessions WHERE user_id = ? AND token_hash != ?`,
+		userID, accounts.HashSecret(keepToken))
+	return err
+}
+
+// RevokeAll ends all sessions of userID and deletes its browser devices
+// (TV devices are never tied to a user).
+func (s *Store) RevokeAll(ctx context.Context, userID int64) error {
+	return revokeAll(ctx, s.db, userID)
+}
+
+type execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+func revokeAll(ctx context.Context, x execer, userID int64) error {
+	if _, err := x.ExecContext(ctx, `DELETE FROM user_sessions WHERE user_id = ?`, userID); err != nil {
+		return err
+	}
+	_, err := x.ExecContext(ctx, `DELETE FROM devices WHERE user_id = ? AND kind = 'browser'`, userID)
+	return err
+}
