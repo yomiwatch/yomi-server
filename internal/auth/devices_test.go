@@ -14,7 +14,7 @@ import (
 func TestLocalCodeApproveExchange(t *testing.T) {
 	s, d, c := newTest(t)
 	ctx := t.Context()
-	code, exp, err := s.RequestLocalCode(ctx, "Living room")
+	code, exp, err := s.RequestLocalCode(ctx, "Living room", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +29,7 @@ func TestLocalCodeApproveExchange(t *testing.T) {
 	if err := s.Approve(ctx, in, 1); err != nil {
 		t.Fatal(err)
 	}
-	tok, err := s.Exchange(ctx, in, "", "10.0.0.1")
+	tok, err := s.Exchange(ctx, in, "", "10.0.0.1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func TestLocalCodeApproveExchange(t *testing.T) {
 		t.Errorf("token not stored as sha256 hex: %q", hash)
 	}
 	// Single use.
-	if _, err := s.Exchange(ctx, code, "x", "10.0.0.1"); !errors.Is(err, ErrInvalidCode) {
+	if _, err := s.Exchange(ctx, code, "x", "10.0.0.1", ""); !errors.Is(err, ErrInvalidCode) {
 		t.Fatalf("exchanging a second time: %v", err)
 	}
 }
@@ -55,11 +55,11 @@ func TestLocalCodeApproveExchange(t *testing.T) {
 func TestUnapprovedLocalCodeFails(t *testing.T) {
 	s, _, _ := newTest(t)
 	ctx := t.Context()
-	code, _, err := s.RequestLocalCode(ctx, "tv")
+	code, _, err := s.RequestLocalCode(ctx, "tv", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Exchange(ctx, code, "tv", "10.0.0.1"); !errors.Is(err, ErrInvalidCode) {
+	if _, err := s.Exchange(ctx, code, "tv", "10.0.0.1", ""); !errors.Is(err, ErrInvalidCode) {
 		t.Fatalf("unapproved code: %v", err)
 	}
 }
@@ -67,13 +67,13 @@ func TestUnapprovedLocalCodeFails(t *testing.T) {
 func TestConnectClaimExchangesOnce(t *testing.T) {
 	s, _, c := newTest(t)
 	ctx := t.Context()
-	if err := s.RecordConnectClaim(ctx, "K7P4QX", c.now().Add(5*time.Minute), 1); err != nil {
+	if err := s.RecordConnectClaim(ctx, "K7P4QX", c.now().Add(5*time.Minute), 1, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Exchange(ctx, "k7p 4qx", "tv", "10.0.0.1"); err != nil {
+	if _, err := s.Exchange(ctx, "k7p 4qx", "tv", "10.0.0.1", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Exchange(ctx, "K7P4QX", "tv", "10.0.0.1"); !errors.Is(err, ErrInvalidCode) {
+	if _, err := s.Exchange(ctx, "K7P4QX", "tv", "10.0.0.1", ""); !errors.Is(err, ErrInvalidCode) {
 		t.Fatalf("second time: %v", err)
 	}
 }
@@ -81,11 +81,11 @@ func TestConnectClaimExchangesOnce(t *testing.T) {
 func TestConnectClaimExpiryCappedAt10Min(t *testing.T) {
 	s, _, c := newTest(t)
 	ctx := t.Context()
-	if err := s.RecordConnectClaim(ctx, "K7P4QX", c.now().Add(time.Hour), 1); err != nil {
+	if err := s.RecordConnectClaim(ctx, "K7P4QX", c.now().Add(time.Hour), 1, ""); err != nil {
 		t.Fatal(err)
 	}
 	c.add(10*time.Minute + time.Second)
-	if _, err := s.Exchange(ctx, "K7P4QX", "tv", "10.0.0.1"); !errors.Is(err, ErrInvalidCode) {
+	if _, err := s.Exchange(ctx, "K7P4QX", "tv", "10.0.0.1", ""); !errors.Is(err, ErrInvalidCode) {
 		t.Fatalf("after 10 min: %v", err)
 	}
 }
@@ -93,18 +93,18 @@ func TestConnectClaimExpiryCappedAt10Min(t *testing.T) {
 func TestExpiredCodeFails(t *testing.T) {
 	s, _, c := newTest(t)
 	ctx := t.Context()
-	code, _, _ := s.RequestLocalCode(ctx, "tv")
+	code, _, _ := s.RequestLocalCode(ctx, "tv", "")
 	if err := s.Approve(ctx, code, 1); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordConnectClaim(ctx, "K7P4QX", c.now().Add(2*time.Minute), 1); err != nil {
+	if err := s.RecordConnectClaim(ctx, "K7P4QX", c.now().Add(2*time.Minute), 1, ""); err != nil {
 		t.Fatal(err)
 	}
 	c.add(10*time.Minute + time.Second)
-	if _, err := s.Exchange(ctx, code, "tv", "10.0.0.1"); !errors.Is(err, ErrInvalidCode) {
+	if _, err := s.Exchange(ctx, code, "tv", "10.0.0.1", ""); !errors.Is(err, ErrInvalidCode) {
 		t.Fatalf("expired local: %v", err)
 	}
-	if _, err := s.Exchange(ctx, "K7P4QX", "tv", "10.0.0.1"); !errors.Is(err, ErrInvalidCode) {
+	if _, err := s.Exchange(ctx, "K7P4QX", "tv", "10.0.0.1", ""); !errors.Is(err, ErrInvalidCode) {
 		t.Fatalf("expired connect: %v", err)
 	}
 }
@@ -112,14 +112,14 @@ func TestExpiredCodeFails(t *testing.T) {
 func TestGenericErrorUnknownVsExpired(t *testing.T) {
 	s, _, c := newTest(t)
 	ctx := t.Context()
-	code, _, _ := s.RequestLocalCode(ctx, "tv")
+	code, _, _ := s.RequestLocalCode(ctx, "tv", "")
 	s.Approve(ctx, code, 1)
 	c.add(11 * time.Minute)
-	_, errExpired := s.Exchange(ctx, code, "tv", "10.0.0.1")
-	_, errUnknown := s.Exchange(ctx, "ZZZZZZ", "tv", "10.0.0.1")
-	_, errGarbage := s.Exchange(ctx, "!!", "tv", "10.0.0.1")
-	code2, _, _ := s.RequestLocalCode(ctx, "tv")
-	_, errUnapproved := s.Exchange(ctx, code2, "tv", "10.0.0.1")
+	_, errExpired := s.Exchange(ctx, code, "tv", "10.0.0.1", "")
+	_, errUnknown := s.Exchange(ctx, "ZZZZZZ", "tv", "10.0.0.1", "")
+	_, errGarbage := s.Exchange(ctx, "!!", "tv", "10.0.0.1", "")
+	code2, _, _ := s.RequestLocalCode(ctx, "tv", "")
+	_, errUnapproved := s.Exchange(ctx, code2, "tv", "10.0.0.1", "")
 	for _, e := range []error{errExpired, errUnknown, errGarbage, errUnapproved} {
 		if e == nil || e.Error() != errUnknown.Error() || !errors.Is(e, ErrInvalidCode) {
 			t.Fatalf("error messages differ: %v / %v / %v / %v", errExpired, errUnknown, errGarbage, errUnapproved)
@@ -133,11 +133,11 @@ func TestApproveOnlyLocalUnexpired(t *testing.T) {
 	if err := s.Approve(ctx, "ZZZZZZ", 1); err == nil {
 		t.Error("unknown code approved")
 	}
-	s.RecordConnectClaim(ctx, "K7P4QX", c.now().Add(5*time.Minute), 1)
+	s.RecordConnectClaim(ctx, "K7P4QX", c.now().Add(5*time.Minute), 1, "")
 	if err := s.Approve(ctx, "K7P4QX", 1); err == nil {
 		t.Error("connect code approved via Approve")
 	}
-	code, _, _ := s.RequestLocalCode(ctx, "tv")
+	code, _, _ := s.RequestLocalCode(ctx, "tv", "")
 	c.add(11 * time.Minute)
 	if err := s.Approve(ctx, code, 1); err == nil {
 		t.Error("expired code approved")
@@ -148,23 +148,23 @@ func TestExchangeRateLimitPerIP(t *testing.T) {
 	s, _, c := newTest(t)
 	ctx := t.Context()
 	for i := 0; i < 10; i++ {
-		if _, err := s.Exchange(ctx, "ZZZZZZ", "tv", "10.0.0.9"); !errors.Is(err, ErrInvalidCode) {
+		if _, err := s.Exchange(ctx, "ZZZZZZ", "tv", "10.0.0.9", ""); !errors.Is(err, ErrInvalidCode) {
 			t.Fatalf("attempt %d: %v", i+1, err)
 		}
 	}
 	// 11th attempt: blocked, even with a valid code.
-	if err := s.RecordConnectClaim(ctx, "K7P4QX", c.now().Add(5*time.Minute), 1); err != nil {
+	if err := s.RecordConnectClaim(ctx, "K7P4QX", c.now().Add(5*time.Minute), 1, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Exchange(ctx, "K7P4QX", "tv", "10.0.0.9"); !errors.Is(err, ErrTooManyAttempts) {
+	if _, err := s.Exchange(ctx, "K7P4QX", "tv", "10.0.0.9", ""); !errors.Is(err, ErrTooManyAttempts) {
 		t.Fatalf("11th attempt: %v", err)
 	}
 	// Another IP has its own counter.
-	if _, err := s.Exchange(ctx, "ZZZZZZ", "tv", "10.0.0.8"); !errors.Is(err, ErrInvalidCode) {
+	if _, err := s.Exchange(ctx, "ZZZZZZ", "tv", "10.0.0.8", ""); !errors.Is(err, ErrInvalidCode) {
 		t.Fatalf("other IP: %v", err)
 	}
 	c.add(time.Minute)
-	if _, err := s.Exchange(ctx, "K7P4QX", "tv", "10.0.0.9"); err != nil {
+	if _, err := s.Exchange(ctx, "K7P4QX", "tv", "10.0.0.9", ""); err != nil {
 		t.Fatalf("after a minute: %v", err)
 	}
 }
@@ -192,8 +192,8 @@ func TestRemovedDeviceTokensRejected(t *testing.T) {
 func TestUsedCodeStaysUsedAfterDeviceRemoved(t *testing.T) {
 	s, _, _ := newTest(t)
 	ctx := t.Context()
-	s.RecordConnectClaim(ctx, "K7P4QX", s.now().Add(5*time.Minute), 1)
-	tok, err := s.Exchange(ctx, "K7P4QX", "tv", "10.0.0.1")
+	s.RecordConnectClaim(ctx, "K7P4QX", s.now().Add(5*time.Minute), 1, "")
+	tok, err := s.Exchange(ctx, "K7P4QX", "tv", "10.0.0.1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +201,7 @@ func TestUsedCodeStaysUsedAfterDeviceRemoved(t *testing.T) {
 	if err := s.RemoveDevice(ctx, id.DeviceID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Exchange(ctx, "K7P4QX", "tv", "10.0.0.1"); !errors.Is(err, ErrInvalidCode) {
+	if _, err := s.Exchange(ctx, "K7P4QX", "tv", "10.0.0.1", ""); !errors.Is(err, ErrInvalidCode) {
 		t.Fatalf("code usable again after removing the device: %v", err)
 	}
 }
@@ -233,22 +233,22 @@ func TestLastSeenThrottled(t *testing.T) {
 func TestUsedLongExpiredCodeCanBeClaimedAgain(t *testing.T) {
 	s, _, c := newTest(t)
 	ctx := t.Context()
-	if err := s.RecordConnectClaim(ctx, "K7P4QX", c.now().Add(5*time.Minute), 1); err != nil {
+	if err := s.RecordConnectClaim(ctx, "K7P4QX", c.now().Add(5*time.Minute), 1, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Exchange(ctx, "K7P4QX", "tv", "10.0.0.1"); err != nil {
+	if _, err := s.Exchange(ctx, "K7P4QX", "tv", "10.0.0.1", ""); err != nil {
 		t.Fatal(err)
 	}
 	// Shortly after expiry a used code is kept (and blocks).
 	c.add(10 * time.Minute)
-	if err := s.RecordConnectClaim(ctx, "K7P4QX", c.now().Add(5*time.Minute), 1); err == nil {
+	if err := s.RecordConnectClaim(ctx, "K7P4QX", c.now().Add(5*time.Minute), 1, ""); err == nil {
 		t.Fatal("used code claimed again immediately")
 	}
 	c.add(time.Hour)
-	if err := s.RecordConnectClaim(ctx, "K7P4QX", c.now().Add(5*time.Minute), 1); err != nil {
+	if err := s.RecordConnectClaim(ctx, "K7P4QX", c.now().Add(5*time.Minute), 1, ""); err != nil {
 		t.Fatalf("long expired used code blocks a new claim: %v", err)
 	}
-	if _, err := s.Exchange(ctx, "K7P4QX", "tv2", "10.0.0.1"); err != nil {
+	if _, err := s.Exchange(ctx, "K7P4QX", "tv2", "10.0.0.1", ""); err != nil {
 		t.Fatalf("exchange new claim: %v", err)
 	}
 }
@@ -256,17 +256,17 @@ func TestUsedLongExpiredCodeCanBeClaimedAgain(t *testing.T) {
 func TestRecordConnectClaimErrors(t *testing.T) {
 	s, _, c := newTest(t)
 	ctx := t.Context()
-	if err := s.RecordConnectClaim(ctx, "!!", c.now().Add(time.Minute), 1); !errors.Is(err, ErrInvalidCode) {
+	if err := s.RecordConnectClaim(ctx, "!!", c.now().Add(time.Minute), 1, ""); !errors.Is(err, ErrInvalidCode) {
 		t.Errorf("invalid code: %v", err)
 	}
-	if err := s.RecordConnectClaim(ctx, "K7P4QX", c.now().Add(-time.Second), 1); !errors.Is(err, ErrCodeExpired) {
+	if err := s.RecordConnectClaim(ctx, "K7P4QX", c.now().Add(-time.Second), 1, ""); !errors.Is(err, ErrCodeExpired) {
 		t.Errorf("expired: %v", err)
 	}
-	code, _, err := s.RequestLocalCode(ctx, "tv")
+	code, _, err := s.RequestLocalCode(ctx, "tv", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordConnectClaim(ctx, code, c.now().Add(time.Minute), 1); !errors.Is(err, ErrCodeInUse) {
+	if err := s.RecordConnectClaim(ctx, code, c.now().Add(time.Minute), 1, ""); !errors.Is(err, ErrCodeInUse) {
 		t.Errorf("local code: %v", err)
 	}
 }
@@ -312,5 +312,73 @@ func TestLookupDoesNotWaitForWriter(t *testing.T) {
 	d.QueryRow(`SELECT last_seen FROM devices WHERE id = ?`, devID).Scan(&seen)
 	if seen != c.now().Unix() {
 		t.Fatalf("last_seen = %d; want %d", seen, c.now().Unix())
+	}
+}
+
+func TestBoundCodeNeedsTheSecret(t *testing.T) {
+	s, _, _ := newTest(t)
+	ctx := t.Context()
+	code, _, err := s.RequestLocalCode(ctx, "tv", SecretHash("tv-secret"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Approve(ctx, code, 1); err != nil {
+		t.Fatal(err)
+	}
+	// Someone who only saw the code on screen.
+	for _, secret := range []string{"", "guess", strings.Repeat("x", 1000)} {
+		if _, err := s.Exchange(ctx, code, "", "10.0.0.9", secret); !errors.Is(err, ErrInvalidCode) {
+			t.Fatalf("secret %.10q: %v, want ErrInvalidCode", secret, err)
+		}
+	}
+	// The failed attempts leave the code to the TV.
+	if _, err := s.Exchange(ctx, code, "", "10.0.0.1", "tv-secret"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBoundConnectCodeNeedsTheSecret(t *testing.T) {
+	s, _, c := newTest(t)
+	ctx := t.Context()
+	if err := s.RecordConnectClaim(ctx, "BND234", c.now().Add(5*time.Minute), 1, SecretHash("tv-secret")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Exchange(ctx, "BND234", "", "10.0.0.9", ""); !errors.Is(err, ErrInvalidCode) {
+		t.Fatalf("without secret: %v", err)
+	}
+	if _, err := s.Exchange(ctx, "BND234", "", "10.0.0.1", "tv-secret"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUnboundCodeIgnoresSecret(t *testing.T) {
+	s, _, _ := newTest(t)
+	ctx := t.Context()
+	code, _, err := s.RequestLocalCode(ctx, "old tv", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Approve(ctx, code, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Exchange(ctx, code, "", "10.0.0.1", "anything"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestInvalidSecretHash(t *testing.T) {
+	s, _, c := newTest(t)
+	ctx := t.Context()
+	short := SecretHash("x")[:42]
+	for _, h := range []string{"abc", short, SecretHash("x") + "=", strings.Repeat("!", 43), SecretHash("x") + "AA"} {
+		if _, _, err := s.RequestLocalCode(ctx, "tv", h); !errors.Is(err, ErrInvalidSecretHash) {
+			t.Errorf("RequestLocalCode(%q): %v", h, err)
+		}
+		if err := s.RecordConnectClaim(ctx, "ABC234", c.now().Add(time.Minute), 1, h); !errors.Is(err, ErrInvalidSecretHash) {
+			t.Errorf("RecordConnectClaim(%q): %v", h, err)
+		}
+	}
+	if got := SecretHash("abc"); got != "ungWv48Bz-pBQUDeXa4iI7ADYaOWF3qctBD_YfIAFa0" {
+		t.Errorf("SecretHash(abc) = %q", got)
 	}
 }

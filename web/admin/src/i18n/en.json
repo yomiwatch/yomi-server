@@ -178,6 +178,7 @@
   "errors.rate_limited": "Too many attempts. Wait a while and try again.",
   "errors.unauthorized": "This device isn't signed in.",
   "errors.invalid_pairing_code": "This pairing code is unknown, expired or already used.",
+  "errors.invalid_secret_hash": "The TV sent an invalid pairing secret.",
   "errors.profile_not_found": "This profile doesn't exist (anymore).",
   "errors.wrong_pin": "Wrong PIN.",
   "errors.too_many_pin_attempts": "Too many wrong PINs. Try again in a minute.",

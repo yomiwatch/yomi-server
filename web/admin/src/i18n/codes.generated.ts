@@ -6,6 +6,7 @@ export const apiCodes: string[] = [
   "rate_limited",
   "unauthorized",
   "invalid_pairing_code",
+  "invalid_secret_hash",
   "profile_not_found",
   "wrong_pin",
   "too_many_pin_attempts",

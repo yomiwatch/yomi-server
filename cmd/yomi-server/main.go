@@ -188,9 +188,10 @@ func run(cfg config.Config, log *slog.Logger) error {
 		RetestHardware: func(ctx context.Context) hw.Hardware {
 			return hw.Detect(ctx, cfg.FFmpeg, hw.DefaultRunner)
 		},
-		SubtitleDir: filepath.Join(cfg.TranscodeDir, "subs"),
-		AdminHosts:  cfg.AdminHosts,
-		MediaDir:    cfg.MediaDir, CustomURL: cfg.CustomURL, CustomURLSource: customURLSource, CustomURLRejected: customURLRejected, BuiltinTMDBKey: cfg.BuiltinTMDBKey,
+		SubtitleDir:    filepath.Join(cfg.TranscodeDir, "subs"),
+		AdminHosts:     cfg.AdminHosts,
+		TrustedProxies: cfg.TrustedProxies,
+		MediaDir:       cfg.MediaDir, CustomURL: cfg.CustomURL, CustomURLSource: customURLSource, CustomURLRejected: customURLRejected, BuiltinTMDBKey: cfg.BuiltinTMDBKey,
 		AddressMode: addressMode, Address: addr,
 		FFmpeg: cfg.FFmpeg, Version: version, Logger: log, Context: ctx,
 	})

@@ -36,14 +36,14 @@ func newTest(t *testing.T) (*Service, *sql.DB, *clock) {
 func pairDevice(t *testing.T, s *Service, name string) (string, int64) {
 	t.Helper()
 	ctx := t.Context()
-	code, _, err := s.RequestLocalCode(ctx, name)
+	code, _, err := s.RequestLocalCode(ctx, name, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Approve(ctx, code, 1); err != nil {
 		t.Fatal(err)
 	}
-	tok, err := s.Exchange(ctx, code, name, "10.0.0.1")
+	tok, err := s.Exchange(ctx, code, name, "10.0.0.1", "")
 	if err != nil {
 		t.Fatal(err)
 	}

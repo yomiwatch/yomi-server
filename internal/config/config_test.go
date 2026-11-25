@@ -83,3 +83,22 @@ func TestAdminHosts(t *testing.T) {
 		}
 	}
 }
+
+func TestTrustedProxies(t *testing.T) {
+	c, err := Load(env(map[string]string{"YOMI_TRUSTED_PROXIES": " 172.18.0.0/16, 10.0.0.7 ,fd00::1, 192.168.1.77/24,,"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, p := range c.TrustedProxies {
+		got = append(got, p.String())
+	}
+	if want := []string{"172.18.0.0/16", "10.0.0.7/32", "fd00::1/128", "192.168.1.0/24"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("TrustedProxies = %q, want %q", got, want)
+	}
+	for _, bad := range []string{"proxy.local", "10.0.0.0/33", "10.0.0.1:80"} {
+		if _, err := Load(env(map[string]string{"YOMI_TRUSTED_PROXIES": bad})); err == nil || !strings.Contains(err.Error(), "YOMI_TRUSTED_PROXIES") {
+			t.Errorf("YOMI_TRUSTED_PROXIES=%q: err = %v, want an error about YOMI_TRUSTED_PROXIES", bad, err)
+		}
+	}
+}
