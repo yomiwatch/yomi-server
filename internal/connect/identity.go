@@ -23,6 +23,17 @@ const (
 
 type identityJSON struct {
 	ID string `json:"id"`
+	// AddressSet: an address was set at Yomi Connect for this id. Connect
+	// keeps such a registration; one without an address is removed after
+	// 7 days, and only then may the server register again by itself.
+	// Missing (a file from before this field) counts as true.
+	AddressSet *bool `json:"addressSet,omitempty"`
+}
+
+// identity is what identity.json holds.
+type identity struct {
+	id         string
+	addressSet bool
 }
 
 // LoadOrCreateIdentity reads the Ed25519 key from <dir>/identity.key and the
@@ -37,36 +48,35 @@ func LoadOrCreateIdentity(dir string) (ed25519.PrivateKey, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
+	id, err := readIdentity(dir)
+	if err != nil {
+		return nil, "", err
+	}
+	return priv, id.id, nil
+}
+
+// readIdentity reads identity.json; a missing file is the zero identity.
+func readIdentity(dir string) (identity, error) {
 	data, err := os.ReadFile(filepath.Join(dir, idFile))
 	if errors.Is(err, fs.ErrNotExist) {
-		return priv, "", nil
+		return identity{}, nil
 	}
 	if err != nil {
-		return nil, "", fmt.Errorf("read identity: %w", err)
+		return identity{}, fmt.Errorf("read identity: %w", err)
 	}
 	var j identityJSON
 	if err := json.Unmarshal(data, &j); err != nil {
-		return nil, "", fmt.Errorf("read identity: %s is invalid: %w", idFile, err)
+		return identity{}, fmt.Errorf("read identity: %s is invalid: %w", idFile, err)
 	}
-	return priv, j.ID, nil
+	return identity{id: j.ID, addressSet: j.AddressSet == nil || *j.AddressSet}, nil
 }
 
 // StoredID returns the server id stored in <dir>/identity.json, or ""
 // when the server never registered. Unlike LoadOrCreateIdentity it creates
 // nothing.
 func StoredID(dir string) (string, error) {
-	data, err := os.ReadFile(filepath.Join(dir, idFile))
-	if errors.Is(err, fs.ErrNotExist) {
-		return "", nil
-	}
-	if err != nil {
-		return "", fmt.Errorf("read identity: %w", err)
-	}
-	var j identityJSON
-	if err := json.Unmarshal(data, &j); err != nil {
-		return "", fmt.Errorf("read identity: %s is invalid: %w", idFile, err)
-	}
-	return j.ID, nil
+	id, err := readIdentity(dir)
+	return id.id, err
 }
 
 func loadKey(path string) (ed25519.PrivateKey, error) {
@@ -92,6 +102,12 @@ func loadKey(path string) (ed25519.PrivateKey, error) {
 	return priv, nil
 }
 
+// newKey replaces the server key with a new one, for when Yomi Connect
+// already has the old key registered under an id this server lost.
+func newKey(dir string) (ed25519.PrivateKey, error) {
+	return createKey(filepath.Join(dir, keyFile))
+}
+
 func createKey(path string) (ed25519.PrivateKey, error) {
 	_, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -108,9 +124,10 @@ func createKey(path string) (ed25519.PrivateKey, error) {
 	return priv, nil
 }
 
-// saveIdentityID stores the id assigned by Yomi Connect.
-func saveIdentityID(dir, id string) error {
-	data, err := json.Marshal(identityJSON{ID: id})
+// saveIdentity stores the id assigned by Yomi Connect and whether an
+// address was set for it; an empty id forgets the registration.
+func saveIdentity(dir string, id identity) error {
+	data, err := json.Marshal(identityJSON{ID: id.id, AddressSet: &id.addressSet})
 	if err != nil {
 		return err
 	}

@@ -70,7 +70,7 @@ func TestStoredID(t *testing.T) {
 	if id, err := StoredID(dir); err != nil || id != "" {
 		t.Fatalf("fresh: %q, %v", id, err)
 	}
-	if err := saveIdentityID(dir, "srv9"); err != nil {
+	if err := saveIdentity(dir, identity{id: "srv9"}); err != nil {
 		t.Fatal(err)
 	}
 	if id, err := StoredID(dir); err != nil || id != "srv9" {

@@ -129,6 +129,15 @@ and nothing changes; once an address is set, a taken TV port is fatal at startup
    (CertMagic) also writes its own lines to the log. An install upgraded from an earlier
    version keeps working as before: it starts with Yomi Connect when it was registered, or
    with its own address when a custom URL was stored.
+
+   The registration is kept in `/config/identity.key` (the server's key) and
+   `/config/identity.json` (its id). If `identity.json` is lost but the key is kept, Yomi
+   Connect refuses the key (`public_key_taken`); the server then makes a new key and
+   registers again, under a new `<id>.s.yomi.watch`. Yomi Connect removes a registration
+   that never set an address after 7 days. When every signed call is then refused, the
+   server registers again by itself. A registration that ever had an address is never
+   dropped this way, because the same error can also mean that the clock is wrong. Check
+   the server's clock if the status keeps showing `invalid_signature`.
 3. Open the admin screen in a browser on your home network: `http://<server-ip>:8097/admin/`
    (for example `http://192.168.1.10:8097/admin/`; `http://<server-ip>:8097/` leads there
    too). On the first start it walks you through these steps:
@@ -384,7 +393,7 @@ be checked on the real server:
 | `YOMI_TMDB_KEY` | empty | fallback TMDB key (normally built in at build time) |
 | `YOMI_CONFIG_DIR` / `YOMI_MEDIA_DIR` / `YOMI_TRANSCODE_DIR` | `/config` / `/media` / `/transcode` | paths |
 | `YOMI_FFMPEG` / `YOMI_FFPROBE` | `ffmpeg` / `ffprobe` | programs |
-| `YOMI_CONNECT_URL` | `https://connect.yomi.watch` | address of the pairing service |
+| `YOMI_CONNECT_URL` | `https://connect.yomi.watch` | address of the pairing service; must be https (http only for `localhost`) |
 | `YOMI_ACME_STAGING` | empty | `1` = test certificates from Let's Encrypt (staging) |
 
 ### TMDB

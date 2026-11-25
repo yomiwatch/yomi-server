@@ -39,7 +39,9 @@ type fakeConnect struct {
 	configs   int
 	tmdbKey   string
 	claims    []string
-	hold      chan struct{} // when set, requests wait until it is closed
+	taken     map[string]bool // public keys (base64url) Connect already has: 409
+	rejected  int             // signed requests refused with invalid_signature
+	hold      chan struct{}   // when set, requests wait until it is closed
 }
 
 func (f *fakeConnect) fail(w http.ResponseWriter, status int, code, msg string) {
@@ -69,6 +71,10 @@ func (f *fakeConnect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			f.fail(w, 400, protocol.CodeInvalidPublicKey, "invalid key")
 			return
 		}
+		if f.taken[req.PublicKey] {
+			f.fail(w, 409, protocol.CodePublicKeyTaken, "public key already registered")
+			return
+		}
 		f.pub = pub
 		f.registers++
 		json.NewEncoder(w).Encode(protocol.RegisterResponse{ID: "srv1", Hostname: "srv1.s.yomi.watch"})
@@ -76,6 +82,7 @@ func (f *fakeConnect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	auth, err := protocol.ParseAuth(r.Header.Get("Authorization"))
 	if err != nil || auth.ID != "srv1" || f.pub == nil {
+		f.rejected++
 		f.fail(w, 401, protocol.CodeInvalidSignature, "unauthorised")
 		return
 	}
@@ -145,7 +152,7 @@ func (f *fakeConnect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (f *fakeConnect) snapshot() fakeConnect {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return fakeConnect{registers: f.registers, addresses: append([]protocol.AddressRequest(nil), f.addresses...), configs: f.configs, claims: append([]string(nil), f.claims...)}
+	return fakeConnect{registers: f.registers, addresses: append([]protocol.AddressRequest(nil), f.addresses...), configs: f.configs, claims: append([]string(nil), f.claims...), rejected: f.rejected}
 }
 
 func (f *fakeConnect) set(fn func(f *fakeConnect)) {
