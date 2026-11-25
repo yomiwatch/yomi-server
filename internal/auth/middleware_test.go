@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -166,5 +167,62 @@ func TestSessionExpiresWhenIdle(t *testing.T) {
 	d.QueryRow(`SELECT COUNT(*) FROM session_tokens`).Scan(&n)
 	if n != 1 {
 		t.Fatalf("session rows after purge: %d, want 1", n)
+	}
+}
+
+func TestRequireDeviceCookie(t *testing.T) {
+	s, _, _ := newTest(t)
+	tok, dev := pairDevice(t, s, "tv")
+	h := s.RequireDevice(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		dv, _ := DeviceFromContext(r.Context())
+		fmt.Fprint(w, dv.ID)
+	}))
+	req := func(method, bearer, cookie, contentType string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, "/x", nil)
+		if bearer != "" {
+			r.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		if cookie != "" {
+			r.AddCookie(&http.Cookie{Name: UserCookie, Value: cookie})
+		}
+		if contentType != "" {
+			r.Header.Set("Content-Type", contentType)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	// Without a lookup a cookie gives nothing.
+	expect401(t, req("GET", "", "yu_good", ""), "cookie without lookup")
+
+	s.SetCookieLookup(func(ctx context.Context, token string) (Device, error) {
+		if token != "yu_good" {
+			return Device{}, ErrInvalidToken
+		}
+		return Device{ID: 4242, Kind: "browser"}, nil
+	})
+	if w := req("GET", "", "yu_good", ""); w.Code != 200 || w.Body.String() != "4242" {
+		t.Fatalf("valid cookie: %d %q", w.Code, w.Body)
+	}
+	expect401(t, req("GET", "", "yu_bad", ""), "unknown cookie")
+	// A bearer token wins, also when it is invalid.
+	if w := req("GET", tok, "yu_good", ""); w.Code != 200 || w.Body.String() != fmt.Sprint(dev) {
+		t.Fatalf("bearer and cookie: %d %q", w.Code, w.Body)
+	}
+	expect401(t, req("GET", "yd_nonsense", "yu_good", ""), "invalid bearer with a valid cookie")
+	// A changing cookie request must be JSON; a bearer one need not be.
+	for _, ct := range []string{"", "text/plain", "application/x-www-form-urlencoded"} {
+		if w := req("POST", "", "yu_good", ct); w.Code != http.StatusUnsupportedMediaType || !strings.Contains(w.Body.String(), `"json_required"`) {
+			t.Fatalf("cookie POST with %q: %d %s", ct, w.Code, w.Body)
+		}
+	}
+	if w := req("POST", "", "yu_good", "application/json; charset=utf-8"); w.Code != 200 {
+		t.Fatalf("cookie POST with JSON: %d %s", w.Code, w.Body)
+	}
+	if w := req("HEAD", "", "yu_good", ""); w.Code != 200 {
+		t.Fatalf("cookie HEAD: %d", w.Code)
+	}
+	if w := req("POST", tok, "", ""); w.Code != 200 {
+		t.Fatalf("bearer POST without a type: %d", w.Code)
 	}
 }

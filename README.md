@@ -532,8 +532,17 @@ translate `code`. The codes are stable (see [Error codes](#error-codes)).
 ### TV API (`/api/v1`, port 8098)
 
 CORS is open (`Access-Control-Allow-Origin: *`), with Private Network Access. Every
-`OPTIONS` request gets 204. Authentication is done with `Authorization: Bearer <token>`,
-never with cookies.
+`OPTIONS` request gets 204. TVs authenticate with `Authorization: Bearer <token>`. A
+user in a browser on the server's own address signs in with `/web/login` and gets the
+cookie `yomi_user` (`HttpOnly; Secure; SameSite=Strict; Path=/`; with `staySignedIn` it
+lasts 30 days, otherwise it is a browser-session cookie that the server forgets after
+12 h without use); the session token is never in a response body. Each sign-in makes a
+browser device in the user's household, locked to the user's profile when the user has
+one. The cookie counts as that device on the routes marked "device" when there is no
+bearer token (a bearer token always wins); a cookie request with a method other than
+`GET`/`HEAD` must have `Content-Type: application/json` (otherwise `415 json_required`).
+The browser then selects a profile and uses the `ys_…` session token like a TV. CORS
+never allows credentials, so other sites cannot use the cookie.
 
 | Request | Token | Purpose |
 |---------|-------|---------|
@@ -542,6 +551,13 @@ never with cookies.
 | `GET /server` | device | `{name, version, profiles}`: the profiles of the TV's household only (see [Households](#households-and-age-limits)), each `{id, name, color, hasPin, maxAge}`; `maxAge` is the profile's age limit (an age of [Age ratings](#age-ratings), 0–18) or `null` (no limit) |
 | `POST /profiles/{id}/select` `{pin}` | device | → `{sessionToken}` (`ys_…`); at most 5 PIN attempts per minute; every 5 wrong PINs in a row lock the profile on that TV, for 1 minute, then 2, 4 … at most a day (also after a restart; the right PIN or a new PIN resets this, and every lock is a `pin_locked` event). A session token unused for 12 hours expires (`401`): choose the profile again |
 | `PUT /capabilities` | device | what the TV can play |
+| `POST /web/login` `{username, password, staySignedIn}` | – | → `{user}` and the cookie; ends the session the request's cookie had. Sign-in, accepting an invitation and using a password link each allow 5 attempts per address per minute (an IPv6 address counts per /64). **Errors:** `401 invalid_credentials` (also for an unknown username), `429 rate_limited` |
+| `POST /web/logout` | cookie | → `204`; deletes the session and its browser device (also `204` without a valid cookie) |
+| `GET /web/me` | cookie | → `{user, household: {id, name}, profile}`; `profile` is the user's profile (as in `GET /server`) or `null` for the whole household. **Errors:** `401 user_unauthorized` |
+| `GET /web/invitations/{token}` | – | → `{label, serverName, household, newHouseholdName, profile, invitedBy, expiresAt}`; `household` is `{name}` of an existing household or `null` when `newHouseholdName` is made on acceptance; `profile` `null` for the whole household; `invitedBy` the administrator or user who made it (`null` when gone). **Errors:** `410 invitation_invalid` |
+| `POST /web/invitations/{token}/accept` `{username, password}` | – | → `201 {user}` and the cookie (browser session): makes the account (and the household) and signs in; a refusal leaves the invitation open. **Errors:** `410 invitation_invalid`, `400 invalid_username`, `400 password_too_short` (at least 10), `400 password_too_long`, `409 username_taken`, `429 rate_limited` |
+| `GET /web/password-links/{token}` | – | → `{username}`. **Errors:** `410 password_link_invalid` |
+| `POST /web/password-links/{token}` `{password}` | – | → `{user}` and the cookie: sets the password, ends all the user's sessions and browser devices, and signs in anew. **Errors:** `410 password_link_invalid`, `400 password_too_short`, `400 password_too_long`, `429 rate_limited` |
 | `GET /home` | session | rows `{continueWatching, recentlyAdded}` |
 | `GET /items?kind=movie\|series&filter=all\|unwatched&sort=recent\|title&offset=&limit=` | session | overview `{total, items}` |
 | `GET /items/{id}` | session | detail (movie, series, season, episode) |
@@ -863,7 +879,13 @@ Both APIs:
 | `not_found` | 404 | unknown route, or malformed id in the path |
 | `internal_error` | 500 | unexpected server error (details in the log) |
 | `invalid_json` | 400 | the request body is not valid JSON |
-| `rate_limited` | 429 | too many attempts (pairing request or exchange per address, admin setup or login per address (an IPv6 address counts per /64), claims at Yomi Connect); try again in a minute. Also 10 failed sign-ins for one username from one address within 15 minutes (other addresses can still sign in), and 5 wrong current passwords per administrator within 15 minutes |
+| `rate_limited` | 429 | too many attempts (pairing request or exchange per address, admin setup or login per address (an IPv6 address counts per /64), claims at Yomi Connect, user sign-in, invitation acceptance or password link per address); try again in a minute. Also 10 failed sign-ins for one username (administrator or user) from one address within 15 minutes (other addresses can still sign in), and 5 wrong current passwords per administrator within 15 minutes |
+| `json_required` | 415 | a changing request without `Content-Type: application/json` (admin API; TV API requests with the user cookie) |
+| `invalid_credentials` | 401 | incorrect username or password (the same for an unknown username); for `PUT /me/password`: the current password is incorrect |
+| `invalid_username` | 400 | a username has 2 to 32 characters: `a-z`, `0-9`, `.`, `_` or `-` (upper case is lowered) |
+| `username_taken` | 409 | another administrator already has this username (users: another user; the two have separate names) |
+| `password_too_short` | 400 | the password has fewer than 8 (administrators) or 10 (users) characters |
+| `password_too_long` | 400 | the password is longer than 1024 bytes |
 
 TV API:
 
@@ -899,23 +921,20 @@ TV API:
 | `subtitle_not_found` | 404 | unknown file or subtitle track |
 | `subtitle_is_image` | 404 | the track is an image subtitle (PGS, VobSub): burn-in only, no WebVTT |
 | `subtitle_conversion_failed` | 502 | converting the track to WebVTT failed |
+| `user_unauthorized` | 401 | `/web/...`: no, or an invalid or expired, user cookie |
+| `invitation_invalid` | 410 | the invitation is unknown, already used, revoked or expired |
+| `password_link_invalid` | 410 | the password link is unknown, already used or expired |
 
 Admin API:
 
 | Code | Status | Meaning |
 |------|--------|---------|
 | `host_not_allowed` | 403 | unknown `Host` (DNS rebinding protection); use the server's IP address or `YOMI_ADMIN_HOSTS` |
-| `json_required` | 415 | a changing request without `Content-Type: application/json` |
 | `admin_unauthorized` | 401 | not signed in as administrator |
-| `password_too_short` | 400 | the password has fewer than 8 characters |
-| `password_too_long` | 400 | the password is longer than 1024 bytes |
 | `password_unchanged` | 400 | the new password is the same as the current one |
 | `already_set_up` | 409 | the first administrator has already been created |
 | `not_set_up` | 409 | sign-in before the first administrator has been created |
-| `invalid_credentials` | 401 | incorrect username or password (the same for an unknown username); for `PUT /me/password`: the current password is incorrect |
 | `password_change_required` | 403 | change your temporary password first (`PUT /me/password`) |
-| `invalid_username` | 400 | a username has 2 to 32 characters: `a-z`, `0-9`, `.`, `_` or `-` (upper case is lowered) |
-| `username_taken` | 409 | another administrator already has this username |
 | `admin_not_found` | 404 | the administrator does not exist |
 | `cannot_delete_self` | 409 | you cannot delete your own account |
 | `cannot_reset_self` | 409 | you cannot reset your own password; change it with `PUT /me/password` |

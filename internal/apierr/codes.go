@@ -14,6 +14,18 @@ const (
 	CodeInvalidJSON = "invalid_json"
 	// CodeRateLimited (429): too many attempts (from this address, for this username or by this administrator); try again later.
 	CodeRateLimited = "rate_limited"
+	// CodeJSONRequired (415): a changing request without Content-Type: application/json (admin API; TV API requests signed in with the user cookie).
+	CodeJSONRequired = "json_required"
+	// CodeInvalidCredentials (401): incorrect username or password of an administrator or user (also the current password on a change).
+	CodeInvalidCredentials = "invalid_credentials"
+	// CodeInvalidUsername (400): a username has 2 to 32 characters a-z, 0-9, ".", "_" or "-".
+	CodeInvalidUsername = "invalid_username"
+	// CodeUsernameTaken (409): another administrator (or, for users, another user) already has this username.
+	CodeUsernameTaken = "username_taken"
+	// CodePasswordTooShort (400): a password has fewer than 8 (admins) or 10 (users) characters.
+	CodePasswordTooShort = "password_too_short"
+	// CodePasswordTooLong (400): a password is longer than 1024 bytes.
+	CodePasswordTooLong = "password_too_long"
 
 	// --- TV API: pairing, profiles ---
 
@@ -84,35 +96,32 @@ const (
 	// CodeSubtitleConversionFailed (502): converting the track to WebVTT failed.
 	CodeSubtitleConversionFailed = "subtitle_conversion_failed"
 
+	// --- TV API: users (web) ---
+
+	// CodeUserUnauthorized (401): no, or an invalid or expired, user cookie.
+	CodeUserUnauthorized = "user_unauthorized"
+	// CodeInvitationInvalid (410): the invitation is unknown, used, revoked or expired.
+	CodeInvitationInvalid = "invitation_invalid"
+	// CodePasswordLinkInvalid (410): the password link is unknown, used or expired.
+	CodePasswordLinkInvalid = "password_link_invalid"
+
 	// --- admin API: access ---
 
 	// CodeHostNotAllowed (403): unknown Host for the admin API (DNS rebinding protection).
 	CodeHostNotAllowed = "host_not_allowed"
-	// CodeJSONRequired (415): a changing request without Content-Type: application/json.
-	CodeJSONRequired = "json_required"
 	// CodeAdminUnauthorized (401): not signed in as administrator.
 	CodeAdminUnauthorized = "admin_unauthorized"
-	// CodePasswordTooShort (400): a password has fewer than 8 characters.
-	CodePasswordTooShort = "password_too_short"
-	// CodePasswordTooLong (400): a password is longer than 1024 bytes.
-	CodePasswordTooLong = "password_too_long"
 	// CodePasswordUnchanged (400): the new password is the same as the current one.
 	CodePasswordUnchanged = "password_unchanged"
 	// CodeAlreadySetUp (409): the first administrator has already been created.
 	CodeAlreadySetUp = "already_set_up"
 	// CodeNotSetUp (409): sign-in before the first administrator has been created.
 	CodeNotSetUp = "not_set_up"
-	// CodeInvalidCredentials (401): incorrect username or password (also the current password on a change).
-	CodeInvalidCredentials = "invalid_credentials"
 	// CodePasswordChangeRequired (403): the administrator must change the temporary password first.
 	CodePasswordChangeRequired = "password_change_required"
 
 	// --- admin API: administrators and their sessions ---
 
-	// CodeInvalidUsername (400): a username has 2 to 32 characters a-z, 0-9, ".", "_" or "-".
-	CodeInvalidUsername = "invalid_username"
-	// CodeUsernameTaken (409): another administrator already has this username.
-	CodeUsernameTaken = "username_taken"
 	// CodeAdminNotFound (404): the administrator does not exist.
 	CodeAdminNotFound = "admin_not_found"
 	// CodeCannotDeleteSelf (409): an administrator cannot delete their own account.

@@ -78,6 +78,10 @@ type Service struct {
 
 	exchangeTries *limiter // per IP
 	pinFailures   *limiter // per device
+
+	// cookieLookup turns a user cookie into its browser device (see
+	// SetCookieLookup); nil: the cookie is not accepted.
+	cookieLookup func(ctx context.Context, token string) (Device, error)
 }
 
 // New creates a Service. now is the clock (time.Now in production).

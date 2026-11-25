@@ -36,6 +36,17 @@ func (a *API) TVHandler() http.Handler {
 	mux.Handle("POST /api/v1/profiles/{id}/select", dev(a.selectProfile))
 	mux.Handle("PUT /api/v1/capabilities", dev(a.putCapabilities))
 
+	// Users on the web (see web_auth.go): open, JSON only, per-IP limits.
+	web := requireJSONForChanges
+	user := func(h http.HandlerFunc) http.Handler { return web(a.requireUser(h)) }
+	mux.Handle("POST /api/v1/web/login", web(http.HandlerFunc(a.webLogin)))
+	mux.Handle("POST /api/v1/web/logout", web(http.HandlerFunc(a.webLogout)))
+	mux.Handle("GET /api/v1/web/me", user(a.webMe))
+	mux.Handle("GET /api/v1/web/invitations/{token}", web(http.HandlerFunc(a.webInvitation)))
+	mux.Handle("POST /api/v1/web/invitations/{token}/accept", web(http.HandlerFunc(a.webAcceptInvitation)))
+	mux.Handle("GET /api/v1/web/password-links/{token}", web(http.HandlerFunc(a.webPasswordLink)))
+	mux.Handle("POST /api/v1/web/password-links/{token}", web(http.HandlerFunc(a.webUsePasswordLink)))
+
 	mux.Handle("GET /api/v1/home", ses(a.home))
 	mux.Handle("GET /api/v1/items", ses(a.listItems))
 	mux.Handle("GET /api/v1/items/{id}", ses(a.itemDetail))

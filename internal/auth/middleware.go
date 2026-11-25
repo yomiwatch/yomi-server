@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"mime"
 	"net/http"
 	"strings"
 
@@ -78,12 +79,31 @@ func (s *Service) AuthenticateToken(ctx context.Context, raw string) (Identity, 
 	return Identity{}, ErrInvalidToken
 }
 
-// RequireDevice only lets through requests with a valid device token and
-// puts the device in the context.
+// UserCookie is the name of the cookie that holds a user's browser
+// session token (yu_...) on the TV origin.
+const UserCookie = "yomi_user"
+
+// SetCookieLookup makes RequireDevice accept the user cookie when a
+// request has no bearer token: f returns the browser device of the
+// cookie's session, or ErrInvalidToken. Call it before serving.
+func (s *Service) SetCookieLookup(f func(ctx context.Context, token string) (Device, error)) {
+	s.cookieLookup = f
+}
+
+// RequireDevice only lets through requests with a valid device token, or
+// without any bearer token a valid user cookie (see SetCookieLookup), and
+// puts the device in the context. A bearer token always wins over the
+// cookie. Against CSRF, a cookie request with a method other than GET or
+// HEAD must have Content-Type: application/json (415 json_required): a
+// form on another site cannot send that without a preflight.
 func (s *Service) RequireDevice(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, ok := bearer(r)
-		if !ok || !strings.HasPrefix(raw, devicePrefix) {
+		if !ok {
+			s.requireCookieDevice(w, r, next)
+			return
+		}
+		if !strings.HasPrefix(raw, devicePrefix) {
 			unauthorized(w)
 			return
 		}
@@ -96,8 +116,33 @@ func (s *Service) RequireDevice(next http.Handler) http.Handler {
 	})
 }
 
+func (s *Service) requireCookieDevice(w http.ResponseWriter, r *http.Request, next http.Handler) {
+	c, err := r.Cookie(UserCookie)
+	if err != nil || c.Value == "" || s.cookieLookup == nil {
+		unauthorized(w)
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead && !isJSON(r) {
+		apierr.Write(w, http.StatusUnsupportedMediaType, apierr.CodeJSONRequired, "request must have Content-Type: application/json")
+		return
+	}
+	d, err := s.cookieLookup(r.Context(), c.Value)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), deviceKey, d)))
+}
+
+func isJSON(r *http.Request) bool {
+	mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	return err == nil && mt == "application/json"
+}
+
 // RequireSession only lets through requests with a valid session token and
-// puts device and profile in the context.
+// puts device and profile in the context. The user cookie does not count
+// here: a browser selects a profile with it (RequireDevice) and then sends
+// that session token, like a TV.
 func (s *Service) RequireSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, ok := bearer(r)

@@ -1,0 +1,389 @@
+package httpapi
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"net/http"
+	"time"
+
+	"github.com/yomiwatch/yomi-server/internal/accounts"
+	"github.com/yomiwatch/yomi-server/internal/apierr"
+	"github.com/yomiwatch/yomi-server/internal/auth"
+	"github.com/yomiwatch/yomi-server/internal/users"
+)
+
+// Users sign in on the TV origin (/api/v1/web/...) with the cookie
+// yomi_user: HttpOnly, Secure, SameSite=Strict, Path=/. Its value is the
+// user session token; it never appears in a response body. Every session
+// has its own browser device (kind 'browser', locked to the user's profile
+// when the user has one), which RequireDevice finds through the cookie;
+// with it the browser selects a profile and then uses that session token
+// like a TV. Signing out deletes the session and the device.
+
+const (
+	userCookie = auth.UserCookie
+	webLimit   = 5 // login, accept and password-link attempts per IP per minute
+)
+
+// webUser is the signed-in user of a request (requireUser).
+type webUser struct {
+	user    users.User
+	session users.Session
+	token   string
+}
+
+type webUserKey struct{}
+
+// currentUser returns the user set by requireUser.
+func currentUser(r *http.Request) webUser {
+	u, _ := r.Context().Value(webUserKey{}).(webUser)
+	return u
+}
+
+// requireUser lets a request through only with a valid user cookie
+// (otherwise 401 user_unauthorized) and puts the user in the context.
+func (a *API) requireUser(next http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		wu, ok, err := a.cookieUser(r)
+		if err != nil {
+			a.internal(w, err)
+			return
+		}
+		if !ok {
+			writeError(w, http.StatusUnauthorized, apierr.CodeUserUnauthorized, "not signed in")
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), webUserKey{}, wu)))
+	})
+}
+
+// cookieUser returns the user of the request's cookie; false without a
+// valid one.
+func (a *API) cookieUser(r *http.Request) (webUser, bool, error) {
+	c, err := r.Cookie(userCookie)
+	if err != nil || c.Value == "" {
+		return webUser{}, false, nil
+	}
+	u, se, err := a.users.SessionUser(r.Context(), c.Value)
+	if errors.Is(err, users.ErrNoSession) {
+		return webUser{}, false, nil
+	}
+	if err != nil {
+		return webUser{}, false, err
+	}
+	return webUser{user: u, session: se, token: c.Value}, true, nil
+}
+
+// cookieDevice is the auth cookie lookup: the browser device of the
+// session of token.
+func (a *API) cookieDevice(ctx context.Context, token string) (auth.Device, error) {
+	u, se, err := a.users.SessionUser(ctx, token)
+	if errors.Is(err, users.ErrNoSession) {
+		return auth.Device{}, auth.ErrInvalidToken
+	}
+	if err != nil {
+		return auth.Device{}, err
+	}
+	d := auth.Device{UserID: u.ID}
+	err = a.rd.QueryRowContext(ctx,
+		`SELECT id, name, household_id, kind, COALESCE(locked_profile_id, 0) FROM devices
+		 WHERE id = ? AND user_id = ? AND kind = 'browser'`, se.DeviceID, u.ID).
+		Scan(&d.ID, &d.Name, &d.HouseholdID, &d.Kind, &d.LockedProfileID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return auth.Device{}, auth.ErrInvalidToken
+	}
+	return d, err
+}
+
+// startUserSession signs u in: a new browser device and session, and the
+// cookie (with stay for StaySignedInTTL, otherwise a browser-session
+// cookie). A session the request already had is ended first, so a browser
+// never keeps two.
+func (a *API) startUserSession(w http.ResponseWriter, r *http.Request, u users.User, stay bool) error {
+	ctx := r.Context()
+	if err := a.endUserSession(r); err != nil {
+		return err
+	}
+	ua := truncateUTF8(r.UserAgent(), maxUserAgentLen)
+	name := ua
+	if name == "" {
+		name = "Browser"
+	}
+	// A browser device has no device token: an unusable placeholder keeps
+	// token_hash unique (a real one is hex, never with this prefix).
+	placeholder, err := accounts.NewToken()
+	if err != nil {
+		return err
+	}
+	var locked any // NULL: the whole household
+	if u.ProfileID != 0 {
+		locked = u.ProfileID
+	}
+	res, err := a.db.ExecContext(ctx,
+		`INSERT INTO devices(name, token_hash, household_id, kind, locked_profile_id, user_id, created_at, last_seen)
+		 VALUES(?, ?, ?, 'browser', ?, ?, ?, ?)`,
+		name, "browser:"+placeholder, u.HouseholdID, locked, u.ID, a.now().Unix(), a.now().Unix())
+	if err != nil {
+		return err
+	}
+	dev, err := res.LastInsertId()
+	if err != nil {
+		return err
+	}
+	tok, err := a.users.NewSession(ctx, u.ID, dev, ua, stay)
+	if err != nil {
+		a.deleteBrowserDevice(ctx, dev)
+		return err
+	}
+	// NewSession deleted the expired sessions; their browser devices (and
+	// the profile sessions on them) go too. Only older ones: a device of a
+	// sign-in happening right now has no session yet.
+	if _, err := a.db.ExecContext(ctx,
+		`DELETE FROM devices WHERE kind = 'browser' AND created_at < ?
+		   AND NOT EXISTS (SELECT 1 FROM user_sessions s WHERE s.device_id = devices.id)`,
+		a.now().Add(-time.Minute).Unix()); err != nil {
+		a.log.Warn("removing browser devices without a session failed", "err", err)
+	}
+	c := &http.Cookie{Name: userCookie, Value: tok, Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode}
+	if stay {
+		c.MaxAge = int(users.StaySignedInTTL.Seconds())
+		c.Expires = a.now().Add(users.StaySignedInTTL)
+	}
+	http.SetCookie(w, c)
+	return nil
+}
+
+// endUserSession ends the session of the request's cookie, if valid, with
+// its browser device.
+func (a *API) endUserSession(r *http.Request) error {
+	wu, ok, err := a.cookieUser(r)
+	if err != nil || !ok {
+		return err
+	}
+	if err := a.users.RevokeToken(r.Context(), wu.token); err != nil {
+		return err
+	}
+	return a.deleteBrowserDevice(r.Context(), wu.session.DeviceID)
+}
+
+// deleteBrowserDevice removes a browser device (its profile sessions go
+// with it) and stops its playbacks.
+func (a *API) deleteBrowserDevice(ctx context.Context, id int64) error {
+	if _, err := a.db.ExecContext(ctx, `DELETE FROM devices WHERE id = ? AND kind = 'browser'`, id); err != nil {
+		return err
+	}
+	a.stopDevicePlays(id, 0)
+	return nil
+}
+
+func clearUserCookie(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{Name: userCookie, Value: "", Path: "/", MaxAge: -1,
+		HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})
+}
+
+// webLimited counts an attempt of kind from the client and answers 429
+// rate_limited (returning true) when it is over webLimit in a minute.
+func (a *API) webLimited(w http.ResponseWriter, r *http.Request, kind string) bool {
+	if a.webLimit.hit(kind+":"+clientKey(a.tvClientIP(r)), webLimit, a.now()) {
+		return false
+	}
+	writeError(w, http.StatusTooManyRequests, apierr.CodeRateLimited, "too many attempts, try again in a minute")
+	return true
+}
+
+// webAccountError answers the username and password errors of the web
+// routes; anything else is an internal error.
+func (a *API) webAccountError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, accounts.ErrInvalidUsername):
+		writeError(w, http.StatusBadRequest, apierr.CodeInvalidUsername, "a username has 2 to 32 characters: a-z, 0-9, dot, dash or underscore")
+	case errors.Is(err, accounts.ErrPasswordTooShort):
+		writeError(w, http.StatusBadRequest, apierr.CodePasswordTooShort, "a password must have at least 10 characters")
+	case errors.Is(err, accounts.ErrPasswordTooLong):
+		writeError(w, http.StatusBadRequest, apierr.CodePasswordTooLong, "a password can have at most 1024 bytes")
+	case errors.Is(err, users.ErrUsernameTaken):
+		writeError(w, http.StatusConflict, apierr.CodeUsernameTaken, "this username is already taken")
+	case errors.Is(err, users.ErrInvitationInvalid):
+		writeError(w, http.StatusGone, apierr.CodeInvitationInvalid, "this invitation is no longer valid")
+	case errors.Is(err, users.ErrPasswordLinkInvalid):
+		writeError(w, http.StatusGone, apierr.CodePasswordLinkInvalid, "this password link is no longer valid")
+	default:
+		a.internal(w, err)
+	}
+}
+
+// webLogin: POST /web/login {username, password, staySignedIn}. An unknown
+// username and a wrong password give the same answer.
+func (a *API) webLogin(w http.ResponseWriter, r *http.Request) {
+	if a.webLimited(w, r, "login") {
+		return
+	}
+	var body struct {
+		Username     string `json:"username"`
+		Password     string `json:"password"`
+		StaySignedIn bool   `json:"staySignedIn"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	u, err := a.users.AuthenticateFrom(r.Context(), clientKey(a.tvClientIP(r)), body.Username, body.Password)
+	switch {
+	case errors.Is(err, users.ErrInvalidCredentials):
+		writeError(w, http.StatusUnauthorized, apierr.CodeInvalidCredentials, "incorrect username or password")
+		return
+	case errors.Is(err, users.ErrTooManyAttempts):
+		writeError(w, http.StatusTooManyRequests, apierr.CodeRateLimited, "too many failed sign-ins for this account, try again later")
+		return
+	case err != nil:
+		a.internal(w, err)
+		return
+	}
+	if err := a.startUserSession(w, r, u, body.StaySignedIn); err != nil {
+		a.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"user": a.toUserJSON(u)})
+}
+
+// webLogout: POST /web/logout ends the cookie's session and its browser
+// device; without a valid cookie there is nothing to end (also 204).
+func (a *API) webLogout(w http.ResponseWriter, r *http.Request) {
+	if err := a.endUserSession(r); err != nil {
+		a.internal(w, err)
+		return
+	}
+	clearUserCookie(w)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// webMe: GET /web/me → {user, household: {id, name}, profile|null}.
+func (a *API) webMe(w http.ResponseWriter, r *http.Request) {
+	u := currentUser(r).user
+	ctx := r.Context()
+	profile, err := a.profileOf(ctx, u.HouseholdID, u.ProfileID)
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"user":      a.toUserJSON(u),
+		"household": map[string]any{"id": u.HouseholdID, "name": a.householdNameOf(ctx, u.HouseholdID)},
+		"profile":   profile,
+	})
+}
+
+// profileOf returns profile id of a household as the TV sees it; nil for
+// id 0 or a profile that is gone.
+func (a *API) profileOf(ctx context.Context, householdID, id int64) (*profileJSON, error) {
+	if id == 0 {
+		return nil, nil
+	}
+	ps, err := a.profiles(ctx, householdID, id)
+	if err != nil || len(ps) == 0 {
+		return nil, err
+	}
+	return &ps[0], nil
+}
+
+// webInvitation: GET /web/invitations/{token} → what the invitation page
+// shows before the account is made.
+func (a *API) webInvitation(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	inv, err := a.users.InvitationByToken(ctx, r.PathValue("token"))
+	if err != nil {
+		a.webAccountError(w, err)
+		return
+	}
+	var household any // null for a new household
+	if inv.HouseholdID != 0 {
+		household = map[string]string{"name": a.householdNameOf(ctx, inv.HouseholdID)}
+	}
+	profile, err := a.profileOf(ctx, inv.HouseholdID, inv.ProfileID)
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	var by sql.NullString
+	if err := a.rd.QueryRowContext(ctx,
+		`SELECT COALESCE(ad.username, u.username) FROM invitations i
+		 LEFT JOIN admins ad ON ad.id = i.created_by_admin
+		 LEFT JOIN users u ON u.id = i.created_by_user
+		 WHERE i.id = ?`, inv.ID).Scan(&by); err != nil {
+		a.internal(w, err)
+		return
+	}
+	var invitedBy *string
+	if by.Valid {
+		invitedBy = &by.String
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"label":            inv.Label,
+		"serverName":       a.serverName(ctx),
+		"household":        household,
+		"newHouseholdName": inv.NewHouseholdName,
+		"profile":          profile,
+		"invitedBy":        invitedBy,
+		"expiresAt":        inv.ExpiresAt.UTC().Format(time.RFC3339),
+	})
+}
+
+// webAcceptInvitation: POST /web/invitations/{token}/accept {username,
+// password} makes the account and signs it in (browser-session cookie).
+func (a *API) webAcceptInvitation(w http.ResponseWriter, r *http.Request) {
+	if a.webLimited(w, r, "accept") {
+		return
+	}
+	var body struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	u, err := a.users.AcceptInvitation(r.Context(), r.PathValue("token"), body.Username, body.Password)
+	if err != nil {
+		a.webAccountError(w, err)
+		return
+	}
+	a.userAdded(r.Context(), u)
+	if err := a.startUserSession(w, r, u, false); err != nil {
+		a.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"user": a.toUserJSON(u)})
+}
+
+// webPasswordLink: GET /web/password-links/{token} → {username}.
+func (a *API) webPasswordLink(w http.ResponseWriter, r *http.Request) {
+	u, err := a.users.PasswordLinkUser(r.Context(), r.PathValue("token"))
+	if err != nil {
+		a.webAccountError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"username": u.Username})
+}
+
+// webUsePasswordLink: POST /web/password-links/{token} {password} sets the
+// password, ends all the user's sessions and signs in anew.
+func (a *API) webUsePasswordLink(w http.ResponseWriter, r *http.Request) {
+	if a.webLimited(w, r, "password") {
+		return
+	}
+	var body struct {
+		Password string `json:"password"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	u, err := a.users.UsePasswordLink(r.Context(), r.PathValue("token"), body.Password)
+	if err != nil {
+		a.webAccountError(w, err)
+		return
+	}
+	if err := a.startUserSession(w, r, u, false); err != nil {
+		a.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"user": a.toUserJSON(u)})
+}

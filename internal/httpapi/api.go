@@ -232,6 +232,7 @@ type API struct {
 	loginLimit    *limiter // admin login per IP
 	setupLimit    *limiter // admin setup per IP
 	passwordLimit *limiter // wrong current passwords per admin (PUT /me/password)
+	webLimit      *limiter // user login, accept and password-link per IP (/api/v1/web)
 	admins        *admins.Store
 	users         *users.Store
 	events        *events.Log
@@ -328,6 +329,7 @@ func New(cfg Config) *API {
 		loginLimit:    newLimiter(),
 		setupLimit:    newLimiter(),
 		passwordLimit: newWindowLimiter(passwordWindow),
+		webLimit:      newLimiter(),
 		admins:        cfg.Admins,
 		users:         cfg.Users,
 		events:        cfg.Events,
@@ -338,6 +340,9 @@ func New(cfg Config) *API {
 		matching:      map[int64]bool{},
 	}
 	a.catalog.SetReader(cfg.ReadDB)
+	if cfg.Auth != nil {
+		cfg.Auth.SetCookieLookup(a.cookieDevice)
+	}
 	a.hardwarePending, a.addr = cfg.HardwarePending, ad
 	a.ratingRefetch = newRatingRefetch(a)
 	a.metadataRefetch = newMetadataRefetch(a)
