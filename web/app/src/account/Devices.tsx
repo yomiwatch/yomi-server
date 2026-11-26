@@ -7,6 +7,7 @@ import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { ErrorText, failureText } from "../ui/ErrorText";
 import { Button } from "../ui/Button";
 import { PairCard } from "./PairCard";
+import { Scanner } from "./Scanner";
 
 const DAY = 86_400_000;
 /** After pairing: look for the new TV every 3 s for 30 s; it is marked "Paired" for 10 s. */
@@ -45,8 +46,9 @@ export default function Devices(): JSX.Element {
   // ?code=…&qr=1 (from /koppelen): handed to the card once, then dropped from the address.
   const [params, setParams] = useSearchParams();
   const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
-  const [pairCode] = createSignal(first(params.code));
-  const [pairFromQr] = createSignal(first(params.qr) === "1");
+  const [pairCode, setPairCode] = createSignal(first(params.code));
+  const [pairFromQr, setPairFromQr] = createSignal(first(params.qr) === "1");
+  const [scanning, setScanning] = createSignal(false);
   onMount(() => {
     if (params.code !== undefined || params.qr !== undefined) setParams({ code: undefined, qr: undefined }, { replace: true });
   });
@@ -128,7 +130,20 @@ export default function Devices(): JSX.Element {
   return (
     <section class="account-page">
       <h1>{t("shell.devices")}</h1>
-      <PairCard initialCode={pairCode()} fromQr={pairFromQr()} onPaired={watchForNewTv} />
+      <PairCard initialCode={pairCode()} fromQr={pairFromQr()} onPaired={watchForNewTv} onScan={() => setScanning(true)} />
+      <Show when={scanning()}>
+        <Scanner
+          onCode={(code) => {
+            setPairCode(code);
+            setPairFromQr(true);
+            setScanning(false);
+          }}
+          onClose={() => {
+            setScanning(false);
+            document.querySelector<HTMLInputElement>(".pair-box")?.focus();
+          }}
+        />
+      </Show>
       <h2 class="account-section-title">{t("devices.title")}</h2>
       <ErrorText message={problem()} />
       <Show when={!devices.error} fallback={<LoadFailed error={devices.error} retry={() => void refetch()} />}>
