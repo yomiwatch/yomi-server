@@ -1,0 +1,93 @@
+// The web app's routes (Dutch paths) and the guard that sends a visitor to the
+// page their sign-in state allows. Later tasks replace the placeholders.
+import { Route, Router, useLocation, useNavigate, type RouteSectionProps } from "@solidjs/router";
+import { createEffect, createMemo, Match, Switch, type JSX } from "solid-js";
+import { ApiError } from "@core/api/errors";
+import { createStorage, type KeyValueStore } from "@core/storage";
+import { errorText, t } from "./i18n";
+import { AFTER_LOGIN_KEY, useSession, type Status } from "./state/session";
+
+const SIGN_IN = "/inloggen";
+const PROFILES = "/profielen";
+
+const tabStore = createStorage(() => sessionStorage);
+
+const isPublic = (p: string) => p === SIGN_IN || p.startsWith("/uitnodiging/") || p.startsWith("/wachtwoord/");
+const isAccount = (p: string) => p === "/account" || p.startsWith("/account/");
+
+/**
+ * Where to send a visitor on `path` (pathname plus search), or undefined to show it.
+ * A signed-out visitor's path is remembered in `store` and returned once after sign-in.
+ */
+export function guardTarget(status: Status, path: string, store: KeyValueStore = tabStore): string | undefined {
+  const pathname = path.split(/[?#]/)[0];
+  if (status === "loading" || status === "error") return undefined;
+  if (status === "signedOut") {
+    if (isPublic(pathname)) return undefined;
+    store.set(AFTER_LOGIN_KEY, path);
+    return SIGN_IN;
+  }
+  // signed in from here on
+  if (pathname === SIGN_IN) {
+    const back = store.get(AFTER_LOGIN_KEY);
+    store.remove(AFTER_LOGIN_KEY);
+    return back && !isPublic(back.split(/[?#]/)[0]) ? back : "/";
+  }
+  if (isPublic(pathname) || isAccount(pathname) || pathname === PROFILES) return undefined;
+  return status === "ready" ? undefined : PROFILES;
+}
+
+function Guard(props: RouteSectionProps): JSX.Element {
+  const session = useSession();
+  const location = useLocation();
+  const navigate = useNavigate();
+  // A memo: guardTarget reads and clears the remembered page, so it must run once per change.
+  const target = createMemo(() => guardTarget(session.status(), location.pathname + location.search));
+
+  createEffect(() => {
+    const to = target();
+    if (to !== undefined) navigate(to, { replace: true });
+  });
+
+  return (
+    <Switch fallback={props.children}>
+      <Match when={session.status() === "loading"}>
+        <main aria-busy="true">{t("app.loading")}</main>
+      </Match>
+      <Match when={session.status() === "error"}>
+        <main role="alert">{failureText(session.error())}</main>
+      </Match>
+      <Match when={target() !== undefined}>{null}</Match>
+    </Switch>
+  );
+}
+
+function failureText(e: unknown): string {
+  return e instanceof ApiError ? errorText(e.code) : t("errors.network");
+}
+
+/** Stand-in for a page a later task builds. */
+const placeholder = (name: string) => () => <main data-page={name} />;
+
+export function AppRouter(): JSX.Element {
+  return (
+    <Router root={Guard}>
+      <Route path="/inloggen" component={placeholder("inloggen")} />
+      <Route path="/uitnodiging/:token" component={placeholder("uitnodiging")} />
+      <Route path="/wachtwoord/:token" component={placeholder("wachtwoord")} />
+      <Route path="/profielen" component={placeholder("profielen")} />
+      <Route path="/" component={placeholder("home")} />
+      <Route path="/films" component={placeholder("films")} />
+      <Route path="/series" component={placeholder("series")} />
+      <Route path="/favorieten" component={placeholder("favorieten")} />
+      <Route path="/zoeken" component={placeholder("zoeken")} />
+      <Route path="/titel/:id" component={placeholder("titel")} />
+      <Route path="/kijken/:id" component={placeholder("kijken")} />
+      <Route path="/account" component={placeholder("account")} />
+      <Route path="/account/apparaten" component={placeholder("apparaten")} />
+      <Route path="/account/huishouden" component={placeholder("huishouden")} />
+      <Route path="/account/wachtwoord" component={placeholder("account-wachtwoord")} />
+      <Route path="*" component={placeholder("niet-gevonden")} />
+    </Router>
+  );
+}

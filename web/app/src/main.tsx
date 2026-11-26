@@ -3,10 +3,23 @@ import { render } from "solid-js/web";
 import "@fontsource/inter/latin-400.css";
 import "@fontsource/inter/latin-600.css";
 import "./theme.css";
+import { createTvApi } from "@core/api/tv";
+import { browserCapsEnv, detectCapabilities } from "@core/caps/detect";
+import { createStorage } from "@core/storage";
 import App from "./App";
+import { createWebApi } from "./api/web";
+import { createWebSession } from "./state/session";
 
 const root = document.getElementById("root");
 if (!root) {
   throw new Error("#root is missing from index.html");
 }
-render(() => <App />, root);
+const session = createWebSession({
+  web: createWebApi(),
+  makeTv: createTvApi,
+  // Per tab: a reload keeps the profile, a new tab asks again.
+  tabStore: createStorage(() => sessionStorage),
+  detectCaps: () => detectCapabilities(browserCapsEnv()),
+});
+void session.start();
+render(() => <App session={session} />, root);

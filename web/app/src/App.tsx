@@ -1,5 +1,10 @@
-import { t } from "./i18n";
+import { AppRouter } from "./router";
+import { SessionContext, type WebSession } from "./state/session";
 
-export default function App() {
-  return <main>{t("app.title")}</main>;
+export default function App(props: { session: WebSession }) {
+  return (
+    <SessionContext.Provider value={props.session}>
+      <AppRouter />
+    </SessionContext.Provider>
+  );
 }
