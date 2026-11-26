@@ -1,0 +1,63 @@
+/* Invitation and password link pages */
+.link-card {
+  max-width: 460px;
+}
+.kicker {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--accent, #f2b544);
+}
+.link-card .card-head h1 {
+  font-size: 26px;
+  line-height: 1.25;
+}
+.who {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  background: var(--bg, #0b0d10);
+  border-radius: 12px;
+  padding: 14px 16px;
+}
+.who-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.who-name {
+  font-size: 16px;
+  font-weight: 600;
+}
+.who-sub {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.link-foot {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+.link-invalid {
+  text-align: left;
+  font-size: 16px;
+}
+.link-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  opacity: 0;
+}
+
+@media (max-width: 767px) {
+  .link-card {
+    max-width: 480px;
+  }
+  .who {
+    background: var(--card);
+  }
+}

@@ -15,6 +15,8 @@ import Grid from "./browse/Grid";
 import Home from "./browse/Home";
 import { PlayerPage } from "./player/PlayerPage";
 import Search from "./browse/Search";
+import Invitation from "./pages/Invitation";
+import PasswordLink from "./pages/PasswordLink";
 import Profiles from "./pages/Profiles";
 import Shell from "./shell/Shell";
 import SignIn from "./pages/SignIn";
@@ -92,8 +94,8 @@ export function AppRouter(): JSX.Element {
   return (
     <Router root={Guard}>
       <Route path="/inloggen" component={SignIn} />
-      <Route path="/uitnodiging/:token" component={placeholder("uitnodiging")} />
-      <Route path="/wachtwoord/:token" component={placeholder("wachtwoord")} />
+      <Route path="/uitnodiging/:token" component={Invitation} />
+      <Route path="/wachtwoord/:token" component={PasswordLink} />
       <Route path="/profielen" component={Profiles} />
       <Route component={Shell}>
         <Route path="/" component={Home} />

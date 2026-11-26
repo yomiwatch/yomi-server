@@ -6,6 +6,7 @@ import "./theme.css";
 import "./ui/ui.css";
 import "./shell/shell.css";
 import "./account/account.css";
+import "./pages/links.css";
 import "./household/household.css";
 import "./browse/browse.css";
 import "./player/player.css";
