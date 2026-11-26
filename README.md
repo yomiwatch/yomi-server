@@ -44,10 +44,10 @@ its own https address with a certificate and pairs TV and server with a code.
 ### Building it yourself
 
 `go.mod` uses `replace github.com/yomiwatch/yomi-connect => ../yomi-connect`. So build from the
-folder in which `yomi-server` and `yomi-connect` sit side by side:
+folder in which `yomi-server`, `yomi-connect` and `yomi-tv` sit side by side:
 
 ```sh
-cd ..   # the folder with yomi-server/ and yomi-connect/
+cd ..   # the folder with yomi-server/, yomi-connect/ and yomi-tv/
 docker build -f yomi-server/Dockerfile -t yomi-server \
   --build-arg VERSION=0.1.0 --build-arg YOMI_TMDB_KEY=<built-in key> .
 ```
@@ -71,6 +71,38 @@ placeholder `internal/adminui/dist/index.html`; do not commit that change (`git 
 internal/adminui/dist/index.html` restores it). Run the server with the environment variables
 below. ffmpeg and ffprobe (version ≥ 6.1) must then be in the `PATH` or be pointed to with
 `YOMI_FFMPEG` and `YOMI_FFPROBE`.
+
+### Releasing
+
+Publishing a GitHub release builds and pushes the image `ghcr.io/yomiwatch/yomi-server`
+(`.github/workflows/release.yml`):
+
+1. Create a release on GitHub with a tag `vMAJOR.MINOR.PATCH` or `vMAJOR.MINOR.PATCH-suffix`
+   (for example `v0.1.0`, `v0.2.0-rc.1`). Any other tag format fails the run.
+2. The workflow runs `go vet` and `go test ./...`, builds the image for `linux/amd64` and pushes
+   `:<version>` (tag without the `v`). `:latest` is only moved for releases that are not marked
+   as prerelease. A provenance attestation is attached to the image.
+
+The build checks out `yomi-server` at the release commit and `yomi-connect` and `yomi-tv` side by
+side with it, at their `main` branch (set the repository variables `CONNECT_REF` and `TV_REF` to
+build against another branch or tag). So a release always builds against the current Connect and
+TV `main`, not against a pinned version.
+
+Settings in the repository (Settings, Secrets and variables, Actions):
+
+- Secret `CONNECT_REPO_TOKEN` (required): a fine-grained personal access token with read-only
+  `Contents` access to `yomiwatch/yomi-connect` and `yomiwatch/yomi-tv` (both are private).
+- Secret `YOMI_TMDB_KEY` (optional): the built-in TMDB key (see [TMDB](#tmdb)).
+
+The first push creates the package as private. Open the package settings on GitHub (the
+`yomi-server` package of the `yomiwatch` account, Package settings, Danger Zone) and change its
+visibility to public. Otherwise Unraid cannot pull it without a `docker login ghcr.io`.
+
+Unraid pulls `:latest` (see `unraid/yomi-server.xml`): after a release, use "Check for updates" and
+"Apply update" on the Docker tab. Prereleases are only available by their own tag.
+
+`.github/workflows/ci.yml` runs the Go and web tests on every push to `main`, with the same
+secret.
 
 ### Developing the admin web UI
 

@@ -1,0 +1,138 @@
+name: Release
+
+# Builds the Docker image for a published release and pushes it to
+# ghcr.io/yomiwatch/yomi-server (the image the Unraid template pulls):
+#   :<version>  for every release (tag v1.2.3 -> 1.2.3)
+#   :latest     only for releases that are not marked as prerelease
+# The image is built for linux/amd64 only (Unraid). The Dockerfile cross-
+# compiles the UI and Go stages, but the last stage installs jellyfin-ffmpeg
+# with apt, which would run under QEMU emulation on arm64 (slow); add
+# linux/arm64 to "platforms" with docker/setup-qemu-action if it is needed.
+#
+# Settings (see README, "Releasing"):
+#   secret CONNECT_REPO_TOKEN  fine-grained PAT, read-only "Contents" on
+#                              yomiwatch/yomi-connect and yomiwatch/yomi-tv
+#   secret YOMI_TMDB_KEY       optional, the built-in TMDB key
+#   variables CONNECT_REF, TV_REF  optional, branch/tag of yomi-connect and
+#                              yomi-tv to build against (default main)
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-image
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ github.event.release.tag_name }}
+  IMAGE: ghcr.io/yomiwatch/yomi-server
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the version format
+        run: |
+          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'; then
+            echo "::error::release tag '$TAG' is not a version like v1.2.3 or v1.2.3-rc.1"
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: yomi-server
+          ref: ${{ github.sha }} # the commit the release tag points to
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: yomiwatch/yomi-connect
+          ref: ${{ vars.CONNECT_REF || 'main' }}
+          path: yomi-connect
+          token: ${{ secrets.CONNECT_REPO_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: yomi-server/go.mod
+          cache: false
+      # Some tests run ffmpeg/ffprobe and skip themselves when it is missing.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - run: go vet ./...
+        working-directory: yomi-server
+      - run: go test ./...
+        working-directory: yomi-server
+
+  image:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # push to ghcr.io
+      id-token: write # build provenance attestation
+      attestations: write
+    steps:
+      # The Docker build context is the folder above yomi-server: the three
+      # repositories side by side (go.mod: replace => ../yomi-connect; the web
+      # version builds on yomi-tv/src/core).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: yomi-server
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: yomiwatch/yomi-connect
+          ref: ${{ vars.CONNECT_REF || 'main' }}
+          path: yomi-connect
+          token: ${{ secrets.CONNECT_REPO_TOKEN }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: yomiwatch/yomi-tv
+          ref: ${{ vars.TV_REF || 'main' }}
+          path: yomi-tv
+          token: ${{ secrets.CONNECT_REPO_TOKEN }}
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Image tags
+        id: tags
+        env:
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          version="${TAG#v}"
+          {
+            echo "version=$version"
+            echo "tags<<EOF"
+            echo "$IMAGE:$version"
+            [ "$PRERELEASE" = "true" ] || echo "$IMAGE:latest"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+      - name: Build and push
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: yomi-server/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.tags.outputs.tags }}
+          build-args: |
+            VERSION=${{ steps.tags.outputs.version }}
+            YOMI_TMDB_KEY=${{ secrets.YOMI_TMDB_KEY }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ steps.tags.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true

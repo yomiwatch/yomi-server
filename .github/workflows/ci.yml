@@ -1,0 +1,48 @@
+name: CI
+
+# Go tests and the web tests, against the sibling checkouts of yomi-connect
+# and yomi-tv (secret CONNECT_REPO_TOKEN, see README, "Releasing").
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: yomi-server
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: yomiwatch/yomi-connect
+          ref: ${{ vars.CONNECT_REF || 'main' }}
+          path: yomi-connect
+          token: ${{ secrets.CONNECT_REPO_TOKEN }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: yomiwatch/yomi-tv
+          ref: ${{ vars.TV_REF || 'main' }}
+          path: yomi-tv
+          token: ${{ secrets.CONNECT_REPO_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: yomi-server/go.mod
+          cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - run: go test ./...
+        working-directory: yomi-server
+      - run: npm ci && npm test
+        working-directory: yomi-server/web/app
+      - run: npm ci && npm test
+        working-directory: yomi-server/web/admin
