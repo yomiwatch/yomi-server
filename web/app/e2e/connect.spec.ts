@@ -141,6 +141,8 @@ test("the pairing page of a QR code (/p/K7MQ2F)", async ({ page }) => {
   await expect(page.locator("#servers-section")).toBeVisible();
   await expect(page.locator("#servers a.server")).toHaveAttribute("href", `${home}/koppelen?code=K7MQ2F`);
   await expect(page.locator("#servers .server-name")).toHaveText("Thuis");
+  // Under the list the field is the other choice.
+  await expect(page.locator("#address-label")).toHaveText("Another server");
   // A desktop browser gets no iPhone hint.
   await expect(page.locator("#address-form")).toBeVisible();
   await expect(page.locator("#iphone-hint")).toBeHidden();
@@ -163,6 +165,9 @@ test("the pairing page shows the iPhone hint on an iPhone", async ({ browser }) 
   const problems = await watch(page);
   await page.goto(`${base}/p/K7MQ2F`);
   await expect(page.locator("#iphone-hint")).toBeVisible();
+  // No remembered servers: no list, and the field is the server's address.
+  await expect(page.locator("#servers-section")).toBeHidden();
+  await expect(page.locator("#address-label")).toHaveText("Your server's address");
   expect(problems()).toEqual([]);
   await context.close();
 });
@@ -178,9 +183,15 @@ test("the entry page (/go) and the refused remember pass (/remember)", async ({ 
   // A server without a name shows its host; the link signs in there.
   await expect(page.locator("#servers a.server")).toHaveAttribute("href", `${home}/inloggen`);
   await expect(page.locator("#servers .server-name")).toHaveText("thuis.example");
+  // An empty field asks for the address; garbage is called invalid.
   await page.locator("#address").fill("");
   await page.locator("#address-form button[type=submit]").click();
+  await expect(page.locator("#address-empty")).toBeVisible();
+  await expect(page.locator("#address-error")).toBeHidden();
+  await page.locator("#address").fill("http://not-https.example");
+  await page.locator("#address-form button[type=submit]").click();
   await expect(page.locator("#address-error")).toBeVisible();
+  await expect(page.locator("#address-empty")).toBeHidden();
 
   // Connect knows no server at all here: the pass refuses, without a link, and offers Back.
   const unknown = new URLSearchParams({ server: "https://onbekend.example", back: "https://onbekend.example/" });
