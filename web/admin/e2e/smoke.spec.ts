@@ -130,7 +130,7 @@ test("first start, profiles, pairing and a second administrator", async ({ page 
   await inviteDialog.getByRole("button", { name: "Make link" }).click();
   const shareDialog = page.getByRole("dialog", { name: "Share invitation" });
   const inviteURL = await shareDialog.getByRole("textbox", { name: "Link" }).inputValue();
-  const token = /\/uitnodiging\/([^/?#]+)$/.exec(inviteURL)?.[1];
+  const token = /\/invite\/([^/?#]+)$/.exec(inviteURL)?.[1];
   expect(token, "the invitation link ends with its token").toBeTruthy();
   await shareDialog.getByRole("button", { name: "Show QR code" }).click();
   await expect(shareDialog.getByRole("img", { name: "QR code of the link" })).toBeVisible();

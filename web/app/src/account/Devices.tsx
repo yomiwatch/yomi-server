@@ -48,7 +48,7 @@ export default function Devices(): JSX.Element {
   const [asking, setAsking] = createSignal<WebDevice | null>(null);
   const [problem, setProblem] = createSignal<string | null>(null);
 
-  // ?code=…&qr=1 (from /koppelen): handed to the card once, then dropped from the address.
+  // ?code=…&qr=1 (from /pair): handed to the card once, then dropped from the address.
   const [params, setParams] = useSearchParams();
   const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
   const [pairCode, setPairCode] = createSignal(first(params.code));

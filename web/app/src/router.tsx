@@ -24,16 +24,16 @@ import Shell from "./shell/Shell";
 import SignIn from "./pages/SignIn";
 import { AFTER_LOGIN_KEY, useSession, type Status } from "./state/session";
 
-const SIGN_IN = "/inloggen";
-const PROFILES = "/profielen";
-const PAIR = "/koppelen";
+const SIGN_IN = "/login";
+const PROFILES = "/profiles";
+const PAIR = "/pair";
 
 const tabStore = createStorage(() => sessionStorage);
 
-const isPublic = (p: string) => p === SIGN_IN || p.startsWith("/uitnodiging/") || p.startsWith("/wachtwoord/");
+const isPublic = (p: string) => p === SIGN_IN || p.startsWith("/invite/") || p.startsWith("/password/");
 const isAccount = (p: string) => p === "/account" || p.startsWith("/account/");
 
-/** Paths that need a signed-in user but no chosen profile: /account/* and /koppelen. */
+/** Paths that need a signed-in user but no chosen profile: /account/* and /pair. */
 export const noProfilePath = (pathname: string): boolean => isAccount(pathname) || pathname === PAIR;
 
 /**
@@ -110,12 +110,12 @@ function failureText(e: unknown): string {
   return e instanceof ApiError ? errorText(e.code) : t("errors.network");
 }
 
-/** /koppelen?code=X, the address in a TV's QR code: the pairing card with the code filled in. */
+/** /pair?code=X, the address in a TV's QR code: the pairing card with the code filled in. */
 function PairLanding(): JSX.Element {
   const [params] = useSearchParams();
   const raw = params.code;
   const code = normalizeCode(typeof raw === "string" ? raw : "");
-  return <Navigate href={code ? `/account/apparaten?code=${code}&qr=1` : "/account/apparaten"} />;
+  return <Navigate href={code ? `/account/devices?code=${code}&qr=1` : "/account/devices"} />;
 }
 
 /** Stand-in for a page a later task builds. */
@@ -124,25 +124,25 @@ const placeholder = (name: string) => () => <main data-page={name} />;
 export function AppRouter(): JSX.Element {
   return (
     <Router root={Guard}>
-      <Route path="/inloggen" component={SignIn} />
-      <Route path="/uitnodiging/:token" component={Invitation} />
-      <Route path="/wachtwoord/:token" component={PasswordLink} />
-      <Route path="/profielen" component={Profiles} />
+      <Route path="/login" component={SignIn} />
+      <Route path="/invite/:token" component={Invitation} />
+      <Route path="/password/:token" component={PasswordLink} />
+      <Route path="/profiles" component={Profiles} />
       <Route component={Shell}>
         <Route path="/" component={Home} />
-        <Route path="/films" component={() => <Grid kind="movie" />} />
+        <Route path="/movies" component={() => <Grid kind="movie" />} />
         <Route path="/series" component={() => <Grid kind="series" />} />
-        <Route path="/favorieten" component={Favorites} />
-        <Route path="/zoeken" component={Search} />
-        <Route path="/titel/:id" component={Detail} />
+        <Route path="/favorites" component={Favorites} />
+        <Route path="/search" component={Search} />
+        <Route path="/title/:id" component={Detail} />
       </Route>
-      <Route path="/koppelen" component={PairLanding} />
-      <Route path="/kijken/:id" component={() => <PlayerPage />} />
+      <Route path="/pair" component={PairLanding} />
+      <Route path="/watch/:id" component={() => <PlayerPage />} />
       <Route path="/account" component={AccountLayout}>
         <Route path="/" component={() => null} />
-        <Route path="/apparaten" component={Devices} />
-        <Route path="/huishouden" component={Household} />
-        <Route path="/wachtwoord" component={Password} />
+        <Route path="/devices" component={Devices} />
+        <Route path="/household" component={Household} />
+        <Route path="/password" component={Password} />
       </Route>
       <Route path="*" component={placeholder("niet-gevonden")} />
     </Router>

@@ -1,4 +1,4 @@
-/* The player (/kijken/:id). One set of controls, laid out by grid areas:
+/* The player (/watch/:id). One set of controls, laid out by grid areas:
    desktop (WebSpeler) above, a phone (MobielSpeler, landscape) in the media
    query at the end. Positions on the seek bar are SVG attributes: the CSP
    allows no inline styles. */

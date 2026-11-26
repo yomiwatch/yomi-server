@@ -338,7 +338,7 @@ You remove a paired device with *Unpair* on the *Devices* page
 
 Users pair their own TVs, without an administrator and without a password:
 
-- **Typing the code.** In the web version, *Account → Devices* (`/account/apparaten`) has a
+- **Typing the code.** In the web version, *Account → Devices* (`/account/devices`) has a
   *Pair a TV* card with six boxes for the code (`POST /api/v1/web/devices/claim`). The TV
   joins the user's household. For a user who has a single profile, the TV is locked to that
   profile; the card says so, and also that the TV asks for the PIN when the profile has one.
@@ -347,7 +347,7 @@ Users pair their own TVs, without an administrator and without a password:
 - **The QR code.** The TV's pairing screen also shows a QR code of
   `https://connect.yomi.watch/p/<code>`. A phone camera opens Yomi Connect's pairing page,
   which lists the servers this browser has used before. Choosing one, or typing its address,
-  opens `<server>/koppelen?code=<code>`. That lands on the pairing card with the code filled in
+  opens `<server>/pair?code=<code>`. That lands on the pairing card with the code filled in
   (after signing in, when needed). *Scan QR code* on the card reads the code with the camera
   inside the web version (the browser's `BarcodeDetector`, or else the `qr-scanner` library).
 - **Remembering the server.** After a fresh sign-in, a server registered at Yomi Connect
@@ -357,7 +357,7 @@ Users pair their own TVs, without an administrator and without a password:
   a *Back* button. A server without Connect skips this step (`rememberUrl` is `""`).
 
 In `web/app/e2e`, `smoke.spec.ts` also walks through this path against the real server. A
-profile-only user opens `/koppelen?code=…` while signed out, signs in, and pairs the TV
+profile-only user opens `/pair?code=…` while signed out, signs in, and pairs the TV
 without a password. The TV, a plain `fetch` client there, then sees only that profile, locked.
 After *Unpair*, its device token gets `401`. `qr.spec.ts` renders the TV's QR code (the shared
 generator `yomi-tv/src/core/qr.ts`) in Chromium and decodes it with `qr-scanner`.

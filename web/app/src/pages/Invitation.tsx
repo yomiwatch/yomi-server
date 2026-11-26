@@ -1,4 +1,4 @@
-// /uitnodiging/:token: who invited you, for which profile, and the form that
+// /invite/:token: who invited you, for which profile, and the form that
 // creates the account. Reachable signed in or out; success signs in as the new user.
 import { A, useNavigate, useParams } from "@solidjs/router";
 import { createResource, createSignal, Show, type JSX } from "solid-js";
@@ -45,7 +45,7 @@ export function InvalidLink(props: { message: string }): JSX.Element {
         {props.message}
       </p>
       <p class="link-foot">
-        <A href="/inloggen">{t("invite.signIn")}</A>
+        <A href="/login">{t("invite.signIn")}</A>
       </p>
     </>
   );
@@ -153,7 +153,7 @@ export default function Invitation(): JSX.Element {
                 </form>
                 <p class="link-foot">
                   {t("invite.valid", { count: daysLeft(inv().expiresAt) })} {t("invite.haveAccount")}{" "}
-                  <A href="/inloggen">{t("invite.signIn")}</A>.
+                  <A href="/login">{t("invite.signIn")}</A>.
                 </p>
               </>
             )}

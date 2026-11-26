@@ -328,7 +328,7 @@ describe("createWebSession", () => {
   it("signOut posts logout and clears the tab store", async () => {
     const { s, web, tabStore } = setup({ stored: { userId: 8, profile: bob, token: "ys_old" } });
     await s.start();
-    tabStore.set("afterLogin", "/films");
+    tabStore.set("afterLogin", "/movies");
     await s.signOut();
     expect(web.logout).toHaveBeenCalledTimes(1);
     expect(tabStore.data.size).toBe(0);
@@ -356,16 +356,16 @@ describe("remembering the server at Yomi Connect", () => {
     expect(tabStore.get("freshLoginPending")).toBeNull();
   });
 
-  it("returns to /koppelen after the pass", async () => {
+  it("returns to /pair after the pass", async () => {
     const { s, navigate, tabStore } = setup({ navigate: true, profiles: [anna] });
-    tabStore.set("afterLogin", "/koppelen?code=K7MQ2F");
+    tabStore.set("afterLogin", "/pair?code=K7MQ2F");
     await s.signIn("a", "b", false);
-    expect(navigate.mock.calls[0][0]).toContain("%2Fkoppelen%3Fcode%3DK7MQ2F#");
+    expect(navigate.mock.calls[0][0]).toContain("%2Fpair%3Fcode%3DK7MQ2F#");
   });
 
   it("returns to / when the remembered page needs a profile", async () => {
     const { s, navigate, tabStore } = setup({ navigate: true, profiles: [anna] });
-    tabStore.set("afterLogin", "/titel/3");
+    tabStore.set("afterLogin", "/title/3");
     await s.afterAccountCreated();
     expect(navigate.mock.calls[0][0]).toContain(`back=${encodeURIComponent(location.origin + "/")}#`);
   });

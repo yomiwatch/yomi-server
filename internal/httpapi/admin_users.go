@@ -262,7 +262,7 @@ func (a *API) createPasswordLink(w http.ResponseWriter, r *http.Request) {
 		a.userError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"url": base + "/wachtwoord/" + tok, "expiresAt": expires.UTC()})
+	writeJSON(w, http.StatusOK, map[string]any{"url": base + "/password/" + tok, "expiresAt": expires.UTC()})
 }
 
 // invitationCreators maps the open invitations to the name of their
@@ -377,7 +377,7 @@ func (a *API) createInvitation(w http.ResponseWriter, r *http.Request) {
 	}
 	a.event(ctx, events.Event{Kind: events.KindInvitationCreated, Data: map[string]any{"label": inv.Label, "household": household}})
 	by := adminFromContext(r).Username
-	writeJSON(w, http.StatusCreated, map[string]any{"invitation": toInvitationJSON(inv, &by), "url": base + "/uitnodiging/" + tok})
+	writeJSON(w, http.StatusCreated, map[string]any{"invitation": toInvitationJSON(inv, &by), "url": base + "/invite/" + tok})
 }
 
 // reissueInvitation gives an open invitation a new link (for when the
@@ -396,7 +396,7 @@ func (a *API) reissueInvitation(w http.ResponseWriter, r *http.Request) {
 		a.invitationError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"url": base + "/uitnodiging/" + tok})
+	writeJSON(w, http.StatusOK, map[string]string{"url": base + "/invite/" + tok})
 }
 
 func (a *API) revokeInvitation(w http.ResponseWriter, r *http.Request) {

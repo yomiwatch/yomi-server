@@ -27,7 +27,7 @@ func TestWebAppServiceWorkerNoCache(t *testing.T) {
 	if w := get("/assets/a.js"); w.Code != http.StatusOK || !strings.Contains(w.Header().Get("Cache-Control"), "immutable") {
 		t.Errorf("a.js: %d, %q", w.Code, w.Header().Get("Cache-Control"))
 	}
-	if w := get("/titel/12"); w.Code != http.StatusOK || w.Body.String() != "<html>app</html>" {
+	if w := get("/title/12"); w.Code != http.StatusOK || w.Body.String() != "<html>app</html>" {
 		t.Errorf("deep link: %d, %q", w.Code, w.Body.String())
 	}
 }

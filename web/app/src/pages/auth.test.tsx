@@ -98,7 +98,7 @@ afterEach(() => {
 describe("sign-in, profiles and PIN", () => {
   it("logs in and shows the profiles", async () => {
     const calls = stubServer({ profiles: [anna, bob] });
-    mount("/inloggen");
+    mount("/login");
     await logIn(userEvent.setup());
     expect(await screen.findByRole("heading", { name: "Who's watching?" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Anna" })).toBeTruthy();
@@ -112,7 +112,7 @@ describe("sign-in, profiles and PIN", () => {
 
   it("keeps 'stay signed in' checked by default and sends it", async () => {
     const calls = stubServer({ profiles: [anna, bob] });
-    mount("/inloggen");
+    mount("/login");
     const user = userEvent.setup();
     expect(((await screen.findByLabelText("Stay signed in on this device")) as HTMLInputElement).checked).toBe(true);
     await user.type(screen.getByLabelText("Username"), "familie");
@@ -124,16 +124,16 @@ describe("sign-in, profiles and PIN", () => {
 
   it("shows the error for wrong credentials and stays", async () => {
     stubServer({ profiles: [anna, bob] });
-    mount("/inloggen");
+    mount("/login");
     await logIn(userEvent.setup(), "fout");
     expect((await screen.findByRole("alert")).textContent).toBe("Wrong username or password");
-    expect(window.location.pathname).toBe("/inloggen");
+    expect(window.location.pathname).toBe("/login");
     expect((screen.getByLabelText("Password") as HTMLInputElement).value).toBe("");
   });
 
   it("submits the PIN at the fourth digit and goes to Start after the right PIN", async () => {
     const calls = stubServer({ profiles: [anna, bob], pinOk: (p) => p === "1234" });
-    mount("/inloggen");
+    mount("/login");
     const user = userEvent.setup();
     await logIn(user);
     await user.click(await screen.findByRole("button", { name: "Bob, with PIN" }));
@@ -147,7 +147,7 @@ describe("sign-in, profiles and PIN", () => {
 
   it("clears the dots after a wrong PIN", async () => {
     stubServer({ profiles: [anna, bob] });
-    mount("/inloggen");
+    mount("/login");
     const user = userEvent.setup();
     await logIn(user);
     await user.click(await screen.findByRole("button", { name: "Bob, with PIN" }));
@@ -159,12 +159,12 @@ describe("sign-in, profiles and PIN", () => {
     await user.click(screen.getByRole("button", { name: "9" }));
     expect((await screen.findByRole("alert")).textContent).toBe("Wrong PIN");
     expect(screen.getByRole("group", { name: "PIN, 0 of 4 entered" })).toBeTruthy();
-    expect(window.location.pathname).toBe("/profielen");
+    expect(window.location.pathname).toBe("/profiles");
   });
 
   it("a profile-only user goes straight to the PIN without 'Other profile'", async () => {
     stubServer({ profiles: [bob] });
-    mount("/inloggen");
+    mount("/login");
     await logIn(userEvent.setup());
     expect(await screen.findByRole("heading", { name: "PIN for Bob" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Other profile" })).toBeNull();
@@ -172,7 +172,7 @@ describe("sign-in, profiles and PIN", () => {
 
   it("offers 'Other profile' when the server lists several", async () => {
     stubServer({ profiles: [anna, bob] });
-    mount("/inloggen");
+    mount("/login");
     const user = userEvent.setup();
     await logIn(user);
     await user.click(await screen.findByRole("button", { name: "Bob, with PIN" }));
@@ -182,30 +182,30 @@ describe("sign-in, profiles and PIN", () => {
 
   it("shows 'Manage profiles' only for a managing user", async () => {
     stubServer({ profiles: [anna, bob], canManage: true, loggedIn: true });
-    mount("/profielen");
+    mount("/profiles");
     const link = await screen.findByRole("link", { name: "Manage profiles" });
-    expect(link.getAttribute("href")).toBe("/account/huishouden");
+    expect(link.getAttribute("href")).toBe("/account/household");
     cleanup();
     stubServer({ profiles: [anna, bob], canManage: false, loggedIn: true });
-    mount("/profielen");
+    mount("/profiles");
     await screen.findByRole("heading", { name: "Who's watching?" });
     expect(screen.queryByRole("link", { name: "Manage profiles" })).toBeNull();
   });
 
   it("returns to the remembered page after login", async () => {
     stubServer({ profiles: [anna, bob] });
-    mount("/titel/3");
+    mount("/title/3");
     const user = userEvent.setup();
     await logIn(user);
     await user.click(await screen.findByRole("button", { name: "Bob, with PIN" }));
     await screen.findByRole("heading", { name: "PIN for Bob" });
     await user.keyboard("1234");
-    await waitFor(() => expect(window.location.pathname).toBe("/titel/3"));
+    await waitFor(() => expect(window.location.pathname).toBe("/title/3"));
   });
 
   it("does not send the next person to the page the previous one left", async () => {
     stubServer({ profiles: [anna], loggedIn: true });
-    mount("/titel/3");
+    mount("/title/3");
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Profile Anna, open menu" }));
     await user.click(screen.getByRole("button", { name: "Sign out" }));
@@ -218,26 +218,26 @@ describe("a failed session start", () => {
   it("offers a retry that starts again", async () => {
     const s: Server = { profiles: [anna], loggedIn: true, meFails: true };
     stubServer(s);
-    mount("/titel/3");
+    mount("/title/3");
     expect((await screen.findByRole("alert")).textContent).toContain("Your server ran into a problem");
     s.meFails = false;
     await userEvent.setup().click(screen.getByRole("button", { name: "Try again" }));
-    expect(window.location.pathname).toBe("/titel/3");
+    expect(window.location.pathname).toBe("/title/3");
     expect(await screen.findByRole("button", { name: "Profile Anna, open menu" })).toBeTruthy();
   });
 
   it("offers a way out to the sign-in page", async () => {
     stubServer({ profiles: [anna], loggedIn: true, meFails: true });
-    mount("/titel/3");
+    mount("/title/3");
     await screen.findByRole("alert");
     await userEvent.setup().click(screen.getByRole("button", { name: "Sign out" }));
     expect(await screen.findByRole("button", { name: "Sign in" })).toBeTruthy();
-    expect(window.location.pathname).toBe("/inloggen");
+    expect(window.location.pathname).toBe("/login");
   });
 
   it("still renders a public page with its own content", async () => {
     stubServer({ profiles: [anna], meFails: true });
-    mount("/uitnodiging/tok");
+    mount("/invite/tok");
     expect((await screen.findByRole("alert")).textContent).not.toContain("Your server ran into a problem");
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });

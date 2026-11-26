@@ -101,7 +101,7 @@ afterEach(() => {
 describe("invitation page", () => {
   it("shows who invited and for which profile", async () => {
     stubServer({});
-    mount("/uitnodiging/tok");
+    mount("/invite/tok");
     expect(await screen.findByRole("heading", { name: "Sanne invited you to watch along" })).toBeTruthy();
     expect(screen.getByText(/the server Thuisserver/)).toBeTruthy();
     expect(screen.getByText("Profile Kids")).toBeTruthy();
@@ -110,7 +110,7 @@ describe("invitation page", () => {
 
   it("shows the whole household without a PIN marker", async () => {
     stubServer({ invitation: invitation({ profile: null }) });
-    mount("/uitnodiging/tok");
+    mount("/invite/tok");
     expect(await screen.findByText("Whole household")).toBeTruthy();
     expect(screen.getByText(/with the household below/)).toBeTruthy();
     expect(screen.queryByText(/with PIN/)).toBeNull();
@@ -118,17 +118,17 @@ describe("invitation page", () => {
 
   it("days left uses the plural form", async () => {
     stubServer({});
-    mount("/uitnodiging/tok");
+    mount("/invite/tok");
     expect(await screen.findByText(/valid for 6 more days\./)).toBeTruthy();
     cleanup();
     stubServer({ invitation: invitation({ expiresAt: new Date(Date.now() + 3600_000).toISOString() }) });
-    mount("/uitnodiging/tok");
+    mount("/invite/tok");
     expect(await screen.findByText(/valid for 1 more day\./)).toBeTruthy();
   });
 
   it("creates the account and continues to the PIN", async () => {
     const calls = stubServer({});
-    mount("/uitnodiging/tok");
+    mount("/invite/tok");
     const user = userEvent.setup();
     await user.type(await screen.findByLabelText("Choose a username"), "oma");
     await user.type(screen.getByLabelText("Choose a password"), "lange-wachtzin");
@@ -141,7 +141,7 @@ describe("invitation page", () => {
 
   it("a 9-character password is refused before sending", async () => {
     const calls = stubServer({});
-    mount("/uitnodiging/tok");
+    mount("/invite/tok");
     const user = userEvent.setup();
     await user.type(await screen.findByLabelText("Choose a username"), "oma");
     await user.type(screen.getByLabelText("Choose a password"), "123456789");
@@ -152,7 +152,7 @@ describe("invitation page", () => {
 
   it("username_taken shows its message", async () => {
     stubServer({ acceptError: "username_taken" });
-    mount("/uitnodiging/tok");
+    mount("/invite/tok");
     const user = userEvent.setup();
     await user.type(await screen.findByLabelText("Choose a username"), "oma");
     await user.type(screen.getByLabelText("Choose a password"), "lange-wachtzin");
@@ -163,14 +163,14 @@ describe("invitation page", () => {
 
   it("an invalid invitation shows the message and a link to sign in", async () => {
     stubServer({ invitationGone: true });
-    mount("/uitnodiging/tok");
+    mount("/invite/tok");
     expect(await screen.findByText("This invitation no longer works. Ask for a new link.")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe("/inloggen");
+    expect(screen.getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe("/login");
   });
 
   it("opens directly while signed in as someone else", async () => {
     stubServer({ signedInAs: "other" });
-    mount("/uitnodiging/tok", { "yomi.profileSession": JSON.stringify({ userId: 1, profile: kids, token: "ys_old" }) });
+    mount("/invite/tok", { "yomi.profileSession": JSON.stringify({ userId: 1, profile: kids, token: "ys_old" }) });
     const user = userEvent.setup();
     await user.type(await screen.findByLabelText("Choose a username"), "oma");
     await user.type(screen.getByLabelText("Choose a password"), "lange-wachtzin");
@@ -184,7 +184,7 @@ describe("invitation page", () => {
 describe("password link page", () => {
   it("sets the password and signs in", async () => {
     const calls = stubServer({});
-    mount("/wachtwoord/tok");
+    mount("/password/tok");
     const user = userEvent.setup();
     expect(await screen.findByRole("heading", { name: "New password for oma" })).toBeTruthy();
     await user.type(screen.getByLabelText("New password"), "lange-wachtzin");
@@ -197,7 +197,7 @@ describe("password link page", () => {
 
   it("refuses two different passwords", async () => {
     const calls = stubServer({});
-    mount("/wachtwoord/tok");
+    mount("/password/tok");
     const user = userEvent.setup();
     await user.type(await screen.findByLabelText("New password"), "lange-wachtzin");
     await user.type(screen.getByLabelText("Repeat new password"), "andere-wachtzin");
@@ -208,8 +208,8 @@ describe("password link page", () => {
 
   it("password link invalid shows the message", async () => {
     stubServer({ linkGone: true });
-    mount("/wachtwoord/tok");
+    mount("/password/tok");
     await waitFor(() => expect(screen.getByText("This link no longer works. Ask for a new one.")).toBeTruthy());
-    expect(screen.getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe("/inloggen");
+    expect(screen.getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe("/login");
   });
 });

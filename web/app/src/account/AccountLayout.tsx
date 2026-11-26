@@ -40,17 +40,17 @@ function AccountNav(): JSX.Element {
   const session = useSession();
   return (
     <nav class="account-nav" aria-label={t("account.nav")}>
-      <A href="/account/apparaten">
+      <A href="/account/devices">
         <Icon path={ICONS.devices} />
         {t("shell.devices")}
       </A>
       <Show when={session.me()?.user.canManage}>
-        <A href="/account/huishouden">
+        <A href="/account/household">
           <Icon path={ICONS.household} />
           {t("shell.household")}
         </A>
       </Show>
-      <A href="/account/wachtwoord">
+      <A href="/account/password">
         <Icon path={ICONS.password} />
         {t("shell.password")}
       </A>
@@ -71,7 +71,7 @@ export default function AccountLayout(props: ParentProps): JSX.Element {
 
   // A desktop has no menu-only screen: /account shows the first page.
   createEffect(() => {
-    if (!narrow() && atIndex()) navigate("/account/apparaten", { replace: true });
+    if (!narrow() && atIndex()) navigate("/account/devices", { replace: true });
   });
 
   return (

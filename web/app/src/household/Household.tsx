@@ -1,4 +1,4 @@
-// "Huishouden beheren" (/account/huishouden): profiles, users and open
+// "Huishouden beheren" (/account/household): profiles, users and open
 // invitations of the manager's own household. The rights are the server's and
 // the page mirrors them: a manager acts only on users without the manage right
 // (rows of managing users, themselves included, have no actions here), invites
@@ -146,7 +146,7 @@ function HouseholdPage(): JSX.Element {
                         <span class="hh-badge">{t("hh.canManage")}</span>
                       </Show>
                       <Show when={u.self}>
-                        <A class="btn btn-outline" href="/account/wachtwoord">
+                        <A class="btn btn-outline" href="/account/password">
                           {t("hh.password")}
                         </A>
                       </Show>

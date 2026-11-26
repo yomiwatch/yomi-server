@@ -10,7 +10,7 @@ export function PosterCard(props: { item: Item }): JSX.Element {
   const session = useSession();
   const src = () => imageUrl(session.tv, props.item.images.poster, 300);
   return (
-    <A class="poster" href={`/titel/${props.item.id}`} aria-label={displayTitle(props.item)}>
+    <A class="poster" href={`/title/${props.item.id}`} aria-label={displayTitle(props.item)}>
       <Show when={src()} fallback={<span class="poster-fallback">{displayTitle(props.item)}</span>}>
         {(s) => <img src={s()} alt="" loading="lazy" decoding="async" />}
       </Show>

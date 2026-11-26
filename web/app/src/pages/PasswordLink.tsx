@@ -1,4 +1,4 @@
-// /wachtwoord/:token: a manager's one-time link to set a new password; success signs in.
+// /password/:token: a manager's one-time link to set a new password; success signs in.
 import { useNavigate, useParams } from "@solidjs/router";
 import { createResource, createSignal, Show, type JSX } from "solid-js";
 import { ApiError } from "@core/api/errors";

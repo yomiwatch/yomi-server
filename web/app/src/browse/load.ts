@@ -53,5 +53,5 @@ export function createLoad<T>(fetch: (signal: AbortSignal) => Promise<T>): Load<
 
 /** Where the player for `item` starts at `startSeconds`. */
 export function playHref(item: Item, startSeconds: number): string {
-  return `/kijken/${item.id}?t=${Math.floor(startSeconds)}`;
+  return `/watch/${item.id}?t=${Math.floor(startSeconds)}`;
 }

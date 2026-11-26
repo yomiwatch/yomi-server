@@ -72,13 +72,13 @@ beforeEach(() => {
     "GET /users": () => [200, { users }],
     "GET /invitations": () => [200, { invitations }],
     "PUT /users/3": (b) => [200, { ...users[2], ...(b as object) }],
-    "POST /users/1/password-link": () => [200, { url: "https://yomi.example/wachtwoord/abc123", expiresAt: daysFromNow(7) }],
+    "POST /users/1/password-link": () => [200, { url: "https://yomi.example/password/abc123", expiresAt: daysFromNow(7) }],
     "DELETE /users/3": () => [204],
     "POST /invitations": () => [
       201,
-      { invitation: { ...invitations[0], id: 10 }, url: "https://yomi.example/uitnodiging/newtoken" },
+      { invitation: { ...invitations[0], id: 10 }, url: "https://yomi.example/invite/newtoken" },
     ],
-    "POST /invitations/9/reissue": () => [200, { url: "https://yomi.example/uitnodiging/again" }],
+    "POST /invitations/9/reissue": () => [200, { url: "https://yomi.example/invite/again" }],
     "DELETE /invitations/9": () => [204],
   };
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
@@ -178,7 +178,7 @@ describe("Users", () => {
     fireEvent.click(within(await row("sanne")).getByRole("button", { name: "Password link for sanne" }));
     const dialog = await screen.findByRole("dialog", { name: "Password link" });
     const field = within(dialog).getByRole("textbox", { name: "Link" }) as HTMLInputElement;
-    expect(field.value).toBe("https://yomi.example/wachtwoord/abc123");
+    expect(field.value).toBe("https://yomi.example/password/abc123");
     expect(calls).toContain("POST /users/1/password-link");
   });
 
@@ -205,7 +205,7 @@ describe("Users", () => {
     start();
     fireEvent.click(within(await row("Oma Lotte")).getByRole("button", { name: "Share link again for Oma Lotte" }));
     const dialog = await screen.findByRole("dialog", { name: "Share invitation" });
-    expect((within(dialog).getByRole("textbox", { name: "Link" }) as HTMLInputElement).value).toBe("https://yomi.example/uitnodiging/again");
+    expect((within(dialog).getByRole("textbox", { name: "Link" }) as HTMLInputElement).value).toBe("https://yomi.example/invite/again");
     // A reissued link keeps the invitation's expiry, not a fresh 7 days.
     expect(within(dialog).getByText(`Link made · single use · valid until ${longDate(invitations[0].expiresAt)}`)).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
@@ -240,7 +240,7 @@ describe("Invite someone", () => {
       }),
     );
     const share = await screen.findByRole("dialog", { name: "Share invitation" });
-    expect((within(share).getByRole("textbox", { name: "Link" }) as HTMLInputElement).value).toBe("https://yomi.example/uitnodiging/newtoken");
+    expect((within(share).getByRole("textbox", { name: "Link" }) as HTMLInputElement).value).toBe("https://yomi.example/invite/newtoken");
   });
 
   it("invites into an existing household for one profile", async () => {
@@ -312,7 +312,7 @@ describe("Share link", () => {
     stubNavigator("clipboard", { writeText });
     const dialog = await shareDialog();
     fireEvent.click(within(dialog).getByRole("button", { name: "Copy" }));
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith("https://yomi.example/wachtwoord/abc123"));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("https://yomi.example/password/abc123"));
     expect(await within(dialog).findByText("Copied.")).toBeTruthy();
   });
 
@@ -330,7 +330,7 @@ describe("Share link", () => {
     const mail = within(dialog).getByRole("link", { name: "Email" });
     const href = mail.getAttribute("href") ?? "";
     expect(href.startsWith("mailto:?subject=")).toBe(true);
-    expect(decodeURIComponent(href)).toContain("https://yomi.example/wachtwoord/abc123");
+    expect(decodeURIComponent(href)).toContain("https://yomi.example/password/abc123");
   });
 
   it("hides Share without navigator.share and uses it when present", async () => {
@@ -342,6 +342,6 @@ describe("Share link", () => {
     stubNavigator("share", share);
     dialog = await shareDialog();
     fireEvent.click(within(dialog).getByRole("button", { name: "Share" }));
-    await waitFor(() => expect(share).toHaveBeenCalledWith(expect.objectContaining({ url: "https://yomi.example/wachtwoord/abc123" })));
+    await waitFor(() => expect(share).toHaveBeenCalledWith(expect.objectContaining({ url: "https://yomi.example/password/abc123" })));
   });
 });

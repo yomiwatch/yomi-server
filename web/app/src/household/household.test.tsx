@@ -46,7 +46,7 @@ function server(extra: Handler = () => undefined, data: ManagedHousehold = base)
 
 function open(extra?: Handler, data?: ManagedHousehold) {
   const s = server(extra, data);
-  const all = mountApp("/account/huishouden", s.handler, { ...stored, canManage: true });
+  const all = mountApp("/account/household", s.handler, { ...stored, canManage: true });
   return { ...s, all };
 }
 
@@ -132,18 +132,18 @@ describe("household", () => {
 
   it("offers a password link for a user and shows it", async () => {
     const user = userEvent.setup();
-    open((c) => (c.path.endsWith("/password-link") ? { url: "https://yomi.example/wachtwoord/abc", expiresAt } : undefined));
+    open((c) => (c.path.endsWith("/password-link") ? { url: "https://yomi.example/password/abc", expiresAt } : undefined));
     await user.click(await screen.findByRole("button", { name: "Edit tante" }));
     await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Password link" }));
-    expect(await screen.findByDisplayValue("https://yomi.example/wachtwoord/abc")).toBeTruthy();
+    expect(await screen.findByDisplayValue("https://yomi.example/password/abc")).toBeTruthy();
   });
 
   it("says a password link cannot be revoked, an invitation can", async () => {
     const user = userEvent.setup();
-    open((c) => (c.path.endsWith("/password-link") ? { url: "https://yomi.example/wachtwoord/abc", expiresAt } : undefined));
+    open((c) => (c.path.endsWith("/password-link") ? { url: "https://yomi.example/password/abc", expiresAt } : undefined));
     await user.click(await screen.findByRole("button", { name: "Edit tante" }));
     await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Password link" }));
-    await screen.findByDisplayValue("https://yomi.example/wachtwoord/abc");
+    await screen.findByDisplayValue("https://yomi.example/password/abc");
     expect(screen.queryByText(/revoke/)).toBeNull();
     expect(screen.getByText(/Works once/)).toBeTruthy();
   });
@@ -172,12 +172,12 @@ describe("household", () => {
     open();
     const row = await rowOf("familie");
     expect(within(row).queryAllByRole("button")).toHaveLength(0);
-    expect(within(row).getByRole("link", { name: "Password" }).getAttribute("href")).toBe("/account/wachtwoord");
+    expect(within(row).getByRole("link", { name: "Password" }).getAttribute("href")).toBe("/account/password");
   });
 
   it("invites for one profile and shows the share options", async () => {
     const user = userEvent.setup();
-    const url = "https://yomi.example/uitnodiging/abc";
+    const url = "https://yomi.example/invite/abc";
     const s = open((c) =>
       c.method === "POST" ? json(201, { invitation: { id: 30, label: "Oma", profileId: 4, createdBy: "familie", expiresAt }, url }) : undefined,
     );
@@ -205,7 +205,7 @@ describe("household", () => {
     const user = userEvent.setup();
     const share = vi.fn(async () => {});
     Object.defineProperty(navigator, "share", { value: share, configurable: true });
-    open((c) => (c.path.endsWith("/reissue") ? { url: "https://yomi.example/uitnodiging/new" } : undefined));
+    open((c) => (c.path.endsWith("/reissue") ? { url: "https://yomi.example/invite/new" } : undefined));
     await user.click(await screen.findByRole("button", { name: "Share link again for Neef Piet" }));
     const dialog = await screen.findByRole("dialog");
     await user.click(await within(dialog).findByRole("button", { name: "Share" }));
@@ -232,17 +232,17 @@ describe("household", () => {
 
   it("reshares an open invitation with the new url", async () => {
     const user = userEvent.setup();
-    const s = open((c) => (c.path.endsWith("/reissue") ? { url: "https://yomi.example/uitnodiging/new" } : undefined));
+    const s = open((c) => (c.path.endsWith("/reissue") ? { url: "https://yomi.example/invite/new" } : undefined));
     await user.click(await screen.findByRole("button", { name: "Share link again for Neef Piet" }));
-    expect(await screen.findByDisplayValue("https://yomi.example/uitnodiging/new")).toBeTruthy();
+    expect(await screen.findByDisplayValue("https://yomi.example/invite/new")).toBeTruthy();
     expect(s.calls.find((c) => c.method === "POST")?.path).toBe("/api/v1/web/household/invitations/21/reissue");
   });
 
   it("a non-manager is sent to /account", async () => {
     const s = server();
-    mountApp("/account/huishouden", s.handler, { ...stored, canManage: false });
+    mountApp("/account/household", s.handler, { ...stored, canManage: false });
     expect(await screen.findByRole("heading", { name: "Paired devices" })).toBeTruthy();
-    expect(window.location.pathname).not.toBe("/account/huishouden");
+    expect(window.location.pathname).not.toBe("/account/household");
     expect(s.calls.some((c) => c.path === "/api/v1/web/household" && c.method === "GET")).toBe(false);
   });
 });

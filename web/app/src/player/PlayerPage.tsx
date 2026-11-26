@@ -1,4 +1,4 @@
-// /kijken/:id?t=<seconds>: the full-window player. Every playback decision
+// /watch/:id?t=<seconds>: the full-window player. Every playback decision
 // (sessions, progress, seeking, tracks, recovery) lives in core/player/session;
 // this page maps the pointer, the keyboard and the playback state to the UI.
 import { useNavigate, useParams, useSearchParams } from "@solidjs/router";
@@ -58,7 +58,7 @@ function useLeave(fallback: () => string): () => void {
 
 export function PlayerPage(props: PlayerPageProps): JSX.Element {
   const params = useParams<{ id: string }>();
-  const leave = useLeave(() => `/titel/${params.id}`);
+  const leave = useLeave(() => `/title/${params.id}`);
   if (!(props.canPlay ?? canPlayHere)()) {
     return (
       <main class="pl pl-message">
@@ -114,7 +114,7 @@ function Player(props: { itemId: number; makePlayback: NonNullable<PlayerPagePro
   window.addEventListener("pagehide", stopOnce);
   onCleanup(() => window.removeEventListener("pagehide", stopOnce));
 
-  const leave = useLeave(() => `/titel/${detail()?.seriesId ?? itemId}`);
+  const leave = useLeave(() => `/title/${detail()?.seriesId ?? itemId}`);
 
   void loadItem(itemId).catch(noop); // a failure shows up as the playback's failed state
   void playback.start(itemId, startAt);
@@ -271,7 +271,7 @@ function Player(props: { itemId: number; makePlayback: NonNullable<PlayerPagePro
         if (errorCode() !== null) return; // shown in place
         // Signed out, or the profile session is gone: the session takes over and
         // brings the viewer back here, at this point, afterwards.
-        navigate(`/kijken/${itemId}?t=${Math.floor(playback.position())}`, { replace: true });
+        navigate(`/watch/${itemId}?t=${Math.floor(playback.position())}`, { replace: true });
         session.handleAuthError(new ApiError(401, s.code));
       }
     }),

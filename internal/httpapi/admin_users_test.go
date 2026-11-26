@@ -193,7 +193,7 @@ func TestPasswordLinkURL(t *testing.T) {
 		URL       string    `json:"url"`
 		ExpiresAt time.Time `json:"expiresAt"`
 	}](t, w)
-	tok, ok := strings.CutPrefix(got.URL, testWebURL+"/wachtwoord/")
+	tok, ok := strings.CutPrefix(got.URL, testWebURL+"/password/")
 	if !ok || tok == "" {
 		t.Fatalf("url = %q", got.URL)
 	}
@@ -228,7 +228,7 @@ func TestCreateInvitationNewHousehold(t *testing.T) {
 	if inv.Label != "Oma" || inv.HouseholdID != nil || inv.NewHouseholdName != "Family" || len(inv.LibraryIDs) != 1 || !inv.CanManage || inv.CreatedBy != "admin" {
 		t.Fatalf("%+v", inv)
 	}
-	tok, ok := strings.CutPrefix(got.URL, testWebURL+"/uitnodiging/")
+	tok, ok := strings.CutPrefix(got.URL, testWebURL+"/invite/")
 	if !ok || tok == "" {
 		t.Fatalf("url = %q", got.URL)
 	}
@@ -291,10 +291,10 @@ func TestReissueReturnsNewURL(t *testing.T) {
 	w = e.adminDo("POST", "/invitations/"+itoa(created.Invitation.ID)+"/reissue", nil)
 	wantStatus(t, w, 200)
 	url := decodeBody[map[string]string](t, w)["url"]
-	if !strings.HasPrefix(url, testWebURL+"/uitnodiging/") || url == created.URL {
+	if !strings.HasPrefix(url, testWebURL+"/invite/") || url == created.URL {
 		t.Fatalf("url = %q (old %q)", url, created.URL)
 	}
-	oldTok := strings.TrimPrefix(created.URL, testWebURL+"/uitnodiging/")
+	oldTok := strings.TrimPrefix(created.URL, testWebURL+"/invite/")
 	if _, err := e.api.users.InvitationByToken(context.Background(), oldTok); err == nil {
 		t.Fatal("the old link still works")
 	}

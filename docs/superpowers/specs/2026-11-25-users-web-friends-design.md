@@ -3,6 +3,7 @@
 Date: 2026-11-25
 Builds on: [2026-11-21-yomi-design.md](2026-11-21-yomi-design.md) (product design, including "Prepared for version 2") and [2026-11-22-admin-ui-design.md](2026-11-22-admin-ui-design.md) (admins, households, age limits).
 Screens: canvas https://claude.ai/artifact/JYdAfNcap5QPYPNZjdmyoV, pages "Webversie" (new), "Server · beheerscherm" (new: Gebruikers, Iemand uitnodigen; changed: Huishouden bewerken) and "Tv-app" (changed: Koppelen). Artboard names are Dutch; the screen table at the end maps them.
+Web paths: renamed from Dutch to English (owner, 2026-11-26), e.g. `/inloggen` is now `/login`, `/koppelen?code=` is `/pair?code=`, `/uitnodiging/<token>` is `/invite/<token>`; this document uses the new paths.
 
 ## Why
 
@@ -137,7 +138,7 @@ Inside their own household a managing user can, for users **without** "Mag beher
 - TV pairing screen ("Koppelen"): code + **QR code** + "Scan met je telefoon · met de camera of in Yomi". The text now points to *Apparaten › Tv koppelen* in Yomi.
 - The QR code encodes a Yomi Connect URL with the code, e.g. `https://connect.yomi.watch/p/K7MQ2F` (exact path is the builder's). Reason: an unpaired TV does not know its server, so the QR cannot point at it.
 - **Route 1, in Yomi** ("Mobiel · QR-code scannen in Yomi"): *Apparaten › Tv koppelen › QR-code scannen* opens the camera (`getUserMedia` + `BarcodeDetector`, with a small JS fallback where `BarcodeDetector` is missing, e.g. iOS Safari); it reads the code from the URL and fills it in.
-- **Route 2, camera app** ("Mobiel · QR via camera-app"): the Connect page shows the code and the servers this browser used before (stored in that browser's `localStorage` on the Connect origin), plus a field for another address. Choosing one forwards to `<server>/…/koppelen?code=K7MQ2F`; the user logs in if needed and presses **Koppelen**. Connect stores no accounts.
+- **Route 2, camera app** ("Mobiel · QR via camera-app"): the Connect page shows the code and the servers this browser used before (stored in that browser's `localStorage` on the Connect origin), plus a field for another address. Choosing one forwards to `<server>/…/pair?code=K7MQ2F`; the user logs in if needed and presses **Koppelen**. Connect stores no accounts.
 - **Claiming**: the server claims the code with Yomi Connect as today (`POST /v1/pair/claim`), with the household of the user and, for a profile-only user, `locked_profile_id`. The local-code flow (address typed on the TV) works the same: the user enters the server's local code in the web version.
 - The confirm screen says where the TV goes: "De tv komt in het huishouden Familie Jansen en toont alle profielen daarvan" or "Deze tv wordt vastgezet op je profiel Tom. Bij het starten vraagt hij je pincode."
 - Rate limit code attempts per user (codes are short-lived: 10 minutes). Exact limits are the builder's.
@@ -154,7 +155,7 @@ Inside their own household a managing user can, for users **without** "Mag beher
 
 - Created from: admin screen *Gebruikers › Iemand uitnodigen* (can create a **new household** with a name and libraries, and set *Mag dit huishouden beheren*), or web *Huishouden beheren › Iemand uitnodigen* by a managing user (existing own household only; whole household or one profile).
 - A new household has no profiles yet, so an invitation for it is always for the whole household; with "Mag beheren" the invitee creates their own profiles.
-- Result: link (`<server address>/uitnodiging/<token>`), **Kopiëren**, **Delen** (Web Share API), **QR-code tonen**, **Mailen** (`mailto:` in the user's own mail app). Listed as "Uitnodiging open · nog N dagen" with *Link opnieuw delen* and *Intrekken*.
+- Result: link (`<server address>/invite/<token>`), **Kopiëren**, **Delen** (Web Share API), **QR-code tonen**, **Mailen** (`mailto:` in the user's own mail app). Listed as "Uitnodiging open · nog N dagen" with *Link opnieuw delen* and *Intrekken*.
 - Accepting: shows who invited, the server name, the household/profile; the invitee chooses username + password (minimum length: the admin UI uses 8 for admins; the canvas shows 10 for users — builder aligns them, at least 10 for accounts that are reachable from the internet). Then they are logged in.
 - "Wachtwoord vergeten?": ask whoever invited you; they make a **Wachtwoordlink** (same mechanism as an invitation).
 
@@ -201,7 +202,7 @@ What is decided: the play decision takes a maximum bitrate (the v1 design planne
 
 ## Left to the builder
 
-- Table/column/route names, schema version number, exact URLs (`/uitnodiging/…`, `/koppelen?code=`, Connect's `/p/…`).
+- Table/column/route names, schema version number, exact URLs (`/invite/…`, `/pair?code=`, Connect's `/p/…`).
 - Default library selection for a new library and lifetime of password links.
 - Whether the cast button is hidden until casting works or shown disabled.
 - How long "Niet nu" hides the home-screen sheet.

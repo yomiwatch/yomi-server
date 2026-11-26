@@ -17,10 +17,10 @@ const ICONS = {
 
 const SECTIONS = [
   { href: "/", key: "nav.home", icon: ICONS.home, end: true, desktop: true },
-  { href: "/films", key: "nav.movies", icon: ICONS.movies, end: false, desktop: true },
+  { href: "/movies", key: "nav.movies", icon: ICONS.movies, end: false, desktop: true },
   { href: "/series", key: "nav.series", icon: ICONS.series, end: false, desktop: true },
-  { href: "/zoeken", key: "nav.search", icon: ICONS.search, end: false, desktop: false },
-  { href: "/favorieten", key: "nav.favorites", icon: ICONS.favorites, end: false, desktop: true },
+  { href: "/search", key: "nav.search", icon: ICONS.search, end: false, desktop: false },
+  { href: "/favorites", key: "nav.favorites", icon: ICONS.favorites, end: false, desktop: true },
 ];
 
 export default function Shell(props: ParentProps): JSX.Element {
@@ -30,10 +30,10 @@ export default function Shell(props: ParentProps): JSX.Element {
   const profile = () => session.profile();
 
   // The search field follows the term on the search page and is empty elsewhere.
-  const onSearchPage = () => location.pathname === "/zoeken";
+  const onSearchPage = () => location.pathname === "/search";
   const term = () => (onSearchPage() ? (new URLSearchParams(location.search).get("q") ?? "") : "");
   function search(value: string) {
-    navigate(value ? `/zoeken?q=${encodeURIComponent(value)}` : "/zoeken", { replace: onSearchPage() });
+    navigate(value ? `/search?q=${encodeURIComponent(value)}` : "/search", { replace: onSearchPage() });
   }
 
   return (
@@ -147,15 +147,15 @@ function ProfileMenu(props: { name: string; color: string }): JSX.Element {
             <A href="/account">{t("shell.account")}</A>
           </li>
           <li>
-            <A href="/account/apparaten">{t("shell.devices")}</A>
+            <A href="/account/devices">{t("shell.devices")}</A>
           </li>
           <Show when={session.me()?.user.canManage}>
             <li>
-              <A href="/account/huishouden">{t("shell.household")}</A>
+              <A href="/account/household">{t("shell.household")}</A>
             </li>
           </Show>
           <li>
-            <A href="/account/wachtwoord">{t("shell.password")}</A>
+            <A href="/account/password">{t("shell.password")}</A>
           </li>
           <Show when={several()}>
             <li>

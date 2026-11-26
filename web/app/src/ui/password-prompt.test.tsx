@@ -32,7 +32,7 @@ function open(right = "geheim-wachtwoord") {
   let confirmed = false;
   const calls: Call[] = [];
   const all = mountApp(
-    "/account/huishouden",
+    "/account/household",
     (c) => {
       calls.push(c);
       if (c.path === "/api/v1/web/household" && c.method === "GET") return data;
@@ -96,7 +96,7 @@ describe("password confirmation", () => {
     expect(updateCalls(s.calls)).toHaveLength(1);
     expect(clearPinCalls(s.calls)).toHaveLength(0);
     // Still signed in: a wrong password here is not a sign-out.
-    expect(window.location.pathname).toBe("/account/huishouden");
+    expect(window.location.pathname).toBe("/account/household");
   });
 
   it("cancel sends nothing more and leaves the page as it was", async () => {
@@ -118,7 +118,7 @@ describe("password confirmation", () => {
     const calls: Call[] = [];
     const tv = { id: 1, name: "Woonkamer", kind: "tv", lockedProfileId: null, lastSeen: new Date().toISOString(), current: false, username: null, canRemove: true, canLock: true };
     mountApp(
-      "/account/apparaten",
+      "/account/devices",
       (c) => {
         calls.push(c);
         if (c.path === "/api/v1/web/devices" && c.method === "GET") return { devices: [tv] };

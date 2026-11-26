@@ -32,7 +32,7 @@ func withTLS(r *http.Request)  { r.TLS = &tls.ConnectionState{} }
 
 func TestTVHostUnknownRefused(t *testing.T) {
 	e := newGuardEnv(t)
-	for _, path := range []string{"/api/v1/web/server", "/", "/uitnodiging/x"} {
+	for _, path := range []string{"/api/v1/web/server", "/", "/invite/x"} {
 		w := e.do(e.tv, "GET", path, nil, withHost("evil.example"))
 		wantStatus(t, w, http.StatusForbidden)
 		wantError(t, w, apierr.CodeHostNotAllowed)
@@ -52,9 +52,9 @@ func TestTVHostLANNameServesTVAPI(t *testing.T) {
 func TestWebAppOnLANNameRedirects(t *testing.T) {
 	e := newGuardEnv(t)
 	for _, method := range []string{"GET", "HEAD"} {
-		w := e.do(e.tv, method, "/uitnodiging/x?y=1", nil, withHost(guardLAN))
+		w := e.do(e.tv, method, "/invite/x?y=1", nil, withHost(guardLAN))
 		wantStatus(t, w, http.StatusPermanentRedirect)
-		if loc := w.Header().Get("Location"); loc != guardWebURL+"/uitnodiging/x?y=1" {
+		if loc := w.Header().Get("Location"); loc != guardWebURL+"/invite/x?y=1" {
 			t.Fatalf("%s: Location = %q", method, loc)
 		}
 	}
@@ -189,7 +189,7 @@ func TestTVHostCheckOnlyForBrowsers(t *testing.T) {
 	host := withHost("nas.thuis.lan")
 	wantStatus(t, e.do(e.tv, "GET", "/api/v1/server", nil, withBearer(tok), host), http.StatusOK)
 	wantStatus(t, e.do(e.tv, "POST", "/api/v1/devices/request", map[string]string{"deviceName": "Tv"}, host), http.StatusOK)
-	for _, path := range []string{"/", "/uitnodiging/x", "/api/v1/web/me"} {
+	for _, path := range []string{"/", "/invite/x", "/api/v1/web/me"} {
 		w := e.do(e.tv, "GET", path, nil, host)
 		wantStatus(t, w, http.StatusForbidden)
 		wantError(t, w, apierr.CodeHostNotAllowed)

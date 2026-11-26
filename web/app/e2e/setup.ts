@@ -9,7 +9,7 @@ export interface WebServer {
   libraryId: number;
   /** Calls the admin API from Node as the administrator of the setup. */
   admin(method: string, path: string, body?: unknown): Promise<Response>;
-  /** A web address on the server, e.g. url("inloggen"). */
+  /** A web address on the server, e.g. url("login"). */
   url(path: string): string;
   /** Invites someone into a new household `household` that manages itself; returns the token of the link. */
   invite(household: string): Promise<string>;
@@ -64,7 +64,7 @@ export async function startWebServer(): Promise<WebServer> {
           canManage: true,
         });
         const { url } = (await r.json()) as { url: string };
-        const token = /\/uitnodiging\/([^/?#]+)$/.exec(url)?.[1];
+        const token = /\/invite\/([^/?#]+)$/.exec(url)?.[1];
         expect(token, `the invitation link ends with its token: ${url}`).toBeTruthy();
         return token!;
       },

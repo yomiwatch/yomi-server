@@ -390,7 +390,7 @@ func (a *API) webUserPasswordLink(w http.ResponseWriter, r *http.Request) {
 		a.userError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"url": base + "/wachtwoord/" + tok, "expiresAt": expires.UTC()})
+	writeJSON(w, http.StatusOK, map[string]any{"url": base + "/password/" + tok, "expiresAt": expires.UTC()})
 }
 
 // webRevokeUserSessions: DELETE /web/household/users/{id}/sessions signs
@@ -440,7 +440,7 @@ func (a *API) webCreateInvitation(w http.ResponseWriter, r *http.Request) {
 	a.event(ctx, events.Event{Kind: events.KindInvitationCreated,
 		Data: withByUser(ctx, map[string]any{"label": inv.Label, "household": a.householdNameOf(ctx, inv.HouseholdID)})})
 	by := me.Username
-	writeJSON(w, http.StatusCreated, map[string]any{"invitation": toWebInvitation(inv, &by), "url": base + "/uitnodiging/" + tok})
+	writeJSON(w, http.StatusCreated, map[string]any{"invitation": toWebInvitation(inv, &by), "url": base + "/invite/" + tok})
 }
 
 // webReissueInvitation: POST /web/household/invitations/{id}/reissue →
@@ -459,7 +459,7 @@ func (a *API) webReissueInvitation(w http.ResponseWriter, r *http.Request) {
 		a.invitationError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"url": base + "/uitnodiging/" + tok})
+	writeJSON(w, http.StatusOK, map[string]string{"url": base + "/invite/" + tok})
 }
 
 // webRevokeInvitation: DELETE /web/household/invitations/{id} withdraws

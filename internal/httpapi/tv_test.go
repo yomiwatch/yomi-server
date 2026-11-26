@@ -447,7 +447,7 @@ func TestWebAppServedAtRoot(t *testing.T) {
 func TestWebAppDeepLinks(t *testing.T) {
 	e := newEnv(t)
 	index := e.do(e.tv, "GET", "/", nil).Body.String()
-	for _, p := range []string{"/uitnodiging/abc_DEF-1", "/wachtwoord/x", "/titel/12", "/account/huishouden"} {
+	for _, p := range []string{"/invite/abc_DEF-1", "/password/x", "/title/12", "/account/household"} {
 		w := e.do(e.tv, "GET", p, nil)
 		wantStatus(t, w, http.StatusOK)
 		if w.Body.String() != index {

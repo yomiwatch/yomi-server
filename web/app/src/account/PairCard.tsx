@@ -34,7 +34,7 @@ export function PairCard(props: { initialCode?: string; fromQr?: boolean; onPair
     setProblem(null);
   }
 
-  // A code handed in (from /koppelen or, later, the scanner) fills all six boxes.
+  // A code handed in (from /pair or, later, the scanner) fills all six boxes.
   createEffect(
     on(
       () => [props.initialCode, props.fromQr] as const,

@@ -71,7 +71,7 @@ export default function Profiles(): JSX.Element {
           </ul>
           <ErrorText message={error()} />
           <Show when={session.me()?.user.canManage}>
-            <A class="btn btn-outline" href="/account/huishouden">
+            <A class="btn btn-outline" href="/account/household">
               {t("profiles.manage")}
             </A>
           </Show>

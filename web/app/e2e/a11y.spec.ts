@@ -58,7 +58,7 @@ for (const width of [1280, 390]) {
     const problems = await watchPage(page);
 
     const token = await web.invite(`W${width}`);
-    await page.goto(web.url(`uitnodiging/${token}`));
+    await page.goto(web.url(`invite/${token}`));
     await expect(page.getByRole("heading", { level: 1, name: /invited you to watch along/ })).toBeVisible();
     await check(page, width, "Invitation");
     const password = "a-long-enough-password";
@@ -83,7 +83,7 @@ for (const width of [1280, 390]) {
     await addProfile(page, "Tom", "1234", password);
     await addProfile(page, "Kids");
 
-    await page.goto(web.url("profielen"));
+    await page.goto(web.url("profiles"));
     await expect(page.getByRole("heading", { level: 1, name: "Who's watching?" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Tom, with PIN" })).toBeVisible();
     await check(page, width, "Profiles");
@@ -96,7 +96,7 @@ for (const width of [1280, 390]) {
     await expect(page.getByRole("link", { name: /^Tiny/ }).first()).toBeVisible();
     await check(page, width, "Home");
 
-    await page.goto(web.url("films"));
+    await page.goto(web.url("movies"));
     await expect(page.getByRole("link", { name: /^Tiny/ }).first()).toBeVisible();
     await check(page, width, "Movies");
 
@@ -104,11 +104,11 @@ for (const width of [1280, 390]) {
     await expect(page.getByRole("heading", { level: 1, name: "Tiny" })).toBeVisible();
     await check(page, width, "Title");
 
-    await page.goto(web.url("zoeken?q=Tiny"));
+    await page.goto(web.url("search?q=Tiny"));
     await expect(page.getByText("1 result")).toBeVisible();
     await check(page, width, "Search");
 
-    await page.goto(web.url("account/wachtwoord"));
+    await page.goto(web.url("account/password"));
     await expect(page.getByRole("heading", { level: 1, name: "Password" })).toBeVisible();
     await check(page, width, "Password");
 

@@ -74,7 +74,7 @@ const episode = (id: number, over: Partial<Detail> = {}): Detail => ({
 
 function mount(path: string, details: Record<number, Detail>, opts: { canPlay?: boolean; decision?: Decision } = {}) {
   vi.stubGlobal("scrollTo", () => {});
-  window.history.pushState({}, "", "/titel/100");
+  window.history.pushState({}, "", "/title/100");
   window.history.pushState({}, "", path);
   const playbacks: FakePlayback[] = [];
   const makePlayback = vi.fn((_video: HTMLVideoElement, _api: PlaybackApi, _profileId: number) => {
@@ -99,7 +99,7 @@ function mount(path: string, details: Record<number, Detail>, opts: { canPlay?: 
     <SessionContext.Provider value={session}>
       <Router>
         <Route
-          path="/kijken/:id"
+          path="/watch/:id"
           component={() => <PlayerPage makePlayback={makePlayback} canPlay={() => opts.canPlay ?? true} />}
         />
         <Route path="*" component={() => <main data-testid="elsewhere" />} />
@@ -111,14 +111,14 @@ function mount(path: string, details: Record<number, Detail>, opts: { canPlay?: 
 
 describe("player", () => {
   it("starts at the t parameter", async () => {
-    const { playbacks } = mount("/kijken/5?t=600", { 5: episode(5) });
+    const { playbacks } = mount("/watch/5?t=600", { 5: episode(5) });
     await waitFor(() => expect(playbacks[0]?.start).toHaveBeenCalledWith(5, 600));
     expect(await screen.findByText("The Rings of Power")).toBeTruthy();
     expect(screen.getByText("S2 · E3 · Aflevering 5")).toBeTruthy();
   });
 
   it("space toggles pause", async () => {
-    const { playbacks } = mount("/kijken/5?t=0", { 5: episode(5) });
+    const { playbacks } = mount("/watch/5?t=0", { 5: episode(5) });
     await waitFor(() => expect(playbacks[0]?.state().kind).toBe("playing"));
     fireEvent.keyDown(document.body, { key: " " });
     expect(playbacks[0].togglePause).toHaveBeenCalledTimes(1);
@@ -128,7 +128,7 @@ describe("player", () => {
   });
 
   it("arrows seek 10 seconds", async () => {
-    const { playbacks } = mount("/kijken/5?t=600", { 5: episode(5) });
+    const { playbacks } = mount("/watch/5?t=600", { 5: episode(5) });
     await waitFor(() => expect(playbacks[0]?.state().kind).toBe("playing"));
     fireEvent.keyDown(document.body, { key: "ArrowRight" });
     expect(playbacks[0].seekTo).toHaveBeenLastCalledWith(610);
@@ -138,7 +138,7 @@ describe("player", () => {
 
   it("choosing a subtitle restarts with it and remembers the language", async () => {
     const user = userEvent.setup();
-    const { playbacks } = mount("/kijken/5?t=0", { 5: episode(5) });
+    const { playbacks } = mount("/watch/5?t=0", { 5: episode(5) });
     await waitFor(() => expect(playbacks[0]?.state().kind).toBe("playing"));
     await screen.findByText("The Rings of Power");
     await user.click(screen.getByRole("button", { name: "Audio & subtitles" }));
@@ -153,7 +153,7 @@ describe("player", () => {
   it("shows the lowered quality in the menu", async () => {
     const user = userEvent.setup();
     const decision = { quality: { height: 480, kbps: 2000 } } as Decision;
-    const { playbacks } = mount("/kijken/5?t=0", { 5: episode(5) }, { decision });
+    const { playbacks } = mount("/watch/5?t=0", { 5: episode(5) }, { decision });
     await waitFor(() => expect(playbacks[0]?.state().kind).toBe("playing"));
     await screen.findByText("The Rings of Power");
     await user.click(screen.getByRole("button", { name: "Audio & subtitles" }));
@@ -163,7 +163,7 @@ describe("player", () => {
 
   it("shows no quality line for the original", async () => {
     const user = userEvent.setup();
-    const { playbacks } = mount("/kijken/5?t=0", { 5: episode(5) }, { decision: { quality: null } as Decision });
+    const { playbacks } = mount("/watch/5?t=0", { 5: episode(5) }, { decision: { quality: null } as Decision });
     await waitFor(() => expect(playbacks[0]?.state().kind).toBe("playing"));
     await screen.findByText("The Rings of Power");
     await user.click(screen.getByRole("button", { name: "Audio & subtitles" }));
@@ -173,11 +173,11 @@ describe("player", () => {
 
   it("goes to the next episode at the end", async () => {
     const next = episode(7, { progress: { positionS: 120, durationS: 3840, watched: false } });
-    const { playbacks } = mount("/kijken/5?t=3800", { 5: episode(5, { nextEpisode: next }), 7: episode(7) });
+    const { playbacks } = mount("/watch/5?t=3800", { 5: episode(5, { nextEpisode: next }), 7: episode(7) });
     await waitFor(() => expect(playbacks[0]?.state().kind).toBe("playing"));
     await screen.findByText("S2 · E3 · Aflevering 5");
     playbacks[0].setState({ kind: "ended" });
-    await waitFor(() => expect(window.location.pathname + window.location.search).toBe("/kijken/7?t=120"));
+    await waitFor(() => expect(window.location.pathname + window.location.search).toBe("/watch/7?t=120"));
     expect(playbacks[0].stop).toHaveBeenCalled();
     await waitFor(() => expect(playbacks[1]?.start).toHaveBeenCalledWith(7, 120));
   });
@@ -186,14 +186,14 @@ describe("player", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       const next = episode(7);
-      const { playbacks } = mount("/kijken/5?t=3700", { 5: episode(5, { nextEpisode: next }), 7: episode(7) });
+      const { playbacks } = mount("/watch/5?t=3700", { 5: episode(5, { nextEpisode: next }), 7: episode(7) });
       await waitFor(() => expect(playbacks[0]?.state().kind).toBe("playing"));
       await screen.findByText("S2 · E3 · Aflevering 5");
       expect(screen.queryByRole("button", { name: "Next episode" })).toBeNull();
       playbacks[0].setPosition(3815);
       await vi.advanceTimersByTimeAsync(600);
       fireEvent.click(await screen.findByRole("button", { name: "Next episode" }));
-      await waitFor(() => expect(window.location.pathname).toBe("/kijken/7"));
+      await waitFor(() => expect(window.location.pathname).toBe("/watch/7"));
     } finally {
       vi.useRealTimers();
     }
@@ -201,7 +201,7 @@ describe("player", () => {
 
   it("shows the error and a retry for a failed playback", async () => {
     const user = userEvent.setup();
-    const { playbacks } = mount("/kijken/5?t=0", { 5: episode(5) });
+    const { playbacks } = mount("/watch/5?t=0", { 5: episode(5) });
     await waitFor(() => expect(playbacks[0]?.state().kind).toBe("playing"));
     playbacks[0].setPosition(42);
     playbacks[0].setState({ kind: "failed", code: "cannot_play" });
@@ -212,7 +212,7 @@ describe("player", () => {
   });
 
   it("hands an unauthorized playback to the session", async () => {
-    const { playbacks, session } = mount("/kijken/5?t=0", { 5: episode(5) });
+    const { playbacks, session } = mount("/watch/5?t=0", { 5: episode(5) });
     await waitFor(() => expect(playbacks[0]?.state().kind).toBe("playing"));
     playbacks[0].setPosition(42);
     playbacks[0].setState({ kind: "failed", code: "unauthorized" });
@@ -221,14 +221,14 @@ describe("player", () => {
   });
 
   it('shows "This browser can\'t play video" when canPlayHere is false', async () => {
-    const { makePlayback } = mount("/kijken/5?t=0", { 5: episode(5) }, { canPlay: false });
+    const { makePlayback } = mount("/watch/5?t=0", { 5: episode(5) }, { canPlay: false });
     expect(await screen.findByText("This browser can't play video")).toBeTruthy();
     expect(makePlayback).not.toHaveBeenCalled();
   });
 
   it("stops the playback when leaving", async () => {
     const user = userEvent.setup();
-    const { playbacks } = mount("/kijken/5?t=0", { 5: episode(5) });
+    const { playbacks } = mount("/watch/5?t=0", { 5: episode(5) });
     await waitFor(() => expect(playbacks[0]?.state().kind).toBe("playing"));
     await user.click(screen.getByRole("button", { name: "Back" }));
     await screen.findByTestId("elsewhere");
@@ -236,14 +236,14 @@ describe("player", () => {
   });
 
   it("stops the playback on pagehide", async () => {
-    const { playbacks } = mount("/kijken/5?t=0", { 5: episode(5) });
+    const { playbacks } = mount("/watch/5?t=0", { 5: episode(5) });
     await waitFor(() => expect(playbacks[0]?.state().kind).toBe("playing"));
     window.dispatchEvent(new Event("pagehide"));
     expect(playbacks[0].stop).toHaveBeenCalledTimes(1);
   });
 
   it("the cast button is disabled", async () => {
-    mount("/kijken/5?t=0", { 5: episode(5) });
+    mount("/watch/5?t=0", { 5: episode(5) });
     const cast = await screen.findByRole("button", { name: "Cast to TV" });
     expect(cast.getAttribute("aria-disabled")).toBe("true");
     expect(cast.getAttribute("title")).toBe("Casting isn't available yet");

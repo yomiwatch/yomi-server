@@ -25,8 +25,8 @@ describe("home", () => {
       c.path === "/api/v1/home" ? { continueWatching: [resume, item(6)], recentlyAdded: [item(7)] } : undefined,
     );
     const link = await screen.findByRole("link", { name: "Continue · 24 min left" });
-    expect(link.getAttribute("href")).toBe("/kijken/5?t=600");
-    expect(screen.getByRole("link", { name: "More info" }).getAttribute("href")).toBe("/titel/5");
+    expect(link.getAttribute("href")).toBe("/watch/5?t=600");
+    expect(screen.getByRole("link", { name: "More info" }).getAttribute("href")).toBe("/title/5");
   });
 
   it("a 401 unauthorized on home drops the profile session and goes to the profile choice", async () => {
@@ -38,13 +38,13 @@ describe("home", () => {
     const home = calls.find((c) => c.path === "/api/v1/home");
     expect(home?.authorization).toBe("Bearer ys_1");
     expect(sessionStorage.getItem("yomi.profileSession")).toBeNull();
-    expect(window.location.pathname).toBe("/profielen");
+    expect(window.location.pathname).toBe("/profiles");
   });
 });
 
 describe("films", () => {
   it("asks for the first 60 recent movies", async () => {
-    const calls = mountApp("/films", (c) => (c.path.startsWith("/api/v1/items?") ? { total: 1, items: [item(3)] } : undefined));
+    const calls = mountApp("/movies", (c) => (c.path.startsWith("/api/v1/items?") ? { total: 1, items: [item(3)] } : undefined));
     await screen.findByRole("link", { name: "Titel 3" });
     expect(calls.some((c) => c.path === "/api/v1/items?kind=movie&filter=all&sort=recent&offset=0&limit=60")).toBe(true);
   });
@@ -54,7 +54,7 @@ describe("search", () => {
   it("aborts the previous request", async () => {
     const user = userEvent.setup();
     const seen: Call[] = [];
-    mountApp("/zoeken", (c) => {
+    mountApp("/search", (c) => {
       if (!c.path.startsWith("/api/v1/search")) return undefined;
       seen.push(c);
       return new Promise<never>(() => {}); // never answers
@@ -71,7 +71,7 @@ describe("search", () => {
   });
 
   it("an empty query asks for nothing", async () => {
-    const calls = mountApp("/zoeken", () => undefined);
+    const calls = mountApp("/search", () => undefined);
     await screen.findAllByRole("searchbox", { name: "Search" });
     await new Promise((r) => setTimeout(r, 350));
     expect(calls.some((c) => c.path.startsWith("/api/v1/search"))).toBe(false);
@@ -98,24 +98,24 @@ describe("detail", () => {
 
   it("series detail lists the episodes of the chosen season and resumes the right episode", async () => {
     const user = userEvent.setup();
-    mountApp("/titel/9", server());
+    mountApp("/title/9", server());
     const resume = await screen.findByRole("link", { name: "S2 · E3 continue watching" });
-    expect(resume.getAttribute("href")).toBe("/kijken/23?t=300");
+    expect(resume.getAttribute("href")).toBe("/watch/23?t=300");
     // the season of the next episode is open
     expect(screen.getByRole("tab", { name: "Season 2", selected: true })).toBeTruthy();
     const list = await screen.findByRole("list", { name: "Episodes" });
     const eps = within(list).getAllByRole("link");
     expect(eps).toHaveLength(2);
-    expect(eps[0].getAttribute("href")).toBe("/kijken/23?t=300");
+    expect(eps[0].getAttribute("href")).toBe("/watch/23?t=300");
     expect(eps[0].textContent).toContain("3. Aflevering-3");
     expect(eps[0].textContent).toContain("45 min left");
     await user.click(screen.getByRole("tab", { name: "Season 1" }));
-    await waitFor(() => expect(within(screen.getByRole("list", { name: "Episodes" })).getAllByRole("link")[0].getAttribute("href")).toBe("/kijken/21?t=0"));
+    await waitFor(() => expect(within(screen.getByRole("list", { name: "Episodes" })).getAllByRole("link")[0].getAttribute("href")).toBe("/watch/21?t=0"));
   });
 
   it("favourite toggle sends PUT then DELETE", async () => {
     const user = userEvent.setup();
-    const calls = mountApp("/titel/9", server((c) => (c.path === "/api/v1/favorites/9" ? json(204, null) : undefined)));
+    const calls = mountApp("/title/9", server((c) => (c.path === "/api/v1/favorites/9" ? json(204, null) : undefined)));
     await user.click(await screen.findByRole("button", { name: "Add to favorites" }));
     await user.click(await screen.findByRole("button", { name: "Remove from favorites" }));
     await screen.findByRole("button", { name: "Add to favorites" });
@@ -124,18 +124,18 @@ describe("detail", () => {
   });
 
   it("an unavailable title shows the message, not an error page", async () => {
-    mountApp("/titel/77", (c) => (c.path === "/api/v1/items/77" ? json(404, { code: "item_not_found" }) : undefined));
+    mountApp("/title/77", (c) => (c.path === "/api/v1/items/77" ? json(404, { code: "item_not_found" }) : undefined));
     expect((await screen.findByRole("alert")).textContent).toBe("This title isn't available");
     expect(screen.getByRole("link", { name: "Back to home" }).getAttribute("href")).toBe("/");
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 
   it("a movie resumes where it stopped", async () => {
-    mountApp("/titel/4", (c) =>
+    mountApp("/title/4", (c) =>
       c.path === "/api/v1/items/4" ? { ...item(4, { progress: { positionS: 90.7, durationS: 3600, watched: false } }), durationS: 3600 } : undefined,
     );
     const link = await screen.findByRole("link", { name: "Continue watching" });
-    expect(link.getAttribute("href")).toBe("/kijken/4?t=90");
-    expect(screen.getByRole("link", { name: "Play from start" }).getAttribute("href")).toBe("/kijken/4?t=0");
+    expect(link.getAttribute("href")).toBe("/watch/4?t=90");
+    expect(screen.getByRole("link", { name: "Play from start" }).getAttribute("href")).toBe("/watch/4?t=0");
   });
 });

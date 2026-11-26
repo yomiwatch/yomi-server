@@ -62,7 +62,7 @@ export function Banner(props: { item: Item; resuming: boolean }): JSX.Element {
                 : t("home.play")}
             </A>
           </Show>
-          <A class="btn btn-glass" href={`/titel/${detailId()}`}>
+          <A class="btn btn-glass" href={`/title/${detailId()}`}>
             {t("home.moreInfo")}
           </A>
         </div>

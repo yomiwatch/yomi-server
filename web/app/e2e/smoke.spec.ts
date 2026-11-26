@@ -1,14 +1,14 @@
 // The web version against the real server, served with its production CSP:
 // an invitation into a new household (made by the administrator) is accepted
-// at /uitnodiging/<token>, the new user creates the household's profiles,
+// at /invite/<token>, the new user creates the household's profiles,
 // chooses one with a PIN, opens the test movie and plays it. A reload keeps
 // the profile, a new browser (same cookie, empty sessionStorage) asks for the
 // PIN again, a wrong current password is refused without signing out, and
-// signing out leads to /inloggen. Any console error, page error or CSP
+// signing out leads to /login. Any console error, page error or CSP
 // violation fails it.
 //
 // Self-pairing (part 4): a profile-only user pairs a TV from its QR link
-// (/koppelen?code=…) without a password; the TV is locked to their profile,
+// (/pair?code=…) without a password; the TV is locked to their profile,
 // and unpairing it ends the TV's device token.
 import { expect, test, type Page } from "@playwright/test";
 import { watchPage } from "../../admin/e2e/console";
@@ -58,17 +58,17 @@ test("invitation, profiles with a PIN, playing, and signing out", async ({ brows
 
   // The administrator invites someone into a new household; they accept in the browser.
   const token = await web.invite("Bakker");
-  const res = await page.goto(web.url(`uitnodiging/${token}`));
+  const res = await page.goto(web.url(`invite/${token}`));
   // The production CSP comes from the Go server (not a dev server), so the checks below cover it.
   expect(res?.headers()["content-security-policy"], "the CSP of the web version").toContain("script-src 'self'");
   await expect(page.getByText("Whole household")).toBeVisible();
   await acceptInvitation(page, "bakker", password);
-  await expect(page).toHaveURL(/\/profielen$/);
+  await expect(page).toHaveURL(/\/profiles$/);
 
   // The household has no profiles yet: its manager adds two, one with a PIN
   // (the first change asks for the manager's own password).
   await page.getByRole("link", { name: "Manage profiles" }).click();
-  await expect(page).toHaveURL(/\/account\/huishouden$/);
+  await expect(page).toHaveURL(/\/account\/household$/);
   await expect(page.getByRole("heading", { level: 1, name: "Bakker" })).toBeVisible();
   await addProfile(page, "Tom", "1234", password);
   await addProfile(page, "Kids");
@@ -85,10 +85,10 @@ test("invitation, profiles with a PIN, playing, and signing out", async ({ brows
   await expect(page).toHaveURL(web.url(""));
   await expect(page.getByRole("link", { name: "Home", exact: true }).first()).toBeVisible();
   await page.getByRole("link", { name: /^Tiny/ }).first().click();
-  await expect(page).toHaveURL(/\/titel\/\d+$/);
+  await expect(page).toHaveURL(/\/title\/\d+$/);
   await expect(page.getByRole("heading", { level: 1, name: /Tiny/ })).toBeVisible();
   await page.getByRole("link", { name: "Play", exact: true }).click();
-  await expect(page).toHaveURL(/\/kijken\/\d+/);
+  await expect(page).toHaveURL(/\/watch\/\d+/);
   // The test movie lasts one second and the player leaves when it ends, so
   // the furthest position reached is recorded (see playedUpTo).
   await expect(page.locator("video")).toHaveCount(1);
@@ -113,7 +113,7 @@ test("invitation, profiles with a PIN, playing, and signing out", async ({ brows
   const otherPage = await other.newPage();
   const otherProblems = await watchPage(otherPage);
   await otherPage.goto(web.url(""));
-  await expect(otherPage).toHaveURL(/\/profielen$/);
+  await expect(otherPage).toHaveURL(/\/profiles$/);
   await otherPage.getByRole("button", { name: "Tom, with PIN" }).click();
   await expect(otherPage.getByRole("heading", { level: 1, name: "PIN for Tom" })).toBeVisible();
   await enterPin(otherPage, "9999");
@@ -132,14 +132,14 @@ test("invitation, profiles with a PIN, playing, and signing out", async ({ brows
   await page.getByLabel("Repeat new password").fill("a-new-long-password");
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText("Your current password is wrong.")).toBeVisible();
-  await expect(page).toHaveURL(/\/account\/wachtwoord$/);
+  await expect(page).toHaveURL(/\/account\/password$/);
   await page.waitForLoadState("networkidle");
   await page.reload();
   await expect(page.getByRole("heading", { level: 1, name: "Password" })).toBeVisible();
 
   // Sign out.
   await page.getByRole("navigation", { name: "Account" }).getByRole("button", { name: "Sign out" }).click();
-  await expect(page).toHaveURL(/\/inloggen$/);
+  await expect(page).toHaveURL(/\/login$/);
   await expect(page.getByRole("heading", { level: 1, name: "Sign in" })).toBeVisible();
 
   expect(problems(), "console errors, page errors or CSP violations").toEqual([]);
@@ -163,7 +163,7 @@ test("a profile-only user pairs a TV from its QR link, locked to their profile, 
       libraryIds: [],
     })
   ).json()) as { url: string };
-  const token = /\/uitnodiging\/([^/?#]+)$/.exec(inv.url)?.[1];
+  const token = /\/invite\/([^/?#]+)$/.exec(inv.url)?.[1];
   expect(token, `the invitation link ends with its token: ${inv.url}`).toBeTruthy();
   const password = "toms-own-password";
   const accepted = await fetch(`${web.server.tvAPI}/web/invitations/${token}/accept`, {
@@ -196,12 +196,12 @@ test("a profile-only user pairs a TV from its QR link, locked to their profile, 
   page.on("framenavigated", (f) => {
     if (f === page.mainFrame() && new URL(f.url()).origin !== origin) elsewhere.push(f.url());
   });
-  await page.goto(web.url(`koppelen?code=${code}`));
-  await expect(page).toHaveURL(/\/inloggen$/);
+  await page.goto(web.url(`pair?code=${code}`));
+  await expect(page).toHaveURL(/\/login$/);
   await page.getByLabel("Username").fill("tom");
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).toHaveURL(/\/account\/apparaten$/);
+  await expect(page).toHaveURL(/\/account\/devices$/);
   await expect(page.getByRole("heading", { level: 2, name: "Pair a TV" })).toBeVisible();
   await expect(page.getByText("Code taken from the QR code")).toBeVisible();
   const boxes = page.getByRole("group", { name: "Pairing code" }).getByRole("textbox");

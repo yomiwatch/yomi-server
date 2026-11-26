@@ -54,7 +54,7 @@ Collected when part 2 finished (2026-11-26). Rulings, owner decisions and deferr
 - Task 8: minor (deferred): A11y details. `ProfileMenu` uses `aria-haspopup="true"` but the list has no `role="menu"`, so it announces as a menu without menu semanti
 - Task 8: minor (deferred): Small additions beyond the brief: an "Account" item in the desktop menu, a "Vanaf begin" secondary button, a "Play {S·E}" label for an un
 - Task 8: minor (deferred): Hard-coded colours: `#fff` outlines and `rgba(11,13,16,…)` in `shell.css` and `browse.css` could use theme tokens. `Detail.tsx` (377 line
-- Task 9: minor (deferred): unsupported-browser Back links to /titel/<episodeId> for an episode
+- Task 9: minor (deferred): unsupported-browser Back links to /title/<episodeId> for an episode
 - Task 9: minor (deferred): **PlayerPage.tsx:564 and :702: the phone check in JS does not match the CSS.** The auto-fullscreen and landscape lock run on any `(pointe
 - Task 9: minor (deferred): **PlayerPage.tsx:580-581: `pending` can stick.** It is cleared only when `playback.decision` changes. If `changeTracks` fails, or the dec
 - Task 9: minor (deferred): **PlayerPage.tsx:480 (pagehide) vs bfcache.** `pagehide` stops the playback for good. If the page is restored from the back/forward cache

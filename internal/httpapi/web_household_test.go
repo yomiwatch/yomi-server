@@ -390,7 +390,7 @@ func TestInviteOwnHouseholdOnly(t *testing.T) {
 		URL string `json:"url"`
 	}](t, w)
 	if got.Invitation.Label != "Oma" || got.Invitation.ProfileID != nil || got.Invitation.CreatedBy == nil ||
-		*got.Invitation.CreatedBy != "mia" || !strings.HasPrefix(got.URL, testWebURL+"/uitnodiging/") {
+		*got.Invitation.CreatedBy != "mia" || !strings.HasPrefix(got.URL, testWebURL+"/invite/") {
 		t.Fatalf("answer = %+v", got)
 	}
 	var hh, byUser int64
@@ -444,7 +444,7 @@ func TestRevokeInvitationByOtherCreator(t *testing.T) {
 	id := f.e.adminInvite("By admin", f.a)
 	w := f.do("POST", "/invitations/"+itoa(id)+"/reissue", map[string]any{})
 	wantStatus(t, w, http.StatusOK)
-	if u := decodeBody[map[string]string](t, w)["url"]; !strings.HasPrefix(u, testWebURL+"/uitnodiging/") {
+	if u := decodeBody[map[string]string](t, w)["url"]; !strings.HasPrefix(u, testWebURL+"/invite/") {
 		t.Fatalf("url = %q", u)
 	}
 	wantStatus(t, f.do("DELETE", "/invitations/"+itoa(id), nil), http.StatusNoContent)
@@ -475,7 +475,7 @@ func TestHouseholdPasswordLinkURL(t *testing.T) {
 		URL       string    `json:"url"`
 		ExpiresAt time.Time `json:"expiresAt"`
 	}](t, w)
-	if !strings.HasPrefix(got.URL, testWebURL+"/wachtwoord/") || got.ExpiresAt.IsZero() {
+	if !strings.HasPrefix(got.URL, testWebURL+"/password/") || got.ExpiresAt.IsZero() {
 		t.Fatalf("answer = %+v", got)
 	}
 }
