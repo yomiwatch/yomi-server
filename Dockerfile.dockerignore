@@ -2,6 +2,7 @@
 *
 !yomi-connect/
 !yomi-server/
+!yomi-tv/src/core/
 **/.git
 **/.superpowers
 **/*.db
@@ -12,4 +13,5 @@ yomi-connect/deploy
 yomi-server/internal/adminui/dist/assets
 **/web/admin/test-results
 **/web/admin/playwright-report
+**/web/app/test-results
 yomi-server/internal/webapp/dist/assets

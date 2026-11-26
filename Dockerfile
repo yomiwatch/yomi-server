@@ -1,5 +1,6 @@
-# Build from the folder above yomi-server and yomi-connect (go.mod uses
-# replace => ../yomi-connect):
+# Build from the folder above yomi-server, yomi-connect and yomi-tv (go.mod
+# uses replace => ../yomi-connect; the web version builds on yomi-tv's
+# shared core):
 #
 #   cd .. && docker build -f yomi-server/Dockerfile -t yomi-server \
 #     --build-arg VERSION=0.1.0 --build-arg YOMI_TMDB_KEY=... .
@@ -21,6 +22,18 @@ COPY yomi-server/internal/apierr/codes.go /src/yomi-server/internal/apierr/codes
 COPY yomi-server/web/admin/ ./
 RUN npm run build
 
+# The web version (web/app, served on the TV port). Its build imports the
+# shared core from yomi-tv/src/core; Vite writes to
+# ../../internal/webapp/dist, which is copied over the placeholder below.
+FROM --platform=$BUILDPLATFORM node:24-bookworm-slim AS webapp
+WORKDIR /src/yomi-server/web/app
+COPY yomi-server/web/app/package.json yomi-server/web/app/package-lock.json ./
+RUN npm ci
+COPY yomi-server/internal/apierr/codes.go /src/yomi-server/internal/apierr/codes.go
+COPY yomi-tv/src/core/ /src/yomi-tv/src/core/
+COPY yomi-server/web/app/ ./
+RUN npm run build
+
 FROM --platform=$BUILDPLATFORM golang:1.27-bookworm AS build
 ARG TARGETOS
 ARG TARGETARCH
@@ -33,6 +46,7 @@ WORKDIR /src/yomi-server
 RUN go mod download
 COPY yomi-server/ ./
 COPY --from=ui /src/yomi-server/internal/adminui/dist/ ./internal/adminui/dist/
+COPY --from=webapp /src/yomi-server/internal/webapp/dist/ ./internal/webapp/dist/
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
       -ldflags "-s -w -X main.version=${VERSION} -X main.builtinTMDBKey=${YOMI_TMDB_KEY}" \
       -o /out/yomi-server ./cmd/yomi-server

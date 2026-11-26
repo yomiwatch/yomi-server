@@ -99,6 +99,22 @@ with a local code and a second administrator; `a11y.spec.ts` checks the main scr
 axe at 1280 and 390 px wide. Both are skipped when `go`, `ffmpeg` or `ffprobe` is missing.
 `npm run e2e -- smoke` runs only the smoke test.
 
+### Developing the web version
+
+The web version lives in `web/app` (Solid + TypeScript + Vite, Node 24) and shares its core
+(API client, translations, playback) with the TV app: it imports `yomi-tv/src/core` through the
+alias `@core`. `yomi-tv` must be a sibling folder of this repository, or set `YOMI_TV_DIR` to
+its location. Start a server on port 8098, then:
+
+```sh
+cd web/app && npm ci && npm run dev
+```
+
+Vite serves the app with hot reload and proxies `/api` to `YOMI_DEV_API` (default
+`http://localhost:8098`). `npm run build` writes to `internal/webapp/dist` (do not commit that
+change: `git checkout internal/webapp/dist/index.html` restores the placeholder); `npm test` and
+`npm run typecheck` check the code.
+
 ### Ports
 
 Yomi uses port **8097** for the admin screen (http) and **8098** for the TV API (https), which also serves the web version at `/`.
