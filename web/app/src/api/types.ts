@@ -26,11 +26,18 @@ export interface InvitationInfo {
   expiresAt: string;
 }
 
+/** GET /web/server: rememberUrl is "" while the server is not registered at Yomi Connect. */
+export interface WebServer {
+  name: string;
+  rememberUrl: string;
+}
+
 export interface WebDevice {
   id: number;
   name: string;
   kind: "tv" | "browser";
   lockedProfileId: number | null;
+  lockedProfileName: string | null;
   lastSeen: string;
   current: boolean;
   username: string | null;

@@ -227,8 +227,9 @@ func (a *API) serverName(ctx context.Context) string {
 }
 
 // serverInfo: GET /api/v1/server lists only the profiles of the TV's
-// household, and gives the server's web address (url) and its address on
-// the local network (lanUrl), "" when there is none.
+// household, and gives the server's web address (url), its address on the
+// local network (lanUrl), "" when there is none, and the profile the
+// device is locked to (lockedProfileId, null when none).
 func (a *API) serverInfo(w http.ResponseWriter, r *http.Request) {
 	d, _ := auth.DeviceFromContext(r.Context())
 	ps, err := a.profiles(r.Context(), d.HouseholdID, d.LockedProfileID)
@@ -236,12 +237,17 @@ func (a *API) serverInfo(w http.ResponseWriter, r *http.Request) {
 		a.internal(w, err)
 		return
 	}
+	var locked *int64
+	if d.LockedProfileID != 0 {
+		locked = &d.LockedProfileID
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"name":     a.serverName(r.Context()),
-		"version":  a.cfg.Version,
-		"profiles": ps,
-		"url":      callURL(a.cfg.WebURL),
-		"lanUrl":   callURL(a.cfg.LANURL),
+		"name":            a.serverName(r.Context()),
+		"version":         a.cfg.Version,
+		"profiles":        ps,
+		"url":             callURL(a.cfg.WebURL),
+		"lanUrl":          callURL(a.cfg.LANURL),
+		"lockedProfileId": locked,
 	})
 }
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/yomiwatch/yomi-server/internal/apierr"
@@ -87,9 +88,15 @@ func (a *API) webConfirmPassword(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// webServer: GET /web/server → {name}, for the sign-in page.
+// webServer: GET /web/server → {name, rememberUrl}, for the sign-in page.
+// rememberUrl is Yomi Connect's page that remembers this server in the
+// browser, "" while the server is not registered at Connect.
 func (a *API) webServer(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"name": a.serverName(r.Context())})
+	remember := ""
+	if a.cfg.Connect != nil && a.cfg.Connect.Hostname() != "" {
+		remember = strings.TrimRight(a.cfg.ConnectURL, "/") + "/onthoud"
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"name": a.serverName(r.Context()), "rememberUrl": remember})
 }
 
 // lockedOut answers a password check the user's lockout refused (10 wrong
@@ -152,29 +159,36 @@ func (a *API) webChangePassword(w http.ResponseWriter, r *http.Request) {
 }
 
 type webDeviceJSON struct {
-	ID              int64     `json:"id"`
-	Name            string    `json:"name"`
-	Kind            string    `json:"kind"` // "tv" or "browser"
-	LockedProfileID *int64    `json:"lockedProfileId"`
-	LastSeen        time.Time `json:"lastSeen"`
-	Current         bool      `json:"current"`
-	Username        *string   `json:"username"` // of a browser device
-	CanRemove       bool      `json:"canRemove"`
-	CanLock         bool      `json:"canLock"`
+	ID              int64  `json:"id"`
+	Name            string `json:"name"`
+	Kind            string `json:"kind"` // "tv" or "browser"
+	LockedProfileID *int64 `json:"lockedProfileId"`
+	// LockedProfileName is the name of the locked profile, null when none.
+	LockedProfileName *string   `json:"lockedProfileName"`
+	LastSeen          time.Time `json:"lastSeen"`
+	Current           bool      `json:"current"`
+	Username          *string   `json:"username"` // of a browser device
+	CanRemove         bool      `json:"canRemove"`
+	CanLock           bool      `json:"canLock"`
 }
 
 // webDevices: GET /web/devices → {devices}. A manager sees every device of
-// the household, anyone else their own browser devices.
+// the household, anyone else their own browser devices and the household's
+// TVs they paired themselves.
 func (a *API) webDevices(w http.ResponseWriter, r *http.Request) {
 	wu := currentUser(r)
-	q := `SELECT d.id, d.name, d.kind, d.locked_profile_id, d.last_seen, u.username
-	      FROM devices d LEFT JOIN users u ON u.id = d.user_id `
-	args := []any{wu.user.ID}
+	q := `SELECT d.id, d.name, d.kind, d.locked_profile_id, p.name, d.last_seen, u.username
+	      FROM devices d LEFT JOIN users u ON u.id = d.user_id
+	      LEFT JOIN profiles p ON p.id = d.locked_profile_id `
+	var args []any
 	if wu.user.CanManage {
 		q += `WHERE d.household_id = ? ORDER BY d.id`
 		args = []any{wu.user.HouseholdID}
 	} else {
-		q += `WHERE d.user_id = ? AND d.kind = 'browser' ORDER BY d.id`
+		q += `WHERE (d.user_id = ? AND d.kind = 'browser')
+		         OR (d.kind = 'tv' AND d.paired_by_user_id = ? AND d.household_id = ?)
+		      ORDER BY d.id`
+		args = []any{wu.user.ID, wu.user.ID, wu.user.HouseholdID}
 	}
 	rows, err := a.rd.QueryContext(r.Context(), q, args...)
 	if err != nil {
@@ -187,14 +201,17 @@ func (a *API) webDevices(w http.ResponseWriter, r *http.Request) {
 		var d webDeviceJSON
 		var locked sql.NullInt64
 		var seen int64
-		var username sql.NullString
-		if err := rows.Scan(&d.ID, &d.Name, &d.Kind, &locked, &seen, &username); err != nil {
+		var lockedName, username sql.NullString
+		if err := rows.Scan(&d.ID, &d.Name, &d.Kind, &locked, &lockedName, &seen, &username); err != nil {
 			a.internal(w, err)
 			return
 		}
 		d.LastSeen = time.Unix(seen, 0).UTC()
 		if locked.Valid {
 			d.LockedProfileID = &locked.Int64
+		}
+		if lockedName.Valid {
+			d.LockedProfileName = &lockedName.String
 		}
 		if username.Valid {
 			d.Username = &username.String
@@ -234,9 +251,10 @@ func (a *API) browserOwnerManages(r *http.Request, id int64) (bool, error) {
 }
 
 // webRemoveDevice: DELETE /web/devices/{id}. Own browser devices (the
-// current one signs out); for a manager also the household's TVs and the
-// browser devices of its non-managing users. Anything else is 404, another
-// manager's browser 403 user_is_manager.
+// current one signs out) and the household's TVs the user paired; for a
+// manager also every TV of the household and the browser devices of its
+// non-managing users. Anything else is 404, another manager's browser 403
+// user_is_manager.
 func (a *API) webRemoveDevice(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r, "id")
 	if !ok {
@@ -246,16 +264,18 @@ func (a *API) webRemoveDevice(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var name, kind string
 	var household int64
-	var owner sql.NullInt64
+	var owner, pairedBy sql.NullInt64
 	var ownerManages sql.NullBool
 	err := a.rd.QueryRowContext(ctx,
-		`SELECT d.name, d.kind, d.household_id, d.user_id, u.can_manage FROM devices d
-		 LEFT JOIN users u ON u.id = d.user_id WHERE d.id = ?`, id).Scan(&name, &kind, &household, &owner, &ownerManages)
+		`SELECT d.name, d.kind, d.household_id, d.user_id, d.paired_by_user_id, u.can_manage FROM devices d
+		 LEFT JOIN users u ON u.id = d.user_id WHERE d.id = ?`, id).Scan(&name, &kind, &household, &owner, &pairedBy, &ownerManages)
 	own := owner.Valid && owner.Int64 == wu.user.ID
+	// A TV the user paired, of their household (checked below).
+	ownTV := kind == "tv" && pairedBy.Valid && pairedBy.Int64 == wu.user.ID
 	switch {
 	case errors.Is(err, sql.ErrNoRows),
 		err == nil && household != wu.user.HouseholdID,
-		err == nil && !wu.user.CanManage && !(kind == "browser" && own):
+		err == nil && !wu.user.CanManage && !(kind == "browser" && own) && !ownTV:
 		writeError(w, http.StatusNotFound, apierr.CodeDeviceNotFound, "device not found")
 		return
 	case err != nil:
@@ -266,8 +286,10 @@ func (a *API) webRemoveDevice(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, apierr.CodeUserIsManager, "the user may manage the household; only the server admin changes them")
 		return
 	}
-	// Removing a TV or someone else's browser is household management.
-	if !(kind == "browser" && own) && !a.sessionConfirmed(r) {
+	// Removing a TV or someone else's browser is household management, for
+	// a manager also a TV they paired; a user unpairs the TVs they paired
+	// without a password.
+	if !(kind == "browser" && own) && wu.user.CanManage && !a.sessionConfirmed(r) {
 		writeConfirmationRequired(w)
 		return
 	}

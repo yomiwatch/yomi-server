@@ -201,6 +201,9 @@ type Config struct {
 	// https://lan.<Connect hostname>:<HTTPS port>, "" when Connect gave no
 	// LAN name (or with a custom URL). nil: always "".
 	LANURL func() string
+	// ConnectURL is Yomi Connect's base address (YOMI_CONNECT_URL), for
+	// the page that remembers the server (rememberUrl of GET /web/server).
+	ConnectURL string
 	// HTTPSPort and HTTPPort are the TV API's and the admin API's ports.
 	HTTPSPort, HTTPPort int
 

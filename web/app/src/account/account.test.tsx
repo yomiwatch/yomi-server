@@ -17,6 +17,7 @@ function device(id: number, over: Partial<WebDevice>): WebDevice {
     name: `Apparaat ${id}`,
     kind: "tv",
     lockedProfileId: null,
+    lockedProfileName: null,
     lastSeen: iso(0),
     current: false,
     username: null,

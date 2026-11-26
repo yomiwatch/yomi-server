@@ -200,6 +200,7 @@ type fakeConnect struct {
 	reachPorts []int    // per CheckReachability call
 	proofs     []string // nonces per Proof call
 	proofErr   error
+	hostless   bool // Hostname() is "" (not registered at Connect)
 }
 
 func (c *fakeConnect) Proof(nonce string) (string, error) {
@@ -256,9 +257,14 @@ func (c *fakeConnect) Claim(ctx context.Context, code string, t auth.PairingTarg
 	}
 	return c.auth.RecordConnectClaim(ctx, code, c.now().Add(5*time.Minute), t, "")
 }
-func (c *fakeConnect) TMDBKey() string  { return c.key }
-func (c *fakeConnect) Hostname() string { return "abc.s.yomi.watch" }
-func (c *fakeConnect) ID() string       { return "abc" }
+func (c *fakeConnect) TMDBKey() string { return c.key }
+func (c *fakeConnect) Hostname() string {
+	if c.hostless {
+		return ""
+	}
+	return "abc.s.yomi.watch"
+}
+func (c *fakeConnect) ID() string { return "abc" }
 
 type fakeScanner struct {
 	mu      sync.Mutex

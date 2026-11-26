@@ -472,3 +472,21 @@ func TestWebAppRejectsPost(t *testing.T) {
 	e := newEnv(t)
 	wantStatus(t, e.do(e.tv, "POST", "/", nil), http.StatusMethodNotAllowed)
 }
+
+func TestServerInfoReportsLock(t *testing.T) {
+	f := newPairFixture(t)
+	tok := f.e.pairIn("TV", f.a)
+	lockOf := func() (any, bool) {
+		w := f.e.do(f.e.tv, "GET", "/api/v1/server", nil, withBearer(tok))
+		wantStatus(t, w, http.StatusOK)
+		v, ok := decodeBody[map[string]any](t, w)["lockedProfileId"]
+		return v, ok
+	}
+	if v, ok := lockOf(); !ok || v != nil {
+		t.Fatalf("unlocked: lockedProfileId = %v (present %v), want null", v, ok)
+	}
+	wantStatus(t, f.e.lock(f.e.deviceID(tok), f.tom), http.StatusOK)
+	if v, _ := lockOf(); v != float64(f.tom) {
+		t.Fatalf("locked: lockedProfileId = %v, want %d", v, f.tom)
+	}
+}

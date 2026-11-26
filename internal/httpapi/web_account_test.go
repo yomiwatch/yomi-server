@@ -7,14 +7,15 @@ import (
 )
 
 type testWebDevice struct {
-	ID              int64   `json:"id"`
-	Name            string  `json:"name"`
-	Kind            string  `json:"kind"`
-	LockedProfileID *int64  `json:"lockedProfileId"`
-	Current         bool    `json:"current"`
-	Username        *string `json:"username"`
-	CanRemove       bool    `json:"canRemove"`
-	CanLock         bool    `json:"canLock"`
+	ID                int64   `json:"id"`
+	Name              string  `json:"name"`
+	Kind              string  `json:"kind"`
+	LockedProfileID   *int64  `json:"lockedProfileId"`
+	LockedProfileName *string `json:"lockedProfileName"`
+	Current           bool    `json:"current"`
+	Username          *string `json:"username"`
+	CanRemove         bool    `json:"canRemove"`
+	CanLock           bool    `json:"canLock"`
 }
 
 func (e *env) mustExec(q string, args ...any) {
@@ -253,4 +254,165 @@ func TestLockDeviceProfileOtherHousehold404(t *testing.T) {
 	w := e.webDo("PUT", "/devices/"+itoa(tv), map[string]any{"lockedProfileId": p}, withCookie(c))
 	wantStatus(t, w, http.StatusNotFound)
 	wantError(t, w, "profile_not_found")
+}
+
+func TestWebServerRememberURL(t *testing.T) {
+	for _, c := range []struct {
+		hostless bool
+		want     string
+	}{{false, "https://connect.yomi.watch/onthoud"}, {true, ""}} {
+		e := newEnv(t, func(cfg *Config) {
+			cfg.ConnectURL = "https://connect.yomi.watch/"
+			if c.hostless { // a custom URL, not registered at Connect
+				cfg.AddressMode, cfg.CustomURL = AddressCustom, "https://yomi.example.com"
+			}
+		})
+		e.connect.hostless = c.hostless
+		var opts []reqOpt
+		if c.hostless {
+			opts = append(opts, withHost("yomi.example.com"))
+		}
+		w := e.webDo("GET", "/server", nil, opts...)
+		wantStatus(t, w, http.StatusOK)
+		got := decodeBody[map[string]string](t, w)
+		if got["rememberUrl"] != c.want || got["name"] == "" {
+			t.Fatalf("hostless %v: server = %v, want rememberUrl %q", c.hostless, got, c.want)
+		}
+	}
+}
+
+// tvPairedBy pairs a TV into household as if user paired it (paired_by_user_id).
+func (e *env) tvPairedBy(name string, household, user int64) int64 {
+	e.t.Helper()
+	id := e.tvIn(name, household)
+	e.mustExec(`UPDATE devices SET paired_by_user_id = ? WHERE id = ?`, user, id)
+	return id
+}
+
+func (e *env) deviceExists(id int64) bool {
+	e.t.Helper()
+	var n int
+	if err := e.db.QueryRow(`SELECT COUNT(*) FROM devices WHERE id = ?`, id).Scan(&n); err != nil {
+		e.t.Fatal(err)
+	}
+	return n == 1
+}
+
+func TestDevicesNonManagerSeesTVsTheyPaired(t *testing.T) {
+	f := newPairFixture(t)
+	tv1 := f.e.tvPairedBy("TV1", f.a, f.u.ID)
+	tv2 := f.e.tvIn("TV2", f.a)
+	ds := f.e.listWebDevices(f.e.webCookie("ulla"))
+	var browser, tv bool
+	for _, d := range ds {
+		switch {
+		case d.Kind == "browser" && d.Current && d.Username != nil && *d.Username == "ulla":
+			browser = true
+		case d.ID == tv1:
+			if !d.CanRemove || d.CanLock || d.Kind != "tv" {
+				t.Fatalf("tv1 = %+v, want canRemove and not canLock", d)
+			}
+			tv = true
+		case d.ID == tv2:
+			t.Fatalf("lists TV2, paired by the admin: %+v", ds)
+		default:
+			t.Fatalf("unexpected device %+v", d)
+		}
+	}
+	if !browser || !tv || len(ds) != 2 {
+		t.Fatalf("devices = %+v, want own browser and TV1", ds)
+	}
+}
+
+func TestUserUnpairsOwnTVWithoutPassword(t *testing.T) {
+	f := newPairFixture(t)
+	tok := f.e.pairIn("TV1", f.a)
+	tv1 := f.e.deviceID(tok)
+	f.e.mustExec(`UPDATE devices SET paired_by_user_id = ? WHERE id = ?`, f.u.ID, tv1)
+	c := f.e.webCookie("ulla") // not confirmed
+	wantStatus(t, f.e.webDo("DELETE", "/devices/"+itoa(tv1), nil, withCookie(c)), http.StatusNoContent)
+	wantStatus(t, f.e.do(f.e.tv, "GET", "/api/v1/server", nil, withBearer(tok)), http.StatusUnauthorized)
+	if ev := f.e.eventsOf("device_removed"); len(ev) != 1 || ev[0].Data["name"] != "TV1" || ev[0].Data["byUser"] != "ulla" {
+		t.Fatalf("events = %+v", ev)
+	}
+}
+
+func TestUserCannotUnpairOthersTV(t *testing.T) {
+	f := newPairFixture(t)
+	olga := f.e.newUser("olga", f.a, 0, false)
+	tvs := []int64{
+		f.e.tvPairedBy("Olga's TV", f.a, olga.ID),
+		f.e.tvPairedBy("Mark's TV", f.a, f.m.ID),
+		f.e.tvIn("Admin's TV", f.a),
+	}
+	c := f.e.confirmedCookie("ulla")
+	for _, id := range tvs {
+		w := f.e.webDo("DELETE", "/devices/"+itoa(id), nil, withCookie(c))
+		wantStatus(t, w, http.StatusNotFound)
+		wantError(t, w, "device_not_found")
+		if !f.e.deviceExists(id) {
+			t.Fatalf("TV %d was removed", id)
+		}
+	}
+}
+
+func TestUserOwnTVInOtherHousehold404(t *testing.T) {
+	f := newPairFixture(t)
+	tv1 := f.e.tvPairedBy("TV1", f.a, f.u.ID)
+	wantStatus(t, f.e.adminDo("PUT", "/devices/"+itoa(tv1), map[string]any{"householdId": f.b}), http.StatusOK)
+	c := f.e.webCookie("ulla")
+	w := f.e.webDo("DELETE", "/devices/"+itoa(tv1), nil, withCookie(c))
+	wantStatus(t, w, http.StatusNotFound)
+	wantError(t, w, "device_not_found")
+	if !f.e.deviceExists(tv1) {
+		t.Fatal("TV1 was removed")
+	}
+	for _, d := range f.e.listWebDevices(c) {
+		if d.ID == tv1 {
+			t.Fatalf("lists TV1 of household B: %+v", d)
+		}
+	}
+}
+
+func TestNonManagerCannotLockOwnTV(t *testing.T) {
+	f := newPairFixture(t)
+	tv1 := f.e.tvPairedBy("TV1", f.a, f.u.ID)
+	w := f.e.webDo("PUT", "/devices/"+itoa(tv1), map[string]any{"lockedProfileId": f.tom}, withCookie(f.e.confirmedCookie("ulla")))
+	wantStatus(t, w, http.StatusForbidden)
+	wantError(t, w, "not_household_manager")
+}
+
+func TestManagerUnpairStillNeedsPassword(t *testing.T) {
+	f := newPairFixture(t)
+	tv := f.e.tvPairedBy("Mark's TV", f.a, f.m.ID)
+	w := f.e.webDo("DELETE", "/devices/"+itoa(tv), nil, withCookie(f.e.webCookie("mark")))
+	wantStatus(t, w, http.StatusForbidden)
+	wantError(t, w, "password_confirmation_required")
+	if !f.e.deviceExists(tv) {
+		t.Fatal("the TV was removed")
+	}
+}
+
+func TestDevicesLockedProfileName(t *testing.T) {
+	f := newPairFixture(t)
+	locked, free := f.e.tvIn("Locked", f.a), f.e.tvIn("Free", f.a)
+	wantStatus(t, f.e.lock(locked, f.tom), http.StatusOK)
+	seen := 0
+	for _, d := range f.e.listWebDevices(f.e.webCookie("mark")) {
+		switch d.ID {
+		case locked:
+			if d.LockedProfileName == nil || *d.LockedProfileName != "Tom" {
+				t.Fatalf("locked = %+v, want lockedProfileName Tom", d)
+			}
+			seen++
+		case free:
+			if d.LockedProfileName != nil {
+				t.Fatalf("free = %+v, want lockedProfileName null", d)
+			}
+			seen++
+		}
+	}
+	if seen != 2 {
+		t.Fatal("TVs not listed")
+	}
 }

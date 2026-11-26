@@ -181,7 +181,7 @@ func run(cfg config.Config, log *slog.Logger) error {
 	scanner.SetMediaDir(cfg.MediaDir)
 
 	api = httpapi.New(httpapi.Config{
-		DB: database, ReadDB: readDB, Auth: authSvc, Player: httpapi.NewManagerPlayer(mgr), Connect: addr,
+		DB: database, ReadDB: readDB, Auth: authSvc, Player: httpapi.NewManagerPlayer(mgr), Connect: addr, ConnectURL: cfg.ConnectURL,
 		Scanner: scanner, Matcher: matcher, Search: tmdbClient, Images: imgStore, Events: eventLog,
 		StartProbe: probe.Starts{FFprobe: cfg.FFprobe}, Hardware: storedHW, HardwarePending: true, TranscodeDir: cfg.TranscodeDir,
 		MaxTranscodesEnv: envMaxTranscodes(cfg.MaxTranscodes),

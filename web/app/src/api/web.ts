@@ -18,11 +18,12 @@ import type {
   ProfileBody,
   ProfileDependents,
   WebDevice,
+  WebServer,
   WebUser,
 } from "./types";
 
 export interface WebApi {
-  serverName(): Promise<{ name: string }>;
+  serverName(): Promise<WebServer>;
   login(username: string, password: string, staySignedIn: boolean): Promise<{ user: WebUser }>;
   logout(): Promise<void>;
   me(): Promise<Me>;
