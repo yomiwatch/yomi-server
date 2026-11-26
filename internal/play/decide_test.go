@@ -7,20 +7,24 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/probe"
 )
 
-func TestDecide(t *testing.T) {
+type decideCase struct {
+	name     string
+	info     probe.Info
+	req      Request
+	failures []string
+	hw       bool
+	want     Decision
+	warn     string // expected warning code, "" = none
+}
+
+// decideCases is the table of decisions without a bitrate limit; it is
+// shared by TestDecide and TestDecideWithoutLimitUnchanged.
+func decideCases() []decideCase {
 	h264 := probe.Video{Codec: "h264", Profile: "High", Width: 1920, Height: 1080, BitDepth: 8}
 	hevc10 := probe.Video{Codec: "hevc", Profile: "Main 10", Width: 3840, Height: 2160, BitDepth: 10, HDR: "hdr10"}
 	aac := probe.Audio{Index: 1, Codec: "aac", Channels: 2, Default: true}
 
-	tests := []struct {
-		name     string
-		info     probe.Info
-		req      Request
-		failures []string
-		hw       bool
-		want     Decision
-		warn     string // expected warning code, "" = none
-	}{
+	return []decideCase{
 		{"h264 aac remux", probe.Info{Video: h264, Audio: []probe.Audio{aac}},
 			Request{AudioIndex: -1, SubtitleIndex: -1}, nil, false,
 			Decision{Method: "remux", VideoCopy: true, VideoCodec: "copy", AudioIndex: 1, AudioCodec: "copy", AudioChannels: 2, SubtitleIndex: -1}, ""},
@@ -88,7 +92,10 @@ func TestDecide(t *testing.T) {
 			Request{AudioIndex: -1, SubtitleIndex: -1}, nil, false,
 			Decision{Method: "video", VideoCodec: "h264", AudioIndex: 1, AudioCodec: "copy", AudioChannels: 2, SubtitleIndex: -1}, ""},
 	}
-	for _, tc := range tests {
+}
+
+func TestDecide(t *testing.T) {
+	for _, tc := range decideCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.req.HWVideo, tc.req.HWHEVC = tc.hw, tc.hw
 			got := Decide(tc.info, DefaultCapabilities(), tc.req, tc.failures)
@@ -148,5 +155,35 @@ func TestDecideHEVCNeedsHWHEVC(t *testing.T) {
 	// HWHEVC without HWVideo does not count.
 	if d := Decide(info, caps, Request{AudioIndex: -1, SubtitleIndex: -1, HWHEVC: true}, nil); d.VideoCodec != "h264" {
 		t.Fatalf("only HWHEVC: VideoCodec = %q, want h264", d.VideoCodec)
+	}
+}
+
+// Without a limit (MaxKbps 0, the home network) the decision is exactly
+// today's: no step, no box, no output height.
+func TestDecideWithoutLimitUnchanged(t *testing.T) {
+	for _, tc := range decideCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.req.HWVideo, tc.req.HWHEVC = tc.hw, tc.hw
+			tc.req.MaxKbps = 0
+			got := Decide(tc.info, DefaultCapabilities(), tc.req, tc.failures)
+			if got.VideoKbps != 0 || got.BoxWidth != 0 || got.BoxHeight != 0 || got.OutHeight != 0 {
+				t.Errorf("limit fields set without a limit: %+v", got)
+			}
+			if got.SourceHeight != tc.info.Video.Height {
+				t.Errorf("SourceHeight = %d, want %d", got.SourceHeight, tc.info.Video.Height)
+			}
+			if got.Method != tc.want.Method || got.VideoCopy != tc.want.VideoCopy || got.VideoCodec != tc.want.VideoCodec ||
+				got.AudioIndex != tc.want.AudioIndex || got.AudioCodec != tc.want.AudioCodec || got.AudioChannels != tc.want.AudioChannels ||
+				got.Subtitle != tc.want.Subtitle || got.SubtitleIndex != tc.want.SubtitleIndex {
+				t.Errorf("got %+v\nwant %+v", got, tc.want)
+			}
+			var codes []string
+			for _, w := range got.Warnings {
+				codes = append(codes, w.Code)
+			}
+			if (tc.warn == "" && len(codes) != 0) || (tc.warn != "" && !slices.Equal(codes, []string{tc.warn})) {
+				t.Errorf("warning codes = %v, want %q", codes, tc.warn)
+			}
+		})
 	}
 }

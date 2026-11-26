@@ -32,6 +32,7 @@ type Request struct {
 	AudioIndex, SubtitleIndex int
 	HWVideo                   bool // hardware encoder for H.264 available
 	HWHEVC                    bool // that hardware can also encode HEVC
+	MaxKbps                   int  // 0 = no limit (home); else video + audio budget in kbit/s
 }
 
 // Warning codes in Decision.Warnings. They are stable: the TV app
@@ -68,7 +69,13 @@ type Decision struct {
 	SourceVideoCodec string // probe.Video.Codec
 	SourceHDR        string // "", "hdr10", "hlg", "dv", "dv-hdr10"
 	SourceWidth      int
+	SourceHeight     int
 	SourceAudioCodec string // probe.Audio.Codec of the chosen track ("" = no audio)
+
+	// Quality step under a bitrate limit (see Ladder). All 0 without a limit.
+	VideoKbps           int // video bitrate in kbit/s; 0 = today's defaults
+	BoxWidth, BoxHeight int // box the video is scaled into; 0 = no box
+	OutHeight           int // height after scaling into the box; set only when VideoKbps > 0
 }
 
 func videoKey(v probe.Video) string {
@@ -149,7 +156,9 @@ func IsTextSubtitle(codec string) bool {
 // Decide determines how a file is played.
 func Decide(info probe.Info, caps Capabilities, req Request, failures []string) Decision {
 	d := Decision{AudioIndex: -1, SubtitleIndex: -1,
-		SourceVideoCodec: info.Video.Codec, SourceHDR: info.Video.HDR, SourceWidth: info.Video.Width}
+		SourceVideoCodec: info.Video.Codec, SourceHDR: info.Video.HDR, SourceWidth: info.Video.Width,
+		SourceHeight: info.Video.Height}
+	limited := req.MaxKbps > 0
 
 	// Subtitle.
 	forceVideo := false
@@ -169,6 +178,15 @@ func Decide(info probe.Info, caps Capabilities, req Request, failures []string) 
 
 	// Audio.
 	audioTranscode := false
+	var track probe.Audio
+	transcodeAudio := func(a probe.Audio) {
+		audioTranscode = true
+		if a.Channels >= 6 && slices.Contains(caps.Audio, "eac3") && a.Codec != "eac3" && !slices.Contains(failures, "audio-eac3") {
+			d.AudioCodec, d.AudioChannels = "eac3", min(a.Channels, 6)
+		} else {
+			d.AudioCodec, d.AudioChannels = "aac", 2
+		}
+	}
 	if len(info.Audio) > 0 {
 		a := info.Audio[0]
 		if i := slices.IndexFunc(info.Audio, func(x probe.Audio) bool { return req.AudioIndex >= 0 && x.Index == req.AudioIndex }); i >= 0 {
@@ -176,23 +194,23 @@ func Decide(info probe.Info, caps Capabilities, req Request, failures []string) 
 		} else if i := slices.IndexFunc(info.Audio, func(x probe.Audio) bool { return x.Default }); i >= 0 {
 			a = info.Audio[i]
 		}
+		track = a
 		d.AudioIndex, d.SourceAudioCodec = a.Index, a.Codec
 		failed := slices.Contains(failures, AudioSignature(a))
 		if audioCopyable(a, caps) && !failed {
 			d.AudioCodec, d.AudioChannels = "copy", a.Channels
 		} else {
-			audioTranscode = true
-			if a.Channels >= 6 && slices.Contains(caps.Audio, "eac3") && a.Codec != "eac3" && !slices.Contains(failures, "audio-eac3") {
-				d.AudioCodec, d.AudioChannels = "eac3", min(a.Channels, 6)
-			} else {
-				d.AudioCodec, d.AudioChannels = "aac", 2
-			}
+			transcodeAudio(a)
 		}
 	}
 
 	// Video.
 	ok, warn := videoCopyOK(info.Video, caps, req.HWVideo)
 	if forceVideo || slices.Contains(failures, VideoSignature(info.Video)) {
+		ok, warn = false, false
+	}
+	// Under a limit, a source that does not fit (C2) is transcoded.
+	if limited && ok && !fits(info, req.MaxKbps) {
 		ok, warn = false, false
 	}
 	if ok {
@@ -206,6 +224,16 @@ func Decide(info probe.Info, caps Capabilities, req Request, failures []string) 
 		if slices.Contains(caps.Video, "hevc") && req.HWVideo && req.HWHEVC && !slices.Contains(failures, "video-hevc") {
 			d.VideoCodec = "hevc"
 		}
+	}
+
+	if limited && !d.VideoCopy {
+		// C4: with the video transcoded, keep only compact audio codecs.
+		if d.AudioCodec == "copy" && !limitedAudioCopyable(track.Codec) {
+			transcodeAudio(track)
+		}
+		r := chooseRung(d.SourceWidth, d.SourceHeight, req.MaxKbps-AudioKbps(d))
+		d.VideoKbps, d.BoxWidth, d.BoxHeight = r.VideoKbps, r.Width, r.Height
+		d.OutHeight = fitHeight(d.SourceWidth, d.SourceHeight, r)
 	}
 
 	switch {
