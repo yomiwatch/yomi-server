@@ -18,6 +18,7 @@ import { ProgressBar, scanFraction, scanParts } from "../components/ScanProgress
 import Spinner from "../components/Spinner";
 import { eventsOf, eventText, hardwareName, libraryNamer, longDate, relativeTime } from "../events";
 import { errorText, hasKey, lang, t, tParts } from "../i18n";
+import { connectErrorText } from "../connectError";
 import { cachedQuery, fetchQuery, registerPrefetch } from "../queries";
 import { loadSettings } from "../settings";
 import { refreshStatus, statusError, useStatus } from "../status";
@@ -267,8 +268,7 @@ export default function Overview() {
     if (!c) return [];
     const lines: string[] = [];
     if (c.lastError) {
-      const key = `overview.connectError.${c.lastError}`;
-      lines.push(hasKey(key) ? t(key) : t("overview.connectError.other"));
+      lines.push(connectErrorText("overview", c));
     }
     if (c.hostname || c.address) lines.push(c.hostname || c.address);
     const until = c.certificateExpiresAt ? longDate(c.certificateExpiresAt) : "";

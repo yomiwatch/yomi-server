@@ -414,9 +414,14 @@ export interface StatusConnect {
   /** "" while not registered. */
   hostname: string;
   certificateExpiresAt: Time | null;
-  /** "register_failed", "lan_address_failed", "address_failed", "config_failed" or "". */
+  /** "register_failed", "lan_address_failed", "address_failed", "config_failed", "clock_wrong" or "". */
   lastError: string;
   lastErrorDetail: string | null;
+  /**
+   * With "clock_wrong": seconds the server's clock is ahead of Yomi
+   * Connect's (negative: behind). Null otherwise; absent on older servers.
+   */
+  clockOffsetSeconds?: number | null;
 }
 
 export type ScanPhase = "queued" | "walking" | "probing" | "matching";

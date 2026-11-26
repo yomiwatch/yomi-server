@@ -46,6 +46,7 @@ type statusResp struct {
 		CertificateExpiresAt *time.Time `json:"certificateExpiresAt"`
 		LastError            string     `json:"lastError"`
 		LastErrorDetail      *string    `json:"lastErrorDetail"`
+		ClockOffsetSeconds   *int64     `json:"clockOffsetSeconds"`
 	} `json:"connect"`
 	Scans      []statusScan `json:"scans"`
 	Enrichment struct {
@@ -115,6 +116,19 @@ func TestStatusConnectError(t *testing.T) {
 	e.connect.status.LastError, e.connect.status.LastErrorDetail = connect.ErrCodeConfig, "internal_error"
 	s := e.status()
 	if s.Connect.LastError != "config_failed" || s.Connect.LastErrorDetail == nil || *s.Connect.LastErrorDetail != "internal_error" {
+		t.Fatalf("connect %+v", s.Connect)
+	}
+}
+
+func TestStatusConnectClock(t *testing.T) {
+	e := newEnv(t)
+	if s := e.status(); s.Connect.ClockOffsetSeconds != nil {
+		t.Fatalf("clock offset without a clock error: %d", *s.Connect.ClockOffsetSeconds)
+	}
+	e.connect.status.LastError, e.connect.status.LastErrorDetail = connect.ErrCodeClock, "invalid_signature"
+	e.connect.status.ClockOffset = -(7*time.Minute + 400*time.Millisecond)
+	s := e.status()
+	if s.Connect.LastError != "clock_wrong" || s.Connect.ClockOffsetSeconds == nil || *s.Connect.ClockOffsetSeconds != -420 {
 		t.Fatalf("connect %+v", s.Connect)
 	}
 }

@@ -20,7 +20,8 @@ import Select from "../components/Select";
 import Spinner from "../components/Spinner";
 import { hardwareName, longDate } from "../events";
 import { createAction } from "../forms";
-import { errorText, hasKey, t } from "../i18n";
+import { errorText, t } from "../i18n";
+import { connectErrorText } from "../connectError";
 import { metadataLanguageOptions } from "../locale";
 import { countryName, useRatingSystems } from "../ratings";
 import { cachedSettings, loadSettings } from "../settings";
@@ -437,11 +438,6 @@ export default function Settings() {
     return c.registered ? { text: t("settings.connected"), problem: false } : { text: t("settings.notRegistered"), problem: true };
   };
 
-  const connectErrorText = (code: string) => {
-    const key = `settings.connectError.${code}`;
-    return hasKey(key) ? t(key) : t("settings.connectError.other");
-  };
-
   return (
     <AppPage nav="settings">
       <header class="page-header">
@@ -725,7 +721,7 @@ export default function Settings() {
                               <Show when={x().lastError}>
                                 <dt>{t("settings.lastError")}</dt>
                                 <dd class="settings-error">
-                                  <span>{connectErrorText(x().lastError)}</span>
+                                  <span>{connectErrorText("settings", x())}</span>
                                   <Show when={x().lastErrorDetail}>
                                     <span class="settings-detail">{x().lastErrorDetail}</span>
                                   </Show>

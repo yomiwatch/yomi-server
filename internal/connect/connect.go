@@ -261,6 +261,9 @@ type ConnectStatus struct {
 	// LastErrorDetail is Yomi Connect's machine code for that failure
 	// (client.Error.Code), "" when it sent none or was not reached.
 	LastErrorDetail string
+	// ClockOffset is how far this server's clock is ahead of Yomi Connect's
+	// (negative: behind) when LastError is ErrCodeClock; 0 otherwise.
+	ClockOffset time.Duration
 }
 
 // Codes in ConnectStatus.LastError.
@@ -269,12 +272,34 @@ const (
 	ErrCodeAddress    = "address_failed"     // setting the address at Yomi Connect failed
 	ErrCodeLANAddress = "lan_address_failed" // no LAN address could be found to hand over
 	ErrCodeConfig     = "config_failed"      // fetching the configuration (TMDB key) failed
+	// ErrCodeClock: Yomi Connect refused a signed call because this
+	// server's clock is too far off (see ConnectStatus.ClockOffset).
+	ErrCodeClock = "clock_wrong"
 )
+
+// clockLimit: a clock further off than this explains an invalid_signature.
+// Connect allows protocol.MaxClockSkew; the margin covers the whole seconds
+// of the Date header and the time the response took.
+const clockLimit = protocol.MaxClockSkew - 10*time.Second
+
+// wrongClock reports whether err is Connect refusing a signature because
+// this server's clock is off, and by how much (positive: ahead).
+func wrongClock(err error) (time.Duration, bool) {
+	var ce *client.Error
+	if !errors.As(err, &ce) || ce.Code != protocol.CodeInvalidSignature || !ce.ClockKnown {
+		return 0, false
+	}
+	if ce.ClockOffset > clockLimit || ce.ClockOffset < -clockLimit {
+		return ce.ClockOffset, true
+	}
+	return 0, false
+}
 
 // connectError is a tracked failure: its code and kind (the call it came
 // from), and Yomi Connect's own code if any.
 type connectError struct {
 	kind, code, detail string
+	clock              time.Duration // with ErrCodeClock
 }
 
 // Kinds of tracked calls; a success of a kind clears a failure of that kind.
@@ -289,7 +314,7 @@ func (s *Service) Status() ConnectStatus {
 	s.mu.RLock()
 	st := ConnectStatus{Registered: s.id != "", Address: s.lastAddr}
 	if e := s.lastErr; e != nil {
-		st.LastError, st.LastErrorDetail = e.code, e.detail
+		st.LastError, st.LastErrorDetail, st.ClockOffset = e.code, e.detail, e.clock
 	}
 	s.mu.RUnlock()
 	st.CertificateExpiresAt = s.certificateExpiry()
@@ -335,6 +360,11 @@ func (s *Service) track(kind, code string, err error) error {
 		var ce *client.Error
 		if errors.As(err, &ce) {
 			e.detail = ce.Code
+		}
+		if off, ok := wrongClock(err); ok {
+			e.code, e.clock = ErrCodeClock, off
+			s.log.Warn("this server's clock is off, so Yomi Connect refuses its requests; set the time (for example with NTP)",
+				"offset", off.Round(time.Second).String())
 		}
 		s.lastErr = e
 	case s.lastErr != nil && s.lastErr.kind == kind:
@@ -537,6 +567,9 @@ func (s *Service) forgetIfRemoved(cl *client.Client, err error) bool {
 			s.rejected = 0
 		}
 		return false
+	}
+	if _, ok := wrongClock(err); ok {
+		return false // the clock, not a removed registration
 	}
 	s.rejected++
 	if s.rejected < rejectLimit || s.addressSet {

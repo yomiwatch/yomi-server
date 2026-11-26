@@ -1187,6 +1187,9 @@ type statusConnectJSON struct {
 	CertificateExpiresAt *time.Time `json:"certificateExpiresAt"`
 	LastError            string     `json:"lastError"`       // connect.ErrCode*, "" when none
 	LastErrorDetail      *string    `json:"lastErrorDetail"` // Yomi Connect's machine code, or null
+	// ClockOffsetSeconds: with lastError "clock_wrong", how many seconds this
+	// server's clock is ahead of Yomi Connect's (negative: behind); else null.
+	ClockOffsetSeconds *int64 `json:"clockOffsetSeconds"`
 }
 
 // statusScanJSON is a started scan: phase "queued", "walking" (done:
@@ -1379,6 +1382,10 @@ func (a *API) status(w http.ResponseWriter, r *http.Request) {
 		if st.LastErrorDetail != "" {
 			d := st.LastErrorDetail
 			out.Connect.LastErrorDetail = &d
+		}
+		if st.LastError == connect.ErrCodeClock {
+			sec := int64(st.ClockOffset.Round(time.Second) / time.Second)
+			out.Connect.ClockOffsetSeconds = &sec
 		}
 		// With a custom URL in effect the TVs reach the server through the
 		// user's own proxy; the UI shows Connect as "not used (own address)".

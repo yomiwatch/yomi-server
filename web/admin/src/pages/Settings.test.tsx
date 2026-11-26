@@ -402,6 +402,19 @@ describe("Settings", () => {
     expect(screen.getByText("Connection problem")).toBeTruthy();
   });
 
+  it("says the server's clock is wrong, and by how much", async () => {
+    routes["GET /status"] = () => [
+      200,
+      {
+        ...status,
+        connect: { ...status.connect!, state: "error", lastError: "clock_wrong", lastErrorDetail: "invalid_signature", clockOffsetSeconds: -540 },
+      },
+    ];
+    start();
+    await loaded();
+    expect(await screen.findByText(/^This server's clock is 9 minutes slow, so Yomi Connect refuses its requests\./)).toBeTruthy();
+  });
+
   it("asks for an address instead of clearing it when Own address is chosen with an empty field", async () => {
     start();
     await loaded();

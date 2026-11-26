@@ -97,6 +97,7 @@ func (f *fakeConnect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := protocol.VerifyRequest(f.pub, auth, r.Method, r.URL.Path, body, time.Now()); err != nil {
+		f.rejected++
 		f.fail(w, 401, protocol.CodeInvalidSignature, err.Error())
 		return
 	}
