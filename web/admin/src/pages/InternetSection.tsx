@@ -2,6 +2,8 @@
 // router rule to set up and a live check of the port. It saves by itself
 // (PUT /internet), not with the Settings form. Turning it on or off, and
 // changing the port, ask first; a failed NAT-loopback check only warns.
+// While on, a line says whether Yomi Connect confirmed it (active, the
+// public IP) or what it said (lastError).
 import { createSignal, For, onMount, Show } from "solid-js";
 import { api, toApiError } from "../api/client";
 import type { Internet, InternetCheck } from "../api/types";
@@ -92,6 +94,21 @@ export default function InternetSection() {
     return parts.join(" ");
   };
 
+  /** What Yomi Connect made of it, in plain words; "" while off. */
+  const stateLine = () => {
+    const i = info()!;
+    if (!i.enabled) return "";
+    const key = `internet.reason.${i.lastError}`;
+    const reason = hasKey(key) ? t(key) : t("internet.reason.unknown", { code: i.lastError });
+    const where = { webUrl: i.webUrl, publicIp: i.publicIp };
+    if (i.lastError === "address_failed") {
+      // Not reached: Connect said nothing.
+      return i.active ? t("internet.state.staleNotReached", where) : t("internet.state.notReached");
+    }
+    if (i.active) return i.lastError ? t("internet.state.stale", { ...where, reason }) : t("internet.state.active", where);
+    return i.lastError ? t("internet.state.refused", { reason }) : t("internet.state.pending");
+  };
+
   /** One plain-words line for a check result, "" when there is none. */
   const line = (kind: "outside" | "loopback", result: string) => {
     const key = `internet.${kind}.${result}`;
@@ -122,6 +139,11 @@ export default function InternetSection() {
               />
               <span id={`${switchId}-text`}>{i().enabled ? t("internet.on") : t("internet.off")}</span>
             </div>
+            <Show when={stateLine()}>
+              <p class="settings-note" role="status">
+                {stateLine()}
+              </p>
+            </Show>
             <p class="settings-note">{t("internet.intro")}</p>
             <Field
               label={t("internet.port")}

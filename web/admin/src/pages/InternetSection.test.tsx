@@ -185,6 +185,67 @@ describe("InternetSection", () => {
     await waitFor(() => expect(bodies["PUT /internet"]).toEqual({ enabled: false }));
   });
 
+  it("shows that Connect confirmed it, with the address and public IP", async () => {
+    internet = { ...baseInternet, enabled: true, port: 9443, active: true, webUrl: "https://abc.s.yomi.watch:9443" };
+    await start();
+    expect(await screen.findByText("Reachable at https://abc.s.yomi.watch:9443 (203.0.113.7).")).toBeTruthy();
+  });
+
+  it("shows Connect's refusal in plain words", async () => {
+    internet = { ...baseInternet, enabled: true, port: 8098, active: false, publicIp: "", lastError: "no_public_ip" };
+    await start();
+    expect(await screen.findByText("On, but Yomi Connect says: no public IPv4 address of your own (CGNAT or DS-Lite).")).toBeTruthy();
+  });
+
+  it("shows a failed update while the confirmed address stays", async () => {
+    internet = { ...baseInternet, enabled: true, port: 8098, active: true, lastError: "rate_limited" };
+    await start();
+    expect(
+      await screen.findByText(
+        "Reachable at https://abc.s.yomi.watch:8098 (203.0.113.7), but the last update failed. Yomi Connect says: too many updates; it tries again later.",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("says when Connect has not confirmed it yet or was not reached", async () => {
+    internet = { ...baseInternet, enabled: true, port: 8098, publicIp: "" };
+    await start();
+    expect(await screen.findByText("On, waiting for Yomi Connect to confirm it.")).toBeTruthy();
+    cleanup();
+    internet = { ...baseInternet, enabled: true, port: 8098, publicIp: "", lastError: "address_failed" };
+    await start();
+    expect(await screen.findByText("On, but Yomi Connect couldn't be reached yet. It tries again by itself.")).toBeTruthy();
+    cleanup();
+    internet = { ...baseInternet, enabled: true, port: 8098, active: true, lastError: "address_failed" };
+    await start();
+    expect(
+      await screen.findByText(
+        "Reachable at https://abc.s.yomi.watch:8098 (203.0.113.7), but Yomi Connect couldn't be reached for the last update. It tries again by itself.",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("never shows a raw key for an unknown code", async () => {
+    internet = { ...baseInternet, enabled: true, port: 8098, publicIp: "", lastError: "something_new" };
+    await start();
+    expect(await screen.findByText("On, but Yomi Connect says: something went wrong (something_new).")).toBeTruthy();
+  });
+
+  it("shows nothing about Connect while off", async () => {
+    internet = { ...baseInternet, lastError: "no_public_ip" };
+    await start();
+    await screen.findByRole("button", { name: "Check" });
+    expect(screen.queryByText(/Yomi Connect says/)).toBeNull();
+  });
+
+  it("shows the state in Dutch", async () => {
+    setLang("nl");
+    internet = { ...baseInternet, enabled: true, port: 8098, active: false, publicIp: "", lastError: "no_public_ip" };
+    window.history.replaceState(null, "", "/admin/settings");
+    render(() => <App />);
+    expect(await screen.findByText("Aan, maar Yomi Connect zegt: geen eigen publiek IPv4-adres (CGNAT of DS-Lite).")).toBeTruthy();
+  });
+
   it("shows internet_unavailable via its code", async () => {
     routes["PUT /internet"] = () => [409, { error: "x", code: "internet_unavailable", reason: "connect_unsupported" }];
     await start();
