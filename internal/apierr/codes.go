@@ -271,6 +271,8 @@ const (
 	CodeInvalidHardwareMode = "invalid_hardware_mode"
 	// CodeInvalidMaxTranscodes (400): maxTranscodes must be a whole number from 1 to 8 (or null).
 	CodeInvalidMaxTranscodes = "invalid_max_transcodes"
+	// CodeInvalidUploadSpeed (400): uploadMbps must be a whole number from 1 to 10000 (or 0/null to clear).
+	CodeInvalidUploadSpeed = "invalid_upload_speed"
 	// CodeHardwareTestUnavailable (503): hardware testing is not available.
 	CodeHardwareTestUnavailable = "hardware_test_unavailable"
 	// CodeHardwareTestTimeout (504): the hardware test took too long; the previous result stays.

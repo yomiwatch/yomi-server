@@ -286,6 +286,7 @@
   "errors.invalid_internet_port": "The external port must be a number from 1 to 65535 and can’t be the admin port.",
   "errors.invalid_hardware_mode": "Choose automatic or CPU.",
   "errors.invalid_max_transcodes": "Choose a number from 1 to 8.",
+  "errors.invalid_upload_speed": "Fill in a whole number of Mbit/s, from 1 to 10000.",
   "errors.hardware_test_unavailable": "Testing the hardware isn't available.",
   "errors.hardware_test_timeout": "The hardware test took too long. The previous result stays in use.",
   "overview.allGood": "Everything works",

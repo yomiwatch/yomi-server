@@ -113,6 +113,7 @@ export const apiCodes: string[] = [
   "invalid_internet_port",
   "invalid_hardware_mode",
   "invalid_max_transcodes",
+  "invalid_upload_speed",
   "hardware_test_unavailable",
   "hardware_test_timeout",
 ];

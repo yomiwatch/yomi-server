@@ -682,6 +682,8 @@ type settingsJSON struct {
 	MaxTranscodes       int    `json:"maxTranscodes"`       // effective limit
 	MaxTranscodesSource string `json:"maxTranscodesSource"` // "setting", "env" or "default"
 	TranscodeDir        string `json:"transcodeDir"`        // read-only
+	// UploadMbps is the home upload speed in Mbit/s (1 to 10000); 0 = not set.
+	UploadMbps int `json:"uploadMbps"`
 
 	OnboardingDone bool   `json:"onboardingDone"` // the web UI's first-run onboarding is finished
 	RatingCountry  string `json:"ratingCountry"`  // ISO 3166-1, see GET /rating-systems
@@ -695,6 +697,8 @@ const (
 	settingHardwareMode  = "hardware_mode"
 	settingAddressMode   = "address_mode"
 	settingMaxTranscodes = "max_transcodes"
+	// settingUploadMbps is the home upload speed in Mbit/s; no default.
+	settingUploadMbps = "upload_mbps"
 	// settingOnboardingDone is "true" once the web UI's onboarding is
 	// finished; migration v5 sets it for installs from before accounts.
 	settingOnboardingDone = "onboarding_done"
@@ -717,6 +721,15 @@ func (a *API) effectiveMaxTranscodes(ctx context.Context) (int, string) {
 	return defaultMaxTranscodes, "default"
 }
 
+// uploadMbps is the upload speed setting (1 to 10000), 0 when not set (or
+// unreadable): then there is no server budget.
+func (a *API) uploadMbps(ctx context.Context) int {
+	if n, err := strconv.Atoi(a.setting(ctx, settingUploadMbps)); err == nil && n >= 1 && n <= 10000 {
+		return n
+	}
+	return 0
+}
+
 func (a *API) currentSettings(r *http.Request) settingsJSON {
 	ctx := r.Context()
 	ad := a.address()
@@ -732,6 +745,7 @@ func (a *API) currentSettings(r *http.Request) settingsJSON {
 	}
 	s.MaxTranscodes, s.MaxTranscodesSource = a.effectiveMaxTranscodes(ctx)
 	s.TranscodeDir = a.cfg.TranscodeDir
+	s.UploadMbps = a.uploadMbps(ctx)
 	s.OnboardingDone = a.onboardingDone(ctx)
 	s.RatingCountry = a.ratingCountry(ctx)
 	s.MetadataLanguage = a.metadataLanguage(ctx)
@@ -765,6 +779,7 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 
 		HardwareMode  *string         `json:"hardwareMode"`
 		MaxTranscodes json.RawMessage `json:"maxTranscodes"` // absent: unchanged; null: clear
+		UploadMbps    json.RawMessage `json:"uploadMbps"`    // absent: unchanged; null or 0: clear
 
 		OnboardingDone *bool   `json:"onboardingDone"`
 		RatingCountry  *string `json:"ratingCountry"`
@@ -840,10 +855,23 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 	if b.OnboardingDone != nil {
 		set[settingOnboardingDone] = strconv.FormatBool(*b.OnboardingDone)
 	}
-	clearMax := false
+	var clearKeys []string
+	if b.UploadMbps != nil {
+		var n int
+		if string(b.UploadMbps) == "null" {
+			clearKeys = append(clearKeys, settingUploadMbps)
+		} else if err := json.Unmarshal(b.UploadMbps, &n); err != nil || n < 0 || n > 10000 {
+			writeError(w, http.StatusBadRequest, apierr.CodeInvalidUploadSpeed, "uploadMbps must be a whole number from 1 to 10000 (or 0/null to clear)")
+			return
+		} else if n == 0 {
+			clearKeys = append(clearKeys, settingUploadMbps)
+		} else {
+			set[settingUploadMbps] = strconv.Itoa(n)
+		}
+	}
 	if b.MaxTranscodes != nil {
 		if string(b.MaxTranscodes) == "null" {
-			clearMax = true
+			clearKeys = append(clearKeys, settingMaxTranscodes)
 		} else {
 			var n int
 			if err := json.Unmarshal(b.MaxTranscodes, &n); err != nil || n < 1 || n > 8 {
@@ -864,7 +892,7 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := a.storeSettings(r.Context(), set, clearMax); err != nil {
+	if err := a.storeSettings(r.Context(), set, clearKeys); err != nil {
 		if undo != nil {
 			undo()
 		}
@@ -893,9 +921,9 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, a.currentSettings(r))
 }
 
-// storeSettings writes set (and removes max_transcodes with clearMax) in
-// one transaction: all or nothing.
-func (a *API) storeSettings(ctx context.Context, set map[string]string, clearMax bool) error {
+// storeSettings writes set (and removes the keys in clear) in one
+// transaction: all or nothing.
+func (a *API) storeSettings(ctx context.Context, set map[string]string, clear []string) error {
 	tx, err := a.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -907,8 +935,8 @@ func (a *API) storeSettings(ctx context.Context, set map[string]string, clearMax
 			return err
 		}
 	}
-	if clearMax {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM settings WHERE key = ?`, settingMaxTranscodes); err != nil {
+	for _, k := range clear {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM settings WHERE key = ?`, k); err != nil {
 			return err
 		}
 	}

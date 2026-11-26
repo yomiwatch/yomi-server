@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"net/http"
 	"testing"
 
@@ -71,5 +72,58 @@ func TestHardwareModeCPU(t *testing.T) {
 	wantStatus(t, w, 200)
 	if got := e.player.lastCall(t).hw.Kind; got != "cpu" {
 		t.Fatalf("hardware kind = %q, want cpu", got)
+	}
+}
+
+func uploadMbpsOf(t *testing.T, e *env) int {
+	t.Helper()
+	return decodeBody[settingsJSON](t, e.adminDo("GET", "/settings", nil)).UploadMbps
+}
+
+func TestUploadSpeedNotSet(t *testing.T) {
+	e := newEnv(t)
+	if n := uploadMbpsOf(t, e); n != 0 {
+		t.Fatalf("uploadMbps = %d", n)
+	}
+	if n := e.api.uploadMbps(context.Background()); n != 0 {
+		t.Fatalf("getter = %d", n)
+	}
+}
+
+func TestUploadSpeedSetAndClear(t *testing.T) {
+	e := newEnv(t)
+	wantStatus(t, e.adminDo("PUT", "/settings", map[string]any{"uploadMbps": 25}), 200)
+	if n := uploadMbpsOf(t, e); n != 25 {
+		t.Fatalf("after set = %d", n)
+	}
+	if n := e.api.uploadMbps(context.Background()); n != 25 {
+		t.Fatalf("getter = %d", n)
+	}
+	wantStatus(t, e.adminDo("PUT", "/settings", map[string]any{}), 200)
+	if n := uploadMbpsOf(t, e); n != 25 {
+		t.Fatalf("absent changed it: %d", n)
+	}
+	wantStatus(t, e.adminDo("PUT", "/settings", map[string]any{"uploadMbps": nil}), 200)
+	if n := uploadMbpsOf(t, e); n != 0 {
+		t.Fatalf("after null = %d", n)
+	}
+	wantStatus(t, e.adminDo("PUT", "/settings", map[string]any{"uploadMbps": 10000}), 200)
+	wantStatus(t, e.adminDo("PUT", "/settings", map[string]any{"uploadMbps": 0}), 200)
+	if n := uploadMbpsOf(t, e); n != 0 {
+		t.Fatalf("after 0 = %d", n)
+	}
+}
+
+func TestUploadSpeedInvalid(t *testing.T) {
+	e := newEnv(t)
+	wantStatus(t, e.adminDo("PUT", "/settings", map[string]any{"uploadMbps": 25}), 200)
+	for _, v := range []any{-1, 10001, 2.5, "25"} {
+		w := e.adminDo("PUT", "/settings", map[string]any{"uploadMbps": v, "serverName": "Changed"})
+		wantStatus(t, w, http.StatusBadRequest)
+		wantError(t, w, "invalid_upload_speed")
+	}
+	s := decodeBody[settingsJSON](t, e.adminDo("GET", "/settings", nil))
+	if s.UploadMbps != 25 || s.ServerName == "Changed" {
+		t.Fatalf("something was stored: %+v", s)
 	}
 }
