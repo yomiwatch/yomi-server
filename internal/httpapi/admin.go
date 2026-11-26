@@ -36,8 +36,8 @@ const (
 // Against CSRF: SameSite=Strict, and every changing request must have
 // Content-Type: application/json (a form on another site cannot send that
 // without a preflight). Against DNS rebinding: only known Host values (see
-// allowedAdminHost). X-Forwarded-For never counts here; limits apply per
-// connection address.
+// allowedAdminHost). Only local client addresses are served (lanOnly, 403
+// admin_lan_only); X-Forwarded-For counts only from a trusted proxy.
 func (a *API) AdminHandler() http.Handler {
 	mux := http.NewServeMux()
 	open := func(h http.HandlerFunc) http.Handler { return h }
@@ -135,7 +135,7 @@ func (a *API) AdminHandler() http.Handler {
 	}
 	mux.HandleFunc("GET /{$}", toUI)
 	mux.HandleFunc("GET /admin", toUI)
-	return a.logSlow(a.checkHost(requireJSONForChanges(mux)))
+	return a.logSlow(a.lanOnly(a.checkHost(requireJSONForChanges(mux))))
 }
 
 // allowedAdminHost: an IP address, a name without a dot (localhost, or a

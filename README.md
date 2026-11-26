@@ -139,6 +139,10 @@ setting to change. The TV port only opens once an address is chosen: if it is ta
 that moment, choosing the address in the admin screen fails live with `409 tv_port_in_use`
 and nothing changes; once an address is set, a taken TV port is fatal at startup.
 
+The admin port answers only local addresses: loopback, private ranges, link-local and
+100.64.0.0/10 (Tailscale). Any other client gets `403 admin_lan_only`, also when it is
+forwarded by a trusted proxy (`YOMI_TRUSTED_PROXIES`).
+
 - **Bridge network:** change the *host* port in the container settings (the *TV API* and
   *Admin* port entries); keep the container ports as they are.
 - **Host network (the default):** set the `YOMI_HTTP_PORT` (admin screen) and
@@ -1063,6 +1067,7 @@ Admin API:
 
 | Code | Status | Meaning |
 |------|--------|---------|
+| `admin_lan_only` | 403 | the admin port only answers local addresses (loopback, private, link-local, 100.64.0.0/10 for Tailscale); the client's address is public |
 | `host_not_allowed` | 403 | unknown `Host` on the admin port or the TV port (DNS rebinding protection); use the server's IP address or `YOMI_ADMIN_HOSTS` |
 | `admin_unauthorized` | 401 | not signed in as administrator |
 | `password_unchanged` | 400 | the new password is the same as the current one |

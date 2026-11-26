@@ -57,6 +57,7 @@ export const apiCodes: string[] = [
   "invalid_binding",
   "address_not_set",
   "host_not_allowed",
+  "admin_lan_only",
   "admin_unauthorized",
   "password_unchanged",
   "already_set_up",

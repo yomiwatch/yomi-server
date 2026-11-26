@@ -210,6 +210,7 @@
   "errors.invitation_invalid": "Deze uitnodiging is niet meer geldig.",
   "errors.password_link_invalid": "Deze wachtwoordlink is niet meer geldig.",
   "errors.wrong_address": "Dit adres is alleen voor de tv's. Open Yomi via het webadres van de server.",
+  "errors.admin_lan_only": "Het beheerscherm is alleen bereikbaar vanuit het thuisnetwerk.",
   "errors.host_not_allowed": "Dit adres mag niet voor het beheerscherm. Open het via het eigen adres van de server.",
   "errors.json_required": "De server begreep het verzoek niet.",
   "errors.admin_unauthorized": "Je bent niet (meer) ingelogd. Log opnieuw in.",

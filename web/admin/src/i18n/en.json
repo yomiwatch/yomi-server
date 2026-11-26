@@ -210,6 +210,7 @@
   "errors.invitation_invalid": "This invitation is no longer valid.",
   "errors.password_link_invalid": "This password link is no longer valid.",
   "errors.wrong_address": "This address is only for the TVs. Open Yomi via the server's web address.",
+  "errors.admin_lan_only": "The admin pages are only available from the home network.",
   "errors.host_not_allowed": "This address isn't allowed for the admin pages. Open them via the server's own address.",
   "errors.json_required": "The server didn't understand the request.",
   "errors.admin_unauthorized": "You're not signed in (anymore). Sign in again.",

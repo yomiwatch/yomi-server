@@ -140,6 +140,8 @@ const (
 
 	// CodeHostNotAllowed (403): unknown Host for the admin API or the TV API (DNS rebinding protection).
 	CodeHostNotAllowed = "host_not_allowed"
+	// CodeAdminLANOnly (403): the admin screen only answers local addresses (home network, VPN); this client's address is public.
+	CodeAdminLANOnly = "admin_lan_only"
 	// CodeAdminUnauthorized (401): not signed in as administrator.
 	CodeAdminUnauthorized = "admin_unauthorized"
 	// CodePasswordUnchanged (400): the new password is the same as the current one.

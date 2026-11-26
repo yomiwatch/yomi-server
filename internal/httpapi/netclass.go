@@ -1,0 +1,50 @@
+package httpapi
+
+import (
+	"net/http"
+	"net/netip"
+
+	"github.com/yomiwatch/yomi-server/internal/apierr"
+)
+
+// cgnat is 100.64.0.0/10, the carrier-grade NAT range. It counts as local
+// here because Tailscale hands out addresses from it.
+var cgnat = netip.MustParsePrefix("100.64.0.0/10")
+
+// localAddr reports whether ip is a local address: loopback, private
+// (10/8, 172.16/12, 192.168/16, fc00::/7), link-local (169.254/16,
+// fe80::/10) or CGNAT (100.64/10). An IPv4 address inside IPv6 is unwrapped
+// first. The zero address is not local.
+func localAddr(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	if !ip.IsValid() {
+		return false
+	}
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || cgnat.Contains(ip)
+}
+
+// localClient reports whether s (an address as text) is local; text that is
+// not an address is not.
+func localClient(s string) bool {
+	ip, err := netip.ParseAddr(s)
+	return err == nil && localAddr(ip)
+}
+
+// lanOnly answers 403 admin_lan_only unless the admin client's address
+// (adminClientIP: the connection, or X-Forwarded-For behind a trusted
+// proxy) is local.
+func (a *API) lanOnly(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !localClient(a.adminClientIP(r)) {
+			writeError(w, http.StatusForbidden, apierr.CodeAdminLANOnly, "the admin screen is only available from the home network")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// isRemote reports a viewer outside the home (part 5: quality by upload
+// speed). Hairpinned requests arrive with a LAN source and count as local.
+func (a *API) isRemote(r *http.Request) bool {
+	return !localClient(a.tvClientIP(r))
+}
