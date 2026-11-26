@@ -1,5 +1,5 @@
 // Yomi Connect's own pages in Chromium, under their production CSP: the
-// pairing page of a QR code (/k/K7MQ2F), the entry page (/go)
+// pairing page of a QR code (/p/K7MQ2F), the entry page (/go)
 // and the remember pass's refusal for a server Connect does not know
 // (/remember, 400 with a "Back" button). pages.js must run (the server list
 // from localStorage, the address form, the iPhone hint only on an iPhone)
@@ -126,14 +126,14 @@ async function remember(page: Page, url: string, name: string): Promise<void> {
 
 const home = "https://thuis.example";
 
-test("the pairing page of a QR code (/k/K7MQ2F)", async ({ page }) => {
+test("the pairing page of a QR code (/p/K7MQ2F)", async ({ page }) => {
   const problems = await watch(page);
   await remember(page, home, "Thuis");
   // The address form leads to the server's /koppelen: answered here, nothing goes out.
   const server = (r: Route) => r.fulfill({ contentType: "text/html", body: "<!doctype html><title>server</title>" });
   await page.route(`${home}/**`, server);
   await page.route("https://ander.example:8098/**", server);
-  const res = await page.goto(`${base}/k/K7MQ2F`);
+  const res = await page.goto(`${base}/p/K7MQ2F`);
   expect(res?.status()).toBe(200);
   expect(res?.headers()["content-security-policy"]).toContain("script-src 'self'");
   await expect(page.locator(".code")).toHaveAttribute("aria-label", "K7MQ2F");
@@ -161,7 +161,7 @@ test("the pairing page shows the iPhone hint on an iPhone", async ({ browser }) 
   const context = await browser.newContext({ userAgent, viewport, deviceScaleFactor, isMobile, hasTouch });
   const page = await context.newPage();
   const problems = await watch(page);
-  await page.goto(`${base}/k/K7MQ2F`);
+  await page.goto(`${base}/p/K7MQ2F`);
   await expect(page.locator("#iphone-hint")).toBeVisible();
   expect(problems()).toEqual([]);
   await context.close();

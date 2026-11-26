@@ -47,7 +47,7 @@ export function PairCard(props: { initialCode?: string; fromQr?: boolean; onPair
     ),
   );
 
-  /** Text typed or pasted into box `i`: a whole code (also a /k/ URL) fills every box, else characters from `i` on. */
+  /** Text typed or pasted into box `i`: a whole code (also a /p/ URL) fills every box, else characters from `i` on. */
   function put(i: number, text: string, el: HTMLInputElement) {
     const whole = codeFromScan(text);
     if (whole) {
@@ -78,7 +78,7 @@ export function PairCard(props: { initialCode?: string; fromQr?: boolean; onPair
   function onPaste(i: number, e: ClipboardEvent & { currentTarget: HTMLInputElement }) {
     e.preventDefault();
     const text = e.clipboardData?.getData("text") ?? "";
-    // Something that is neither a code nor a /k/ URL fills nothing.
+    // Something that is neither a code nor a /p/ URL fills nothing.
     if (codeFromScan(text) || /^[\s\w-]*$/.test(text)) put(i, text, e.currentTarget);
   }
 

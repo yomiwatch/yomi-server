@@ -18,7 +18,7 @@ describe("Scanner", () => {
   it("fills the code and stops the camera", async () => {
     const cam = camera();
     const onCode = vi.fn();
-    const detector = async (): Promise<Detect> => async () => ["https://connect.yomi.watch/k/K7MQ2F"];
+    const detector = async (): Promise<Detect> => async () => ["https://connect.yomi.watch/p/K7MQ2F"];
     render(() => <Scanner onCode={onCode} onClose={() => {}} getUserMedia={cam.getUserMedia} detector={detector} />);
     await waitFor(() => expect(onCode).toHaveBeenCalledExactlyOnceWith("K7MQ2F"));
     expect(cam.getUserMedia).toHaveBeenCalledWith({ video: { facingMode: { ideal: "environment" } }, audio: false });

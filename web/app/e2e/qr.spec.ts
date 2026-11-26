@@ -27,9 +27,9 @@ function tvQrSvg(text: string): string {
 
 const scannerDir = dirname(createRequire(import.meta.url).resolve("qr-scanner/package.json"));
 
-test("the TV's pairing QR code decodes to its /k/ link", async ({ page }) => {
+test("the TV's pairing QR code decodes to its /p/ link", async ({ page }) => {
   const text = pairUrl("https://connect.yomi.watch", "K7MQ2F");
-  expect(text).toBe("https://connect.yomi.watch/k/K7MQ2F");
+  expect(text).toBe("https://connect.yomi.watch/p/K7MQ2F");
 
   // qr-scanner (ES module) and its worker, served from a page of their own.
   await page.route(`${ORIGIN}/**`, (route) => {

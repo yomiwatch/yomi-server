@@ -135,7 +135,7 @@ Inside their own household a managing user can, for users **without** "Mag beher
 ### Self-pairing and the TV QR code
 
 - TV pairing screen ("Koppelen"): code + **QR code** + "Scan met je telefoon · met de camera of in Yomi". The text now points to *Apparaten › Tv koppelen* in Yomi.
-- The QR code encodes a Yomi Connect URL with the code, e.g. `https://connect.yomi.watch/k/K7MQ2F` (exact path is the builder's). Reason: an unpaired TV does not know its server, so the QR cannot point at it.
+- The QR code encodes a Yomi Connect URL with the code, e.g. `https://connect.yomi.watch/p/K7MQ2F` (exact path is the builder's). Reason: an unpaired TV does not know its server, so the QR cannot point at it.
 - **Route 1, in Yomi** ("Mobiel · QR-code scannen in Yomi"): *Apparaten › Tv koppelen › QR-code scannen* opens the camera (`getUserMedia` + `BarcodeDetector`, with a small JS fallback where `BarcodeDetector` is missing, e.g. iOS Safari); it reads the code from the URL and fills it in.
 - **Route 2, camera app** ("Mobiel · QR via camera-app"): the Connect page shows the code and the servers this browser used before (stored in that browser's `localStorage` on the Connect origin), plus a field for another address. Choosing one forwards to `<server>/…/koppelen?code=K7MQ2F`; the user logs in if needed and presses **Koppelen**. Connect stores no accounts.
 - **Claiming**: the server claims the code with Yomi Connect as today (`POST /v1/pair/claim`), with the household of the user and, for a profile-only user, `locked_profile_id`. The local-code flow (address typed on the TV) works the same: the user enters the server's local code in the web version.
@@ -201,7 +201,7 @@ What is decided: the play decision takes a maximum bitrate (the v1 design planne
 
 ## Left to the builder
 
-- Table/column/route names, schema version number, exact URLs (`/uitnodiging/…`, `/koppelen?code=`, Connect's `/k/…`).
+- Table/column/route names, schema version number, exact URLs (`/uitnodiging/…`, `/koppelen?code=`, Connect's `/p/…`).
 - Default library selection for a new library and lifetime of password links.
 - Whether the cast button is hidden until casting works or shown disabled.
 - How long "Niet nu" hides the home-screen sheet.

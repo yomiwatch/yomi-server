@@ -8,11 +8,11 @@ describe("createDetector", () => {
   it("uses BarcodeDetector when it reads QR codes", async () => {
     class BD {
       static getSupportedFormats = async () => ["qr_code", "ean_13"];
-      detect = async () => [{ rawValue: "https://connect.yomi.watch/k/K7MQ2F" }];
+      detect = async () => [{ rawValue: "https://connect.yomi.watch/p/K7MQ2F" }];
     }
     const load = vi.fn();
     const detect = await createDetector({ BarcodeDetector: BD } as unknown as typeof globalThis, load);
-    expect(await detect(video)).toEqual(["https://connect.yomi.watch/k/K7MQ2F"]);
+    expect(await detect(video)).toEqual(["https://connect.yomi.watch/p/K7MQ2F"]);
     expect(load).not.toHaveBeenCalled();
   });
 
@@ -37,7 +37,7 @@ describe("createDetector", () => {
 
 describe("scanLoop", () => {
   it("stops at the first Yomi code", () => {
-    const results = [[], ["WIFI:x"], ["https://x.test/k/K7MQ2F"]];
+    const results = [[], ["WIFI:x"], ["https://x.test/p/K7MQ2F"]];
     const detect = vi.fn(async () => results.shift() ?? []);
     const onCode = vi.fn();
     const onForeign = vi.fn();

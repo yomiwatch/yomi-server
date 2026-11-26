@@ -4,21 +4,21 @@ Collected when part 4 finished (2026-11-26). Deploy notes, the real-device check
 
 ## Before deploying
 
-- **Deploy order: Yomi Connect, then the server, then the TV app.** The QR's `/k/` pages must exist before any TV shows the QR.
-  - Connect: deploy the binary (`deploy/deploy.sh`), then re-run `deploy/setup-vps.sh` for the Caddyfile (`log_skip` for `/k/*` and `/remember*`).
+- **Deploy order: Yomi Connect, then the server, then the TV app.** The QR's `/p/` pages must exist before any TV shows the QR.
+  - Connect: deploy the binary (`deploy/deploy.sh`), then re-run `deploy/setup-vps.sh` for the Caddyfile (`log_skip` for `/p/*` and `/remember*`).
   - **Website menu (yomi.watch, outside this project): Inloggen → `https://connect.yomi.watch/`** (D1).
-  - Check: `curl -sI https://connect.yomi.watch/k/K7MQ2F` → 200 with the CSP; `curl -sI https://connect.yomi.watch/` → 302 to `/go`; `journalctl -u caddy` shows no `/k/` lines.
+  - Check: `curl -sI https://connect.yomi.watch/p/K7MQ2F` → 200 with the CSP; `curl -sI https://connect.yomi.watch/` → 302 to `/go`; `journalctl -u caddy` shows no `/p/` lines.
 - Connect's `GET /` is now a 302 to `/go` (it used to be a JSON 404). Check that no uptime monitor or script expects the old answer.
 - Owners with a custom URL: their reverse proxy must pass `/api/v1/connect-proof` through to Yomi for requests from Connect, or Connect never verifies the custom URL.
 - **Upgrade servers before TVs.** A new TV's QR opens `<server>/koppelen`; against a friend's server that has not upgraded to part 4 that page does not exist (dead page). The deploy order covers the owner's own server; tell friends to upgrade their server first.
-- Custom URLs are not remembered by the remember pass yet: `GET /web/server` gives a `rememberUrl` only in Connect mode (fix wave, I1). A custom-URL server is not added to the Connect list after sign-in; its users type the address once on the `/k/` page or use the in-app scanner.
+- Custom URLs are not remembered by the remember pass yet: `GET /web/server` gives a `rememberUrl` only in Connect mode (fix wave, I1). A custom-URL server is not added to the Connect list after sign-in; its users type the address once on the `/p/` page or use the in-app scanner.
 
 ## Real-device checklist
 
 Not automated; the owner does these.
 
-- [ ] **TV:** the pairing screen shows the QR; the phone camera (iPhone and Android) opens `connect.yomi.watch/k/<code>`; **from 2–3 m** the QR scans.
-- [ ] **Camera-app route:** on a phone that signed in once before (Safari/Chrome, not the installed app), the `/k/` page lists the server with its name and "{address} · laatst gebruikt" on the first row; choosing it signs in if needed and lands on the card with the code; Koppelen (no password) pairs the TV within seconds. On a fresh phone the address field works. On iPhone the home-screen hint shows.
+- [ ] **TV:** the pairing screen shows the QR; the phone camera (iPhone and Android) opens `connect.yomi.watch/p/<code>`; **from 2–3 m** the QR scans.
+- [ ] **Camera-app route:** on a phone that signed in once before (Safari/Chrome, not the installed app), the `/p/` page lists the server with its name and "{address} · laatst gebruikt" on the first row; choosing it signs in if needed and lands on the card with the code; Koppelen (no password) pairs the TV within seconds. On a fresh phone the address field works. On iPhone the home-screen hint shows.
 - [ ] **In-app scanner:** in Chrome on Android (native detector) and in Safari and the installed app on iPhone (**the qr-scanner fallback, under the server's real CSP**: the automated tests did not cover this), Apparaten › QR-code scannen reads the TV's code; denying the camera shows the message.
 - [ ] **Pairing card:** the line "Koppel alleen een tv die nu voor je staat." shows near Koppelen, both with a typed code and with a code from the QR.
 - [ ] **Locked TV:** pair as a profile-only user with a PIN profile → the TV starts on the PIN screen, Back asks to exit, the menu's profile circle cannot be chosen; restart the TV → PIN again. Without a PIN it starts at home.

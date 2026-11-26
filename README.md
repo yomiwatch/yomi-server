@@ -313,7 +313,7 @@ Users pair their own TVs, without an administrator and without a password:
   The *Paired devices* list then shows the TV with *Unpair*. Only a household manager can lock
   or unlock TVs (the profile select).
 - **The QR code.** The TV's pairing screen also shows a QR code of
-  `https://connect.yomi.watch/k/<code>`. A phone camera opens Yomi Connect's pairing page,
+  `https://connect.yomi.watch/p/<code>`. A phone camera opens Yomi Connect's pairing page,
   which lists the servers this browser has used before. Choosing one, or typing its address,
   opens `<server>/koppelen?code=<code>`. That lands on the pairing card with the code filled in
   (after signing in, when needed). *Scan QR code* on the card reads the code with the camera
@@ -330,7 +330,7 @@ without a password. The TV, a plain `fetch` client there, then sees only that pr
 After *Unpair*, its device token gets `401`. `qr.spec.ts` renders the TV's QR code (the shared
 generator `yomi-tv/src/core/qr.ts`) in Chromium and decodes it with `qr-scanner`.
 `connect.spec.ts` builds and starts the sibling `yomi-connect` checkout (or `YOMI_CONNECT_DIR`)
-with in-memory DNS on a local port. It then opens `/k/K7MQ2F`, `/go` and a refused
+with in-memory DNS on a local port. It then opens `/p/K7MQ2F`, `/go` and a refused
 `/remember` under their CSP, and fails on any console error or CSP violation. It is skipped
 without that checkout or without `go`.
 

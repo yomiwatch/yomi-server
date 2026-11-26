@@ -82,7 +82,7 @@ describe("pair a TV", () => {
     expect(pair.disabled).toBe(false);
 
     await user.click(boxes()[3]);
-    await user.paste("https://connect.yomi.watch/k/ABC234");
+    await user.paste("https://connect.yomi.watch/p/ABC234");
     expect(codeValue()).toBe("ABC234");
 
     // Typing fills box by box; a letter outside the alphabet (O) is skipped.
