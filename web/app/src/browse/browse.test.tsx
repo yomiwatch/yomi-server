@@ -1,0 +1,135 @@
+import { cleanup, screen, waitFor, within } from "@solidjs/testing-library";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Detail, Item } from "@core/api/types";
+import { anna, bob, item, json, mountApp, type Call } from "./test-server";
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const episode = (id: number, season: number, n: number, over: Partial<Item> = {}): Item =>
+  item(id, { kind: "episode", title: `Aflevering-${n}`, season, episode: n, seriesTitle: "Ringen", parentId: 100 + season, ...over });
+
+describe("home", () => {
+  it("sends the profile token", async () => {
+    const calls = mountApp("/", (c) => (c.path === "/api/v1/home" ? { continueWatching: [], recentlyAdded: [item(1)] } : undefined));
+    await screen.findByRole("link", { name: "Titel 1" });
+    expect(calls.find((c) => c.path === "/api/v1/home")?.authorization).toBe("Bearer ys_1");
+  });
+
+  it("banner continues the first continue-watching item", async () => {
+    const resume = item(5, { progress: { positionS: 600, durationS: 2040, watched: false } });
+    mountApp("/", (c) =>
+      c.path === "/api/v1/home" ? { continueWatching: [resume, item(6)], recentlyAdded: [item(7)] } : undefined,
+    );
+    const link = await screen.findByRole("link", { name: "Continue · 24 min left" });
+    expect(link.getAttribute("href")).toBe("/kijken/5?t=600");
+    expect(screen.getByRole("link", { name: "More info" }).getAttribute("href")).toBe("/titel/5");
+  });
+
+  it("a 401 unauthorized on home goes to the profile choice", async () => {
+    mountApp("/", (c) => (c.path === "/api/v1/home" ? json(401, { code: "unauthorized" }) : undefined), { profiles: [anna, bob] });
+    await screen.findByRole("heading", { name: "Who's watching?" });
+    await waitFor(() => expect(window.location.pathname).toBe("/profielen"));
+  });
+});
+
+describe("films", () => {
+  it("asks for the first 60 recent movies", async () => {
+    const calls = mountApp("/films", (c) => (c.path.startsWith("/api/v1/items?") ? { total: 1, items: [item(3)] } : undefined));
+    await screen.findByRole("link", { name: "Titel 3" });
+    expect(calls.some((c) => c.path === "/api/v1/items?kind=movie&filter=all&sort=recent&offset=0&limit=60")).toBe(true);
+  });
+});
+
+describe("search", () => {
+  it("aborts the previous request", async () => {
+    const user = userEvent.setup();
+    const seen: Call[] = [];
+    mountApp("/zoeken", (c) => {
+      if (!c.path.startsWith("/api/v1/search")) return undefined;
+      seen.push(c);
+      return new Promise<never>(() => {}); // never answers
+    });
+    const field = await screen.findAllByRole("searchbox", { name: "Search" });
+    await user.type(field[0], "a");
+    await waitFor(() => expect(seen).toHaveLength(1));
+    expect(seen[0].path).toBe("/api/v1/search?q=a");
+    await user.type(field[0], "b");
+    await waitFor(() => expect(seen).toHaveLength(2));
+    expect(seen[1].path).toBe("/api/v1/search?q=ab");
+    expect(seen[0].signal?.aborted).toBe(true);
+    expect(seen[1].signal?.aborted).toBe(false);
+  });
+
+  it("an empty query asks for nothing", async () => {
+    const calls = mountApp("/zoeken", () => undefined);
+    await screen.findAllByRole("searchbox", { name: "Search" });
+    await new Promise((r) => setTimeout(r, 350));
+    expect(calls.some((c) => c.path.startsWith("/api/v1/search"))).toBe(false);
+  });
+});
+
+describe("detail", () => {
+  const series: Detail = {
+    ...item(9, { kind: "series", title: "Ringen", year: 2022, overview: "Een verhaal." }),
+    seasonCount: 2,
+    seasons: [item(101, { kind: "season", title: "Seizoen 1", season: 1 }), item(102, { kind: "season", title: "Seizoen 2", season: 2 })],
+    nextEpisode: episode(23, 2, 3, { progress: { positionS: 300, durationS: 3000, watched: false } }),
+  };
+
+  function server(extra?: (c: Call) => unknown) {
+    return (c: Call) => {
+      if (c.path === "/api/v1/items/9") return series;
+      if (c.path === "/api/v1/items/101") return { ...series.seasons![0], episodes: [episode(21, 1, 1), episode(22, 1, 2)] };
+      if (c.path === "/api/v1/items/102")
+        return { ...series.seasons![1], episodes: [episode(23, 2, 3, { progress: { positionS: 300, durationS: 3000, watched: false } }), episode(24, 2, 4)] };
+      return extra?.(c);
+    };
+  }
+
+  it("series detail lists the episodes of the chosen season and resumes the right episode", async () => {
+    const user = userEvent.setup();
+    mountApp("/titel/9", server());
+    const resume = await screen.findByRole("link", { name: "S2 · E3 continue watching" });
+    expect(resume.getAttribute("href")).toBe("/kijken/23?t=300");
+    // the season of the next episode is open
+    expect(screen.getByRole("tab", { name: "Season 2", selected: true })).toBeTruthy();
+    const list = await screen.findByRole("list", { name: "Episodes" });
+    const eps = within(list).getAllByRole("link");
+    expect(eps).toHaveLength(2);
+    expect(eps[0].getAttribute("href")).toBe("/kijken/23?t=300");
+    expect(eps[0].textContent).toContain("3. Aflevering-3");
+    expect(eps[0].textContent).toContain("45 min left");
+    await user.click(screen.getByRole("tab", { name: "Season 1" }));
+    await waitFor(() => expect(within(screen.getByRole("list", { name: "Episodes" })).getAllByRole("link")[0].getAttribute("href")).toBe("/kijken/21?t=0"));
+  });
+
+  it("favourite toggle sends PUT then DELETE", async () => {
+    const user = userEvent.setup();
+    const calls = mountApp("/titel/9", server((c) => (c.path === "/api/v1/favorites/9" ? json(204, null) : undefined)));
+    await user.click(await screen.findByRole("button", { name: "Add to favorites" }));
+    await user.click(await screen.findByRole("button", { name: "Remove from favorites" }));
+    await screen.findByRole("button", { name: "Add to favorites" });
+    const fav = calls.filter((c) => c.path === "/api/v1/favorites/9").map((c) => c.method);
+    expect(fav).toEqual(["PUT", "DELETE"]);
+  });
+
+  it("an unavailable title shows the message, not an error page", async () => {
+    mountApp("/titel/77", (c) => (c.path === "/api/v1/items/77" ? json(404, { code: "item_not_found" }) : undefined));
+    expect((await screen.findByRole("alert")).textContent).toBe("This title isn't available");
+    expect(screen.getByRole("link", { name: "Back to home" }).getAttribute("href")).toBe("/");
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
+  it("a movie resumes where it stopped", async () => {
+    mountApp("/titel/4", (c) =>
+      c.path === "/api/v1/items/4" ? { ...item(4, { progress: { positionS: 90.7, durationS: 3600, watched: false } }), durationS: 3600 } : undefined,
+    );
+    const link = await screen.findByRole("link", { name: "Continue watching" });
+    expect(link.getAttribute("href")).toBe("/kijken/4?t=90");
+    expect(screen.getByRole("link", { name: "Play from start" }).getAttribute("href")).toBe("/kijken/4?t=0");
+  });
+});

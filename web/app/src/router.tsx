@@ -5,7 +5,13 @@ import { createEffect, createMemo, Match, Switch, type JSX } from "solid-js";
 import { ApiError } from "@core/api/errors";
 import { createStorage, type KeyValueStore } from "@core/storage";
 import { errorText, t } from "./i18n";
+import Detail from "./browse/Detail";
+import Favorites from "./browse/Favorites";
+import Grid from "./browse/Grid";
+import Home from "./browse/Home";
+import Search from "./browse/Search";
 import Profiles from "./pages/Profiles";
+import Shell from "./shell/Shell";
 import SignIn from "./pages/SignIn";
 import { AFTER_LOGIN_KEY, useSession, type Status } from "./state/session";
 
@@ -84,12 +90,14 @@ export function AppRouter(): JSX.Element {
       <Route path="/uitnodiging/:token" component={placeholder("uitnodiging")} />
       <Route path="/wachtwoord/:token" component={placeholder("wachtwoord")} />
       <Route path="/profielen" component={Profiles} />
-      <Route path="/" component={placeholder("home")} />
-      <Route path="/films" component={placeholder("films")} />
-      <Route path="/series" component={placeholder("series")} />
-      <Route path="/favorieten" component={placeholder("favorieten")} />
-      <Route path="/zoeken" component={placeholder("zoeken")} />
-      <Route path="/titel/:id" component={placeholder("titel")} />
+      <Route component={Shell}>
+        <Route path="/" component={Home} />
+        <Route path="/films" component={() => <Grid kind="movie" />} />
+        <Route path="/series" component={() => <Grid kind="series" />} />
+        <Route path="/favorieten" component={Favorites} />
+        <Route path="/zoeken" component={Search} />
+        <Route path="/titel/:id" component={Detail} />
+      </Route>
       <Route path="/kijken/:id" component={placeholder("kijken")} />
       <Route path="/account" component={placeholder("account")} />
       <Route path="/account/apparaten" component={placeholder("apparaten")} />

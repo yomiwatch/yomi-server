@@ -1,0 +1,212 @@
+/* The frame around the signed-in pages. Mobile is max-width 767px (bottom tab
+   bar), desktop above (top menu). No inline styles (CSP). */
+
+.shell {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+
+.shell-top {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 32px;
+  min-height: 64px;
+  padding: env(safe-area-inset-top) max(32px, env(safe-area-inset-right)) 0 max(32px, env(safe-area-inset-left));
+  background: rgba(11, 13, 16, 0.92);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--line);
+}
+.shell-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  color: var(--text);
+  text-decoration: none;
+}
+.shell-mark {
+  width: 30px;
+  height: 30px;
+}
+.shell-name {
+  font-size: 18px;
+  font-weight: 700;
+}
+.shell-menu {
+  display: flex;
+  gap: 4px;
+}
+.menu-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 8px;
+  color: var(--text-secondary);
+  font-size: 15px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.menu-link:hover,
+.menu-link.active {
+  color: var(--text);
+}
+.menu-link.active {
+  box-shadow: inset 0 -3px 0 var(--accent);
+  border-radius: 0;
+}
+.shell-tools {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.shell-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 14px;
+  border: 2px solid var(--line);
+  border-radius: 22px;
+  color: var(--text-secondary);
+}
+.shell-search:focus-within {
+  border-color: var(--accent);
+}
+.shell-search input {
+  width: 200px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 15px;
+  outline: none;
+}
+.shell-profile-link {
+  display: none;
+}
+
+.avatar-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+}
+.avatar-button:focus-visible,
+.menu-link:focus-visible,
+.tab-link:focus-visible,
+.shell-brand:focus-visible,
+.shell-profile-link:focus-visible,
+.menu-pop a:focus-visible,
+.menu-pop button:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 2px;
+}
+.profile-menu {
+  position: relative;
+}
+.menu-pop {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  min-width: 220px;
+  margin: 0;
+  padding: 8px;
+  list-style: none;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
+}
+.menu-pop a,
+.menu-pop button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 15px;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+.menu-pop a:hover,
+.menu-pop button:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.shell-main {
+  flex: 1;
+  min-width: 0;
+}
+.shell-tabs {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  .shell-top {
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 56px;
+    padding-left: max(16px, env(safe-area-inset-left));
+    padding-right: max(16px, env(safe-area-inset-right));
+  }
+  .shell-menu,
+  .shell-tools {
+    display: none;
+  }
+  .shell-profile-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+  }
+  .shell-main {
+    padding-bottom: calc(68px + env(safe-area-inset-bottom));
+  }
+  .shell-tabs {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 20;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    padding: 6px max(8px, env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+    background: rgba(11, 13, 16, 0.96);
+    border-top: 1px solid var(--line);
+  }
+  .tab-link {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    min-height: 52px;
+    color: var(--text-secondary);
+    font-size: 11px;
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .tab-link.active {
+    color: var(--accent);
+  }
+}

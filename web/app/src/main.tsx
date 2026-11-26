@@ -4,6 +4,8 @@ import "@fontsource/inter/latin-400.css";
 import "@fontsource/inter/latin-600.css";
 import "./theme.css";
 import "./ui/ui.css";
+import "./shell/shell.css";
+import "./browse/browse.css";
 import { createTvApi } from "@core/api/tv";
 import { browserCapsEnv, detectCapabilities } from "@core/caps/detect";
 import { createStorage } from "@core/storage";

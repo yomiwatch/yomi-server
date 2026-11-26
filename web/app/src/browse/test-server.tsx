@@ -1,0 +1,83 @@
+// Test helper: mounts the app signed in with a chosen profile (token ys_1) and
+// answers the browse routes from `handler`. Used by shell.test and browse.test.
+import { render } from "@solidjs/testing-library";
+import { vi } from "vitest";
+import { createTvApi } from "@core/api/tv";
+import type { Item, Profile } from "@core/api/types";
+import { createStorage } from "@core/storage";
+import App from "../App";
+import { createWebApi } from "../api/web";
+import { createWebSession } from "../state/session";
+
+export const anna: Profile = { id: 1, name: "Anna", color: "green", hasPin: false };
+export const bob: Profile = { id: 2, name: "Bob", color: "blue", hasPin: false };
+
+export interface Call {
+  path: string;
+  method: string;
+  authorization: string | null;
+  signal: AbortSignal | null | undefined;
+}
+
+export type Handler = (call: Call) => unknown | Promise<unknown>;
+
+export function json(status: number, body: unknown): Response {
+  return new Response(body === null ? null : JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+export function item(id: number, over: Partial<Item> = {}): Item {
+  return {
+    id,
+    kind: "movie",
+    title: `Titel ${id}`,
+    addedAt: 0,
+    images: { poster: `/img/${id}/poster`, backdrop: `/img/${id}/backdrop`, logo: "", still: "" },
+    favorite: false,
+    ...over,
+  };
+}
+
+/** `handler` returns a Response, or any value (sent as 200 JSON); undefined answers 404. */
+export function mountApp(path: string, handler: Handler, opts: { profiles?: Profile[]; canManage?: boolean } = {}) {
+  sessionStorage.clear();
+  window.history.pushState({}, "", path);
+  const profiles = opts.profiles ?? [anna];
+  const calls: Call[] = [];
+  vi.stubGlobal("scrollTo", () => {});
+  vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+    const url = String(input);
+    const headers = new Headers(init?.headers);
+    const call: Call = {
+      path: url,
+      method: init?.method ?? "GET",
+      authorization: headers.get("Authorization"),
+      signal: init?.signal,
+    };
+    calls.push(call);
+    if (url === "/api/v1/web/me")
+      return json(200, {
+        user: { id: 8, username: "familie", householdId: 1, profileId: null, canManage: opts.canManage ?? false },
+        household: { id: 1, name: "Jansen" },
+        profile: null,
+      });
+    if (url === "/api/v1/server") return json(200, { name: "Thuisserver", version: "1", profiles });
+    if (url === "/api/v1/capabilities") return json(204, null);
+    const select = /^\/api\/v1\/profiles\/(\d+)\/select$/.exec(url);
+    if (select) return json(200, { sessionToken: `ys_${select[1]}` });
+    const out = await handler(call);
+    if (out instanceof Response) return out;
+    return out === undefined ? json(404, { code: "not_found" }) : json(200, out);
+  });
+  const session = createWebSession({
+    web: createWebApi(),
+    makeTv: createTvApi,
+    tabStore: createStorage(() => sessionStorage),
+    detectCaps: async () => ({ video: ["h264"], audio: ["aac"], hdr10: false, hlg: false, dolbyVision: false, maxWidth: 1920 }),
+  });
+  void session.start();
+  render(() => <App session={session} />);
+  return calls;
+}

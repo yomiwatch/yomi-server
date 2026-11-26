@@ -1,0 +1,176 @@
+// The frame around every page of a signed-in profile: desktop top menu, mobile
+// top bar and tab bar, the profile menu.
+import { A, useLocation, useNavigate } from "@solidjs/router";
+import { createEffect, createSignal, createUniqueId, on, onCleanup, Show, type JSX, type ParentProps } from "solid-js";
+import { t } from "../i18n";
+import { useSession } from "../state/session";
+import { Avatar } from "../ui/Avatar";
+import { Mark } from "../ui/Mark";
+
+const ICONS = {
+  home: "M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z",
+  movies: "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM7 4v16M17 4v16",
+  series: "M5 6h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2zM8 2l4 4 4-4",
+  search: "M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14zM20 20l-4-4",
+  favorites: "M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z",
+};
+
+const SECTIONS = [
+  { href: "/", key: "nav.home", icon: ICONS.home, end: true, desktop: true },
+  { href: "/films", key: "nav.movies", icon: ICONS.movies, end: false, desktop: true },
+  { href: "/series", key: "nav.series", icon: ICONS.series, end: false, desktop: true },
+  { href: "/zoeken", key: "nav.search", icon: ICONS.search, end: false, desktop: false },
+  { href: "/favorieten", key: "nav.favorites", icon: ICONS.favorites, end: false, desktop: true },
+];
+
+export default function Shell(props: ParentProps): JSX.Element {
+  const session = useSession();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const profile = () => session.profile();
+
+  // The search field follows the term on the search page and is empty elsewhere.
+  const onSearchPage = () => location.pathname === "/zoeken";
+  const term = () => (onSearchPage() ? (new URLSearchParams(location.search).get("q") ?? "") : "");
+  function search(value: string) {
+    navigate(value ? `/zoeken?q=${encodeURIComponent(value)}` : "/zoeken", { replace: onSearchPage() });
+  }
+
+  return (
+    <Show when={profile()}>
+      {(p) => (
+        <div class="shell">
+          <header class="shell-top">
+            <A class="shell-brand" href="/" aria-label="Yomi">
+              <Mark class="shell-mark" />
+              <span class="shell-name">Yomi</span>
+            </A>
+            <nav class="shell-menu" aria-label={t("shell.menu")}>
+              <DesktopLinks />
+            </nav>
+            <div class="shell-tools">
+              <label class="shell-search">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d={ICONS.search} />
+                </svg>
+                <input
+                  type="search"
+                  aria-label={t("shell.search")}
+                  placeholder={t("shell.search")}
+                  autocomplete="off"
+                  value={term()}
+                  onInput={(e) => search(e.currentTarget.value)}
+                />
+              </label>
+              <ProfileMenu name={p().name} color={p().color} />
+            </div>
+            <A class="shell-profile-link" href="/account" aria-label={t("shell.profileLink", { name: p().name })}>
+              <Avatar name={p().name} color={p().color} size="s" />
+            </A>
+          </header>
+          <main class="shell-main" id="main">
+            {props.children}
+          </main>
+          <nav class="shell-tabs" aria-label={t("shell.tabs")}>
+            {SECTIONS.map((s) => (
+              <A href={s.href} end={s.end} class="tab-link">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d={s.icon} />
+                </svg>
+                <span>{t(s.key)}</span>
+              </A>
+            ))}
+          </nav>
+        </div>
+      )}
+    </Show>
+  );
+}
+
+/** The desktop menu links (no Search: that is the field). */
+function DesktopLinks(): JSX.Element {
+  return (
+    <>
+      {SECTIONS.filter((s) => s.desktop).map((s) => (
+        <A href={s.href} end={s.end} class="menu-link">
+          {t(s.key)}
+        </A>
+      ))}
+    </>
+  );
+}
+
+/** The avatar button and its list of links. Closes on Escape, an outside click and navigation. */
+function ProfileMenu(props: { name: string; color: string }): JSX.Element {
+  const session = useSession();
+  const location = useLocation();
+  const [open, setOpen] = createSignal(false);
+  const id = createUniqueId();
+  let root: HTMLDivElement | undefined;
+  let button: HTMLButtonElement | undefined;
+
+  createEffect(on(() => location.pathname, () => setOpen(false), { defer: true }));
+  createEffect(() => {
+    if (!open()) return;
+    const outside = (e: Event) => {
+      if (root && !root.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", outside);
+    onCleanup(() => document.removeEventListener("pointerdown", outside));
+  });
+
+  function onKeyDown(e: KeyboardEvent) {
+    if (e.key === "Escape" && open()) {
+      setOpen(false);
+      button?.focus();
+    }
+  }
+  const several = () => (session.server()?.profiles.length ?? 0) > 1;
+
+  return (
+    <div class="profile-menu" ref={root} onKeyDown={onKeyDown}>
+      <button
+        type="button"
+        class="avatar-button"
+        ref={button}
+        aria-label={t("shell.profileMenu", { name: props.name })}
+        aria-haspopup="true"
+        aria-expanded={open()}
+        aria-controls={id}
+        onClick={() => setOpen(!open())}
+      >
+        <Avatar name={props.name} color={props.color} size="s" />
+      </button>
+      <Show when={open()}>
+        <ul class="menu-pop" id={id}>
+          <li>
+            <A href="/account">{t("shell.account")}</A>
+          </li>
+          <li>
+            <A href="/account/apparaten">{t("shell.devices")}</A>
+          </li>
+          <Show when={session.me()?.user.canManage}>
+            <li>
+              <A href="/account/huishouden">{t("shell.household")}</A>
+            </li>
+          </Show>
+          <li>
+            <A href="/account/wachtwoord">{t("shell.password")}</A>
+          </li>
+          <Show when={several()}>
+            <li>
+              <button type="button" onClick={() => session.switchProfile()}>
+                {t("shell.otherProfile")}
+              </button>
+            </li>
+          </Show>
+          <li>
+            <button type="button" onClick={() => void session.signOut()}>
+              {t("common.signOut")}
+            </button>
+          </li>
+        </ul>
+      </Show>
+    </div>
+  );
+}
