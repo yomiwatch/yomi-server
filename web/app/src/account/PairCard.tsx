@@ -172,6 +172,8 @@ export function PairCard(props: { initialCode?: string; fromQr?: boolean; onPair
           {t("pair.submit")}
         </Button>
       </form>
+      {/* Against pairing links sent by someone else (I3): no password, so this line. */}
+      <p class="pair-warning">{t("pair.inFront")}</p>
       <Show
         when={ownProfile()}
         fallback={

@@ -222,6 +222,7 @@
   "pair.code": "Pairing code",
   "pair.char": "Character {n}",
   "pair.submit": "Pair",
+  "pair.inFront": "Only pair a TV that is in front of you right now.",
   "pair.household": "The TV joins the household {household} and shows all its profiles.",
   "pair.locked": "This TV will be locked to your profile {name}.",
   "pair.lockedPin": " It asks for your PIN when it starts.",

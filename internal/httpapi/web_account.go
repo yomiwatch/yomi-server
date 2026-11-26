@@ -90,10 +90,13 @@ func (a *API) webConfirmPassword(w http.ResponseWriter, r *http.Request) {
 
 // webServer: GET /web/server → {name, rememberUrl}, for the sign-in page.
 // rememberUrl is Yomi Connect's page that remembers this server in the
-// browser, "" while the server is not registered at Connect.
+// browser: only in Connect mode with a hostname there. Not in custom-URL
+// mode (Connect accepts a custom URL only after its proof, so the pass
+// would end on Connect's 400 page) nor unset mode (Connect never knows IP
+// or .local origins).
 func (a *API) webServer(w http.ResponseWriter, r *http.Request) {
 	remember := ""
-	if a.cfg.Connect != nil && a.cfg.Connect.Hostname() != "" {
+	if a.address().mode == AddressConnect && a.cfg.Connect != nil && a.cfg.Connect.Hostname() != "" {
 		remember = strings.TrimRight(a.cfg.ConnectURL, "/") + "/onthoud"
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"name": a.serverName(r.Context()), "rememberUrl": remember})

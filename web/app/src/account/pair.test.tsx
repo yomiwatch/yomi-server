@@ -142,6 +142,43 @@ describe("pair a TV", () => {
     expect(screen.getByText("Philips OLED woonkamer").closest("li")?.textContent).not.toContain("Paired");
   });
 
+  it("warns to pair only a TV in front of you, typed or from the QR", async () => {
+    mountApp("/account/apparaten", server(() => [living]).handler, stored);
+    expect(await screen.findByText("Only pair a TV that is in front of you right now.")).toBeTruthy();
+    cleanup();
+    mountApp("/koppelen?code=k7mq2f", server(() => [living]).handler, stored);
+    await waitFor(() => expect(codeValue()).toBe("K7MQ2F"));
+    expect(screen.getByText("Only pair a TV that is in front of you right now.")).toBeTruthy();
+  });
+
+  it("marks no row when the claim finishes before the list ever loaded", async () => {
+    const user = userEvent.setup();
+    let release!: () => void;
+    const loaded = new Promise<void>((r) => (release = r));
+    const fresh = device(5, { name: "Philips tv" });
+    const s = server(
+      () => [living, fresh],
+      (c) => {
+        if (c.path === "/api/v1/web/devices/claim" && c.method === "POST") return { source: "local" };
+        return undefined;
+      },
+    );
+    const handler: Handler = async (c) => {
+      if (c.path === "/api/v1/web/devices" && c.method === "GET") await loaded;
+      return s.handler(c);
+    };
+    mountApp("/account/apparaten?code=K7MQ2F", handler, stored);
+    await waitFor(() => expect(codeValue()).toBe("K7MQ2F"));
+    await user.click(screen.getByRole("button", { name: "Pair" }));
+    await screen.findByRole("status");
+    release();
+    const old = (await screen.findByText("Philips OLED woonkamer")).closest("li") as HTMLElement;
+    await screen.findByText("Philips tv");
+    await new Promise((r) => setTimeout(r, 50));
+    expect(old.textContent).not.toContain("Paired");
+    expect(screen.getByText("Philips tv").closest("li")?.textContent).not.toContain("Paired");
+  });
+
   it("a user unpairs a TV they paired", async () => {
     const user = userEvent.setup();
     let gone = false;

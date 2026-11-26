@@ -33,7 +33,12 @@ export default function Devices(): JSX.Element {
       session.handleAuthError(e);
       throw e;
     });
-  const [devices, { refetch }] = createResource(() => guarded(session.web.devices()).then((r) => r.devices));
+  // The last list that loaded: the snapshot "before the claim" comes from it,
+  // never from a list still loading (which would mark an old TV as new).
+  let loaded: WebDevice[] | undefined;
+  const [devices, { refetch }] = createResource(() =>
+    guarded(session.web.devices()).then((r) => (loaded = r.devices)),
+  );
   // The profile names for the lock select: only a manager has TVs to lock.
   const [household] = createResource(
     // Reading an errored resource throws, so only look at a loaded list.
@@ -68,10 +73,17 @@ export default function Devices(): JSX.Element {
     for (const id of timers) clearTimeout(id);
   });
 
-  /** Refetches until a TV shows up that was not in the list before the claim. */
+  /**
+   * Refetches until a TV shows up that was not in the last loaded list. With
+   * no list loaded yet there is nothing to compare: one refetch, no mark.
+   */
   function watchForNewTv() {
     const mine = ++polling;
-    const before = new Set((devices.state === "ready" ? (devices() ?? []) : []).filter((d) => d.kind === "tv").map((d) => d.id));
+    if (!loaded) {
+      void refetch();
+      return;
+    }
+    const before = new Set(loaded.filter((d) => d.kind === "tv").map((d) => d.id));
     const started = Date.now();
     const tick = async () => {
       if (mine !== polling) return;

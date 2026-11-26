@@ -245,7 +245,9 @@ func (s *Store) List(ctx context.Context, householdID int64) ([]User, error) {
 
 // SetBinding changes the household, profile and manage flag of user id.
 // When any of them changes the user's sessions and browser devices are
-// deleted (RevokeAll), so no session keeps the old access.
+// deleted (RevokeAll), so no session keeps the old access. When the
+// household or profile changes, the user's unused claimed pairing codes go
+// too, so a pending claim cannot land a TV in the household they left.
 func (s *Store) SetBinding(ctx context.Context, id int64, b Binding) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -272,6 +274,11 @@ func (s *Store) SetBinding(ctx context.Context, id int64, b Binding) error {
 	}
 	if cur != b {
 		if err := revokeAll(ctx, tx, id); err != nil {
+			return err
+		}
+	}
+	if cur.HouseholdID != b.HouseholdID || cur.ProfileID != b.ProfileID {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM pairing_codes WHERE claimed_by_user_id = ? AND used = 0`, id); err != nil {
 			return err
 		}
 	}

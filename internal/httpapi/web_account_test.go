@@ -256,27 +256,40 @@ func TestLockDeviceProfileOtherHousehold404(t *testing.T) {
 	wantError(t, w, "profile_not_found")
 }
 
+// TestWebServerRememberURL: only Connect mode gets a remember URL. Connect
+// accepts a custom URL only after its proof and never knows IP or .local
+// origins, so custom and unset mode get "" (no 400 page after sign-in).
 func TestWebServerRememberURL(t *testing.T) {
 	for _, c := range []struct {
-		hostless bool
-		want     string
-	}{{false, "https://connect.yomi.watch/onthoud"}, {true, ""}} {
+		name      string
+		mode      string
+		custom    string
+		noConnect bool
+		want      string
+	}{
+		{name: "connect", mode: AddressConnect, want: "https://connect.yomi.watch/onthoud"},
+		{name: "custom", mode: AddressCustom, custom: "https://yomi.example.com", want: ""},
+		{name: "unset", mode: AddressUnset, want: ""},
+		{name: "no connect", noConnect: true, want: ""},
+	} {
 		e := newEnv(t, func(cfg *Config) {
 			cfg.ConnectURL = "https://connect.yomi.watch/"
-			if c.hostless { // a custom URL, not registered at Connect
-				cfg.AddressMode, cfg.CustomURL = AddressCustom, "https://yomi.example.com"
+			if c.mode != "" {
+				cfg.AddressMode, cfg.CustomURL = c.mode, c.custom
+			}
+			if c.noConnect {
+				cfg.Connect = nil
 			}
 		})
-		e.connect.hostless = c.hostless
 		var opts []reqOpt
-		if c.hostless {
+		if c.custom != "" {
 			opts = append(opts, withHost("yomi.example.com"))
 		}
 		w := e.webDo("GET", "/server", nil, opts...)
 		wantStatus(t, w, http.StatusOK)
 		got := decodeBody[map[string]string](t, w)
 		if got["rememberUrl"] != c.want || got["name"] == "" {
-			t.Fatalf("hostless %v: server = %v, want rememberUrl %q", c.hostless, got, c.want)
+			t.Fatalf("%s: server = %v, want rememberUrl %q", c.name, got, c.want)
 		}
 	}
 }

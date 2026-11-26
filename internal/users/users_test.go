@@ -465,3 +465,38 @@ func TestRevokeOthersRemovesTheirBrowserDevices(t *testing.T) {
 		t.Fatalf("devices left = %v, want the TV %d and the kept browser %d", ids, tv, d1)
 	}
 }
+
+// A pending claim of a user whose household or profile changes is deleted,
+// so it cannot land a TV in the household they left; used codes stay, and
+// a manage-only change keeps the claim.
+func TestBindingChangeDeletesPendingClaims(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		bind func(e *env, u User) Binding
+		want int
+	}{
+		{"household", func(e *env, u User) Binding { return Binding{HouseholdID: e.household(t, "B")} }, 0},
+		{"profile", func(e *env, u User) Binding {
+			return Binding{HouseholdID: u.HouseholdID, ProfileID: e.profile(t, u.HouseholdID, "p")}
+		}, 0},
+		{"manage only", func(e *env, u User) Binding { return Binding{HouseholdID: u.HouseholdID, CanManage: true} }, 1},
+	} {
+		e, u, _, _ := bindingFixture(t)
+		other := e.newUser(t, "bert", u.HouseholdID, 0, false)
+		if _, err := e.d.Exec(`INSERT INTO pairing_codes(code, source, expires_at, approved, household_id, claimed_by_user_id, used)
+			VALUES('AAAAAA','connect',9999999999,1,?,?,0), ('BBBBBB','connect',9999999999,1,?,?,1), ('CCCCCC','connect',9999999999,1,?,?,0)`,
+			u.HouseholdID, u.ID, u.HouseholdID, u.ID, u.HouseholdID, other.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.s.SetBinding(context.Background(), u.ID, c.bind(e, u)); err != nil {
+			t.Fatal(err)
+		}
+		var pending, used, others int
+		e.d.QueryRow(`SELECT COUNT(*) FROM pairing_codes WHERE code = 'AAAAAA'`).Scan(&pending)
+		e.d.QueryRow(`SELECT COUNT(*) FROM pairing_codes WHERE code = 'BBBBBB'`).Scan(&used)
+		e.d.QueryRow(`SELECT COUNT(*) FROM pairing_codes WHERE code = 'CCCCCC'`).Scan(&others)
+		if pending != c.want || used != 1 || others != 1 {
+			t.Fatalf("%s: pending %d (want %d), used %d, others %d", c.name, pending, c.want, used, others)
+		}
+	}
+}

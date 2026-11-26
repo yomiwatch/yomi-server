@@ -222,6 +222,7 @@
   "pair.code": "Koppelcode",
   "pair.char": "Teken {n}",
   "pair.submit": "Koppelen",
+  "pair.inFront": "Koppel alleen een tv die nu voor je staat.",
   "pair.household": "De tv komt in het huishouden {household} en toont alle profielen daarvan.",
   "pair.locked": "Deze tv wordt vastgezet op je profiel {name}.",
   "pair.lockedPin": " Bij het starten vraagt hij je pincode.",

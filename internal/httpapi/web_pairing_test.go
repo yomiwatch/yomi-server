@@ -276,13 +276,33 @@ func TestClaimedCodeDiesWithUser(t *testing.T) {
 	wantError(t, w, "invalid_pairing_code")
 }
 
-func TestClaimKeepsClaimedProfile(t *testing.T) {
-	f := newPairFixture(t)
-	code := f.e.requestCode()
-	wantSource(t, f.e.claim(f.e.webCookie("piet"), code), "local")
-	wantStatus(t, f.e.adminDo("PUT", "/users/"+itoa(f.p.ID), map[string]any{"householdId": f.a, "profileId": f.sanne, "canManage": false}), http.StatusOK)
-	if tv := f.e.exchanged(code); tv.locked.Int64 != f.tom {
-		t.Fatalf("device locked to %v, want Tom (%d)", tv.locked, f.tom)
+// A pending claim of a user whose household or profile changes dies (fix
+// wave), whether the admin or a manager changes it: the TV can neither join
+// the household they left nor end up unlocked (it was a profile-only claim).
+func TestClaimDiesOnRebind(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		rebind func(f *pairFixture) *httptest.ResponseRecorder
+	}{
+		{"admin moves household", func(f *pairFixture) *httptest.ResponseRecorder {
+			return f.e.adminDo("PUT", "/users/"+itoa(f.p.ID), map[string]any{"householdId": f.b, "profileId": nil, "canManage": false})
+		}},
+		{"admin changes profile", func(f *pairFixture) *httptest.ResponseRecorder {
+			return f.e.adminDo("PUT", "/users/"+itoa(f.p.ID), map[string]any{"householdId": f.a, "profileId": f.sanne, "canManage": false})
+		}},
+		{"manager changes profile", func(f *pairFixture) *httptest.ResponseRecorder {
+			return f.e.webDo("PUT", "/household/users/"+itoa(f.p.ID), map[string]any{"profileId": nil}, withCookie(f.e.confirmedCookie("mark")))
+		}},
+	} {
+		f := newPairFixture(t)
+		code := f.e.requestCode()
+		wantSource(t, f.e.claim(f.e.webCookie("piet"), code), "local")
+		if w := c.rebind(f); w.Code/100 != 2 {
+			t.Fatalf("%s: rebind status %d (%s)", c.name, w.Code, w.Body)
+		}
+		w := f.e.exchangeCode(code)
+		wantStatus(t, w, http.StatusBadRequest)
+		wantError(t, w, "invalid_pairing_code")
 	}
 }
 
