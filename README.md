@@ -447,7 +447,7 @@ after a restart and while Yomi Connect is not reachable or refuses an update for
 Settings shows whether Connect confirmed it. Only when Connect reports `no_public_ip` does
 the address go back to the TV port.
 
-### Kijkers buiten huis (viewers outside the home)
+### Viewers outside the home
 
 At home nothing changes: TVs and browsers on the home network (and VPN, Tailscale, and a
 router that loops back with the server's own public IP as the source) get the original as
@@ -800,7 +800,7 @@ counts as signed out.
 | `GET /search?q=` | session | search by title `{items}` |
 | `GET /favorites`, `PUT/DELETE /favorites/{id}` | session | favourites (movies and series) |
 | `PUT /progress/{itemId}` `{positionS, durationS, sessionId?}` | session | progress (watched from 90 %); with `sessionId` also a keepalive for that session |
-| `POST /play` `{itemId, startSeconds, audioIndex, subtitleIndex, bandwidthKbps}` | session | starts an HLS session → `{sessionId, playlistUrl, startSeconds, actualStartSeconds, durationS, decision, subtitles}`; `actualStartSeconds` is where the stream really starts, in title time (see below); `bandwidthKbps` (optional whole number) is the viewer's measured speed in kbit/s, only used outside the home (see [Kijkers buiten huis](#kijkers-buiten-huis-viewers-outside-the-home)) |
+| `POST /play` `{itemId, startSeconds, audioIndex, subtitleIndex, bandwidthKbps}` | session | starts an HLS session → `{sessionId, playlistUrl, startSeconds, actualStartSeconds, durationS, decision, subtitles}`; `actualStartSeconds` is where the stream really starts, in title time (see below); `bandwidthKbps` (optional whole number) is the viewer's measured speed in kbit/s, only used outside the home (see [Viewers outside the home](#viewers-outside-the-home)) |
 | `POST /play/{session}/failed` `{stage: "video"\|"audio"}` | session | playback failed (omit `stage` = both); 204, or 409 if there is no heavier step |
 | `POST /play/{session}/keepalive` | session | keep the session alive (204, 404 if it has already stopped) |
 | `DELETE /play/{session}` | session | stop the session |
@@ -884,7 +884,7 @@ session (of any profile), and requests of one device start one after the other.
 
 `POST /play` returns `503` (`transcoder_busy`) with too many video transcodes or more than
 8 running sessions in total (outside the home also when the remote video transcodes already
-take all slots but one, see [Kijkers buiten huis](#kijkers-buiten-huis-viewers-outside-the-home)), `507`
+take all slots but one, see [Viewers outside the home](#viewers-outside-the-home)), `507`
 (`transcode_dir_full`) if the transcode folder has less than 2 GiB free, `502`
 (`ffmpeg_failed`) if ffmpeg exited with an error, and `502` (`stream_not_ready`) if ffmpeg
 did not deliver a playlist within 15 s; the app may simply try again then. Only when
