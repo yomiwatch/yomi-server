@@ -154,7 +154,8 @@ func BuildArgs(path string, d Decision, startS float64, hwInfo hw.Hardware, outD
 // videoFilter returns the filter chain for a video transcode in two parts:
 // pre (scaling in software, tone mapping in software) and post (pixel
 // format, upload to the hardware and possibly tone mapping on the
-// hardware). A subtitle is burned in between the two.
+// hardware). A subtitle is burned in between the two; a limited burn-in
+// scales at the start of post instead of in pre.
 func videoFilter(d Decision, hwInfo hw.Hardware, burnIn bool) (pre, post string) {
 	var p, q []string
 	hdr := d.SourceHDR != ""
@@ -162,12 +163,19 @@ func videoFilter(d Decision, hwInfo hw.Hardware, burnIn bool) (pre, post string)
 	// tonemap_vaapi/vpp_qsv are aimed at PQ; HLG and burn-in go through the CPU.
 	hwTonemap := hdr && hwKind && hwInfo.Tonemap && !burnIn && d.SourceHDR != "hlg"
 	if d.VideoKbps > 0 {
-		// Limited (C5): scale into the step's box for every encoder kind;
-		// frames are still in system memory here (before hwupload). Only
-		// when the source is larger than the box, so it never upscales.
+		// Limited (C5): scale into the step's box for every encoder kind,
+		// in software (before hwupload). Only when the source is larger than
+		// the box, so it never upscales. With burn-in the scale comes after
+		// the overlay: overlay does not resize the subtitle, whose canvas is
+		// the source size, so overlaying on a scaled frame would clip it.
 		if d.BoxWidth > 0 && d.BoxHeight > 0 && (d.SourceWidth > d.BoxWidth || d.SourceHeight > d.BoxHeight) {
-			p = append(p, "scale=w="+strconv.Itoa(d.BoxWidth)+":h="+strconv.Itoa(d.BoxHeight)+
-				":force_original_aspect_ratio=decrease:force_divisible_by=2")
+			sc := "scale=w=" + strconv.Itoa(d.BoxWidth) + ":h=" + strconv.Itoa(d.BoxHeight) +
+				":force_original_aspect_ratio=decrease:force_divisible_by=2"
+			if burnIn {
+				q = append(q, sc)
+			} else {
+				p = append(p, sc)
+			}
 		}
 	} else if !hwKind && hwInfo.Kind != "nvenc" && d.SourceWidth > 1920 {
 		p = append(p, "scale=1920:-2")
