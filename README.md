@@ -121,8 +121,10 @@ the web version is opened at `http://localhost:<TV port>/`, a secure context, so
 keeps the `Secure` session cookie). `smoke.spec.ts` accepts an invitation into a new household,
 adds profiles, chooses one with a PIN, plays the test video, checks that a reload keeps the
 profile and a new browser asks for the PIN again, and signs out, with any console error or CSP
-violation failing it; `a11y.spec.ts` checks the main pages with axe at 1280 and 390 px wide.
-Both are skipped when `go`, `ffmpeg` or `ffprobe` is missing.
+violation failing it, and then pairs a TV as a profile-only user (see
+[Pairing from the web version](#pairing-from-the-web-version)); `a11y.spec.ts` checks the main
+pages with axe at 1280 and 390 px wide. Both are skipped when `go`, `ffmpeg` or `ffprobe` is
+missing. `qr.spec.ts` and `connect.spec.ts` are described there too.
 
 For now the web version lives at the server's own address (the TV port, `/`), so it only works
 inside the home network: phones and laptops on the same network open it there (the address is
@@ -299,6 +301,38 @@ before.
 
 You remove a paired device with *Unpair* on the *Devices* page
 (`DELETE /admin/api/v1/devices/{id}`).
+
+### Pairing from the web version
+
+Users pair their own TVs, without an administrator and without a password:
+
+- **Typing the code.** In the web version, *Account → Devices* (`/account/apparaten`) has a
+  *Pair a TV* card with six boxes for the code (`POST /api/v1/web/devices/claim`). The TV
+  joins the user's household. For a user who has a single profile, the TV is locked to that
+  profile; the card says so, and also that the TV asks for the PIN when the profile has one.
+  The *Paired devices* list then shows the TV with *Unpair*. Only a household manager can lock
+  or unlock TVs (the profile select).
+- **The QR code.** The TV's pairing screen also shows a QR code of
+  `https://connect.yomi.watch/k/<code>`. A phone camera opens Yomi Connect's pairing page,
+  which lists the servers this browser has used before. Choosing one, or typing its address,
+  opens `<server>/koppelen?code=<code>`. That lands on the pairing card with the code filled in
+  (after signing in, when needed). *Scan QR code* on the card reads the code with the camera
+  inside the web version (the browser's `BarcodeDetector`, or else the `qr-scanner` library).
+- **Remembering the server.** After a fresh sign-in, a server registered at Yomi Connect
+  passes once through Connect's `/onthoud`. That page stores the server in this browser's
+  storage at Connect only, so the pairing page and `/naar-je-server` can list it later.
+  Connect only accepts servers it knows; for any other address it shows a refusal page with
+  a *Back* button. A server without Connect skips this step (`rememberUrl` is `""`).
+
+In `web/app/e2e`, `smoke.spec.ts` also walks through this path against the real server. A
+profile-only user opens `/koppelen?code=…` while signed out, signs in, and pairs the TV
+without a password. The TV, a plain `fetch` client there, then sees only that profile, locked.
+After *Unpair*, its device token gets `401`. `qr.spec.ts` renders the TV's QR code (the shared
+generator `yomi-tv/src/core/qr.ts`) in Chromium and decodes it with `qr-scanner`.
+`connect.spec.ts` builds and starts the sibling `yomi-connect` checkout (or `YOMI_CONNECT_DIR`)
+with in-memory DNS on a local port. It then opens `/k/K7MQ2F`, `/naar-je-server` and a refused
+`/onthoud` under their CSP, and fails on any console error or CSP violation. It is skipped
+without that checkout or without `go`.
 
 ## Custom URL
 

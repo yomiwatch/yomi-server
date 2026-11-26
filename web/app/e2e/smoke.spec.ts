@@ -6,10 +6,16 @@
 // PIN again, a wrong current password is refused without signing out, and
 // signing out leads to /inloggen. Any console error, page error or CSP
 // violation fails it.
+//
+// Self-pairing (part 4): a profile-only user pairs a TV from its QR link
+// (/koppelen?code=…) without a password; the TV is locked to their profile,
+// and unpairing it ends the TV's device token.
 import { expect, test, type Page } from "@playwright/test";
 import { watchPage } from "../../admin/e2e/console";
 import { skipReason } from "../../admin/e2e/server";
 import { acceptInvitation, addProfile, enterPin, startWebServer, type WebServer } from "./setup";
+
+const json = { "Content-Type": "application/json" };
 
 const reason = skipReason();
 test.skip(reason !== undefined, reason ?? "");
@@ -136,6 +142,111 @@ test("invitation, profiles with a PIN, playing, and signing out", async ({ brows
   await expect(page).toHaveURL(/\/inloggen$/);
   await expect(page.getByRole("heading", { level: 1, name: "Sign in" })).toBeVisible();
 
+  expect(problems(), "console errors, page errors or CSP violations").toEqual([]);
+  await context.close();
+});
+
+test("a profile-only user pairs a TV from its QR link, locked to their profile, and unpairs it", async ({ browser }) => {
+  // The administrator makes household "Familie Jansen" with profiles Tom (PIN 1234)
+  // and Sanne, and invites a user for Tom only.
+  const household = (await (await web.admin("POST", "/households", { name: "Familie Jansen", libraryIds: [web.libraryId] })).json()) as {
+    id: number;
+  };
+  const tom = (await (await web.admin("POST", "/profiles", { name: "Tom", householdId: household.id, pin: "1234" })).json()) as { id: number };
+  await web.admin("POST", "/profiles", { name: "Sanne", householdId: household.id });
+  const inv = (await (
+    await web.admin("POST", "/invitations", {
+      label: "Tom",
+      householdId: household.id,
+      profileId: tom.id,
+      canManage: false,
+      libraryIds: [],
+    })
+  ).json()) as { url: string };
+  const token = /\/uitnodiging\/([^/?#]+)$/.exec(inv.url)?.[1];
+  expect(token, `the invitation link ends with its token: ${inv.url}`).toBeTruthy();
+  const password = "toms-own-password";
+  const accepted = await fetch(`${web.server.tvAPI}/web/invitations/${token}/accept`, {
+    method: "POST",
+    headers: json,
+    body: JSON.stringify({ username: "tom", password }),
+  });
+  expect(accepted.ok, `accepting the invitation: ${accepted.status}`).toBe(true);
+
+  // The test server is not registered at Connect: no remember pass after signing in.
+  const info = (await (await fetch(`${web.server.tvAPI}/web/server`)).json()) as { rememberUrl: string };
+  expect(info.rememberUrl, "rememberUrl without Connect").toBe("");
+
+  // The TV (a plain fetch client) asks for a local code.
+  const requested = await fetch(`${web.server.tvAPI}/devices/request`, {
+    method: "POST",
+    headers: json,
+    body: JSON.stringify({ deviceName: "Woonkamer" }),
+  });
+  expect(requested.status, "POST /devices/request").toBe(200);
+  const { code } = (await requested.json()) as { code: string };
+  expect(code).toMatch(/^[A-Z0-9]{6}$/);
+
+  // Tom opens the QR link signed out, signs in and lands on the pairing card with the code filled in.
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const problems = await watchPage(page);
+  const origin = new URL(web.server.webURL).origin;
+  const elsewhere: string[] = [];
+  page.on("framenavigated", (f) => {
+    if (f === page.mainFrame() && new URL(f.url()).origin !== origin) elsewhere.push(f.url());
+  });
+  await page.goto(web.url(`koppelen?code=${code}`));
+  await expect(page).toHaveURL(/\/inloggen$/);
+  await page.getByLabel("Username").fill("tom");
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(/\/account\/apparaten$/);
+  await expect(page.getByRole("heading", { level: 2, name: "Pair a TV" })).toBeVisible();
+  await expect(page.getByText("Code taken from the QR code")).toBeVisible();
+  const boxes = page.getByRole("group", { name: "Pairing code" }).getByRole("textbox");
+  await expect(boxes).toHaveCount(6);
+  for (let i = 0; i < 6; i++) await expect(boxes.nth(i)).toHaveValue(code[i]);
+  await expect(page.getByText("This TV will be locked to your profile Tom. It asks for your PIN when it starts.")).toBeVisible();
+
+  // Pair: no password is asked.
+  await page.getByRole("button", { name: "Pair", exact: true }).click();
+  await expect(page.getByRole("status")).toHaveText("The TV is paired. It will start Yomi in a moment.");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  // The TV exchanges its code and sees only Tom, locked.
+  const exchanged = await fetch(`${web.server.tvAPI}/devices/exchange`, {
+    method: "POST",
+    headers: json,
+    body: JSON.stringify({ code, deviceName: "Woonkamer" }),
+  });
+  expect(exchanged.status, "POST /devices/exchange").toBe(200);
+  const { deviceToken } = (await exchanged.json()) as { deviceToken: string };
+  const serverInfo = () => fetch(`${web.server.tvAPI}/server`, { headers: { Authorization: `Bearer ${deviceToken}` } });
+  const tv = await serverInfo();
+  expect(tv.status, "GET /server with the device token").toBe(200);
+  const seen = (await tv.json()) as { profiles: { id: number; name: string }[]; lockedProfileId: number | null };
+  expect(seen.profiles.map((p) => p.name)).toEqual(["Tom"]);
+  expect(seen.lockedProfileId).toBe(tom.id);
+
+  // The list shows the TV, locked to Tom, with Unpair and no lock select (Tom manages nothing).
+  const unpair = page.getByRole("button", { name: "Unpair Woonkamer" });
+  await expect(unpair).toBeVisible();
+  const row = page.getByRole("listitem").filter({ has: unpair });
+  await expect(row).toContainText("TV · locked to profile Tom");
+  await expect(page.getByRole("combobox")).toHaveCount(0);
+
+  // Unpairing removes it; the TV's token stops working.
+  await unpair.click();
+  const confirm = page.getByRole("dialog", { name: "Unpair this device?" });
+  await expect(confirm).toContainText("Unpair Woonkamer? The TV then shows a code again.");
+  await confirm.getByRole("button", { name: "Unpair" }).click();
+  await expect(confirm).toBeHidden();
+  await expect(unpair).toHaveCount(0);
+  expect((await serverInfo()).status, "GET /server after unpairing").toBe(401);
+
+  expect(page.url().startsWith(origin), `still on the server: ${page.url()}`).toBe(true);
+  expect(elsewhere, "navigations away from the server (remember pass)").toEqual([]);
   expect(problems(), "console errors, page errors or CSP violations").toEqual([]);
   await context.close();
 });
