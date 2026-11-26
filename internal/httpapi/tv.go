@@ -26,7 +26,8 @@ const (
 
 // TVHandler returns the handler of the TV port: the TV and web API under
 // /api/ (with CORS and Private Network Access) and the web app everywhere
-// else.
+// else, behind the Host check and the one web address (tvHosts), with the
+// security headers.
 func (a *API) TVHandler() http.Handler {
 	root := http.NewServeMux()
 	api := a.apiHandler()
@@ -35,7 +36,7 @@ func (a *API) TVHandler() http.Handler {
 	// rather than a page of the web app.
 	root.Handle("/admin/", api)
 	root.Handle("/", webapp.Handler())
-	return root
+	return securityHeaders(a.tvHosts(root))
 }
 
 func (a *API) apiHandler() http.Handler {
@@ -216,7 +217,8 @@ func (a *API) serverName(ctx context.Context) string {
 }
 
 // serverInfo: GET /api/v1/server lists only the profiles of the TV's
-// household.
+// household, and gives the server's web address (url) and its address on
+// the local network (lanUrl), "" when there is none.
 func (a *API) serverInfo(w http.ResponseWriter, r *http.Request) {
 	d, _ := auth.DeviceFromContext(r.Context())
 	ps, err := a.profiles(r.Context(), d.HouseholdID, d.LockedProfileID)
@@ -228,7 +230,17 @@ func (a *API) serverInfo(w http.ResponseWriter, r *http.Request) {
 		"name":     a.serverName(r.Context()),
 		"version":  a.cfg.Version,
 		"profiles": ps,
+		"url":      callURL(a.cfg.WebURL),
+		"lanUrl":   callURL(a.cfg.LANURL),
 	})
+}
+
+// callURL returns f(), or "" when f is nil.
+func callURL(f func() string) string {
+	if f == nil {
+		return ""
+	}
+	return f()
 }
 
 func (a *API) selectProfile(w http.ResponseWriter, r *http.Request) {

@@ -565,7 +565,11 @@ func (e *env) do(h http.Handler, method, path string, body any, opts ...reqOpt) 
 	}
 	r := httptest.NewRequest(method, path, rd)
 	r.RemoteAddr = "192.168.1.50:40000"
+	// With Connect the Connect name, where the web API answers (tvHosts).
 	r.Host = "192.168.1.10:8096"
+	if e.cfg.Connect != nil {
+		r.Host = "abc.s.yomi.watch:8098"
+	}
 	if body != nil {
 		r.Header.Set("Content-Type", "application/json")
 	}

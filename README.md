@@ -593,7 +593,18 @@ translate `code`. The codes are stable (see [Error codes](#error-codes)).
 ### TV API (`/api/v1`, port 8098)
 
 CORS is open (`Access-Control-Allow-Origin: *`), with Private Network Access. Every
-`OPTIONS` request gets 204. TVs authenticate with `Authorization: Bearer <token>`. A
+`OPTIONS` request gets 204.
+
+The TV port checks the `Host` like the admin port: an IP address, a name without a dot,
+a `.local` name, the Yomi Connect name, its LAN name, the custom URL's host or a name from
+`YOMI_ADMIN_HOSTS`; any other name gets `403 host_not_allowed`. With Yomi Connect the web
+app has one address, `url` of `GET /server` (names are compared without the port): on any
+other name only the TV API answers; a page (`GET`/`HEAD` outside `/api/`) redirects `308`
+to the same path on that address, and `/web/...` answers `403 wrong_address`. Every
+response has `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`, and over
+TLS `Strict-Transport-Security: max-age=31536000` (no `includeSubDomains`, no `preload`);
+the web app's pages also have `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy:
+same-origin` and `Permissions-Policy: camera=(self), microphone=(), geolocation=()`. TVs authenticate with `Authorization: Bearer <token>`. A
 user in a browser on the server's own address signs in with `/web/login` and gets the
 cookie `__Host-yomi_user` (`HttpOnly; Secure; SameSite=Strict; Path=/`, no `Domain`; with `staySignedIn` it
 lasts 30 days, otherwise it is a browser-session cookie that the server forgets after
@@ -619,7 +630,7 @@ counts as signed out.
 |---------|-------|---------|
 | `POST /devices/request` `{deviceName, secretHash}` | – | local pairing code `{code, expiresAt}`. `secretHash` (optional, but sent by current TV apps): base64url without padding of SHA-256 over a secret only the TV knows; it binds the code to this TV |
 | `POST /devices/exchange` `{code, deviceName, secret}` | – | approved code → `{deviceToken}` (`yd_…`). For a code with a secret hash (local, or given to Yomi Connect), `secret` must match; otherwise `invalid_pairing_code`, and the code stays usable for the TV |
-| `GET /server` | device | `{name, version, profiles}`: the profiles of the TV's household only (see [Households](#households-and-age-limits)), each `{id, name, color, hasPin, maxAge}`; `maxAge` is the profile's age limit (an age of [Age ratings](#age-ratings), 0–18) or `null` (no limit) |
+| `GET /server` | device | `{name, version, profiles, url, lanUrl}`: the profiles of the TV's household only (see [Households](#households-and-age-limits)), each `{id, name, color, hasPin, maxAge}`; `maxAge` is the profile's age limit (an age of [Age ratings](#age-ratings), 0–18) or `null` (no limit). `url` is the server's web address (the custom URL, or `https://<id>.s.yomi.watch` with the external port while internet access is on and the TV port otherwise); `lanUrl` is its address on the local network, `https://lan.<id>.s.yomi.watch:<TV port>` (with Yomi Connect, once Connect gave the LAN name). Each is `""` when there is none |
 | `POST /profiles/{id}/select` `{pin}` | device | → `{sessionToken}` (`ys_…`); at most 5 PIN attempts per minute; every 5 wrong PINs in a row lock the profile on that TV, for 1 minute, then 2, 4 … at most a day (also after a restart; the right PIN or a new PIN resets this, and every lock is a `pin_locked` event). A browser counts for its user instead of its device: all the user's browsers share these limits, and signing out and in again does not reset them. A device locked to another profile answers `403 profile_locked`. A session token unused for 12 hours expires (`401`): choose the profile again |
 | `PUT /capabilities` | device | what the TV can play |
 | `POST /web/login` `{username, password, staySignedIn}` | – | → `{user}` and the cookie; ends the session the request's cookie had. Sign-in, accepting an invitation and using a password link each allow 5 attempts per address per minute (an IPv6 address counts per /64); a successful sign-in does not count. **Errors:** `401 invalid_credentials` (also for an unknown username), `429 rate_limited` |
@@ -1017,6 +1028,7 @@ TV API:
 | `user_unauthorized` | 401 | `/web/...`: no, or an invalid or expired, user cookie |
 | `invitation_invalid` | 410 | the invitation is unknown, already used, revoked or expired |
 | `password_link_invalid` | 410 | the password link is unknown, already used or expired |
+| `wrong_address` | 403 | `/web/...` on an address other than the server's web address (`url` of `GET /server`), such as the LAN name, which is for the TVs only |
 
 Web API (`/api/v1/web/...`, besides `user_unauthorized`):
 
@@ -1039,7 +1051,7 @@ Admin API:
 
 | Code | Status | Meaning |
 |------|--------|---------|
-| `host_not_allowed` | 403 | unknown `Host` (DNS rebinding protection); use the server's IP address or `YOMI_ADMIN_HOSTS` |
+| `host_not_allowed` | 403 | unknown `Host` on the admin port or the TV port (DNS rebinding protection); use the server's IP address or `YOMI_ADMIN_HOSTS` |
 | `admin_unauthorized` | 401 | not signed in as administrator |
 | `password_unchanged` | 400 | the new password is the same as the current one |
 | `already_set_up` | 409 | the first administrator has already been created |

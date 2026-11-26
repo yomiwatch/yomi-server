@@ -35,7 +35,7 @@ type invitationResp struct {
 	CreatedBy        string    `json:"createdBy"`
 }
 
-const testWebURL = "https://example.test:8098"
+const testWebURL = "https://abc.s.yomi.watch:8098"
 
 func withWebURL(c *Config) { c.WebURL = func() string { return testWebURL } }
 

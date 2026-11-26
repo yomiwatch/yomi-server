@@ -106,6 +106,8 @@ const (
 	CodeInvitationInvalid = "invitation_invalid"
 	// CodePasswordLinkInvalid (410): the password link is unknown, used or expired.
 	CodePasswordLinkInvalid = "password_link_invalid"
+	// CodeWrongAddress (403): /web/... on an address other than the server's web address (such as the LAN name, which is for the TVs only).
+	CodeWrongAddress = "wrong_address"
 
 	// --- web API: account and household ---
 
@@ -136,7 +138,7 @@ const (
 
 	// --- admin API: access ---
 
-	// CodeHostNotAllowed (403): unknown Host for the admin API (DNS rebinding protection).
+	// CodeHostNotAllowed (403): unknown Host for the admin API or the TV API (DNS rebinding protection).
 	CodeHostNotAllowed = "host_not_allowed"
 	// CodeAdminUnauthorized (401): not signed in as administrator.
 	CodeAdminUnauthorized = "admin_unauthorized"

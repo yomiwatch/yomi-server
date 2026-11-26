@@ -140,16 +140,16 @@ func (a *API) AdminHandler() http.Handler {
 
 // allowedAdminHost: an IP address, a name without a dot (localhost, or a
 // local hostname such as Unraid's "tower"), a name in .local, the host of
-// the custom URL, the Yomi Connect name or a name from AdminHosts. DNS
-// rebinding needs a public name of the attacker, and that always has a
-// dot; such an unknown name means a site is sending the user's browser to
-// this port.
-func (a *API) allowedAdminHost(hostport string) bool {
-	host := hostport
-	if h, _, err := net.SplitHostPort(hostport); err == nil {
-		host = h
-	}
-	host = strings.TrimSuffix(strings.ToLower(strings.Trim(host, "[]")), ".")
+// the custom URL, the Yomi Connect name, its LAN name or a name from
+// AdminHosts. DNS rebinding needs a public name of the attacker, and that
+// always has a dot; such an unknown name means a site is sending the
+// user's browser to this port.
+func (a *API) allowedAdminHost(hostport string) bool { return a.knownHost(hostport) }
+
+// knownHost is the Host check of both ports (allowedAdminHost,
+// allowedTVHost).
+func (a *API) knownHost(hostport string) bool {
+	host := hostName(hostport)
 	switch {
 	case host == "":
 		return false
@@ -162,8 +162,10 @@ func (a *API) allowedAdminHost(hostport string) bool {
 		}
 	}
 	if a.cfg.Connect != nil {
-		if h := a.cfg.Connect.Hostname(); h != "" && strings.EqualFold(h, host) {
-			return true
+		for _, h := range []string{a.cfg.Connect.Hostname(), a.cfg.Connect.LANHostname()} {
+			if h != "" && strings.EqualFold(h, host) {
+				return true
+			}
 		}
 	}
 	return slices.ContainsFunc(a.cfg.AdminHosts, func(h string) bool { return strings.EqualFold(h, host) })

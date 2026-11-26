@@ -1,0 +1,88 @@
+package httpapi
+
+import (
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"github.com/yomiwatch/yomi-server/internal/apierr"
+)
+
+// allowedTVHost: the TV port accepts the same names as the admin port
+// (allowedAdminHost: IP addresses, names without a dot, .local, the
+// custom URL's host, the Connect name, its LAN name and AdminHosts). Any
+// other name means a site is sending the user's browser here (DNS
+// rebinding).
+func (a *API) allowedTVHost(hostport string) bool { return a.knownHost(hostport) }
+
+// tvHosts refuses unknown Host names (403 host_not_allowed) and, with
+// Yomi Connect, keeps the web app on one address: WebURL(). On any other
+// name (the LAN name lan.<id>.s.yomi.watch, an IP address) only the TV
+// API is served: a page (GET/HEAD outside /api/) redirects 308 to the
+// same path on WebURL(), and /api/v1/web/ answers 403 wrong_address, so
+// the user cookie and the web app's origin are always those of WebURL().
+// Hostnames are compared without the port, so a request on the internal
+// port for a web address with another external port (or none, for 443)
+// is served, never redirected.
+func (a *API) tvHosts(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !a.allowedTVHost(r.Host) {
+			writeError(w, http.StatusForbidden, apierr.CodeHostNotAllowed, "unknown address for this server; use the server's own address")
+			return
+		}
+		if a.address().mode != AddressConnect || strings.HasPrefix(r.URL.Path, "/api/") && !strings.HasPrefix(r.URL.Path, "/api/v1/web/") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		web := ""
+		if a.cfg.WebURL != nil {
+			web = strings.TrimRight(a.cfg.WebURL(), "/")
+		}
+		u, err := url.Parse(web)
+		if web == "" || err != nil || hostName(u.Host) == hostName(r.Host) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/api/"):
+			writeError(w, http.StatusForbidden, apierr.CodeWrongAddress, "the web app and its API are only on "+web)
+		case r.Method == http.MethodGet || r.Method == http.MethodHead:
+			http.Redirect(w, r, web+r.URL.RequestURI(), http.StatusPermanentRedirect)
+		default:
+			next.ServeHTTP(w, r)
+		}
+	})
+}
+
+// securityHeaders sets the headers every response of the TV port gets:
+// nosniff and no referrer, HSTS over TLS (without includeSubDomains or
+// preload: the other names under yomi.watch are not ours to pin), and on
+// the web app's pages (everything outside /api/) no framing, its own
+// browsing context group, and of the powerful features only the camera.
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		if r.TLS != nil {
+			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
+		if !strings.HasPrefix(r.URL.Path, "/api/") {
+			h.Set("X-Frame-Options", "DENY")
+			h.Set("Cross-Origin-Opener-Policy", "same-origin")
+			h.Set("Permissions-Policy", "camera=(self), microphone=(), geolocation=()")
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// hostName is the host of a Host header or URL host, lower case, without
+// the port, brackets or a trailing dot.
+func hostName(hostport string) string {
+	host := hostport
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		host = h
+	}
+	return strings.TrimSuffix(strings.ToLower(strings.Trim(host, "[]")), ".")
+}
