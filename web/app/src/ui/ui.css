@@ -1,0 +1,510 @@
+/* Shared components and the sign-in, profile and PIN pages.
+   Mobile is max-width 767px, desktop above; no inline styles (CSP). */
+
+:root {
+  --line: #2a2f3a;
+  --card: #15181e;
+  --text-soft: #c9cdd5;
+  --on-accent: #0b0d10;
+}
+
+.only-mobile {
+  display: none;
+}
+
+.page {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: max(24px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom))
+    max(16px, env(safe-area-inset-left));
+}
+
+h1 {
+  margin: 0;
+  font-weight: 700;
+}
+
+/* Buttons and fields */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 52px;
+  padding: 0 20px;
+  border: 0;
+  border-radius: 10px;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+  text-decoration: none;
+}
+.btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.btn-primary {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.btn-outline {
+  border: 2px solid var(--line);
+  background: transparent;
+  color: var(--text-soft);
+  font-size: 15px;
+  font-weight: 600;
+  min-height: 48px;
+}
+.btn-quiet {
+  background: transparent;
+  color: var(--text-soft);
+}
+.btn:focus-visible,
+.input:focus-visible,
+.link-button:focus-visible,
+.profile:focus-visible,
+.key:focus-visible,
+.check input:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 3px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.field label {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-soft);
+}
+.input {
+  height: 48px;
+  border-radius: 10px;
+  border: 2px solid var(--line);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+  padding: 0 14px;
+}
+.input:focus {
+  border-color: var(--accent);
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  font-size: 15px;
+  color: var(--text-soft);
+  cursor: pointer;
+}
+.check input {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.error-text {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.4;
+  color: #ff8f85;
+  text-align: center;
+}
+.form .error-text {
+  text-align: left;
+}
+
+.link-button {
+  min-height: 44px;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--text-soft);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.spinner {
+  display: inline-block;
+  width: 24px;
+  height: 24px;
+  border: 3px solid var(--line);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation-duration: 3s;
+  }
+}
+
+/* Avatar */
+.avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  font-weight: 700;
+  color: var(--on-accent);
+  flex: none;
+}
+.avatar-s {
+  width: 32px;
+  height: 32px;
+  font-size: 14px;
+}
+.avatar-m {
+  width: 104px;
+  height: 104px;
+  font-size: 46px;
+}
+.avatar-l {
+  width: 150px;
+  height: 150px;
+  font-size: 64px;
+}
+.avatar-amber {
+  background: #f2b544;
+}
+.avatar-green {
+  background: #7cc8b8;
+}
+.avatar-blue {
+  background: #8fb3f0;
+}
+.avatar-purple {
+  background: #c3a8f0;
+}
+.avatar-pink {
+  background: #f0a8c0;
+}
+.avatar-coral {
+  background: #f29b7e;
+}
+.avatar-lime {
+  background: #b9d77e;
+}
+.avatar-sand {
+  background: #d8c8a4;
+}
+
+/* Brand and top bar */
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.brand-mark {
+  width: 44px;
+  height: 44px;
+}
+.brand-text {
+  display: flex;
+  flex-direction: column;
+}
+.brand-name {
+  font-size: 20px;
+  font-weight: 700;
+}
+.brand-server {
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+
+.topbar {
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+}
+.topbar-mark {
+  width: 36px;
+  height: 36px;
+}
+.topbar-name {
+  font-size: 18px;
+  font-weight: 700;
+}
+.topbar .link-button {
+  margin-left: auto;
+}
+
+/* Sign-in */
+.signin {
+  justify-content: center;
+  gap: 28px;
+}
+.card {
+  width: 100%;
+  max-width: 420px;
+  background: var(--card);
+  border-radius: 16px;
+  padding: 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.5);
+}
+.card-head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.card-head h1 {
+  font-size: 28px;
+}
+.card-head p {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.form .btn {
+  margin-top: 6px;
+}
+.aside {
+  border-top: 1px solid var(--line);
+  padding-top: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+.aside p {
+  margin: 0;
+}
+.aside strong {
+  color: var(--text-soft);
+}
+
+/* Who is watching */
+.profiles-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 48px;
+  padding: 24px 0 48px;
+}
+.profiles-main h1 {
+  font-size: 44px;
+  text-align: center;
+}
+.profile-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 40px;
+}
+.profile {
+  width: 150px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+.profile:hover,
+.profile:focus-visible {
+  color: #fff;
+}
+.profile:focus-visible {
+  outline: none;
+}
+.profile:focus-visible .avatar,
+.profile:hover .avatar {
+  outline: 4px solid #fff;
+  outline-offset: 5px;
+}
+.profile-avatar {
+  position: relative;
+  display: inline-flex;
+}
+.profile-name {
+  font-size: 20px;
+  font-weight: 600;
+}
+.lock {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--bg);
+  color: var(--text-soft);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.lock svg {
+  width: 20px;
+  height: 20px;
+}
+.page-foot {
+  font-size: 14px;
+  color: var(--text-secondary);
+  text-align: center;
+  padding-top: 8px;
+}
+
+/* PIN */
+.pin-main {
+  flex: 1;
+  width: 100%;
+  max-width: 360px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  padding-top: 48px;
+}
+.pin-main h1 {
+  font-size: 22px;
+  text-align: center;
+}
+.pin-sub {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  text-align: center;
+}
+.dots {
+  margin-top: 16px;
+  display: flex;
+  gap: 18px;
+}
+.dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid #4b5160;
+}
+.dot.filled {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.keypad {
+  display: none;
+}
+.key {
+  height: 64px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+  font-size: 26px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.key-clear {
+  background: transparent;
+  font-size: 18px;
+  color: var(--text-soft);
+}
+
+@media (max-width: 767px) {
+  .only-desktop {
+    display: none;
+  }
+  .only-mobile {
+    display: inline;
+  }
+  .signin {
+    justify-content: flex-start;
+    gap: 40px;
+  }
+  .brand-mark {
+    width: 34px;
+    height: 34px;
+  }
+  .card {
+    background: transparent;
+    box-shadow: none;
+    padding: 0;
+    max-width: 480px;
+  }
+  .input {
+    height: 50px;
+    background: var(--card);
+  }
+  .form .btn {
+    min-height: 54px;
+    border-radius: 12px;
+  }
+  .profiles-main {
+    justify-content: flex-start;
+    gap: 28px;
+  }
+  .profiles-main h1 {
+    font-size: 28px;
+  }
+  .profile-list {
+    gap: 24px;
+  }
+  .profile {
+    width: 120px;
+  }
+  .avatar-l {
+    width: 104px;
+    height: 104px;
+    font-size: 46px;
+  }
+  .lock {
+    width: 32px;
+    height: 32px;
+  }
+  .lock svg {
+    width: 16px;
+    height: 16px;
+  }
+  .profile-name {
+    font-size: 17px;
+  }
+  .pin-main {
+    max-width: none;
+  }
+  .keypad {
+    margin-top: auto;
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+  }
+}

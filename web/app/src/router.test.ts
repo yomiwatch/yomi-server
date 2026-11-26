@@ -67,7 +67,7 @@ describe("guardTarget", () => {
     expect(guardTarget("pin", "/profielen", store)).toBeUndefined();
     expect(store.get("afterLogin")).toBe("/titel/3");
     expect(guardTarget("ready", "/profielen", store)).toBe("/titel/3");
-    expect(guardTarget("ready", "/profielen", store)).toBeUndefined();
+    expect(guardTarget("ready", "/profielen", store)).toBe("/");
   });
 
   it("returns a deep link in a fresh tab after choosing a profile", () => {

@@ -5,6 +5,8 @@ import { createEffect, createMemo, Match, Switch, type JSX } from "solid-js";
 import { ApiError } from "@core/api/errors";
 import { createStorage, type KeyValueStore } from "@core/storage";
 import { errorText, t } from "./i18n";
+import Profiles from "./pages/Profiles";
+import SignIn from "./pages/SignIn";
 import { AFTER_LOGIN_KEY, useSession, type Status } from "./state/session";
 
 const SIGN_IN = "/inloggen";
@@ -34,7 +36,8 @@ export function guardTarget(status: Status, path: string, store: KeyValueStore =
     const back = store.get(AFTER_LOGIN_KEY);
     store.remove(AFTER_LOGIN_KEY);
     if (back && !isPublic(back.split(/[?#]/)[0])) return back;
-    return pathname === SIGN_IN ? "/" : undefined;
+    // Signed in with a profile: nothing left to choose here.
+    return "/";
   }
   if (isPublic(pathname) || isAccount(pathname) || status === "ready") return undefined;
   // chooseProfile or pin: back here once a profile is chosen
@@ -77,10 +80,10 @@ const placeholder = (name: string) => () => <main data-page={name} />;
 export function AppRouter(): JSX.Element {
   return (
     <Router root={Guard}>
-      <Route path="/inloggen" component={placeholder("inloggen")} />
+      <Route path="/inloggen" component={SignIn} />
       <Route path="/uitnodiging/:token" component={placeholder("uitnodiging")} />
       <Route path="/wachtwoord/:token" component={placeholder("wachtwoord")} />
-      <Route path="/profielen" component={placeholder("profielen")} />
+      <Route path="/profielen" component={Profiles} />
       <Route path="/" component={placeholder("home")} />
       <Route path="/films" component={placeholder("films")} />
       <Route path="/series" component={placeholder("series")} />

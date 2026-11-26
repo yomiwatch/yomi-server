@@ -1,0 +1,187 @@
+import { cleanup, render, screen, waitFor } from "@solidjs/testing-library";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createTvApi } from "@core/api/tv";
+import type { Profile } from "@core/api/types";
+import { createStorage } from "@core/storage";
+import App from "../App";
+import { createWebApi } from "../api/web";
+import type { Me } from "../api/types";
+import { createWebSession } from "../state/session";
+
+const anna: Profile = { id: 1, name: "Anna", color: "green", hasPin: false };
+const bob: Profile = { id: 2, name: "Bob", color: "blue", hasPin: true };
+
+function me(canManage: boolean): Me {
+  return {
+    user: { id: 8, username: "familie", householdId: 1, profileId: null, canManage },
+    household: { id: 1, name: "Jansen" },
+    profile: null,
+  };
+}
+
+interface Server {
+  profiles: Profile[];
+  canManage?: boolean;
+  loggedIn?: boolean;
+  /** PIN answers, in order; the default accepts "1234". */
+  pinOk?: (pin: string) => boolean;
+}
+
+/** Stubs fetch for the routes the sign-in flow uses; returns the recorded calls. */
+function stubServer(s: Server) {
+  const calls: { path: string; body: unknown }[] = [];
+  let loggedIn = s.loggedIn ?? false;
+  const json = (status: number, body: unknown) =>
+    Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
+  vi.stubGlobal("fetch", (input: string, init?: RequestInit) => {
+    const path = String(input);
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    calls.push({ path, body });
+    if (path === "/api/v1/web/server") return json(200, { name: "Thuisserver" });
+    if (path === "/api/v1/web/login") {
+      if (body.password !== "geheim12") return json(401, { code: "invalid_credentials" });
+      loggedIn = true;
+      return json(200, { user: me(false).user });
+    }
+    if (path === "/api/v1/web/logout") {
+      loggedIn = false;
+      return json(204, null);
+    }
+    if (path === "/api/v1/web/me") return loggedIn ? json(200, me(s.canManage ?? false)) : json(401, { code: "unauthorized" });
+    if (path === "/api/v1/server") return json(200, { name: "Thuisserver", version: "1", profiles: s.profiles });
+    if (path === "/api/v1/capabilities") return json(204, null);
+    const select = /^\/api\/v1\/profiles\/(\d+)\/select$/.exec(path);
+    if (select) {
+      if (body?.pin !== undefined && !(s.pinOk ?? ((p) => p === "1234"))(body.pin)) return json(401, { code: "wrong_pin" });
+      return json(200, { sessionToken: `ys_${select[1]}` });
+    }
+    return json(404, { code: "not_found" });
+  });
+  return calls;
+}
+
+function mount(path: string) {
+  sessionStorage.clear();
+  window.history.pushState({}, "", path);
+  const session = createWebSession({
+    web: createWebApi(),
+    makeTv: createTvApi,
+    tabStore: createStorage(() => sessionStorage),
+    detectCaps: async () => ({ video: ["h264"], audio: ["aac"], hdr10: false, hlg: false, dolbyVision: false, maxWidth: 1920 }),
+  });
+  void session.start();
+  render(() => <App session={session} />);
+}
+
+async function logIn(user: ReturnType<typeof userEvent.setup>, password = "geheim12") {
+  await user.type(await screen.findByLabelText("Username"), "familie");
+  await user.type(screen.getByLabelText("Password"), password);
+  await user.click(screen.getByRole("button", { name: "Sign in" }));
+}
+
+beforeEach(() => {
+  // jsdom has no scrolling; the router scrolls to the top after a navigation.
+  vi.stubGlobal("scrollTo", () => {});
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe("sign-in, profiles and PIN", () => {
+  it("logs in and shows the profiles", async () => {
+    const calls = stubServer({ profiles: [anna, bob] });
+    mount("/inloggen");
+    await logIn(userEvent.setup());
+    expect(await screen.findByRole("heading", { name: "Who's watching?" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Anna" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Bob, with PIN" })).toBeTruthy();
+    expect(calls.find((c) => c.path === "/api/v1/web/login")?.body).toEqual({
+      username: "familie",
+      password: "geheim12",
+      staySignedIn: false,
+    });
+  });
+
+  it("shows the error for wrong credentials and stays", async () => {
+    stubServer({ profiles: [anna, bob] });
+    mount("/inloggen");
+    await logIn(userEvent.setup(), "fout");
+    expect((await screen.findByRole("alert")).textContent).toBe("Wrong username or password");
+    expect(window.location.pathname).toBe("/inloggen");
+    expect((screen.getByLabelText("Password") as HTMLInputElement).value).toBe("");
+  });
+
+  it("submits the PIN at the fourth digit and goes to Start after the right PIN", async () => {
+    const calls = stubServer({ profiles: [anna, bob], pinOk: (p) => p === "1234" });
+    mount("/inloggen");
+    const user = userEvent.setup();
+    await logIn(user);
+    await user.click(await screen.findByRole("button", { name: "Bob, with PIN" }));
+    expect(await screen.findByRole("heading", { name: "PIN for Bob" })).toBeTruthy();
+    await user.keyboard("123");
+    expect(calls.some((c) => c.path === "/api/v1/profiles/2/select")).toBe(false);
+    await user.keyboard("4");
+    await waitFor(() => expect(window.location.pathname).toBe("/"));
+    expect(calls.find((c) => c.path === "/api/v1/profiles/2/select")?.body).toEqual({ pin: "1234" });
+  });
+
+  it("clears the dots after a wrong PIN", async () => {
+    stubServer({ profiles: [anna, bob] });
+    mount("/inloggen");
+    const user = userEvent.setup();
+    await logIn(user);
+    await user.click(await screen.findByRole("button", { name: "Bob, with PIN" }));
+    await screen.findByRole("heading", { name: "PIN for Bob" });
+    await user.click(screen.getByRole("button", { name: "9" }));
+    await user.click(screen.getByRole("button", { name: "9" }));
+    expect(screen.getByRole("group", { name: "PIN, 2 of 4 entered" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "9" }));
+    await user.click(screen.getByRole("button", { name: "9" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Wrong PIN");
+    expect(screen.getByRole("group", { name: "PIN, 0 of 4 entered" })).toBeTruthy();
+    expect(window.location.pathname).toBe("/profielen");
+  });
+
+  it("a profile-only user goes straight to the PIN without 'Other profile'", async () => {
+    stubServer({ profiles: [bob] });
+    mount("/inloggen");
+    await logIn(userEvent.setup());
+    expect(await screen.findByRole("heading", { name: "PIN for Bob" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Other profile" })).toBeNull();
+  });
+
+  it("offers 'Other profile' when the server lists several", async () => {
+    stubServer({ profiles: [anna, bob] });
+    mount("/inloggen");
+    const user = userEvent.setup();
+    await logIn(user);
+    await user.click(await screen.findByRole("button", { name: "Bob, with PIN" }));
+    await user.click(await screen.findByRole("button", { name: "Other profile" }));
+    expect(await screen.findByRole("heading", { name: "Who's watching?" })).toBeTruthy();
+  });
+
+  it("shows 'Manage profiles' only for a managing user", async () => {
+    stubServer({ profiles: [anna, bob], canManage: true, loggedIn: true });
+    mount("/profielen");
+    const link = await screen.findByRole("link", { name: "Manage profiles" });
+    expect(link.getAttribute("href")).toBe("/account/huishouden");
+    cleanup();
+    stubServer({ profiles: [anna, bob], canManage: false, loggedIn: true });
+    mount("/profielen");
+    await screen.findByRole("heading", { name: "Who's watching?" });
+    expect(screen.queryByRole("link", { name: "Manage profiles" })).toBeNull();
+  });
+
+  it("returns to the remembered page after login", async () => {
+    stubServer({ profiles: [anna, bob] });
+    mount("/titel/3");
+    const user = userEvent.setup();
+    await logIn(user);
+    await user.click(await screen.findByRole("button", { name: "Bob, with PIN" }));
+    await screen.findByRole("heading", { name: "PIN for Bob" });
+    await user.keyboard("1234");
+    await waitFor(() => expect(window.location.pathname).toBe("/titel/3"));
+  });
+});
