@@ -6,6 +6,8 @@ import (
 	"net/netip"
 	"strconv"
 	"testing"
+
+	"github.com/yomiwatch/yomi-server/internal/apierr"
 )
 
 func trustProxies(nets ...string) func(*Config) {
@@ -70,18 +72,16 @@ func TestAdminLoginBehindTrustedProxy(t *testing.T) {
 	wantStatus(t, w, http.StatusOK)
 }
 
-// Without the setting, X-Forwarded-For on the admin API is ignored: all
-// requests through one proxy are one client.
-func TestAdminLoginIgnoresForwardedForWithoutSetting(t *testing.T) {
+// Without the setting, a request with X-Forwarded-For on the admin API
+// comes through an unknown proxy: refused, so it never counts as local
+// (TestAdminRefusesUnknownProxy) and never reaches the login.
+func TestAdminLoginRefusedThroughUnknownProxy(t *testing.T) {
 	e := newEnv(t)
 	e.setupAdmin()
-	for i := range 10 {
-		e.do(e.admin, "POST", "/admin/api/v1/login", loginBody("admin", "wrong-wrong-wrong"),
-			withRemote("172.18.0.2:1"), withHeader("X-Forwarded-For", "192.168.2."+strconv.Itoa(i)))
-	}
 	w := e.do(e.admin, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"),
 		withRemote("172.18.0.2:1"), withHeader("X-Forwarded-For", "192.168.1.5"))
-	wantStatus(t, w, http.StatusTooManyRequests)
+	wantStatus(t, w, http.StatusForbidden)
+	wantError(t, w, apierr.CodeAdminLANOnly)
 }
 
 // The TV API also believes a trusted proxy, without a custom URL.

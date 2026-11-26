@@ -30,17 +30,39 @@ func localClient(s string) bool {
 	return err == nil && localAddr(ip)
 }
 
-// lanOnly answers 403 admin_lan_only unless the admin client's address
-// (adminClientIP: the connection, or X-Forwarded-For behind a trusted
-// proxy) is local.
+// lanOnly answers 403 admin_lan_only unless the admin client is local
+// (adminLocal).
 func (a *API) lanOnly(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !localClient(a.adminClientIP(r)) {
+		if !a.adminLocal(r) {
 			writeError(w, http.StatusForbidden, apierr.CodeAdminLANOnly, "the admin screen is only available from the home network")
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// adminLocal reports whether the admin client is local. From a trusted
+// proxy (YOMI_TRUSTED_PROXIES) that is the client X-Forwarded-For names
+// (forwardedFor); without a usable one the client is unknown and not
+// local. From any other peer a request with X-Forwarded-For or Forwarded
+// came through a proxy that is not trusted: the real client is unknown,
+// so it is not local either, whatever the peer. Both fail closed: a forged
+// header can only deny access, never grant it.
+func (a *API) adminLocal(r *http.Request) bool {
+	peer := remoteIP(r)
+	p, err := netip.ParseAddr(peer)
+	if err != nil {
+		return false
+	}
+	if a.trustedProxy(p) {
+		ip, ok := a.forwardedFor(r, peer)
+		return ok && localClient(ip)
+	}
+	if len(r.Header.Values("X-Forwarded-For")) > 0 || len(r.Header.Values("Forwarded")) > 0 {
+		return false
+	}
+	return localAddr(p)
 }
 
 // isRemote reports a viewer outside the home (part 5: quality by upload

@@ -1,8 +1,11 @@
 package httpapi
 
 import (
+	"net/http"
 	"net/netip"
 	"testing"
+
+	"github.com/yomiwatch/yomi-server/internal/apierr"
 )
 
 func TestLocalAddr(t *testing.T) {
@@ -45,6 +48,41 @@ func TestAdminRefusesPublicClientViaTrustedProxy(t *testing.T) {
 	wantStatus(t, e.adminDo("GET", "/session", nil, withRemote("10.0.0.2:1"), withHeader("X-Forwarded-For", "192.168.1.9")), 200)
 	// An untrusted peer cannot claim to be local, nor can a public one.
 	wantStatus(t, e.adminDo("GET", "/session", nil, withRemote("203.0.113.7:1"), withHeader("X-Forwarded-For", "192.168.1.9")), 403)
+}
+
+// A request through a proxy that is not in YOMI_TRUSTED_PROXIES carries
+// X-Forwarded-For (or Forwarded) from a local peer: the real client is
+// unknown, so it is refused (fails closed; a forged header can only deny
+// access). So is a trusted proxy's request without a usable
+// X-Forwarded-For.
+func TestAdminRefusesUnknownProxy(t *testing.T) {
+	e := newEnv(t)
+	for _, h := range [][2]string{
+		{"X-Forwarded-For", "192.168.1.9"},
+		{"X-Forwarded-For", "203.0.113.7"},
+		{"Forwarded", "for=192.168.1.9"},
+	} {
+		w := e.adminDo("GET", "/session", nil, withRemote("172.18.0.2:1"), withHeader(h[0], h[1]))
+		wantStatus(t, w, http.StatusForbidden)
+		wantError(t, w, apierr.CodeAdminLANOnly)
+	}
+	// Without the headers a local peer is served as before.
+	wantStatus(t, e.adminDo("GET", "/session", nil, withRemote("172.18.0.2:1")), http.StatusOK)
+
+	e = newEnv(t, trustProxies("172.18.0.0/16"))
+	for _, xff := range []string{"", "garbage"} {
+		opts := []reqOpt{withRemote("172.18.0.2:1")}
+		if xff != "" {
+			opts = append(opts, withHeader("X-Forwarded-For", xff))
+		}
+		w := e.adminDo("GET", "/session", nil, opts...)
+		wantStatus(t, w, http.StatusForbidden)
+		wantError(t, w, apierr.CodeAdminLANOnly)
+	}
+	// An IPv4-mapped public client through the trusted proxy is refused; a
+	// mapped local one is served.
+	wantStatus(t, e.adminDo("GET", "/session", nil, withRemote("172.18.0.2:1"), withHeader("X-Forwarded-For", "::ffff:203.0.113.7")), http.StatusForbidden)
+	wantStatus(t, e.adminDo("GET", "/session", nil, withRemote("172.18.0.2:1"), withHeader("X-Forwarded-For", "::ffff:192.168.1.9")), http.StatusOK)
 }
 
 func TestIsRemote(t *testing.T) {

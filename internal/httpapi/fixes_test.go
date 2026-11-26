@@ -16,17 +16,17 @@ import (
 
 // --- 1: X-Forwarded-For ---
 
+// X-Forwarded-For from a peer that is not a trusted proxy cannot spread
+// login attempts over made-up clients: such requests are refused outright
+// (adminLocal).
 func TestAdminLoginIgnoresForwardedFor(t *testing.T) {
 	e := newEnv(t, func(c *Config) { c.CustomURL = "https://media.example.com" })
 	e.setupAdmin()
-	for i := range 5 {
-		w := e.do(e.admin, "POST", "/admin/api/v1/login", loginBody("admin", "wrong-wrong-wrong"),
+	for i := range 6 {
+		w := e.do(e.admin, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"),
 			withRemote("127.0.0.1:1"), withHeader("X-Forwarded-For", "10.0.0."+strconv.Itoa(i)))
-		wantStatus(t, w, http.StatusUnauthorized)
+		wantStatus(t, w, http.StatusForbidden)
 	}
-	w := e.do(e.admin, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"),
-		withRemote("127.0.0.1:1"), withHeader("X-Forwarded-For", "10.0.0.99"))
-	wantStatus(t, w, http.StatusTooManyRequests)
 }
 
 func TestTVForwardedForOnlyFromPrivatePeerWithStartupCustomURL(t *testing.T) {

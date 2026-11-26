@@ -141,7 +141,12 @@ and nothing changes; once an address is set, a taken TV port is fatal at startup
 
 The admin port answers only local addresses: loopback, private ranges, link-local and
 100.64.0.0/10 (Tailscale). Any other client gets `403 admin_lan_only`, also when it is
-forwarded by a trusted proxy (`YOMI_TRUSTED_PROXIES`).
+forwarded by a trusted proxy (`YOMI_TRUSTED_PROXIES`). The check fails closed behind a
+proxy: a request with `X-Forwarded-For` or `Forwarded` from a peer that is not in
+`YOMI_TRUSTED_PROXIES` comes through an unknown proxy and is refused, and so is a request
+from a trusted proxy without a usable `X-Forwarded-For`. Never put the admin port behind a
+public reverse proxy; to reach the admin screen through a proxy at home, list that proxy in
+`YOMI_TRUSTED_PROXIES` and let it send `X-Forwarded-For`.
 
 - **Bridge network:** change the *host* port in the container settings (the *TV API* and
   *Admin* port entries); keep the container ports as they are.
@@ -377,7 +382,8 @@ types a wrong password ten times would lock you out too. Name your proxy in
 For requests from those addresses the server reads `X-Forwarded-For` (admin API and TV
 API). It reads the list from the right and takes the first address that is not itself a
 trusted proxy; anything left of that can be made up by the client and never counts.
-Without the setting, `X-Forwarded-For` never counts on the admin API, and on the TV API
+Without the setting, `X-Forwarded-For` never counts on the admin API (a request that
+carries it is refused with `403 admin_lan_only`, see [Ports](#ports)), and on the TV API
 only as described under [Custom URL](#custom-url). Only name addresses that really are
 your proxy: whoever connects from them can choose the address the server sees.
 
@@ -1086,7 +1092,7 @@ Admin API:
 
 | Code | Status | Meaning |
 |------|--------|---------|
-| `admin_lan_only` | 403 | the admin port only answers local addresses (loopback, private, link-local, 100.64.0.0/10 for Tailscale); the client's address is public |
+| `admin_lan_only` | 403 | the admin port only answers local addresses (loopback, private, link-local, 100.64.0.0/10 for Tailscale); the client's address is public, or unknown: `X-Forwarded-For`/`Forwarded` from a proxy not in `YOMI_TRUSTED_PROXIES`, or a trusted proxy without a usable `X-Forwarded-For` |
 | `host_not_allowed` | 403 | unknown `Host` on the admin port or the TV port (DNS rebinding protection); use the server's IP address or `YOMI_ADMIN_HOSTS` |
 | `admin_unauthorized` | 401 | not signed in as administrator |
 | `password_unchanged` | 400 | the new password is the same as the current one |
