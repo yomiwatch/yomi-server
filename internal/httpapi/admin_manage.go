@@ -131,26 +131,40 @@ func (a *API) createProfile(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	p, err := a.insertProfile(r.Context(), household, &b)
+	if err != nil {
+		a.pinError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, p)
+}
+
+// insertProfile adds the checked profile b to household, with its PIN when
+// b has one; an invalid PIN (auth.ErrInvalidPIN) leaves no profile.
+func (a *API) insertProfile(ctx context.Context, householdID int64, b *profileBody) (adminProfileJSON, error) {
 	color := defaultColor
 	if b.Color != nil {
 		color = *b.Color
 	}
-	res, err := a.db.ExecContext(r.Context(), `INSERT INTO profiles(name, color, household_id, max_age) VALUES(?, ?, ?, ?)`,
-		*b.Name, color, household, b.maxAge)
+	res, err := a.db.ExecContext(ctx, `INSERT INTO profiles(name, color, household_id, max_age) VALUES(?, ?, ?, ?)`,
+		*b.Name, color, householdID, b.maxAge)
 	if err != nil {
-		a.internal(w, err)
-		return
+		return adminProfileJSON{}, err
 	}
-	id, _ := res.LastInsertId()
+	id, err := res.LastInsertId()
+	if err != nil {
+		return adminProfileJSON{}, err
+	}
 	if b.Pin != "" {
-		if err := a.auth.SetPIN(r.Context(), id, b.Pin); err != nil {
-			a.db.ExecContext(r.Context(), `DELETE FROM profiles WHERE id = ?`, id)
-			a.pinError(w, err)
-			return
+		if err := a.auth.SetPIN(ctx, id, b.Pin); err != nil {
+			if _, derr := a.db.ExecContext(context.WithoutCancel(ctx), `DELETE FROM profiles WHERE id = ?`, id); derr != nil {
+				a.log.Warn("removing profile after a failed PIN failed", "err", derr)
+			}
+			return adminProfileJSON{}, err
 		}
 	}
-	writeJSON(w, http.StatusCreated, adminProfileJSON{ID: id, Name: *b.Name, Color: color,
-		HasPin: b.Pin != "", HouseholdID: household, MaxAge: b.maxAge})
+	return adminProfileJSON{ID: id, Name: *b.Name, Color: color,
+		HasPin: b.Pin != "", HouseholdID: householdID, MaxAge: b.maxAge}, nil
 }
 
 // updateProfile changes the fields that are sent. A new householdId signs
@@ -178,15 +192,8 @@ func (a *API) updateProfile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	res, err := a.db.ExecContext(r.Context(), `UPDATE profiles SET name = COALESCE(?, name), color = COALESCE(?, color),
-		max_age = CASE WHEN ? THEN ? ELSE max_age END
-		WHERE id = ?`, b.Name, b.Color, b.MaxAge != nil, b.maxAge, id)
-	if err != nil {
-		a.internal(w, err)
-		return
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		writeError(w, http.StatusNotFound, apierr.CodeProfileNotFound, "profile not found")
+	if err := a.changeProfile(r.Context(), id, &b); err != nil {
+		a.pinError(w, err) // maps ErrUnknownProfile to 404
 		return
 	}
 	if b.HouseholdID != nil || b.MaxAge != nil {
@@ -200,32 +207,60 @@ func (a *API) deleteProfile(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ctx := r.Context()
+	if err := a.removeProfile(r.Context(), id); err != nil {
+		a.pinError(w, err) // maps ErrUnknownProfile to 404
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// changeProfile sets the name, colour and age limit of profile id where b
+// has them (checked already); auth.ErrUnknownProfile if there is no such
+// profile.
+func (a *API) changeProfile(ctx context.Context, id int64, b *profileBody) error {
+	res, err := a.db.ExecContext(ctx, `UPDATE profiles SET name = COALESCE(?, name), color = COALESCE(?, color),
+		max_age = CASE WHEN ? THEN ? ELSE max_age END
+		WHERE id = ?`, b.Name, b.Color, b.MaxAge != nil, b.maxAge, id)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return auth.ErrUnknownProfile
+	}
+	return nil
+}
+
+// removeProfile deletes profile id (auth.ErrUnknownProfile if there is
+// none) with the users tied to it and the TVs locked to it, stops their
+// playback and records the TVs' removal (with byUser when a user of the
+// web version removes it).
+func (a *API) removeProfile(ctx context.Context, id int64) error {
 	// The devices locked to the profile go with it (foreign key cascade, as
 	// do the users tied to the profile): read them first, to stop their
 	// playbacks and report their removal.
 	_, devs, err := a.profileDependents(ctx, id)
 	if err != nil {
-		a.internal(w, err)
-		return
+		return err
 	}
 	res, err := a.db.ExecContext(ctx, `DELETE FROM profiles WHERE id = ?`, id)
 	if err != nil {
-		a.internal(w, err)
-		return
+		return err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		writeError(w, http.StatusNotFound, apierr.CodeProfileNotFound, "profile not found")
-		return
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return auth.ErrUnknownProfile
 	}
 	for _, d := range devs {
 		// No deviceId: the device is gone (and the reference would be cleared).
-		a.event(ctx, events.Event{Kind: events.KindDeviceRemoved, Data: map[string]any{"name": d.Name}})
+		a.event(ctx, events.Event{Kind: events.KindDeviceRemoved, Data: withByUser(ctx, map[string]any{"name": d.Name})})
 		a.stopDevicePlays(d.ID, 0)
 	}
 	// The browser devices of the removed users went too.
 	a.stopDisallowedPlays(ctx)
-	w.WriteHeader(http.StatusNoContent)
+	return nil
 }
 
 type dependentUser struct {

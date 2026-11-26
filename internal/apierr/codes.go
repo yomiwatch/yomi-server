@@ -115,6 +115,22 @@ const (
 	CodeUserIsManager = "user_is_manager"
 	// CodeDeviceNotFound (404): the device does not exist (for a user: or is not one they may handle).
 	CodeDeviceNotFound = "device_not_found"
+	// CodeProfileNameRequired (400): name missing when creating a profile.
+	CodeProfileNameRequired = "profile_name_required"
+	// CodeInvalidProfileName (400): name must be 1 to 64 characters.
+	CodeInvalidProfileName = "invalid_profile_name"
+	// CodeInvalidColor (400): colour must be one of the eight colour keys.
+	CodeInvalidColor = "invalid_color"
+	// CodeInvalidMaxAge (400): maxAge must be an age of GET /rating-systems (not 0 or 18) or null.
+	CodeInvalidMaxAge = "invalid_max_age"
+	// CodeInvalidPIN (400): a PIN must be exactly 4 digits.
+	CodeInvalidPIN = "invalid_pin"
+	// CodeInvitationNotFound (404): the invitation does not exist, or is already used, revoked or expired.
+	CodeInvitationNotFound = "invitation_not_found"
+	// CodeInvalidBinding (400): the household, profile and canManage do not go together (a profile of another household, or canManage with a profile; a new household needs a name and no profile).
+	CodeInvalidBinding = "invalid_binding"
+	// CodeAddressNotSet (409): no address is chosen yet, so there is no link to give out; choose one in the settings first.
+	CodeAddressNotSet = "address_not_set"
 
 	// --- admin API: access ---
 
@@ -187,18 +203,8 @@ const (
 
 	// --- admin API: profiles ---
 
-	// CodeProfileNameRequired (400): name missing when creating a profile.
-	CodeProfileNameRequired = "profile_name_required"
-	// CodeInvalidProfileName (400): name must be 1 to 64 characters.
-	CodeInvalidProfileName = "invalid_profile_name"
 	// CodeProfileHasDependents (409): a device is locked to the profile or a user is tied to it, so it cannot move to another household.
 	CodeProfileHasDependents = "profile_has_dependents"
-	// CodeInvalidColor (400): colour must be one of the eight colour keys.
-	CodeInvalidColor = "invalid_color"
-	// CodeInvalidMaxAge (400): maxAge must be an age of GET /rating-systems (not 0 or 18) or null.
-	CodeInvalidMaxAge = "invalid_max_age"
-	// CodeInvalidPIN (400): a PIN must be exactly 4 digits.
-	CodeInvalidPIN = "invalid_pin"
 
 	// --- admin API: devices ---
 
@@ -256,13 +262,4 @@ const (
 	CodeHardwareTestUnavailable = "hardware_test_unavailable"
 	// CodeHardwareTestTimeout (504): the hardware test took too long; the previous result stays.
 	CodeHardwareTestTimeout = "hardware_test_timeout"
-
-	// --- admin API: users and invitations ---
-
-	// CodeInvalidBinding (400): the household, profile and canManage do not go together (a profile of another household, or canManage with a profile; a new household needs a name and no profile).
-	CodeInvalidBinding = "invalid_binding"
-	// CodeInvitationNotFound (404): the invitation does not exist, or is already used, revoked or expired.
-	CodeInvitationNotFound = "invitation_not_found"
-	// CodeAddressNotSet (409): no address is chosen yet, so there is no link to give out; choose one in the settings first.
-	CodeAddressNotSet = "address_not_set"
 )

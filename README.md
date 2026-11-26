@@ -576,6 +576,19 @@ counts as signed out.
 | `GET /web/devices` | cookie | → `{devices: [{id, name, kind: "tv"\|"browser", lockedProfileId\|null, lastSeen, current, username\|null, canRemove, canLock}]}`: a household manager sees every device of the household, anyone else their own browser devices |
 | `DELETE /web/devices/{id}` | cookie | → `204`: removes an own browser device (the current one signs out); a manager also removes any TV of the household (event `device_removed` with `byUser`) and the browser devices of users who cannot manage. **Errors:** `404 device_not_found` (also another household's device, or a TV for a non-manager), `403 user_is_manager` (the browser of another managing user) |
 | `PUT /web/devices/{id}` `{lockedProfileId}` | cookie, manager | → `204`: locks a TV of the household to one of its profiles (sessions of other profiles end at once), `null` unlocks. **Errors:** `403 not_household_manager`, `404 device_not_found`, `404 profile_not_found` |
+| `GET /web/household` | cookie, manager | → `{household: {id, name}, ages, profiles: [{id, name, color, hasPin, maxAge\|null}], users: [{id, username, profileId\|null, canManage, lastLoginAt\|null, locked, self}], invitations: [{id, label, profileId\|null, createdBy\|null, expiresAt}]}`: the own household only; `ages` are the ages a profile limit can have; `invitations` are the open ones, whoever made them. Every `/web/household/...` route answers `403 not_household_manager` to a user who cannot manage, and a 404 with the resource's code for an id of another household |
+| `POST /web/household/profiles` `{name, color?, pin?, maxAge?}` | cookie, manager | → `201 {id, name, color, hasPin, maxAge}`: a profile of the own household (a `householdId` is ignored). **Errors:** `400 profile_name_required`, `400 invalid_profile_name`, `400 invalid_color`, `400 invalid_max_age`, `400 invalid_pin` |
+| `PUT /web/household/profiles/{id}` `{name?, color?, maxAge?}` | cookie, manager | → `204`; absent fields stay, `maxAge: null` removes the limit; playback that is no longer allowed stops. **Errors:** `404 profile_not_found`, `400 invalid_profile_name`, `400 invalid_color`, `400 invalid_max_age` |
+| `DELETE /web/household/profiles/{id}` | cookie, manager | → `204`: removes the profile with the users tied to it and the TVs locked to it (their playback stops; event `device_removed` with `byUser`). **Errors:** `404 profile_not_found` |
+| `GET /web/household/profiles/{id}/dependents` | cookie, manager | → `{users: [{id, username}], devices: [{id, name}]}`: what deleting the profile removes with it. **Errors:** `404 profile_not_found` |
+| `PUT /web/household/profiles/{id}/pin` `{pin}` / `DELETE /web/household/profiles/{id}/pin` | cookie, manager | → `204`: sets (4 digits) or removes the PIN. **Errors:** `404 profile_not_found`, `400 invalid_pin` |
+| `PUT /web/household/users/{id}` `{profileId}` | cookie, manager | → the user (as in `GET /web/household`): ties them to a profile of the household, `null` the whole household; a user never gets the manage right here (`canManage` and `householdId` are ignored); a change ends the user's sessions and browser devices, and their playback stops. **Errors:** `404 not_found`, `403 user_is_manager` (a user who may manage, the caller too: only the server admin changes them), `404 profile_not_found` |
+| `DELETE /web/household/users/{id}` | cookie, manager | → `204`: removes the user (event `user_removed` with `byUser`). **Errors:** `404 not_found`, `403 user_is_manager` |
+| `POST /web/household/users/{id}/password-link` | cookie, manager | → `{url, expiresAt}`: a single-use link (7 days) to set a new password; an earlier unused link stops working. **Errors:** `404 not_found`, `403 user_is_manager`, `409 address_not_set` |
+| `DELETE /web/household/users/{id}/sessions` | cookie, manager | → `204`: signs the user out everywhere. **Errors:** `404 not_found`, `403 user_is_manager` |
+| `POST /web/household/invitations` `{label, profileId}` | cookie, manager | → `201 {invitation, url}`: invites someone to the own household (`profileId: null`: the whole household), never with the manage right nor to another or a new household (`canManage`, `householdId`, `newHouseholdName` and `libraryIds` are ignored); event `invitation_created` with `byUser`. **Errors:** `404 profile_not_found`, `409 address_not_set` |
+| `POST /web/household/invitations/{id}/reissue` | cookie, manager | → `{url}`: a new link for an open invitation of the household; the old one stops working. **Errors:** `404 invitation_not_found`, `409 address_not_set` |
+| `DELETE /web/household/invitations/{id}` | cookie, manager | → `204`: withdraws an open invitation of the household, whoever made it. **Errors:** `404 invitation_not_found` |
 | `GET /home` | session | rows `{continueWatching, recentlyAdded}` |
 | `GET /items?kind=movie\|series&filter=all\|unwatched&sort=recent\|title&offset=&limit=` | session | overview `{total, items}` |
 | `GET /items/{id}` | session | detail (movie, series, season, episode) |
@@ -882,8 +895,8 @@ not apply or the item, library or device is gone.
 | `admin_added` / `admin_removed` | `{username}` | |
 | `pin_locked` | `{profile, device}` (names) | `deviceId` |
 | `user_added` | `{username, household}` (names): someone accepted an invitation | |
-| `user_removed` | `{username}` | |
-| `invitation_created` | `{label, household}`: `household` is the name of the new household when the invitation makes one | |
+| `user_removed` | `{username, byUser?}`: `byUser` is the username of the managing user who removed them in the web version | |
+| `invitation_created` | `{label, household, byUser?}`: `household` is the name of the new household when the invitation makes one; `byUser` is the username of the managing user who made it in the web version | |
 
 ### Error codes
 
@@ -950,6 +963,14 @@ Web API (`/api/v1/web/...`, besides `user_unauthorized`):
 | `not_household_manager` | 403 | the user may not manage the household |
 | `user_is_manager` | 403 | the target user may manage the household; only the server admin changes them |
 | `device_not_found` | 404 | the device does not exist (for a user: or is not one they may handle) |
+| `profile_name_required` | 400 | `name` missing when creating a profile |
+| `invalid_profile_name` | 400 | the name must have 1 to 64 characters |
+| `invalid_color` | 400 | the colour must be one of `amber`, `green`, `blue`, `purple`, `pink`, `coral`, `lime`, `sand` |
+| `invalid_max_age` | 400 | `maxAge` must be an age of `GET /rating-systems` other than `0` and `18`, or `null` (no limit) |
+| `invalid_pin` | 400 | a PIN must be exactly 4 digits |
+| `invitation_not_found` | 404 | the invitation does not exist, or is already used, withdrawn or expired |
+| `invalid_binding` | 400 | the household, profile and `canManage` do not go together: a profile of another household, `canManage` with a profile, or a new household without a name or with a profile |
+| `address_not_set` | 409 | no address is chosen yet, so there is no link to give out; choose one in the settings first |
 
 Admin API:
 
@@ -988,11 +1009,6 @@ Admin API:
 | `invalid_paging` | 400 | `GET /items`: `offset` or `limit` is not a non-negative number; `GET /events`: `limit` is not |
 | `invalid_rating` | 400 | `rating` must be an age of `GET /rating-systems` (`0`, `6`, `7`, `8`, `9`, `10`, `12`, `13`, `14`, `15`, `16`, `17`, `18`) or `null` |
 | `not_rateable` | 400 | only movies and series have a rating; seasons and episodes use the rating of their series |
-| `profile_name_required` | 400 | `name` missing when creating a profile |
-| `invalid_profile_name` | 400 | the name must have 1 to 64 characters |
-| `invalid_color` | 400 | the colour must be one of `amber`, `green`, `blue`, `purple`, `pink`, `coral`, `lime`, `sand` |
-| `invalid_max_age` | 400 | `maxAge` must be an age of `GET /rating-systems` other than `0` and `18`, or `null` (no limit) |
-| `invalid_pin` | 400 | a PIN must be exactly 4 digits |
 | `profile_not_found` | 404 | the profile does not exist |
 | `profile_has_dependents` | 409 | a device is locked to the profile or a user is tied to it, so the profile cannot move to another household |
 | `pairing_code_unknown` | 404 | the code is unknown here and at Yomi Connect (or has expired locally) |
@@ -1019,6 +1035,3 @@ Admin API:
 | `invalid_max_transcodes` | 400 | `maxTranscodes` must be a whole number from 1 to 8, or `null` |
 | `hardware_test_unavailable` | 503 | hardware testing is not available |
 | `hardware_test_timeout` | 504 | the hardware test took longer than 2 minutes; the previous result stays |
-| `invalid_binding` | 400 | the household, profile and `canManage` do not go together: a profile of another household, `canManage` with a profile, or a new household without a name or with a profile |
-| `invitation_not_found` | 404 | the invitation does not exist, or is already used, withdrawn or expired |
-| `address_not_set` | 409 | no address is chosen yet, so there is no link to give out; choose one in the settings first |
