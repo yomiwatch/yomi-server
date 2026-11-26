@@ -17,7 +17,7 @@ import { createStorage } from "@core/storage";
 import App from "./App";
 import { createWebApi } from "./api/web";
 import { webCapsEnv } from "./player/caps";
-import { listenForInstallPrompt } from "./pwa/install";
+import { listenForInstallPrompt, readInstallEnv } from "./pwa/install";
 import { registerServiceWorker } from "./pwa/register";
 import { createWebSession } from "./state/session";
 import { askPassword } from "./ui/PasswordPrompt";
@@ -32,6 +32,9 @@ const session = createWebSession({
   // Per tab: a reload keeps the profile, a new tab asks again.
   tabStore: createStorage(() => sessionStorage),
   detectCaps: () => detectCapabilities(webCapsEnv()),
+  // Not in dev: there is no Connect to pass through.
+  navigate: import.meta.env.DEV ? undefined : (url) => location.assign(url),
+  standalone: () => readInstallEnv().standalone,
 });
 listenForInstallPrompt();
 registerServiceWorker();

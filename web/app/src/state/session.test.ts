@@ -35,6 +35,8 @@ interface Setup {
   profiles?: Profile[];
   select?: (id: number, pin?: string) => Promise<{ sessionToken: string }>;
   stored?: unknown;
+  navigate?: boolean;
+  pending?: boolean;
 }
 
 function setup(o: Setup = {}) {
@@ -44,6 +46,7 @@ function setup(o: Setup = {}) {
     me: vi.fn(o.me ?? (async () => meFor(8))),
     login: vi.fn(async () => ({ user: meFor(8).user })),
     logout: vi.fn(async () => undefined),
+    serverName: vi.fn(async () => ({ name: "Thuis", rememberUrl: "https://connect.yomi.watch/onthoud" })),
   };
   // Every TV call records the profile token it would have sent.
   const sentTokens: (string | null)[] = [];
@@ -63,14 +66,17 @@ function setup(o: Setup = {}) {
     tokens = t;
     return tv as unknown as TvApi;
   });
+  if (o.pending) tabStore.set("freshLoginPending", "1");
+  const navigate = vi.fn();
   const deps: SessionDeps = {
+    ...(o.navigate ? { navigate } : {}),
     web: web as unknown as WebApi,
     makeTv: makeTv as unknown as SessionDeps["makeTv"],
     tabStore,
     detectCaps: async () => caps,
   };
   const s = createWebSession(deps);
-  return { s, web, tv, tabStore, sentTokens, tokens: () => tokens! };
+  return { s, web, tv, tabStore, navigate, sentTokens, tokens: () => tokens! };
 }
 
 const unauthorizedUser = () => new ApiError(401, "user_unauthorized");
@@ -329,5 +335,52 @@ describe("createWebSession", () => {
     expect(s.status()).toBe("signedOut");
     expect(s.me()).toBeNull();
     expect(s.profile()).toBeNull();
+  });
+});
+
+describe("remembering the server at Yomi Connect", () => {
+  it("passes through Connect once after signing in", async () => {
+    const { s, navigate, tabStore } = setup({ navigate: true, profiles: [anna] });
+    await s.signIn("a", "b", false);
+    expect(navigate).toHaveBeenCalledTimes(1);
+    expect(navigate).toHaveBeenCalledWith(
+      `https://connect.yomi.watch/onthoud?server=${encodeURIComponent(location.origin)}&terug=${encodeURIComponent(location.origin + "/")}#naam=Thuis`,
+    );
+    expect(tabStore.get("freshLoginPending")).toBe("1");
+  });
+
+  it("keeps the fresh login across the round trip", async () => {
+    const { s, tabStore } = setup({ pending: true, profiles: [anna] });
+    await s.start();
+    expect(s.consumeFreshLogin()).toBe(true);
+    expect(tabStore.get("freshLoginPending")).toBeNull();
+  });
+
+  it("returns to /koppelen after the pass", async () => {
+    const { s, navigate, tabStore } = setup({ navigate: true, profiles: [anna] });
+    tabStore.set("afterLogin", "/koppelen?code=K7MQ2F");
+    await s.signIn("a", "b", false);
+    expect(navigate.mock.calls[0][0]).toContain("%2Fkoppelen%3Fcode%3DK7MQ2F#");
+  });
+
+  it("returns to / when the remembered page needs a profile", async () => {
+    const { s, navigate, tabStore } = setup({ navigate: true, profiles: [anna] });
+    tabStore.set("afterLogin", "/titel/3");
+    await s.afterAccountCreated();
+    expect(navigate.mock.calls[0][0]).toContain(`terug=${encodeURIComponent(location.origin + "/")}#`);
+  });
+
+  it("does not pass through on a reload", async () => {
+    const { s, navigate } = setup({ navigate: true, profiles: [anna] });
+    await s.start();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("skips the pass when not registered at Connect", async () => {
+    const { s, navigate, web, tabStore } = setup({ navigate: true, profiles: [anna] });
+    web.serverName.mockResolvedValue({ name: "Thuis", rememberUrl: "" });
+    await s.signIn("a", "b", false);
+    expect(navigate).not.toHaveBeenCalled();
+    expect(tabStore.get("freshLoginPending")).toBeNull();
   });
 });
