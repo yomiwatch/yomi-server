@@ -144,7 +144,7 @@ export function AppRouter(): JSX.Element {
         <Route path="/household" component={Household} />
         <Route path="/password" component={Password} />
       </Route>
-      <Route path="*" component={placeholder("niet-gevonden")} />
+      <Route path="*" component={placeholder("not-found")} />
     </Router>
   );
 }
