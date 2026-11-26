@@ -194,7 +194,7 @@ func (s *Service) lookupDevice(ctx context.Context, raw string) (Device, error) 
 	if err != nil {
 		return Device{}, fmt.Errorf("look up device: %w", err)
 	}
-	s.touchDevice(ctx, d.ID, seen)
+	s.TouchDevice(d.ID, seen)
 	return d, nil
 }
 
@@ -217,17 +217,17 @@ func (s *Service) lookupSession(ctx context.Context, raw string) (Device, Profil
 	if err != nil {
 		return Device{}, Profile{}, fmt.Errorf("look up session: %w", err)
 	}
-	s.touchDevice(ctx, d.ID, devSeen)
+	s.TouchDevice(d.ID, devSeen)
 	if now := s.now().Unix(); now-sessSeen >= int64(lastSeenEvery.Seconds()) {
 		s.touch.Touch(fmt.Sprint("session:", sid), `UPDATE session_tokens SET last_seen = ? WHERE id = ?`, now, sid)
 	}
 	return d, p, nil
 }
 
-// touchDevice updates last_seen at most once a minute, in the background:
-// the request does not wait for the writer, and an error here must not
-// make it fail.
-func (s *Service) touchDevice(ctx context.Context, id, seen int64) {
+// TouchDevice updates a device's last_seen (seen: the stored value) at
+// most once a minute, in the background: the request does not wait for
+// the writer, and an error here must not make it fail.
+func (s *Service) TouchDevice(id, seen int64) {
 	if now := s.now().Unix(); now-seen >= int64(lastSeenEvery.Seconds()) {
 		s.touch.Touch(fmt.Sprint("device:", id), `UPDATE devices SET last_seen = ? WHERE id = ?`, now, id)
 	}

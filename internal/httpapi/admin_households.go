@@ -28,7 +28,7 @@ type householdJSON struct {
 
 const householdSelect = `SELECT h.id, h.name,
 	(SELECT COUNT(*) FROM profiles WHERE household_id = h.id),
-	(SELECT COUNT(*) FROM devices WHERE household_id = h.id)
+	(SELECT COUNT(*) FROM devices WHERE household_id = h.id AND kind = 'tv')
 	FROM households h`
 
 func (a *API) households(ctx context.Context, where string, args ...any) ([]householdJSON, error) {
@@ -215,8 +215,9 @@ func (a *API) updateHousehold(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, hs[0])
 }
 
-// deleteHousehold removes an empty household. Unused pairing codes for it
-// are dropped (no TV may join a removed household); used ones forget it.
+// deleteHousehold removes a household without profiles and TVs; its users
+// and their browser devices go with it. Unused pairing codes for it are
+// dropped (no TV may join a removed household); used ones forget it.
 func (a *API) deleteHousehold(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r, "id")
 	if !ok {
@@ -233,7 +234,7 @@ func (a *API) deleteHousehold(w http.ResponseWriter, r *http.Request) {
 	err = tx.QueryRowContext(ctx, `SELECT
 		(SELECT COUNT(*) FROM households WHERE id = ?),
 		(SELECT COUNT(*) FROM households WHERE id != ?),
-		(SELECT COUNT(*) FROM profiles WHERE household_id = ?) + (SELECT COUNT(*) FROM devices WHERE household_id = ?)`,
+		(SELECT COUNT(*) FROM profiles WHERE household_id = ?) + (SELECT COUNT(*) FROM devices WHERE household_id = ? AND kind = 'tv')`,
 		id, id, id, id).Scan(&exists, &others, &members)
 	switch {
 	case err != nil:
@@ -250,6 +251,8 @@ func (a *API) deleteHousehold(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, q := range []string{
+		// Browsers go with the household (and its users); TVs keep it.
+		`DELETE FROM devices WHERE household_id = ? AND kind = 'browser'`,
 		`DELETE FROM pairing_codes WHERE household_id = ? AND used = 0`,
 		`UPDATE pairing_codes SET household_id = NULL WHERE household_id = ?`,
 		`DELETE FROM households WHERE id = ?`,
@@ -263,6 +266,7 @@ func (a *API) deleteHousehold(w http.ResponseWriter, r *http.Request) {
 		a.internal(w, err)
 		return
 	}
+	a.stopDisallowedPlays(ctx) // of the removed browsers
 	w.WriteHeader(http.StatusNoContent)
 }
 

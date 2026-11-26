@@ -77,7 +77,10 @@ func (a *API) cookieUser(r *http.Request) (webUser, bool, error) {
 }
 
 // cookieDevice is the auth cookie lookup: the browser device of the
-// session of token.
+// session of token. Household and lock come from the user's current
+// binding, never only from the device row: a device that disagrees (its
+// row was changed, or the binding changed while it was being made) is
+// removed and the cookie refused.
 func (a *API) cookieDevice(ctx context.Context, token string) (auth.Device, error) {
 	u, se, err := a.users.SessionUser(ctx, token)
 	if errors.Is(err, users.ErrNoSession) {
@@ -87,14 +90,25 @@ func (a *API) cookieDevice(ctx context.Context, token string) (auth.Device, erro
 		return auth.Device{}, err
 	}
 	d := auth.Device{UserID: u.ID}
+	var seen int64
 	err = a.rd.QueryRowContext(ctx,
-		`SELECT id, name, household_id, kind, COALESCE(locked_profile_id, 0) FROM devices
+		`SELECT id, name, household_id, kind, COALESCE(locked_profile_id, 0), last_seen FROM devices
 		 WHERE id = ? AND user_id = ? AND kind = 'browser'`, se.DeviceID, u.ID).
-		Scan(&d.ID, &d.Name, &d.HouseholdID, &d.Kind, &d.LockedProfileID)
+		Scan(&d.ID, &d.Name, &d.HouseholdID, &d.Kind, &d.LockedProfileID, &seen)
 	if errors.Is(err, sql.ErrNoRows) {
 		return auth.Device{}, auth.ErrInvalidToken
 	}
-	return d, err
+	if err != nil {
+		return auth.Device{}, err
+	}
+	if d.HouseholdID != u.HouseholdID || d.LockedProfileID != u.ProfileID {
+		if err := a.deleteBrowserDevice(ctx, d.ID); err != nil {
+			return auth.Device{}, err
+		}
+		return auth.Device{}, auth.ErrInvalidToken
+	}
+	a.auth.TouchDevice(d.ID, seen)
+	return d, nil
 }
 
 // startUserSession signs u in: a new browser device and session, and the

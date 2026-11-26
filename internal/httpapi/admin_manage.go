@@ -223,6 +223,8 @@ func (a *API) deleteProfile(w http.ResponseWriter, r *http.Request) {
 		a.event(ctx, events.Event{Kind: events.KindDeviceRemoved, Data: map[string]any{"name": d.Name}})
 		a.stopDevicePlays(d.ID, 0)
 	}
+	// The browser devices of the removed users went too.
+	a.stopDisallowedPlays(ctx)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -236,8 +238,9 @@ type dependentDevice struct {
 	Name string `json:"name"`
 }
 
-// profileDependents returns the users tied to a profile and the devices
-// locked to it: what deleting the profile deletes with it.
+// profileDependents returns the users tied to a profile and the TVs
+// locked to it: what deleting the profile deletes with it (the users'
+// browser devices go with the users).
 func (a *API) profileDependents(ctx context.Context, id int64) ([]dependentUser, []dependentDevice, error) {
 	users := []dependentUser{}
 	rows, err := a.rd.QueryContext(ctx, `SELECT id, username FROM users WHERE profile_id = ? ORDER BY id`, id)
@@ -256,7 +259,7 @@ func (a *API) profileDependents(ctx context.Context, id int64) ([]dependentUser,
 		return nil, nil, err
 	}
 	devs := []dependentDevice{}
-	rows2, err := a.rd.QueryContext(ctx, `SELECT id, name FROM devices WHERE locked_profile_id = ? ORDER BY id`, id)
+	rows2, err := a.rd.QueryContext(ctx, `SELECT id, name FROM devices WHERE locked_profile_id = ? AND kind = 'tv' ORDER BY id`, id)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -358,11 +361,13 @@ type deviceJSON struct {
 	LastFailedAt   *time.Time `json:"lastFailedAt"`
 }
 
+// adminDevices lists the TVs (browser devices belong to user sessions and
+// are not managed here); where adds conditions ("AND ...").
 func (a *API) adminDevices(ctx context.Context, where string, args ...any) ([]deviceJSON, error) {
 	rows, err := a.rd.QueryContext(ctx, `SELECT id, name, household_id, locked_profile_id, created_at, last_seen, capabilities_json,
 		(SELECT COUNT(*) FROM play_failures f WHERE f.device_id = devices.id AND f.count >= ?),
 		(SELECT COALESCE(MAX(f.last_failed), 0) FROM play_failures f WHERE f.device_id = devices.id)
-		FROM devices `+where+` ORDER BY id`, append([]any{failureThreshold}, args...)...)
+		FROM devices WHERE kind = 'tv' `+where+` ORDER BY id`, append([]any{failureThreshold}, args...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -489,7 +494,7 @@ func (a *API) updateDevice(w http.ResponseWriter, r *http.Request) {
 	if lock != nil && *lock != 0 {
 		a.stopDevicePlays(id, *lock)
 	}
-	ds, err := a.adminDevices(ctx, "WHERE id = ?", id)
+	ds, err := a.adminDevices(ctx, "AND id = ?", id)
 	if err != nil {
 		a.internal(w, err)
 		return
@@ -558,10 +563,14 @@ func (a *API) deleteDevice(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// Only TVs: a browser device ends with its user session.
 	var name string
-	err := a.rd.QueryRowContext(r.Context(), `SELECT name FROM devices WHERE id = ?`, id).Scan(&name)
-	known := err == nil
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	err := a.rd.QueryRowContext(r.Context(), `SELECT name FROM devices WHERE id = ? AND kind = 'tv'`, id).Scan(&name)
+	if errors.Is(err, sql.ErrNoRows) {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if err != nil {
 		a.internal(w, err)
 		return
 	}
@@ -569,10 +578,8 @@ func (a *API) deleteDevice(w http.ResponseWriter, r *http.Request) {
 		a.internal(w, err)
 		return
 	}
-	if known {
-		// No deviceId: the device is gone (and the reference would be cleared).
-		a.event(r.Context(), events.Event{Kind: events.KindDeviceRemoved, Data: map[string]any{"name": name}})
-	}
+	// No deviceId: the device is gone (and the reference would be cleared).
+	a.event(r.Context(), events.Event{Kind: events.KindDeviceRemoved, Data: map[string]any{"name": name}})
 	a.stopDevicePlays(id, 0)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -932,13 +939,14 @@ type failureJSON struct {
 	Active       bool       `json:"active"`       // counts in the playback decision
 }
 
+// deviceExists writes a 404 unless the path's id is a TV.
 func (a *API) deviceExists(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	id, ok := pathID(w, r, "id")
 	if !ok {
 		return 0, false
 	}
 	var one int
-	err := a.rd.QueryRowContext(r.Context(), `SELECT 1 FROM devices WHERE id = ?`, id).Scan(&one)
+	err := a.rd.QueryRowContext(r.Context(), `SELECT 1 FROM devices WHERE id = ? AND kind = 'tv'`, id).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, apierr.CodeDeviceNotFound, "device not found")
 		return 0, false

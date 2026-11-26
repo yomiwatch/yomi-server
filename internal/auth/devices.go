@@ -61,7 +61,8 @@ var (
 	// ErrInvalidSecretHash: a pairing secret hash that is not base64url
 	// (no padding) of 32 bytes.
 	ErrInvalidSecretHash = errors.New("secretHash must be base64url (no padding) of a SHA-256 hash")
-	// ErrUnknownDevice: MoveDevice on a device that does not exist.
+	// ErrUnknownDevice: MoveDevice on a device that does not exist (or is
+	// not a TV).
 	ErrUnknownDevice = errors.New("unknown device")
 	// ErrDeviceLocked: the device is locked to a profile and cannot move
 	// to another household.
@@ -308,8 +309,8 @@ type DeviceUpdate struct {
 	LockedProfileID *int64
 }
 
-// UpdateDevice applies all changes in one transaction, so a failing step
-// changes nothing: first the name, then an unlock, then the move, then a
+// UpdateDevice applies all changes to a TV (a browser device is
+// ErrUnknownDevice) in one transaction, so a failing step changes nothing: first the name, then an unlock, then the move, then a
 // lock (to a profile of the household the device then has).
 func (s *Service) UpdateDevice(ctx context.Context, deviceID int64, u DeviceUpdate) error {
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -318,7 +319,8 @@ func (s *Service) UpdateDevice(ctx context.Context, deviceID int64, u DeviceUpda
 	}
 	defer tx.Rollback()
 	var one int
-	err = tx.QueryRowContext(ctx, `SELECT 1 FROM devices WHERE id = ?`, deviceID).Scan(&one)
+	// Only TVs: a browser device takes household and lock from its user.
+	err = tx.QueryRowContext(ctx, `SELECT 1 FROM devices WHERE id = ? AND kind = 'tv'`, deviceID).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrUnknownDevice
 	}

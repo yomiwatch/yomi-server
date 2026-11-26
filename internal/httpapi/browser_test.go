@@ -35,3 +35,113 @@ func TestBrowserPINFailuresSurviveSignIn(t *testing.T) {
 	wantStatus(t, w, http.StatusTooManyRequests)
 	wantError(t, w, apierr.CodeTooManyPINAttempts)
 }
+
+// A browser device whose household or lock differs from its user's
+// current binding (widened by hand, or a binding narrowed between the
+// sign-in and the device's creation) is refused on the cookie path and
+// removed.
+func TestCookieRefusesBrowserDeviceWiderThanUser(t *testing.T) {
+	for _, tc := range []struct {
+		name, change string
+	}{
+		{"unlocked device", `UPDATE devices SET locked_profile_id = NULL WHERE user_id = ?`},
+		{"moved device", `UPDATE devices SET household_id = (SELECT MAX(id) FROM households) WHERE user_id = ?`},
+		{"user binding changed", `UPDATE users SET profile_id = NULL WHERE id = ?`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			hh := e.household("Home")
+			e.household("Other")
+			p := e.profileIn("Anna", hh)
+			u := e.newUser("anna", hh, p, false)
+			c := e.webCookie("anna")
+			wantStatus(t, e.do(e.tv, "GET", "/api/v1/server", nil, withCookie(c)), http.StatusOK)
+			if _, err := e.db.Exec(tc.change, u.ID); err != nil {
+				t.Fatal(err)
+			}
+			wantStatus(t, e.do(e.tv, "GET", "/api/v1/server", nil, withCookie(c)), http.StatusUnauthorized)
+			if devs := e.browserDevices(u.ID); len(devs) != 0 {
+				t.Fatalf("devices = %+v, want the mismatching one removed", devs)
+			}
+		})
+	}
+}
+
+// browserDeviceID signs username in and returns the id of the new browser
+// device.
+func (e *env) browserDeviceID(userID int64, username string) (int64, *http.Cookie) {
+	e.t.Helper()
+	before := map[int64]bool{}
+	for _, d := range e.browserDevices(userID) {
+		before[d.id] = true
+	}
+	c := e.webCookie(username)
+	for _, d := range e.browserDevices(userID) {
+		if !before[d.id] {
+			return d.id, c
+		}
+	}
+	e.t.Fatal("no new browser device")
+	return 0, nil
+}
+
+func TestAdminDeviceRoutesSkipBrowsers(t *testing.T) {
+	e := newEnv(t)
+	hh := e.household("Home")
+	p := e.profileIn("Anna", hh)
+	u := e.newUser("anna", hh, p, false)
+	tv := e.deviceID(e.pairIn("TV", hh))
+	dev, c := e.browserDeviceID(u.ID, "anna")
+	if ds := e.devices(); len(ds) != 1 || ds[0].ID != tv {
+		t.Fatalf("GET /devices = %+v, want only the TV", ds)
+	}
+	for _, r := range []struct {
+		method, path string
+		body         any
+	}{
+		{"PUT", "/devices/" + itoa(dev), map[string]any{"lockedProfileId": nil}},
+		{"PUT", "/devices/" + itoa(dev), map[string]any{"name": "x"}},
+		{"DELETE", "/devices/" + itoa(dev), nil},
+		{"GET", "/devices/" + itoa(dev) + "/failures", nil},
+		{"DELETE", "/devices/" + itoa(dev) + "/failures", nil},
+	} {
+		w := e.adminDo(r.method, r.path, r.body)
+		if r.method == "DELETE" && r.path == "/devices/"+itoa(dev) {
+			// Deleting is idempotent (204) but must leave the browser alone.
+			wantStatus(t, w, http.StatusNoContent)
+			continue
+		}
+		wantStatus(t, w, http.StatusNotFound)
+		wantError(t, w, apierr.CodeDeviceNotFound)
+	}
+	if devs := e.browserDevices(u.ID); len(devs) != 1 || !devs[0].locked.Valid || devs[0].locked.Int64 != p || devs[0].name == "x" {
+		t.Fatalf("browser device = %+v, want it unchanged", devs)
+	}
+	wantStatus(t, e.do(e.tv, "GET", "/api/v1/server", nil, withCookie(c)), http.StatusOK)
+	// Nor is it a device of the profile's dependents.
+	w := e.adminDo("GET", "/profiles/"+itoa(p)+"/dependents", nil)
+	wantStatus(t, w, http.StatusOK)
+	if deps := decodeBody[struct {
+		Devices []map[string]any `json:"devices"`
+	}](t, w); len(deps.Devices) != 0 {
+		t.Fatalf("dependent devices = %v, want none", deps.Devices)
+	}
+}
+
+func TestHouseholdIgnoresBrowserDevices(t *testing.T) {
+	e := newEnv(t)
+	hh := e.household("Other")
+	u := e.newUser("anna", hh, 0, false)
+	e.webCookie("anna")
+	w := e.adminDo("GET", "/households", nil)
+	wantStatus(t, w, http.StatusOK)
+	for _, h := range decodeBody[[]householdResp](t, w) {
+		if h.ID == hh && h.DeviceCount != 0 {
+			t.Fatalf("deviceCount = %d, want 0 (browsers do not count)", h.DeviceCount)
+		}
+	}
+	wantStatus(t, e.adminDo("DELETE", "/households/"+itoa(hh), nil), http.StatusNoContent)
+	if devs := e.browserDevices(u.ID); len(devs) != 0 {
+		t.Fatalf("devices = %+v, want the browsers gone with the household", devs)
+	}
+}
