@@ -115,12 +115,24 @@ func TestDecideLimitEdges(t *testing.T) {
 		t.Fatalf("subtitle = %q %d, want burnIn 2", d.Subtitle, d.SubtitleIndex)
 	}
 
-	// Dolby Vision without HDR10, no hardware: copied at home, transcoded under a limit.
+	// Dolby Vision without HDR10: copied at home, transcoded under a limit,
+	// on any encoder; the transcode keeps the colour warning (its colours
+	// may be off too).
 	dv := probe.Info{Video: probe.Video{Codec: "hevc", Profile: "Main 10", BitDepth: 10, Width: 3840, Height: 2160, HDR: "dv"}, Audio: aac}
-	d = Decide(dv, caps, limited(5000), nil)
-	checkStep(t, d, 4000, 1280, 720, 720)
-	if len(d.Warnings) != 0 {
-		t.Fatalf("warnings = %v, want none for a transcode", d.Warnings)
+	for _, hwv := range []bool{false, true} {
+		req := limited(5000)
+		req.HWVideo, req.HWHEVC = hwv, hwv
+		d = Decide(dv, caps, req, nil)
+		checkStep(t, d, 4000, 1280, 720, 720)
+		if len(d.Warnings) != 1 || d.Warnings[0].Code != WarnDolbyVisionNoHDR10 {
+			t.Fatalf("hw %v: warnings = %v, want %s", hwv, d.Warnings, WarnDolbyVisionNoHDR10)
+		}
+	}
+	// A Dolby Vision source with an HDR10 base layer gets no warning.
+	dvHDR10 := dv
+	dvHDR10.Video.HDR = "dv-hdr10"
+	if d = Decide(dvHDR10, caps, limited(5000), nil); len(d.Warnings) != 0 {
+		t.Fatalf("dv-hdr10: warnings = %v, want none", d.Warnings)
 	}
 }
 
@@ -128,6 +140,10 @@ func TestEstimatedKbps(t *testing.T) {
 	remux := Decision{Method: "remux", VideoCopy: true, VideoCodec: "copy", AudioIndex: 1, AudioCodec: "copy", SourceAudioCodec: "aac"}
 	if k := EstimatedKbps(remux, probe.Info{BitRate: 6_000_000}); k != 6000 {
 		t.Errorf("remux = %d, want 6000", k)
+	}
+	// An unknown container bitrate counts as the ladder top, not 0 (M6).
+	if k := EstimatedKbps(remux, probe.Info{}); k != Ladder[0].VideoKbps {
+		t.Errorf("remux without bitrate = %d, want %d", k, Ladder[0].VideoKbps)
 	}
 	lim := Decision{Method: "video", VideoCodec: "h264", VideoKbps: 4000, AudioIndex: 1, AudioCodec: "eac3", AudioChannels: 6, SourceWidth: 3840}
 	if k := EstimatedKbps(lim, probe.Info{BitRate: 40_000_000}); k != 4640 {
@@ -159,5 +175,40 @@ func TestAudioKbps(t *testing.T) {
 		if got := AudioKbps(tc.d); got != tc.want {
 			t.Errorf("AudioKbps(%+v) = %d, want %d", tc.d, got, tc.want)
 		}
+	}
+}
+
+// M5: when the budget left after surround audio is below the lowest step,
+// the audio becomes AAC stereo so the 360p floor fits; with room, surround
+// stays.
+func TestDecideSlowLinkStereoAudio(t *testing.T) {
+	video := probe.Video{Codec: "h264", Width: 1920, Height: 1080, BitDepth: 8}
+	for _, tc := range []struct {
+		name      string
+		audio     probe.Audio
+		max       int
+		codec     string
+		channels  int
+		audioKbps int
+	}{
+		{"copied eac3, slow", probe.Audio{Index: 1, Codec: "eac3", Channels: 6}, 1500, "aac", 2, 192},
+		{"copied ac3, slow", probe.Audio{Index: 1, Codec: "ac3", Channels: 6}, 1500, "aac", 2, 192},
+		{"dts made eac3, slow", probe.Audio{Index: 1, Codec: "dts", Profile: "DTS-HD MA", Channels: 6}, 1500, "aac", 2, 192},
+		{"copied eac3, room", probe.Audio{Index: 1, Codec: "eac3", Channels: 6}, 1700, "copy", 6, 768},
+		{"dts made eac3, room", probe.Audio{Index: 1, Codec: "dts", Profile: "DTS-HD MA", Channels: 6}, 1600, "eac3", 6, 640},
+		{"copied aac stereo, slow", probe.Audio{Index: 1, Codec: "aac", Channels: 2}, 1092, "copy", 2, 256},
+	} {
+		info := probe.Info{BitRate: 40_000_000, Video: video, Audio: []probe.Audio{tc.audio}}
+		d := Decide(info, DefaultCapabilities(), limited(tc.max), nil)
+		if d.AudioCodec != tc.codec || d.AudioChannels != tc.channels || AudioKbps(d) != tc.audioKbps {
+			t.Errorf("%s: audio %s %d ch (%d kbps), want %s %d ch (%d kbps)", tc.name,
+				d.AudioCodec, d.AudioChannels, AudioKbps(d), tc.codec, tc.channels, tc.audioKbps)
+		}
+		checkStep(t, d, 900, 640, 360, 360)
+	}
+	// Without a limit, surround stays whatever the source.
+	info := probe.Info{BitRate: 40_000_000, Video: video, Audio: []probe.Audio{{Index: 1, Codec: "eac3", Channels: 6}}}
+	if d := Decide(info, DefaultCapabilities(), noTracks, nil); d.AudioCodec != "copy" {
+		t.Errorf("unlimited: audio %s, want copy", d.AudioCodec)
 	}
 }

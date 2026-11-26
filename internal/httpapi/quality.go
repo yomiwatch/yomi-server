@@ -45,8 +45,10 @@ func qualityOf(d play.Decision) *qualityJSON {
 // remoteUse is, per other device, what its remote session uses: its
 // reservation while it starts, else its alive remote sessions (a paused one
 // keeps its share until the player reaps it; a stopped or reaped one counts
-// no longer, C8). The device's own earlier session does not count: it is
-// replaced. a.remoteMu is held by the caller.
+// no longer, C8). A video transcode holds a slot only while its ffmpeg
+// runs, as the player counts slots (a finished one keeps its share). The
+// device's own earlier session does not count: it is replaced. a.remoteMu
+// is held by the caller.
 func (a *API) remoteUse(deviceID int64) map[int64]remoteHold {
 	a.mu.Lock()
 	var recs []*playRecord
@@ -63,7 +65,7 @@ func (a *API) remoteUse(deviceID int64) map[int64]remoteHold {
 		}
 		h := use[rec.deviceID]
 		h.kbps += rec.kbps
-		h.video = h.video || rec.decision.Method == "video"
+		h.video = h.video || rec.decision.Method == "video" && a.cfg.Player.Running(rec.sessionID)
 		use[rec.deviceID] = h
 	}
 	// A start in progress: its reservation stands for the device (it

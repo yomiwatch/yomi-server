@@ -202,6 +202,10 @@ describe("Settings", () => {
     start();
     await loaded();
     fireEvent.click(screen.getByRole("button", { name: "Use Docker setting" }));
+    // The Docker hint comes first; the remote hint stays after it.
+    expect(
+      screen.getByText("After saving, the Docker setting applies (or the default of 2). Viewers outside your home use at most one fewer, so one stays free for home (with 1 they may use it)."),
+    ).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(bodies["PUT /settings"]).toEqual({ maxTranscodes: null }));
   });
@@ -210,7 +214,7 @@ describe("Settings", () => {
     settings = { ...baseSettings, maxTranscodes: 3, maxTranscodesSource: "env" };
     start();
     await loaded();
-    expect(screen.getByText("From the Docker setting")).toBeTruthy();
+    expect(screen.getByText("From the Docker setting. Viewers outside your home use at most one fewer, so one stays free for home (with 1 they may use it).")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Use Docker setting" })).toBeNull();
   });
 

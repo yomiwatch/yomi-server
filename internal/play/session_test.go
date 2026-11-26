@@ -574,3 +574,38 @@ func TestReapStopsNewestSessionWhenDiskRunsLow(t *testing.T) {
 		t.Fatal("older session not stopped in the next round")
 	}
 }
+
+// Running: ffmpeg still works on the session (as Start counts slots); it
+// does not mark the session as used.
+func TestRunning(t *testing.T) {
+	clock := &fakeClock{t: time.Unix(1_000_000, 0)}
+	m := fakeManager(t, clock)
+	s, err := m.Start(context.Background(), "/m/a.mkv", videoDecision, 0, hw.Hardware{Kind: "cpu"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !m.Running(s.ID) {
+		t.Fatal("new session not running")
+	}
+	clock.Add(40 * time.Second)
+	m.Running(s.ID)
+	clock.Add(21 * time.Second)
+	m.Reap()
+	if has(m, s.ID) {
+		t.Fatal("Running extended the session's life: not reaped")
+	}
+	if m.Running(s.ID) || m.Running("unknown") {
+		t.Fatal("reaped or unknown session running")
+	}
+
+	// A session whose ffmpeg finished exists (alive) but is not running.
+	t.Setenv("YOMI_FAKE_FFMPEG", "exit")
+	f, err := m.Start(context.Background(), "/m/a.mkv", videoDecision, 0, hw.Hardware{Kind: "cpu"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-f.done
+	if m.Running(f.ID) || !m.Alive(f.ID) {
+		t.Fatalf("finished session: running %v alive %v, want false true", m.Running(f.ID), m.Alive(f.ID))
+	}
+}

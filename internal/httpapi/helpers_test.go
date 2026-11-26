@@ -75,6 +75,9 @@ type fakePlayer struct {
 	// idle marks sessions as idle beyond their timeout but not reaped yet:
 	// they exist, but Alive reports false.
 	idle map[string]bool
+	// finished marks sessions whose ffmpeg has exited: they exist (and may
+	// be alive), but Running reports false.
+	finished map[string]bool
 	// slowHook runs (outside the lock) in FreeSpaceOK and Stop, which
 	// touch the disk in the real player.
 	slowHook   func()
@@ -153,6 +156,13 @@ func (p *fakePlayer) Alive(id string) bool {
 	defer p.mu.Unlock()
 	_, ok := p.sessions[id]
 	return ok && !p.idle[id]
+}
+
+func (p *fakePlayer) Running(id string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	_, ok := p.sessions[id]
+	return ok && !p.finished[id]
 }
 
 func (p *fakePlayer) Stop(id string) {

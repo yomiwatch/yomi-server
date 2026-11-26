@@ -41,6 +41,9 @@ type Player interface {
 	// Alive reports whether a session still exists and is not idle beyond
 	// its timeout, without marking it as used (unlike Get).
 	Alive(id string) bool
+	// Running reports whether a session exists and its ffmpeg still runs
+	// (it holds a transcode slot), without marking it as used.
+	Running(id string) bool
 	Stop(id string)
 	// SetMaxTranscodes changes the concurrent video transcode limit at runtime.
 	SetMaxTranscodes(n int)
@@ -691,6 +694,8 @@ func (p managerPlayer) Get(id string) (Stream, bool) {
 }
 
 func (p managerPlayer) Alive(id string) bool { return p.m.Alive(id) }
+
+func (p managerPlayer) Running(id string) bool { return p.m.Running(id) }
 
 func (p managerPlayer) Stop(id string) { p.m.Stop(id) }
 

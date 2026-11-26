@@ -213,11 +213,11 @@ func Decide(info probe.Info, caps Capabilities, req Request, failures []string) 
 	if limited && ok && !fits(info, req.MaxKbps) {
 		ok, warn = false, false
 	}
+	dvWarning := Warning{Code: WarnDolbyVisionNoHDR10, Message: "Dolby Vision without an HDR10 base layer: colours may be off"}
 	if ok {
 		d.VideoCopy, d.VideoCodec = true, "copy"
 		if warn {
-			d.Warnings = append(d.Warnings, Warning{Code: WarnDolbyVisionNoHDR10,
-				Message: "Dolby Vision without an HDR10 base layer: colours may be off"})
+			d.Warnings = append(d.Warnings, dvWarning)
 		}
 	} else {
 		d.VideoCodec = "h264"
@@ -231,9 +231,21 @@ func Decide(info probe.Info, caps Capabilities, req Request, failures []string) 
 		if d.AudioCodec == "copy" && !limitedAudioCopyable(track.Codec) {
 			transcodeAudio(track)
 		}
+		// A link too slow for even the lowest step next to surround audio:
+		// AAC stereo instead, so the 360p floor fits (M5).
+		surround := d.AudioCodec == "eac3" || d.AudioCodec == "copy" && (track.Codec == "ac3" || track.Codec == "eac3")
+		if surround && req.MaxKbps-AudioKbps(d) < Ladder[len(Ladder)-1].VideoKbps {
+			audioTranscode = true
+			d.AudioCodec, d.AudioChannels = "aac", 2
+		}
 		r := chooseRung(d.SourceWidth, d.SourceHeight, req.MaxKbps-AudioKbps(d))
 		d.VideoKbps, d.BoxWidth, d.BoxHeight = r.VideoKbps, r.Width, r.Height
 		d.OutHeight = fitHeight(d.SourceWidth, d.SourceHeight, r)
+		// Dolby Vision without HDR10 transcoded to a step, on any encoder:
+		// the colours may be off as well. (Without a limit unchanged.)
+		if d.SourceHDR == "dv" {
+			d.Warnings = append(d.Warnings, dvWarning)
+		}
 	}
 
 	switch {

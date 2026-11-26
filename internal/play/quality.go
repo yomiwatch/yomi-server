@@ -90,10 +90,14 @@ func AudioKbps(d Decision) int {
 }
 
 // EstimatedKbps is what a session uses: the container bitrate for copied
-// video (info.BitRate/1000), else VideoKbps + AudioKbps (VideoKbps 0 =
+// video (info.BitRate/1000; unknown = the ladder top, so it still counts
+// against the upload), else VideoKbps + AudioKbps (VideoKbps 0 =
 // unlimited: 8000/20000 as BuildArgs).
 func EstimatedKbps(d Decision, info probe.Info) int {
 	if d.VideoCopy {
+		if info.BitRate <= 0 {
+			return Ladder[0].VideoKbps
+		}
 		return info.BitRate / 1000
 	}
 	v := d.VideoKbps

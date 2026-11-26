@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -381,5 +382,24 @@ func TestPlayStartProbeRunsConcurrently(t *testing.T) {
 	e.play(sesTok, item, 12)
 	if len(during) != 1 {
 		t.Fatalf("source lookup not started before the stream was ready: %v", during)
+	}
+}
+
+// Segments and the init segment are never cached (a cache hit would inflate
+// the client's throughput estimate); the playlist keeps no-cache.
+func TestStreamCacheHeaders(t *testing.T) {
+	e := newEnv(t)
+	_, sesTok, _ := e.tvSession()
+	item, _ := e.movie("Alpha", probeH264, "")
+	p := e.play(sesTok, item, 0)
+	if err := os.WriteFile(filepath.Join(e.player.dir, p.SessionID, "init.mp4"), []byte("init"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for file, want := range map[string]string{"index.m3u8": "no-cache", "seg0.m4s": "no-store", "init.mp4": "no-store"} {
+		w := e.do(e.tv, "GET", p.streamBase()+file, nil)
+		wantStatus(t, w, 200)
+		if cc := w.Header().Get("Cache-Control"); cc != want {
+			t.Errorf("%s: Cache-Control = %q, want %q", file, cc, want)
+		}
 	}
 }

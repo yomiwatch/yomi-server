@@ -277,6 +277,16 @@ func (m *Manager) Alive(id string) bool {
 	return ok && !m.idle(s, m.cfg.Now())
 }
 
+// Running reports whether a session exists and its ffmpeg is still
+// running, as Start counts transcode slots. Like Alive it does not mark
+// the session as used.
+func (m *Manager) Running(id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, ok := m.sessions[id]
+	return ok && s.running()
+}
+
 // idle reports whether s has not been used for longer than its timeout:
 // IdleTimeout, or FinishedIdleTimeout if ffmpeg finished cleanly. Under m.mu.
 func (m *Manager) idle(s *Session, now time.Time) bool {

@@ -369,11 +369,16 @@ export default function Settings() {
 
   const languageOptions = () => metadataLanguageOptions(metadataLanguage());
 
+  // The Docker hint, when it shows, comes first; the remote hint (C10) always stays.
   const maxHint = () => {
-    if (useDocker()) return t("settings.useDockerPending");
+    const remote = t("settings.maxTranscodesRemote");
+    const withDocker = (hint: string) => `${/[.!?]$/.test(hint) ? hint : `${hint}.`} ${remote}`;
+    if (useDocker()) return withDocker(t("settings.useDockerPending"));
     const s = settings();
-    if (s?.maxTranscodesSource === "env" && maxText().trim() === String(s.maxTranscodes)) return t("settings.maxFromDocker");
-    return t("settings.maxTranscodesRemote");
+    if (s?.maxTranscodesSource === "env" && maxText().trim() === String(s.maxTranscodes)) {
+      return withDocker(t("settings.maxFromDocker"));
+    }
+    return remote;
   };
 
   const uploadHint = () => {

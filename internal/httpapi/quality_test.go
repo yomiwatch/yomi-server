@@ -372,3 +372,25 @@ func TestWatchingShowsRemoteQuality(t *testing.T) {
 		t.Fatalf("local quality = %v (present %v)", q, ok)
 	}
 }
+
+// M4: a remote transcode whose ffmpeg finished (alive, still being watched)
+// no longer holds a transcode slot, as in the player's own count; its share
+// of the upload stays.
+func TestFinishedRemoteTranscodeFreesSlot(t *testing.T) {
+	for _, upload := range []int{20, 0} {
+		e := remoteEnv(t, upload) // MaxTranscodes 2 (default): one remote transcode
+		prof := e.profile("Anna")
+		ta, tb := e.viewer("TV A", prof), e.viewer("TV B", prof)
+		item, _ := e.movie("Old", probeMPEG2, "")
+		pa := e.playOK(ta, item, remoteAddr, nil)
+		if pa.Decision.Method != "video" {
+			t.Fatalf("upload %d: A = %+v", upload, pa.Decision)
+		}
+		e.player.mu.Lock()
+		e.player.finished = map[string]bool{pa.SessionID: true}
+		e.player.mu.Unlock()
+		if p := e.playOK(tb, item, remoteAddr, nil); p.Decision.Method != "video" {
+			t.Fatalf("upload %d: B = %+v", upload, p.Decision)
+		}
+	}
+}

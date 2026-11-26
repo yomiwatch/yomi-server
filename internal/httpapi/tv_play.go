@@ -692,6 +692,10 @@ func (a *API) stream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", ct)
 	if ct == streamTypes[".m3u8"] {
 		w.Header().Set("Cache-Control", "no-cache")
+	} else {
+		// Segments and init: never from a cache, or the client measures a
+		// cache hit as throughput (part 5). Back-seeks download again.
+		w.Header().Set("Cache-Control", "no-store")
 	}
 	http.ServeContent(w, r, "", fi.ModTime(), f)
 }
