@@ -9,6 +9,7 @@ import Detail from "./browse/Detail";
 import Favorites from "./browse/Favorites";
 import Grid from "./browse/Grid";
 import Home from "./browse/Home";
+import { PlayerPage } from "./player/PlayerPage";
 import Search from "./browse/Search";
 import Profiles from "./pages/Profiles";
 import Shell from "./shell/Shell";
@@ -98,7 +99,7 @@ export function AppRouter(): JSX.Element {
         <Route path="/zoeken" component={Search} />
         <Route path="/titel/:id" component={Detail} />
       </Route>
-      <Route path="/kijken/:id" component={placeholder("kijken")} />
+      <Route path="/kijken/:id" component={() => <PlayerPage />} />
       <Route path="/account" component={placeholder("account")} />
       <Route path="/account/apparaten" component={placeholder("apparaten")} />
       <Route path="/account/huishouden" component={placeholder("huishouden")} />

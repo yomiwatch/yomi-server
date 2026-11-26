@@ -1,0 +1,230 @@
+import { Route, Router } from "@solidjs/router";
+import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import userEvent from "@testing-library/user-event";
+import { createSignal } from "solid-js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { TvApi } from "@core/api/tv";
+import type { Decision, Detail } from "@core/api/types";
+import type { Playback, PlaybackApi, PlaybackState } from "@core/player/session";
+import { errorText } from "../i18n";
+import { SessionContext, type WebSession } from "../state/session";
+import { PlayerPage } from "./PlayerPage";
+
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+  vi.unstubAllGlobals();
+});
+
+interface FakePlayback extends Playback {
+  itemId: number;
+  setState(s: PlaybackState): void;
+  setPosition(s: number): void;
+  start: ReturnType<typeof vi.fn<Playback["start"]>>;
+  togglePause: ReturnType<typeof vi.fn<Playback["togglePause"]>>;
+  changeTracks: ReturnType<typeof vi.fn<Playback["changeTracks"]>>;
+  stop: ReturnType<typeof vi.fn<Playback["stop"]>>;
+  seekTo: ReturnType<typeof vi.fn<Playback["seekTo"]>>;
+}
+
+function fakePlayback(durationS: number): FakePlayback {
+  const [state, setState] = createSignal<PlaybackState>({ kind: "loading" });
+  const [decision] = createSignal<Decision | null>(null);
+  let pos = 0;
+  const fake: FakePlayback = {
+    itemId: 0,
+    state,
+    decision,
+    setState,
+    setPosition: (s) => (pos = s),
+    position: () => pos,
+    duration: () => durationS,
+    start: vi.fn(async (id: number, at: number) => {
+      fake.itemId = id;
+      pos = at;
+      setState({ kind: "playing" });
+    }),
+    togglePause: vi.fn(() => setState({ kind: state().kind === "playing" ? "paused" : "playing" })),
+    changeTracks: vi.fn(async () => {}),
+    seekTo: vi.fn(async () => {}),
+    stop: vi.fn(async () => {}),
+  };
+  return fake;
+}
+
+const episode = (id: number, over: Partial<Detail> = {}): Detail => ({
+  id,
+  kind: "episode",
+  title: `Aflevering ${id}`,
+  seriesTitle: "The Rings of Power",
+  season: 2,
+  episode: 3,
+  seriesId: 100,
+  addedAt: 0,
+  images: { poster: "", backdrop: "", logo: "", still: "" },
+  favorite: false,
+  durationS: 3840,
+  audio: [{ index: 1, codec: "eac3", language: "en", channels: 6, default: true }],
+  subtitles: [
+    { index: 2, codec: "subrip", language: "en", image: false, default: false, forced: false },
+    { index: 3, codec: "subrip", language: "nl", image: false, default: false, forced: false },
+  ],
+  ...over,
+});
+
+function mount(path: string, details: Record<number, Detail>, opts: { canPlay?: boolean } = {}) {
+  vi.stubGlobal("scrollTo", () => {});
+  window.history.pushState({}, "", "/titel/100");
+  window.history.pushState({}, "", path);
+  const playbacks: FakePlayback[] = [];
+  const makePlayback = vi.fn((_video: HTMLVideoElement, _api: PlaybackApi, _profileId: number) => {
+    const p = fakePlayback(3840);
+    playbacks.push(p);
+    return p;
+  });
+  const tv = {
+    item: vi.fn(async (id: number) => {
+      const d = details[id];
+      if (!d) throw new Error(`no detail ${id}`);
+      return d;
+    }),
+    absolute: (p: string) => p,
+  } as unknown as TvApi;
+  const session = {
+    tv,
+    profile: () => ({ id: 4, name: "Anna", color: "green", hasPin: false }),
+    handleAuthError: vi.fn(() => false),
+  } as unknown as WebSession;
+  render(() => (
+    <SessionContext.Provider value={session}>
+      <Router>
+        <Route
+          path="/kijken/:id"
+          component={() => <PlayerPage makePlayback={makePlayback} canPlay={() => opts.canPlay ?? true} />}
+        />
+        <Route path="*" component={() => <main data-testid="elsewhere" />} />
+      </Router>
+    </SessionContext.Provider>
+  ));
+  return { playbacks, makePlayback, session };
+}
+
+describe("player", () => {
+  it("starts at the t parameter", async () => {
+    const { playbacks } = mount("/kijken/5?t=600", { 5: episode(5) });
+    await waitFor(() => expect(playbacks[0]?.start).toHaveBeenCalledWith(5, 600));
+    expect(await screen.findByText("The Rings of Power")).toBeTruthy();
+    expect(screen.getByText("S2 · E3 · Aflevering 5")).toBeTruthy();
+  });
+
+  it("space toggles pause", async () => {
+    const { playbacks } = mount("/kijken/5?t=0", { 5: episode(5) });
+    await waitFor(() => expect(playbacks[0]?.state().kind).toBe("playing"));
+    fireEvent.keyDown(document.body, { key: " " });
+    expect(playbacks[0].togglePause).toHaveBeenCalledTimes(1);
+    expect(playbacks[0].state().kind).toBe("paused");
+    fireEvent.keyDown(document.body, { key: "k" });
+    expect(playbacks[0].togglePause).toHaveBeenCalledTimes(2);
+  });
+
+  it("arrows seek 10 seconds", async () => {
+    const { playbacks } = mount("/kijken/5?t=600", { 5: episode(5) });
+    await waitFor(() => expect(playbacks[0]?.state().kind).toBe("playing"));
+    fireEvent.keyDown(document.body, { key: "ArrowRight" });
+    expect(playbacks[0].seekTo).toHaveBeenLastCalledWith(610);
+    fireEvent.keyDown(document.body, { key: "ArrowLeft" });
+    expect(playbacks[0].seekTo).toHaveBeenLastCalledWith(590);
+  });
+
+  it("choosing a subtitle restarts with it and remembers the language", async () => {
+    const user = userEvent.setup();
+    const { playbacks } = mount("/kijken/5?t=0", { 5: episode(5) });
+    await waitFor(() => expect(playbacks[0]?.state().kind).toBe("playing"));
+    await screen.findByText("The Rings of Power");
+    await user.click(screen.getByRole("button", { name: "Audio & subtitles" }));
+    expect(screen.getByText("AUDIO")).toBeTruthy();
+    expect(screen.getByText("SUBTITLES")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Off" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Dutch" }));
+    expect(playbacks[0].changeTracks).toHaveBeenCalledWith(null, 3);
+    expect(JSON.parse(localStorage.getItem("yomi.tracks.4") ?? "{}")).toMatchObject({ subtitleLang: "nl" });
+  });
+
+  it("goes to the next episode at the end", async () => {
+    const next = episode(7, { progress: { positionS: 120, durationS: 3840, watched: false } });
+    const { playbacks } = mount("/kijken/5?t=3800", { 5: episode(5, { nextEpisode: next }), 7: episode(7) });
+    await waitFor(() => expect(playbacks[0]?.state().kind).toBe("playing"));
+    await screen.findByText("S2 · E3 · Aflevering 5");
+    playbacks[0].setState({ kind: "ended" });
+    await waitFor(() => expect(window.location.pathname + window.location.search).toBe("/kijken/7?t=120"));
+    expect(playbacks[0].stop).toHaveBeenCalled();
+    await waitFor(() => expect(playbacks[1]?.start).toHaveBeenCalledWith(7, 120));
+  });
+
+  it("offers the next episode in the last 30 seconds", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const next = episode(7);
+      const { playbacks } = mount("/kijken/5?t=3700", { 5: episode(5, { nextEpisode: next }), 7: episode(7) });
+      await waitFor(() => expect(playbacks[0]?.state().kind).toBe("playing"));
+      await screen.findByText("S2 · E3 · Aflevering 5");
+      expect(screen.queryByRole("button", { name: "Next episode" })).toBeNull();
+      playbacks[0].setPosition(3815);
+      await vi.advanceTimersByTimeAsync(600);
+      fireEvent.click(await screen.findByRole("button", { name: "Next episode" }));
+      await waitFor(() => expect(window.location.pathname).toBe("/kijken/7"));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows the error and a retry for a failed playback", async () => {
+    const user = userEvent.setup();
+    const { playbacks } = mount("/kijken/5?t=0", { 5: episode(5) });
+    await waitFor(() => expect(playbacks[0]?.state().kind).toBe("playing"));
+    playbacks[0].setPosition(42);
+    playbacks[0].setState({ kind: "failed", code: "cannot_play" });
+    expect(await screen.findByText(errorText("cannot_play"))).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Back" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(playbacks[0].start).toHaveBeenLastCalledWith(5, 42);
+  });
+
+  it("hands an unauthorized playback to the session", async () => {
+    const { playbacks, session } = mount("/kijken/5?t=0", { 5: episode(5) });
+    await waitFor(() => expect(playbacks[0]?.state().kind).toBe("playing"));
+    playbacks[0].setPosition(42);
+    playbacks[0].setState({ kind: "failed", code: "unauthorized" });
+    await waitFor(() => expect(session.handleAuthError).toHaveBeenCalled());
+    await waitFor(() => expect(window.location.search).toBe("?t=42"));
+  });
+
+  it('shows "This browser can\'t play video" when canPlayHere is false', async () => {
+    const { makePlayback } = mount("/kijken/5?t=0", { 5: episode(5) }, { canPlay: false });
+    expect(await screen.findByText("This browser can't play video")).toBeTruthy();
+    expect(makePlayback).not.toHaveBeenCalled();
+  });
+
+  it("stops the playback when leaving", async () => {
+    const user = userEvent.setup();
+    const { playbacks } = mount("/kijken/5?t=0", { 5: episode(5) });
+    await waitFor(() => expect(playbacks[0]?.state().kind).toBe("playing"));
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    await screen.findByTestId("elsewhere");
+    expect(playbacks[0].stop).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops the playback on pagehide", async () => {
+    const { playbacks } = mount("/kijken/5?t=0", { 5: episode(5) });
+    await waitFor(() => expect(playbacks[0]?.state().kind).toBe("playing"));
+    window.dispatchEvent(new Event("pagehide"));
+    expect(playbacks[0].stop).toHaveBeenCalledTimes(1);
+  });
+
+  it("the cast button is disabled", async () => {
+    mount("/kijken/5?t=0", { 5: episode(5) });
+    const cast = await screen.findByRole("button", { name: "Cast to TV" });
+    expect(cast.getAttribute("aria-disabled")).toBe("true");
+    expect(cast.getAttribute("title")).toBe("Casting isn't available yet");
+  });
+});

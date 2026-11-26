@@ -1,0 +1,89 @@
+// The "Audio & subtitles" menu: one list of audio tracks, one of subtitles
+// (with "Off" first). Choosing keeps the menu open; the page decides what a
+// choice does.
+import { For, Show, type JSX } from "solid-js";
+import type { AudioTrack, SubtitleTrack } from "@core/api/types";
+import { lang, t } from "../i18n";
+
+type DisplayNamesCtor = new (l: string[], o: { type: "language" }) => { of(code: string): string | undefined };
+
+/** "Engels" for "eng"/"en" in Dutch; the code itself when the name is unknown. */
+export function languageName(code: string | undefined): string {
+  if (!code) return t("player.unknownLanguage");
+  const DisplayNames = (Intl as unknown as { DisplayNames?: DisplayNamesCtor }).DisplayNames;
+  try {
+    const name = DisplayNames ? new DisplayNames([lang()], { type: "language" }).of(code) : undefined;
+    if (name && name !== code && name !== "root") return name.charAt(0).toLocaleUpperCase() + name.slice(1);
+  } catch {
+    /* an invalid code: show it as is */
+  }
+  return code;
+}
+
+function channels(n: number): string {
+  if (n === 1) return t("player.channels.mono");
+  if (n === 2) return t("player.channels.stereo");
+  if (n === 6) return "5.1";
+  if (n === 8) return "7.1";
+  return t("player.channels.n", { n });
+}
+
+/** "Engels 5.1". */
+export const audioLabel = (a: AudioTrack) => `${languageName(a.language)} ${channels(a.channels)}`;
+
+/** "Nederlands", "Nederlands · Geforceerd" or "Nederlands · {track title}". */
+export function subtitleLabel(s: SubtitleTrack): string {
+  const extra = s.title || (s.forced ? t("player.forced") : "");
+  return extra ? `${languageName(s.language)} · ${extra}` : languageName(s.language);
+}
+
+export interface TrackMenuProps {
+  audio: AudioTrack[];
+  subtitles: SubtitleTrack[];
+  /** The chosen tracks; null subtitle = off; null audio = none known yet. */
+  audioIndex: number | null;
+  subtitleIndex: number | null;
+  onAudio: (index: number) => void;
+  onSubtitle: (index: number | null) => void;
+}
+
+export function TrackMenu(props: TrackMenuProps): JSX.Element {
+  return (
+    <div class="pl-menu" id="pl-tracks" role="group" aria-label={t("player.audioSubtitles")}>
+      <Show when={props.audio.length > 0}>
+        <div class="pl-menu-head" id="pl-menu-audio">
+          {t("player.audio")}
+        </div>
+        <div role="group" aria-labelledby="pl-menu-audio">
+          <For each={props.audio}>
+            {(a) => <Option label={audioLabel(a)} chosen={props.audioIndex === a.index} onChoose={() => props.onAudio(a.index)} />}
+          </For>
+        </div>
+      </Show>
+      <div class="pl-menu-head" id="pl-menu-subs">
+        {t("player.subtitles")}
+      </div>
+      <div role="group" aria-labelledby="pl-menu-subs">
+        <Option label={t("player.subtitlesOff")} chosen={props.subtitleIndex === null} onChoose={() => props.onSubtitle(null)} />
+        <For each={props.subtitles}>
+          {(s) => <Option label={subtitleLabel(s)} chosen={props.subtitleIndex === s.index} onChoose={() => props.onSubtitle(s.index)} />}
+        </For>
+      </div>
+    </div>
+  );
+}
+
+function Option(props: { label: string; chosen: boolean; onChoose: () => void }): JSX.Element {
+  return (
+    <button type="button" class="pl-option" classList={{ "pl-option-on": props.chosen }} aria-pressed={props.chosen} onClick={() => props.onChoose()}>
+      <span class="pl-check">
+        <Show when={props.chosen}>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
+            <path d="M5 12l5 5 9-10" />
+          </svg>
+        </Show>
+      </span>
+      {props.label}
+    </button>
+  );
+}

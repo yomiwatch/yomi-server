@@ -6,11 +6,13 @@ import "./theme.css";
 import "./ui/ui.css";
 import "./shell/shell.css";
 import "./browse/browse.css";
+import "./player/player.css";
 import { createTvApi } from "@core/api/tv";
-import { browserCapsEnv, detectCapabilities } from "@core/caps/detect";
+import { detectCapabilities } from "@core/caps/detect";
 import { createStorage } from "@core/storage";
 import App from "./App";
 import { createWebApi } from "./api/web";
+import { webCapsEnv } from "./player/caps";
 import { createWebSession } from "./state/session";
 
 const root = document.getElementById("root");
@@ -22,7 +24,7 @@ const session = createWebSession({
   makeTv: createTvApi,
   // Per tab: a reload keeps the profile, a new tab asks again.
   tabStore: createStorage(() => sessionStorage),
-  detectCaps: () => detectCapabilities(browserCapsEnv()),
+  detectCaps: () => detectCapabilities(webCapsEnv()),
 });
 void session.start();
 render(() => <App session={session} />, root);
