@@ -35,6 +35,8 @@ export interface WebApi {
   /** Confirms this browser session for 10 minutes; rejects with invalid_credentials or rate_limited. */
   confirmPassword(password: string): Promise<void>;
   devices(): Promise<{ devices: WebDevice[] }>;
+  /** Pairs the TV showing `code` (normalized) into the user's household; a plain request, no password (D2). */
+  claimDevice(code: string): Promise<{ source: "local" | "connect" }>;
   removeDevice(id: number): Promise<void>;
   lockDevice(id: number, lockedProfileId: number | null): Promise<void>;
   household(): Promise<ManagedHousehold>;
@@ -99,6 +101,7 @@ export function createWebApi(opts: { askPassword?: AskPassword } = {}): WebApi {
     changePassword: (currentPassword, newPassword) => send("PUT", "/me/password", { currentPassword, newPassword }),
     confirmPassword,
     devices: () => get("/devices"),
+    claimDevice: (code) => send("POST", "/devices/claim", { code }),
     removeDevice: (id) => change("DELETE", `/devices/${id}`),
     lockDevice: (id, lockedProfileId) => change("PUT", `/devices/${id}`, { lockedProfileId }),
     household: () => get("/household"),

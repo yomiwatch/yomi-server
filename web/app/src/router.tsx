@@ -1,8 +1,9 @@
 // The web app's routes (Dutch paths) and the guard that sends a visitor to the
 // page their sign-in state allows. Later tasks replace the placeholders.
-import { Route, Router, useLocation, useNavigate, type RouteSectionProps } from "@solidjs/router";
+import { Navigate, Route, Router, useLocation, useNavigate, useSearchParams, type RouteSectionProps } from "@solidjs/router";
 import { createEffect, createMemo, Match, Switch, type JSX } from "solid-js";
 import { ApiError } from "@core/api/errors";
+import { normalizeCode } from "@core/pairing/code";
 import { createStorage, type KeyValueStore } from "@core/storage";
 import { errorText, t } from "./i18n";
 import { Button } from "./ui/Button";
@@ -25,11 +26,15 @@ import { AFTER_LOGIN_KEY, useSession, type Status } from "./state/session";
 
 const SIGN_IN = "/inloggen";
 const PROFILES = "/profielen";
+const PAIR = "/koppelen";
 
 const tabStore = createStorage(() => sessionStorage);
 
 const isPublic = (p: string) => p === SIGN_IN || p.startsWith("/uitnodiging/") || p.startsWith("/wachtwoord/");
 const isAccount = (p: string) => p === "/account" || p.startsWith("/account/");
+
+/** Paths that need a signed-in user but no chosen profile: /account/* and /koppelen. */
+export const noProfilePath = (pathname: string): boolean => isAccount(pathname) || pathname === PAIR;
 
 /**
  * Where to send a visitor on `path` (pathname plus search), or undefined to show it.
@@ -46,14 +51,23 @@ export function guardTarget(status: Status, path: string, store: KeyValueStore =
   }
   // signed in from here on
   if (pathname === SIGN_IN || pathname === PROFILES) {
-    if (status !== "ready") return pathname === SIGN_IN ? PROFILES : undefined;
+    if (status !== "ready") {
+      if (pathname !== SIGN_IN) return undefined;
+      // A page that needs no profile (pairing a TV from its QR code) comes back right away.
+      const back = store.get(AFTER_LOGIN_KEY);
+      if (back && noProfilePath(back.split(/[?#]/)[0])) {
+        store.remove(AFTER_LOGIN_KEY);
+        return back;
+      }
+      return PROFILES;
+    }
     const back = store.get(AFTER_LOGIN_KEY);
     store.remove(AFTER_LOGIN_KEY);
     if (back && !isPublic(back.split(/[?#]/)[0])) return back;
     // Signed in with a profile: nothing left to choose here.
     return "/";
   }
-  if (isPublic(pathname) || isAccount(pathname) || status === "ready") return undefined;
+  if (isPublic(pathname) || noProfilePath(pathname) || status === "ready") return undefined;
   // chooseProfile or pin: back here once a profile is chosen
   if (store.get(AFTER_LOGIN_KEY) === null) store.set(AFTER_LOGIN_KEY, path);
   return PROFILES;
@@ -96,6 +110,14 @@ function failureText(e: unknown): string {
   return e instanceof ApiError ? errorText(e.code) : t("errors.network");
 }
 
+/** /koppelen?code=X, the address in a TV's QR code: the pairing card with the code filled in. */
+function PairLanding(): JSX.Element {
+  const [params] = useSearchParams();
+  const raw = params.code;
+  const code = normalizeCode(typeof raw === "string" ? raw : "");
+  return <Navigate href={code ? `/account/apparaten?code=${code}&qr=1` : "/account/apparaten"} />;
+}
+
 /** Stand-in for a page a later task builds. */
 const placeholder = (name: string) => () => <main data-page={name} />;
 
@@ -114,6 +136,7 @@ export function AppRouter(): JSX.Element {
         <Route path="/zoeken" component={Search} />
         <Route path="/titel/:id" component={Detail} />
       </Route>
+      <Route path="/koppelen" component={PairLanding} />
       <Route path="/kijken/:id" component={() => <PlayerPage />} />
       <Route path="/account" component={AccountLayout}>
         <Route path="/" component={() => null} />

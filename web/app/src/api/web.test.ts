@@ -18,6 +18,7 @@ const table: [string, Call, string, string, unknown][] = [
   ["changePassword", (a) => a.changePassword("old", "new"), "PUT", `${W}/me/password`, { currentPassword: "old", newPassword: "new" }],
   ["confirmPassword", (a) => a.confirmPassword("pw"), "POST", `${W}/me/confirm-password`, { password: "pw" }],
   ["devices", (a) => a.devices(), "GET", `${W}/devices`, undefined],
+  ["claimDevice", (a) => a.claimDevice("K7MQ2F"), "POST", `${W}/devices/claim`, { code: "K7MQ2F" }],
   ["removeDevice", (a) => a.removeDevice(4), "DELETE", `${W}/devices/4`, undefined],
   ["lockDevice", (a) => a.lockDevice(4, null), "PUT", `${W}/devices/4`, { lockedProfileId: null }],
   ["household", (a) => a.household(), "GET", `${W}/household`, undefined],
@@ -91,6 +92,15 @@ describe("password confirmation", () => {
     vi.stubGlobal("fetch", fetchMock);
     await expect(createWebApi({ askPassword: async () => false }).lockDevice(4, null)).rejects.toBeInstanceOf(ConfirmationCancelled);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("claiming a TV never asks for the password", async () => {
+    const fetchMock = vi.fn(async () => needs());
+    vi.stubGlobal("fetch", fetchMock);
+    const ask = vi.fn(async () => true);
+    await expect(createWebApi({ askPassword: ask }).claimDevice("K7MQ2F")).rejects.toBeInstanceOf(ApiError);
+    expect(ask).not.toHaveBeenCalled();
+    expect(fetchMock.mock.calls.map((c) => (c as unknown[])[0])).toEqual([`${W}/devices/claim`]);
   });
 
   it("other errors and routes outside household changes never ask", async () => {

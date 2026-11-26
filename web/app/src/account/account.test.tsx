@@ -28,7 +28,7 @@ function device(id: number, over: Partial<WebDevice>): WebDevice {
 }
 
 const living = device(1, { name: "Philips OLED woonkamer" });
-const bedroom = device(2, { name: "Tv slaapkamer", lockedProfileId: 2, lastSeen: iso(1) });
+const bedroom = device(2, { name: "Tv slaapkamer", lockedProfileId: 2, lockedProfileName: "Bob", lastSeen: iso(1) });
 const mac = device(3, { name: "Chrome op MacBook", kind: "browser", current: true, username: "familie" });
 
 const household = {
@@ -63,7 +63,6 @@ describe("devices", () => {
     expect(rows[0].textContent).toContain("TV · all profiles · last used today");
     expect(rows[1].textContent).toContain("TV · locked to profile Bob · last used yesterday");
     expect(rows[2].textContent).toContain("Browser · this device");
-    expect(screen.queryByText(/Pair a TV/i)).toBeNull();
   });
 
   it("unpairing asks first and sends DELETE", async () => {

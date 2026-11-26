@@ -200,6 +200,152 @@
   font-size: 14px;
 }
 
+.account-section-title {
+  margin: 8px 0 -8px;
+  font-size: 20px;
+  font-weight: 600;
+}
+
+/* "Tv koppelen": the code card above the device list. */
+.pair-card {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 28px;
+  border-radius: 16px;
+  background: var(--card);
+}
+.pair-head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pair-head h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+}
+.pair-head p {
+  margin: 0;
+  max-width: 640px;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+.pair-qr {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.pair-qr-icon {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px;
+  background: #1e222a;
+  color: var(--accent);
+}
+.pair-qr-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pair-qr-name {
+  font-size: 16px;
+  font-weight: 600;
+}
+.pair-qr-note {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.pair-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 24px;
+}
+.pair-code {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.pair-box {
+  width: 52px;
+  height: 64px;
+  padding: 0;
+  border: 2px solid #2a2f3a;
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--accent);
+  font: inherit;
+  font-size: 28px;
+  font-weight: 700;
+  text-align: center;
+  text-transform: uppercase;
+}
+.pair-box:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.pair-box:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 2px;
+}
+.pair-dash {
+  width: 12px;
+  height: 2px;
+  background: #4b5160;
+}
+.pair-submit {
+  min-height: 52px;
+  padding: 0 28px;
+}
+.pair-target {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+.pair-target svg {
+  flex: none;
+}
+.pair-target-profile {
+  align-items: flex-start;
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--bg);
+}
+.pair-target-profile p {
+  margin: 0;
+  color: var(--text-soft);
+}
+.pair-done {
+  margin: 0;
+  font-size: 15px;
+  color: var(--text-soft);
+}
+/* The scanner needs a phone's camera: only in the mobile layout (C17). */
+.pair-scan {
+  display: none;
+}
+.device-paired {
+  display: inline-block;
+  margin-left: 10px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(242, 181, 68, 0.16);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  vertical-align: middle;
+}
+
 @media (max-width: 767px) {
   .account-top {
     min-height: 56px;
@@ -225,5 +371,39 @@
   }
   .account-form {
     max-width: none;
+  }
+  .account-section-title {
+    font-size: 16px;
+  }
+  .pair-card {
+    padding: 22px 20px;
+    gap: 18px;
+  }
+  .pair-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 18px;
+  }
+  .pair-code {
+    justify-content: center;
+    gap: 6px;
+  }
+  .pair-box {
+    width: 46px;
+    height: 58px;
+    font-size: 24px;
+  }
+  .pair-dash {
+    width: 10px;
+  }
+  .pair-submit {
+    min-height: 54px;
+  }
+  .pair-scan {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 48px;
   }
 }

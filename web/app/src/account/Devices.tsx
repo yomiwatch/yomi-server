@@ -1,12 +1,18 @@
-import { createResource, createSignal, For, Show, type JSX } from "solid-js";
+import { useSearchParams } from "@solidjs/router";
+import { createResource, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import type { WebDevice } from "../api/types";
 import { t } from "../i18n";
 import { useSession } from "../state/session";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { ErrorText, failureText } from "../ui/ErrorText";
 import { Button } from "../ui/Button";
+import { PairCard } from "./PairCard";
 
 const DAY = 86_400_000;
+/** After pairing: look for the new TV every 3 s for 30 s; it is marked "Paired" for 10 s. */
+const POLL_MS = 3_000;
+const POLL_FOR_MS = 30_000;
+const MARK_MS = 10_000;
 
 /** "today", "yesterday" or "3 days ago", by calendar day; "" when the time is unreadable. */
 function lastSeenText(iso: string): string {
@@ -36,11 +42,58 @@ export default function Devices(): JSX.Element {
   const [asking, setAsking] = createSignal<WebDevice | null>(null);
   const [problem, setProblem] = createSignal<string | null>(null);
 
-  const profileName = (id: number) => session.server()?.profiles.find((p) => p.id === id)?.name ?? "";
+  // ?code=…&qr=1 (from /koppelen): handed to the card once, then dropped from the address.
+  const [params, setParams] = useSearchParams();
+  const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
+  const [pairCode] = createSignal(first(params.code));
+  const [pairFromQr] = createSignal(first(params.qr) === "1");
+  onMount(() => {
+    if (params.code !== undefined || params.qr !== undefined) setParams({ code: undefined, qr: undefined }, { replace: true });
+  });
+
+  const [justPaired, setJustPaired] = createSignal<number | null>(null);
+  const timers = new Set<ReturnType<typeof setTimeout>>();
+  const later = (fn: () => void, ms: number) => {
+    const id = setTimeout(() => {
+      timers.delete(id);
+      fn();
+    }, ms);
+    timers.add(id);
+  };
+  let polling = 0;
+  onCleanup(() => {
+    polling++;
+    for (const id of timers) clearTimeout(id);
+  });
+
+  /** Refetches until a TV shows up that was not in the list before the claim. */
+  function watchForNewTv() {
+    const mine = ++polling;
+    const before = new Set((devices.state === "ready" ? (devices() ?? []) : []).filter((d) => d.kind === "tv").map((d) => d.id));
+    const started = Date.now();
+    const tick = async () => {
+      if (mine !== polling) return;
+      let list: WebDevice[] | undefined;
+      try {
+        list = (await refetch()) ?? undefined;
+      } catch {
+        /* shown by the list; keep looking */
+      }
+      if (mine !== polling) return;
+      const fresh = list?.find((d) => d.kind === "tv" && !before.has(d.id));
+      if (fresh) {
+        polling++;
+        setJustPaired(fresh.id);
+        later(() => setJustPaired((id) => (id === fresh.id ? null : id)), MARK_MS);
+      } else if (Date.now() - started + POLL_MS <= POLL_FOR_MS) later(() => void tick(), POLL_MS);
+    };
+    void tick();
+  }
 
   function info(d: WebDevice): string {
     const parts: string[] = [d.kind === "tv" ? t("devices.tv") : t("devices.browser")];
-    if (d.kind === "tv") parts.push(d.lockedProfileId === null ? t("devices.allProfiles") : t("devices.lockedTo", { name: profileName(d.lockedProfileId) }));
+    if (d.kind === "tv")
+      parts.push(d.lockedProfileId === null ? t("devices.allProfiles") : t("devices.lockedTo", { name: d.lockedProfileName ?? "" }));
     else if (d.current) parts.push(t("devices.thisDevice"));
     else if (d.username) parts.push(d.username);
     if (!(d.kind === "browser" && d.current)) {
@@ -74,7 +127,9 @@ export default function Devices(): JSX.Element {
 
   return (
     <section class="account-page">
-      <h1>{t("devices.title")}</h1>
+      <h1>{t("shell.devices")}</h1>
+      <PairCard initialCode={pairCode()} fromQr={pairFromQr()} onPaired={watchForNewTv} />
+      <h2 class="account-section-title">{t("devices.title")}</h2>
       <ErrorText message={problem()} />
       <Show when={!devices.error} fallback={<LoadFailed error={devices.error} retry={() => void refetch()} />}>
         <Show when={devices()} fallback={<p aria-busy="true">{t("app.loading")}</p>}>
@@ -90,7 +145,12 @@ export default function Devices(): JSX.Element {
                         </svg>
                       </span>
                       <div class="device-text">
-                        <span class="device-name">{d.name}</span>
+                        <span class="device-name">
+                          {d.name}
+                          <Show when={justPaired() === d.id}>
+                            <span class="device-paired">{t("devices.paired")}</span>
+                          </Show>
+                        </span>
                         <span class="device-info">{info(d)}</span>
                       </div>
                       <Show when={d.canLock && household.error}>
@@ -133,7 +193,11 @@ export default function Devices(): JSX.Element {
         {(d) => (
           <ConfirmDialog
             title={t("devices.unpairTitle")}
-            body={d().current ? t("devices.unpairThisBody") : t("devices.unpairBody", { name: d().name })}
+            body={
+              d().current
+                ? t("devices.unpairThisBody")
+                : t(d().kind === "tv" ? "devices.unpairTvBody" : "devices.unpairBody", { name: d().name })
+            }
             confirmLabel={t("devices.unpair")}
             danger
             onConfirm={() => unpair(d())}

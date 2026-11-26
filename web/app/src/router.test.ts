@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { KeyValueStore } from "@core/storage";
-import { guardTarget } from "./router";
+import { guardTarget, noProfilePath } from "./router";
 
 function memoryStore(): KeyValueStore {
   const data = new Map<string, string>();
@@ -97,5 +97,45 @@ describe("guardTarget", () => {
     expect(sessionStorage.getItem("yomi.afterLogin")).toBe("/films");
     expect(guardTarget("ready", "/inloggen")).toBe("/films");
     expect(sessionStorage.getItem("yomi.afterLogin")).toBeNull();
+  });
+
+  it("after sign-in a remembered /koppelen comes back without a profile", () => {
+    const store = memoryStore();
+    store.set("afterLogin", "/koppelen?code=K7MQ2F");
+    expect(guardTarget("chooseProfile", "/inloggen", store)).toBe("/koppelen?code=K7MQ2F");
+    expect(store.get("afterLogin")).toBeNull();
+  });
+
+  it("after sign-in a remembered account page comes back without a profile", () => {
+    const store = memoryStore();
+    store.set("afterLogin", "/account/apparaten");
+    expect(guardTarget("pin", "/inloggen", store)).toBe("/account/apparaten");
+  });
+
+  it("a remembered page that needs a profile still waits for one", () => {
+    const store = memoryStore();
+    store.set("afterLogin", "/titel/3");
+    expect(guardTarget("chooseProfile", "/inloggen", store)).toBe("/profielen");
+    expect(store.get("afterLogin")).toBe("/titel/3");
+  });
+
+  it("/koppelen needs sign-in", () => {
+    const store = memoryStore();
+    expect(guardTarget("signedOut", "/koppelen?code=K7MQ2F", store)).toBe("/inloggen");
+    expect(store.get("afterLogin")).toBe("/koppelen?code=K7MQ2F");
+  });
+
+  it("/koppelen needs no profile", () => {
+    expect(guardTarget("pin", "/koppelen?code=X", memoryStore())).toBeUndefined();
+    expect(guardTarget("chooseProfile", "/koppelen", memoryStore())).toBeUndefined();
+  });
+
+  it("noProfilePath covers the account pages and /koppelen only", () => {
+    expect(noProfilePath("/account")).toBe(true);
+    expect(noProfilePath("/account/apparaten")).toBe(true);
+    expect(noProfilePath("/koppelen")).toBe(true);
+    expect(noProfilePath("/koppelen/x")).toBe(false);
+    expect(noProfilePath("/accounts")).toBe(false);
+    expect(noProfilePath("/")).toBe(false);
   });
 });
