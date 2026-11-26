@@ -554,7 +554,7 @@ counts as signed out.
 | `POST /devices/request` `{deviceName, secretHash}` | – | local pairing code `{code, expiresAt}`. `secretHash` (optional, but sent by current TV apps): base64url without padding of SHA-256 over a secret only the TV knows; it binds the code to this TV |
 | `POST /devices/exchange` `{code, deviceName, secret}` | – | approved code → `{deviceToken}` (`yd_…`). For a code with a secret hash (local, or given to Yomi Connect), `secret` must match; otherwise `invalid_pairing_code`, and the code stays usable for the TV |
 | `GET /server` | device | `{name, version, profiles}`: the profiles of the TV's household only (see [Households](#households-and-age-limits)), each `{id, name, color, hasPin, maxAge}`; `maxAge` is the profile's age limit (an age of [Age ratings](#age-ratings), 0–18) or `null` (no limit) |
-| `POST /profiles/{id}/select` `{pin}` | device | → `{sessionToken}` (`ys_…`); at most 5 PIN attempts per minute; every 5 wrong PINs in a row lock the profile on that TV, for 1 minute, then 2, 4 … at most a day (also after a restart; the right PIN or a new PIN resets this, and every lock is a `pin_locked` event). A session token unused for 12 hours expires (`401`): choose the profile again |
+| `POST /profiles/{id}/select` `{pin}` | device | → `{sessionToken}` (`ys_…`); at most 5 PIN attempts per minute; every 5 wrong PINs in a row lock the profile on that TV, for 1 minute, then 2, 4 … at most a day (also after a restart; the right PIN or a new PIN resets this, and every lock is a `pin_locked` event). A browser counts for its user instead of its device: all the user's browsers share these limits, and signing out and in again does not reset them. A device locked to another profile answers `403 profile_locked`. A session token unused for 12 hours expires (`401`): choose the profile again |
 | `PUT /capabilities` | device | what the TV can play |
 | `POST /web/login` `{username, password, staySignedIn}` | – | → `{user}` and the cookie; ends the session the request's cookie had. Sign-in, accepting an invitation and using a password link each allow 5 attempts per address per minute (an IPv6 address counts per /64); a successful sign-in does not count. **Errors:** `401 invalid_credentials` (also for an unknown username), `429 rate_limited` |
 | `POST /web/logout` | cookie | → `204`; deletes the session and its browser device (also `204` without a valid cookie) |
@@ -901,7 +901,7 @@ TV API:
 | `invalid_secret_hash` | 400 | `secretHash` is not base64url (no padding) of a SHA-256 hash |
 | `profile_not_found` | 404 | the profile does not exist |
 | `wrong_pin` | 403 | PIN missing or incorrect |
-| `too_many_pin_attempts` | 429 | 5 wrong PINs on this device within a minute, or the profile is locked on this device after repeated wrong PINs |
+| `too_many_pin_attempts` | 429 | 5 wrong PINs on this device (in a browser: by this user) within a minute, or the profile is locked on this device (for this user) after repeated wrong PINs |
 | `profile_locked` | 403 | the device is locked to another profile |
 | `item_not_found` | 404 | the item does not exist (for `POST /play`: or has no playable file) |
 | `invalid_query` | 400 | invalid `kind`, `filter` or `sort` |

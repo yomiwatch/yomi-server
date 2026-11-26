@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"database/sql"
 	"errors"
 	"sync"
 	"testing"
@@ -259,5 +260,82 @@ func TestPINLockIsCapped(t *testing.T) {
 	}
 	if got := pinLockFor(5); got != time.Minute {
 		t.Fatalf("first lock = %v", got)
+	}
+}
+
+// addBrowser adds a browser device of a (new) user of household 1 and
+// returns the user and device ids.
+func addBrowser(t *testing.T, d *sql.DB, user int64) int64 {
+	t.Helper()
+	if user == 0 {
+		r, err := d.Exec(`INSERT INTO users(username, password_hash, household_id, created_at) VALUES('u'||abs(random()), 'x', 1, 0)`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		user, _ = r.LastInsertId()
+	}
+	r, err := d.Exec(`INSERT INTO devices(name, token_hash, household_id, kind, user_id, created_at, last_seen)
+		VALUES('b', 'browser:'||abs(random()), 1, 'browser', ?, 0, 0)`, user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _ := r.LastInsertId()
+	return id
+}
+
+// The wrong PINs of a browser count for its user: a new browser device
+// (signing in again) and a restart do not reset them.
+func TestBrowserPINFailuresCountPerUser(t *testing.T) {
+	s, d, c := newTest(t)
+	ctx := t.Context()
+	p := addProfile(t, d, "A")
+	if err := s.SetPIN(ctx, p, "1234"); err != nil {
+		t.Fatal(err)
+	}
+	dev := addBrowser(t, d, 0)
+	var user int64
+	d.QueryRow(`SELECT user_id FROM devices WHERE id = ?`, dev).Scan(&user)
+	for i := 0; i < 4; i++ {
+		if _, err := s.SelectProfile(ctx, dev, p, "0000"); !errors.Is(err, ErrWrongPIN) {
+			t.Fatalf("attempt %d: %v", i+1, err)
+		}
+	}
+	// Signed out (device gone) and in again on a new device.
+	if _, err := d.Exec(`DELETE FROM devices WHERE id = ?`, dev); err != nil {
+		t.Fatal(err)
+	}
+	dev = addBrowser(t, d, user)
+	if _, err := s.SelectProfile(ctx, dev, p, "0000"); !errors.Is(err, ErrPINLocked) {
+		t.Fatalf("5th wrong PIN on a new device: %v, want the lock", err)
+	}
+	c.add(2 * time.Minute) // past the in-memory window; the lock is 1 minute
+	s2 := New(d, c.now)    // a restart
+	dev = addBrowser(t, d, user)
+	for i := 0; i < 4; i++ {
+		if _, err := s2.SelectProfile(ctx, dev, p, "0000"); !errors.Is(err, ErrWrongPIN) {
+			t.Fatalf("after restart, attempt %d: %v", i+1, err)
+		}
+	}
+	if _, err := s2.SelectProfile(ctx, dev, p, "0000"); !errors.Is(err, ErrPINLocked) {
+		t.Fatalf("10th wrong PIN: %v, want the (longer) lock", err)
+	}
+	if _, err := s2.SelectProfile(ctx, dev, p, "1234"); !errors.Is(err, ErrTooManyAttempts) {
+		t.Fatalf("right PIN while locked: %v", err)
+	}
+	// Another user has a count of its own; TVs keep counting per device.
+	if _, err := s2.SelectProfile(ctx, addBrowser(t, d, 0), p, "1234"); err != nil {
+		t.Fatalf("other user: %v", err)
+	}
+	_, tv := pairDevice(t, s2, "tv")
+	if _, err := s2.SelectProfile(ctx, tv, p, "1234"); err != nil {
+		t.Fatalf("TV: %v", err)
+	}
+	// A new PIN resets the users' counts too (after the in-memory window).
+	if err := s2.SetPIN(ctx, p, "4321"); err != nil {
+		t.Fatal(err)
+	}
+	c.add(time.Minute)
+	if _, err := s2.SelectProfile(ctx, dev, p, "4321"); err != nil {
+		t.Fatalf("after a new PIN: %v", err)
 	}
 }

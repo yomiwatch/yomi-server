@@ -39,7 +39,9 @@ const (
 	CodeProfileNotFound = "profile_not_found"
 	// CodeWrongPIN (403): PIN missing or incorrect.
 	CodeWrongPIN = "wrong_pin"
-	// CodeTooManyPINAttempts (429): 5 wrong PINs on this device within a minute.
+	// CodeTooManyPINAttempts (429): 5 wrong PINs on this device (a browser:
+	// by its user) within a minute, or the profile is locked after repeated
+	// wrong PINs.
 	CodeTooManyPINAttempts = "too_many_pin_attempts"
 	// CodeProfileLocked (403): the device is locked to another profile.
 	CodeProfileLocked = "profile_locked"

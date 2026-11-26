@@ -110,12 +110,18 @@ func (s *Service) ClearPIN(ctx context.Context, profileID int64) error {
 // the window has passed. On top of that, every pinLockEvery wrong PINs in a
 // row lock the profile on that device for longer (see pinLockFor; the
 // locking attempt returns ErrPINLocked), also across restarts; the right
-// PIN or a new PIN resets the count. A profile of another household than
-// the device is treated as unknown. A device locked to a profile refuses
-// every other profile with ErrProfileLocked; the PIN of the locked profile
-// is still asked.
+// PIN or a new PIN resets the count. A browser device counts for its user
+// instead: all browsers of the user share the count, and signing out and
+// in again (a new device) does not reset it. A profile of another
+// household than the device is treated as unknown. A device locked to a
+// profile refuses every other profile with ErrProfileLocked; the PIN of
+// the locked profile is still asked.
 func (s *Service) SelectProfile(ctx context.Context, deviceID, profileID int64, pin string) (string, error) {
-	key := strconv.FormatInt(deviceID, 10)
+	f, err := s.pinCounterOf(ctx, deviceID)
+	if err != nil {
+		return "", err
+	}
+	key := f.key
 	// Reserve the attempt before the (slow) derivation, so concurrent
 	// attempts cannot bypass the limit.
 	if !s.pinFailures.reserve(key, pinLimit, s.now()) {
@@ -126,7 +132,7 @@ func (s *Service) SelectProfile(ctx context.Context, deviceID, profileID int64, 
 
 	var hash, salt []byte
 	var locked int64
-	err := s.db.QueryRowContext(ctx,
+	err = s.db.QueryRowContext(ctx,
 		`SELECT p.pin_hash, p.pin_salt, COALESCE(d.locked_profile_id, 0)
 		 FROM profiles p JOIN devices d ON d.household_id = p.household_id
 		 WHERE p.id = ? AND d.id = ?`, profileID, deviceID).Scan(&hash, &salt, &locked)
@@ -143,8 +149,8 @@ func (s *Service) SelectProfile(ctx context.Context, deviceID, profileID int64, 
 		var failures int
 		var lockedUntil int64
 		err := s.db.QueryRowContext(ctx,
-			`SELECT failures, locked_until FROM pin_failures WHERE device_id = ? AND profile_id = ?`,
-			deviceID, profileID).Scan(&failures, &lockedUntil)
+			`SELECT failures, locked_until FROM `+f.table+` WHERE `+f.column+` = ? AND profile_id = ?`,
+			f.id, profileID).Scan(&failures, &lockedUntil)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return "", fmt.Errorf("look up PIN failures: %w", err)
 		}
@@ -168,15 +174,15 @@ func (s *Service) SelectProfile(ctx context.Context, deviceID, profileID int64, 
 				wrong = ErrPINLocked
 			}
 			if _, err := s.db.ExecContext(ctx,
-				`INSERT INTO pin_failures(device_id, profile_id, failures, locked_until) VALUES(?, ?, ?, ?)
-				 ON CONFLICT(device_id, profile_id) DO UPDATE SET failures = excluded.failures, locked_until = excluded.locked_until`,
-				deviceID, profileID, failures, lockedUntil); err != nil {
+				`INSERT INTO `+f.table+`(`+f.column+`, profile_id, failures, locked_until) VALUES(?, ?, ?, ?)
+				 ON CONFLICT(`+f.column+`, profile_id) DO UPDATE SET failures = excluded.failures, locked_until = excluded.locked_until`,
+				f.id, profileID, failures, lockedUntil); err != nil {
 				return "", fmt.Errorf("store PIN failure: %w", err)
 			}
 			return "", wrong
 		}
 		if _, err := s.db.ExecContext(ctx,
-			`DELETE FROM pin_failures WHERE device_id = ? AND profile_id = ?`, deviceID, profileID); err != nil {
+			`DELETE FROM `+f.table+` WHERE `+f.column+` = ? AND profile_id = ?`, f.id, profileID); err != nil {
 			return "", fmt.Errorf("reset PIN failures: %w", err)
 		}
 	}
@@ -196,6 +202,29 @@ func (s *Service) SelectProfile(ctx context.Context, deviceID, profileID int64, 
 		return "", fmt.Errorf("store session: %w", err)
 	}
 	return token, nil
+}
+
+// pinCounter says where the wrong PINs of a device are counted: per
+// device for a TV, per user for a browser. Every sign-in makes a new
+// browser device, so per device a user could reset the count by signing
+// in again.
+type pinCounter struct {
+	key           string // in the pinFailures limiter
+	table, column string // the persistent count
+	id            int64
+}
+
+func (s *Service) pinCounterOf(ctx context.Context, deviceID int64) (pinCounter, error) {
+	var user int64
+	err := s.db.QueryRowContext(ctx,
+		`SELECT COALESCE(user_id, 0) FROM devices WHERE id = ? AND kind = 'browser'`, deviceID).Scan(&user)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return pinCounter{}, fmt.Errorf("look up device: %w", err)
+	}
+	if user != 0 {
+		return pinCounter{key: "user:" + strconv.FormatInt(user, 10), table: "user_pin_failures", column: "user_id", id: user}, nil
+	}
+	return pinCounter{key: strconv.FormatInt(deviceID, 10), table: "pin_failures", column: "device_id", id: deviceID}, nil
 }
 
 // MoveProfile moves a profile to householdID (ErrProfileHasDependents while
@@ -253,8 +282,10 @@ func (s *Service) setPINColumns(ctx context.Context, profileID int64, hash, salt
 	if _, err := tx.ExecContext(ctx, `DELETE FROM session_tokens WHERE profile_id = ?`, profileID); err != nil {
 		return fmt.Errorf("revoke sessions: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM pin_failures WHERE profile_id = ?`, profileID); err != nil {
-		return fmt.Errorf("reset PIN failures: %w", err)
+	for _, q := range []string{`DELETE FROM pin_failures WHERE profile_id = ?`, `DELETE FROM user_pin_failures WHERE profile_id = ?`} {
+		if _, err := tx.ExecContext(ctx, q, profileID); err != nil {
+			return fmt.Errorf("reset PIN failures: %w", err)
+		}
 	}
 	return tx.Commit()
 }
