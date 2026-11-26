@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"sync"
 	"time"
@@ -50,6 +51,12 @@ type Options struct {
 	RetryMin        time.Duration          // default 5 s
 	RetryMax        time.Duration          // default 10 min
 	Logger          *slog.Logger           // default slog.Default()
+	// Dial opens the connection of the NAT-loopback check (default: a
+	// net.Dialer with a 5 s timeout).
+	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
+	// OwnCertificate returns the leaf certificate (DER) of the cached
+	// certificate for host, or nil (default: read from the certificate cache).
+	OwnCertificate func(host string) []byte
 	// Events receives certificate_renewed and certificate_failed (nil: none).
 	Events interface {
 		Add(context.Context, events.Event) error

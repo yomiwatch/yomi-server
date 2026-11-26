@@ -39,12 +39,16 @@ type fakeConnect struct {
 	configs   int
 	tmdbKey   string
 	claims    []string
-	taken     map[string]bool // public keys (base64url) Connect already has: 409
-	rejected  int             // signed requests refused with invalid_signature
-	hold      chan struct{}   // when set, requests wait until it is closed
-	publicIP  string          // answered as PublicIP when internet access is asked for
-	noPublic  bool            // internet access asked for: 400 no_public_ip
-	legacy    bool            // an older Connect: 204 without a body
+	taken     map[string]bool               // public keys (base64url) Connect already has: 409
+	rejected  int                           // signed requests refused with invalid_signature
+	hold      chan struct{}                 // when set, requests wait until it is closed
+	publicIP  string                        // answered as PublicIP when internet access is asked for
+	noPublic  bool                          // internet access asked for: 400 no_public_ip
+	legacy    bool                          // an older Connect: 204 without a body
+	reach     protocol.ReachabilityResponse // answered to POST .../reachability
+	reachFail int                           // when set: that status (with reachCode) instead
+	reachCode string
+	reachPort int // port of the last reachability request
 }
 
 func (f *fakeConnect) fail(w http.ResponseWriter, status int, code, msg string) {
@@ -111,6 +115,15 @@ func (f *fakeConnect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			res.PublicIP = f.publicIP
 		}
 		json.NewEncoder(w).Encode(res)
+	case r.Method == http.MethodPost && r.URL.Path == "/v1/servers/srv1/reachability":
+		var req protocol.ReachabilityRequest
+		json.Unmarshal(body, &req)
+		f.reachPort = req.Port
+		if f.reachFail != 0 {
+			f.fail(w, f.reachFail, f.reachCode, "reachability failed")
+			return
+		}
+		json.NewEncoder(w).Encode(f.reach)
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/config":
 		f.configs++
 		json.NewEncoder(w).Encode(protocol.ConfigResponse{TMDBKey: f.tmdbKey})
