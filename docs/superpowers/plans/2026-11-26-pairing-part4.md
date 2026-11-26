@@ -8,7 +8,7 @@
 
 **Tech Stack:** Go (yomi-server, yomi-connect: `net/http`, `html/template`, `embed`), SQLite; Solid + Vite + TypeScript + vitest (yomi-tv, `web/app`, `web/admin`); vanilla ES modules + `node --test` for Connect's page scripts; `qr-scanner 1.4.2` (new, `web/app`, lazy chunk).
 
-**Spec:** `/Users/jesse/dev/yomi/yomi-server/docs/superpowers/specs/2026-11-25-users-web-friends-design.md`. Binding: Goals (self-pairing, QR, yomi.watch), Decisions 3, 4, 9, 12, Anti-goals, "Data model" (devices/pairing_codes), "When a profile, household or locked TV changes", "Self-pairing and the TV QR code", "yomi.watch 'Naar je server' and installing", Parts item 4, Screens. Conventions and rulings from `docs/superpowers/plans/2026-11-26-{users-part1,web-part2,internet-part3}{,-followups}.md` apply (cookie `__Host-yomi_user`, password confirmation, code sections, `byUser` in events, `webLimitedN`, `clientKey`).
+**Spec:** `/Users/jesse/dev/yomi/yomi-server/docs/superpowers/specs/2026-11-25-users-web-friends-design.md`. Binding: Goals (self-pairing, QR, yomi.watch), Decisions 3, 4, 9, 12, 16–18 (owner answers to this plan's questions, 2026-11-26), Anti-goals, "Data model" (devices/pairing_codes), "When a profile, household or locked TV changes", "Self-pairing and the TV QR code", "yomi.watch 'Naar je server' and installing", Parts item 4, Screens. Conventions and rulings from `docs/superpowers/plans/2026-11-26-{users-part1,web-part2,internet-part3}{,-followups}.md` apply (cookie `__Host-yomi_user`, password confirmation, code sections, `byUser` in events, `webLimitedN`, `clientKey`).
 
 Work directly on `main` in `yomi-server`, `yomi-tv` and `yomi-connect` (owner's instruction). Commit after each task, in the repo the task names. Never commit a changed `internal/webapp/dist/index.html` or `internal/adminui/dist/index.html` (build placeholders). Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Nothing is deployed by the implementer: Task 12 lists the owner's steps.
 
@@ -26,12 +26,12 @@ Verified on `main` (2026-11-26):
 
 ## Calls made in this plan (the spec leaves them to the builder)
 
-- **C1 Origin of the entry pages:** everything lives on the Connect origin `https://connect.yomi.watch`: `/k/<code>` (QR route), `/naar-je-server` (entry page), `/onthoud?server=&terug=` (remember pass), `/` redirects to `/naar-je-server`. One origin, so the camera-app route and the entry page share one remembered list. `yomi.watch` itself only links or redirects there (owner question Q1).
+- **C1 Origin of the entry pages:** everything lives on the Connect origin `https://connect.yomi.watch`: `/k/<code>` (QR route), `/naar-je-server` (entry page), `/onthoud?server=&terug=` (remember pass), `/` redirects to `/naar-je-server`. One origin, so the camera-app route and the entry page share one remembered list. **Owner decision 16:** yomi.watch is the marketing website (not built here); its menu's "Inloggen" links to `https://connect.yomi.watch/naar-je-server`, so that path is a stable, documented URL (Connect README "Pages"). Connect does not answer `yomi.watch`.
 - **C2 URLs:** web claim `POST /api/v1/web/devices/claim {code}`; landing `/koppelen?code=K7MQ2F` (stable, public in the sense that it survives sign-in) which replaces itself with `/account/apparaten?code=K7MQ2F`.
 - **C3 Scanner fallback library:** `qr-scanner 1.4.2` (MIT), imported lazily only when `BarcodeDetector` lacks `qr_code` (iOS Safari, Firefox). Measured: `qr-scanner.min.js` 5.7 KB gzip + `qr-scanner-worker.min.js` 10.2 KB gzip = **~16 KB**, decoding in a Web Worker made from a Blob (allowed by `worker-src blob:`), so the camera preview stays smooth. Rejected: `jsqr 1.4.0` (only an unminified 257 KB / 57 KB gzip UMD build, decodes on the main thread), `@zxing/library` (12 MB unpacked), `barcode-detector`/`zxing-wasm` polyfills (~1 MB wasm).
 - **C4 One QR generator:** `web/shared/qr.ts` moves to `yomi-tv/src/core/qr.ts` (it imports nothing, so it passes the core boundary test); the TV, `web/app` and `web/admin` import `@core/qr`; `web/shared` is removed.
 - **C5 Pairing limits (per user):** 5 claim attempts per minute and 10 failed claims (unknown/expired/used code) per hour, keyed by user id, answer `429 rate_limited`. Below Connect's own 20 failed claims per hour per server, so one user cannot use up the server's budget alone. Codes stay valid 10 minutes (unchanged).
-- **C6 Password confirmation for claiming:** the claim route sits behind `requireConfirmed` (a TV paired by a left-open "Ingelogd blijven" browser would outlive a password change; the spec already asks the password for every TV lock, and a profile-only user's claim is a lock). Owner question Q2.
+- **C6 No password confirmation for claiming (owner decision 17):** the claim route needs a signed-in user only (`requireUser`), also when the claim locks the TV to a profile-only user's profile. The per-user limits (C5) are the only brake. Locking/unlocking afterwards and a manager's unpair keep `requireConfirmed`.
 - **C7 User claims only fresh local codes:** a user's claim of a local code uses a new `ApprovePending`, which refuses a code that is already approved (`409 pairing_code_used`), so a user cannot redirect a TV the admin or another user just approved. The admin keeps `Approve` (may re-approve).
 - **C8 No lock choice when a manager pairs in the web:** the TV joins the household; the manager locks it afterwards in the devices list (existing). Profile-only users always lock to their profile.
 - **C9 Locked TV:** `GET /api/v1/server` gains `lockedProfileId` (null or the id). The TV then never shows "Wie kijkt er?": no PIN → selects the profile; PIN → the PIN screen as the bottom screen. The menu's profile circle stays visible but is not focusable. A 401 re-check routes the same way.
@@ -40,18 +40,18 @@ Verified on `main` (2026-11-26):
 - **C12 iPhone hint** ("Heb je Yomi op je beginscherm? …") is shown on the `/k/` page only for iPhone/iPad user agents.
 - **C13 Caddy** skips access logs for `/k/*` and `/onthoud*` (code and viewer IP ↔ server pairs are not kept; anti-goal "Connect learning who watches").
 - **C14 Local-code flow:** no QR on the TV's "Adres zelf invoeren" screen (no design); its code text now also points to Yomi's *Apparaten › Tv koppelen*. The web claim tries the local code first, then Connect, exactly like the admin route.
-- **C15 Devices list for non-managers:** besides their own browsers they see the TVs they paired themselves (read-only: `canRemove` and `canLock` false). Owner question Q3. Every device row gains `lockedProfileName` so the info line needs no household call.
+- **C15 TVs a user paired (owner decision 18):** a non-manager sees, besides their own browsers, the TVs they paired themselves (`paired_by_user_id` = them, in their own household) with `canRemove: true`, `canLock: false`, and may unpair them without a password. Any other TV → `404 device_not_found` for them. Managers are unchanged (all household devices; unpairing a TV needs the confirmed password, even one they paired). Every device row gains `lockedProfileName` so the info line needs no household call.
 - **C16 Event:** `device_paired` gets `byUser` (the claiming user's name) when a user paired it; the admin Events page shows it like other `byUser` events.
 - **C17 Scan button** only in the mobile layout (CSS `max-width: 767px`) and only when `navigator.mediaDevices?.getUserMedia` exists.
 - **C18 Error codes** `pairing_code_unknown`, `pairing_code_expired`, `pairing_code_used`, `connect_not_registered`, `connect_no_address`, `connect_unreachable` move (same names, values, statuses) from the admin section to `// --- web API: account and household ---`, so `web/app`'s gen-codes picks them up; the TV's list does not change.
 - **C19 Confirm-screen copy without the TV's name:** before the exchange the server does not know the TV's name, so the card says "Nieuwe tv" instead of the canvas's "Philips tv"; after pairing, the list shows the real name.
 - **C20 Profile-only copy without PIN:** "Deze tv wordt vastgezet op je profiel {name}." (the PIN sentence only when the profile has a PIN).
 
-## Owner questions (they change what gets built)
+## Owner decisions (2026-11-26, answers to this plan's questions; recorded in the spec as decisions 16–18)
 
-- **Q1 yomi.watch itself.** (a) Connect's Caddy also answers `yomi.watch` and redirects `/inloggen` (and, until a real site exists, `/`) to `https://connect.yomi.watch/naar-je-server` — needs an A/AAAA record for `yomi.watch` at the registrar; (b) leave `yomi.watch` to the owner's future site, which links there. **Recommended: (a)**, because the spec's "yomi.watch › Inloggen" then works on day one; the plan builds (a) in Task 7 behind a template flag `SITE_HOST` (empty: no block).
-- **Q2 Password before pairing a TV.** (a) always (C6); (b) only when the TV gets locked (profile-only users); (c) never. **Recommended: (a)**: a paired TV keeps access after the password is changed.
-- **Q3 What a non-manager sees of TVs they paired.** (a) listed read-only (C15); (b) listed and they may unpair them; (c) not listed (as today). **Recommended: (a)**: they see the pairing worked; unpairing stays with the manager and the admin, as the spec says TVs "are household devices".
+- **D1 (decision 16) yomi.watch** is the marketing website, built outside this project; its menu gets **Inloggen** → `https://connect.yomi.watch/naar-je-server`. No `yomi.watch` block in Connect's Caddy, no DNS step.
+- **D2 (decision 17) No password before pairing a TV**, also when the pairing locks it to a profile-only user's profile (C6).
+- **D3 (decision 18) A user may see and unpair the TVs they paired themselves**, within their household, without a password; no lock/unlock for non-managers (C15).
 
 ## Global Constraints
 
@@ -88,7 +88,7 @@ Verified on `main` (2026-11-26):
 | yomi-server | `internal/apierr/codes.go`, `README.md` | code moves, routes |
 | yomi-connect | `internal/web/` (new: `web.go`, `templates/*.html`, `static/*`) | entry, QR and remember pages |
 | yomi-connect | `internal/store/store.go`, `internal/api/api.go` | `ServerByCustomURL`, known-origin check, routes |
-| yomi-connect | `deploy/files/Caddyfile.tmpl`, `deploy/setup-vps.sh`, `README.md` | log skips, optional `yomi.watch` block |
+| yomi-connect | `deploy/files/Caddyfile.tmpl`, `README.md` | log skips, stable page URLs |
 | yomi-server | `web/app/src/account/{PairCard,Scanner}.tsx`, `src/scan/{detect,loop}.ts`, `src/pwa/remember.ts` (new) | pairing card, scanner, remember pass |
 | yomi-server | `web/app/src/{router.tsx,state/session.ts,api/*}` | `/koppelen`, guard, claim client |
 
@@ -140,7 +140,7 @@ Repo: `yomi-server`.
 - Modify: `internal/auth/devices.go` (`ApprovePending`, `ErrCodeAlreadyApproved`), `internal/auth/devices_test.go`, `internal/httpapi/tv.go` (route; `deviceExchange` event `byUser`), `internal/httpapi/api.go` (`claimLimit`, `claimFailLimit`), `internal/httpapi/admin_manage.go` (extract the Connect error mapping of `claimDevice` into `func (a *API) writeClaimError(w http.ResponseWriter, err error)`, used by both routes), `internal/apierr/codes.go` (C18 moves), `README.md` (route, codes, limits, event), `web/admin/src/events.ts` (`device_paired` with `byUser`), `web/app/src/i18n/{en,nl}.json` (texts for the six moved codes)
 
 **Interfaces:**
-- Consumes: `auth.PairingTarget`, `a.cfg.Connect.Claim`, `requireUser`, `requireConfirmed`, `currentUser(r)`, `newLimiter`, `newWindowLimiter`.
+- Consumes: `auth.PairingTarget`, `a.cfg.Connect.Claim`, `requireUser`, `currentUser(r)`, `newLimiter`, `newWindowLimiter`.
 - Produces:
   ```go
   // auth
@@ -152,7 +152,7 @@ Repo: `yomi-server`.
   const claimPerMinute, claimFailedPerHour = 5, 10 // per user
   func (a *API) webClaimDevice(w http.ResponseWriter, r *http.Request)
   ```
-- Route: `POST /api/v1/web/devices/claim` registered as `web(a.requireUser(a.requireConfirmed(a.webClaimDevice)))` (any user, not only managers). Body `{code}` → `200 {source: "local"|"connect"}`. Target: `PairingTarget{HouseholdID: u.HouseholdID, ProfileID: u.ProfileID, UserID: u.ID}`.
+- Route: `POST /api/v1/web/devices/claim` registered as `user(a.webClaimDevice)` = `web(a.requireUser(...))` (any signed-in user, no password confirmation: D2). Body `{code}` → `200 {source: "local"|"connect"}`. Target: `PairingTarget{HouseholdID: u.HouseholdID, ProfileID: u.ProfileID, UserID: u.ID}`.
 - Order in the handler: `claimLimit.hit(userID, 5)` else 429 → `claimFailLimit.hit(userID, 10)` else 429 → `normalize` (invalid → `404 pairing_code_unknown`, counted) → `ApprovePending` (ok → refund the failure count, 200 local; `ErrCodeAlreadyApproved` → `409 pairing_code_used`, counted) → Connect claim (nil Connect → `404 pairing_code_unknown`) → `writeClaimError`. Refund the failure count on success and on Connect-side errors that are not about the code (`connect_*`, `rate_limited`).
 - `deviceExchange`: the `device_paired` event data gains `"byUser": <username>` when `paired_by_user_id` is set and the user still exists.
 
@@ -164,7 +164,7 @@ Repo: `yomi-server`.
   func TestUserClaimLocalCodeJoinsHousehold(t *testing.T)   // TV requests a local code; u claims (confirmed) → 200 {source:"local"}; exchange → device household A, locked_profile_id NULL, paired_by_user_id u
   func TestProfileUserClaimLocksTV(t *testing.T)            // p claims → exchange → locked_profile_id Tom; GET /api/v1/server with the TV token lists only Tom
   func TestUserClaimViaConnect(t *testing.T)                // unknown local, fake Connect accepts → 200 {source:"connect"}; fake got PairingTarget{A, Tom, p}
-  func TestClaimNeedsConfirmedPassword(t *testing.T)        // unconfirmed session → 403 password_confirmation_required; nothing approved; limiter not counted
+  func TestClaimNeedsNoPasswordConfirmation(t *testing.T)   // a session never confirmed (confirmed_until 0): u and p claim → 200; p's TV is locked to Tom after the exchange
   func TestClaimSignedOut401(t *testing.T)                  // no cookie → 401 user_unauthorized
   func TestUserCannotReapproveLocalCode(t *testing.T)       // admin approves for household B; u claims → 409 pairing_code_used; exchange → household B
   func TestClaimUnknownCode404(t *testing.T)                // fake Connect ErrCodeUnknown → 404 pairing_code_unknown; "K7MQ2" → 404 pairing_code_unknown without calling Connect
@@ -179,29 +179,35 @@ Repo: `yomi-server`.
 - [ ] **Step 4:** `go test ./... && go vet ./...` (incl. `TestCodesMatchREADME`), `cd web/app && npm test`, `cd ../admin && npm test`; in yomi-tv `npm run gen-codes && git diff --exit-code src/core/i18n/codes.generated.ts` — PASS, no TV diff.
 - [ ] **Step 5:** Commit `web API: users claim a TV's pairing code into their household`.
 
-### Task 3: Server: what the clients need to show a locked TV, the remember pass and paired TVs
+### Task 3: Server: lock in `/server`, the remember URL, and users unpair the TVs they paired
 
 Repo: `yomi-server`.
 
 **Files:**
-- Modify: `internal/httpapi/tv.go` (`serverInfo`), `internal/httpapi/web_account.go` (`webServer`, `webDevices`, `webDeviceJSON`), `internal/httpapi/api.go` (`Config.ConnectURL string`, wired from `cfg.ConnectURL` in `cmd/yomi-server/main.go`), `internal/httpapi/web_account_test.go`, `internal/httpapi/tv_test.go`, `README.md`, `web/app/src/api/types.ts` (`WebDevice.lockedProfileName`, `serverName()` type)
+- Modify: `internal/httpapi/tv.go` (`serverInfo`), `internal/httpapi/web_account.go` (`webServer`, `webDevices`, `webDeviceJSON`, `webRemoveDevice`), `internal/httpapi/api.go` (`Config.ConnectURL string`, wired from `cfg.ConnectURL` in `cmd/yomi-server/main.go`), `internal/httpapi/web_account_test.go`, `internal/httpapi/tv_test.go`, `README.md`, `web/app/src/api/types.ts` (`WebDevice.lockedProfileName`, `serverName()` type)
 
 **Interfaces:**
 - `GET /api/v1/server` adds `"lockedProfileId": <id>|null` (the device's lock; browsers of profile-only users report it too).
 - `GET /api/v1/web/server` → `{name, rememberUrl}`; `rememberUrl = strings.TrimRight(ConnectURL, "/") + "/onthoud"` when `a.cfg.Connect != nil && a.cfg.Connect.Hostname() != ""` (registered at Connect: Connect mode, or custom URL registered there), else `""`.
-- `webDeviceJSON` gains `LockedProfileName *string \`json:"lockedProfileName"\``. `webDevices` for a non-manager: own browsers **plus** `kind = 'tv' AND paired_by_user_id = <self> AND household_id = <own>`, those TVs with `canRemove: false`, `canLock: false`. Managers unchanged.
+- `webDeviceJSON` gains `LockedProfileName *string \`json:"lockedProfileName"\``. `webDevices` for a non-manager: own browsers **plus** `kind = 'tv' AND paired_by_user_id = <self> AND household_id = <own>`, those TVs with `canRemove: true`, `canLock: false`. Managers unchanged.
+- `DELETE /api/v1/web/devices/{id}` for a non-manager also accepts a TV with `paired_by_user_id = <self>` and `household_id = <own>`, **without** password confirmation (D3); it removes it like a manager's unpair (`RemoveDevice`, `stopDevicePlays`, `device_removed` event with `byUser`). Every other TV stays `404 device_not_found` for them. A manager's unpair of any TV keeps the confirmed-password check (unchanged). `PUT /api/v1/web/devices/{id}` (lock) stays manager-only.
 
 - [ ] **Step 1: Write the failing tests**
   ```go
   func TestServerInfoReportsLock(t *testing.T)            // locked TV → lockedProfileId == Tom; unlocked → null (JSON null, key present)
   func TestWebServerRememberURL(t *testing.T)             // fake Connect Hostname "abc.s.yomi.watch", ConnectURL "https://connect.yomi.watch/" → rememberUrl "https://connect.yomi.watch/onthoud"; Hostname "" → rememberUrl ""
-  func TestDevicesNonManagerSeesTVsTheyPaired(t *testing.T) // u paired TV1, admin paired TV2 → u's list: own browser + TV1 (canRemove false, canLock false), not TV2; DELETE TV1 by u → 404 device_not_found
+  func TestDevicesNonManagerSeesTVsTheyPaired(t *testing.T) // u paired TV1, admin paired TV2 → u's list: own browser + TV1 (canRemove true, canLock false), not TV2
+  func TestUserUnpairsOwnTVWithoutPassword(t *testing.T)   // unconfirmed session: DELETE TV1 by u → 204; TV1's token → 401; event device_removed byUser "u"
+  func TestUserCannotUnpairOthersTV(t *testing.T)          // TV paired by another user of the household → 404 device_not_found; TV paired by manager m → 404; admin-paired TV → 404; nothing removed
+  func TestUserOwnTVInOtherHousehold404(t *testing.T)     // u paired TV1, then the admin moves TV1 to household B (unlocked) → DELETE by u → 404
+  func TestNonManagerCannotLockOwnTV(t *testing.T)        // PUT /web/devices/TV1 by u → 403 not_household_manager
+  func TestManagerUnpairStillNeedsPassword(t *testing.T)  // m, unconfirmed, DELETE a TV m paired → 403 password_confirmation_required
   func TestDevicesLockedProfileName(t *testing.T)         // TV locked to Tom → lockedProfileName "Tom"; unlocked → null
   ```
-- [ ] **Step 2:** `go test ./internal/httpapi/ -run 'ServerInfoReportsLock|RememberURL|TVsTheyPaired|LockedProfileName'` — FAIL.
+- [ ] **Step 2:** `go test ./internal/httpapi/ -run 'ServerInfoReportsLock|RememberURL|TVsTheyPaired|LockedProfileName|Unpair|OwnTV'` — FAIL.
 - [ ] **Step 3:** Implement.
 - [ ] **Step 4:** `go test ./... && go vet ./...`; `cd web/app && npm test && npm run typecheck` — PASS.
-- [ ] **Step 5:** README (TV API `/server` field, web `/web/server`, devices list rule); commit `web API: lock in /server, remember URL, TVs a user paired`.
+- [ ] **Step 5:** README (TV API `/server` field, web `/web/server`, devices list and unpair rules); commit `web API: lock in /server, remember URL; users unpair the TVs they paired`.
 
 ### Task 4: TV app: a locked TV goes straight to its profile and never switches
 
@@ -327,7 +333,7 @@ Repo: `yomi-connect`. Designs: `MobielQrConnect.dc.html`, `MobielYomiWatch.dc.ht
 - [ ] **Step 2:** `cd /Users/jesse/dev/yomi/yomi-connect && go test ./...` — FAIL.
 - [ ] **Step 3:** Implement (templates embedded with `//go:embed templates static`; `html/template` escapes the meta values; `KnownOrigin` parses the host: `<id>.<zone>` → `GetServer(id)`, otherwise `ServerByCustomURL`).
 - [ ] **Step 4:** `go test ./... && go vet ./...` — PASS.
-- [ ] **Step 5:** README: routes table (the four page routes), that pages store nothing server-side and log nothing (Task 7), limits; commit `Pages: pair a TV from its QR code, go to your server, remember servers in this browser`.
+- [ ] **Step 5:** README: routes table (the four page routes), a "Pages" section stating that `https://connect.yomi.watch/naar-je-server` is a **stable URL** linked from the yomi.watch website's Inloggen (D1) and `/k/<code>` is encoded in TV QR codes (neither may ever move), that pages store nothing server-side and log nothing (Task 7), limits; commit `Pages: pair a TV from its QR code, go to your server, remember servers in this browser`.
 
 ### Task 7: Connect: page scripts, styles and Caddy
 
@@ -335,7 +341,7 @@ Repo: `yomi-connect`.
 
 **Files:**
 - Create: `internal/web/static/servers.js` (pure ES module), `internal/web/static/servers.test.mjs` (`node --test`), `internal/web/static/pages.js` (DOM glue), `internal/web/static/yomi.css` (tokens from the canvas: background `#0B0D10`, card `#15181E`, accent `#F2B544`, text `#F3F4F6`/`#A3A8B3`), `internal/web/static/mark.svg` (copy of `yomi-tv/assets/brand/yomi-mark.svg`)
-- Modify: `deploy/files/Caddyfile.tmpl` (C13 `log_skip` for `/k/*` and `/onthoud*`; optional `@SITE_HOST@` block per Q1 that answers `redir /inloggen https://@API_HOST@/naar-je-server 302` and `redir / https://@API_HOST@/naar-je-server 302`, rendered only when `SITE_HOST` is set), `deploy/setup-vps.sh` (render `SITE_HOST`, default empty), `deploy/vps.env.example` (`SITE_HOST=` with a comment), `README.md` ("Pages" section: what the list holds, where; `node --test internal/web/static` in "Tests")
+- Modify: `deploy/files/Caddyfile.tmpl` (C13 `log_skip` for `/k/*` and `/onthoud*`; no `yomi.watch` block, D1), `README.md` ("Pages" section: what the list holds, where; `node --test internal/web/static` in "Tests")
 
 **Interfaces:**
 - Produces (`servers.js`):
@@ -367,7 +373,7 @@ Repo: `yomi-connect`.
   test("reads the name from the fragment")      // "#naam=Thuis%20bij%20Jansen" → "Thuis bij Jansen"; "#x=1" → ""; 100 chars → 64
   ```
 - [ ] **Step 2:** `node --test internal/web/static/` — FAIL.
-- [ ] **Step 3:** Implement `servers.js`, `pages.js`, styles (mobile first, readable on desktop; no inline styles: the CSP has no `'unsafe-inline'`), Caddy and setup changes.
+- [ ] **Step 3:** Implement `servers.js`, `pages.js`, styles (mobile first, readable on desktop; no inline styles: the CSP has no `'unsafe-inline'`), the Caddy log skips.
 - [ ] **Step 4:** `node --test internal/web/static/ && go test ./...` — PASS; `caddy adapt --config <rendered Caddyfile>` if Caddy is installed locally (else say so). Manual: `go run ./cmd/yomi-connect` locally, open `/k/K7MQ2F` and `/naar-je-server` in a browser, check the console for CSP errors.
 - [ ] **Step 5:** Commit `Pages: remembered servers in this browser, address field, iPhone hint; no access logs for them`.
 
@@ -383,7 +389,7 @@ Repo: `yomi-server`. Designs: `WebApparaten.dc.html` ("Web desktop · apparaat k
 - Consumes: Task 2 route, Task 3 JSON, `@core/pairing/code` (`normalizeCode`, `codeFromScan`), `useSession().me()`.
 - Produces:
   ```ts
-  // api/web.ts (through `change`, so the password prompt appears on 403 password_confirmation_required)
+  // api/web.ts (claimDevice is a plain request, not `change`: no password, D2)
   claimDevice(code: string): Promise<{ source: "local" | "connect" }>;
   serverName(): Promise<{ name: string; rememberUrl: string }>;
   // account/PairCard.tsx
@@ -393,6 +399,7 @@ Repo: `yomi-server`. Designs: `WebApparaten.dc.html` ("Web desktop · apparaat k
   export const noProfilePath: (pathname: string) => boolean;
   ```
 - Guard change: on `/inloggen` with a signed-in status other than `ready`, `guardTarget` returns the remembered path when `noProfilePath` holds for it (and clears it), instead of `/profielen`; `/koppelen` itself is a `noProfilePath`. `/koppelen?code=X` renders `<Navigate href={"/account/apparaten?code=" + X + "&qr=1"} />`; without a valid code it goes to `/account/apparaten`.
+- `Devices`: a non-manager's own TV rows (`kind: "tv"`, `canRemove: true`) get "Ontkoppelen" with the existing ConfirmDialog ("{name} ontkoppelen? De tv toont daarna weer een code." / "Unpair {name}? The TV then shows a code again."); the server asks no password for it; no lock select (`canLock` false). `removeDevice` stays on `change`, so a manager still gets the prompt from the server's 403.
 - `Devices` reads `code`/`qr` from the query, passes them to `PairCard`, then removes them from the URL (replace). After `onPaired` it refetches `devices()` every 3 s up to 30 s, stopping when a TV id appears that was not in the list before the claim; that row gets "Gekoppeld" for 10 s.
 - Card copy (nl / en):
   - Title "Tv koppelen" / "Pair a TV"; text "Open Yomi op je tv en vul de code in die je daar ziet. Of scan de QR-code op de tv met je telefoon." / "Open Yomi on your TV and enter the code you see there. Or scan the QR code on the TV with your phone."
@@ -405,7 +412,7 @@ Repo: `yomi-server`. Designs: `WebApparaten.dc.html` ("Web desktop · apparaat k
 
 - [ ] **Step 1: Write the failing tests**
   ```ts
-  // web.test.ts: claimDevice("K7MQ2F") → POST /api/v1/web/devices/claim {"code":"K7MQ2F"}, Content-Type application/json; a 403 password_confirmation_required asks the password and retries once
+  // web.test.ts: claimDevice("K7MQ2F") → POST /api/v1/web/devices/claim {"code":"K7MQ2F"}, Content-Type application/json; never calls confirm-password
   // router.test.ts
   it("after sign-in a remembered /koppelen comes back without a profile") // store afterLogin "/koppelen?code=K7MQ2F"; guardTarget("chooseProfile", "/inloggen") === "/koppelen?code=K7MQ2F"
   it("/koppelen needs sign-in")              // guardTarget("signedOut", "/koppelen?code=K7MQ2F") === "/inloggen" and remembers it
@@ -415,7 +422,8 @@ Repo: `yomi-server`. Designs: `WebApparaten.dc.html` ("Web desktop · apparaat k
   it("pastes a dashed code or a Connect URL into the six boxes")
   it("a household user sees where the TV goes")        // text with "Familie Jansen" and "alle profielen"
   it("a profile-only user sees the lock and the PIN sentence") // profile Tom hasPin → both sentences; without PIN only the first
-  it("pairs and shows the new TV")                     // POST claim → 200; next devices() has a new TV → its row shows "Gekoppeld"
+  it("pairs and shows the new TV")                     // POST claim → 200 without any password dialog; next devices() has a new TV → its row shows "Gekoppeld"
+  it("a user unpairs a TV they paired")                // non-manager, row canRemove true → Ontkoppelen → confirm → DELETE /api/v1/web/devices/{id}; no password dialog; row gone; no lock select
   it("shows the code errors in place")                 // 404 pairing_code_unknown → errors.pairing_code_unknown text; still on the card, code kept
   it("signed out, /koppelen?code= returns to the card after sign-in") // open /koppelen?code=K7MQ2F signed out → /inloggen → sign in (two profiles, no profile chosen) → /account/apparaten with the code filled
   ```
@@ -515,7 +523,7 @@ Repo: `yomi-server`.
 **Files:**
 - Modify: `web/app/e2e/smoke.spec.ts` (new test), `README.md` (part 4 notes: self-pairing, QR, Connect pages)
 
-- [ ] **Step 1: Smoke spec** (skipped with the harness's `skipReason()`): through the admin API make household "Familie Jansen" with PIN profile "Tom" (1234) and profile "Sanne", and a profile-only user for Tom via an invitation; the TV side is a plain `fetch` client: `POST /api/v1/devices/request` (local code); in the browser sign in as the profile-only user, open `/koppelen?code=<code>`, see the lock sentence with the PIN sentence, press Koppelen, confirm the password, see success; the fetch client exchanges the code and `GET /api/v1/server` lists only Tom with `lockedProfileId` set; the devices list shows the TV (read-only). The test server has no Connect, so the remember pass is skipped (`rememberUrl` empty) — assert no navigation away.
+- [ ] **Step 1: Smoke spec** (skipped with the harness's `skipReason()`): through the admin API make household "Familie Jansen" with PIN profile "Tom" (1234) and profile "Sanne", and a profile-only user for Tom via an invitation; the TV side is a plain `fetch` client: `POST /api/v1/devices/request` (local code); in the browser sign in as the profile-only user, open `/koppelen?code=<code>`, see the lock sentence with the PIN sentence, press Koppelen (no password asked), see success; the fetch client exchanges the code and `GET /api/v1/server` lists only Tom with `lockedProfileId` set; the devices list shows the TV with Ontkoppelen and no lock select; Ontkoppelen removes it and the fetch client's device token then gets 401. The test server has no Connect, so the remember pass is skipped (`rememberUrl` empty) — assert no navigation away.
 - [ ] **Step 2:** `cd web/app && npm run e2e` — PASS (or skipped with the reason printed; say so).
 - [ ] **Step 3: Whole-part checks**
   - `yomi-server`: `go test ./... && go vet ./...`; `cd web/app && npm test && npm run typecheck && npm run build`; `cd web/admin && npm test && npm run typecheck && npm run build`
@@ -530,15 +538,16 @@ Repo: `yomi-server`.
 Not automated; the implementer writes these into `docs/superpowers/plans/2026-11-26-pairing-part4-followups.md` at the end and does none of them.
 
 - [ ] **Deploy order:** Yomi Connect first (the QR's `/k/` pages must exist before any TV shows the QR), then the server image, then the TV app.
-  - Connect: deploy the binary (`deploy/deploy.sh`), then re-run `deploy/setup-vps.sh` for the Caddyfile (`log_skip` for `/k/*` and `/onthoud*`; with Q1 (a) set `SITE_HOST=yomi.watch` in the env first and add the `yomi.watch` A/AAAA record at the registrar pointing at the VPS).
+  - Connect: deploy the binary (`deploy/deploy.sh`), then re-run `deploy/setup-vps.sh` for the Caddyfile (`log_skip` for `/k/*` and `/onthoud*`).
+  - **Website menu (yomi.watch, outside this project): Inloggen → `https://connect.yomi.watch/naar-je-server`** (D1).
   - Check: `curl -sI https://connect.yomi.watch/k/K7MQ2F` → 200 with the CSP; `curl -sI https://connect.yomi.watch/` → 302 to `/naar-je-server`; `journalctl -u caddy` shows no `/k/` lines.
 - [ ] **TV:** the pairing screen shows the QR; the phone camera (iPhone and Android) opens `connect.yomi.watch/k/<code>`; from 2–3 m the QR scans.
-- [ ] **Camera-app route:** on a phone that signed in once before (Safari/Chrome, not the installed app), the `/k/` page lists the server with its name, "laatst gebruikt"; choosing it signs in if needed and lands on the card with the code; Koppelen asks the password, the TV pairs within seconds. On a fresh phone the address field works. On iPhone the home-screen hint shows.
+- [ ] **Camera-app route:** on a phone that signed in once before (Safari/Chrome, not the installed app), the `/k/` page lists the server with its name, "laatst gebruikt"; choosing it signs in if needed and lands on the card with the code; Koppelen (no password) pairs the TV within seconds. On a fresh phone the address field works. On iPhone the home-screen hint shows.
 - [ ] **In-app scanner:** in Chrome on Android (native detector) and in Safari and the installed app on iPhone (fallback), Apparaten › QR-code scannen reads the TV's code; denying the camera shows the message.
 - [ ] **Locked TV:** pair as a profile-only user with a PIN profile → the TV starts on the PIN screen, Back asks to exit, the menu's profile circle cannot be chosen; restart the TV → PIN again. Without a PIN it starts at home.
-- [ ] **Household user:** pairs a TV → it shows all profiles; the user sees it in Apparaten without Ontkoppelen; the manager sees it with Ontkoppelen and the lock select; the admin's Devices shows "gekoppeld door {user}" and Events shows `device_paired` by that user.
+- [ ] **Household user:** pairs a TV → it shows all profiles; the user sees it in Apparaten with Ontkoppelen (no password) and no lock select, and does not see TVs others paired; the manager sees it with Ontkoppelen (password) and the lock select; the admin's Devices shows "gekoppeld door {user}" and Events shows `device_paired` by that user.
 - [ ] **Local-code flow:** on a TV choose "Adres zelf invoeren", type the server address, enter the shown code in the web version → paired.
-- [ ] **Entry page:** `connect.yomi.watch/naar-je-server` (and `yomi.watch/inloggen` with Q1 (a)) lists the servers used in that browser and forwards to `/inloggen`.
+- [ ] **Entry page:** `connect.yomi.watch/naar-je-server` (the website's Inloggen link) lists the servers used in that browser and forwards to `/inloggen`.
 
 ---
 
@@ -550,9 +559,9 @@ Not automated; the implementer writes these into `docs/superpowers/plans/2026-11
   - QR on the TV pairing screen with the Connect URL: Tasks 1, 5.
   - In-app scanner with BarcodeDetector and a small fallback (C3): Task 9.
   - Connect `/k/<code>` with remembered servers, address field, iPhone hint: Tasks 6–7.
-  - yomi.watch "Naar je server", same origin as the list (C1, Q1): Tasks 6–7; filling the list (spec's own call, C10): Task 10.
+  - yomi.watch "Naar je server", same origin as the list (C1, D1: stable URL linked from the website): Tasks 6–7; filling the list (spec's own call, C10): Task 10.
   - "Apparaten › Tv koppelen" and `/koppelen?code=` with sign-in in between: Task 8.
-  - Managing users lock/unlock household TVs in the web, admin list shows lock and who paired: already built (see top); Task 3 adds the names to the web list, Task 2 the `byUser` event.
+  - Managing users lock/unlock household TVs in the web, admin list shows lock and who paired: already built (see top); Task 3 adds the names to the web list and the user's own unpair (D3), Task 2 the `byUser` event. No password for pairing (D2): Task 2 `TestClaimNeedsNoPasswordConfirmation`.
   - Rate limits per user (C5): Task 2. Connect never learns usernames: claim sends only the code (unchanged protocol), `/onthoud` only the address (Task 6 `TestNoViewerDataInRemember`, Task 10 fragment test), no access logs (Task 7).
   - Anti-goal "TV not slower": bundle budget in Tasks 4–5, scanner lazy chunk in Task 9.
 - **Type consistency:** `normalizeCode`/`codeFromScan`/`pairUrl` (Task 1) used in Tasks 5, 8, 9; `ApprovePending`/`ErrCodeAlreadyApproved` (Task 2) only in Task 2; `lockedProfileId` (server JSON, Task 3) = `ServerInfo.lockedProfileId` (Task 4); `rememberUrl` (Task 3) consumed in Task 10; `noProfilePath` (Task 8) consumed in Task 10; `Detect`/`createDetector`/`scanLoop` defined and used in Task 9; Connect `KnownOrigin` (Task 6) feeds `web.Config.Known`; `servers.js` names (Task 7) match the `/onthoud` metas of Task 6 (`yomi-server`, `yomi-back`).

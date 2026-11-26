@@ -87,6 +87,9 @@ The owner chose **A**.
 13. Cast button stays in the mobile player.
 14. Build in five parts, each testable before the next (see Parts), in the order listed there.
 15. **One server address** inside and outside the home (relies on NAT loopback, checked and explained in the admin screen); the TV still prefers the LAN address.
+16. **yomi.watch is the product's marketing website** (not built in this project). Its menu has an **Inloggen** button that links to Yomi Connect's page "Naar je server" at the stable URL `https://connect.yomi.watch/naar-je-server`. Connect does not answer or redirect `yomi.watch` (owner, 2026-11-26).
+17. **No password before self-pairing.** Being signed in is enough to pair a TV into the own household, also when the pairing locks the TV to a profile-only user's profile (owner, 2026-11-26).
+18. **Users see and may unpair the TVs they paired themselves** (within their own household), without a password; they cannot lock or unlock them. Managers keep their rights over all household devices, with the password rule below (owner, 2026-11-26).
 
 ## Design
 
@@ -108,7 +111,7 @@ Every query that lists or returns items, profiles, progress, favorites, search r
 
 - **Browser login** (`POST /api/web/login` or similar): username + password (+ "stay signed in") → the server creates a `devices` row with `kind = 'browser'` (household from the user, `locked_profile_id` from a profile-only user) and a `user_sessions` row, and sets an **HttpOnly, Secure, SameSite=Strict cookie** holding the session. The device token never reaches JavaScript.
 - From then on the browser uses the **same API as the TV** (profiles of its household, select profile with PIN → session, catalog, play). The middleware accepts either the bearer token (TV) or the web cookie (browser); both resolve to a device. The profile session for the browser lives in memory/`sessionStorage` per tab, so the PIN is asked again on a fresh open.
-- Logging out, password change, user deletion or removing the user's household access revokes the user's sessions and their browser devices. TVs a user paired stay paired (they are household devices) unless the builder finds a reason to unpair them; the household manager or admin can unpair.
+- Logging out, password change, user deletion or removing the user's household access revokes the user's sessions and their browser devices. TVs a user paired stay paired (they are household devices) unless the builder finds a reason to unpair them; the household manager, the admin, or the user who paired the TV can unpair (decision 18).
 - Password hashing, lockout after failed attempts and session handling reuse `internal/admins` (extract the shared parts rather than copy). Lockout shows as "Tijdelijk geblokkeerd" on the Gebruikers page.
 - The admin API on 8097 never accepts user cookies or tokens; the web API on 8098 never accepts admin cookies.
 
@@ -116,7 +119,7 @@ Every query that lists or returns items, profiles, progress, favorites, search r
 
 Inside their own household a managing user can, for users **without** "Mag beheren": edit (change between whole household and one of the household's profiles), delete, make a Wachtwoordlink, and see/end their browser sessions. They can revoke **any** open invitation for their household, whoever made it. They **cannot** touch other managing users (only the admin can), cannot set "Mag beheren", and cannot move a user to another household. The admin can do all of this for every user, including moving a user to another household (which ends the user's sessions and browser devices; TVs stay with their household).
 
-**Password before changes (owner's decision, 2026-11-26).** Before every change in *Huishouden beheren* (profiles, PINs, age limits, users, invitations) and before locking/unlocking or removing a TV or another user's browser, Yomi asks the user's own password; after a correct password it is not asked again for 10 minutes in that browser session. The server enforces it (`POST /web/me/confirm-password`, otherwise `403 password_confirmation_required`), so a manager's browser left signed in ("Ingelogd blijven") cannot be used to remove a PIN or lift an age limit and then pick that profile.
+**Password before changes (owner's decision, 2026-11-26).** Before every change in *Huishouden beheren* (profiles, PINs, age limits, users, invitations) and before a manager locks/unlocks or removes a TV or removes another user's browser, Yomi asks the user's own password (not for the lock that comes with self-pairing, decision 17, and not when a user unpairs a TV they paired themselves, decision 18); after a correct password it is not asked again for 10 minutes in that browser session. The server enforces it (`POST /web/me/confirm-password`, otherwise `403 password_confirmation_required`), so a manager's browser left signed in ("Ingelogd blijven") cannot be used to remove a PIN or lift an age limit and then pick that profile.
 
 ### When a profile, household or locked TV changes (my call)
 
@@ -137,7 +140,7 @@ Inside their own household a managing user can, for users **without** "Mag beher
 
 ### yomi.watch "Naar je server" and installing
 
-- `yomi.watch` (or the Connect origin; builder's call, but keep it one origin so the remembered list is shared with the QR route) has **Inloggen** → "Naar je server": remembered servers, an address field, and the text that the password is entered on the user's own server, not here.
+- The Connect origin (`https://connect.yomi.watch/naar-je-server`, one origin with the QR route so the remembered list is shared) hosts "Naar je server"; the yomi.watch website's **Inloggen** links there (decision 16). The page has remembered servers, an address field, and the text that the password is entered on the user's own server, not here.
 - **Filling the remembered list (my call):** after accepting an invitation and after each fresh login, the web app passes once through that origin (a top-level redirect, e.g. `yomi.watch/onthoud?server=<address>&terug=<url>`, that only accepts server addresses Connect knows, stores it in `localStorage` and returns). No data beyond the address is sent.
 - **Installed app on iPhone:** a home-screen app keeps its storage apart from Safari, and the camera app opens Safari. Accepted: for someone who installed Yomi the in-app scanner (route 1) is the main route; the Connect page after a camera scan says "Heb je Yomi op je beginscherm? Open Yomi en kies *QR-code scannen*", next to the remembered list and the address field.
 - After the first login on a phone, the web app shows the "Zet Yomi op je beginscherm" sheet: iOS steps (Deel → Zet op beginscherm), on Android the native install button. "Niet nu" hides it (builder decides for how long).
