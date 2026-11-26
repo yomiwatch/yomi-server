@@ -17,7 +17,8 @@ const isAccount = (p: string) => p === "/account" || p.startsWith("/account/");
 
 /**
  * Where to send a visitor on `path` (pathname plus search), or undefined to show it.
- * A signed-out visitor's path is remembered in `store` and returned once after sign-in.
+ * The page a visitor could not see yet (signed out, or no profile chosen) is
+ * remembered in `store` and returned once when the status is `ready`.
  */
 export function guardTarget(status: Status, path: string, store: KeyValueStore = tabStore): string | undefined {
   const pathname = path.split(/[?#]/)[0];
@@ -28,13 +29,17 @@ export function guardTarget(status: Status, path: string, store: KeyValueStore =
     return SIGN_IN;
   }
   // signed in from here on
-  if (pathname === SIGN_IN) {
+  if (pathname === SIGN_IN || pathname === PROFILES) {
+    if (status !== "ready") return pathname === SIGN_IN ? PROFILES : undefined;
     const back = store.get(AFTER_LOGIN_KEY);
     store.remove(AFTER_LOGIN_KEY);
-    return back && !isPublic(back.split(/[?#]/)[0]) ? back : "/";
+    if (back && !isPublic(back.split(/[?#]/)[0])) return back;
+    return pathname === SIGN_IN ? "/" : undefined;
   }
-  if (isPublic(pathname) || isAccount(pathname) || pathname === PROFILES) return undefined;
-  return status === "ready" ? undefined : PROFILES;
+  if (isPublic(pathname) || isAccount(pathname) || status === "ready") return undefined;
+  // chooseProfile or pin: back here once a profile is chosen
+  if (store.get(AFTER_LOGIN_KEY) === null) store.set(AFTER_LOGIN_KEY, path);
+  return PROFILES;
 }
 
 function Guard(props: RouteSectionProps): JSX.Element {

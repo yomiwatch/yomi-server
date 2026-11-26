@@ -25,7 +25,8 @@ describe("guardTarget", () => {
 
   it("moves a signed-in user off the sign-in page", () => {
     expect(guardTarget("ready", "/inloggen", memoryStore())).toBe("/");
-    expect(guardTarget("chooseProfile", "/inloggen", memoryStore())).toBe("/");
+    expect(guardTarget("chooseProfile", "/inloggen", memoryStore())).toBe("/profielen");
+    expect(guardTarget("pin", "/inloggen", memoryStore())).toBe("/profielen");
   });
 
   it("sends a user without a profile to the profile page", () => {
@@ -56,6 +57,32 @@ describe("guardTarget", () => {
     expect(store.get("afterLogin")).toBe("/titel/3");
     expect(guardTarget("ready", "/inloggen", store)).toBe("/titel/3");
     expect(guardTarget("ready", "/inloggen", store)).toBe("/");
+  });
+
+  it("keeps the remembered page through choosing a profile", () => {
+    const store = memoryStore();
+    expect(guardTarget("signedOut", "/titel/3", store)).toBe("/inloggen");
+    expect(guardTarget("chooseProfile", "/inloggen", store)).toBe("/profielen");
+    expect(guardTarget("chooseProfile", "/profielen", store)).toBeUndefined();
+    expect(guardTarget("pin", "/profielen", store)).toBeUndefined();
+    expect(store.get("afterLogin")).toBe("/titel/3");
+    expect(guardTarget("ready", "/profielen", store)).toBe("/titel/3");
+    expect(guardTarget("ready", "/profielen", store)).toBeUndefined();
+  });
+
+  it("returns a deep link in a fresh tab after choosing a profile", () => {
+    const store = memoryStore();
+    expect(guardTarget("chooseProfile", "/titel/3", store)).toBe("/profielen");
+    expect(guardTarget("chooseProfile", "/profielen", store)).toBeUndefined();
+    expect(guardTarget("ready", "/profielen", store)).toBe("/titel/3");
+    expect(store.get("afterLogin")).toBeNull();
+  });
+
+  it("does not overwrite a remembered page on the way to the profiles", () => {
+    const store = memoryStore();
+    guardTarget("signedOut", "/titel/3", store);
+    expect(guardTarget("chooseProfile", "/", store)).toBe("/profielen");
+    expect(guardTarget("ready", "/profielen", store)).toBe("/titel/3");
   });
 
   it("remembers the query string", () => {
