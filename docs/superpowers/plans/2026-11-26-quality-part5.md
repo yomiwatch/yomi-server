@@ -4,7 +4,7 @@
 
 **Goal:** Viewers outside the home (friends in the web version and on their own TVs) get a stream that fits the owner's upload, shared fairly between several remote viewers and lowered further when their own connection is slower. Viewers inside the home get exactly what they get today.
 
-**Architecture:** The admin fills in the home upload speed (Mbit/s; 10 Mbit/s is assumed until then). For a remote play request (`isRemote`, part 3) the server works out a limit in kbit/s. The limit is 80 % of the upload minus what other remote sessions already use, and never more than 80 % of the throughput the client measured, when the client sent one. `play.Decide` takes that limit. A source that fits is still copied (remux). Otherwise it is transcoded to the highest step of a fixed ladder (1080p 8 Mbit/s … 360p 0.9 Mbit/s) that fits. `BuildArgs` scales into that step's box and caps the bitrate. The shared player core measures segment download throughput, sends it with every play request (also after a stall restart, which is how a struggling stream steps down) and remembers it for 30 minutes. The decision reports `quality {height, kbps}`, and the TV's "Kwaliteit" row, the web track menu and the admin overview show it.
+**Architecture:** The admin may fill in the home upload speed (Mbit/s; empty = not set, no server budget, as today — owner decision 20). For a remote play request (`isRemote`, part 3) the server works out a limit in kbit/s: with an upload set, 80 % of the upload minus what other remote sessions already use; and never more than 80 % of the throughput the client measured, when the client sent one (this part works also without an upload set). No upload and no measurement → no limit, as today. `play.Decide` takes that limit. A source that fits is still copied (remux). Otherwise it is transcoded to the highest step of a fixed ladder (1080p 8 Mbit/s … 360p 0.9 Mbit/s) that fits. `BuildArgs` scales into that step's box and caps the bitrate. The shared player core measures segment download throughput, sends it with every play request (also after a stall restart, which is how a struggling stream steps down) and remembers it for 30 minutes. The decision reports `quality {height, kbps}`, and the TV's "Kwaliteit" row, the web track menu and the admin overview show it.
 
 **Tech Stack:** Go (yomi-server: `internal/play`, `internal/httpapi`), SQLite settings table, ffmpeg; Solid + Vite + TypeScript + vitest (yomi-tv core and TV UI, `web/app`, `web/admin`); hls.js 1.7.4 events.
 
@@ -35,30 +35,30 @@ Checked on `main` (2026-11-26):
 - **C3 Choosing a step:** a step applies when the source reaches its box in at least one dimension (`srcW >= W || srcH >= H`). 360p always applies. Take the first applicable step whose video kbit/s plus audio kbit/s (C4) is at most the limit. When none fits, take the last applicable one. This never upscales and never refuses. A 1920×800 film counts as 1080p, a 1280×720 file starts at 720p.
 - **C4 Audio under a limit:** only when the video is transcoded because of the limit or for another reason. Copied audio is kept for `aac`, `ac3`, `eac3`, `opus` and `mp3`. Anything else (DTS, TrueHD, FLAC, PCM) is transcoded, with the existing rule: E-AC-3 5.1 when the device takes eac3 and the track has ≥ 6 channels, else AAC stereo. Budget estimates in kbit/s: copy `aac` 256, `ac3` 640, `eac3` 768, `opus` 256, `mp3` 320; transcoded `eac3` 640, `aac` 192; no audio 0.
 - **C5 Encoder settings when limited:** on vaapi/qsv/nvenc `-b:v {k}k -maxrate {k}k -bufsize {2k}k`. On the CPU `-crf 23 -maxrate {k}k -bufsize {2k}k`, which replaces `-crf 21`. Scaling: `scale=w=W:h=H:force_original_aspect_ratio=decrease:force_divisible_by=2` in the software part of the chain, for every encoder kind (frames are in system memory before `hwupload`), and only when the source is larger than the box. It replaces the CPU's `scale=1920:-2`. HEVC output keeps the same bitrates. **Unlimited (LAN) decisions produce byte-identical arguments to today.**
-- **C6 Upload setting:** `upload_mbps` in the settings table, a whole number from 1 to 10000. `PUT /settings {"uploadMbps": n | null}` (null clears it). `GET` returns `uploadMbps` (the effective value) and `uploadMbpsSource` (`"setting"` or `"default"`). **The default is 10 Mbit/s while it is not filled in** (owner question Q2). The new error code is `invalid_upload_speed` (400). It lives in the admin settings section, so the TV's code list does not change. There is no automatic measurement: the admin runs a speed test and types the number.
-- **C7 Remote budget:** budget = 80 % of the upload (`remoteShare = 0.8`). The rest is for the household's own internet use and protocol overhead. What a remote session uses (`play.EstimatedKbps`): the container bitrate for copied video, else the step's video kbit/s plus audio (C4). It is stored on `playRecord.kbps` with `remote = true`.
-- **C8 Several remote viewers (owner question Q1):** a newcomer gets what is left: the budget minus the kbps of the other devices' *alive* remote sessions and pending reservations. Running streams keep their quality. With less than the lowest step left, the newcomer still gets 360p (900 + audio), so it is never refused for bandwidth. A paused session keeps its share until the server reaps it (60 s idle while running, 30 min once ffmpeg finished). A stopped or reaped session frees its share at once. Budget computation, `Decide` and the reservation run under one `a.remoteMu`, so two remote starts at the same moment cannot both take the same remainder. The device's own earlier session does not count, because it is replaced.
-- **C9 The client's own connection:** `POST /play` gains optional `bandwidthKbps` (integer). A local request ignores it. For a remote one, `limit = min(budget left, 0.8 × bandwidthKbps)`. Values ≤ 0 are ignored, values above 1 000 000 are clamped. A non-number is the existing `400 invalid_json`. This adds no new error code.
-- **C10 Transcode slots (owner question Q3):** remote video transcodes may use at most `max(1, MaxTranscodes − 1)` slots, so with the default of 2 one slot stays free for the home. A remote request that would transcode while those slots are taken gets `503 transcoder_busy` (same code as today). It never falls back to the unlimited original.
+- **C6 Upload setting (owner decision 20):** `upload_mbps` in the settings table, a whole number from 1 to 10000. `PUT /settings {"uploadMbps": n | 0 | null}` (0 or null clears it). `GET` returns `uploadMbps` (0 = not set). **There is no default:** while it is not set there is no server budget, as today; the viewer's own measured speed (C9) and the stall step-down still apply to remote viewers. The new error code is `invalid_upload_speed` (400). It lives in the admin settings section, so the TV's code list does not change. There is no automatic measurement: the admin runs a speed test and types the number.
+- **C7 Remote budget (only when an upload is set):** budget = 80 % of the upload (`remoteShare = 0.8`). The rest is for the household's own internet use and protocol overhead. What a remote session uses (`play.EstimatedKbps`): the container bitrate for copied video, else the step's video kbit/s plus audio (C4). It is stored on `playRecord.kbps` with `remote = true` (also while no upload is set, so setting one later counts running sessions at once).
+- **C8 Several remote viewers (owner decision 19):** a newcomer gets what is left: the budget minus the kbps of the other devices' *alive* remote sessions and pending reservations. Running streams keep their quality. With less than the lowest step left, the newcomer still gets 360p (900 + audio), so it is never refused for bandwidth. A paused session keeps its share until the server reaps it (60 s idle while running, 30 min once ffmpeg finished). A stopped or reaped session frees its share at once. Budget computation, `Decide` and the reservation run under one `a.remoteMu`, so two remote starts at the same moment cannot both take the same remainder. The device's own earlier session does not count, because it is replaced.
+- **C9 The client's own connection:** `POST /play` gains optional `bandwidthKbps` (integer). A local request ignores it. For a remote one, `limit = min(budget left, 0.8 × bandwidthKbps)`, each term only when it exists (no upload set → only the hint; neither → limit 0 = unlimited, as today). The 360p floor applies only when there is a limit. Values ≤ 0 are ignored, values above 1 000 000 are clamped. A non-number is the existing `400 invalid_json`. This adds no new error code.
+- **C10 Transcode slots (owner decision 21):** remote video transcodes together use at most `MaxTranscodes − 1` slots, so one stays free for the home. **Call for `MaxTranscodes = 1`:** remote viewers may use the single slot (`max(1, …)`): otherwise a friend could never watch anything that needs a transcode; the admin's max-transcodes hint says that 2 or more keeps one free for home. Applies with or without an upload set. A remote request that would transcode while those slots are taken gets `503 transcoder_busy` (same code as today). It never falls back to the unlimited original.
 - **C11 NAT loopback with masquerade:** some routers hairpin with the server's own public IP as the source. `isRemote` treats a client address equal to `Connect.Internet().PublicIP` as local, so a home viewer at the public address keeps the original.
 - **C12 Measuring throughput** (core, `throughput.ts`): one sample per loaded fragment, from hls.js `FRAG_LOADED` (`stats.loaded` bytes over `stats.loading.end − stats.loading.start` ms). The estimate is Σbits / Σms over the last 5 samples, in kbit/s, and is null until 3 samples. It is our own measurement rather than `hls.bandwidthEstimate`, which reports a made-up 500 kbit/s until hls.js has enough data. Every `restart` (seek outside the buffer, track change, **stall restart**) and `stop` stores the current estimate in the shared store under `bandwidth` = `{"kbps":n,"at":ms}`. A play request sends the engine's live estimate, or a stored one younger than 30 minutes (so the next episode starts at the right step), or nothing. The TV app sends it too. The server ignores it on the LAN.
-- **C13 No automatic step up during playback.** A better step comes with the next session (seek, track change, next episode). There is no manual quality picker (owner question Q4).
+- **C13 No automatic step up during playback.** A better step comes with the next session (seek, track change, next episode). There is no manual quality picker (owner decision 22): the player only shows which quality it is (C14).
 - **C14 What viewers see:** `decision.quality` is `{height, kbps}` when the decision is limited (transcoded to a step), else `null`. A remote source that fits is copied and shows as "Origineel". TV: the existing Kwaliteit row shows "{height}p · aangepast aan de verbinding" (en "{height}p · matched to the connection"). Web: one read-only line at the bottom of the audio/subtitle menu with the same text under the head "KWALITEIT" ("QUALITY"), only when `quality` is set. The admin overview's watching line adds "buiten huis" ("away from home") and "{height}p" for remote sessions (`watchingJSON.remote`, `.quality`).
 - **C15 TV bundle:** gzipped JS grows by at most **1 KB** over the measurement in Task 6 Step 1.
 
-## Owner questions (they change what gets built)
+## Owner decisions (2026-11-26, answers to this plan's questions; recorded in the spec as decisions 19–22)
 
-1. **Q1 Several remote viewers at once.** (a) Newcomers get what is left and running streams keep their quality (C8). (b) The server lowers running remote streams too, telling their players to restart at a lower step, so everyone gets an equal share; the first viewer sees a short reload. **Recommendation: (a).** It is simple and causes no hiccups, and the first viewer's stream steps down by itself through stall restarts if it really suffers.
-2. **Q2 No upload speed filled in.** (a) Assume 10 Mbit/s (C6), so friends get 720p–1080p transcodes until the owner fills in the real number. (b) No limit until filled in, as today, so remote viewers may stall on big files. **Recommendation: (a)**, and the settings field says "Niet ingevuld: Yomi gaat uit van 10 Mbit/s."
-3. **Q3 Transcode slots.** Lower quality for friends means more transcodes. (a) Keep one slot free for the home: remote viewers use at most `MaxTranscodes − 1`, minimum 1 (C10). (b) No reservation, so two friends can make a home TV that needs a transcode get "transcoder busy". **Recommendation: (a)**, because home viewers should be unaffected.
-4. **Q4 A manual quality choice in the web player** ("Automatisch / Lager"). (a) None, automatic only (C13). (b) Add it, which needs a design and a request field. **Recommendation: (a)** for now.
+- **D1 (decision 19) Several friends at once:** a newcomer gets what is left; running streams keep their quality (C8).
+- **D2 (decision 20) Upload speed not filled in:** no server budget, as today; no assumed default. The admin field stays empty with a hint that filling it in helps friends. The viewer's own measured speed and the stall step-down keep working for remote viewers (C6, C9).
+- **D3 (decision 21) Transcode slots:** remote streams together use at most `MaxTranscodes − 1` slots, so one stays free for home (C10, with the call for a maximum of 1).
+- **D4 (decision 22) No manual quality picker:** automatic only; the player shows which quality it is (C13, C14).
 
 ## Global Constraints
 
 - Within the LAN nothing changes. A local request (`!isRemote`) gets the same `Decision` and the same ffmpeg arguments as before this part, whatever the upload setting and `bandwidthKbps` are.
 - Anti-goal: "A TV app that becomes slower because of this work". The core stays inside its boundary (`src/core/boundary.test.ts`: only `solid-js` and `hls.js`), and the TV bundle grows by at most 1 KB gzip (C15). Nothing runs per frame. The throughput sampler runs once per fragment (every ~4 s).
 - Other anti-goals stay intact: the admin API is LAN-only, and the play route keeps its device/profile/household checks.
-- The ladder, the 80 % share, the 30-minute memory, the ±clamps and the 10 Mbit/s default are exactly as in C1–C12.
+- The ladder, the 80 % share, the 30-minute memory and the clamps are exactly as in C1–C12. No upload set means no server budget (D2), never an assumed value.
 - API errors via `apierr`. The new code `invalid_upload_speed` gets its `// CodeX (400): …` comment, a README "### Error codes" row and en/nl texts in `web/admin/src/i18n`. After codes change, run `npm run gen-codes` in `yomi-tv` and commit a diff there if one appears (none is expected).
 - UI text in English with a Dutch translation; Dutch copy exactly as in this plan. The word for accounts stays "Gebruikers" (not used in this part's new copy).
 - Every changed route and field goes in the README: "### TV API" (`POST /api/v1/play` request and `decision.quality`), "### Admin API" (settings, status `watching`), plus a short "Kijkers buiten huis" paragraph under "## Reachable over the internet".
@@ -166,27 +166,26 @@ Repo: `yomi-server`.
 - Produces:
   ```go
   const settingUploadMbps = "upload_mbps"
-  const defaultUploadMbps = 10
-  // effectiveUploadMbps: the setting (1–10000) or the default.
-  func (a *API) effectiveUploadMbps(ctx context.Context) (mbps int, source string) // "setting" | "default"
+  // uploadMbps: the setting (1–10000), 0 when not set (or unreadable).
+  func (a *API) uploadMbps(ctx context.Context) int
   // storeSettings now clears a list of keys:
   func (a *API) storeSettings(ctx context.Context, set map[string]string, clear []string) error
   ```
-- JSON: `settingsJSON.UploadMbps int \`json:"uploadMbps"\``, `UploadMbpsSource string \`json:"uploadMbpsSource"\``. PUT field `uploadMbps json.RawMessage` (absent: unchanged; null: clear; else whole number 1–10000).
-- `apierr.CodeInvalidUploadSpeed = "invalid_upload_speed"` — `// CodeInvalidUploadSpeed (400): uploadMbps must be a whole number from 1 to 10000 (or null).`
+- JSON: `settingsJSON.UploadMbps int \`json:"uploadMbps"\`` (0 = not set). PUT field `uploadMbps json.RawMessage` (absent: unchanged; null or 0: clear; else whole number 1–10000).
+- `apierr.CodeInvalidUploadSpeed = "invalid_upload_speed"` — `// CodeInvalidUploadSpeed (400): uploadMbps must be a whole number from 1 to 10000 (or 0/null to clear).`
 - Texts: en "Fill in a whole number of Mbit/s, from 1 to 10000." / nl "Vul een heel aantal Mbit/s in, van 1 tot 10000."
 
 - [ ] **Step 1: Write the failing tests**
   ```go
-  func TestUploadSpeedDefault(t *testing.T)   // GET /settings → uploadMbps 10, uploadMbpsSource "default"
-  func TestUploadSpeedSetAndClear(t *testing.T) // PUT {"uploadMbps":25} → 25 "setting"; PUT {"uploadMbps":null} → 10 "default"; PUT {} leaves it
-  func TestUploadSpeedInvalid(t *testing.T)   // 0, 10001, 2.5, "25" → 400 invalid_upload_speed; nothing stored (other fields in the same PUT not stored either)
+  func TestUploadSpeedNotSet(t *testing.T)    // fresh server: GET /settings → uploadMbps 0
+  func TestUploadSpeedSetAndClear(t *testing.T) // PUT {"uploadMbps":25} → 25; PUT {"uploadMbps":null} → 0; set again, PUT {"uploadMbps":0} → 0; PUT {} leaves it
+  func TestUploadSpeedInvalid(t *testing.T)   // -1, 10001, 2.5, "25" → 400 invalid_upload_speed; nothing stored (other fields in the same PUT not stored either)
   ```
   The existing `maxTranscodes` clear test keeps passing with the new `storeSettings` signature.
 - [ ] **Step 2:** `go test ./internal/httpapi/ -run UploadSpeed` → FAIL.
 - [ ] **Step 3:** Implement. Validate before anything is applied, as the other fields do.
 - [ ] **Step 4:** `go test ./internal/httpapi/ ./internal/apierr/` and `cd web/admin && npm test` → PASS. `cd /Users/jesse/dev/yomi/yomi-tv && npm run gen-codes && git diff --exit-code` → no diff (admin section).
-- [ ] **Step 5:** Commit `Settings: home upload speed for viewers outside the home (default 10 Mbit/s)`.
+- [ ] **Step 5:** Commit `Settings: home upload speed for viewers outside the home`.
 
 ### Task 4: Server: remote budget in the play request
 
@@ -197,15 +196,16 @@ Repo: `yomi-server`.
 - Modify: `internal/httpapi/tv_play.go` (`startPlay`, `playRecord`, `decisionJSON`), `internal/httpapi/netclass.go` (`isRemote`, C11), `internal/httpapi/netclass_test.go`, `internal/httpapi/api.go` (fields `remoteMu sync.Mutex`, `remoteReserved map[int64]int`), `internal/httpapi/admin_manage.go` (`watchingJSON.Remote`, `.Quality`), `README.md` (play request/response, status watching, the "Kijkers buiten huis" paragraph)
 
 **Interfaces:**
-- Consumes: Task 1 `play.Request.MaxKbps`, `play.EstimatedKbps`, `play.MinLimitedKbps`, `Decision.VideoKbps/OutHeight`; Task 3 `effectiveUploadMbps`.
+- Consumes: Task 1 `play.Request.MaxKbps`, `play.EstimatedKbps`, `play.MinLimitedKbps`, `Decision.VideoKbps/OutHeight`; Task 3 `uploadMbps`.
 - Produces:
   ```go
   const remoteShare = 0.8
   const maxBandwidthHint = 1_000_000 // kbit/s
   // remoteLimit: what a new remote session of deviceID may use, in kbit/s (C7–C9);
-  // at least play.MinLimitedKbps. a.remoteMu is held by the caller.
+  // 0 = no limit (no upload set and no hint), else at least play.MinLimitedKbps.
+  // a.remoteMu is held by the caller.
   func (a *API) remoteLimit(ctx context.Context, deviceID int64, clientKbps int) int
-  // remoteVideoSlotsFull: the other devices' alive remote video transcodes ≥ max(1, MaxTranscodes−1) (C10).
+  // remoteVideoSlotsFull: the other devices' alive remote video transcodes ≥ max(1, MaxTranscodes−1) (C10, D3).
   func (a *API) remoteVideoSlotsFull(deviceID int64) bool
   // reserveRemote holds kbps for deviceID until release (after the record is stored, or on failure).
   func (a *API) reserveRemote(deviceID int64, kbps int) (release func())
@@ -222,8 +222,11 @@ Repo: `yomi-server`.
   func TestRemoteStartsShareTheUpload(t *testing.T)     // upload 20 (budget 16000): device A (5 Mbit/s remux) then B 40 Mbit/s 4K → B's limit ≤ 11000 → 1080p 8000; then two concurrent starts C, D (goroutines, fake Start blocks until both are in) → sum of A..D kbps ≤ 16000 except the 360p floor
   func TestStoppedRemoteSessionFreesBudget(t *testing.T) // after DELETE /play/{A} (and after the fake reports A not Alive) B gets the full budget again
   func TestBandwidthHintLowersTheStep(t *testing.T)     // upload 100, bandwidthKbps 3000 → limit 2400 → 480p; bandwidthKbps 0 / -5 ignored; 5_000_000 clamped (no error)
+  func TestNoUploadNoHintIsUnlimited(t *testing.T)     // upload not set, remote, no bandwidthKbps → Start's Decision equal to the unlimited one (4K remux stays remux), quality null; watching row still remote true
+  func TestNoUploadHintStillLimits(t *testing.T)       // upload not set, remote, bandwidthKbps 3000 → limit 2400 → 480p (D2: the viewer's side stays protected)
   func TestLocalPlayIgnoresUploadAndBandwidth(t *testing.T) // 192.168.1.50 with upload 1 and bandwidthKbps 500 → Start's Decision equal to play.Decide(info, caps, req without MaxKbps, nil); quality null
-  func TestRemoteKeepsATranscodeForHome(t *testing.T)   // MaxTranscodes 2: remote device A transcodes; remote device B needs a transcode → 503 transcoder_busy; a local device still starts its transcode
+  func TestRemoteKeepsATranscodeForHome(t *testing.T)   // MaxTranscodes 2: remote device A transcodes; remote device B needs a transcode → 503 transcoder_busy; a local device still starts its transcode; same without an upload set
+  func TestRemoteMayUseTheOnlySlot(t *testing.T)       // MaxTranscodes 1: a remote device's transcode starts (call in C10)
   func TestWatchingShowsRemoteQuality(t *testing.T)     // GET /admin/api/v1/status → watching[i].remote true, quality.height 720 for the remote; local row remote false, quality null
   // netclass_test.go
   func TestOwnPublicIPCountsAsLocal(t *testing.T)       // fake Connect Internet().PublicIP "203.0.113.9": request from 203.0.113.9 → !isRemote; from 203.0.113.7 → isRemote
@@ -238,24 +241,25 @@ Repo: `yomi-server`.
 Repo: `yomi-server`.
 
 **Files:**
-- Modify: `web/admin/src/pages/Settings.tsx` (+ `Settings.test.tsx`), `web/admin/src/pages/Overview.tsx` (+ `Overview.test.tsx`), `web/admin/src/api/types.ts` (`Settings.uploadMbps`, `uploadMbpsSource`; `Watching.remote`, `quality`), `web/admin/src/settings.ts` if the form diff lives there, `web/admin/src/i18n/{en,nl}.json`
+- Modify: `web/admin/src/pages/Settings.tsx` (+ `Settings.test.tsx`), `web/admin/src/pages/Overview.tsx` (+ `Overview.test.tsx`), `web/admin/src/api/types.ts` (`Settings.uploadMbps`; `Watching.remote`, `quality`), `web/admin/src/settings.ts` if the form diff lives there, `web/admin/src/i18n/{en,nl}.json`
 
 **Interfaces:**
 - Consumes: Task 3 settings JSON, Task 4 `watching.remote/quality`.
-- In the "Video omzetten" card, a number field after "Tegelijk omzetten (max.)" in the same `form-row`, saved with the Settings form (like `maxTranscodes`). An empty field sends `uploadMbps: null`. It is sent only when changed. Server field errors map `invalid_upload_speed` → `uploadMbps`.
+- In the "Video omzetten" card, a number field after "Tegelijk omzetten (max.)" in the same `form-row`, saved with the Settings form (like `maxTranscodes`). The field shows 0 (not set) as empty, with no placeholder value. An empty field sends `uploadMbps: null`. It is sent only when changed. Server field errors map `invalid_upload_speed` → `uploadMbps`.
 - Copy (key: en / nl):
   - `settings.uploadMbps`: "Upload speed at home (Mbit/s)" / "Uploadsnelheid thuis (Mbit/s)"
   - `settings.uploadMbpsHint`: "For viewers outside your home. Run a speed test at home and fill in the upload." / "Voor kijkers buiten je huis. Doe thuis een snelheidstest en vul de upload in."
-  - `settings.uploadMbpsDefault`: "Not filled in: Yomi assumes 10 Mbit/s." / "Niet ingevuld: Yomi gaat uit van 10 Mbit/s." (shown as the hint's second line while `uploadMbpsSource === "default"` and the field is empty; the field's placeholder is "10")
+  - `settings.uploadMbpsEmpty`: "Not filled in: friends outside your home get the original unless their own connection is slower. Filling it in helps them play smoothly." / "Niet ingevuld: vrienden buiten je huis krijgen het origineel, tenzij hun eigen verbinding trager is. Invullen helpt hen om zonder haperen te kijken." (the hint's second line while the saved value is 0 and the field is empty)
+  - `settings.maxTranscodesRemote` (added to the max-transcodes hint): "Viewers outside your home use at most one fewer, so one stays free for home (with 1 they may use it)." / "Kijkers buiten huis gebruiken er hooguit één minder, zodat er één vrij blijft voor thuis (bij 1 mogen ze die gebruiken)."
   - `overview.remote`: "away from home" / "buiten huis"
   - `overview.quality`: "{height}p" / "{height}p"
-- `watchingLine`: for a remote first row the parts are `[deviceName, title, method, t("overview.remote"), quality && t("overview.quality", {height})]`, without empty parts.
+- `watchingLine`: for a remote first row the parts are `[deviceName, title, method, t("overview.remote"), quality && t("overview.quality", {height})]`, without empty parts. With no upload set a remote row usually has no quality part ("buiten huis" only); the overview adds no warning about the empty setting (D2).
 
 - [ ] **Step 1: Write the failing tests**
   ```ts
-  it("shows the assumed upload speed")                  // settings uploadMbps 10 source "default" → empty field, placeholder "10", default hint visible
+  it("shows an unset upload speed as empty")            // settings uploadMbps 0 → empty field, the 'Niet ingevuld' hint visible; uploadMbps 25 → field 25, no such hint
   it("saves the upload speed with the form")            // type 25, Opslaan → PUT body has uploadMbps 25 and no unchanged fields
-  it("clears the upload speed")                         // source "setting" 25, empty the field, Opslaan → uploadMbps null
+  it("clears the upload speed")                         // saved 25, empty the field, Opslaan → uploadMbps null
   it("shows a server error on the field")               // PUT → 400 invalid_upload_speed → field error text
   it("marks a remote viewer with its quality")          // Overview: watching [{…remote:true, quality:{height:720,kbps:4192}}] → "buiten huis" and "720p" in the line (nl)
   ```
@@ -363,7 +367,8 @@ Repo: `yomi-server`.
 Not automated. The implementer writes these into `docs/superpowers/plans/2026-11-26-quality-part5-followups.md` (with the rulings and deferred review findings, as in part 4), commits it in yomi-server as `Part 5 follow-ups: deploy notes, checklist and deferred review findings`, and does none of the steps.
 
 - [ ] **Deploy order:** the server image first, then the TV app. Old TVs send no `bandwidthKbps` and still get the upload-based limit. A new TV against an old server is harmless, because the extra field is ignored.
-- [ ] **Fill in the upload speed:** run a speed test on a computer at home (wired or near the router), then Instellingen › Video omzetten › Uploadsnelheid thuis.
+- [ ] **Before filling in the upload speed:** from outside, a big file still plays as the original (as before part 5); with a slow phone connection it steps down after stalls.
+- [ ] **Fill in the upload speed** (optional, recommended): run a speed test on a computer at home (wired or near the router), then Instellingen › Video omzetten › Uploadsnelheid thuis.
 - [ ] **From outside** (phone on mobile data, Wi-Fi off): play a big 4K or remux file in the web version → it starts within the usual time, and the player menu shows "KWALITEIT · 720p/1080p · aangepast aan de verbinding". The admin overview shows "buiten huis · 720p".
 - [ ] **Two outside viewers at once** (two phones on mobile data): both play without stalling; the second may get a lower step.
 - [ ] **A friend's TV** (paired at the friend's home): the Kwaliteit row in the player settings shows the lowered step.
@@ -381,8 +386,8 @@ Not automated. The implementer writes these into `docs/superpowers/plans/2026-11
   - The client's measured bandwidth (an hls.js-based measurement) sent with the play request: Task 6 (C12), used in Task 4 (C9).
   - The server transcodes to a lower step when the source does not fit: Tasks 1–2 (C1–C5).
   - Within the LAN nothing changes: Global Constraints and Review Focus 3, tests in Tasks 1, 2 and 4. The hairpin case is C11 / Task 4.
-  - "Exact ladder and division between streams are the builder's": C1, C3, C8, the owner's Q1.
+  - "Exact ladder and division between streams are the builder's": C1, C3, C8 (owner decision 19).
   - Anti-goal "TV not slower": C15, budget in Tasks 6–7, boundary test.
-- **Type consistency:** `MaxKbps`, `VideoKbps`, `BoxWidth/BoxHeight`, `OutHeight`, `SourceHeight`, `EstimatedKbps` and `MinLimitedKbps` (Task 1) are used in Tasks 2 and 4. `effectiveUploadMbps` (Task 3) is used in Task 4. JSON `quality {height, kbps}` (Task 4) matches `Decision.quality` (Task 6), which Tasks 7 and 8 use. `watching.remote/quality` (Task 4) is used in Task 5. `bandwidthKbps` is the same name in Task 4's body and Task 6's `PlayRequest`.
+- **Type consistency:** `MaxKbps`, `VideoKbps`, `BoxWidth/BoxHeight`, `OutHeight`, `SourceHeight`, `EstimatedKbps` and `MinLimitedKbps` (Task 1) are used in Tasks 2 and 4. `uploadMbps` (Task 3) is used in Task 4. JSON `quality {height, kbps}` (Task 4) matches `Decision.quality` (Task 6), which Tasks 7 and 8 use. `watching.remote/quality` (Task 4) is used in Task 5. `bandwidthKbps` is the same name in Task 4's body and Task 6's `PlayRequest`.
 - **Review Focus:** each item has its named test (Tasks 4, 4, 1/2/4, 1, 6).
 - **Proportion:** the plan holds signatures, values, copy and test assertions, and the only algorithm written out is the order of steps in `Decide` (Task 1 Step 3).

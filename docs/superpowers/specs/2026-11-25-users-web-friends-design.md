@@ -90,6 +90,10 @@ The owner chose **A**.
 16. **yomi.watch is the product's marketing website** (not built in this project). Its menu has an **Inloggen** button that links to Yomi Connect's page "Naar je server" at the stable URL `https://connect.yomi.watch/naar-je-server`. Connect does not answer or redirect `yomi.watch` (owner, 2026-11-26).
 17. **No password before self-pairing.** Being signed in is enough to pair a TV into the own household, also when the pairing locks the TV to a profile-only user's profile (owner, 2026-11-26).
 18. **Users see and may unpair the TVs they paired themselves** (within their own household), without a password; they cannot lock or unlock them. Managers keep their rights over all household devices, with the password rule below (owner, 2026-11-26).
+19. **Several friends at once: a newcomer gets what is left** of the upload budget; running streams keep their quality (owner, 2026-11-26).
+20. **No upload speed filled in means no server budget**, as today (no assumed default). The admin field stays empty with a hint that filling it in helps friends. The viewer's own measured speed and the step-down after stalls still apply to viewers outside the home (owner, 2026-11-26).
+21. **One transcode slot stays free for home:** viewers outside the home together use at most the maximum minus one (owner, 2026-11-26; with a maximum of 1 they may use it, builder's call).
+22. **No manual quality picker:** quality is automatic; the player only shows which quality it plays (owner, 2026-11-26).
 
 ## Design
 
@@ -183,7 +187,7 @@ Hardening that comes with exposure: rate limits on login, invitation, password-l
 
 ### Quality matched to upload speed (part 5)
 
-What is decided: the play decision already accepts a maximum bitrate (unlimited in v1). Proposal: an admin setting for the home upload speed (Mbit/s), a per-session limit for viewers outside the LAN derived from it (and from how many remote streams run), plus the client's measured bandwidth (hls.js estimate) sent with the play request; the server transcodes to a lower rung when the source does not fit. Within the LAN nothing changes. Exact ladder and division between streams are the builder's.
+What is decided: the play decision takes a maximum bitrate (the v1 design planned this, but it was not built; part 5 adds it). An admin setting for the home upload speed (Mbit/s, optional: not set = no server budget, decision 20), a per-session limit for viewers outside the LAN derived from it and from the remote streams already running (a newcomer gets what is left, decision 19), plus the client's measured bandwidth (measured by the shared player from hls.js fragment loads) sent with the play request; the server transcodes to a lower rung when the source does not fit. Remote transcodes leave one slot free for home (decision 21). No manual quality picker (decision 22). Within the LAN nothing changes. Exact ladder and division between streams are the builder's (see the part 5 plan).
 
 ## Parts (build order)
 
