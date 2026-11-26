@@ -1,0 +1,212 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import App from "../App";
+import type { Internet, Settings, Status } from "../api/types";
+import { forgetServerInfo } from "../auth";
+import { setLang } from "../i18n";
+
+type Reply = [number, unknown?];
+
+let routes: Record<string, (body: unknown) => Reply>;
+let bodies: Record<string, unknown>;
+let internet: Internet;
+
+const baseInternet: Internet = {
+  available: true,
+  reason: "",
+  enabled: false,
+  port: 0,
+  suggestedPort: 8098,
+  internalPort: 8098,
+  lanIp: "192.168.1.10",
+  publicIp: "203.0.113.7",
+  hostname: "abc.s.yomi.watch",
+  webUrl: "https://abc.s.yomi.watch:8098",
+  active: false,
+  lastError: "",
+  openInvitations: 0,
+  openPasswordLinks: 0,
+};
+
+const settings: Settings = {
+  serverName: "Thuisserver",
+  hasOwnTmdbKey: false,
+  tmdbKeySource: "builtin",
+  customUrl: "",
+  customUrlEffective: "",
+  customUrlSource: "",
+  addressMode: "connect",
+  ratingCountry: "NL",
+  metadataLanguage: "nl-NL",
+  hardwareMode: "auto",
+  maxTranscodes: 2,
+  maxTranscodesSource: "default",
+  transcodeDir: "/transcode",
+  onboardingDone: true,
+};
+
+const status: Status = {
+  ok: true,
+  problems: [],
+  version: "1.2.3",
+  counts: { movies: 1, series: 1, episodes: 1 },
+  watching: [],
+  hardware: { kind: "cpu", h264: true, hevc: false, speed4K: 0.5, mode: "auto" },
+  connect: {
+    state: "registered",
+    registered: true,
+    address: "192.168.1.10:8098",
+    hostname: "abc.s.yomi.watch",
+    certificateExpiresAt: "2027-02-21T10:00:00Z",
+    lastError: "",
+    lastErrorDetail: null,
+  },
+  scans: [],
+  enrichment: { running: false, done: 0, total: 0 },
+};
+
+beforeEach(() => {
+  bodies = {};
+  internet = { ...baseInternet };
+  routes = {
+    "GET /session": () => [200, { setUp: true, onboardingDone: true, admin: { id: 1, username: "jesse", mustChangePassword: false, createdAt: "2026-01-02T10:00:00Z", lastLoginAt: null }, mustChangePassword: false }],
+    "GET /settings": () => [200, settings],
+    "GET /status": () => [200, status],
+    "GET /rating-systems": () => [200, []],
+    "GET /internet": () => [200, internet],
+    "PUT /internet": (b) => {
+      const body = b as { enabled: boolean; port?: number };
+      internet = { ...internet, enabled: body.enabled, port: body.enabled ? body.port! : 0 };
+      return [200, internet];
+    },
+  };
+  vi.stubGlobal("scrollTo", () => {});
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    const key = `${init.method ?? "GET"} ${url.replace("/admin/api/v1", "")}`;
+    if (typeof init.body === "string") bodies[key] = JSON.parse(init.body);
+    const [code, data] = routes[key]?.(bodies[key]) ?? [404, { error: "not found", code: "not_found" }];
+    return new Response(JSON.stringify(data), { status: code, headers: { "Content-Type": "application/json" } });
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  forgetServerInfo();
+  setLang("en");
+  localStorage.clear();
+});
+
+async function start() {
+  window.history.replaceState(null, "", "/admin/settings");
+  render(() => <App />);
+  return screen.findByRole("heading", { name: "Reachable via the internet" });
+}
+
+const turnOn = () => screen.getByRole("switch", { name: /Reachable via the internet/ });
+
+describe("InternetSection", () => {
+  it("shows the forwarding rule with the LAN IP and the internal port", async () => {
+    await start();
+    expect(await screen.findByText(/8098 \(TCP\)/)).toBeTruthy();
+    expect(screen.getByText(/192\.168\.1\.10:8098/)).toBeTruthy();
+    expect((screen.getByLabelText("External port") as HTMLInputElement).value).toBe("8098");
+  });
+
+  it("checks reachability and shows plain results", async () => {
+    routes["POST /internet/check"] = () => [200, { publicIp: "", outside: "timeout", loopback: "skipped" }];
+    await start();
+    fireEvent.click(await screen.findByRole("button", { name: "Check" }));
+    expect(await screen.findByText(/No answer on port 8098/)).toBeTruthy();
+    expect(bodies["POST /internet/check"]).toEqual({ port: 8098 });
+    expect(screen.queryByText(/NAT loopback/)).toBeNull();
+  });
+
+  it("warns before turning on when NAT loopback failed", async () => {
+    routes["POST /internet/check"] = () => [200, { publicIp: "203.0.113.7", outside: "ok", loopback: "failed" }];
+    await start();
+    fireEvent.click(await screen.findByRole("button", { name: "Check" }));
+    expect(await screen.findByText("Reachable from outside on 203.0.113.7:8098.")).toBeTruthy();
+    fireEvent.click(turnOn());
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(/web version then may not work through abc\.s\.yomi\.watch/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Turn on" }));
+    await waitFor(() => expect(bodies["PUT /internet"]).toEqual({ enabled: true, port: 8098 }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("warns without a check too, but does not block", async () => {
+    await start();
+    await screen.findByRole("button", { name: "Check" });
+    fireEvent.click(turnOn());
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(/may not work through/)).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Turn on" })).toBeTruthy();
+  });
+
+  it("lists open links to share again when the port changes the address", async () => {
+    internet = { ...baseInternet, openInvitations: 2, openPasswordLinks: 1 };
+    await start();
+    fireEvent.input(await screen.findByLabelText("External port"), { target: { value: "443" } });
+    fireEvent.click(turnOn());
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(/Share 2 open invitations again/)).toBeTruthy();
+    expect(within(dialog).getByText(/Share 1 password link again/)).toBeTruthy();
+    expect(within(dialog).getByText(/Home-screen icons/)).toBeTruthy();
+    expect(within(dialog).getByText(/https:\/\/abc\.s\.yomi\.watch\./)).toBeTruthy();
+  });
+
+  it("does not list links when the address stays the same", async () => {
+    internet = { ...baseInternet, openInvitations: 2 };
+    await start();
+    await screen.findByRole("button", { name: "Check" });
+    fireEvent.click(turnOn());
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).queryByText(/open invitations/)).toBeNull();
+  });
+
+  it("explains that the own address needs nothing extra", async () => {
+    internet = { ...baseInternet, available: false, reason: "custom" };
+    await start();
+    expect(await screen.findByText("You use your own address; nothing extra is needed for that.")).toBeTruthy();
+    expect(screen.queryByRole("switch", { name: /Reachable via the internet/ })).toBeNull();
+  });
+
+  it("turns internet access off after confirmation", async () => {
+    internet = { ...baseInternet, enabled: true, port: 8098 };
+    await start();
+    const sw = await screen.findByRole("switch", { name: /Reachable via the internet/ });
+    expect(sw.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(sw);
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Friends outside your home can no longer watch.")).toBeTruthy();
+    expect(bodies["PUT /internet"]).toBeUndefined();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Turn off" }));
+    await waitFor(() => expect(bodies["PUT /internet"]).toEqual({ enabled: false }));
+  });
+
+  it("shows internet_unavailable via its code", async () => {
+    routes["PUT /internet"] = () => [409, { error: "x", code: "internet_unavailable", reason: "connect_unsupported" }];
+    await start();
+    await screen.findByRole("button", { name: "Check" });
+    fireEvent.click(turnOn());
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Turn on" }));
+    expect(await within(dialog).findByText("Internet access isn’t possible with this address setting.")).toBeTruthy();
+  });
+
+  it("shows rate_limited from the check via its code", async () => {
+    routes["POST /internet/check"] = () => [429, { error: "x", code: "rate_limited" }];
+    await start();
+    fireEvent.click(await screen.findByRole("button", { name: "Check" }));
+    expect(await screen.findByText("Too many attempts. Wait a while and try again.")).toBeTruthy();
+  });
+
+  it("speaks Dutch", async () => {
+    setLang("nl");
+    window.history.replaceState(null, "", "/admin/settings");
+    render(() => <App />);
+    expect(await screen.findByRole("heading", { name: "Bereikbaar via internet" })).toBeTruthy();
+    expect(await screen.findByText(/Stuur in je router externe poort 8098 \(TCP\) door naar 192\.168\.1\.10:8098/)).toBeTruthy();
+  });
+});

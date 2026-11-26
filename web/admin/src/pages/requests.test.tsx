@@ -93,7 +93,7 @@ const pages: [string, string, string[]][] = [
   ["Profiles", "/profiles", ["GET /households", "GET /profiles", "GET /rating-systems"]],
   ["Administrators", "/administrators", ["GET /admins"]],
   ["Devices", "/devices", ["GET /devices", "GET /households", "GET /profiles"]],
-  ["Settings", "/settings", ["GET /rating-systems"]],
+  ["Settings", "/settings", ["GET /internet", "GET /rating-systems"]],
   ["Account", "/account", ["GET /me/sessions"]],
 ];
 

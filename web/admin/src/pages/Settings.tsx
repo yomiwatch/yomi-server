@@ -26,6 +26,7 @@ import { countryName, useRatingSystems } from "../ratings";
 import { cachedSettings, loadSettings } from "../settings";
 import { refreshStatus, useStatus } from "../status";
 import AppPage from "./AppPage";
+import InternetSection from "./InternetSection";
 
 /** The PUT /settings body: only the fields that changed. */
 export interface SettingsChanges {
@@ -707,6 +708,8 @@ export default function Settings() {
                   }}
                 </Show>
               </section>
+
+              <InternetSection />
 
               <Show when={dirty() || save.pending() || saved()}>
                 <div class="save-bar" ref={bar} role="region" aria-labelledby={barTextId}>

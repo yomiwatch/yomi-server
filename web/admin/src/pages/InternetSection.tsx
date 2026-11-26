@@ -1,0 +1,187 @@
+// "Reachable via the internet" (Settings): a switch, the external port, the
+// router rule to set up and a live check of the port. It saves by itself
+// (PUT /internet), not with the Settings form. Turning it on or off, and
+// changing the port, ask first; a failed NAT-loopback check only warns.
+import { createSignal, For, onMount, Show } from "solid-js";
+import { api, toApiError } from "../api/client";
+import type { Internet, InternetCheck } from "../api/types";
+import Button from "../components/Button";
+import ConfirmDialog from "../components/ConfirmDialog";
+import ErrorText from "../components/ErrorText";
+import Field from "../components/Field";
+import Spinner from "../components/Spinner";
+import Switch from "../components/Switch";
+import { createAction } from "../forms";
+import { errorText, hasKey, t } from "../i18n";
+
+const titleId = "settings-internet";
+const switchId = "settings-internet-switch";
+
+/** The address links get once the external port is `port`. */
+function addressFor(info: Internet, port: number): string {
+  return `https://${info.hostname}${port === 443 ? "" : `:${port}`}`;
+}
+
+export default function InternetSection() {
+  const [info, setInfo] = createSignal<Internet>();
+  const [loadError, setLoadError] = createSignal<string>();
+  const [port, setPort] = createSignal("");
+  const [check, setCheck] = createSignal<InternetCheck>();
+  // What the open dialog is for: turning on / changing the port, or turning off.
+  const [asking, setAsking] = createSignal<"on" | "off">();
+
+  function show(i: Internet) {
+    setInfo(i);
+    setPort(String(i.enabled ? i.port : i.suggestedPort));
+  }
+
+  async function load() {
+    try {
+      show(await api<Internet>("GET", "/internet"));
+      setLoadError(undefined);
+    } catch (e) {
+      setLoadError(errorText(toApiError(e)));
+    }
+  }
+  onMount(() => void load());
+
+  const portNumber = () => (/^\d+$/.test(port().trim()) ? Number(port()) : NaN);
+  const portError = () => {
+    const n = portNumber();
+    return port() !== "" && !(n >= 1 && n <= 65535) ? t("errors.invalid_internet_port") : undefined;
+  };
+  const portChanged = () => info()?.enabled === true && portNumber() !== info()!.port;
+
+  const doCheck = createAction(async () => {
+    const r = await api<InternetCheck>("POST", "/internet/check", { port: portNumber() });
+    setCheck(r);
+  });
+  const apply = createAction(async (enabled: boolean) => {
+    const body = enabled ? { enabled, port: portNumber() } : { enabled };
+    show(await api<Internet>("PUT", "/internet", body));
+    setCheck(undefined);
+    setAsking(undefined);
+  });
+
+  function edit(value: string) {
+    setPort(value);
+    setCheck(undefined);
+    doCheck.reset();
+  }
+  function ask(which: "on" | "off") {
+    if (which === "on" && !(portNumber() >= 1 && portNumber() <= 65535)) return;
+    apply.reset();
+    setAsking(which);
+  }
+  function close() {
+    setAsking(undefined);
+    apply.reset();
+  }
+
+  /** The confirm text for turning on / changing the port: warnings first. */
+  const onMessage = () => {
+    const i = info()!;
+    const parts = [t("internet.confirmOn", { port: portNumber() })];
+    if (check()?.loopback !== "ok") parts.push(t("internet.warnLoopback", { hostname: i.hostname }));
+    if (addressFor(i, portNumber()) !== i.webUrl) {
+      parts.push(t("internet.warnAddress", { address: addressFor(i, portNumber()) }));
+      if (i.openInvitations > 0) parts.push(t("internet.shareInvitations", { count: i.openInvitations }));
+      if (i.openPasswordLinks > 0) parts.push(t("internet.sharePasswordLinks", { count: i.openPasswordLinks }));
+      parts.push(t("internet.shareIcons"));
+    }
+    return parts.join(" ");
+  };
+
+  /** One plain-words line for a check result, "" when there is none. */
+  const line = (kind: "outside" | "loopback", result: string) => {
+    const key = `internet.${kind}.${result}`;
+    const i = info()!;
+    return hasKey(key)
+      ? t(key, { publicIp: check()?.publicIp ?? "", port: portNumber(), lanIp: i.lanIp, internalPort: i.internalPort })
+      : "";
+  };
+
+  return (
+    <section class="card" aria-labelledby={titleId}>
+      <h2 id={titleId}>{t("internet.title")}</h2>
+      <Show when={loadError()}>
+        <ErrorText>{loadError()}</ErrorText>
+      </Show>
+      <Show when={info()} fallback={<Show when={!loadError()}><Spinner size={20} /></Show>}>
+        {(i) => (
+          <Show
+            when={i().available}
+            fallback={<p class="settings-note">{t(`internet.unavailable.${i().reason}`)}</p>}
+          >
+            <div class="settings-row">
+              <Switch
+                id={switchId}
+                labelledBy={`${titleId} ${switchId}-text`}
+                checked={i().enabled}
+                onChange={(on) => ask(on ? "on" : "off")}
+              />
+              <span id={`${switchId}-text`}>{i().enabled ? t("internet.on") : t("internet.off")}</span>
+            </div>
+            <p class="settings-note">{t("internet.intro")}</p>
+            <Field
+              label={t("internet.port")}
+              type="number"
+              inputmode="numeric"
+              min="1"
+              max="65535"
+              value={port()}
+              hint={t("internet.portHint", { port: i().suggestedPort })}
+              error={portError()}
+              onInput={(e) => edit(e.currentTarget.value)}
+            />
+            <p class="settings-note">
+              {t("internet.router", { port: portNumber() || i().suggestedPort, lanIp: i().lanIp, internalPort: i().internalPort })}
+            </p>
+            <div class="settings-row">
+              <Button busy={doCheck.pending()} disabled={!!portError() || !(portNumber() >= 1)} onClick={() => void doCheck.run()}>
+                {t("internet.check")}
+              </Button>
+              <Show when={portChanged() && !portError()}>
+                <Button variant="primary" onClick={() => ask("on")}>
+                  {t("internet.changePort")}
+                </Button>
+              </Show>
+            </div>
+            <ErrorText>{doCheck.error() && errorText(doCheck.error()!)}</ErrorText>
+            <Show when={check()}>
+              {(c) => (
+                <div class="settings-note" role="status">
+                  <For each={[line("outside", c().outside), line("loopback", c().loopback)].filter(Boolean)}>
+                    {(text) => <p>{text}</p>}
+                  </For>
+                </div>
+              )}
+            </Show>
+          </Show>
+        )}
+      </Show>
+
+      <ConfirmDialog
+        open={asking() === "on"}
+        title={t(info()?.enabled ? "internet.changePortTitle" : "internet.onTitle")}
+        message={info() ? onMessage() : ""}
+        confirmLabel={t(info()?.enabled ? "internet.changePort" : "internet.turnOn")}
+        busy={apply.pending()}
+        error={apply.error() && errorText(apply.error()!)}
+        onConfirm={() => void apply.run(true)}
+        onClose={close}
+      />
+      <ConfirmDialog
+        open={asking() === "off"}
+        title={t("internet.offTitle")}
+        message={t("internet.confirmOff")}
+        confirmLabel={t("internet.turnOff")}
+        danger
+        busy={apply.pending()}
+        error={apply.error() && errorText(apply.error()!)}
+        onConfirm={() => void apply.run(false)}
+        onClose={close}
+      />
+    </section>
+  );
+}

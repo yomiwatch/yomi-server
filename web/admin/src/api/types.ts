@@ -489,3 +489,35 @@ export interface Event {
   deviceId: number | null;
   data: Record<string, unknown> | null;
 }
+
+/** GET /internet (README "Admin API"): reachability from the internet. */
+export interface Internet {
+  available: boolean;
+  /** Why not available: custom, unset, connect_unsupported, connect_not_ready; "" when it is. */
+  reason: string;
+  enabled: boolean;
+  /** The external port; 0 while off. */
+  port: number;
+  /** The TV port, so the router passes it on unchanged. */
+  suggestedPort: number;
+  /** The TV port the router forwards to. */
+  internalPort: number;
+  lanIp: string;
+  publicIp: string;
+  hostname: string;
+  webUrl: string;
+  active: boolean;
+  lastError: string;
+  /** The links already given out; they start with webUrl. */
+  openInvitations: number;
+  openPasswordLinks: number;
+}
+
+/** POST /internet/check. */
+export interface InternetCheck {
+  publicIp: string;
+  /** ok, port_closed, timeout, other_device, no_public_ip, connect_unsupported, certificate_pending. */
+  outside: string;
+  /** ok, failed, other_device, skipped. */
+  loopback: string;
+}
