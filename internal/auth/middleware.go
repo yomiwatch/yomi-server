@@ -163,9 +163,9 @@ func (s *Service) requireCookieDevice(w http.ResponseWriter, r *http.Request, ne
 
 // RequireSession only lets through requests with a valid session token and
 // puts device and profile in the context. A browser's session token also
-// needs the browser's user session (see checkBrowser). The user cookie does not count
-// here: a browser selects a profile with it (RequireDevice) and then sends
-// that session token, like a TV.
+// needs the browser's user session (see checkBrowser). The user cookie
+// does not count here: a browser selects a profile with it (RequireDevice)
+// and then sends that session token, like a TV.
 func (s *Service) RequireSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, ok := bearer(r)
