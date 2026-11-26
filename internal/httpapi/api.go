@@ -271,6 +271,11 @@ type API struct {
 	plays    map[string]*playRecord
 	// playLocks serialises POST /play per device.
 	playLocks keyedLock
+	// remoteMu serialises a remote start's budget, decision and
+	// reservation (quality.go); remoteReserved (under remoteMu) holds what
+	// remote starts still in progress use, per device.
+	remoteMu       sync.Mutex
+	remoteReserved map[int64]remoteHold
 	// hardwarePending (under mu): the first hardware test still runs.
 	// hwMu serialises storing a hardware result with using it.
 	hardwarePending bool

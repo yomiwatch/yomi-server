@@ -66,7 +66,20 @@ func (a *API) adminLocal(r *http.Request) bool {
 }
 
 // isRemote reports a viewer outside the home (part 5: quality by upload
-// speed). Hairpinned requests arrive with a LAN source and count as local.
+// speed). Hairpinned requests arrive with a LAN source and count as local;
+// so does a client at the server's own public IP (Connect's PublicIP):
+// routers that hairpin with masquerade use it as the source (C11).
 func (a *API) isRemote(r *http.Request) bool {
-	return !localClient(a.tvClientIP(r))
+	ip := a.tvClientIP(r)
+	if localClient(ip) {
+		return false
+	}
+	if a.cfg.Connect != nil {
+		if pub, err := netip.ParseAddr(a.cfg.Connect.Internet().PublicIP); err == nil {
+			if c, err := netip.ParseAddr(ip); err == nil && c.Unmap() == pub.Unmap() {
+				return false
+			}
+		}
+	}
+	return true
 }

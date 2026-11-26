@@ -415,6 +415,23 @@ after a restart and while Yomi Connect is not reachable or refuses an update for
 Settings shows whether Connect confirmed it. Only when Connect reports `no_public_ip` does
 the address go back to the TV port.
 
+### Kijkers buiten huis (viewers outside the home)
+
+At home nothing changes: TVs and browsers on the home network (and VPN, Tailscale, and a
+router that loops back with the server's own public IP as the source) get the original as
+before. A viewer outside the home shares your upload. Fill in your upload speed in
+*Settings* (`uploadMbps`, from a speed test): remote streams together then use at most 80 %
+of it. A newcomer gets what is left, running streams keep their quality, and with less left
+than the lowest step it still gets 360p. A stopped stream frees its share at once; a paused
+one keeps it until the server stops the idle session. A source that fits is copied
+unchanged, otherwise it is transcoded to the highest step that fits: 1080p (8 Mbit/s),
+720p (4), 480p (1.8) or 360p (0.9), plus audio. The app also sends the speed it measured
+(`bandwidthKbps`); 80 % of that is a limit too, also when no upload speed is filled in
+(without either there is no limit). Remote video transcodes together use at most one slot
+fewer than *Transcodes at the same time (max.)* (`maxTranscodes`), so one stays free for
+the home (with a maximum of 1 they may use that one); a remote request that would need
+another gets `503 transcoder_busy`.
+
 ## Behind a reverse proxy
 
 Limits and the sign-in lockout count per client address. Behind a reverse proxy every
@@ -751,7 +768,7 @@ counts as signed out.
 | `GET /search?q=` | session | search by title `{items}` |
 | `GET /favorites`, `PUT/DELETE /favorites/{id}` | session | favourites (movies and series) |
 | `PUT /progress/{itemId}` `{positionS, durationS, sessionId?}` | session | progress (watched from 90 %); with `sessionId` also a keepalive for that session |
-| `POST /play` `{itemId, startSeconds, audioIndex, subtitleIndex}` | session | starts an HLS session → `{sessionId, playlistUrl, startSeconds, actualStartSeconds, durationS, decision, subtitles}`; `actualStartSeconds` is where the stream really starts, in title time (see below) |
+| `POST /play` `{itemId, startSeconds, audioIndex, subtitleIndex, bandwidthKbps}` | session | starts an HLS session → `{sessionId, playlistUrl, startSeconds, actualStartSeconds, durationS, decision, subtitles}`; `actualStartSeconds` is where the stream really starts, in title time (see below); `bandwidthKbps` (optional whole number) is the viewer's measured speed in kbit/s, only used outside the home (see [Kijkers buiten huis](#kijkers-buiten-huis-viewers-outside-the-home)) |
 | `POST /play/{session}/failed` `{stage: "video"\|"audio"}` | session | playback failed (omit `stage` = both); 204, or 409 if there is no heavier step |
 | `POST /play/{session}/keepalive` | session | keep the session alive (204, 404 if it has already stopped) |
 | `DELETE /play/{session}` | session | stop the session |
@@ -795,14 +812,17 @@ Values the TV app works with:
   directly in the library folder land in the series `Unknown` (TMDB titles replace these
   when an item is matched).
 - `POST /play` → `decision`:
-  `{method, videoCodec, audioCodec, audioIndex, audioChannels, subtitle, subtitleIndex, warnings}`,
+  `{method, videoCodec, audioCodec, audioIndex, audioChannels, subtitle, subtitleIndex, warnings, quality}`,
   with `method` `remux` (copy video and audio), `audio` (transcode audio only) or `video`
   (transcode video); `videoCodec` `copy`, `h264` or `hevc`; `audioCodec` `copy`, `eac3` or
   `aac`; `subtitle` `""`, `vtt` (separate WebVTT track) or `burnIn` (burned into the
   video). `warnings` is a list of `{code, message}`; the codes are
   `subtitle_track_missing` (the requested subtitle track does not exist, playing without
   subtitles) and `dolby_vision_without_hdr10` (Dolby Vision without an HDR10 base layer
-  on a TV without Dolby Vision: colours may be off).
+  on a TV without Dolby Vision: colours may be off). `quality` is `{height, kbps}` when the
+  stream is matched to the connection of a viewer outside the home (transcoded to a
+  quality step: the output height and the estimated video + audio kbit/s), else `null`
+  (also when a remote source fits and is copied unchanged).
 
 A session without requests is stopped after 60 s, or after 30 minutes if ffmpeg has
 already finished (the playlist then has `#EXT-X-ENDLIST` and the player fetches nothing
@@ -831,7 +851,8 @@ A device has one playback session at a time: `POST /play` stops the device's pre
 session (of any profile), and requests of one device start one after the other.
 
 `POST /play` returns `503` (`transcoder_busy`) with too many video transcodes or more than
-8 running sessions in total, `507`
+8 running sessions in total (outside the home also when the remote video transcodes already
+take all slots but one, see [Kijkers buiten huis](#kijkers-buiten-huis-viewers-outside-the-home)), `507`
 (`transcode_dir_full`) if the transcode folder has less than 2 GiB free, `502`
 (`ffmpeg_failed`) if ffmpeg exited with an error, and `502` (`stream_not_ready`) if ffmpeg
 did not deliver a playlist within 15 s; the app may simply try again then. Only when
@@ -954,7 +975,7 @@ previous result stays). `lastScanResult` is `{added, updated, removed, problems}
 ```
 {ok, problems: [code], version, now,
  counts: {movies, series, episodes},
- watching: [{deviceId, deviceName, profileName, itemId, title, method}],
+ watching: [{deviceId, deviceName, profileName, itemId, title, method, remote, quality}],
  hardware: {kind, h264, hevc, speed4K, mode} | null, hardwareTesting,
  connect: {state, registered, address, hostname, certificateExpiresAt, lastError, lastErrorDetail} | null,
  scans: [{libraryId, phase, done, total}],
@@ -977,7 +998,9 @@ previous result stays). `lastScanResult` is `{added, updated, removed, problems}
   away) with the status after that check.
 - `watching` lists the running playback sessions (a session the TV stopped using is left
   out once it is idle beyond its timeout, and is then stopped); `title` is the movie's or episode's own
-  title and `method` is as in the TV API (`remux`, `audio` or `video`).
+  title and `method` is as in the TV API (`remux`, `audio` or `video`). `remote` is `true`
+  for a viewer outside the home; `quality` is `{height, kbps}` as `decision.quality` in the
+  TV API (`null` when the stream is not matched to the connection).
 - `hardware` is the last hardware test (`kind` `vaapi`, `qsv`, `nvenc` or `cpu`;
   `speed4K` × realtime, `0` = unknown) with `mode` from the settings (`auto` or `cpu`); it
   is `null` while the hardware test at startup still runs (`hardwareTesting` is then

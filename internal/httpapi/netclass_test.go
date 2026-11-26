@@ -101,3 +101,24 @@ func TestIsRemote(t *testing.T) {
 		t.Error("forwarded public client should be remote")
 	}
 }
+
+// NAT loopback with masquerade: the router hairpins a home viewer with the
+// server's own public IP as the source. That viewer is at home (C11).
+func TestOwnPublicIPCountsAsLocal(t *testing.T) {
+	e := newEnv(t)
+	e.connect.internet.PublicIP = "203.0.113.9"
+	if e.api.isRemote(mustRequest(t, "203.0.113.9:1", "")) {
+		t.Error("the server's own public IP should count as local")
+	}
+	if e.api.isRemote(mustRequest(t, "[::ffff:203.0.113.9]:1", "")) {
+		t.Error("the mapped form of the own public IP should count as local")
+	}
+	if !e.api.isRemote(mustRequest(t, "203.0.113.7:1", "")) {
+		t.Error("another public client should be remote")
+	}
+	// Without a known public IP nothing changes.
+	e.connect.internet.PublicIP = ""
+	if !e.api.isRemote(mustRequest(t, "203.0.113.9:1", "")) {
+		t.Error("without a public IP a public client is remote")
+	}
+}

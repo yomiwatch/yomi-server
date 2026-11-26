@@ -1157,6 +1157,10 @@ type watchingJSON struct {
 	ItemID      int64  `json:"itemId"`
 	Title       string `json:"title"`
 	Method      string `json:"method"`
+	// Remote: a viewer outside the home; Quality its step when the stream
+	// is limited, else null.
+	Remote  bool         `json:"remote"`
+	Quality *qualityJSON `json:"quality"`
 }
 
 type statusHardwareJSON struct {
@@ -1290,7 +1294,8 @@ func (a *API) watching(ctx context.Context) ([]watchingJSON, error) {
 	})
 	out := []watchingJSON{}
 	for _, rec := range alive {
-		wj := watchingJSON{DeviceID: rec.deviceID, ItemID: rec.itemID, Method: rec.decision.Method}
+		wj := watchingJSON{DeviceID: rec.deviceID, ItemID: rec.itemID, Method: rec.decision.Method,
+			Remote: rec.remote, Quality: qualityOf(rec.decision)}
 		err := a.rd.QueryRowContext(ctx, `SELECT COALESCE((SELECT name FROM devices WHERE id = ?), ''),
 			COALESCE((SELECT name FROM profiles WHERE id = ?), ''), COALESCE((SELECT title FROM items WHERE id = ?), '')`,
 			rec.deviceID, rec.profileID, rec.itemID).Scan(&wj.DeviceName, &wj.ProfileName, &wj.Title)

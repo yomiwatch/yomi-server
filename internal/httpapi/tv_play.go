@@ -44,6 +44,11 @@ type playRecord struct {
 	info      probe.Info
 	started   time.Time
 	reported  map[string]bool // signatures this session already reported (under API.mu)
+	// remote: started by a viewer outside the home; kbps is what it uses
+	// (play.EstimatedKbps), counted against the upload (quality.go). Set
+	// also without an upload setting, so setting one counts it at once.
+	remote bool
+	kbps   int
 }
 
 // notReadyError: the session started but ffmpeg exited with an error
@@ -90,6 +95,9 @@ type decisionJSON struct {
 	Subtitle      string         `json:"subtitle"`
 	SubtitleIndex int            `json:"subtitleIndex"`
 	Warnings      []play.Warning `json:"warnings"`
+	// Quality is the step of a limited session (outside the home), null
+	// when the stream is not limited (C14).
+	Quality *qualityJSON `json:"quality"`
 }
 
 type subtitleJSON struct {
@@ -99,9 +107,15 @@ type subtitleJSON struct {
 	URL      string `json:"url"`
 }
 
-// startPlay: POST /api/v1/play {itemId, startSeconds, audioIndex, subtitleIndex}
-// → {sessionId, playlistUrl, startSeconds, actualStartSeconds, durationS,
-// decision, subtitles}.
+// startPlay: POST /api/v1/play {itemId, startSeconds, audioIndex, subtitleIndex,
+// bandwidthKbps} → {sessionId, playlistUrl, startSeconds, actualStartSeconds,
+// durationS, decision, subtitles}.
+//
+// Outside the home (isRemote) the decision gets a bitrate limit: what is
+// left of 80 % of the upload setting after the other remote sessions, and
+// 80 % of the viewer's measured bandwidthKbps (each when known; neither =
+// no limit). Remote video transcodes leave one transcode slot for the home.
+// A local request ignores both (quality.go).
 //
 // Seeking: ffmpeg seeks with -ss before -i, so the stream starts around
 // media time 0. A video transcode starts exactly at startSeconds; when the
@@ -142,6 +156,7 @@ func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 		StartSeconds  float64 `json:"startSeconds"`
 		AudioIndex    *int    `json:"audioIndex"`
 		SubtitleIndex *int    `json:"subtitleIndex"`
+		BandwidthKbps *int    `json:"bandwidthKbps"` // the viewer's measured speed; only used outside the home
 	}
 	if !decode(w, r, &body) {
 		return
@@ -193,7 +208,6 @@ func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	caps := a.deviceCapabilities(ctx, dev.ID)
-	d := play.Decide(file.Info, caps, req, failures)
 	// One start at a time per device, and each start replaces the device's
 	// previous session: parallel requests cannot pile up ffmpeg processes.
 	unlock, err := a.playLocks.lock(ctx, dev.ID)
@@ -202,6 +216,26 @@ func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 	}
 	defer unlock()
 	a.stopSessionsOf(dev.ID)
+
+	remote := a.isRemote(r)
+	release := func() {}
+	var d play.Decision
+	if !remote {
+		d = play.Decide(file.Info, caps, req, failures)
+	} else {
+		hint := 0
+		if body.BandwidthKbps != nil {
+			hint = *body.BandwidthKbps
+		}
+		var busy bool
+		d, release, busy = a.decideRemote(ctx, dev.ID, file.Info, caps, &req, failures, hint)
+		if busy {
+			writeError(w, http.StatusServiceUnavailable, apierr.CodeTranscoderBusy,
+				"no transcode slot free for viewers outside the home; one is kept for the home")
+			return
+		}
+	}
+	defer release() // every error path; on success right after the record is stored
 
 	// Where the source keyframe is, looked up while ffmpeg starts.
 	// Only needed when the video is copied (a retry only gets heavier).
@@ -221,7 +255,11 @@ func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 		if sig := serverFailureSignature(d, file.Info); sig != "" {
 			d2 := play.Decide(file.Info, caps, req, append(slices.Clone(failures), sig))
 			if d2.Method != d.Method || d2.VideoCodec != d.VideoCodec || d2.AudioCodec != d.AudioCodec {
-				s, err = a.startReady(ctx, file.Path, d2, body.StartSeconds, hwInfo)
+				if remote && !a.rereserveRemote(ctx, dev.ID, d, d2, file.Info) {
+					err = play.ErrBusy
+				} else {
+					s, err = a.startReady(ctx, file.Path, d2, body.StartSeconds, hwInfo)
+				}
 				if err == nil {
 					d = d2
 					if rerr := a.recordFailure(ctx, dev.ID, sig, true); rerr != nil {
@@ -259,7 +297,10 @@ func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rec := &playRecord{sessionID: s.SessionID(), key: key, deviceID: dev.ID, profileID: prof.ID, itemID: body.ItemID,
-		fileID: file.ID, decision: d, info: file.Info, started: a.now()}
+		fileID: file.ID, decision: d, info: file.Info, started: a.now(), remote: remote}
+	if remote {
+		rec.kbps = play.EstimatedKbps(d, file.Info)
+	}
 	a.mu.Lock()
 	for id, old := range a.plays {
 		if a.now().Sub(old.started) > playRecordTTL {
@@ -268,6 +309,7 @@ func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 	}
 	a.plays[rec.sessionID] = rec
 	a.mu.Unlock()
+	release()
 	// The age limit or rating may have changed while the session started,
 	// after the check above and before the record was visible to
 	// stopDisallowedPlays: check again now that it is.
@@ -307,7 +349,7 @@ func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 		"durationS":          file.Info.DurationS,
 		"decision": decisionJSON{Method: d.Method, VideoCodec: d.VideoCodec, AudioCodec: d.AudioCodec,
 			AudioIndex: d.AudioIndex, AudioChannels: d.AudioChannels, Subtitle: d.Subtitle,
-			SubtitleIndex: d.SubtitleIndex, Warnings: warnings},
+			SubtitleIndex: d.SubtitleIndex, Warnings: warnings, Quality: qualityOf(d)},
 		"subtitles": subs,
 	})
 }
