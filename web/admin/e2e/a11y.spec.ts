@@ -104,6 +104,23 @@ for (const width of [1280, 390]) {
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog")).toBeHidden();
 
+    await page.goto(url("users"));
+    await expect(page.getByRole("heading", { level: 1, name: "Users" })).toBeVisible();
+    // Enabled once the lists are loaded (the other width may have left an invitation).
+    await expect(page.getByRole("main").getByRole("button", { name: "Invite someone" })).toBeEnabled();
+    await check(page, width, "Users");
+    await page.getByRole("main").getByRole("button", { name: "Invite someone" }).click();
+    const invite = page.getByRole("dialog", { name: "Invite someone" });
+    await invite.getByLabel("Who is it for?").fill(`Oma ${width}`);
+    await check(page, width, "Users with the Invite someone dialog");
+    await invite.getByRole("button", { name: "Make link" }).click();
+    const share = page.getByRole("dialog", { name: "Share invitation" });
+    await share.getByRole("button", { name: "Show QR code" }).click();
+    await expect(share.getByRole("img", { name: "QR code of the link" })).toBeVisible();
+    await check(page, width, "Users with the share dialog and QR code");
+    await share.getByRole("button", { name: "Done" }).click();
+    await expect(page.getByRole("dialog")).toBeHidden();
+
     await page.goto(url("settings"));
     await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
     await expect(page.getByLabel("Server name")).toHaveValue("Home");

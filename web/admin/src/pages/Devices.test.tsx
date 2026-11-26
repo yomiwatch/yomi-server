@@ -15,13 +15,14 @@ let bodies: Record<string, unknown>;
 let households: Household[];
 let devices: Device[];
 
-const thuis: Household = { id: 1, name: "Thuis", profileCount: 3, deviceCount: 1 };
-const deVries: Household = { id: 2, name: "Familie de Vries", profileCount: 2, deviceCount: 1 };
+const thuis: Household = { id: 1, name: "Thuis", profileCount: 3, deviceCount: 1, libraryIds: [] };
+const deVries: Household = { id: 2, name: "Familie de Vries", profileCount: 2, deviceCount: 1, libraryIds: [] };
 
 const woonkamer: Device = {
   id: 7,
   name: "Woonkamer",
   householdId: 1,
+  lockedProfileId: null,
   createdAt: "2026-01-02T10:00:00Z",
   lastSeen: new Date(Date.now() - 2 * 3600_000).toISOString(),
   capabilities: { video: ["h264", "hevc"], audio: ["aac"], hdr10: true, hlg: false, dolbyVision: false, maxWidth: 3840 },
@@ -32,6 +33,7 @@ const zolder: Device = {
   id: 8,
   name: "Zolder",
   householdId: 2,
+  lockedProfileId: null,
   createdAt: "2026-01-02T10:00:00Z",
   lastSeen: new Date(Date.now() - 3 * 3600_000).toISOString(),
   capabilities: null,
@@ -313,6 +315,46 @@ describe("Devices unsaved changes", () => {
     fireEvent.click(screen.getByRole("link", { name: "Settings" }));
     expect(await screen.findByRole("dialog", { name: "Discard changes?" })).toBeTruthy();
     expect(window.location.pathname).toBe("/admin/devices");
+  });
+
+  it("locks a device to one profile of its household, and unlocks it", async () => {
+    routes["GET /profiles"] = () => [
+      200,
+      [
+        { id: 1, name: "Jesse", color: "amber", hasPin: false, householdId: 1, maxAge: null },
+        { id: 2, name: "Kinderen", color: "blue", hasPin: false, householdId: 1, maxAge: 9 },
+        { id: 3, name: "Mark", color: "green", hasPin: false, householdId: 2, maxAge: null },
+      ],
+    ];
+    start();
+    fireEvent.click(within(await row("Woonkamer")).getByRole("button", { name: "Change Woonkamer" }));
+    const dialog = await screen.findByRole("dialog", { name: "Change device" });
+    const select = (await within(dialog).findByRole("combobox", { name: "Profile on this TV" })) as HTMLSelectElement;
+    expect(Array.from(select.options).map((o) => o.textContent)).toEqual(["All profiles", "Jesse", "Kinderen"]);
+    expect(select.value).toBe("");
+    fireEvent.change(select, { target: { value: "2" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(bodies["PUT /devices/7"]).toEqual({ lockedProfileId: 2 });
+    // The list is reloaded; the next Change reads the lock from it.
+    await waitFor(() => expect(calls.filter((c) => c === "GET /devices")).toHaveLength(2));
+
+    fireEvent.click(within(await row("Woonkamer")).getByRole("button", { name: "Change Woonkamer" }));
+    const again = await screen.findByRole("dialog", { name: "Change device" });
+    const locked = (await within(again).findByRole("combobox", { name: "Profile on this TV" })) as HTMLSelectElement;
+    expect(locked.value).toBe("2");
+    fireEvent.change(locked, { target: { value: "" } });
+    fireEvent.click(within(again).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(bodies["PUT /devices/7"]).toEqual({ lockedProfileId: null });
+  });
+
+  it("leaves the lock out when the profiles don't load", async () => {
+    start();
+    fireEvent.click(within(await row("Woonkamer")).getByRole("button", { name: "Change Woonkamer" }));
+    const dialog = await screen.findByRole("dialog", { name: "Change device" });
+    await waitFor(() => expect(calls).toContain("GET /profiles"));
+    expect(within(dialog).queryByRole("combobox", { name: "Profile on this TV" })).toBeNull();
   });
 
   it("closes at once without changes", async () => {

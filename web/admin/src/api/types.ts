@@ -171,12 +171,15 @@ export interface Household {
   name: string;
   profileCount: number;
   deviceCount: number;
+  /** The libraries its TVs, profiles and users can see. */
+  libraryIds: number[];
 }
 
 /** POST /households (201) */
 export interface HouseholdCreated {
   id: number;
   name: string;
+  libraryIds: number[];
 }
 
 /** A profile colour key; hex values and order in colors.ts. */
@@ -196,6 +199,54 @@ export interface Profile {
   maxAge: MaxAge | null;
 }
 
+/** GET /profiles/{id}/dependents: what deleting the profile deletes too. */
+export interface ProfileDependents {
+  users: { id: number; username: string }[];
+  devices: { id: number; name: string }[];
+}
+
+/** GET /users entry (a watcher account); PUT /users/{id}. */
+export interface User {
+  id: number;
+  username: string;
+  householdId: number;
+  /** null: the whole household. */
+  profileId: number | null;
+  canManage: boolean;
+  createdAt: Time;
+  lastLoginAt: Time | null;
+  /** Sign-ins are blocked for a while after too many wrong passwords. */
+  locked: boolean;
+}
+
+/** GET /invitations entry (an open invitation). */
+export interface Invitation {
+  id: number;
+  label: string;
+  /** null: accepting makes a new household called `newHouseholdName`. */
+  householdId: number | null;
+  newHouseholdName: string;
+  libraryIds: number[];
+  profileId: number | null;
+  canManage: boolean;
+  createdAt: Time;
+  expiresAt: Time;
+  /** Who made it; null when that account is gone. */
+  createdBy: string | null;
+}
+
+/** POST /invitations (201). */
+export interface InvitationCreated {
+  invitation: Invitation;
+  url: string;
+}
+
+/** POST /users/{id}/password-link; POST /invitations/{id}/reissue gives only the url. */
+export interface ShareLink {
+  url: string;
+  expiresAt?: Time;
+}
+
 /** What a TV reported it can play. */
 export interface DeviceCapabilities {
   video: string[];
@@ -211,6 +262,8 @@ export interface Device {
   id: number;
   name: string;
   householdId: number;
+  /** The only profile this TV may use; null: none. */
+  lockedProfileId: number | null;
   createdAt: Time;
   lastSeen: Time;
   /** null until the TV reports them. */

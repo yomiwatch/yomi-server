@@ -12,7 +12,7 @@
 // Used on the first-start library step and in the Libraries dialog.
 import { createSignal, createUniqueId, For, Show } from "solid-js";
 import { api, ApiError } from "../api/client";
-import type { Library, LibraryKind } from "../api/types";
+import type { Household, Library, LibraryKind } from "../api/types";
 import { createAction } from "../forms";
 import { errorText, t, tParts } from "../i18n";
 import Button from "./Button";
@@ -25,6 +25,12 @@ export interface LibraryFormProps {
   onDone(library: Library): void;
   /** The library to change; without it a new one is added. */
   existing?: Library;
+  /**
+   * The households a new library can be shown to: with this, a checkbox per
+   * household (all checked) and the choice is sent as `householdIds`.
+   * Ignored when editing (a household chooses its libraries itself).
+   */
+  households?: Household[];
   /** Called whenever the library was saved (also when its scan then failed to start). */
   onSaved?(library: Library): void;
   /**
@@ -62,6 +68,10 @@ export default function LibraryForm(props: LibraryFormProps) {
   // Whether the folder picker is open, and the folder last chosen in it.
   const [browsing, setBrowsing] = createSignal(false);
   const [chosen, setChosen] = createSignal<string>();
+  // The households that see a new library; all by default.
+  const choosable = () => (initial ? undefined : props.households);
+  const [householdIds, setHouseholdIds] = createSignal<number[] | undefined>();
+  const seenBy = () => householdIds() ?? choosable()?.map((h) => h.id) ?? [];
   const radioName = createUniqueId();
   const folderId = createUniqueId();
   const pickerId = createUniqueId();
@@ -72,13 +82,16 @@ export default function LibraryForm(props: LibraryFormProps) {
 
   props.dirtyRef?.(() => {
     const base = saved() ?? { kind: "movies", path: "" };
-    return kind() !== base.kind || path().trim() !== base.path;
+    const all = choosable();
+    const households = all !== undefined && seenBy().length !== all.length;
+    return kind() !== base.kind || path().trim() !== base.path || households;
   });
 
   const action = createAction(async (k: LibraryKind, p: string): Promise<Library> => {
     let lib = saved();
     if (!lib) {
-      lib = await api<Library>("POST", "/libraries", { kind: k, path: p });
+      const body = choosable() ? { kind: k, path: p, householdIds: seenBy() } : { kind: k, path: p };
+      lib = await api<Library>("POST", "/libraries", body);
     } else if (lib.kind !== k || lib.path !== p) {
       lib = await api<Library>("PUT", `/libraries/${lib.id}`, { kind: k, path: p });
     }
@@ -202,6 +215,27 @@ export default function LibraryForm(props: LibraryFormProps) {
           </p>
         </details>
       </div>
+
+      <Show when={choosable()?.length}>
+        <fieldset class="invite-fieldset">
+          <legend class="field-label">{t("library.households")}</legend>
+          <For each={choosable()}>
+            {(h) => (
+              <div class="checkbox-row">
+                <input
+                  type="checkbox"
+                  id={`${folderId}-hh-${h.id}`}
+                  autocomplete="off"
+                  checked={seenBy().includes(h.id)}
+                  onChange={(e) => setHouseholdIds(e.currentTarget.checked ? [...seenBy(), h.id] : seenBy().filter((x) => x !== h.id))}
+                />
+                <label for={`${folderId}-hh-${h.id}`}>{h.name}</label>
+              </div>
+            )}
+          </For>
+          <span class="field-hint">{t("library.householdsHint")}</span>
+        </fieldset>
+      </Show>
 
       <ErrorText reserve>{otherError()}</ErrorText>
       <div class="form-actions">

@@ -119,6 +119,39 @@ test("first start, profiles, pairing and a second administrator", async ({ page 
   await expect(page.getByText("Paired: Living room")).toBeVisible();
   await expect(page.getByRole("list", { name: "Paired devices" })).toContainText("Living room");
 
+  // Users: invite someone into a new household, accept the invitation through
+  // the API (as the web app would) and see the user listed.
+  await goTo(page, "Users");
+  await page.getByRole("main").getByRole("button", { name: "Invite someone" }).click();
+  const inviteDialog = page.getByRole("dialog", { name: "Invite someone" });
+  await inviteDialog.getByLabel("Who is it for?").fill("Familie Bakker");
+  await inviteDialog.getByRole("radio", { name: "New household" }).check();
+  await inviteDialog.getByLabel("Name", { exact: true }).fill("Bakker");
+  await inviteDialog.getByRole("button", { name: "Make link" }).click();
+  const shareDialog = page.getByRole("dialog", { name: "Share invitation" });
+  const inviteURL = await shareDialog.getByRole("textbox", { name: "Link" }).inputValue();
+  const token = /\/uitnodiging\/([^/?#]+)$/.exec(inviteURL)?.[1];
+  expect(token, "the invitation link ends with its token").toBeTruthy();
+  await shareDialog.getByRole("button", { name: "Show QR code" }).click();
+  await expect(shareDialog.getByRole("img", { name: "QR code of the link" })).toBeVisible();
+  await shareDialog.getByRole("button", { name: "Done" }).click();
+  await expect(shareDialog).toBeHidden();
+  const open = page.getByRole("listitem").filter({ hasText: "Familie Bakker" });
+  await expect(open).toContainText("Invitation open · 7 days left");
+  const accepted = await fetch(`${server.tvAPI}/web/invitations/${token}/accept`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username: "bakker", password: "bakkers-own-password" }),
+  });
+  expect(accepted.status, "accepting the invitation").toBe(201);
+  await goTo(page, "Profiles");
+  await goTo(page, "Users");
+  // The list from the last visit shows first, then the refresh replaces it.
+  await expect(page.getByRole("listitem").filter({ hasText: "Invitation open" })).toHaveCount(0);
+  const bakker = page.getByRole("region", { name: "Bakker" });
+  await expect(bakker).toContainText("bakker");
+  await expect(bakker).toContainText("Whole household");
+
   // Administrators: add one and read the temporary password.
   await goTo(page, "Administrators");
   await page.getByRole("main").getByRole("button", { name: "Add administrator" }).click();

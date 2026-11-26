@@ -1,0 +1,337 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import App from "../App";
+import type { Household, Invitation, Library, Profile, User } from "../api/types";
+import { forgetServerInfo } from "../auth";
+import { setLang } from "../i18n";
+
+type Reply = [number, unknown?];
+
+let routes: Record<string, (body: unknown) => Reply>;
+let calls: string[];
+let bodies: Record<string, unknown>;
+let users: User[];
+let invitations: Invitation[];
+
+const daysFromNow = (d: number) => new Date(Date.now() + d * 86_400_000 - 3_600_000).toISOString();
+
+const thuis: Household = { id: 1, name: "Thuis", profileCount: 2, deviceCount: 1, libraryIds: [1, 2] };
+const deVries: Household = { id: 2, name: "Familie de Vries", profileCount: 1, deviceCount: 0, libraryIds: [1] };
+const libraries: Library[] = [
+  { id: 1, kind: "movies", path: "/media/movies", itemCount: 3, scanning: false, progress: null, lastScanAt: null, lastScanResult: null },
+  { id: 2, kind: "series", path: "/media/series", itemCount: 1, scanning: false, progress: null, lastScanAt: null, lastScanResult: null },
+];
+const profiles: Profile[] = [
+  { id: 1, name: "Jesse", color: "amber", hasPin: false, householdId: 1, maxAge: null },
+  { id: 2, name: "Daan", color: "blue", hasPin: false, householdId: 1, maxAge: null },
+  { id: 5, name: "Lotte", color: "pink", hasPin: false, householdId: 2, maxAge: 12 },
+];
+
+const user = (id: number, username: string, over: Partial<User> = {}): User => ({
+  id,
+  username,
+  householdId: 1,
+  profileId: null,
+  canManage: false,
+  createdAt: "2026-01-02T10:00:00Z",
+  lastLoginAt: null,
+  locked: false,
+  ...over,
+});
+
+beforeEach(() => {
+  calls = [];
+  bodies = {};
+  users = [
+    user(1, "sanne", { canManage: true, lastLoginAt: new Date().toISOString() }),
+    user(2, "daan", { profileId: 2 }),
+    user(3, "tom"),
+    user(4, "mark", { householdId: 2, locked: true }),
+  ];
+  invitations = [
+    {
+      id: 9,
+      label: "Oma Lotte",
+      householdId: 2,
+      newHouseholdName: "",
+      libraryIds: [],
+      profileId: 5,
+      canManage: false,
+      createdAt: daysFromNow(-2),
+      expiresAt: daysFromNow(5),
+      createdBy: "jesse",
+    },
+  ];
+  routes = {
+    "GET /session": () => [200, { setUp: true, onboardingDone: true, admin: { id: 1, username: "jesse", mustChangePassword: false, createdAt: "2026-01-02T10:00:00Z", lastLoginAt: null }, mustChangePassword: false }],
+    "GET /settings": () => [200, { serverName: "Thuisserver", customUrl: "", onboardingDone: true }],
+    "GET /households": () => [200, [thuis, deVries]],
+    "GET /profiles": () => [200, profiles],
+    "GET /libraries": () => [200, libraries],
+    "GET /users": () => [200, { users }],
+    "GET /invitations": () => [200, { invitations }],
+    "PUT /users/3": (b) => [200, { ...users[2], ...(b as object) }],
+    "POST /users/1/password-link": () => [200, { url: "https://yomi.example/wachtwoord/abc123", expiresAt: daysFromNow(7) }],
+    "DELETE /users/3": () => [204],
+    "POST /invitations": () => [
+      201,
+      { invitation: { ...invitations[0], id: 10 }, url: "https://yomi.example/uitnodiging/newtoken" },
+    ],
+    "POST /invitations/9/reissue": () => [200, { url: "https://yomi.example/uitnodiging/again" }],
+    "DELETE /invitations/9": () => [204],
+  };
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    const path = url.replace("/admin/api/v1", "");
+    const method = init.method ?? "GET";
+    const key = `${method} ${path}`;
+    calls.push(key);
+    const body = typeof init.body === "string" ? JSON.parse(init.body) : undefined;
+    if (body !== undefined) bodies[key] = body;
+    const handler = routes[key];
+    const [code, data] = handler ? handler(body) : [404, { error: "not found", code: "not_found" }];
+    return new Response(code === 204 ? null : JSON.stringify(data), { status: code, headers: { "Content-Type": "application/json" } });
+  });
+});
+
+/** Navigator properties jsdom lacks (clipboard, share), removed after the test. */
+const stubbed: string[] = [];
+function stubNavigator(name: string, value: unknown) {
+  Object.defineProperty(navigator, name, { value, configurable: true });
+  stubbed.push(name);
+}
+
+afterEach(() => {
+  for (const name of stubbed.splice(0)) delete (navigator as unknown as Record<string, unknown>)[name];
+  cleanup();
+  vi.unstubAllGlobals();
+  forgetServerInfo();
+  setLang("en");
+  localStorage.clear();
+});
+
+function start() {
+  window.history.replaceState(null, "", "/admin/users");
+  render(() => <App />);
+}
+
+async function row(name: string): Promise<HTMLElement> {
+  const li = (await screen.findByText(name, { selector: ".row-title-name" })).closest("li");
+  if (!li) throw new Error(`no row for ${name}`);
+  return li;
+}
+
+async function openInvite(): Promise<HTMLElement> {
+  fireEvent.click(await screen.findByRole("button", { name: "Invite someone" }));
+  return screen.findByRole("dialog", { name: "Invite someone" });
+}
+
+describe("Users", () => {
+  it("lists the users by household with what the household sees", async () => {
+    start();
+    const home = await screen.findByRole("region", { name: "Thuis" });
+    expect(await within(home).findByText("sanne")).toBeTruthy();
+    expect(within(home).getByText("Sees: Movies, Series")).toBeTruthy();
+    expect(within(home).getByText("daan")).toBeTruthy();
+    expect(within(home).queryByText("mark")).toBeNull();
+    const sanne = await row("sanne");
+    expect(within(sanne).getByText(/Whole household/)).toBeTruthy();
+    expect(within(sanne).getByText(/last active/)).toBeTruthy();
+    expect(within(await row("daan")).getByText(/Profile Daan/)).toBeTruthy();
+    expect(within(await row("tom")).getByText(/never signed in/)).toBeTruthy();
+
+    const other = screen.getByRole("region", { name: "Familie de Vries" });
+    expect(within(other).getByText("Sees: Movies")).toBeTruthy();
+    expect(within(other).getByText("mark")).toBeTruthy();
+    expect(within(await row("mark")).getByText("Temporarily blocked")).toBeTruthy();
+  });
+
+  it("shows an open invitation with the days left and its own actions", async () => {
+    start();
+    const invite = await row("Oma Lotte");
+    expect(within(invite).getByText("Invitation open · 5 days left")).toBeTruthy();
+    expect(within(invite).getByText(/Profile Lotte/)).toBeTruthy();
+    expect(within(invite).getByRole("button", { name: "Share link again for Oma Lotte" })).toBeTruthy();
+    expect(within(invite).getByRole("button", { name: "Withdraw invitation for Oma Lotte" })).toBeTruthy();
+    expect(within(invite).queryByRole("button", { name: /Password link/ })).toBeNull();
+    expect((within(invite).getByRole("switch") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("turns Can manage on with PUT /users/{id}", async () => {
+    start();
+    const tom = await row("tom");
+    const sw = within(tom).getByRole("switch", { name: "tom can manage" });
+    expect(sw.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(sw);
+    await waitFor(() => expect(bodies["PUT /users/3"]).toEqual({ householdId: 1, profileId: null, canManage: true }));
+  });
+
+  it("disables Can manage for a user of one profile", async () => {
+    start();
+    const daan = await row("daan");
+    expect((within(daan).getByRole("switch", { name: "daan can manage" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(await row("sanne")).getByRole("switch") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("shows the password link that was made", async () => {
+    start();
+    fireEvent.click(within(await row("sanne")).getByRole("button", { name: "Password link for sanne" }));
+    const dialog = await screen.findByRole("dialog", { name: "Password link" });
+    const field = within(dialog).getByRole("textbox", { name: "Link" }) as HTMLInputElement;
+    expect(field.value).toBe("https://yomi.example/wachtwoord/abc123");
+    expect(calls).toContain("POST /users/1/password-link");
+  });
+
+  it("deletes a user after confirming", async () => {
+    start();
+    fireEvent.click(within(await row("tom")).getByRole("button", { name: "Delete tom" }));
+    const confirm = await screen.findByRole("dialog", { name: "Delete user?" });
+    expect(calls).not.toContain("DELETE /users/3");
+    fireEvent.click(within(confirm).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(calls).toContain("DELETE /users/3"));
+  });
+
+  it("changes a user's profile in the dialog", async () => {
+    routes["PUT /users/2"] = (b) => [200, { ...users[1], ...(b as object) }];
+    start();
+    fireEvent.click(within(await row("daan")).getByRole("button", { name: "Change daan" }));
+    const dialog = await screen.findByRole("dialog", { name: "Change user" });
+    fireEvent.change(within(dialog).getByRole("combobox", { name: "Profile" }), { target: { value: "1" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(bodies["PUT /users/2"]).toEqual({ householdId: 1, profileId: 1, canManage: false }));
+  });
+
+  it("shares the link of an open invitation again, and withdraws it", async () => {
+    start();
+    fireEvent.click(within(await row("Oma Lotte")).getByRole("button", { name: "Share link again for Oma Lotte" }));
+    const dialog = await screen.findByRole("dialog", { name: "Share invitation" });
+    expect((within(dialog).getByRole("textbox", { name: "Link" }) as HTMLInputElement).value).toBe("https://yomi.example/uitnodiging/again");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Share invitation" })).toBeNull());
+
+    fireEvent.click(within(await row("Oma Lotte")).getByRole("button", { name: "Withdraw invitation for Oma Lotte" }));
+    const confirm = await screen.findByRole("dialog", { name: "Withdraw invitation?" });
+    fireEvent.click(within(confirm).getByRole("button", { name: "Withdraw" }));
+    await waitFor(() => expect(calls).toContain("DELETE /invitations/9"));
+  });
+});
+
+describe("Invite someone", () => {
+  it("invites into a new household with its libraries", async () => {
+    start();
+    const dialog = await openInvite();
+    fireEvent.input(within(dialog).getByRole("textbox", { name: "Who is it for?" }), { target: { value: "Familie Bakker" } });
+    fireEvent.click(within(dialog).getByRole("radio", { name: "New household" }));
+    fireEvent.input(within(dialog).getByRole("textbox", { name: "Name" }), { target: { value: "Bakker" } });
+    const series = within(dialog).getByRole("checkbox", { name: "Series" }) as HTMLInputElement;
+    expect(series.checked).toBe(true);
+    fireEvent.click(series);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Make link" }));
+    await waitFor(() =>
+      expect(bodies["POST /invitations"]).toEqual({
+        label: "Familie Bakker",
+        householdId: null,
+        newHouseholdName: "Bakker",
+        libraryIds: [1],
+        profileId: null,
+        canManage: false,
+      }),
+    );
+    const share = await screen.findByRole("dialog", { name: "Share invitation" });
+    expect((within(share).getByRole("textbox", { name: "Link" }) as HTMLInputElement).value).toBe("https://yomi.example/uitnodiging/newtoken");
+  });
+
+  it("invites into an existing household for one profile", async () => {
+    start();
+    const dialog = await openInvite();
+    fireEvent.input(within(dialog).getByRole("textbox", { name: "Who is it for?" }), { target: { value: "Oma" } });
+    fireEvent.change(within(dialog).getByRole("combobox", { name: "Choose household" }), { target: { value: "2" } });
+    fireEvent.click(within(dialog).getByRole("radio", { name: "One profile" }));
+    expect((within(dialog).getByRole("combobox", { name: "Profile" }) as HTMLSelectElement).value).toBe("5");
+    expect((within(dialog).getByRole("switch") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Make link" }));
+    await waitFor(() =>
+      expect(bodies["POST /invitations"]).toEqual({
+        label: "Oma",
+        householdId: 2,
+        newHouseholdName: "",
+        libraryIds: [],
+        profileId: 5,
+        canManage: false,
+      }),
+    );
+  });
+
+  it("can't tie a new household to one profile", async () => {
+    start();
+    const dialog = await openInvite();
+    expect((within(dialog).getByRole("radio", { name: "One profile" }) as HTMLInputElement).disabled).toBe(false);
+    fireEvent.click(within(dialog).getByRole("radio", { name: "New household" }));
+    expect((within(dialog).getByRole("radio", { name: "One profile" }) as HTMLInputElement).disabled).toBe(true);
+    expect((within(dialog).getByRole("radio", { name: "Whole household" }) as HTMLInputElement).checked).toBe(true);
+  });
+
+  it("asks for a name before it makes a link", async () => {
+    start();
+    const dialog = await openInvite();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Make link" }));
+    expect(await within(dialog).findByText("Enter a name.")).toBeTruthy();
+    expect(calls).not.toContain("POST /invitations");
+  });
+
+  it("points to Settings while there is no address", async () => {
+    routes["POST /invitations"] = () => [409, { error: "no address", code: "address_not_set" }];
+    start();
+    const dialog = await openInvite();
+    fireEvent.input(within(dialog).getByRole("textbox", { name: "Who is it for?" }), { target: { value: "Oma" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Make link" }));
+    const link = await within(dialog).findByRole("link", { name: "Settings" });
+    expect(link.getAttribute("href")).toMatch(/\/settings$/);
+    expect(within(dialog).getByText(/There's no address for the web version yet/)).toBeTruthy();
+  });
+});
+
+describe("Share link", () => {
+  async function shareDialog(): Promise<HTMLElement> {
+    start();
+    fireEvent.click(within(await row("sanne")).getByRole("button", { name: "Password link for sanne" }));
+    return screen.findByRole("dialog", { name: "Password link" });
+  }
+
+  it("copies the link", async () => {
+    const writeText = vi.fn(async () => {});
+    stubNavigator("clipboard", { writeText });
+    const dialog = await shareDialog();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Copy" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("https://yomi.example/wachtwoord/abc123"));
+    expect(await within(dialog).findByText("Copied.")).toBeTruthy();
+  });
+
+  it("shows and hides the QR code", async () => {
+    const dialog = await shareDialog();
+    expect(within(dialog).queryByRole("img", { name: "QR code of the link" })).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Show QR code" }));
+    expect(within(dialog).getByRole("img", { name: "QR code of the link" })).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Hide QR code" }));
+    expect(within(dialog).queryByRole("img", { name: "QR code of the link" })).toBeNull();
+  });
+
+  it("mails the link", async () => {
+    const dialog = await shareDialog();
+    const mail = within(dialog).getByRole("link", { name: "Email" });
+    const href = mail.getAttribute("href") ?? "";
+    expect(href.startsWith("mailto:?subject=")).toBe(true);
+    expect(decodeURIComponent(href)).toContain("https://yomi.example/wachtwoord/abc123");
+  });
+
+  it("hides Share without navigator.share and uses it when present", async () => {
+    let dialog = await shareDialog();
+    expect(within(dialog).queryByRole("button", { name: "Share" })).toBeNull();
+    cleanup();
+
+    const share = vi.fn(async () => {});
+    stubNavigator("share", share);
+    dialog = await shareDialog();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Share" }));
+    await waitFor(() => expect(share).toHaveBeenCalledWith(expect.objectContaining({ url: "https://yomi.example/wachtwoord/abc123" })));
+  });
+});

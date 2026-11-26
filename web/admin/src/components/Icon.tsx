@@ -19,7 +19,9 @@ export type IconName =
   | "alert"
   | "film"
   | "series"
-  | "checkCircle";
+  | "checkCircle"
+  | "key"
+  | "qr";
 
 // Stroke icons draw with currentColor strokes.
 const paths: Record<IconName, () => JSX.Element> = {
@@ -87,6 +89,20 @@ const paths: Record<IconName, () => JSX.Element> = {
     <>
       <rect x="2" y="5" width="20" height="13" rx="2" />
       <path d="M8 21h8M8 2l4 3 4-3" />
+    </>
+  ),
+  key: () => (
+    <>
+      <circle cx="8" cy="15" r="4.5" />
+      <path d="M11.2 11.8L20 3M16 7l3 3M14 9l2 2" />
+    </>
+  ),
+  qr: () => (
+    <>
+      <rect x="3" y="3" width="7" height="7" rx="1" />
+      <rect x="14" y="3" width="7" height="7" rx="1" />
+      <rect x="3" y="14" width="7" height="7" rx="1" />
+      <path d="M14 14h3v3M21 14v.5M14 21h3M21 18v3h-2" />
     </>
   ),
   checkCircle: () => (

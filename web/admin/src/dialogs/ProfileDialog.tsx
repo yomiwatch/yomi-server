@@ -7,12 +7,14 @@
 // Editing: Save sends PUT /profiles/{id} with only the changed fields
 // (maxAge null = no limit). The PIN is changed at once, outside Save:
 // switching it on or "Change PIN" opens PinDialog, switching it off asks
-// first and then sends DELETE /profiles/{id}/pin. "Delete" asks first.
+// first and then sends DELETE /profiles/{id}/pin. "Delete" asks first, and
+// names the users tied to the profile and the TVs locked to it, which are
+// deleted with it (GET /profiles/{id}/dependents).
 // Closing it with input that Save would still send asks first.
 // Mount it while it should be open (it reads `existing` once).
 import { createSignal, createUniqueId, For, Show } from "solid-js";
 import { api } from "../api/client";
-import type { Household, MaxAge, Profile } from "../api/types";
+import type { Household, MaxAge, Profile, ProfileDependents } from "../api/types";
 import { colorHex, firstFreeColor, profileColors, type ColorKey } from "../colors";
 import Button from "../components/Button";
 import ConfirmDialog from "../components/ConfirmDialog";
@@ -168,6 +170,25 @@ export default function ProfileDialog(props: ProfileDialogProps) {
 
   const removePin = createAction(() => api("DELETE", `/profiles/${existing!.id}/pin`).then(() => true));
   const remove = createAction(() => api("DELETE", `/profiles/${existing!.id}`).then(() => true));
+  // What the delete takes along; when it can't be read the confirmation says so.
+  const [dependents, setDependents] = createSignal<ProfileDependents>();
+  const loadDependents = createAction(() => api<ProfileDependents>("GET", `/profiles/${existing!.id}/dependents`));
+  async function askDelete() {
+    setDependents(await loadDependents.run());
+    setConfirmDelete(true);
+  }
+  /** "Delete {name}…" and, when there are any, who is deleted with it. */
+  const deleteMessage = () => {
+    const d = dependents();
+    const join = (names: string[]) => names.join(t("common.listSeparator"));
+    return [
+      t("profileDialog.deleteMessage", { name: existing?.name ?? "" }),
+      d && d.users.length > 0 ? t("profileDialog.deleteUsers", { names: join(d.users.map((u) => u.username)) }) : "",
+      d && d.devices.length > 0 ? t("profileDialog.deleteDevices", { names: join(d.devices.map((x) => x.name)) }) : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+  };
 
   /** The body of POST /profiles, or of PUT with only the changed fields. */
   function body(): Record<string, unknown> {
@@ -256,7 +277,7 @@ export default function ProfileDialog(props: ProfileDialogProps) {
         footer={
           <>
             <Show when={existing}>
-              <Button variant="danger" onClick={() => setConfirmDelete(true)}>
+              <Button variant="danger" busy={loadDependents.pending()} onClick={() => void askDelete()}>
                 {t("common.delete")}
               </Button>
               <span class="spacer" />
@@ -373,14 +394,15 @@ export default function ProfileDialog(props: ProfileDialogProps) {
       <ConfirmDialog
         open={confirmDelete()}
         title={t("profileDialog.deleteTitle")}
-        message={t("profileDialog.deleteMessage", { name: existing?.name ?? "" })}
+        message={deleteMessage()}
         confirmLabel={t("common.delete")}
         danger
         busy={remove.pending()}
-        error={remove.error() ? errorText(remove.error()!) : undefined}
+        error={remove.error() ? errorText(remove.error()!) : loadDependents.error() ? errorText(loadDependents.error()!) : undefined}
         onClose={() => {
           setConfirmDelete(false);
           remove.reset();
+          loadDependents.reset();
         }}
         onConfirm={() => {
           void remove.run().then((ok) => {

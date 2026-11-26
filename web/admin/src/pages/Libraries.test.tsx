@@ -810,3 +810,37 @@ describe("fetchPages", () => {
     expect(result).toBeUndefined();
   });
 });
+
+describe("Add library: households", () => {
+  const households = [
+    { id: 1, name: "Thuis", profileCount: 1, deviceCount: 1, libraryIds: [1, 2, 3] },
+    { id: 2, name: "Oma", profileCount: 1, deviceCount: 0, libraryIds: [] },
+  ];
+
+  async function openAdd(): Promise<HTMLElement> {
+    start();
+    fireEvent.click(await screen.findByRole("button", { name: "Add library" }));
+    return screen.findByRole("dialog", { name: "Add library" });
+  }
+
+  it("asks which households see a new library, all checked", async () => {
+    routes["GET /households"] = () => [200, households];
+    routes["POST /libraries"] = () => [201, { id: 4, kind: "movies", path: "/media/more", itemCount: 0, scanning: false, progress: null, lastScanAt: null, lastScanResult: null }];
+    routes["POST /libraries/4/scan"] = () => [204];
+    const dialog = await openAdd();
+    const oma = (await within(dialog).findByRole("checkbox", { name: "Oma" })) as HTMLInputElement;
+    expect((within(dialog).getByRole("checkbox", { name: "Thuis" }) as HTMLInputElement).checked).toBe(true);
+    expect(oma.checked).toBe(true);
+    fireEvent.click(oma);
+    fireEvent.input(within(dialog).getByLabelText("Folder"), { target: { value: "/media/more" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add and scan" }));
+    await waitFor(() => expect(bodies["POST /libraries"]).toEqual({ kind: "movies", path: "/media/more", householdIds: [1] }));
+  });
+
+  it("doesn't ask with a single household", async () => {
+    routes["GET /households"] = () => [200, [households[0]]];
+    const dialog = await openAdd();
+    await waitFor(() => expect(calls).toContain("GET /households"));
+    expect(within(dialog).queryByRole("checkbox")).toBeNull();
+  });
+});

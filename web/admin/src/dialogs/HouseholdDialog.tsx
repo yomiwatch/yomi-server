@@ -4,10 +4,15 @@
 // with the explanation; also for the only household) and asks first; the server's 409s (household_not_empty,
 // last_household) are shown translated. Closing it with an unsaved name asks
 // first.
+// It also lists the libraries the household sees (checkboxes; a new household
+// starts with all of them; sent as `libraryIds`, for an existing household
+// only when changed, since that makes titles of other libraries disappear
+// from its TVs) and, when editing, how many users it has with a link to them.
 // Mount it while it should be open (it reads `existing` once).
-import { createSignal, createUniqueId, onMount, Show } from "solid-js";
+import { A } from "@solidjs/router";
+import { createSignal, createUniqueId, For, onMount, Show } from "solid-js";
 import { api, toApiError, type ApiError } from "../api/client";
-import type { Device, Household, Profile } from "../api/types";
+import type { Device, Household, Library, Profile, User } from "../api/types";
 import Button from "../components/Button";
 import ConfirmDialog from "../components/ConfirmDialog";
 import Dialog from "../components/Dialog";
@@ -17,6 +22,7 @@ import Field from "../components/Field";
 import Icon from "../components/Icon";
 import Spinner from "../components/Spinner";
 import { createAction } from "../forms";
+import { libraryNamer } from "../events";
 import { errorText, t } from "../i18n";
 import { fetchQuery } from "../queries";
 
@@ -42,13 +48,40 @@ export default function HouseholdDialog(props: HouseholdDialogProps) {
   const [devices, setDevices] = createSignal<Device[]>();
   const [devicesError, setDevicesError] = createSignal<ApiError>();
   const [confirmDelete, setConfirmDelete] = createSignal(false);
+  // Both are optional extras: when they don't load, the dialog works without them.
+  const [libraries, setLibraries] = createSignal<Library[]>();
+  const [libraryIds, setLibraryIds] = createSignal<number[]>(existing?.libraryIds ?? []);
+  const [userCount, setUserCount] = createSignal<number>();
   const formId = createUniqueId();
   const membersLabelId = createUniqueId();
   const deleteNoteId = createUniqueId();
+  const libraryName = () => libraryNamer(libraries() ?? []);
   const guard = createDiscardGuard(
-    () => name().trim() !== (existing?.name ?? ""),
+    () => name().trim() !== (existing?.name ?? "") || librariesChanged(),
     () => props.onClose(),
   );
+
+  const sameIds = (a: number[], b: number[]) => a.length === b.length && a.every((id) => b.includes(id));
+  /** The libraries were changed (an existing household: against what it saw). */
+  const librariesChanged = () => (existing ? !sameIds(libraryIds(), existing.libraryIds) : false);
+
+  async function loadExtras() {
+    try {
+      const all = await fetchQuery<Library[]>("/libraries");
+      setLibraries(all);
+      // A new household starts with every library.
+      if (!existing) setLibraryIds(all.map((l) => l.id));
+    } catch {
+      // The dialog works without the library choice.
+    }
+    if (!existing) return;
+    try {
+      const { users } = await fetchQuery<{ users: User[] }>("/users");
+      setUserCount(users.filter((u) => u.householdId === existing.id).length);
+    } catch {
+      // Without the count the link to the users is left out.
+    }
+  }
 
   async function loadDevices() {
     if (!existing) return;
@@ -60,11 +93,16 @@ export default function HouseholdDialog(props: HouseholdDialogProps) {
       setDevicesError(toApiError(e));
     }
   }
-  onMount(() => void loadDevices());
+  onMount(() => {
+    void loadDevices();
+    void loadExtras();
+  });
 
   const save = createAction(async (n: string) => {
-    if (existing) await api("PUT", `/households/${existing.id}`, { name: n });
-    else await api("POST", "/households", { name: n });
+    const withLibraries = libraries() !== undefined && (!existing || librariesChanged());
+    const body = withLibraries ? { name: n, libraryIds: libraryIds() } : { name: n };
+    if (existing) await api("PUT", `/households/${existing.id}`, body);
+    else await api("POST", "/households", body);
     return true;
   });
   const remove = createAction(() => api("DELETE", `/households/${existing!.id}`).then(() => true));
@@ -75,7 +113,7 @@ export default function HouseholdDialog(props: HouseholdDialogProps) {
     const problem = n === "" || n.length > maxNameLength ? t("errors.invalid_household_name") : undefined;
     setNameError(problem);
     if (problem) return;
-    if (existing && n === existing.name) {
+    if (existing && n === existing.name && !librariesChanged()) {
       props.onClose();
       return;
     }
@@ -137,6 +175,28 @@ export default function HouseholdDialog(props: HouseholdDialogProps) {
             error={nameError()}
             onInput={(e) => setName(e.currentTarget.value)}
           />
+          <Show when={libraries()?.length}>
+            <fieldset class="invite-fieldset">
+              <legend class="field-label">{t("householdDialog.libraries")}</legend>
+              <For each={libraries()}>
+                {(lib) => (
+                  <div class="checkbox-row">
+                    <input
+                      type="checkbox"
+                      id={`${formId}-lib-${lib.id}`}
+                      autocomplete="off"
+                      checked={libraryIds().includes(lib.id)}
+                      onChange={(e) =>
+                        setLibraryIds((ids) => (e.currentTarget.checked ? [...ids, lib.id] : ids.filter((x) => x !== lib.id)))
+                      }
+                    />
+                    <label for={`${formId}-lib-${lib.id}`}>{libraryName()(lib.id)}</label>
+                  </div>
+                )}
+              </For>
+              <span class="field-hint">{t("householdDialog.librariesHint")}</span>
+            </fieldset>
+          </Show>
           <Show when={existing}>
             <div class="field">
               <span class="field-label" id={membersLabelId}>
@@ -157,6 +217,16 @@ export default function HouseholdDialog(props: HouseholdDialogProps) {
                     {props.profiles.length > 0 ? props.profiles.map((p) => p.name).join(", ") : t("householdDialog.noProfiles")}
                   </span>
                 </span>
+                <Show when={userCount() !== undefined}>
+                  <span class="household-member">
+                    <Icon name="key" size={16} />
+                    <span>
+                      {t("householdDialog.users", { count: userCount()! })}
+                      {" · "}
+                      <A href="/users">{t("householdDialog.viewUsers")}</A>
+                    </span>
+                  </span>
+                </Show>
               </div>
               <Show when={deleteNote()}>
                 <span class="field-hint" id={deleteNoteId}>

@@ -2661,3 +2661,82 @@
     flex: 1 1 0;
   }
 }
+
+/* --- users and invitations --- */
+
+.user-row .row-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  overflow-wrap: anywhere;
+}
+
+/* A user's avatar: neutral, with the first letter of the name. */
+.user-avatar {
+  background: var(--line);
+  color: var(--accent);
+}
+
+/* "Can manage" with its switch. */
+.user-manage {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  color: var(--soft);
+}
+
+/* "Temporarily blocked", "Invitation open · 5 days left". */
+.status-badge {
+  display: inline-flex;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--danger);
+  color: var(--danger-soft);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.status-badge-open {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.invite-fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.invite-fieldset legend {
+  padding: 0;
+  margin-bottom: 4px;
+}
+
+.dialog-footer-note {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* "Link made · single use" and the like: an icon before the text. */
+.share-made {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+
+/* The QR code: always dark on white, whatever the theme, so it scans. */
+.qr-code {
+  width: 220px;
+  max-width: 100%;
+  height: auto;
+  align-self: center;
+  border-radius: var(--radius-sm);
+  background: #fff;
+}

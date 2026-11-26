@@ -6,7 +6,7 @@ import { t } from "../i18n";
 import Icon, { type IconName } from "./Icon";
 import Mark from "./Mark";
 
-export type NavKey = "overview" | "libraries" | "profiles" | "administrators" | "devices" | "settings" | "account";
+export type NavKey = "overview" | "libraries" | "profiles" | "users" | "administrators" | "devices" | "settings" | "account";
 
 export interface NavItem {
   key: Exclude<NavKey, "account">;
@@ -19,6 +19,7 @@ export const navItems: NavItem[] = [
   { key: "overview", href: "/admin/", icon: "overview" },
   { key: "libraries", href: "/admin/libraries", icon: "folder" },
   { key: "profiles", href: "/admin/profiles", icon: "profiles" },
+  { key: "users", href: "/admin/users", icon: "key" },
   { key: "administrators", href: "/admin/administrators", icon: "shield" },
   { key: "devices", href: "/admin/devices", icon: "tv" },
   { key: "settings", href: "/admin/settings", icon: "sliders" },

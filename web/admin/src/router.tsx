@@ -21,6 +21,7 @@ import SetupLibrary from "./pages/SetupLibrary";
 import Settings from "./pages/Settings";
 import SetupTv from "./pages/SetupTv";
 import SignIn from "./pages/SignIn";
+import Users from "./pages/Users";
 
 /** The router base: the UI is served at /admin/. */
 export const routerBase = "/admin";
@@ -124,6 +125,7 @@ export default function AppRouter() {
       <Route path="/" component={Overview} />
       <Route path="/libraries" component={Libraries} />
       <Route path="/profiles" component={Profiles} />
+      <Route path="/users" component={Users} />
       <Route path="/administrators" component={Administrators} />
       <Route path="/devices" component={Devices} />
       <Route path="/settings" component={Settings} />

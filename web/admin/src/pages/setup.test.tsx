@@ -42,9 +42,9 @@ async function pickFolder(user: ReturnType<typeof userEvent.setup>, name: string
 
 const library: Library = { id: 3, kind: "series", path: "/media/series", itemCount: 0, scanning: false, progress: null, lastScanAt: null, lastScanResult: null };
 
-const tv: Device = { id: 9, name: "Philips Living room", householdId: 1, createdAt: "2026-11-23T10:00:00Z", lastSeen: "2026-11-23T10:00:00Z", capabilities: null, activeFailures: 0, lastFailedAt: null };
+const tv: Device = { id: 9, name: "Philips Living room", householdId: 1, lockedProfileId: null, createdAt: "2026-11-23T10:00:00Z", lastSeen: "2026-11-23T10:00:00Z", capabilities: null, activeFailures: 0, lastFailedAt: null };
 
-const oneHousehold: Household[] = [{ id: 1, name: "Home", profileCount: 2, deviceCount: 0 }];
+const oneHousehold: Household[] = [{ id: 1, name: "Home", profileCount: 2, deviceCount: 0, libraryIds: [] }];
 
 const freshSettings: Settings = {
   serverName: "Thuisserver",
@@ -399,7 +399,7 @@ describe("first start: TV", () => {
   });
 
   it("shows and requires the household select with two households", async () => {
-    routes["GET /households"] = () => [200, [...oneHousehold, { id: 2, name: "Holiday home", profileCount: 1, deviceCount: 0 }]];
+    routes["GET /households"] = () => [200, [...oneHousehold, { id: 2, name: "Holiday home", profileCount: 1, deviceCount: 0, libraryIds: [] }]];
     routes["POST /devices/claim"] = () => [200, { source: "local" }];
     const user = start("/admin/setup/tv");
     const select = (await screen.findByLabelText("Household")) as HTMLSelectElement;
