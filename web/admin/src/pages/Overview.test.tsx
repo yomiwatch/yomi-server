@@ -18,7 +18,7 @@ const idle: Status = {
   problems: [],
   version: "1.2.3",
   counts: { movies: 412, series: 38, episodes: 1204 },
-  watching: [{ deviceId: 4, deviceName: "Living room", profileName: "Anna", itemId: 7, title: "MobLand S1 E4", method: "remux" }],
+  watching: [{ deviceId: 4, deviceName: "Living room", profileName: "Anna", itemId: 7, title: "MobLand S1 E4", method: "remux", remote: false, quality: null }],
   hardware: { kind: "qsv", h264: true, hevc: true, speed4K: 2.5, mode: "auto" },
   connect: {
     registered: true,
@@ -96,6 +96,14 @@ function card(name: string) {
 }
 
 describe("Overview", () => {
+  it("marks a remote viewer with its quality", async () => {
+    status = { ...idle, watching: [{ ...idle.watching[0], method: "video", remote: true, quality: { height: 720, kbps: 4192 } }] };
+    start();
+    expect(await screen.findByText("Everything works")).toBeTruthy();
+    const watching = card("Now watching");
+    expect(within(watching).getByText(meta("Living room", "MobLand S1 E4", "converting video", "away from home", "720p"))).toBeTruthy();
+  });
+
   it("shows the status pill and the four cards", async () => {
     start();
     expect(await screen.findByRole("heading", { level: 1, name: "Overview" })).toBeTruthy();

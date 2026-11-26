@@ -206,7 +206,12 @@ export default function Overview() {
     const w = s.watching?.[0];
     if (!w) return [t("overview.nothingPlaying")];
     const method = hasKey(`overview.method.${w.method}`) ? t(`overview.method.${w.method}`) : w.method;
-    return [w.deviceName, w.title, method];
+    const parts = [w.deviceName, w.title, method];
+    if (w.remote) {
+      parts.push(t("overview.remote"));
+      if (w.quality) parts.push(t("overview.quality", { height: w.quality.height }));
+    }
+    return parts;
   };
 
   const hardwareValue = (s: Status) => {

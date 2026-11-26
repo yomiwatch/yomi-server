@@ -26,6 +26,7 @@ const baseSettings: Settings = {
   hardwareMode: "auto",
   maxTranscodes: 2,
   maxTranscodesSource: "default",
+  uploadMbps: 0,
   transcodeDir: "/transcode",
   onboardingDone: true,
 };
@@ -57,7 +58,7 @@ const ratingSystems: RatingSystem[] = [
 
 /** What the server does with a PUT /settings body (roughly). */
 function applyChanges(b: Record<string, unknown>): Settings {
-  const { tmdbKey, maxTranscodes, ...rest } = b;
+  const { tmdbKey, maxTranscodes, uploadMbps, ...rest } = b;
   settings = { ...settings, ...(rest as Partial<Settings>) };
   if (typeof tmdbKey === "string") {
     settings.hasOwnTmdbKey = tmdbKey !== "";
@@ -65,6 +66,8 @@ function applyChanges(b: Record<string, unknown>): Settings {
   }
   if (maxTranscodes === null) settings = { ...settings, maxTranscodes: 2, maxTranscodesSource: "default" };
   else if (typeof maxTranscodes === "number") settings = { ...settings, maxTranscodes, maxTranscodesSource: "setting" };
+  if (uploadMbps === null) settings = { ...settings, uploadMbps: 0 };
+  else if (typeof uploadMbps === "number") settings = { ...settings, uploadMbps };
   return settings;
 }
 
@@ -151,6 +154,47 @@ describe("Settings", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(bodies["PUT /settings"]).toEqual({ maxTranscodes: 3 }));
     expect(await screen.findByText("Settings saved.")).toBeTruthy();
+  });
+
+  it("shows an unset upload speed as empty", async () => {
+    start();
+    await loaded();
+    expect((screen.getByLabelText("Upload speed at home (Mbit/s)") as HTMLInputElement).value).toBe("");
+    expect(screen.getByText(/Not filled in: friends outside your home/)).toBeTruthy();
+  });
+
+  it("shows a set upload speed", async () => {
+    settings = { ...baseSettings, uploadMbps: 25 };
+    start();
+    await loaded();
+    expect((screen.getByLabelText("Upload speed at home (Mbit/s)") as HTMLInputElement).value).toBe("25");
+    expect(screen.queryByText(/Not filled in: friends outside your home/)).toBeNull();
+  });
+
+  it("saves the upload speed with the form", async () => {
+    start();
+    await loaded();
+    fireEvent.input(screen.getByLabelText("Upload speed at home (Mbit/s)"), { target: { value: "25" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(bodies["PUT /settings"]).toEqual({ uploadMbps: 25 }));
+  });
+
+  it("clears the upload speed", async () => {
+    settings = { ...baseSettings, uploadMbps: 25 };
+    start();
+    await loaded();
+    fireEvent.input(screen.getByLabelText("Upload speed at home (Mbit/s)"), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(bodies["PUT /settings"]).toEqual({ uploadMbps: null }));
+  });
+
+  it("shows a server error on the upload field", async () => {
+    routes["PUT /settings"] = () => [400, { error: "bad", code: "invalid_upload_speed" }];
+    start();
+    await loaded();
+    fireEvent.input(screen.getByLabelText("Upload speed at home (Mbit/s)"), { target: { value: "20000" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Fill in a whole number of Mbit/s, from 1 to 10000.")).toBeTruthy();
   });
 
   it("shows the Docker setting and sends null for Use Docker setting", async () => {

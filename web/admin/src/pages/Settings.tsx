@@ -38,6 +38,7 @@ export interface SettingsChanges {
   customUrl?: string;
   hardwareMode?: string;
   maxTranscodes?: number | null;
+  uploadMbps?: number | null;
 }
 
 /** Hardware test: allow its 2 minutes plus some slack before giving up. */
@@ -61,6 +62,7 @@ export default function Settings() {
   const [tmdbChoice, setTmdbChoice] = createSignal<"default" | "own">("default");
   const [tmdbKey, setTmdbKey] = createSignal("");
   const [hardwareMode, setHardwareMode] = createSignal("auto");
+  const [uploadText, setUploadText] = createSignal("");
   const [maxText, setMaxText] = createSignal("");
   const [useDocker, setUseDocker] = createSignal(false);
   const [maxError, setMaxError] = createSignal("");
@@ -102,6 +104,7 @@ export default function Settings() {
     setTmdbKeyEmpty(false);
     setHardwareMode(s.hardwareMode);
     setMaxText(String(s.maxTranscodes));
+    setUploadText(s.uploadMbps > 0 ? String(s.uploadMbps) : "");
     setUseDocker(false);
     setMaxError("");
   }
@@ -176,6 +179,10 @@ export default function Settings() {
       const v = maxText().trim();
       if (!/^[1-8]$/.test(v)) return undefined;
       c.maxTranscodes = Number(v);
+    }
+    const upload = uploadText().trim();
+    if (upload !== (s.uploadMbps > 0 ? String(s.uploadMbps) : "")) {
+      c.uploadMbps = upload === "" ? null : Number(upload);
     }
     return c;
   }
@@ -273,6 +280,7 @@ export default function Settings() {
     invalid_server_name: "serverName",
     invalid_tmdb_key: "tmdbKey",
     invalid_max_transcodes: "maxTranscodes",
+    invalid_upload_speed: "uploadMbps",
     invalid_custom_url: "customUrl",
     invalid_metadata_language: "metadataLanguage",
   };
@@ -365,7 +373,14 @@ export default function Settings() {
     if (useDocker()) return t("settings.useDockerPending");
     const s = settings();
     if (s?.maxTranscodesSource === "env" && maxText().trim() === String(s.maxTranscodes)) return t("settings.maxFromDocker");
-    return undefined;
+    return t("settings.maxTranscodesRemote");
+  };
+
+  const uploadHint = () => {
+    const s = settings();
+    const hint = t("settings.uploadMbpsHint");
+    if (s && s.uploadMbps === 0 && uploadText().trim() === "") return `${hint} ${t("settings.uploadMbpsEmpty")}`;
+    return hint;
   };
 
   function chooseAddress(mode: AddressMode) {
@@ -577,6 +592,17 @@ export default function Settings() {
                       </div>
                     </Show>
                   </div>
+                  <Field
+                    type="number"
+                    inputmode="numeric"
+                    min={1}
+                    max={10000}
+                    label={t("settings.uploadMbps")}
+                    hint={uploadHint()}
+                    value={uploadText()}
+                    error={fieldError("uploadMbps")}
+                    onInput={(e) => setUploadText(e.currentTarget.value)}
+                  />
                   <Field
                     class="field-mono"
                     label={t("settings.transcodeDir")}

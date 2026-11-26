@@ -337,6 +337,8 @@ export interface Settings {
   /** Effective limit. */
   maxTranscodes: number;
   maxTranscodesSource: "setting" | "env" | "default";
+  /** Upload speed at home in Mbit/s; 0 = not set. */
+  uploadMbps: number;
   /** Read-only. */
   transcodeDir: string;
   onboardingDone: boolean;
@@ -383,6 +385,10 @@ export interface Watching {
   itemId: number;
   title: string;
   method: "remux" | "audio" | "video";
+  /** Outside the home network. */
+  remote: boolean;
+  /** The quality step it is converted to; null when not limited. */
+  quality: { height: number; kbps: number } | null;
 }
 
 export interface StatusHardware {

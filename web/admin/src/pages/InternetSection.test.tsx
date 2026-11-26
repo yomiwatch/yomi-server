@@ -42,6 +42,7 @@ const settings: Settings = {
   hardwareMode: "auto",
   maxTranscodes: 2,
   maxTranscodesSource: "default",
+  uploadMbps: 0,
   transcodeDir: "/transcode",
   onboardingDone: true,
 };
