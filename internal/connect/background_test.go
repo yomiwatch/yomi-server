@@ -2,6 +2,7 @@ package connect
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -45,7 +46,7 @@ func TestStartBackground(t *testing.T) {
 	waitFor(t, "certificate management", func() bool {
 		mmu.Lock()
 		defer mmu.Unlock()
-		return len(managed) == 1 && managed[0] == "srv1.s.yomi.watch"
+		return slices.Equal(managed, []string{"srv1.s.yomi.watch", "*.srv1.s.yomi.watch"})
 	})
 	cancel()
 	done := make(chan struct{})

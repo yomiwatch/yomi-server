@@ -76,14 +76,28 @@ type Service struct {
 	id       string
 	cl       *client.Client // nil while not registered
 	tmdbKey  string
-	lastAddr string // last address set successfully
-	cfgOK    bool   // TMDB key fetched at least once
+	lastAddr string // last address set successfully (<ip>:<port> or the custom URL)
+	// lastKey identifies the last request set successfully: lastAddr, plus
+	// +public:<port> with internet access.
+	lastKey string
+	cfgOK   bool // TMDB key fetched at least once
 	// addressSet: an address was set at Connect for id (see identityJSON).
 	addressSet bool
 	// rejected counts signed calls in a row that Connect refused with
 	// invalid_signature; see noteSigned.
 	rejected int
 	lastErr  *connectError // last failed call to Yomi Connect; nil after a success
+
+	// Internet access (see internet.go).
+	internetPort int    // stored external port; 0 = off
+	active       bool   // Connect points the hostname at publicIP
+	publicIP     string // as Connect last reported it
+	lanSupported bool   // Connect gave a LAN name on the last address update
+	internetErr  string // Connect's code for the last failed public update
+
+	// addrMu serialises address updates, so an older request (an earlier
+	// internet port) never reaches Connect after a newer one.
+	addrMu sync.Mutex
 
 	acmeMu      sync.Mutex
 	certCfg     *certmagic.Config
@@ -179,12 +193,17 @@ func (s *Service) begin(ctx context.Context) error {
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("read stored TMDB key: %w", err)
 	}
+	port, err := s.readInternetPort(ctx)
+	if err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.started {
 		return errors.New("yomi connect: Start was already called")
 	}
 	s.started, s.priv, s.tmdbKey, s.addressSet = true, priv, key, ident.addressSet
+	s.internetPort = port
 	if id != "" {
 		s.setClientLocked(id)
 	}
@@ -520,22 +539,27 @@ func (s *Service) forgetIfRemoved(cl *client.Client, err error) bool {
 		return false
 	}
 	s.log.Warn("Yomi Connect no longer knows this server (registered without an address); registering again", "id", s.id)
-	s.id, s.cl, s.lastAddr, s.rejected = "", nil, "", 0
+	s.id, s.cl, s.lastAddr, s.lastKey, s.rejected = "", nil, "", "", 0
+	s.lanSupported, s.active, s.publicIP = false, false, ""
 	return true
 }
 
-// updateAddress determines the address and only sets it if it changed.
+// updateAddress determines the address and sets it if it changed; with
+// internet access on it sets it on every call, so Connect follows a new
+// public IP (it only touches DNS when an IP changed).
 func (s *Service) updateAddress(ctx context.Context) error {
+	s.addrMu.Lock()
+	defer s.addrMu.Unlock()
 	cl := s.current()
 	if cl == nil {
 		return ErrNotRegistered
 	}
-	var addr string
-	var set func() error
+	var req protocol.AddressRequest
+	var addr, key string
 	switch {
 	case s.cfg.CustomURL != "":
-		addr = s.cfg.CustomURL
-		set = func() error { return cl.SetCustomURL(ctx, s.cfg.CustomURL) }
+		req = protocol.AddressRequest{CustomURL: s.cfg.CustomURL}
+		addr, key = s.cfg.CustomURL, s.cfg.CustomURL
 	default:
 		ip := s.cfg.AdvertiseIP
 		if ip == "" {
@@ -544,23 +568,32 @@ func (s *Service) updateAddress(ctx context.Context) error {
 				return s.track(kindAddress, ErrCodeLANAddress, fmt.Errorf("LAN address: %w", err))
 			}
 		}
+		s.mu.RLock()
+		public := s.internetPort
+		s.mu.RUnlock()
+		req = protocol.AddressRequest{LANIP: ip, Port: s.cfg.HTTPSPort, PublicPort: public}
 		addr = fmt.Sprintf("%s:%d", ip, s.cfg.HTTPSPort)
-		set = func() error { return cl.SetAddress(ctx, ip, s.cfg.HTTPSPort) }
+		key = addr
+		if public > 0 {
+			key += fmt.Sprintf("+public:%d", public)
+		}
 	}
 	s.mu.RLock()
-	same := addr == s.lastAddr
+	same, prevIP := key == s.lastKey, s.publicIP
 	s.mu.RUnlock()
-	if same {
+	if same && req.PublicPort == 0 {
 		return nil
 	}
-	err := set()
+	res, err := cl.PutAddress(ctx, req)
 	s.noteSigned(cl, err)
 	if err != nil {
+		s.noteInternetFailure(req, err)
 		return s.track(kindAddress, ErrCodeAddress, fmt.Errorf("set address: %w", err))
 	}
 	s.track(kindAddress, "", nil)
 	s.mu.Lock()
-	s.lastAddr = addr
+	s.lastAddr, s.lastKey = addr, key
+	s.noteAddressResultLocked(res)
 	if !s.addressSet && cl == s.cl {
 		if err := saveIdentity(s.cfg.ConfigDir, identity{id: s.id, addressSet: true}); err != nil {
 			s.log.Error("storing identity failed", "err", err)
@@ -569,7 +602,9 @@ func (s *Service) updateAddress(ctx context.Context) error {
 		}
 	}
 	s.mu.Unlock()
-	s.log.Info("address at Yomi Connect updated", "address", addr)
+	if !same || res.PublicIP != prevIP {
+		s.log.Info("address at Yomi Connect updated", "address", addr, "publicPort", req.PublicPort, "publicIP", res.PublicIP)
+	}
 	return nil
 }
 

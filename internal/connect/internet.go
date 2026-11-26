@@ -1,0 +1,135 @@
+package connect
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strconv"
+
+	"github.com/yomiwatch/yomi-connect/client"
+	"github.com/yomiwatch/yomi-connect/protocol"
+)
+
+// internetSetting holds the external port for internet access as a decimal
+// string; missing or "0" means off. The Service owns it.
+const internetSetting = "internet_port"
+
+// ErrCodeNoPublicIP is InternetStatus.LastError when Connect saw no public
+// IPv4 address on the request (CGNAT, DS-Lite, …).
+const ErrCodeNoPublicIP = protocol.CodeNoPublicIP
+
+// InternetStatus is the state of internet access through Yomi Connect.
+type InternetStatus struct {
+	Port         int    // stored external port; 0 = off
+	Active       bool   // Connect points <id>.s.yomi.watch at the public IP
+	PublicIP     string // as Connect last reported it
+	LANSupported bool   // Connect gave a LAN name on the last address update
+	LastError    string // Connect's code for the last failed public update; "" after a success
+}
+
+// Internet returns the state of internet access.
+func (s *Service) Internet() InternetStatus {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return InternetStatus{
+		Port: s.internetPort, Active: s.active, PublicIP: s.publicIP,
+		LANSupported: s.lanSupported, LastError: s.internetErr,
+	}
+}
+
+// LANHostname returns lan.<id>.s.yomi.watch once Connect gave the LAN name
+// on an address update, else "".
+func (s *Service) LANHostname() string {
+	s.mu.RLock()
+	ok := s.lanSupported
+	s.mu.RUnlock()
+	if h := s.Hostname(); ok && h != "" {
+		return "lan." + h
+	}
+	return ""
+}
+
+// validInternetPort: 0 (off) or 1–65535 and not the admin port.
+func (s *Service) validInternetPort(port int) bool {
+	return port == 0 || (port >= 1 && port <= 65535 && port != s.cfg.HTTPPort)
+}
+
+// SetInternetPort stores the setting (0 deletes it) and updates the address at
+// Connect right away. Connect failures are tracked (Internet().LastError /
+// Status()) and retried in the background; only local errors are returned.
+func (s *Service) SetInternetPort(ctx context.Context, port int) error {
+	if !s.validInternetPort(port) {
+		return fmt.Errorf("invalid internet port %d", port)
+	}
+	if !s.isStarted() {
+		return errors.New("yomi connect: SetInternetPort before Start")
+	}
+	var err error
+	if port == 0 {
+		_, err = s.db.ExecContext(ctx, `DELETE FROM settings WHERE key = ?`, internetSetting)
+	} else {
+		_, err = s.db.ExecContext(ctx,
+			`INSERT INTO settings(key, value) VALUES(?, ?)
+			 ON CONFLICT(key) DO UPDATE SET value = excluded.value`, internetSetting, strconv.Itoa(port))
+	}
+	if err != nil {
+		return fmt.Errorf("store internet port: %w", err)
+	}
+	s.mu.Lock()
+	s.internetPort = port
+	s.mu.Unlock()
+	if s.current() == nil {
+		return nil // the background sync sets the address once registered
+	}
+	if err := s.updateAddress(ctx); err != nil && ctx.Err() == nil {
+		s.log.Warn("updating address failed; retrying in the background", "err", err)
+	}
+	return nil
+}
+
+// readInternetPort reads the stored external port (0 when off or invalid).
+func (s *Service) readInternetPort(ctx context.Context) (int, error) {
+	var v string
+	err := s.db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, internetSetting).Scan(&v)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, nil
+		}
+		return 0, fmt.Errorf("read internet port: %w", err)
+	}
+	port, err := strconv.Atoi(v)
+	if err != nil || !s.validInternetPort(port) {
+		s.log.Warn("ignoring invalid stored internet port", "value", v)
+		return 0, nil
+	}
+	return port, nil
+}
+
+// noteAddressResultLocked records Connect's answer to a LAN address update;
+// s.mu is locked.
+func (s *Service) noteAddressResultLocked(res protocol.AddressResponse) {
+	s.lanSupported = res.LANHostname != ""
+	s.publicIP, s.active = res.PublicIP, res.PublicIP != ""
+	s.internetErr = ""
+}
+
+// noteInternetFailure records a failed address update that asked for
+// internet access. When Connect refused it, the name no longer points at
+// a public IP Connect confirmed; when Connect was not reached, nothing
+// is known to have changed there.
+func (s *Service) noteInternetFailure(req protocol.AddressRequest, err error) {
+	if req.PublicPort == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.internetErr = ErrCodeAddress
+	var ce *client.Error
+	if errors.As(err, &ce) {
+		if ce.Code != "" {
+			s.internetErr = ce.Code
+		}
+		s.active, s.publicIP = false, ""
+	}
+}

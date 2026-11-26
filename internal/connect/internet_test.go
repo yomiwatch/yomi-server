@@ -1,0 +1,218 @@
+package connect
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/caddyserver/certmagic"
+	"github.com/yomiwatch/yomi-connect/protocol"
+)
+
+func lanDetect() (string, error) { return "192.168.1.10", nil }
+
+// startInternet starts a service with the LAN IP 192.168.1.10.
+func startInternet(t *testing.T, e *testEnv, opts Options) *Service {
+	t.Helper()
+	opts.DetectLANIP = lanDetect
+	s := e.service(opts)
+	if err := s.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func lastAddress(t *testing.T, e *testEnv) protocol.AddressRequest {
+	t.Helper()
+	a := e.fake.snapshot().addresses
+	if len(a) == 0 {
+		t.Fatal("no address requests")
+	}
+	return a[len(a)-1]
+}
+
+func storedInternetPort(t *testing.T, e *testEnv) (string, bool) {
+	t.Helper()
+	var v string
+	err := e.db.QueryRow(`SELECT value FROM settings WHERE key = ?`, internetSetting).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v, true
+}
+
+func TestInternetPortSentToConnect(t *testing.T) {
+	e := newEnv(t)
+	s := startInternet(t, e, Options{})
+	if s.LANHostname() != "lan.srv1.s.yomi.watch" {
+		t.Fatalf("LAN hostname %q", s.LANHostname())
+	}
+	if err := s.SetInternetPort(t.Context(), 9443); err != nil {
+		t.Fatal(err)
+	}
+	if got := lastAddress(t, e); got != (protocol.AddressRequest{LANIP: "192.168.1.10", Port: 8443, PublicPort: 9443}) {
+		t.Fatalf("last address %+v", got)
+	}
+	want := InternetStatus{Port: 9443, Active: true, PublicIP: "203.0.113.7", LANSupported: true}
+	if got := s.Internet(); got != want {
+		t.Fatalf("Internet() = %+v, want %+v", got, want)
+	}
+	if v, ok := storedInternetPort(t, e); !ok || v != "9443" {
+		t.Fatalf("stored setting %q, %v", v, ok)
+	}
+	if st := s.Status(); st.Address != "192.168.1.10:8443" || st.LastError != "" {
+		t.Fatalf("status %+v", st)
+	}
+}
+
+func TestInternetOffSendsLANOnly(t *testing.T) {
+	e := newEnv(t)
+	s := startInternet(t, e, Options{})
+	if err := s.SetInternetPort(t.Context(), 9443); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetInternetPort(t.Context(), 0); err != nil {
+		t.Fatal(err)
+	}
+	if got := lastAddress(t, e); got != (protocol.AddressRequest{LANIP: "192.168.1.10", Port: 8443}) {
+		t.Fatalf("last address %+v", got)
+	}
+	if got := s.Internet(); got.Active || got.Port != 0 || got.PublicIP != "" || !got.LANSupported {
+		t.Fatalf("Internet() = %+v", got)
+	}
+	if v, ok := storedInternetPort(t, e); ok {
+		t.Fatalf("setting still stored: %q", v)
+	}
+}
+
+func TestInternetPortSurvivesRestart(t *testing.T) {
+	e := newEnv(t)
+	if _, err := e.db.Exec(`INSERT INTO settings(key, value) VALUES(?, '9443')`, internetSetting); err != nil {
+		t.Fatal(err)
+	}
+	s := startInternet(t, e, Options{})
+	a := e.fake.snapshot().addresses
+	if len(a) == 0 || a[0].PublicPort != 9443 {
+		t.Fatalf("addresses %+v", a)
+	}
+	if got := s.Internet(); got.Port != 9443 || !got.Active {
+		t.Fatalf("Internet() = %+v", got)
+	}
+}
+
+func TestPublicAddressRefreshedEveryInterval(t *testing.T) {
+	e := newEnv(t)
+	s := startInternet(t, e, Options{AddressInterval: 20 * time.Millisecond})
+	if err := s.SetInternetPort(t.Context(), 9443); err != nil {
+		t.Fatal(err)
+	}
+	e.fake.set(func(f *fakeConnect) { f.publicIP = "198.51.100.4" })
+	waitFor(t, "new public IP", func() bool { return s.Internet().PublicIP == "198.51.100.4" })
+}
+
+func TestNoRefreshWhileInternetOff(t *testing.T) {
+	e := newEnv(t)
+	startInternet(t, e, Options{AddressInterval: 20 * time.Millisecond})
+	time.Sleep(100 * time.Millisecond)
+	if n := len(e.fake.snapshot().addresses); n != 1 {
+		t.Fatalf("%d address requests, want 1", n)
+	}
+}
+
+func TestLegacyConnectHasNoLANName(t *testing.T) {
+	e := newEnv(t)
+	e.fake.set(func(f *fakeConnect) { f.legacy = true })
+	s := startInternet(t, e, Options{})
+	if err := s.SetInternetPort(t.Context(), 9443); err != nil {
+		t.Fatal(err)
+	}
+	if s.LANHostname() != "" {
+		t.Fatalf("LAN hostname %q", s.LANHostname())
+	}
+	if got := s.Internet(); got.LANSupported || got.Active {
+		t.Fatalf("Internet() = %+v", got)
+	}
+}
+
+func TestNoPublicIPTracked(t *testing.T) {
+	e := newEnv(t)
+	e.fake.set(func(f *fakeConnect) { f.noPublic = true })
+	s := startInternet(t, e, Options{})
+	if err := s.SetInternetPort(t.Context(), 9443); err != nil {
+		t.Fatalf("a Connect failure is not returned: %v", err)
+	}
+	if got := s.Internet(); got.LastError != ErrCodeNoPublicIP || got.Active || got.Port != 9443 {
+		t.Fatalf("Internet() = %+v", got)
+	}
+	if st := s.Status(); st.LastError != ErrCodeAddress || st.LastErrorDetail != protocol.CodeNoPublicIP {
+		t.Fatalf("status %+v", st)
+	}
+	// Fixed at Connect: the next update succeeds and clears the error.
+	e.fake.set(func(f *fakeConnect) { f.noPublic = false })
+	if err := s.SetInternetPort(t.Context(), 9443); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Internet(); got.LastError != "" || !got.Active {
+		t.Fatalf("after recovery Internet() = %+v", got)
+	}
+}
+
+func TestSetInternetPortRejectsInvalidPort(t *testing.T) {
+	e := newEnv(t)
+	s := startInternet(t, e, Options{})
+	for _, p := range []int{-1, 65536, e.cfg.HTTPPort} {
+		if err := s.SetInternetPort(t.Context(), p); err == nil {
+			t.Errorf("port %d accepted", p)
+		}
+	}
+	if _, ok := storedInternetPort(t, e); ok {
+		t.Fatal("invalid port stored")
+	}
+}
+
+func TestCertificateCoversLANName(t *testing.T) {
+	e := newEnv(t)
+	var managed []string
+	s := e.service(Options{DetectLANIP: lanDetect})
+	s.manage = func(_ context.Context, _ *certmagic.Config, names []string) error {
+		managed = names
+		return nil
+	}
+	if err := s.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.TLSConfig(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(managed, []string{"srv1.s.yomi.watch", "*.srv1.s.yomi.watch"}) {
+		t.Fatalf("managed names %v", managed)
+	}
+}
+
+func TestAddressNeverCarriesAdminPort(t *testing.T) {
+	e := newEnv(t)
+	e.cfg.HTTPPort, e.cfg.HTTPSPort = 8096, 8443
+	s := startInternet(t, e, Options{AddressInterval: 10 * time.Millisecond})
+	if err := s.SetInternetPort(t.Context(), 9443); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if err := s.SetInternetPort(t.Context(), 0); err != nil {
+		t.Fatal(err)
+	}
+	a := e.fake.snapshot().addresses
+	if len(a) < 3 {
+		t.Fatalf("only %d address requests", len(a))
+	}
+	for _, r := range a {
+		if r.Port != 8443 || (r.PublicPort != 0 && r.PublicPort != 9443) {
+			t.Fatalf("address %+v", r)
+		}
+	}
+}

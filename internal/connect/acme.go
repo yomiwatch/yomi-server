@@ -162,7 +162,8 @@ func manageAsync(ctx context.Context, cfg *certmagic.Config, names []string) err
 }
 
 // TLSConfig returns the TLS configuration for the TV API with an
-// automatically managed certificate for <id>.s.yomi.watch. Requesting
+// automatically managed certificate for <id>.s.yomi.watch and
+// *.<id>.s.yomi.watch. Requesting
 // happens in the background (and only once the server is registered), so
 // this call does not block on ACME. With CustomURL there is no ACME and
 // the result is nil: the TV API then runs on http behind the user's own
@@ -216,7 +217,9 @@ func (s *Service) startACMELocked() {
 		return
 	}
 	s.acmeStarted = true
-	if err := s.manage(s.acmeCtx, s.certCfg, []string{host}); err != nil {
+	// The wildcard covers lan.<id>; its DNS-01 TXT record also goes on
+	// _acme-challenge.<id>, so Connect's challenge routes serve both.
+	if err := s.manage(s.acmeCtx, s.certCfg, []string{host, "*." + host}); err != nil {
 		s.log.Error("starting certificate management failed", "err", err)
 	}
 }

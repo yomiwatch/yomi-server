@@ -10,6 +10,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"math/big"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -112,7 +113,7 @@ func TestTLSConfigManagesName(t *testing.T) {
 	if err != nil || tc == nil || tc.GetCertificate == nil {
 		t.Fatalf("%v, %v", tc, err)
 	}
-	if len(managed) != 1 || managed[0] != "srv1.s.yomi.watch" {
+	if !slices.Equal(managed, []string{"srv1.s.yomi.watch", "*.srv1.s.yomi.watch"}) {
 		t.Fatalf("managed names %v", managed)
 	}
 	if !onEvent {

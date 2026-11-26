@@ -42,6 +42,9 @@ type fakeConnect struct {
 	taken     map[string]bool // public keys (base64url) Connect already has: 409
 	rejected  int             // signed requests refused with invalid_signature
 	hold      chan struct{}   // when set, requests wait until it is closed
+	publicIP  string          // answered as PublicIP when internet access is asked for
+	noPublic  bool            // internet access asked for: 400 no_public_ip
+	legacy    bool            // an older Connect: 204 without a body
 }
 
 func (f *fakeConnect) fail(w http.ResponseWriter, status int, code, msg string) {
@@ -95,7 +98,19 @@ func (f *fakeConnect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var req protocol.AddressRequest
 		json.Unmarshal(body, &req)
 		f.addresses = append(f.addresses, req)
-		w.WriteHeader(204)
+		if f.legacy || req.CustomURL != "" {
+			w.WriteHeader(204)
+			return
+		}
+		if req.PublicPort > 0 && f.noPublic {
+			f.fail(w, 400, protocol.CodeNoPublicIP, "the request did not come from a public IPv4 address")
+			return
+		}
+		res := protocol.AddressResponse{Hostname: "srv1.s.yomi.watch", LANHostname: "lan.srv1.s.yomi.watch"}
+		if req.PublicPort > 0 {
+			res.PublicIP = f.publicIP
+		}
+		json.NewEncoder(w).Encode(res)
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/config":
 		f.configs++
 		json.NewEncoder(w).Encode(protocol.ConfigResponse{TMDBKey: f.tmdbKey})
@@ -171,7 +186,7 @@ type testEnv struct {
 
 func newEnv(t *testing.T) *testEnv {
 	t.Helper()
-	f := &fakeConnect{t: t, tmdbKey: "tmdb-from-connect"}
+	f := &fakeConnect{t: t, tmdbKey: "tmdb-from-connect", publicIP: "203.0.113.7"}
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
 	d, err := db.Open(":memory:")
