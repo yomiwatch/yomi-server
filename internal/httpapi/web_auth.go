@@ -432,6 +432,7 @@ func (a *API) webUsePasswordLink(w http.ResponseWriter, r *http.Request) {
 		a.webAccountError(w, err)
 		return
 	}
+	a.stopDisallowedPlays(r.Context()) // of the browser devices that ended
 	if err := a.startUserSession(w, r, u, false); err != nil {
 		a.internal(w, err)
 		return

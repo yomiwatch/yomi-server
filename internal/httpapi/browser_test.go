@@ -1,11 +1,13 @@
 package httpapi
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/yomiwatch/yomi-server/internal/apierr"
+	"github.com/yomiwatch/yomi-server/internal/users"
 )
 
 // webSelect selects profile p with the user cookie c (and pin, if any).
@@ -143,5 +145,65 @@ func TestHouseholdIgnoresBrowserDevices(t *testing.T) {
 	wantStatus(t, e.adminDo("DELETE", "/households/"+itoa(hh), nil), http.StatusNoContent)
 	if devs := e.browserDevices(u.ID); len(devs) != 0 {
 		t.Fatalf("devices = %+v, want the browsers gone with the household", devs)
+	}
+}
+
+// browserPlay signs a whole-household user in, selects p with the cookie
+// and starts a play of item with the profile session.
+func (e *env) browserPlay(username string, p, item int64) playResp {
+	e.t.Helper()
+	c := e.webCookie(username)
+	w := e.webSelect(c, p, "")
+	wantStatus(e.t, w, http.StatusOK)
+	return e.play(decodeBody[map[string]string](e.t, w)["sessionToken"], item, 0)
+}
+
+// Ending a user's access stops what their browsers are playing.
+func TestEndingUserAccessStopsPlays(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		end  func(e *env, u users.User, other int64)
+	}{
+		{"delete user", func(e *env, u users.User, _ int64) {
+			wantStatus(e.t, e.adminDo("DELETE", "/users/"+itoa(u.ID), nil), http.StatusNoContent)
+		}},
+		{"change binding", func(e *env, u users.User, other int64) {
+			wantStatus(e.t, e.adminDo("PUT", "/users/"+itoa(u.ID), map[string]any{"householdId": other, "profileId": nil, "canManage": false}), http.StatusOK)
+		}},
+		{"sign out everywhere", func(e *env, u users.User, _ int64) {
+			wantStatus(e.t, e.adminDo("DELETE", "/users/"+itoa(u.ID)+"/sessions", nil), http.StatusNoContent)
+		}},
+		{"password link", func(e *env, u users.User, _ int64) {
+			tok, _, err := e.api.users.CreatePasswordLink(context.Background(), u.ID)
+			if err != nil {
+				e.t.Fatal(err)
+			}
+			wantStatus(e.t, e.webDo("POST", "/password-links/"+tok, map[string]string{"password": "a-new-password"}), http.StatusOK)
+		}},
+		{"delete profile of the user", func(e *env, u users.User, _ int64) {
+			var p int64
+			e.db.QueryRow(`SELECT id FROM profiles WHERE name = 'Bram'`).Scan(&p)
+			wantStatus(e.t, e.adminDo("DELETE", "/profiles/"+itoa(p), nil), http.StatusNoContent)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			hh := e.household("Home")
+			other := e.household("Other")
+			p := e.profileIn("Anna", hh)
+			bram := e.profileIn("Bram", hh)
+			item, _ := e.movie("Alpha", probeH264, "")
+			u := e.newUser("anna", hh, 0, false)
+			if tc.name == "delete profile of the user" {
+				u = e.newUser("bram", hh, bram, false)
+				p = bram
+			}
+			pl := e.browserPlay(u.Username, p, item)
+			e.player.stopped = nil
+			tc.end(e, u, other)
+			if len(e.player.stopped) != 1 || e.player.stopped[0] != pl.SessionID {
+				t.Fatalf("stopped = %v, want [%s]", e.player.stopped, pl.SessionID)
+			}
+		})
 	}
 }

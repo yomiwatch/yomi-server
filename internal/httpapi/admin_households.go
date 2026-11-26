@@ -305,8 +305,10 @@ func (a *API) householdExists(w http.ResponseWriter, ctx context.Context, id int
 	return id, true
 }
 
-// stopDisallowedPlays stops playback sessions whose device and profile are
-// no longer in the same household (after moving a device or a profile),
+// stopDisallowedPlays stops playback sessions whose device is gone (a
+// browser device of a user whose access ended) or whose device and
+// profile are no longer in the same household (after moving a device or a
+// profile),
 // and sessions whose title the profile no longer may see (after changing an
 // age limit, a rating or the household's libraries). Moved tokens already stopped working;
 // this ends ffmpeg right away.

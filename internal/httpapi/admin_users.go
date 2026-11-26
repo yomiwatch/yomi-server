@@ -177,6 +177,7 @@ func (a *API) updateUser(w http.ResponseWriter, r *http.Request) {
 		a.userError(w, err)
 		return
 	}
+	a.stopDisallowedPlays(r.Context()) // of the browser devices that ended
 	u, err := a.users.Get(r.Context(), id)
 	if err != nil {
 		a.userError(w, err)
@@ -220,6 +221,7 @@ func (a *API) deleteUser(w http.ResponseWriter, r *http.Request) {
 		a.userError(w, err)
 		return
 	}
+	a.stopDisallowedPlays(r.Context()) // of the user's browser devices
 	if getErr == nil {
 		a.event(r.Context(), events.Event{Kind: events.KindUserRemoved, Data: map[string]any{"username": u.Username}})
 	}
@@ -240,6 +242,7 @@ func (a *API) revokeUserSessions(w http.ResponseWriter, r *http.Request) {
 		a.internal(w, err)
 		return
 	}
+	a.stopDisallowedPlays(r.Context()) // of the user's browser devices
 	w.WriteHeader(http.StatusNoContent)
 }
 
