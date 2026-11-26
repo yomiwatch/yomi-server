@@ -5,6 +5,9 @@ import { createEffect, createMemo, Match, Switch, type JSX } from "solid-js";
 import { ApiError } from "@core/api/errors";
 import { createStorage, type KeyValueStore } from "@core/storage";
 import { errorText, t } from "./i18n";
+import AccountLayout from "./account/AccountLayout";
+import Devices from "./account/Devices";
+import Password from "./account/Password";
 import Detail from "./browse/Detail";
 import Favorites from "./browse/Favorites";
 import Grid from "./browse/Grid";
@@ -100,10 +103,12 @@ export function AppRouter(): JSX.Element {
         <Route path="/titel/:id" component={Detail} />
       </Route>
       <Route path="/kijken/:id" component={() => <PlayerPage />} />
-      <Route path="/account" component={placeholder("account")} />
-      <Route path="/account/apparaten" component={placeholder("apparaten")} />
-      <Route path="/account/huishouden" component={placeholder("huishouden")} />
-      <Route path="/account/wachtwoord" component={placeholder("account-wachtwoord")} />
+      <Route path="/account" component={AccountLayout}>
+        <Route path="/" component={() => null} />
+        <Route path="/apparaten" component={Devices} />
+        <Route path="/huishouden" component={placeholder("huishouden")} />
+        <Route path="/wachtwoord" component={Password} />
+      </Route>
       <Route path="*" component={placeholder("niet-gevonden")} />
     </Router>
   );

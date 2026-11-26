@@ -15,6 +15,8 @@ export const bob: Profile = { id: 2, name: "Bob", color: "blue", hasPin: false }
 export interface Call {
   path: string;
   method: string;
+  /** The parsed JSON request body, if any. */
+  body?: unknown;
   authorization: string | null;
   signal: AbortSignal | null | undefined;
 }
@@ -56,6 +58,7 @@ export function mountApp(path: string, handler: Handler, opts: { profiles?: Prof
     const call: Call = {
       path: url,
       method: init?.method ?? "GET",
+      body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
       authorization: headers.get("Authorization"),
       signal: init?.signal,
     };

@@ -1,0 +1,229 @@
+/* The account pages. Mobile is max-width 767px, desktop above; no inline styles (CSP). */
+
+.account {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+.account-top {
+  display: flex;
+  align-items: center;
+  padding: 20px 56px;
+  border-bottom: 1px solid var(--line);
+}
+.account-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #fff;
+  text-decoration: none;
+}
+.account-mark {
+  width: 36px;
+  height: 36px;
+}
+.account-name {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+.account-body {
+  flex: 1;
+  display: flex;
+  gap: 40px;
+  width: 100%;
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 40px 56px;
+}
+.account-side {
+  flex: 0 0 240px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.account-who {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.account-who-label,
+.account-who-household {
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+.account-who-name {
+  font-size: 16px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.account-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.account-nav a,
+.account-nav button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-soft);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 500;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+.account-nav a[aria-current="page"] {
+  background: var(--card);
+  color: #fff;
+  font-weight: 600;
+}
+.account-nav a[aria-current="page"] svg {
+  color: var(--accent);
+}
+.account-nav a:hover,
+.account-nav button:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+.account-nav a:focus-visible,
+.account-nav button:focus-visible,
+.account-back:focus-visible,
+.account-brand:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 2px;
+}
+.account-main {
+  flex: 1;
+  min-width: 0;
+}
+.account-main:focus {
+  outline: none;
+}
+.account-back {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin-bottom: 8px;
+  color: var(--text-soft);
+  font-size: 15px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.account-page {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.account-page h1 {
+  font-size: 28px;
+}
+.account-empty,
+.account-done {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--text-soft);
+}
+.account-failed {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+.account-form {
+  max-width: 420px;
+}
+.field-hint {
+  margin: -10px 0 0;
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+
+.device-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.device {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  padding: 16px 20px;
+  border-radius: 12px;
+  background: var(--card);
+}
+.device-icon {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  background: #1e222a;
+  color: var(--text-soft);
+}
+.device-text {
+  flex: 1 1 240px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.device-name {
+  font-size: 16px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.device-info {
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+.device-lock {
+  width: auto;
+  max-width: 100%;
+}
+.device .btn {
+  min-height: 44px;
+  font-size: 14px;
+}
+
+@media (max-width: 767px) {
+  .account-top {
+    min-height: 56px;
+    padding: 8px max(16px, env(safe-area-inset-right)) 8px max(16px, env(safe-area-inset-left));
+  }
+  .account-body {
+    flex-direction: column;
+    gap: 24px;
+    padding: 20px max(16px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  }
+  .account-side {
+    flex: none;
+  }
+  .account-page h1 {
+    font-size: 24px;
+  }
+  .device {
+    padding: 14px 16px;
+    gap: 12px;
+  }
+  .device-lock {
+    flex: 1 1 100%;
+  }
+  .account-form {
+    max-width: none;
+  }
+}

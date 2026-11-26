@@ -5,6 +5,7 @@ import "@fontsource/inter/latin-600.css";
 import "./theme.css";
 import "./ui/ui.css";
 import "./shell/shell.css";
+import "./account/account.css";
 import "./browse/browse.css";
 import "./player/player.css";
 import { createTvApi } from "@core/api/tv";

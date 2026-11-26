@@ -1,0 +1,228 @@
+import { cleanup, screen, waitFor, within } from "@solidjs/testing-library";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { WebDevice } from "../api/types";
+import { anna, bob, json, mountApp, type Call, type Handler } from "../browse/test-server";
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const iso = (daysAgo: number) => new Date(Date.now() - daysAgo * 86_400_000).toISOString();
+
+function device(id: number, over: Partial<WebDevice>): WebDevice {
+  return {
+    id,
+    name: `Apparaat ${id}`,
+    kind: "tv",
+    lockedProfileId: null,
+    lastSeen: iso(0),
+    current: false,
+    username: null,
+    canRemove: true,
+    canLock: false,
+    ...over,
+  };
+}
+
+const living = device(1, { name: "Philips OLED woonkamer" });
+const bedroom = device(2, { name: "Tv slaapkamer", lockedProfileId: 2, lastSeen: iso(1) });
+const mac = device(3, { name: "Chrome op MacBook", kind: "browser", current: true, username: "familie" });
+
+const household = {
+  household: { id: 1, name: "Jansen" },
+  ages: [],
+  profiles: [anna, bob].map((p) => ({ ...p, maxAge: null })),
+  users: [],
+  invitations: [],
+};
+
+function server(devices: WebDevice[], extra: Handler = () => undefined): { calls: Call[]; handler: Handler } {
+  const calls: Call[] = [];
+  const handler: Handler = (call) => {
+    calls.push(call);
+    if (call.path === "/api/v1/web/devices") return { devices };
+    if (call.path === "/api/v1/web/household") return household;
+    return extra(call);
+  };
+  return { calls, handler };
+}
+
+const stored = { stored: anna, profiles: [anna, bob] };
+
+describe("devices", () => {
+  it("lists devices with their info lines", async () => {
+    const s = server([living, bedroom, mac]);
+    mountApp("/account/apparaten", s.handler, stored);
+    expect(await screen.findByRole("heading", { name: "Paired devices" })).toBeTruthy();
+    const rows = (await screen.findAllByRole("listitem")).filter((li) => li.closest(".device-list"));
+    expect(rows).toHaveLength(3);
+    expect(rows[0].textContent).toContain("Philips OLED woonkamer");
+    expect(rows[0].textContent).toContain("TV · all profiles · last used today");
+    expect(rows[1].textContent).toContain("TV · locked to profile Bob · last used yesterday");
+    expect(rows[2].textContent).toContain("Browser · this device");
+    expect(screen.queryByText(/Pair a TV/i)).toBeNull();
+  });
+
+  it("unpairing asks first and sends DELETE", async () => {
+    const user = userEvent.setup();
+    const s = server([living], (c) => (c.method === "DELETE" ? json(204, null) : undefined));
+    mountApp("/account/apparaten", s.handler, stored);
+    await user.click(await screen.findByRole("button", { name: "Unpair Philips OLED woonkamer" }));
+    expect(s.calls.some((c) => c.method === "DELETE")).toBe(false);
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Unpair" }));
+    await waitFor(() => expect(s.calls.some((c) => c.method === "DELETE" && c.path === "/api/v1/web/devices/1")).toBe(true));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("cancelling the question sends nothing", async () => {
+    const user = userEvent.setup();
+    const s = server([living]);
+    mountApp("/account/apparaten", s.handler, stored);
+    await user.click(await screen.findByRole("button", { name: "Unpair Philips OLED woonkamer" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(s.calls.some((c) => c.method === "DELETE")).toBe(false);
+  });
+
+  it("the question closes on Escape, keeps Tab inside and ignores the backdrop", async () => {
+    const user = userEvent.setup();
+    mountApp("/account/apparaten", server([living]).handler, stored);
+    const opener = await screen.findByRole("button", { name: "Unpair Philips OLED woonkamer" });
+    await user.click(opener);
+    const dialog = await screen.findByRole("dialog");
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Cancel" }));
+    for (let i = 0; i < 6; i++) {
+      await user.tab();
+      expect(dialog.contains(document.activeElement)).toBe(true);
+    }
+    await user.click(dialog.parentElement as HTMLElement);
+    expect(screen.queryByRole("dialog")).not.toBeNull();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it("removing this browser signs out", async () => {
+    const user = userEvent.setup();
+    const s = server([mac], (c) => (c.method === "DELETE" ? json(204, null) : undefined));
+    mountApp("/account/apparaten", s.handler, stored);
+    await user.click(await screen.findByRole("button", { name: "Unpair Chrome op MacBook" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Unpair" }));
+    await waitFor(() => expect(window.location.pathname).toBe("/inloggen"));
+  });
+
+  it("a manager can lock a TV to a profile", async () => {
+    const user = userEvent.setup();
+    const s = server([{ ...living, canLock: true }], (c) => (c.method === "PUT" ? json(204, null) : undefined));
+    mountApp("/account/apparaten", s.handler, { ...stored, canManage: true });
+    const select = await screen.findByRole("combobox", { name: "Profile of Philips OLED woonkamer" });
+    await waitFor(() => expect(within(select).getAllByRole("option")).toHaveLength(3));
+    expect(within(select).getAllByRole("option")[0].textContent).toBe("All profiles");
+    await user.selectOptions(select, "Bob");
+    await waitFor(() =>
+      expect(s.calls.find((c) => c.method === "PUT")).toMatchObject({ path: "/api/v1/web/devices/1", body: { lockedProfileId: 2 } }),
+    );
+  });
+
+  it("opens without a chosen profile", async () => {
+    const s = server([living]);
+    mountApp("/account/apparaten", s.handler, { profiles: [anna, bob] });
+    expect(await screen.findByText("Philips OLED woonkamer")).toBeTruthy();
+    expect(window.location.pathname).toBe("/account/apparaten");
+  });
+});
+
+describe("password", () => {
+  async function fill(user: ReturnType<typeof userEvent.setup>, current: string, next: string, again: string) {
+    await user.type(await screen.findByLabelText("Current password"), current);
+    await user.type(screen.getByLabelText("New password"), next);
+    await user.type(screen.getByLabelText("Repeat new password"), again);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+  }
+  const put = (calls: Call[]) => calls.filter((c) => c.method === "PUT" && c.path === "/api/v1/web/me/password");
+
+  it("wrong current password shows the error and stays signed in", async () => {
+    const user = userEvent.setup();
+    const s = server([], (c) => (c.method === "PUT" ? json(401, { code: "invalid_credentials" }) : undefined));
+    mountApp("/account/wachtwoord", s.handler, stored);
+    await fill(user, "fout", "nieuw-wachtwoord", "nieuw-wachtwoord");
+    expect((await screen.findByRole("alert")).textContent).toContain("current password");
+    expect(window.location.pathname).toBe("/account/wachtwoord");
+    expect(screen.getByLabelText("Current password")).toBeTruthy();
+  });
+
+  it("rate limited shows its message", async () => {
+    const user = userEvent.setup();
+    const s = server([], (c) => (c.method === "PUT" ? json(429, { code: "rate_limited" }) : undefined));
+    mountApp("/account/wachtwoord", s.handler, stored);
+    await fill(user, "oud", "nieuw-wachtwoord", "nieuw-wachtwoord");
+    expect((await screen.findByRole("alert")).textContent).toContain("Too many attempts");
+    expect(window.location.pathname).toBe("/account/wachtwoord");
+  });
+
+  it("mismatched new passwords never reach the server", async () => {
+    const user = userEvent.setup();
+    const s = server([]);
+    mountApp("/account/wachtwoord", s.handler, stored);
+    await fill(user, "oud", "nieuw-wachtwoord", "anders-wachtwoord");
+    expect((await screen.findByRole("alert")).textContent).toContain("do not match");
+    expect(put(s.calls)).toHaveLength(0);
+  });
+
+  it("success shows the confirmation", async () => {
+    const user = userEvent.setup();
+    const s = server([], (c) => (c.method === "PUT" ? json(204, null) : undefined));
+    mountApp("/account/wachtwoord", s.handler, stored);
+    await fill(user, "oud", "nieuw-wachtwoord", "nieuw-wachtwoord");
+    expect((await screen.findByRole("status")).textContent).toContain("Your password has been changed");
+    expect(put(s.calls)[0].body).toEqual({ currentPassword: "oud", newPassword: "nieuw-wachtwoord" });
+    expect((screen.getByLabelText("Current password") as HTMLInputElement).value).toBe("");
+  });
+
+  it("shows the minimum length hint", async () => {
+    mountApp("/account/wachtwoord", server([]).handler, stored);
+    expect(await screen.findByText("At least 10 characters.")).toBeTruthy();
+  });
+});
+
+describe("account menu", () => {
+  function narrow(matches: boolean) {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+  }
+
+  it("on a phone lists the pages", async () => {
+    narrow(true);
+    mountApp("/account", server([]).handler, { ...stored, canManage: true });
+    const nav = await screen.findByRole("navigation", { name: "Account" });
+    const href = (name: string) => within(nav).getByRole("link", { name }).getAttribute("href");
+    expect(href("Devices")).toBe("/account/apparaten");
+    expect(href("Manage household")).toBe("/account/huishouden");
+    expect(href("Password")).toBe("/account/wachtwoord");
+    expect(within(nav).getByRole("button", { name: "Sign out" })).toBeTruthy();
+    expect(screen.getByText("Signed in as")).toBeTruthy();
+    expect(window.location.pathname).toBe("/account");
+  });
+
+  it("on a phone hides 'Manage household' from a non-manager", async () => {
+    narrow(true);
+    mountApp("/account", server([]).handler, stored);
+    await screen.findByRole("navigation", { name: "Account" });
+    expect(screen.queryByRole("link", { name: "Manage household" })).toBeNull();
+  });
+
+  it("on a desktop /account goes to the devices", async () => {
+    narrow(false);
+    mountApp("/account", server([living]).handler, stored);
+    await waitFor(() => expect(window.location.pathname).toBe("/account/apparaten"));
+    expect(await screen.findByText("Philips OLED woonkamer")).toBeTruthy();
+    expect(screen.getByRole("navigation", { name: "Account" })).toBeTruthy();
+  });
+});
