@@ -416,3 +416,36 @@ func TestDevicesLockedProfileName(t *testing.T) {
 		t.Fatal("TVs not listed")
 	}
 }
+
+// A profile-only user's TV counts as theirs only while it is locked to
+// their profile.
+func TestProfileUserOwnTVOnlyWhileLockedToTheirProfile(t *testing.T) {
+	f := newPairFixture(t)
+	kept := f.e.tvPairedBy("Kept", f.a, f.p.ID)
+	moved := f.e.tvPairedBy("Moved", f.a, f.p.ID)
+	unlocked := f.e.tvPairedBy("Unlocked", f.a, f.p.ID)
+	wantStatus(t, f.e.lock(kept, f.tom), http.StatusOK)
+	wantStatus(t, f.e.lock(moved, f.sanne), http.StatusOK)
+	c := f.e.webCookie("piet")
+	var listed []int64
+	for _, d := range f.e.listWebDevices(c) {
+		if d.Kind == "tv" {
+			listed = append(listed, d.ID)
+		}
+	}
+	if len(listed) != 1 || listed[0] != kept {
+		t.Fatalf("listed TVs = %v, want only %d (locked to Tom)", listed, kept)
+	}
+	for _, id := range []int64{moved, unlocked} {
+		w := f.e.webDo("DELETE", "/devices/"+itoa(id), nil, withCookie(c))
+		wantStatus(t, w, http.StatusNotFound)
+		wantError(t, w, "device_not_found")
+		if !f.e.deviceExists(id) {
+			t.Fatalf("TV %d was removed", id)
+		}
+	}
+	wantStatus(t, f.e.webDo("DELETE", "/devices/"+itoa(kept), nil, withCookie(c)), http.StatusNoContent)
+	if f.e.deviceExists(kept) {
+		t.Fatal("the TV locked to Tom was not removed")
+	}
+}

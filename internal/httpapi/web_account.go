@@ -172,6 +172,16 @@ type webDeviceJSON struct {
 	CanLock           bool      `json:"canLock"`
 }
 
+// pairedTVWhere is the SQL condition (on devices d) for a TV that counts
+// as the user's own: of their household and paired by them, and for a
+// user with a profile only while it is locked to that profile, so they
+// never reach another profile's TV. It is 0 or 1, never NULL.
+func pairedTVWhere(u users.User) (string, []any) {
+	return `(d.kind = 'tv' AND d.paired_by_user_id IS ? AND d.household_id = ?
+	         AND (? = 0 OR d.locked_profile_id IS ?))`,
+		[]any{u.ID, u.HouseholdID, u.ProfileID, u.ProfileID}
+}
+
 // webDevices: GET /web/devices → {devices}. A manager sees every device of
 // the household, anyone else their own browser devices and the household's
 // TVs they paired themselves.
@@ -185,10 +195,9 @@ func (a *API) webDevices(w http.ResponseWriter, r *http.Request) {
 		q += `WHERE d.household_id = ? ORDER BY d.id`
 		args = []any{wu.user.HouseholdID}
 	} else {
-		q += `WHERE (d.user_id = ? AND d.kind = 'browser')
-		         OR (d.kind = 'tv' AND d.paired_by_user_id = ? AND d.household_id = ?)
-		      ORDER BY d.id`
-		args = []any{wu.user.ID, wu.user.ID, wu.user.HouseholdID}
+		tv, tvArgs := pairedTVWhere(wu.user)
+		q += `WHERE (d.user_id = ? AND d.kind = 'browser') OR ` + tv + ` ORDER BY d.id`
+		args = append([]any{wu.user.ID}, tvArgs...)
 	}
 	rows, err := a.rd.QueryContext(r.Context(), q, args...)
 	if err != nil {
@@ -251,7 +260,7 @@ func (a *API) browserOwnerManages(r *http.Request, id int64) (bool, error) {
 }
 
 // webRemoveDevice: DELETE /web/devices/{id}. Own browser devices (the
-// current one signs out) and the household's TVs the user paired; for a
+// current one signs out) and the TVs the user paired (pairedTVWhere); for a
 // manager also every TV of the household and the browser devices of its
 // non-managing users. Anything else is 404, another manager's browser 403
 // user_is_manager.
@@ -264,14 +273,15 @@ func (a *API) webRemoveDevice(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var name, kind string
 	var household int64
-	var owner, pairedBy sql.NullInt64
+	var owner sql.NullInt64
 	var ownerManages sql.NullBool
+	var ownTV bool // a TV the user paired (pairedTVWhere)
+	tv, tvArgs := pairedTVWhere(wu.user)
 	err := a.rd.QueryRowContext(ctx,
-		`SELECT d.name, d.kind, d.household_id, d.user_id, d.paired_by_user_id, u.can_manage FROM devices d
-		 LEFT JOIN users u ON u.id = d.user_id WHERE d.id = ?`, id).Scan(&name, &kind, &household, &owner, &pairedBy, &ownerManages)
+		`SELECT d.name, d.kind, d.household_id, d.user_id, u.can_manage, `+tv+` FROM devices d
+		 LEFT JOIN users u ON u.id = d.user_id WHERE d.id = ?`, append(tvArgs, id)...).
+		Scan(&name, &kind, &household, &owner, &ownerManages, &ownTV)
 	own := owner.Valid && owner.Int64 == wu.user.ID
-	// A TV the user paired, of their household (checked below).
-	ownTV := kind == "tv" && pairedBy.Valid && pairedBy.Int64 == wu.user.ID
 	switch {
 	case errors.Is(err, sql.ErrNoRows),
 		err == nil && household != wu.user.HouseholdID,
