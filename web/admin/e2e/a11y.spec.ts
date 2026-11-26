@@ -111,7 +111,7 @@ for (const width of [1280, 390]) {
     await check(page, width, "Users");
     await page.getByRole("main").getByRole("button", { name: "Invite someone" }).click();
     const invite = page.getByRole("dialog", { name: "Invite someone" });
-    await invite.getByLabel("Who is it for?").fill(`Oma ${width}`);
+    await invite.getByLabel("Who is it for?").fill(`Grandma ${width}`);
     await check(page, width, "Users with the Invite someone dialog");
     await invite.getByRole("button", { name: "Make link" }).click();
     const share = page.getByRole("dialog", { name: "Share invitation" });

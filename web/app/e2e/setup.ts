@@ -56,7 +56,7 @@ export async function startWebServer(): Promise<WebServer> {
       url: (path) => new URL(path, server.webURL).toString(),
       async invite(household) {
         const r = await admin("POST", "/invitations", {
-          label: `Familie ${household}`,
+          label: `Family ${household}`,
           householdId: null,
           newHouseholdName: household,
           libraryIds: [lib.id],

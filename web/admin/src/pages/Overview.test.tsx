@@ -60,7 +60,7 @@ beforeEach(() => {
   status = idle;
   routes = {
     "GET /session": () => [200, { setUp: true, onboardingDone: true, admin: { id: 1, username: "jesse", mustChangePassword: false, createdAt: "2026-01-02T10:00:00Z", lastLoginAt: null }, mustChangePassword: false }],
-    "GET /settings": () => [200, { serverName: "Thuisserver", customUrl: "", onboardingDone: true }],
+    "GET /settings": () => [200, { serverName: "Home server", customUrl: "", onboardingDone: true }],
     "GET /status": () => [200, status],
     "GET /libraries": () => [200, libraries],
     "GET /events?limit=20": () => [200, events],
@@ -139,7 +139,7 @@ describe("Overview", () => {
     status = { ...idle, connect: null };
     routes["GET /settings"] = () => [
       200,
-      { serverName: "Thuisserver", customUrl: "", customUrlEffective: "https://yomi.example.org/", customUrlSource: "env", onboardingDone: true },
+      { serverName: "Home server", customUrl: "", customUrlEffective: "https://yomi.example.org/", customUrlSource: "env", onboardingDone: true },
     ];
     start();
     const connect = await screen.findByRole("region", { name: "Pairing service" });
@@ -151,7 +151,7 @@ describe("Overview", () => {
     status = { ...idle, connect: null };
     routes["GET /settings"] = () => [
       200,
-      { serverName: "Thuisserver", customUrl: "https://yomi.example.org/", customUrlEffective: "", customUrlSource: "", onboardingDone: true },
+      { serverName: "Home server", customUrl: "https://yomi.example.org/", customUrlEffective: "", customUrlSource: "", onboardingDone: true },
     ];
     start();
     const connect = await screen.findByRole("region", { name: "Pairing service" });
@@ -164,7 +164,7 @@ describe("Overview", () => {
     status = { ...idle, connect: { ...idle.connect!, registered: false, hostname: "", lastError: "register_failed" } };
     routes["GET /settings"] = () => [
       200,
-      { serverName: "Thuisserver", customUrl: "https://yomi.example.org/", customUrlEffective: "https://yomi.example.org/", customUrlSource: "setting", onboardingDone: true },
+      { serverName: "Home server", customUrl: "https://yomi.example.org/", customUrlEffective: "https://yomi.example.org/", customUrlSource: "setting", onboardingDone: true },
     ];
     start();
     const connect = await screen.findByRole("region", { name: "Pairing service" });
@@ -222,7 +222,7 @@ describe("Overview", () => {
     const connect = await screen.findByRole("region", { name: "Pairing service" });
     expect(await within(connect).findByText("Not used")).toBeTruthy();
     expect(await screen.findByText("Version 1.2.3")).toBeTruthy();
-    expect(await screen.findByText("Thuisserver")).toBeTruthy();
+    expect(await screen.findByText("Home server")).toBeTruthy();
     expect(calls.filter((c) => c === "GET /status")).toHaveLength(1);
     expect(calls.filter((c) => c === "GET /settings")).toHaveLength(1);
   });
@@ -428,7 +428,7 @@ describe("Overview", () => {
     let settingsOk = false;
     routes["GET /settings"] = () =>
       settingsOk
-        ? [200, { serverName: "Thuisserver", customUrl: "", customUrlEffective: "https://yomi.example.org/", customUrlSource: "env", onboardingDone: true }]
+        ? [200, { serverName: "Home server", customUrl: "", customUrlEffective: "https://yomi.example.org/", customUrlSource: "env", onboardingDone: true }]
         : [500, { error: "boom", code: "internal_error" }];
     start();
     const connect = await screen.findByRole("region", { name: "Pairing service" });
@@ -458,7 +458,7 @@ describe("Overview pairing card", () => {
 
   it("says Not set up with a link to Settings when no address is chosen", async () => {
     status = notSetUp;
-    routes["GET /settings"] = () => [200, { serverName: "Thuisserver", customUrl: "", customUrlEffective: "", customUrlSource: "", addressMode: "unset", onboardingDone: true }];
+    routes["GET /settings"] = () => [200, { serverName: "Home server", customUrl: "", customUrlEffective: "", customUrlSource: "", addressMode: "unset", onboardingDone: true }];
     start();
     const connect = await screen.findByRole("region", { name: "Pairing service" });
     expect(await within(connect).findByText("Not set up")).toBeTruthy();
@@ -470,7 +470,7 @@ describe("Overview pairing card", () => {
 
   it("says Not set up from the settings when the status has no Yomi Connect", async () => {
     status = { ...idle, connect: null };
-    routes["GET /settings"] = () => [200, { serverName: "Thuisserver", customUrl: "", customUrlEffective: "", customUrlSource: "", addressMode: "unset", onboardingDone: true }];
+    routes["GET /settings"] = () => [200, { serverName: "Home server", customUrl: "", customUrlEffective: "", customUrlSource: "", addressMode: "unset", onboardingDone: true }];
     start();
     const connect = await screen.findByRole("region", { name: "Pairing service" });
     expect(await within(connect).findByText("Not set up")).toBeTruthy();
@@ -479,7 +479,7 @@ describe("Overview pairing card", () => {
 
   it("shows the progress while Yomi Connect starts", async () => {
     status = { ...notSetUp, connect: { ...notSetUp.connect!, state: "starting" } };
-    routes["GET /settings"] = () => [200, { serverName: "Thuisserver", customUrl: "", customUrlEffective: "", customUrlSource: "", addressMode: "connect", onboardingDone: true }];
+    routes["GET /settings"] = () => [200, { serverName: "Home server", customUrl: "", customUrlEffective: "", customUrlSource: "", addressMode: "connect", onboardingDone: true }];
     start();
     const connect = await screen.findByRole("region", { name: "Pairing service" });
     expect(await within(connect).findByText("Setting up…")).toBeTruthy();
@@ -489,7 +489,7 @@ describe("Overview pairing card", () => {
 
   it("shows a Yomi Connect error by state", async () => {
     status = { ...notSetUp, connect: { ...notSetUp.connect!, state: "error", lastError: "register_failed" } };
-    routes["GET /settings"] = () => [200, { serverName: "Thuisserver", customUrl: "", customUrlEffective: "", customUrlSource: "", addressMode: "connect", onboardingDone: true }];
+    routes["GET /settings"] = () => [200, { serverName: "Home server", customUrl: "", customUrlEffective: "", customUrlSource: "", addressMode: "connect", onboardingDone: true }];
     start();
     const connect = await screen.findByRole("region", { name: "Pairing service" });
     expect(await within(connect).findByText("Connection problem")).toBeTruthy();
@@ -499,7 +499,7 @@ describe("Overview pairing card", () => {
   it("goes by the state, not by an older settings answer", async () => {
     status = { ...notSetUp, connect: { ...notSetUp.connect!, state: "starting" } };
     // The settings still say unset (read before the address was chosen).
-    routes["GET /settings"] = () => [200, { serverName: "Thuisserver", customUrl: "", customUrlEffective: "", customUrlSource: "", addressMode: "unset", onboardingDone: true }];
+    routes["GET /settings"] = () => [200, { serverName: "Home server", customUrl: "", customUrlEffective: "", customUrlSource: "", addressMode: "unset", onboardingDone: true }];
     start();
     const connect = await screen.findByRole("region", { name: "Pairing service" });
     expect(await within(connect).findByText("Setting up…")).toBeTruthy();
@@ -517,7 +517,7 @@ describe("Overview pairing card", () => {
     const connect = await screen.findByRole("region", { name: "Pairing service" });
     await waitFor(() => expect(calls).toContain("GET /settings"));
     expect(within(connect).queryByText("Not registered")).toBeNull();
-    answer([200, { serverName: "Thuisserver", customUrl: "", customUrlEffective: "https://yomi.example.org/", customUrlSource: "env", onboardingDone: true }]);
+    answer([200, { serverName: "Home server", customUrl: "", customUrlEffective: "https://yomi.example.org/", customUrlSource: "env", onboardingDone: true }]);
     expect(await within(connect).findByText("Not used (own address)")).toBeTruthy();
     expect(within(connect).queryByText("Not registered")).toBeNull();
   });

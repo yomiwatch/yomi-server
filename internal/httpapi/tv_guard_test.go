@@ -41,7 +41,7 @@ func TestTVHostUnknownRefused(t *testing.T) {
 
 func TestTVHostLANNameServesTVAPI(t *testing.T) {
 	e := newGuardEnv(t)
-	tok := e.pair("Woonkamer")
+	tok := e.pair("Living room")
 	w := e.do(e.tv, "GET", "/api/v1/server", nil, withBearer(tok), withHost(guardLAN))
 	wantStatus(t, w, http.StatusOK)
 	// Pairing works on the LAN name too.
@@ -156,7 +156,7 @@ func TestSecurityHeaders(t *testing.T) {
 
 func TestServerInfoGivesURLs(t *testing.T) {
 	e := newGuardEnv(t)
-	tok := e.pair("Woonkamer")
+	tok := e.pair("Living room")
 	w := e.do(e.tv, "GET", "/api/v1/server", nil, withBearer(tok), withHost(guardLAN))
 	wantStatus(t, w, http.StatusOK)
 	got := decodeBody[map[string]any](t, w)
@@ -166,7 +166,7 @@ func TestServerInfoGivesURLs(t *testing.T) {
 
 	// Without addresses both are "".
 	e = newEnv(t)
-	tok = e.pair("Woonkamer")
+	tok = e.pair("Living room")
 	got = decodeBody[map[string]any](t, e.do(e.tv, "GET", "/api/v1/server", nil, withBearer(tok)))
 	if got["url"] != "" || got["lanUrl"] != "" {
 		t.Fatalf("no address: url %v, lanUrl %v", got["url"], got["lanUrl"])
@@ -185,8 +185,8 @@ func TestAdminAcceptsLANName(t *testing.T) {
 // name, while pages, /web/... and cookie requests need a known name.
 func TestTVHostCheckOnlyForBrowsers(t *testing.T) {
 	e := newGuardEnv(t)
-	tok := e.pair("Woonkamer")
-	host := withHost("nas.thuis.lan")
+	tok := e.pair("Living room")
+	host := withHost("nas.home.lan")
 	wantStatus(t, e.do(e.tv, "GET", "/api/v1/server", nil, withBearer(tok), host), http.StatusOK)
 	wantStatus(t, e.do(e.tv, "POST", "/api/v1/devices/request", map[string]string{"deviceName": "Tv"}, host), http.StatusOK)
 	for _, path := range []string{"/", "/invite/x", "/api/v1/web/me"} {
@@ -203,7 +203,7 @@ func TestTVHostCheckOnlyForBrowsers(t *testing.T) {
 // is sent to the web address.
 func TestTVByIPInConnectMode(t *testing.T) {
 	e := newGuardEnv(t)
-	tok := e.pair("Woonkamer")
+	tok := e.pair("Living room")
 	ip := withHost("192.168.1.10:8098")
 	wantStatus(t, e.do(e.tv, "GET", "/api/v1/server", nil, withBearer(tok), ip), http.StatusOK)
 	w := e.do(e.tv, "GET", "/", nil, ip)
@@ -218,7 +218,7 @@ func TestTVByIPInConnectMode(t *testing.T) {
 // local clients: a router rule left in place exposes nothing.
 func TestInternetOffRefusesPublicClients(t *testing.T) {
 	e := newGuardEnv(t)
-	tok := e.pair("Woonkamer")
+	tok := e.pair("Living room")
 	for _, path := range []string{"/api/v1/server", "/api/v1/devices/request", "/api/v1/web/server", "/", "/api/v1/images/x"} {
 		w := e.do(e.tv, "GET", path, nil, withBearer(tok), withRemote("203.0.113.9:4000"))
 		wantStatus(t, w, http.StatusForbidden)
@@ -240,7 +240,7 @@ func TestInternetOffGateOnlyInConnectMode(t *testing.T) {
 	e := newGuardEnv(t, func(c *Config) {
 		c.AddressMode, c.CustomURL, c.CustomURLSource = AddressCustom, "https://tv.example.org", "setting"
 	})
-	tok := e.pair("Woonkamer")
+	tok := e.pair("Living room")
 	w := e.do(e.tv, "GET", "/api/v1/server", nil, withBearer(tok), withRemote("203.0.113.9:4000"), withHost("tv.example.org"))
 	wantStatus(t, w, http.StatusOK)
 }

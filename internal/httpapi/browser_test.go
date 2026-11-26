@@ -311,7 +311,7 @@ func TestClaimWithProfileLock(t *testing.T) {
 	hh := e.household("Home")
 	other := e.household("Other")
 	p := e.profileIn("Anna", hh)
-	foreign := e.profileIn("Oma", other)
+	foreign := e.profileIn("Grandma", other)
 
 	w := e.do(e.tv, "POST", "/api/v1/devices/request", map[string]string{"deviceName": "TV"}, withRemote("10.9.9.9:1"))
 	wantStatus(t, w, 200)

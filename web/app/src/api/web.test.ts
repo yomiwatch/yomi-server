@@ -32,7 +32,7 @@ const table: [string, Call, string, string, unknown][] = [
   ["deleteUser", (a) => a.deleteUser(7), "DELETE", `${W}/household/users/7`, undefined],
   ["passwordLinkFor", (a) => a.passwordLinkFor(7), "POST", `${W}/household/users/7/password-link`, undefined],
   ["endSessions", (a) => a.endSessions(7), "DELETE", `${W}/household/users/7/sessions`, undefined],
-  ["invite", (a) => a.invite("Opa", null), "POST", `${W}/household/invitations`, { label: "Opa", profileId: null }],
+  ["invite", (a) => a.invite("Grandpa", null), "POST", `${W}/household/invitations`, { label: "Grandpa", profileId: null }],
   ["reissueInvitation", (a) => a.reissueInvitation(9), "POST", `${W}/household/invitations/9/reissue`, undefined],
   ["revokeInvitation", (a) => a.revokeInvitation(9), "DELETE", `${W}/household/invitations/9`, undefined],
 ];

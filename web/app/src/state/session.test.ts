@@ -14,7 +14,7 @@ const caps: Capabilities = { video: ["h264"], audio: ["aac"], hdr10: false, hlg:
 function meFor(userId: number, profile: Profile | null = null): Me {
   return {
     user: { id: userId, username: "u", householdId: 1, profileId: profile?.id ?? null, canManage: false },
-    household: { id: 1, name: "Thuis" },
+    household: { id: 1, name: "Home" },
     profile,
   };
 }
@@ -46,7 +46,7 @@ function setup(o: Setup = {}) {
     me: vi.fn(o.me ?? (async () => meFor(8))),
     login: vi.fn(async () => ({ user: meFor(8).user })),
     logout: vi.fn(async () => undefined),
-    serverName: vi.fn(async () => ({ name: "Thuis", rememberUrl: "https://connect.yomi.watch/remember" })),
+    serverName: vi.fn(async () => ({ name: "Home", rememberUrl: "https://connect.yomi.watch/remember" })),
   };
   // Every TV call records the profile token it would have sent.
   const sentTokens: (string | null)[] = [];
@@ -344,7 +344,7 @@ describe("remembering the server at Yomi Connect", () => {
     await s.signIn("a", "b", false);
     expect(navigate).toHaveBeenCalledTimes(1);
     expect(navigate).toHaveBeenCalledWith(
-      `https://connect.yomi.watch/remember?server=${encodeURIComponent(location.origin)}&back=${encodeURIComponent(location.origin + "/")}#name=Thuis`,
+      `https://connect.yomi.watch/remember?server=${encodeURIComponent(location.origin)}&back=${encodeURIComponent(location.origin + "/")}#name=Home`,
     );
     expect(tabStore.get("freshLoginPending")).toBe("1");
   });
@@ -378,7 +378,7 @@ describe("remembering the server at Yomi Connect", () => {
 
   it("skips the pass when not registered at Connect", async () => {
     const { s, navigate, web, tabStore } = setup({ navigate: true, profiles: [anna] });
-    web.serverName.mockResolvedValue({ name: "Thuis", rememberUrl: "" });
+    web.serverName.mockResolvedValue({ name: "Home", rememberUrl: "" });
     await s.signIn("a", "b", false);
     expect(navigate).not.toHaveBeenCalled();
     expect(tabStore.get("freshLoginPending")).toBeNull();

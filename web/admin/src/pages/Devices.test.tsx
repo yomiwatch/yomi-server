@@ -15,12 +15,12 @@ let bodies: Record<string, unknown>;
 let households: Household[];
 let devices: Device[];
 
-const thuis: Household = { id: 1, name: "Thuis", profileCount: 3, deviceCount: 1, libraryIds: [] };
-const deVries: Household = { id: 2, name: "Familie de Vries", profileCount: 2, deviceCount: 1, libraryIds: [] };
+const home: Household = { id: 1, name: "Home", profileCount: 3, deviceCount: 1, libraryIds: [] };
+const deVries: Household = { id: 2, name: "Family de Vries", profileCount: 2, deviceCount: 1, libraryIds: [] };
 
-const woonkamer: Device = {
+const living: Device = {
   id: 7,
-  name: "Woonkamer",
+  name: "Living room",
   householdId: 1,
   lockedProfileId: null,
   createdAt: "2026-01-02T10:00:00Z",
@@ -30,9 +30,9 @@ const woonkamer: Device = {
   lastFailedAt: null,
   pairedBy: null,
 };
-const zolder: Device = {
+const attic: Device = {
   id: 8,
-  name: "Zolder",
+  name: "Attic",
   householdId: 2,
   lockedProfileId: null,
   createdAt: "2026-01-02T10:00:00Z",
@@ -60,12 +60,12 @@ beforeEach(() => {
   vi.stubGlobal("scrollTo", () => {});
   calls = [];
   bodies = {};
-  households = [thuis, deVries];
-  devices = [woonkamer, zolder];
+  households = [home, deVries];
+  devices = [living, attic];
   routes = {
     "GET /session": () => [200, { setUp: true, onboardingDone: true, admin: { id: 1, username: "jesse", mustChangePassword: false, createdAt: "2026-01-02T10:00:00Z", lastLoginAt: null }, mustChangePassword: false }],
-    "GET /settings": () => [200, { serverName: "Thuisserver", customUrl: "", onboardingDone: true }],
-    "GET /status": () => [200, status([{ deviceId: 7, deviceName: "Woonkamer", profileName: "Jesse", itemId: 1, title: "MobLand", method: "remux", remote: false, quality: null }])],
+    "GET /settings": () => [200, { serverName: "Home server", customUrl: "", onboardingDone: true }],
+    "GET /status": () => [200, status([{ deviceId: 7, deviceName: "Living room", profileName: "Jesse", itemId: 1, title: "MobLand", method: "remux", remote: false, quality: null }])],
     "GET /households": () => [200, households],
     "GET /devices": () => [200, devices],
     "PUT /devices/7": (b) => {
@@ -115,7 +115,7 @@ async function row(name: string): Promise<HTMLElement> {
 
 describe("capabilitiesSummary", () => {
   it("names resolution, HDR and codec", () => {
-    expect(capabilitiesSummary(woonkamer.capabilities)).toEqual(["4K", "HDR10", "H.265"]);
+    expect(capabilitiesSummary(living.capabilities)).toEqual(["4K", "HDR10", "H.265"]);
     expect(capabilitiesSummary({ video: ["HEVC"], audio: [], hdr10: true, hlg: false, dolbyVision: true, maxWidth: 3840 })).toEqual(["4K", "HDR10", "Dolby Vision", "H.265"]);
     expect(capabilitiesSummary({ video: ["h264"], audio: [], hdr10: false, hlg: false, dolbyVision: false, maxWidth: 1920 })).toEqual(["1080p", "H.264"]);
     expect(capabilitiesSummary(null)).toEqual(["Capabilities unknown"]);
@@ -125,35 +125,35 @@ describe("capabilitiesSummary", () => {
 describe("Devices", () => {
   it("lists devices with capabilities, household, watching and last active", async () => {
     start();
-    const tv = await row("Woonkamer");
+    const tv = await row("Living room");
     expect(within(tv).getByText(meta("4K", "HDR10", "H.265"))).toBeTruthy();
-    expect(within(tv).getByText("Thuis")).toBeTruthy();
+    expect(within(tv).getByText("Home")).toBeTruthy();
     expect(await within(tv).findByText("Watching MobLand")).toBeTruthy();
-    const other = await row("Zolder");
+    const other = await row("Attic");
     expect(within(other).getByText("Capabilities unknown")).toBeTruthy();
-    expect(within(other).getByText("Familie de Vries")).toBeTruthy();
+    expect(within(other).getByText("Family de Vries")).toBeTruthy();
     expect(within(other).getByText("Last active 3 hours ago")).toBeTruthy();
   });
 
   it("hides the household with one household", async () => {
-    households = [thuis];
-    devices = [woonkamer];
+    households = [home];
+    devices = [living];
     start();
-    const tv = await row("Woonkamer");
-    expect(within(tv).queryByText("Thuis")).toBeNull();
+    const tv = await row("Living room");
+    expect(within(tv).queryByText("Home")).toBeNull();
   });
 
   it("pairs a TV with the pair form and shows it in the list", async () => {
-    households = [thuis];
-    devices = [woonkamer];
+    households = [home];
+    devices = [living];
     const user = userEvent.setup();
-    const slaapkamer: Device = { ...zolder, id: 9, name: "Slaapkamer", householdId: 1 };
+    const bedroom: Device = { ...attic, id: 9, name: "Bedroom", householdId: 1 };
     routes["POST /devices/claim"] = () => {
-      devices = [...devices, slaapkamer];
+      devices = [...devices, bedroom];
       return [200, { source: "local" }];
     };
     start();
-    await row("Woonkamer");
+    await row("Living room");
     // One GET /households serves the list and the pair form.
     await waitFor(() => expect(calls).toContain("GET /households"));
     await new Promise((r) => setTimeout(r, 0));
@@ -161,27 +161,27 @@ describe("Devices", () => {
     screen.getByLabelText("Character 1 of 6").focus();
     await user.paste("K7PM4X");
     await user.click(screen.getByRole("button", { name: "Pair" }));
-    expect(await screen.findByText("Paired: Slaapkamer")).toBeTruthy();
+    expect(await screen.findByText("Paired: Bedroom")).toBeTruthy();
     expect(bodies["POST /devices/claim"]).toEqual({ code: "K7PM4X" });
-    expect(await row("Slaapkamer")).toBeTruthy();
+    expect(await row("Bedroom")).toBeTruthy();
   });
 
   it("moves a device to another household with Change", async () => {
     start();
-    fireEvent.click(within(await row("Woonkamer")).getByRole("button", { name: "Change Woonkamer" }));
+    fireEvent.click(within(await row("Living room")).getByRole("button", { name: "Change Living room" }));
     const dialog = await screen.findByRole("dialog", { name: "Change device" });
-    expect((within(dialog).getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe("Woonkamer");
+    expect((within(dialog).getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe("Living room");
     fireEvent.change(within(dialog).getByRole("combobox", { name: "Household" }), { target: { value: "2" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(bodies["PUT /devices/7"]).toEqual({ householdId: 2 });
-    await waitFor(() => expect(within(screen.getByRole("list", { name: "Paired devices" })).getAllByText("Familie de Vries").length).toBe(2));
+    await waitFor(() => expect(within(screen.getByRole("list", { name: "Paired devices" })).getAllByText("Family de Vries").length).toBe(2));
   });
 
   it("renames a device and shows a name error", async () => {
     routes["PUT /devices/7"] = () => [400, { error: "bad", code: "invalid_device_name" }];
     start();
-    fireEvent.click(within(await row("Woonkamer")).getByRole("button", { name: "Change Woonkamer" }));
+    fireEvent.click(within(await row("Living room")).getByRole("button", { name: "Change Living room" }));
     const dialog = await screen.findByRole("dialog", { name: "Change device" });
     fireEvent.input(within(dialog).getByRole("textbox", { name: "Name" }), { target: { value: "Kamer" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
@@ -191,28 +191,28 @@ describe("Devices", () => {
 
   it("unpairs a device only after confirming", async () => {
     start();
-    fireEvent.click(within(await row("Zolder")).getByRole("button", { name: "Unpair Zolder" }));
-    const confirm = await screen.findByRole("dialog", { name: "Unpair Zolder?" });
+    fireEvent.click(within(await row("Attic")).getByRole("button", { name: "Unpair Attic" }));
+    const confirm = await screen.findByRole("dialog", { name: "Unpair Attic?" });
     expect(calls).not.toContain("DELETE /devices/8");
     fireEvent.click(within(confirm).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(calls).not.toContain("DELETE /devices/8");
 
-    fireEvent.click(within(await row("Zolder")).getByRole("button", { name: "Unpair Zolder" }));
-    const again = await screen.findByRole("dialog", { name: "Unpair Zolder?" });
+    fireEvent.click(within(await row("Attic")).getByRole("button", { name: "Unpair Attic" }));
+    const again = await screen.findByRole("dialog", { name: "Unpair Attic?" });
     fireEvent.click(within(again).getByRole("button", { name: "Unpair" }));
     await waitFor(() => expect(calls).toContain("DELETE /devices/8"));
-    await waitFor(() => expect(within(screen.getByRole("list", { name: "Paired devices" })).queryByText("Zolder")).toBeNull());
+    await waitFor(() => expect(within(screen.getByRole("list", { name: "Paired devices" })).queryByText("Attic")).toBeNull());
   });
 
   it("shows active playback problems and resets them", async () => {
     devices = devices.map((d) => (d.id === 8 ? { ...d, activeFailures: 2, lastFailedAt: "2026-11-22T10:00:00Z" } : d));
     start();
-    const tv = await row("Zolder");
+    const tv = await row("Attic");
     expect(await within(tv).findByText("2 playback problems")).toBeTruthy();
-    expect(within(await row("Woonkamer")).queryByText(/playback problem/)).toBeNull();
+    expect(within(await row("Living room")).queryByText(/playback problem/)).toBeNull();
 
-    fireEvent.click(within(tv).getByRole("button", { name: "Reset playback problems of Zolder" }));
+    fireEvent.click(within(tv).getByRole("button", { name: "Reset playback problems of Attic" }));
     const confirm = await screen.findByRole("dialog", { name: "Reset playback problems?" });
     expect(calls).not.toContain("DELETE /devices/8/failures");
     fireEvent.click(within(confirm).getByRole("button", { name: "Reset" }));
@@ -225,15 +225,15 @@ describe("Devices", () => {
 
   it("keeps the list and offers a retry when a reload fails", async () => {
     start();
-    fireEvent.click(within(await row("Zolder")).getByRole("button", { name: "Unpair Zolder" }));
-    const confirm = await screen.findByRole("dialog", { name: "Unpair Zolder?" });
+    fireEvent.click(within(await row("Attic")).getByRole("button", { name: "Unpair Attic" }));
+    const confirm = await screen.findByRole("dialog", { name: "Unpair Attic?" });
     routes["GET /devices"] = () => [500, { error: "boom", code: "internal_error" }];
     fireEvent.click(within(confirm).getByRole("button", { name: "Unpair" }));
     expect(await screen.findByText(/^Couldn't refresh/)).toBeTruthy();
-    expect(within(screen.getByRole("list", { name: "Paired devices" })).getByText("Zolder")).toBeTruthy();
+    expect(within(screen.getByRole("list", { name: "Paired devices" })).getByText("Attic")).toBeTruthy();
     routes["GET /devices"] = () => [200, devices];
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    await waitFor(() => expect(within(screen.getByRole("list", { name: "Paired devices" })).queryByText("Zolder")).toBeNull());
+    await waitFor(() => expect(within(screen.getByRole("list", { name: "Paired devices" })).queryByText("Attic")).toBeNull());
     expect(screen.queryByText(/^Couldn't refresh/)).toBeNull();
   });
 
@@ -241,7 +241,7 @@ describe("Devices", () => {
     devices = devices.map((d) => (d.id === 8 ? { ...d, activeFailures: 2 } : d));
     routes["GET /households"] = () => [500, { error: "boom", code: "internal_error" }];
     start();
-    const tv = await row("Zolder");
+    const tv = await row("Attic");
     expect(await screen.findByRole("button", { name: "Try again" })).toBeTruthy();
     expect(screen.getByText(/^Couldn't refresh/)).toBeTruthy();
     // The device list itself is fresh: its counts are known.
@@ -249,7 +249,7 @@ describe("Devices", () => {
     expect(within(tv).queryByText("Playback problems unknown")).toBeNull();
     routes["GET /households"] = () => [200, households];
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await within(tv).findByText("Familie de Vries")).toBeTruthy();
+    expect(await within(tv).findByText("Family de Vries")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 
@@ -266,10 +266,10 @@ describe("Devices", () => {
   it("says the playback problems are unknown while the list is stale", async () => {
     devices = devices.map((d) => (d.id === 8 ? { ...d, activeFailures: 2 } : d));
     start();
-    const tv = await row("Zolder");
+    const tv = await row("Attic");
     expect(await within(tv).findByText("2 playback problems")).toBeTruthy();
     // A reload (after Change) fails: the counts may be outdated.
-    fireEvent.click(within(await row("Woonkamer")).getByRole("button", { name: "Change Woonkamer" }));
+    fireEvent.click(within(await row("Living room")).getByRole("button", { name: "Change Living room" }));
     const dialog = await screen.findByRole("dialog", { name: "Change device" });
     fireEvent.change(within(dialog).getByRole("combobox", { name: "Household" }), { target: { value: "2" } });
     routes["GET /devices"] = () => [500, { error: "boom", code: "internal_error" }];
@@ -287,7 +287,7 @@ describe("Devices", () => {
 describe("Devices unsaved changes", () => {
   async function changed(): Promise<HTMLElement> {
     start();
-    fireEvent.click(within(await row("Woonkamer")).getByRole("button", { name: "Change Woonkamer" }));
+    fireEvent.click(within(await row("Living room")).getByRole("button", { name: "Change Living room" }));
     const dialog = await screen.findByRole("dialog", { name: "Change device" });
     fireEvent.input(within(dialog).getByRole("textbox", { name: "Name" }), { target: { value: "Kamer" } });
     return dialog;
@@ -324,15 +324,15 @@ describe("Devices unsaved changes", () => {
       200,
       [
         { id: 1, name: "Jesse", color: "amber", hasPin: false, householdId: 1, maxAge: null },
-        { id: 2, name: "Kinderen", color: "blue", hasPin: false, householdId: 1, maxAge: 9 },
+        { id: 2, name: "Kids", color: "blue", hasPin: false, householdId: 1, maxAge: 9 },
         { id: 3, name: "Mark", color: "green", hasPin: false, householdId: 2, maxAge: null },
       ],
     ];
     start();
-    fireEvent.click(within(await row("Woonkamer")).getByRole("button", { name: "Change Woonkamer" }));
+    fireEvent.click(within(await row("Living room")).getByRole("button", { name: "Change Living room" }));
     const dialog = await screen.findByRole("dialog", { name: "Change device" });
     const select = (await within(dialog).findByRole("combobox", { name: "Profile on this TV" })) as HTMLSelectElement;
-    expect(Array.from(select.options).map((o) => o.textContent)).toEqual(["All profiles", "Jesse", "Kinderen"]);
+    expect(Array.from(select.options).map((o) => o.textContent)).toEqual(["All profiles", "Jesse", "Kids"]);
     expect(select.value).toBe("");
     fireEvent.change(select, { target: { value: "2" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
@@ -341,7 +341,7 @@ describe("Devices unsaved changes", () => {
     // The list is reloaded; the next Change reads the lock from it.
     await waitFor(() => expect(calls.filter((c) => c === "GET /devices")).toHaveLength(2));
 
-    fireEvent.click(within(await row("Woonkamer")).getByRole("button", { name: "Change Woonkamer" }));
+    fireEvent.click(within(await row("Living room")).getByRole("button", { name: "Change Living room" }));
     const again = await screen.findByRole("dialog", { name: "Change device" });
     const locked = (await within(again).findByRole("combobox", { name: "Profile on this TV" })) as HTMLSelectElement;
     expect(locked.value).toBe("2");
@@ -356,14 +356,14 @@ describe("Devices unsaved changes", () => {
       200,
       [
         { id: 1, name: "Jesse", color: "amber", hasPin: false, householdId: 1, maxAge: null },
-        { id: 2, name: "Kinderen", color: "blue", hasPin: false, householdId: 1, maxAge: 9 },
+        { id: 2, name: "Kids", color: "blue", hasPin: false, householdId: 1, maxAge: 9 },
         { id: 3, name: "Mark", color: "green", hasPin: false, householdId: 2, maxAge: null },
       ],
     ];
     routes["POST /devices/claim"] = () => [200, { source: "local" }];
     const user = userEvent.setup();
     start();
-    await row("Woonkamer");
+    await row("Living room");
     const form = screen.getByRole("button", { name: "Pair" }).closest("form")!;
     // No household chosen yet: no profiles to choose from.
     await waitFor(() => expect(calls).toContain("GET /profiles"));
@@ -375,7 +375,7 @@ describe("Devices unsaved changes", () => {
     // Another household starts again at all profiles.
     fireEvent.change(within(form).getByRole("combobox", { name: "Household" }), { target: { value: "1" } });
     expect(lock.value).toBe("");
-    expect(Array.from(lock.options).map((o) => o.textContent)).toEqual(["All profiles", "Jesse", "Kinderen"]);
+    expect(Array.from(lock.options).map((o) => o.textContent)).toEqual(["All profiles", "Jesse", "Kids"]);
     fireEvent.change(lock, { target: { value: "2" } });
     screen.getByLabelText("Character 1 of 6").focus();
     await user.paste("K7PM4X");
@@ -384,33 +384,33 @@ describe("Devices unsaved changes", () => {
   });
 
   it("shows the profile lock and who paired each TV", async () => {
-    routes["GET /profiles"] = () => [200, [{ id: 2, name: "Kinderen", color: "blue", hasPin: false, householdId: 1, maxAge: 9 }]];
+    routes["GET /profiles"] = () => [200, [{ id: 2, name: "Kids", color: "blue", hasPin: false, householdId: 1, maxAge: 9 }]];
     devices = [
-      { ...woonkamer, lockedProfileId: 2, pairedBy: null },
-      { ...zolder, pairedBy: { userId: 4, username: "anna" } },
-      { ...zolder, id: 9, name: "Keuken", pairedBy: { userId: 5, username: null } },
+      { ...living, lockedProfileId: 2, pairedBy: null },
+      { ...attic, pairedBy: { userId: 4, username: "anna" } },
+      { ...attic, id: 9, name: "Kitchen", pairedBy: { userId: 5, username: null } },
     ];
     start();
-    const tv = await row("Woonkamer");
-    expect(await within(tv).findByText("Locked to Kinderen")).toBeTruthy();
+    const tv = await row("Living room");
+    expect(await within(tv).findByText("Locked to Kids")).toBeTruthy();
     expect(within(tv).getByText("Paired by an administrator")).toBeTruthy();
-    const other = await row("Zolder");
+    const other = await row("Attic");
     expect(within(other).queryByText(/Locked to/)).toBeNull();
     expect(within(other).getByText("Paired by anna")).toBeTruthy();
-    expect(within(await row("Keuken")).getByText("Paired by a removed user")).toBeTruthy();
+    expect(within(await row("Kitchen")).getByText("Paired by a removed user")).toBeTruthy();
   });
 
   it("still says a TV is locked when the profiles don't load", async () => {
-    devices = [{ ...woonkamer, lockedProfileId: 2 }];
+    devices = [{ ...living, lockedProfileId: 2 }];
     start();
-    const tv = await row("Woonkamer");
+    const tv = await row("Living room");
     await waitFor(() => expect(calls).toContain("GET /profiles"));
     expect(within(tv).getByText("Locked to one profile")).toBeTruthy();
   });
 
   it("leaves the lock out when the profiles don't load", async () => {
     start();
-    fireEvent.click(within(await row("Woonkamer")).getByRole("button", { name: "Change Woonkamer" }));
+    fireEvent.click(within(await row("Living room")).getByRole("button", { name: "Change Living room" }));
     const dialog = await screen.findByRole("dialog", { name: "Change device" });
     await waitFor(() => expect(calls).toContain("GET /profiles"));
     expect(within(dialog).queryByRole("combobox", { name: "Profile on this TV" })).toBeNull();
@@ -418,7 +418,7 @@ describe("Devices unsaved changes", () => {
 
   it("closes at once without changes", async () => {
     start();
-    fireEvent.click(within(await row("Woonkamer")).getByRole("button", { name: "Change Woonkamer" }));
+    fireEvent.click(within(await row("Living room")).getByRole("button", { name: "Change Living room" }));
     const dialog = await screen.findByRole("dialog", { name: "Change device" });
     fireEvent.keyDown(dialog, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());

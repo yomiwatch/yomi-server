@@ -41,7 +41,7 @@ func TestSelectProfileOtherHouseholdIsUnknown(t *testing.T) {
 	ctx := t.Context()
 	other := addHousehold(t, d, "Grandparents")
 	_, dev := pairDevice(t, s, "Living room") // household 1
-	foreign := addProfileIn(t, d, "Opa", other)
+	foreign := addProfileIn(t, d, "Grandpa", other)
 	if _, err := s.SelectProfile(ctx, dev, foreign, ""); !errors.Is(err, ErrUnknownProfile) {
 		t.Fatalf("select profile of another household: err = %v, want ErrUnknownProfile", err)
 	}
@@ -57,7 +57,7 @@ func TestMoveDeviceRevokesForeignSessions(t *testing.T) {
 	b := addHousehold(t, d, "Grandparents")
 	_, dev := pairDevice(t, s, "Living room")
 	inA := addProfileIn(t, d, "Anna", 1)
-	inB := addProfileIn(t, d, "Opa", b)
+	inB := addProfileIn(t, d, "Grandpa", b)
 	tokA, err := s.SelectProfile(ctx, dev, inA, "")
 	if err != nil {
 		t.Fatal(err)
@@ -209,7 +209,7 @@ func TestPairingTargetLockAndUser(t *testing.T) {
 	s, d, c := newTest(t)
 	ctx := t.Context()
 	h2 := addHousehold(t, d, "Grandparents")
-	p, _ := d.Exec(`INSERT INTO profiles(name, household_id) VALUES('Oma', ?)`, h2)
+	p, _ := d.Exec(`INSERT INTO profiles(name, household_id) VALUES('Grandma', ?)`, h2)
 	profile, _ := p.LastInsertId()
 	u, err := d.Exec(`INSERT INTO users(username, password_hash, household_id, created_at) VALUES('anna', 'x', ?, 0)`, h2)
 	if err != nil {

@@ -14,8 +14,8 @@ const DAY = 24 * 3600 * 1000;
 
 function invitation(over: Partial<InvitationInfo> = {}): InvitationInfo {
   return {
-    label: "Oma",
-    serverName: "Thuisserver",
+    label: "Grandma",
+    serverName: "Home server",
     household: { name: "Jansen" },
     newHouseholdName: "",
     profile: kids,
@@ -26,7 +26,7 @@ function invitation(over: Partial<InvitationInfo> = {}): InvitationInfo {
 }
 
 const newMe: Me = {
-  user: { id: 9, username: "oma", householdId: 1, profileId: 3, canManage: false },
+  user: { id: 9, username: "grandma", householdId: 1, profileId: 3, canManage: false },
   household: { id: 1, name: "Jansen" },
   profile: kids,
 };
@@ -49,12 +49,12 @@ function stubServer(s: Server) {
     const path = String(input);
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     calls.push({ path, method: init?.method ?? "GET", body });
-    if (path === "/api/v1/web/server") return json(200, { name: "Thuisserver" });
+    if (path === "/api/v1/web/server") return json(200, { name: "Home server" });
     if (path === "/api/v1/web/me") {
       if (!loggedIn) return json(401, { code: "unauthorized" });
       return json(200, s.signedInAs === "other" ? { ...newMe, user: { ...newMe.user, id: 1 }, profile: null } : newMe);
     }
-    if (path === "/api/v1/server") return json(200, { name: "Thuisserver", version: "1", profiles: [kids] });
+    if (path === "/api/v1/server") return json(200, { name: "Home server", version: "1", profiles: [kids] });
     if (path === "/api/v1/capabilities") return json(204, null);
     if (path === "/api/v1/web/invitations/tok") {
       return s.invitationGone ? json(410, { code: "invitation_invalid" }) : json(200, s.invitation ?? invitation());
@@ -72,7 +72,7 @@ function stubServer(s: Server) {
         s.signedInAs = undefined;
         return json(200, { user: newMe.user });
       }
-      return json(200, { username: "oma" });
+      return json(200, { username: "grandma" });
     }
     return json(404, { code: "not_found" });
   });
@@ -103,7 +103,7 @@ describe("invitation page", () => {
     stubServer({});
     mount("/invite/tok");
     expect(await screen.findByRole("heading", { name: "Sanne invited you to watch along" })).toBeTruthy();
-    expect(screen.getByText(/the server Thuisserver/)).toBeTruthy();
+    expect(screen.getByText(/the server Home server/)).toBeTruthy();
     expect(screen.getByText("Profile Kids")).toBeTruthy();
     expect(screen.getByText(/Household Jansen · with PIN/)).toBeTruthy();
   });
@@ -130,20 +130,20 @@ describe("invitation page", () => {
     const calls = stubServer({});
     mount("/invite/tok");
     const user = userEvent.setup();
-    await user.type(await screen.findByLabelText("Choose a username"), "oma");
+    await user.type(await screen.findByLabelText("Choose a username"), "grandma");
     await user.type(screen.getByLabelText("Choose a password"), "lange-wachtzin");
     await user.click(screen.getByRole("button", { name: "Create account" }));
     expect(await screen.findByRole("heading", { name: "PIN for Kids" })).toBeTruthy();
     const accept = calls.find((c) => c.path === "/api/v1/web/invitations/tok/accept");
     expect(accept?.method).toBe("POST");
-    expect(accept?.body).toEqual({ username: "oma", password: "lange-wachtzin" });
+    expect(accept?.body).toEqual({ username: "grandma", password: "lange-wachtzin" });
   });
 
   it("a 9-character password is refused before sending", async () => {
     const calls = stubServer({});
     mount("/invite/tok");
     const user = userEvent.setup();
-    await user.type(await screen.findByLabelText("Choose a username"), "oma");
+    await user.type(await screen.findByLabelText("Choose a username"), "grandma");
     await user.type(screen.getByLabelText("Choose a password"), "123456789");
     await user.click(screen.getByRole("button", { name: "Create account" }));
     expect((await screen.findByRole("alert")).textContent).toContain("That password is too short");
@@ -154,11 +154,11 @@ describe("invitation page", () => {
     stubServer({ acceptError: "username_taken" });
     mount("/invite/tok");
     const user = userEvent.setup();
-    await user.type(await screen.findByLabelText("Choose a username"), "oma");
+    await user.type(await screen.findByLabelText("Choose a username"), "grandma");
     await user.type(screen.getByLabelText("Choose a password"), "lange-wachtzin");
     await user.click(screen.getByRole("button", { name: "Create account" }));
     expect((await screen.findByRole("alert")).textContent).toContain("That username is taken");
-    expect((screen.getByLabelText("Choose a username") as HTMLInputElement).value).toBe("oma");
+    expect((screen.getByLabelText("Choose a username") as HTMLInputElement).value).toBe("grandma");
   });
 
   it("an invalid invitation shows the message and a link to sign in", async () => {
@@ -172,7 +172,7 @@ describe("invitation page", () => {
     stubServer({ signedInAs: "other" });
     mount("/invite/tok", { "yomi.profileSession": JSON.stringify({ userId: 1, profile: kids, token: "ys_old" }) });
     const user = userEvent.setup();
-    await user.type(await screen.findByLabelText("Choose a username"), "oma");
+    await user.type(await screen.findByLabelText("Choose a username"), "grandma");
     await user.type(screen.getByLabelText("Choose a password"), "lange-wachtzin");
     expect(sessionStorage.getItem("yomi.profileSession")).not.toBeNull();
     await user.click(screen.getByRole("button", { name: "Create account" }));
@@ -186,7 +186,7 @@ describe("password link page", () => {
     const calls = stubServer({});
     mount("/password/tok");
     const user = userEvent.setup();
-    expect(await screen.findByRole("heading", { name: "New password for oma" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "New password for grandma" })).toBeTruthy();
     await user.type(screen.getByLabelText("New password"), "lange-wachtzin");
     await user.type(screen.getByLabelText("Repeat new password"), "lange-wachtzin");
     await user.click(screen.getByRole("button", { name: "Save" }));
@@ -200,7 +200,7 @@ describe("password link page", () => {
     mount("/password/tok");
     const user = userEvent.setup();
     await user.type(await screen.findByLabelText("New password"), "lange-wachtzin");
-    await user.type(screen.getByLabelText("Repeat new password"), "andere-wachtzin");
+    await user.type(screen.getByLabelText("Repeat new password"), "other-passphrase");
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect((await screen.findByRole("alert")).textContent).toContain("do not match");
     expect(calls.some((c) => c.method === "POST")).toBe(false);

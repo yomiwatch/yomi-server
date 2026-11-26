@@ -46,7 +46,7 @@ func TestParseEpisodePath(t *testing.T) {
 		episode int
 		isEp    bool
 	}{
-		{"MobLand/Season 01/MobLand - S01E04 - Titel.mkv", "MobLand", 1, 4, true},
+		{"MobLand/Season 01/MobLand - S01E04 - Title.mkv", "MobLand", 1, 4, true},
 		{"MobLand/MobLand.S01E04.1080p.mkv", "MobLand", 1, 4, true},
 		// Dutch folder name ("Seizoen" = season) is recognised too.
 		{"The Rings of Power/Seizoen 2/03.mkv", "The Rings of Power", 2, 3, true},

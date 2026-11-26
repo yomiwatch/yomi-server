@@ -40,10 +40,10 @@ describe("api", () => {
   });
 
   it("sends a JSON body with the JSON header on PUT", async () => {
-    await api("PUT", "/settings", { serverName: "Thuis" });
+    await api("PUT", "/settings", { serverName: "Home" });
     expect(calls[0].init.method).toBe("PUT");
     expect(header(calls[0], "Content-Type")).toBe("application/json");
-    expect(calls[0].init.body).toBe('{"serverName":"Thuis"}');
+    expect(calls[0].init.body).toBe('{"serverName":"Home"}');
   });
 
   it("sends the JSON header on a DELETE without body", async () => {

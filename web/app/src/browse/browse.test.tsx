@@ -10,12 +10,12 @@ afterEach(() => {
 });
 
 const episode = (id: number, season: number, n: number, over: Partial<Item> = {}): Item =>
-  item(id, { kind: "episode", title: `Aflevering-${n}`, season, episode: n, seriesTitle: "Ringen", parentId: 100 + season, ...over });
+  item(id, { kind: "episode", title: `Episode-${n}`, season, episode: n, seriesTitle: "Rings", parentId: 100 + season, ...over });
 
 describe("home", () => {
   it("sends the profile token", async () => {
     const calls = mountApp("/", (c) => (c.path === "/api/v1/home" ? { continueWatching: [], recentlyAdded: [item(1)] } : undefined));
-    await screen.findByRole("link", { name: "Titel 1" });
+    await screen.findByRole("link", { name: "Title 1" });
     expect(calls.find((c) => c.path === "/api/v1/home")?.authorization).toBe("Bearer ys_1");
   });
 
@@ -45,7 +45,7 @@ describe("home", () => {
 describe("films", () => {
   it("asks for the first 60 recent movies", async () => {
     const calls = mountApp("/movies", (c) => (c.path.startsWith("/api/v1/items?") ? { total: 1, items: [item(3)] } : undefined));
-    await screen.findByRole("link", { name: "Titel 3" });
+    await screen.findByRole("link", { name: "Title 3" });
     expect(calls.some((c) => c.path === "/api/v1/items?kind=movie&filter=all&sort=recent&offset=0&limit=60")).toBe(true);
   });
 });
@@ -80,9 +80,9 @@ describe("search", () => {
 
 describe("detail", () => {
   const series: Detail = {
-    ...item(9, { kind: "series", title: "Ringen", year: 2022, overview: "Een verhaal." }),
+    ...item(9, { kind: "series", title: "Rings", year: 2022, overview: "A story." }),
     seasonCount: 2,
-    seasons: [item(101, { kind: "season", title: "Seizoen 1", season: 1 }), item(102, { kind: "season", title: "Seizoen 2", season: 2 })],
+    seasons: [item(101, { kind: "season", title: "Season 1", season: 1 }), item(102, { kind: "season", title: "Season 2", season: 2 })],
     nextEpisode: episode(23, 2, 3, { progress: { positionS: 300, durationS: 3000, watched: false } }),
   };
 
@@ -107,7 +107,7 @@ describe("detail", () => {
     const eps = within(list).getAllByRole("link");
     expect(eps).toHaveLength(2);
     expect(eps[0].getAttribute("href")).toBe("/watch/23?t=300");
-    expect(eps[0].textContent).toContain("3. Aflevering-3");
+    expect(eps[0].textContent).toContain("3. Episode-3");
     expect(eps[0].textContent).toContain("45 min left");
     await user.click(screen.getByRole("tab", { name: "Season 1" }));
     await waitFor(() => expect(within(screen.getByRole("list", { name: "Episodes" })).getAllByRole("link")[0].getAttribute("href")).toBe("/watch/21?t=0"));

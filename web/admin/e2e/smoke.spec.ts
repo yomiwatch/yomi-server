@@ -124,7 +124,7 @@ test("first start, profiles, pairing and a second administrator", async ({ page 
   await goTo(page, "Users");
   await page.getByRole("main").getByRole("button", { name: "Invite someone" }).click();
   const inviteDialog = page.getByRole("dialog", { name: "Invite someone" });
-  await inviteDialog.getByLabel("Who is it for?").fill("Familie Bakker");
+  await inviteDialog.getByLabel("Who is it for?").fill("Family Bakker");
   await inviteDialog.getByRole("radio", { name: "New household" }).check();
   await inviteDialog.getByLabel("Name", { exact: true }).fill("Bakker");
   await inviteDialog.getByRole("button", { name: "Make link" }).click();
@@ -136,7 +136,7 @@ test("first start, profiles, pairing and a second administrator", async ({ page 
   await expect(shareDialog.getByRole("img", { name: "QR code of the link" })).toBeVisible();
   await shareDialog.getByRole("button", { name: "Done" }).click();
   await expect(shareDialog).toBeHidden();
-  const open = page.getByRole("listitem").filter({ hasText: "Familie Bakker" });
+  const open = page.getByRole("listitem").filter({ hasText: "Family Bakker" });
   await expect(open).toContainText("Invitation open · 7 days left");
   const accepted = await fetch(`${server.tvAPI}/web/invitations/${token}/accept`, {
     method: "POST",

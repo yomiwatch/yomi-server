@@ -18,7 +18,7 @@ const data: ManagedHousehold = {
   household: { id: 1, name: "Jansen" },
   ages: [6, 12, 16],
   profiles: [kid],
-  users: [{ id: 8, username: "familie", profileId: null, canManage: true, lastLoginAt: null, locked: false, self: true }],
+  users: [{ id: 8, username: "family", profileId: null, canManage: true, lastLoginAt: null, locked: false, self: true }],
   invitations: [],
 };
 
@@ -28,7 +28,7 @@ const needsPassword = () => json(403, { code: "password_confirmation_required" }
  * The household page with a server that wants a confirmed password: until
  * POST /me/confirm-password with `right`, every change answers 403.
  */
-function open(right = "geheim-wachtwoord") {
+function open(right = "secret-password") {
   let confirmed = false;
   const calls: Call[] = [];
   const all = mountApp(
@@ -77,11 +77,11 @@ describe("password confirmation", () => {
     const s = open();
     const user = await removePin();
     const ask = await screen.findByRole("dialog", { name: "Confirm with your password" });
-    await user.type(within(ask).getByLabelText("Password"), "geheim-wachtwoord");
+    await user.type(within(ask).getByLabelText("Password"), "secret-password");
     await user.click(within(ask).getByRole("button", { name: "Confirm" }));
     await waitFor(() => expect(clearPinCalls(s.calls)).toHaveLength(1));
     expect(updateCalls(s.calls)).toHaveLength(2);
-    expect(s.calls.find((c) => c.path === "/api/v1/web/me/confirm-password")?.body).toEqual({ password: "geheim-wachtwoord" });
+    expect(s.calls.find((c) => c.path === "/api/v1/web/me/confirm-password")?.body).toEqual({ password: "secret-password" });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
@@ -89,7 +89,7 @@ describe("password confirmation", () => {
     const s = open();
     const user = await removePin();
     const ask = await screen.findByRole("dialog", { name: "Confirm with your password" });
-    await user.type(within(ask).getByLabelText("Password"), "fout");
+    await user.type(within(ask).getByLabelText("Password"), "wrong");
     await user.click(within(ask).getByRole("button", { name: "Confirm" }));
     expect((await within(ask).findByRole("alert")).textContent).toBe("Your password is wrong.");
     expect(screen.getByRole("dialog", { name: "Confirm with your password" })).toBeTruthy();
@@ -116,7 +116,7 @@ describe("password confirmation", () => {
   it("also guards locking a TV", async () => {
     let confirmed = false;
     const calls: Call[] = [];
-    const tv = { id: 1, name: "Woonkamer", kind: "tv", lockedProfileId: null, lastSeen: new Date().toISOString(), current: false, username: null, canRemove: true, canLock: true };
+    const tv = { id: 1, name: "Living room", kind: "tv", lockedProfileId: null, lastSeen: new Date().toISOString(), current: false, username: null, canRemove: true, canLock: true };
     mountApp(
       "/account/devices",
       (c) => {
@@ -133,11 +133,11 @@ describe("password confirmation", () => {
       { stored: anna, canManage: true },
     );
     const user = userEvent.setup();
-    const select = await screen.findByRole("combobox", { name: "Profile of Woonkamer" });
+    const select = await screen.findByRole("combobox", { name: "Profile of Living room" });
     await waitFor(() => expect(within(select).getAllByRole("option")).toHaveLength(2));
     await user.selectOptions(select, "Anna");
     const ask = await screen.findByRole("dialog", { name: "Confirm with your password" });
-    await user.type(within(ask).getByLabelText("Password"), "geheim-wachtwoord");
+    await user.type(within(ask).getByLabelText("Password"), "secret-password");
     await user.click(within(ask).getByRole("button", { name: "Confirm" }));
     await waitFor(() => expect(calls.filter((c) => c.method === "PUT")).toHaveLength(2));
   });

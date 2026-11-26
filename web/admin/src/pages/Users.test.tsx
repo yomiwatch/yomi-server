@@ -16,8 +16,8 @@ let invitations: Invitation[];
 
 const daysFromNow = (d: number) => new Date(Date.now() + d * 86_400_000 - 3_600_000).toISOString();
 
-const thuis: Household = { id: 1, name: "Thuis", profileCount: 2, deviceCount: 1, libraryIds: [1, 2] };
-const deVries: Household = { id: 2, name: "Familie de Vries", profileCount: 1, deviceCount: 0, libraryIds: [1] };
+const home: Household = { id: 1, name: "Home", profileCount: 2, deviceCount: 1, libraryIds: [1, 2] };
+const deVries: Household = { id: 2, name: "Family de Vries", profileCount: 1, deviceCount: 0, libraryIds: [1] };
 const libraries: Library[] = [
   { id: 1, kind: "movies", path: "/media/movies", itemCount: 3, scanning: false, progress: null, lastScanAt: null, lastScanResult: null },
   { id: 2, kind: "series", path: "/media/series", itemCount: 1, scanning: false, progress: null, lastScanAt: null, lastScanResult: null },
@@ -52,7 +52,7 @@ beforeEach(() => {
   invitations = [
     {
       id: 9,
-      label: "Oma Lotte",
+      label: "Grandma Lotte",
       householdId: 2,
       newHouseholdName: "",
       libraryIds: [],
@@ -65,8 +65,8 @@ beforeEach(() => {
   ];
   routes = {
     "GET /session": () => [200, { setUp: true, onboardingDone: true, admin: { id: 1, username: "jesse", mustChangePassword: false, createdAt: "2026-01-02T10:00:00Z", lastLoginAt: null }, mustChangePassword: false }],
-    "GET /settings": () => [200, { serverName: "Thuisserver", customUrl: "", onboardingDone: true }],
-    "GET /households": () => [200, [thuis, deVries]],
+    "GET /settings": () => [200, { serverName: "Home server", customUrl: "", onboardingDone: true }],
+    "GET /households": () => [200, [home, deVries]],
     "GET /profiles": () => [200, profiles],
     "GET /libraries": () => [200, libraries],
     "GET /users": () => [200, { users }],
@@ -129,7 +129,7 @@ async function openInvite(): Promise<HTMLElement> {
 describe("Users", () => {
   it("lists the users by household with what the household sees", async () => {
     start();
-    const home = await screen.findByRole("region", { name: "Thuis" });
+    const home = await screen.findByRole("region", { name: "Home" });
     expect(await within(home).findByText("sanne")).toBeTruthy();
     expect(within(home).getByText("Sees: Movies, Series")).toBeTruthy();
     expect(within(home).getByText("daan")).toBeTruthy();
@@ -140,7 +140,7 @@ describe("Users", () => {
     expect(within(await row("daan")).getByText(/Profile Daan/)).toBeTruthy();
     expect(within(await row("tom")).getByText(/never signed in/)).toBeTruthy();
 
-    const other = screen.getByRole("region", { name: "Familie de Vries" });
+    const other = screen.getByRole("region", { name: "Family de Vries" });
     expect(within(other).getByText("Sees: Movies")).toBeTruthy();
     expect(within(other).getByText("mark")).toBeTruthy();
     expect(within(await row("mark")).getByText("Temporarily blocked")).toBeTruthy();
@@ -148,11 +148,11 @@ describe("Users", () => {
 
   it("shows an open invitation with the days left and its own actions", async () => {
     start();
-    const invite = await row("Oma Lotte");
+    const invite = await row("Grandma Lotte");
     expect(within(invite).getByText("Invitation open · 5 days left")).toBeTruthy();
     expect(within(invite).getByText(/Profile Lotte/)).toBeTruthy();
-    expect(within(invite).getByRole("button", { name: "Share link again for Oma Lotte" })).toBeTruthy();
-    expect(within(invite).getByRole("button", { name: "Withdraw invitation for Oma Lotte" })).toBeTruthy();
+    expect(within(invite).getByRole("button", { name: "Share link again for Grandma Lotte" })).toBeTruthy();
+    expect(within(invite).getByRole("button", { name: "Withdraw invitation for Grandma Lotte" })).toBeTruthy();
     expect(within(invite).queryByRole("button", { name: /Password link/ })).toBeNull();
     expect((within(invite).getByRole("switch") as HTMLButtonElement).disabled).toBe(true);
   });
@@ -203,7 +203,7 @@ describe("Users", () => {
 
   it("shares the link of an open invitation again, and withdraws it", async () => {
     start();
-    fireEvent.click(within(await row("Oma Lotte")).getByRole("button", { name: "Share link again for Oma Lotte" }));
+    fireEvent.click(within(await row("Grandma Lotte")).getByRole("button", { name: "Share link again for Grandma Lotte" }));
     const dialog = await screen.findByRole("dialog", { name: "Share invitation" });
     expect((within(dialog).getByRole("textbox", { name: "Link" }) as HTMLInputElement).value).toBe("https://yomi.example/invite/again");
     // A reissued link keeps the invitation's expiry, not a fresh 7 days.
@@ -211,7 +211,7 @@ describe("Users", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Share invitation" })).toBeNull());
 
-    fireEvent.click(within(await row("Oma Lotte")).getByRole("button", { name: "Withdraw invitation for Oma Lotte" }));
+    fireEvent.click(within(await row("Grandma Lotte")).getByRole("button", { name: "Withdraw invitation for Grandma Lotte" }));
     const confirm = await screen.findByRole("dialog", { name: "Withdraw invitation?" });
     fireEvent.click(within(confirm).getByRole("button", { name: "Withdraw" }));
     await waitFor(() => expect(calls).toContain("DELETE /invitations/9"));
@@ -222,7 +222,7 @@ describe("Invite someone", () => {
   it("invites into a new household with its libraries", async () => {
     start();
     const dialog = await openInvite();
-    fireEvent.input(within(dialog).getByRole("textbox", { name: "Who is it for?" }), { target: { value: "Familie Bakker" } });
+    fireEvent.input(within(dialog).getByRole("textbox", { name: "Who is it for?" }), { target: { value: "Family Bakker" } });
     fireEvent.click(within(dialog).getByRole("radio", { name: "New household" }));
     fireEvent.input(within(dialog).getByRole("textbox", { name: "Name" }), { target: { value: "Bakker" } });
     const series = within(dialog).getByRole("checkbox", { name: "Series" }) as HTMLInputElement;
@@ -231,7 +231,7 @@ describe("Invite someone", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Make link" }));
     await waitFor(() =>
       expect(bodies["POST /invitations"]).toEqual({
-        label: "Familie Bakker",
+        label: "Family Bakker",
         householdId: null,
         newHouseholdName: "Bakker",
         libraryIds: [1],
@@ -246,7 +246,7 @@ describe("Invite someone", () => {
   it("invites into an existing household for one profile", async () => {
     start();
     const dialog = await openInvite();
-    fireEvent.input(within(dialog).getByRole("textbox", { name: "Who is it for?" }), { target: { value: "Oma" } });
+    fireEvent.input(within(dialog).getByRole("textbox", { name: "Who is it for?" }), { target: { value: "Grandma" } });
     fireEvent.change(within(dialog).getByRole("combobox", { name: "Choose household" }), { target: { value: "2" } });
     fireEvent.click(within(dialog).getByRole("radio", { name: "One profile" }));
     expect((within(dialog).getByRole("combobox", { name: "Profile" }) as HTMLSelectElement).value).toBe("5");
@@ -254,7 +254,7 @@ describe("Invite someone", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Make link" }));
     await waitFor(() =>
       expect(bodies["POST /invitations"]).toEqual({
-        label: "Oma",
+        label: "Grandma",
         householdId: 2,
         newHouseholdName: "",
         libraryIds: [],
@@ -285,7 +285,7 @@ describe("Invite someone", () => {
     routes["POST /invitations"] = () => [409, { error: "no address", code: "address_not_set" }];
     start();
     const dialog = await openInvite();
-    fireEvent.input(within(dialog).getByRole("textbox", { name: "Who is it for?" }), { target: { value: "Oma" } });
+    fireEvent.input(within(dialog).getByRole("textbox", { name: "Who is it for?" }), { target: { value: "Grandma" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Make link" }));
     const link = await within(dialog).findByRole("link", { name: "Settings" });
     expect(link.getAttribute("href")).toMatch(/\/settings$/);

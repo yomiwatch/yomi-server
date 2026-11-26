@@ -27,17 +27,17 @@ const answers: Record<string, unknown> = {
     admin: { id: 1, username: "jesse", mustChangePassword: false, createdAt: "2026-01-02T10:00:00Z", lastLoginAt: null },
     mustChangePassword: false,
   },
-  "GET /settings": { serverName: "Thuisserver", customUrl: "", addressMode: "connect", ratingCountry: "NL", onboardingDone: true },
+  "GET /settings": { serverName: "Home server", customUrl: "", addressMode: "connect", ratingCountry: "NL", onboardingDone: true },
   "GET /status": status,
   "GET /libraries": [],
   "GET /unmatched": [],
   "GET /items?unrated=true&offset=0&limit=50": { items: [], total: 0 },
   "GET /events?limit=20": [],
   "GET /rating-systems": [],
-  "GET /households": [{ id: 1, name: "Thuis", profileCount: 0, deviceCount: 1 }],
+  "GET /households": [{ id: 1, name: "Home", profileCount: 0, deviceCount: 1 }],
   "GET /profiles": [],
   "GET /devices": [
-    { id: 7, name: "Woonkamer", householdId: 1, createdAt: "2026-01-02T10:00:00Z", lastSeen: "2026-01-02T10:00:00Z", capabilities: null, activeFailures: 0, lastFailedAt: null },
+    { id: 7, name: "Living room", householdId: 1, createdAt: "2026-01-02T10:00:00Z", lastSeen: "2026-01-02T10:00:00Z", capabilities: null, activeFailures: 0, lastFailedAt: null },
   ],
   "GET /admins": [],
   "GET /me/sessions": [],
@@ -131,7 +131,7 @@ describe("requests per page load", () => {
     await waitFor(() => expect(calls).toContain("GET /households"));
     expect(calls).toEqual(["GET /devices", "GET /households", "GET /profiles", "GET /session"]);
     release();
-    expect(await screen.findByText("Woonkamer")).toBeTruthy();
+    expect(await screen.findByText("Living room")).toBeTruthy();
     expect(await settled()).toEqual([...base, "GET /devices", "GET /households", "GET /profiles"].sort());
   });
 
@@ -166,18 +166,18 @@ describe("requests per page load", () => {
   it("shows a list without waiting for GET /status", async () => {
     gates["GET /status"] = new Promise(() => {});
     start("/devices");
-    expect(await screen.findByText("Woonkamer")).toBeTruthy();
+    expect(await screen.findByText("Living room")).toBeTruthy();
   });
 
   it("shows the households' devices list without waiting for GET /households", async () => {
     gates["GET /households"] = new Promise(() => {});
     start("/devices");
-    expect(await screen.findByText("Woonkamer")).toBeTruthy();
+    expect(await screen.findByText("Living room")).toBeTruthy();
   });
 
   it("shows a page visited again at once, refreshing it in the background", async () => {
     start("/devices");
-    expect(await screen.findByText("Woonkamer")).toBeTruthy();
+    expect(await screen.findByText("Living room")).toBeTruthy();
     fireEvent.click(screen.getAllByRole("link", { name: "Profiles" })[0]);
     await screen.findByRole("heading", { level: 1, name: "Profiles" });
     await settled();
@@ -186,7 +186,7 @@ describe("requests per page load", () => {
     fireEvent.click(screen.getAllByRole("link", { name: "Devices" })[0]);
     await screen.findByRole("heading", { level: 1, name: "Devices" });
     // From the kept list: no spinner while GET /devices is on its way.
-    expect(screen.getByText("Woonkamer")).toBeTruthy();
+    expect(screen.getByText("Living room")).toBeTruthy();
     expect(calls).toContain("GET /devices");
   });
 });
@@ -194,13 +194,13 @@ describe("requests per page load", () => {
 describe("settings known this session", () => {
   it("show at once on Settings, refreshed in the background", async () => {
     start("/devices");
-    expect(await screen.findByText("Thuisserver")).toBeTruthy();
+    expect(await screen.findByText("Home server")).toBeTruthy();
     await settled();
     calls = [];
     gates["GET /settings"] = new Promise(() => {});
     fireEvent.click(screen.getAllByRole("link", { name: "Settings" })[0]);
     await screen.findByRole("heading", { level: 1, name: "Settings" });
-    expect((screen.getByLabelText("Server name") as HTMLInputElement).value).toBe("Thuisserver");
+    expect((screen.getByLabelText("Server name") as HTMLInputElement).value).toBe("Home server");
     expect(calls).toContain("GET /settings");
   });
 });

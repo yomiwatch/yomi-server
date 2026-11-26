@@ -14,7 +14,7 @@ const bob: Profile = { id: 2, name: "Bob", color: "blue", hasPin: true };
 
 function me(canManage: boolean): Me {
   return {
-    user: { id: 8, username: "familie", householdId: 1, profileId: null, canManage },
+    user: { id: 8, username: "family", householdId: 1, profileId: null, canManage },
     household: { id: 1, name: "Jansen" },
     profile: null,
   };
@@ -40,9 +40,9 @@ function stubServer(s: Server) {
     const path = String(input);
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     calls.push({ path, body });
-    if (path === "/api/v1/web/server") return json(200, { name: "Thuisserver" });
+    if (path === "/api/v1/web/server") return json(200, { name: "Home server" });
     if (path === "/api/v1/web/login") {
-      if (body.password !== "geheim12") return json(401, { code: "invalid_credentials" });
+      if (body.password !== "secret12") return json(401, { code: "invalid_credentials" });
       loggedIn = true;
       return json(200, { user: me(false).user });
     }
@@ -53,7 +53,7 @@ function stubServer(s: Server) {
     if (path === "/api/v1/web/me" && s.meFails) return json(503, { code: "internal_error" });
     if (path === "/api/v1/web/invitations/tok") return json(410, { code: "invitation_invalid" });
     if (path === "/api/v1/web/me") return loggedIn ? json(200, me(s.canManage ?? false)) : json(401, { code: "unauthorized" });
-    if (path === "/api/v1/server") return json(200, { name: "Thuisserver", version: "1", profiles: s.profiles });
+    if (path === "/api/v1/server") return json(200, { name: "Home server", version: "1", profiles: s.profiles });
     if (path === "/api/v1/capabilities") return json(204, null);
     const select = /^\/api\/v1\/profiles\/(\d+)\/select$/.exec(path);
     if (select) {
@@ -78,8 +78,8 @@ function mount(path: string) {
   render(() => <App session={session} />);
 }
 
-async function logIn(user: ReturnType<typeof userEvent.setup>, password = "geheim12", stay = false) {
-  await user.type(await screen.findByLabelText("Username"), "familie");
+async function logIn(user: ReturnType<typeof userEvent.setup>, password = "secret12", stay = false) {
+  await user.type(await screen.findByLabelText("Username"), "family");
   await user.type(screen.getByLabelText("Password"), password);
   const box = screen.getByLabelText("Stay signed in on this device") as HTMLInputElement;
   if (box.checked !== stay) await user.click(box);
@@ -104,8 +104,8 @@ describe("sign-in, profiles and PIN", () => {
     expect(screen.getByRole("button", { name: "Anna" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Bob, with PIN" })).toBeTruthy();
     expect(calls.find((c) => c.path === "/api/v1/web/login")?.body).toEqual({
-      username: "familie",
-      password: "geheim12",
+      username: "family",
+      password: "secret12",
       staySignedIn: false,
     });
   });
@@ -115,8 +115,8 @@ describe("sign-in, profiles and PIN", () => {
     mount("/login");
     const user = userEvent.setup();
     expect(((await screen.findByLabelText("Stay signed in on this device")) as HTMLInputElement).checked).toBe(true);
-    await user.type(screen.getByLabelText("Username"), "familie");
-    await user.type(screen.getByLabelText("Password"), "geheim12");
+    await user.type(screen.getByLabelText("Username"), "family");
+    await user.type(screen.getByLabelText("Password"), "secret12");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
     await screen.findByRole("heading", { name: "Who's watching?" });
     expect((calls.find((c) => c.path === "/api/v1/web/login")?.body as { staySignedIn: boolean }).staySignedIn).toBe(true);
@@ -125,7 +125,7 @@ describe("sign-in, profiles and PIN", () => {
   it("shows the error for wrong credentials and stays", async () => {
     stubServer({ profiles: [anna, bob] });
     mount("/login");
-    await logIn(userEvent.setup(), "fout");
+    await logIn(userEvent.setup(), "wrong");
     expect((await screen.findByRole("alert")).textContent).toBe("Wrong username or password");
     expect(window.location.pathname).toBe("/login");
     expect((screen.getByLabelText("Password") as HTMLInputElement).value).toBe("");

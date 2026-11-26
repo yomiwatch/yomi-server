@@ -218,14 +218,14 @@ func TestPasswordLinkWithoutAddress409(t *testing.T) {
 func TestCreateInvitationNewHousehold(t *testing.T) {
 	e := newEnv(t, withWebURL)
 	w := e.adminDo("POST", "/invitations", map[string]any{
-		"label": "Oma", "householdId": nil, "newHouseholdName": "Family", "libraryIds": []int64{e.lib}, "profileId": nil, "canManage": true})
+		"label": "Grandma", "householdId": nil, "newHouseholdName": "Family", "libraryIds": []int64{e.lib}, "profileId": nil, "canManage": true})
 	wantStatus(t, w, 201)
 	got := decodeBody[struct {
 		Invitation invitationResp `json:"invitation"`
 		URL        string         `json:"url"`
 	}](t, w)
 	inv := got.Invitation
-	if inv.Label != "Oma" || inv.HouseholdID != nil || inv.NewHouseholdName != "Family" || len(inv.LibraryIDs) != 1 || !inv.CanManage || inv.CreatedBy != "admin" {
+	if inv.Label != "Grandma" || inv.HouseholdID != nil || inv.NewHouseholdName != "Family" || len(inv.LibraryIDs) != 1 || !inv.CanManage || inv.CreatedBy != "admin" {
 		t.Fatalf("%+v", inv)
 	}
 	tok, ok := strings.CutPrefix(got.URL, testWebURL+"/invite/")
@@ -282,7 +282,7 @@ func TestCreateInvitationWithoutAddress409(t *testing.T) {
 
 func TestReissueReturnsNewURL(t *testing.T) {
 	e := newEnv(t, withWebURL)
-	w := e.adminDo("POST", "/invitations", map[string]any{"label": "Oma", "newHouseholdName": "Family"})
+	w := e.adminDo("POST", "/invitations", map[string]any{"label": "Grandma", "newHouseholdName": "Family"})
 	wantStatus(t, w, 201)
 	created := decodeBody[struct {
 		Invitation invitationResp `json:"invitation"`

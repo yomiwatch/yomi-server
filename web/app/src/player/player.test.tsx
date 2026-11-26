@@ -55,7 +55,7 @@ function fakePlayback(durationS: number, dec: Decision | null = null): FakePlayb
 const episode = (id: number, over: Partial<Detail> = {}): Detail => ({
   id,
   kind: "episode",
-  title: `Aflevering ${id}`,
+  title: `Episode ${id}`,
   seriesTitle: "The Rings of Power",
   season: 2,
   episode: 3,
@@ -114,7 +114,7 @@ describe("player", () => {
     const { playbacks } = mount("/watch/5?t=600", { 5: episode(5) });
     await waitFor(() => expect(playbacks[0]?.start).toHaveBeenCalledWith(5, 600));
     expect(await screen.findByText("The Rings of Power")).toBeTruthy();
-    expect(screen.getByText("S2 · E3 · Aflevering 5")).toBeTruthy();
+    expect(screen.getByText("S2 · E3 · Episode 5")).toBeTruthy();
   });
 
   it("space toggles pause", async () => {
@@ -175,7 +175,7 @@ describe("player", () => {
     const next = episode(7, { progress: { positionS: 120, durationS: 3840, watched: false } });
     const { playbacks } = mount("/watch/5?t=3800", { 5: episode(5, { nextEpisode: next }), 7: episode(7) });
     await waitFor(() => expect(playbacks[0]?.state().kind).toBe("playing"));
-    await screen.findByText("S2 · E3 · Aflevering 5");
+    await screen.findByText("S2 · E3 · Episode 5");
     playbacks[0].setState({ kind: "ended" });
     await waitFor(() => expect(window.location.pathname + window.location.search).toBe("/watch/7?t=120"));
     expect(playbacks[0].stop).toHaveBeenCalled();
@@ -188,7 +188,7 @@ describe("player", () => {
       const next = episode(7);
       const { playbacks } = mount("/watch/5?t=3700", { 5: episode(5, { nextEpisode: next }), 7: episode(7) });
       await waitFor(() => expect(playbacks[0]?.state().kind).toBe("playing"));
-      await screen.findByText("S2 · E3 · Aflevering 5");
+      await screen.findByText("S2 · E3 · Episode 5");
       expect(screen.queryByRole("button", { name: "Next episode" })).toBeNull();
       playbacks[0].setPosition(3815);
       await vi.advanceTimersByTimeAsync(600);

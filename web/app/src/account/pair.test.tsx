@@ -15,7 +15,7 @@ afterEach(() => {
 function device(id: number, over: Partial<WebDevice> = {}): WebDevice {
   return {
     id,
-    name: `Apparaat ${id}`,
+    name: `Device ${id}`,
     kind: "tv",
     lockedProfileId: null,
     lockedProfileName: null,
@@ -28,7 +28,7 @@ function device(id: number, over: Partial<WebDevice> = {}): WebDevice {
   };
 }
 
-const living = device(1, { name: "Philips OLED woonkamer" });
+const living = device(1, { name: "Philips OLED living room" });
 const tom: Profile = { id: 3, name: "Tom", color: "blue", hasPin: true };
 
 /** Answers devices from `list()` and records calls; `extra` answers the rest. */
@@ -98,9 +98,9 @@ describe("pair a TV", () => {
   });
 
   it("a household user sees where the TV goes", async () => {
-    mountApp("/account/devices", server(() => []).handler, { ...stored, householdName: "Familie Jansen" });
+    mountApp("/account/devices", server(() => []).handler, { ...stored, householdName: "Family Jansen" });
     const line = await screen.findByText(/The TV joins the household/);
-    expect(line.textContent).toContain("Familie Jansen");
+    expect(line.textContent).toContain("Family Jansen");
     expect(line.textContent).toContain("shows all its profiles");
   });
 
@@ -139,7 +139,7 @@ describe("pair a TV", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     const row = (await screen.findByText("Philips tv")).closest("li") as HTMLElement;
     await waitFor(() => expect(row.textContent).toContain("Paired"));
-    expect(screen.getByText("Philips OLED woonkamer").closest("li")?.textContent).not.toContain("Paired");
+    expect(screen.getByText("Philips OLED living room").closest("li")?.textContent).not.toContain("Paired");
   });
 
   it("warns to pair only a TV in front of you, typed or from the QR", async () => {
@@ -172,7 +172,7 @@ describe("pair a TV", () => {
     await user.click(screen.getByRole("button", { name: "Pair" }));
     await screen.findByRole("status");
     release();
-    const old = (await screen.findByText("Philips OLED woonkamer")).closest("li") as HTMLElement;
+    const old = (await screen.findByText("Philips OLED living room")).closest("li") as HTMLElement;
     await screen.findByText("Philips tv");
     await new Promise((r) => setTimeout(r, 50));
     expect(old.textContent).not.toContain("Paired");
@@ -193,12 +193,12 @@ describe("pair a TV", () => {
       },
     );
     mountApp("/account/devices", s.handler, stored);
-    await user.click(await screen.findByRole("button", { name: "Unpair Philips OLED woonkamer" }));
+    await user.click(await screen.findByRole("button", { name: "Unpair Philips OLED living room" }));
     const dialog = await screen.findByRole("dialog");
-    expect(dialog.textContent).toContain("Unpair Philips OLED woonkamer? The TV then shows a code again.");
+    expect(dialog.textContent).toContain("Unpair Philips OLED living room? The TV then shows a code again.");
     expect(screen.queryByRole("combobox")).toBeNull();
     await user.click(within(dialog).getByRole("button", { name: "Unpair" }));
-    await waitFor(() => expect(screen.queryByText("Philips OLED woonkamer")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("Philips OLED living room")).toBeNull());
     expect(s.calls.some((c) => c.method === "DELETE" && c.path === "/api/v1/web/devices/1")).toBe(true);
     expect(s.calls.some((c) => c.path === "/api/v1/web/me/confirm-password")).toBe(false);
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -235,8 +235,8 @@ describe("pair a TV", () => {
     const user = userEvent.setup();
     mountApp("/pair?code=K7MQ2F", server(() => [living]).handler, { profiles: [anna, bob], signedOut: true });
     await waitFor(() => expect(window.location.pathname).toBe("/login"));
-    await user.type(await screen.findByLabelText("Username"), "familie");
-    await user.type(screen.getByLabelText("Password"), "geheim12");
+    await user.type(await screen.findByLabelText("Username"), "family");
+    await user.type(screen.getByLabelText("Password"), "secret12");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
     await screen.findByRole("heading", { name: "Pair a TV" });
     expect(window.location.pathname).toBe("/account/devices");

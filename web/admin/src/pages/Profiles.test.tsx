@@ -14,14 +14,14 @@ let bodies: Record<string, unknown>;
 let households: Household[];
 let profiles: Profile[];
 
-const thuis: Household = { id: 1, name: "Thuis", profileCount: 3, deviceCount: 2, libraryIds: [] };
-const deVries: Household = { id: 2, name: "Familie de Vries", profileCount: 2, deviceCount: 1, libraryIds: [] };
-const oma: Household = { id: 3, name: "Oma", profileCount: 0, deviceCount: 0, libraryIds: [] };
+const home: Household = { id: 1, name: "Home", profileCount: 3, deviceCount: 2, libraryIds: [] };
+const deVries: Household = { id: 2, name: "Family de Vries", profileCount: 2, deviceCount: 1, libraryIds: [] };
+const grandma: Household = { id: 3, name: "Grandma", profileCount: 0, deviceCount: 0, libraryIds: [] };
 
 const homeProfiles: Profile[] = [
   { id: 1, name: "Jesse", color: "amber", hasPin: false, householdId: 1, maxAge: null },
   { id: 2, name: "Daan", color: "blue", hasPin: true, householdId: 1, maxAge: null },
-  { id: 3, name: "Kinderen", color: "purple", hasPin: false, householdId: 1, maxAge: 9 },
+  { id: 3, name: "Kids", color: "purple", hasPin: false, householdId: 1, maxAge: 9 },
 ];
 
 const deVriesProfiles: Profile[] = [
@@ -57,20 +57,20 @@ const usRatings: RatingSystem = {
 
 /** The server rates by the US systems. */
 function usCountry() {
-  routes["GET /settings"] = () => [200, { serverName: "Thuisserver", customUrl: "", onboardingDone: true, ratingCountry: "US" }];
+  routes["GET /settings"] = () => [200, { serverName: "Home server", customUrl: "", onboardingDone: true, ratingCountry: "US" }];
   routes["GET /rating-systems"] = () => [200, [usRatings]];
 }
 
-const devices: Device[] = [device(7, "Philips De Vries", 2), device(8, "Woonkamer", 1), device(9, "Slaapkamer", 1)];
+const devices: Device[] = [device(7, "Philips De Vries", 2), device(8, "Living room", 1), device(9, "Bedroom", 1)];
 
 beforeEach(() => {
   calls = [];
   bodies = {};
-  households = [thuis, deVries];
+  households = [home, deVries];
   profiles = [...homeProfiles, ...deVriesProfiles];
   routes = {
     "GET /session": () => [200, { setUp: true, onboardingDone: true, admin: { id: 1, username: "jesse", mustChangePassword: false, createdAt: "2026-01-02T10:00:00Z", lastLoginAt: null }, mustChangePassword: false }],
-    "GET /settings": () => [200, { serverName: "Thuisserver", customUrl: "", onboardingDone: true }],
+    "GET /settings": () => [200, { serverName: "Home server", customUrl: "", onboardingDone: true }],
     "GET /households": () => [200, households],
     "GET /profiles": () => [200, profiles],
     "GET /devices": () => [200, devices],
@@ -108,7 +108,7 @@ function start() {
 }
 
 function oneHousehold() {
-  households = [{ ...thuis }];
+  households = [{ ...home }];
   profiles = [...homeProfiles];
 }
 
@@ -133,13 +133,13 @@ async function openEdit(name: string): Promise<HTMLElement> {
 describe("Profiles", () => {
   it("groups the profiles by household with two households", async () => {
     start();
-    const home = await screen.findByRole("region", { name: "Thuis" });
+    const home = await screen.findByRole("region", { name: "Home" });
     expect(await within(home).findByText("Jesse")).toBeTruthy();
     expect(within(home).getByText("Daan")).toBeTruthy();
     expect(within(home).queryByText("Lotte")).toBeNull();
     expect(within(home).getByText(meta("2 TVs", "3 profiles"))).toBeTruthy();
 
-    const other = screen.getByRole("region", { name: "Familie de Vries" });
+    const other = screen.getByRole("region", { name: "Family de Vries" });
     expect(within(other).getByText("Lotte")).toBeTruthy();
     expect(within(other).getByText(meta("1 TV", "2 profiles"))).toBeTruthy();
     expect(within(other).getByRole("button", { name: "Edit household" })).toBeTruthy();
@@ -150,9 +150,9 @@ describe("Profiles", () => {
 
   it("shows the household also when it is the only one, and it can be renamed", async () => {
     oneHousehold();
-    routes["PUT /households/1"] = () => [200, { ...thuis, name: "Huize Jansen" }];
+    routes["PUT /households/1"] = () => [200, { ...home, name: "Huize Jansen" }];
     start();
-    const home = await screen.findByRole("region", { name: "Thuis" });
+    const home = await screen.findByRole("region", { name: "Home" });
     expect(await within(home).findByText("Jesse")).toBeTruthy();
     expect(within(home).getByText(meta("2 TVs", "3 profiles"))).toBeTruthy();
     expect(screen.getByText(/^Profiles belong to a household/)).toBeTruthy();
@@ -164,10 +164,10 @@ describe("Profiles", () => {
   });
 
   it("can't delete the only household", async () => {
-    households = [{ ...oma }];
+    households = [{ ...grandma }];
     profiles = [];
     start();
-    const only = await screen.findByRole("region", { name: "Oma" });
+    const only = await screen.findByRole("region", { name: "Grandma" });
     fireEvent.click(within(only).getByRole("button", { name: "Edit household" }));
     const dialog = await screen.findByRole("dialog", { name: "Edit household" });
     await waitFor(() => expect(calls).toContain("GET /devices"));
@@ -293,7 +293,7 @@ describe("Profiles", () => {
 
   it("sends maxAge null when the limit is removed", async () => {
     start();
-    const dialog = await openEdit("Kinderen");
+    const dialog = await openEdit("Kids");
     fireEvent.change(within(dialog).getByRole("combobox", { name: "Age limit" }), { target: { value: "" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(calls).toContain("PUT /profiles/3"));
@@ -386,14 +386,14 @@ describe("Profiles", () => {
   it("lists the users and TVs that go with a profile in the delete confirmation", async () => {
     routes["GET /profiles/2/dependents"] = () => [
       200,
-      { users: [{ id: 5, username: "daan" }, { id: 6, username: "daan2" }], devices: [{ id: 9, name: "Kinderkamer" }] },
+      { users: [{ id: 5, username: "daan" }, { id: 6, username: "daan2" }], devices: [{ id: 9, name: "Kids room" }] },
     ];
     start();
     const dialog = await openEdit("Daan");
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
     const confirm = await screen.findByRole("dialog", { name: "Delete profile?" });
     expect(within(confirm).getByText(/Removed too: the users daan, daan2\./)).toBeTruthy();
-    expect(within(confirm).getByText(/Removed too: the TVs locked to this profile, Kinderkamer\./)).toBeTruthy();
+    expect(within(confirm).getByText(/Removed too: the TVs locked to this profile, Kids room\./)).toBeTruthy();
   });
 
   it("shows the error instead of the confirmation when the dependents can't be read", async () => {
@@ -446,12 +446,12 @@ describe("Profiles", () => {
 describe("Households", () => {
   it("disables deleting a household that is not empty and lists its TVs and profiles", async () => {
     start();
-    const other = await screen.findByRole("region", { name: "Familie de Vries" });
+    const other = await screen.findByRole("region", { name: "Family de Vries" });
     fireEvent.click(within(other).getByRole("button", { name: "Edit household" }));
     const dialog = await screen.findByRole("dialog", { name: "Edit household" });
-    expect((within(dialog).getByRole("textbox", { name: "Household name" }) as HTMLInputElement).value).toBe("Familie de Vries");
+    expect((within(dialog).getByRole("textbox", { name: "Household name" }) as HTMLInputElement).value).toBe("Family de Vries");
     expect(await within(dialog).findByText("Philips De Vries")).toBeTruthy();
-    expect(within(dialog).queryByText(/Woonkamer/)).toBeNull();
+    expect(within(dialog).queryByText(/Living room/)).toBeNull();
     expect(within(dialog).getByText("Mark, Lotte")).toBeTruthy();
     expect(within(dialog).getByText("A household can only be deleted when it has no profiles or TVs left.")).toBeTruthy();
     const del = within(dialog).getByRole("button", { name: "Delete" }) as HTMLButtonElement;
@@ -462,10 +462,10 @@ describe("Households", () => {
   });
 
   it("keeps Delete disabled and explains it when the TVs can't be loaded", async () => {
-    households = [thuis, deVries, oma];
+    households = [home, deVries, grandma];
     routes["GET /devices"] = () => [500, { error: "boom", code: "internal_error" }];
     start();
-    const region = await screen.findByRole("region", { name: "Oma" });
+    const region = await screen.findByRole("region", { name: "Grandma" });
     fireEvent.click(within(region).getByRole("button", { name: "Edit household" }));
     const dialog = await screen.findByRole("dialog", { name: "Edit household" });
     const text = await within(dialog).findByText("Can't check the TVs in this household right now.");
@@ -476,10 +476,10 @@ describe("Households", () => {
   });
 
   it("deletes an empty household after confirming and translates last_household", async () => {
-    households = [thuis, deVries, oma];
+    households = [home, deVries, grandma];
     routes["DELETE /households/3"] = () => [409, { error: "the last household cannot be deleted", code: "last_household" }];
     start();
-    const region = await screen.findByRole("region", { name: "Oma" });
+    const region = await screen.findByRole("region", { name: "Grandma" });
     fireEvent.click(within(region).getByRole("button", { name: "Edit household" }));
     const dialog = await screen.findByRole("dialog", { name: "Edit household" });
     const del = within(dialog).getByRole("button", { name: "Delete" }) as HTMLButtonElement;
@@ -500,7 +500,7 @@ describe("Households", () => {
   it("renames a household", async () => {
     routes["PUT /households/2"] = (b) => [200, { ...deVries, ...(b as object) }];
     start();
-    const other = await screen.findByRole("region", { name: "Familie de Vries" });
+    const other = await screen.findByRole("region", { name: "Family de Vries" });
     fireEvent.click(within(other).getByRole("button", { name: "Edit household" }));
     const dialog = await screen.findByRole("dialog", { name: "Edit household" });
     fireEvent.input(within(dialog).getByRole("textbox", { name: "Household name" }), { target: { value: "De Vries" } });
@@ -517,10 +517,10 @@ describe("Households", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add household" }));
     const dialog = await screen.findByRole("dialog", { name: "Add household" });
     expect(within(dialog).queryByRole("button", { name: "Delete" })).toBeNull();
-    fireEvent.input(within(dialog).getByRole("textbox", { name: "Household name" }), { target: { value: "Oma" } });
+    fireEvent.input(within(dialog).getByRole("textbox", { name: "Household name" }), { target: { value: "Grandma" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Add household" }));
     await waitFor(() => expect(calls).toContain("POST /households"));
-    expect(bodies["POST /households"]).toEqual({ name: "Oma" });
+    expect(bodies["POST /households"]).toEqual({ name: "Grandma" });
   });
 });
 
@@ -537,7 +537,7 @@ const library = (id: number, kind: "movies" | "series"): Library => ({
 
 describe("Household libraries and users", () => {
   beforeEach(() => {
-    households = [{ ...thuis, libraryIds: [1] }, { ...deVries, libraryIds: [1, 2] }];
+    households = [{ ...home, libraryIds: [1] }, { ...deVries, libraryIds: [1, 2] }];
     routes["GET /libraries"] = () => [200, [library(1, "movies"), library(2, "series")]];
     const user = (id: number, householdId: number): User => ({
       id,
@@ -560,19 +560,19 @@ describe("Household libraries and users", () => {
   }
 
   it("shows the libraries the household sees and sends the change", async () => {
-    routes["PUT /households/1"] = () => [200, { ...thuis, libraryIds: [1, 2] }];
-    const dialog = await openHousehold("Thuis");
+    routes["PUT /households/1"] = () => [200, { ...home, libraryIds: [1, 2] }];
+    const dialog = await openHousehold("Home");
     const movies = (await within(dialog).findByRole("checkbox", { name: "Movies" })) as HTMLInputElement;
     const series = within(dialog).getByRole("checkbox", { name: "Series" }) as HTMLInputElement;
     expect([movies.checked, series.checked]).toEqual([true, false]);
     fireEvent.click(series);
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(bodies["PUT /households/1"]).toEqual({ name: "Thuis", libraryIds: [1, 2] }));
+    await waitFor(() => expect(bodies["PUT /households/1"]).toEqual({ name: "Home", libraryIds: [1, 2] }));
   });
 
   it("leaves the libraries out of the save when they are unchanged", async () => {
-    routes["PUT /households/1"] = () => [200, thuis];
-    const dialog = await openHousehold("Thuis");
+    routes["PUT /households/1"] = () => [200, home];
+    const dialog = await openHousehold("Home");
     await within(dialog).findByRole("checkbox", { name: "Movies" });
     fireEvent.input(within(dialog).getByRole("textbox", { name: "Household name" }), { target: { value: "Huis" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
@@ -580,7 +580,7 @@ describe("Household libraries and users", () => {
   });
 
   it("links to the household's users", async () => {
-    const dialog = await openHousehold("Familie de Vries");
+    const dialog = await openHousehold("Family de Vries");
     expect(await within(dialog).findByText(/^2 users/)).toBeTruthy();
     expect(within(dialog).getByRole("link", { name: "view" }).getAttribute("href")).toMatch(/\/users$/);
   });
@@ -594,9 +594,9 @@ describe("Household libraries and users", () => {
     expect(movies.checked).toBe(true);
     expect((within(dialog).getByRole("checkbox", { name: "Series" }) as HTMLInputElement).checked).toBe(true);
     fireEvent.click(within(dialog).getByRole("checkbox", { name: "Series" }));
-    fireEvent.input(within(dialog).getByRole("textbox", { name: "Household name" }), { target: { value: "Oma" } });
+    fireEvent.input(within(dialog).getByRole("textbox", { name: "Household name" }), { target: { value: "Grandma" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Add household" }));
-    await waitFor(() => expect(bodies["POST /households"]).toEqual({ name: "Oma", libraryIds: [1] }));
+    await waitFor(() => expect(bodies["POST /households"]).toEqual({ name: "Grandma", libraryIds: [1] }));
   });
 });
 
@@ -622,7 +622,7 @@ describe("Profiles unsaved changes", () => {
 
   it("asks before discarding a renamed household with the close button", async () => {
     start();
-    const other = await screen.findByRole("region", { name: "Familie de Vries" });
+    const other = await screen.findByRole("region", { name: "Family de Vries" });
     fireEvent.click(within(other).getByRole("button", { name: "Edit household" }));
     const dialog = await screen.findByRole("dialog", { name: "Edit household" });
     fireEvent.input(within(dialog).getByRole("textbox", { name: "Household name" }), { target: { value: "De Vries" } });

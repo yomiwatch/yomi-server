@@ -30,7 +30,7 @@ const baseInternet: Internet = {
 };
 
 const settings: Settings = {
-  serverName: "Thuisserver",
+  serverName: "Home server",
   hasOwnTmdbKey: false,
   tmdbKeySource: "builtin",
   customUrl: "",

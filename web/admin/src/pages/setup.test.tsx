@@ -47,7 +47,7 @@ const tv: Device = { id: 9, name: "Philips Living room", householdId: 1, lockedP
 const oneHousehold: Household[] = [{ id: 1, name: "Home", profileCount: 2, deviceCount: 0, libraryIds: [] }];
 
 const freshSettings: Settings = {
-  serverName: "Thuisserver",
+  serverName: "Home server",
   hasOwnTmdbKey: false,
   tmdbKeySource: "builtin",
   customUrl: "",
@@ -430,7 +430,7 @@ describe("first start: TV", () => {
     let done = false;
     routes["PUT /settings"] = () => {
       done = true;
-      return [200, { serverName: "Thuisserver", onboardingDone: true }];
+      return [200, { serverName: "Home server", onboardingDone: true }];
     };
     routes["GET /session"] = () => [200, { setUp: true, onboardingDone: done, admin: me, mustChangePassword: false }];
     const user = start("/admin/setup/tv");
@@ -441,7 +441,7 @@ describe("first start: TV", () => {
   });
 
   it("finishes onboarding with Later too", async () => {
-    routes["PUT /settings"] = () => [200, { serverName: "Thuisserver", onboardingDone: true }];
+    routes["PUT /settings"] = () => [200, { serverName: "Home server", onboardingDone: true }];
     const user = start("/admin/setup/tv");
     await user.click(await screen.findByRole("button", { name: "Do this later" }));
     await at("/admin");
@@ -463,7 +463,7 @@ describe("first start: TV", () => {
     expect(later.disabled).toBe(true);
     await user.click(later);
     expect(called("PUT", "/settings")).toHaveLength(1);
-    answer([200, { serverName: "Thuisserver", onboardingDone: true }]);
+    answer([200, { serverName: "Home server", onboardingDone: true }]);
     await at("/admin");
   });
 });

@@ -124,15 +124,15 @@ async function remember(page: Page, url: string, name: string): Promise<void> {
   );
 }
 
-const home = "https://thuis.example";
+const home = "https://home.example";
 
 test("the pairing page of a QR code (/p/K7MQ2F)", async ({ page }) => {
   const problems = await watch(page);
-  await remember(page, home, "Thuis");
+  await remember(page, home, "Home");
   // The address form leads to the server's /pair: answered here, nothing goes out.
   const server = (r: Route) => r.fulfill({ contentType: "text/html", body: "<!doctype html><title>server</title>" });
   await page.route(`${home}/**`, server);
-  await page.route("https://ander.example:8098/**", server);
+  await page.route("https://other.example:8098/**", server);
   const res = await page.goto(`${base}/p/K7MQ2F`);
   expect(res?.status()).toBe(200);
   expect(res?.headers()["content-security-policy"]).toContain("script-src 'self'");
@@ -140,7 +140,7 @@ test("the pairing page of a QR code (/p/K7MQ2F)", async ({ page }) => {
   // pages.js ran: the remembered server is listed with the code.
   await expect(page.locator("#servers-section")).toBeVisible();
   await expect(page.locator("#servers a.server")).toHaveAttribute("href", `${home}/pair?code=K7MQ2F`);
-  await expect(page.locator("#servers .server-name")).toHaveText("Thuis");
+  await expect(page.locator("#servers .server-name")).toHaveText("Home");
   // Under the list the field is the other choice.
   await expect(page.locator("#address-label")).toHaveText("Another server");
   // A desktop browser gets no iPhone hint.
@@ -151,10 +151,10 @@ test("the pairing page of a QR code (/p/K7MQ2F)", async ({ page }) => {
   await page.locator("#address-form button[type=submit]").click();
   await expect(page.locator("#address-error")).toBeVisible();
   await expect(page.locator("#address")).toHaveAttribute("aria-invalid", "true");
-  await page.locator("#address").fill("ander.example:8098");
+  await page.locator("#address").fill("other.example:8098");
   await expect(page.locator("#address-error")).toBeHidden();
   await page.locator("#address-form button[type=submit]").click();
-  await expect(page).toHaveURL("https://ander.example:8098/pair?code=K7MQ2F");
+  await expect(page).toHaveURL("https://other.example:8098/pair?code=K7MQ2F");
   expect(problems()).toEqual([]);
 });
 
@@ -182,7 +182,7 @@ test("the entry page (/go) and the refused remember pass (/remember)", async ({ 
   await expect(page.locator("#address-form")).toBeVisible();
   // A server without a name shows its host; the link signs in there.
   await expect(page.locator("#servers a.server")).toHaveAttribute("href", `${home}/login`);
-  await expect(page.locator("#servers .server-name")).toHaveText("thuis.example");
+  await expect(page.locator("#servers .server-name")).toHaveText("home.example");
   // An empty field asks for the address; garbage is called invalid.
   await page.locator("#address").fill("");
   await page.locator("#address-form button[type=submit]").click();
@@ -194,13 +194,13 @@ test("the entry page (/go) and the refused remember pass (/remember)", async ({ 
   await expect(page.locator("#address-empty")).toBeHidden();
 
   // Connect knows no server at all here: the pass refuses, without a link, and offers Back.
-  const unknown = new URLSearchParams({ server: "https://onbekend.example", back: "https://onbekend.example/" });
+  const unknown = new URLSearchParams({ server: "https://unknown.example", back: "https://unknown.example/" });
   const pass = await page.goto(`${base}/remember?${unknown}`);
   expect(pass?.status()).toBe(400);
   expect(pass?.headers()["content-security-policy"]).toContain("script-src 'self'");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Unknown address");
   await expect(page.locator("main a")).toHaveCount(0);
-  await expect(page.locator("body")).not.toContainText("onbekend.example");
+  await expect(page.locator("body")).not.toContainText("unknown.example");
   const back = page.locator("#go-back");
   await expect(back).toBeVisible();
   await back.click();

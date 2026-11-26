@@ -323,8 +323,8 @@ func TestPlayReadyTimeoutIsNotAFailure(t *testing.T) {
 // lastFailedAt is the latest failure of any signature (null without one).
 func TestAdminDevicesFailureSummary(t *testing.T) {
 	e := newEnv(t)
-	e.pair("Woonkamer")
-	e.pair("Slaapkamer")
+	e.pair("Living room")
+	e.pair("Bedroom")
 	var first, second int64
 	if err := e.db.QueryRow(`SELECT MIN(id), MAX(id) FROM devices`).Scan(&first, &second); err != nil {
 		t.Fatal(err)

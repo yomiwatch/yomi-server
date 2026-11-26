@@ -14,7 +14,7 @@ let settings: Settings;
 let signals: Record<string, AbortSignal | undefined>;
 
 const baseSettings: Settings = {
-  serverName: "Thuisserver",
+  serverName: "Home server",
   hasOwnTmdbKey: false,
   tmdbKeySource: "builtin",
   customUrl: "",
@@ -132,7 +132,7 @@ describe("Settings", () => {
 
   it("loads the settings", async () => {
     start();
-    expect((await loaded()).value).toBe("Thuisserver");
+    expect((await loaded()).value).toBe("Home server");
     expect((screen.getByLabelText("Language of titles and descriptions") as HTMLSelectElement).value).toBe("nl-NL");
     expect((screen.getByLabelText("Transcodes at the same time (max.)") as HTMLInputElement).value).toBe("2");
     expect((screen.getByLabelText("Temporary folder") as HTMLInputElement).value).toBe("/transcode");
@@ -279,12 +279,12 @@ describe("Settings", () => {
 
   it("saves an own address with the one Save, together with other changes", async () => {
     start();
-    fireEvent.input(await loaded(), { target: { value: "Zolder" } });
+    fireEvent.input(await loaded(), { target: { value: "Attic" } });
     fireEvent.click(screen.getByRole("radio", { name: /Own address/ }));
     fireEvent.input(screen.getByLabelText("HTTPS address"), { target: { value: " https://media.example.com " } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() =>
-      expect(bodies["PUT /settings"]).toEqual({ serverName: "Zolder", addressMode: "custom", customUrl: "https://media.example.com" }),
+      expect(bodies["PUT /settings"]).toEqual({ serverName: "Attic", addressMode: "custom", customUrl: "https://media.example.com" }),
     );
     expect(await screen.findByText("Settings saved.")).toBeTruthy();
     expect(screen.queryByText("Takes effect after a restart of the server.")).toBeNull();
@@ -463,9 +463,9 @@ describe("Settings custom URL in effect", () => {
     expect((screen.getByRole("radio", { name: /Not set up/ }) as HTMLInputElement).disabled).toBe(true);
     expect(await screen.findByText("Not used (own address)")).toBeTruthy();
     expect(screen.queryByText("You have unsaved changes")).toBeNull();
-    fireEvent.input(name, { target: { value: "Zolder" } });
+    fireEvent.input(name, { target: { value: "Attic" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(bodies["PUT /settings"]).toEqual({ serverName: "Zolder" }));
+    await waitFor(() => expect(bodies["PUT /settings"]).toEqual({ serverName: "Attic" }));
   });
 
   it("says a stored address rejected at startup is invalid instead of promising a restart", async () => {
@@ -514,12 +514,12 @@ describe("Settings save bar", () => {
     start();
     const name = await loaded();
     expect(screen.queryByRole("region", { name: "You have unsaved changes" })).toBeNull();
-    fireEvent.input(name, { target: { value: "Zolder" } });
+    fireEvent.input(name, { target: { value: "Attic" } });
     const bar = await screen.findByRole("region", { name: "You have unsaved changes" });
     expect(within(bar).getByText("You have unsaved changes")).toBeTruthy();
     expect(within(bar).getByRole("button", { name: "Save" })).toBeTruthy();
     fireEvent.click(within(bar).getByRole("button", { name: "Discard" }));
-    expect((screen.getByLabelText("Server name") as HTMLInputElement).value).toBe("Thuisserver");
+    expect((screen.getByLabelText("Server name") as HTMLInputElement).value).toBe("Home server");
     // The focus goes back to the changed control, not to the top of the page.
     expect(document.activeElement).toBe(name);
     await waitFor(() => expect(screen.queryByRole("region", { name: "You have unsaved changes" })).toBeNull());
@@ -532,9 +532,9 @@ describe("Settings save bar", () => {
   it("disappears when the change is undone by hand", async () => {
     start();
     const name = await loaded();
-    fireEvent.input(name, { target: { value: "Zolder" } });
+    fireEvent.input(name, { target: { value: "Attic" } });
     await screen.findByText("You have unsaved changes");
-    fireEvent.input(name, { target: { value: "Thuisserver" } });
+    fireEvent.input(name, { target: { value: "Home server" } });
     await waitFor(() => expect(screen.queryByText("You have unsaved changes")).toBeNull());
   });
 
@@ -550,7 +550,7 @@ describe("Settings save bar", () => {
 
   it("says it saved and hides Save afterwards", async () => {
     start();
-    fireEvent.input(await loaded(), { target: { value: "Zolder" } });
+    fireEvent.input(await loaded(), { target: { value: "Attic" } });
     const save = screen.getByRole("button", { name: "Save" });
     save.focus();
     fireEvent.click(save);
@@ -716,13 +716,13 @@ describe("Settings unsaved changes", () => {
   it("asks before leaving with unsaved changes and stays on Keep editing", async () => {
     start();
     const name = await loaded();
-    fireEvent.input(name, { target: { value: "Zolder" } });
+    fireEvent.input(name, { target: { value: "Attic" } });
     fireEvent.click(screen.getByRole("link", { name: "Administrators" }));
     const ask = await screen.findByRole("dialog", { name: "Discard changes?" });
     fireEvent.click(within(ask).getByRole("button", { name: "Keep editing" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(window.location.pathname).toBe("/admin/settings");
-    expect((screen.getByLabelText("Server name") as HTMLInputElement).value).toBe("Zolder");
+    expect((screen.getByLabelText("Server name") as HTMLInputElement).value).toBe("Attic");
 
     fireEvent.click(screen.getByRole("link", { name: "Administrators" }));
     const again = await screen.findByRole("dialog", { name: "Discard changes?" });
@@ -750,7 +750,7 @@ describe("Settings unsaved changes", () => {
 
   it("leaves without asking after saving", async () => {
     start();
-    fireEvent.input(await loaded(), { target: { value: "Zolder" } });
+    fireEvent.input(await loaded(), { target: { value: "Attic" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText("Settings saved.")).toBeTruthy();
     fireEvent.click(screen.getByRole("link", { name: "Administrators" }));

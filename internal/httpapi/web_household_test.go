@@ -377,7 +377,7 @@ func TestRemoveHouseholdUser(t *testing.T) {
 
 func TestInviteOwnHouseholdOnly(t *testing.T) {
 	f := newHouseholdFixture(t, withWebURL)
-	w := f.do("POST", "/invitations", map[string]any{"label": " Oma ", "profileId": nil, "canManage": true,
+	w := f.do("POST", "/invitations", map[string]any{"label": " Grandma ", "profileId": nil, "canManage": true,
 		"householdId": f.b, "newHouseholdName": "Z", "libraryIds": []int64{f.e.lib}})
 	wantStatus(t, w, http.StatusCreated)
 	got := decodeBody[struct {
@@ -389,7 +389,7 @@ func TestInviteOwnHouseholdOnly(t *testing.T) {
 		} `json:"invitation"`
 		URL string `json:"url"`
 	}](t, w)
-	if got.Invitation.Label != "Oma" || got.Invitation.ProfileID != nil || got.Invitation.CreatedBy == nil ||
+	if got.Invitation.Label != "Grandma" || got.Invitation.ProfileID != nil || got.Invitation.CreatedBy == nil ||
 		*got.Invitation.CreatedBy != "mia" || !strings.HasPrefix(got.URL, testWebURL+"/invite/") {
 		t.Fatalf("answer = %+v", got)
 	}

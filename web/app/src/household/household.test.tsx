@@ -12,7 +12,7 @@ afterEach(() => {
 
 const expiresAt = new Date(Date.now() + 5 * 86_400_000).toISOString();
 
-const oma = { id: 3, name: "Oma", color: "pink", hasPin: false, maxAge: null };
+const grandma = { id: 3, name: "Grandma", color: "pink", hasPin: false, maxAge: null };
 const kid = { id: 4, name: "Kees", color: "blue", hasPin: true, maxAge: 12 };
 
 function user(id: number, username: string, over: Partial<ManagedUser> = {}): ManagedUser {
@@ -22,14 +22,14 @@ function user(id: number, username: string, over: Partial<ManagedUser> = {}): Ma
 const base: ManagedHousehold = {
   household: { id: 1, name: "Jansen" },
   ages: [6, 12, 16],
-  profiles: [oma, kid],
+  profiles: [grandma, kid],
   users: [
-    user(8, "familie", { canManage: true, self: true }),
-    user(9, "mama", { canManage: true }),
-    user(10, "opa", { profileId: 3 }),
-    user(11, "tante"),
+    user(8, "family", { canManage: true, self: true }),
+    user(9, "mom", { canManage: true }),
+    user(10, "grandpa", { profileId: 3 }),
+    user(11, "aunt"),
   ],
-  invitations: [{ id: 21, label: "Neef Piet", profileId: 4, createdBy: "familie", expiresAt }],
+  invitations: [{ id: 21, label: "Cousin Piet", profileId: 4, createdBy: "family", expiresAt }],
 };
 
 const stored = { stored: anna };
@@ -63,20 +63,20 @@ describe("household", () => {
     open();
     expect(await screen.findByRole("heading", { name: "Jansen" })).toBeTruthy();
     expect(screen.getByText(/Which libraries you see is decided by the server's administrator/)).toBeTruthy();
-    expect((await rowOf("Oma")).textContent).toContain("No PIN");
+    expect((await rowOf("Grandma")).textContent).toContain("No PIN");
     expect((await rowOf("Kees")).textContent).toContain("PIN · up to age 12");
-    const self = await rowOf("familie");
+    const self = await rowOf("family");
     expect(self.textContent).toContain("Household · you");
     expect(self.textContent).toContain("Can manage");
-    expect((await rowOf("mama")).textContent).toContain("Household · can manage");
-    expect((await rowOf("opa")).textContent).toContain("Profile Oma");
-    expect((await rowOf("tante")).textContent).toContain("Household");
-    expect((await rowOf("Neef Piet")).textContent).toContain("Profile Kees · invitation sent");
+    expect((await rowOf("mom")).textContent).toContain("Household · can manage");
+    expect((await rowOf("grandpa")).textContent).toContain("Profile Grandma");
+    expect((await rowOf("aunt")).textContent).toContain("Household");
+    expect((await rowOf("Cousin Piet")).textContent).toContain("Profile Kees · invitation sent");
   });
 
   it("adds a profile with a PIN and an age limit", async () => {
     const user = userEvent.setup();
-    const s = open((c) => (c.method === "POST" ? json(201, { ...oma, id: 5, name: "Nina" }) : undefined));
+    const s = open((c) => (c.method === "POST" ? json(201, { ...grandma, id: 5, name: "Nina" }) : undefined));
     await user.click(await screen.findByRole("button", { name: "Add profile" }));
     const dialog = await screen.findByRole("dialog");
     await user.type(within(dialog).getByLabelText("Name"), "Nina");
@@ -94,15 +94,15 @@ describe("household", () => {
   it("delete confirmation lists the users and TVs that go with the profile", async () => {
     const user = userEvent.setup();
     const s = open((c) => {
-      if (c.path === "/api/v1/web/household/profiles/3/dependents") return { users: [{ id: 10, username: "opa" }], devices: [{ id: 3, name: "Tv slaapkamer" }] };
+      if (c.path === "/api/v1/web/household/profiles/3/dependents") return { users: [{ id: 10, username: "grandpa" }], devices: [{ id: 3, name: "Tv bedroom" }] };
       if (c.method === "DELETE") return json(204, null);
       return undefined;
     });
-    await user.click(await screen.findByRole("button", { name: "Edit Oma" }));
+    await user.click(await screen.findByRole("button", { name: "Edit Grandma" }));
     await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete" }));
-    const ask = await screen.findByRole("dialog", { name: "Delete profile Oma?" });
-    expect(await within(ask).findByText("opa")).toBeTruthy();
-    expect(within(ask).getByText("Tv slaapkamer")).toBeTruthy();
+    const ask = await screen.findByRole("dialog", { name: "Delete profile Grandma?" });
+    expect(await within(ask).findByText("grandpa")).toBeTruthy();
+    expect(within(ask).getByText("Tv bedroom")).toBeTruthy();
     expect(s.calls.some((c) => c.method === "DELETE")).toBe(false);
     await user.click(within(ask).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(s.calls.some((c) => c.method === "DELETE" && c.path === "/api/v1/web/household/profiles/3")).toBe(true));
@@ -111,9 +111,9 @@ describe("household", () => {
   it("shows an error instead of an empty confirmation when the dependents fail", async () => {
     const user = userEvent.setup();
     open((c) => (c.path.endsWith("/dependents") ? json(500, { code: "internal" }) : undefined));
-    await user.click(await screen.findByRole("button", { name: "Edit Oma" }));
+    await user.click(await screen.findByRole("button", { name: "Edit Grandma" }));
     await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete" }));
-    const ask = await screen.findByRole("dialog", { name: "Delete profile Oma?" });
+    const ask = await screen.findByRole("dialog", { name: "Delete profile Grandma?" });
     expect(await within(ask).findByRole("alert")).toBeTruthy();
     expect(within(ask).queryByRole("button", { name: "Delete" })).toBeNull();
   });
@@ -121,7 +121,7 @@ describe("household", () => {
   it("edits a user to one profile", async () => {
     const user = userEvent.setup();
     const s = open((c) => (c.method === "PUT" ? user_(11, 4) : undefined));
-    await user.click(await screen.findByRole("button", { name: "Edit tante" }));
+    await user.click(await screen.findByRole("button", { name: "Edit aunt" }));
     const dialog = await screen.findByRole("dialog");
     await user.click(within(dialog).getByRole("radio", { name: "One profile" }));
     await user.click(within(dialog).getByRole("radio", { name: "Kees" }));
@@ -133,7 +133,7 @@ describe("household", () => {
   it("offers a password link for a user and shows it", async () => {
     const user = userEvent.setup();
     open((c) => (c.path.endsWith("/password-link") ? { url: "https://yomi.example/password/abc", expiresAt } : undefined));
-    await user.click(await screen.findByRole("button", { name: "Edit tante" }));
+    await user.click(await screen.findByRole("button", { name: "Edit aunt" }));
     await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Password link" }));
     expect(await screen.findByDisplayValue("https://yomi.example/password/abc")).toBeTruthy();
   });
@@ -141,7 +141,7 @@ describe("household", () => {
   it("says a password link cannot be revoked, an invitation can", async () => {
     const user = userEvent.setup();
     open((c) => (c.path.endsWith("/password-link") ? { url: "https://yomi.example/password/abc", expiresAt } : undefined));
-    await user.click(await screen.findByRole("button", { name: "Edit tante" }));
+    await user.click(await screen.findByRole("button", { name: "Edit aunt" }));
     await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Password link" }));
     await screen.findByDisplayValue("https://yomi.example/password/abc");
     expect(screen.queryByText(/revoke/)).toBeNull();
@@ -162,7 +162,7 @@ describe("household", () => {
 
   it("offers no actions on another managing user", async () => {
     open();
-    const row = await rowOf("mama");
+    const row = await rowOf("mom");
     expect(within(row).queryAllByRole("button")).toHaveLength(0);
     expect(within(row).queryAllByRole("link")).toHaveLength(0);
     expect(within(row).getByText("Can manage")).toBeTruthy();
@@ -170,7 +170,7 @@ describe("household", () => {
 
   it("self row links to the password page", async () => {
     open();
-    const row = await rowOf("familie");
+    const row = await rowOf("family");
     expect(within(row).queryAllByRole("button")).toHaveLength(0);
     expect(within(row).getByRole("link", { name: "Password" }).getAttribute("href")).toBe("/account/password");
   });
@@ -179,17 +179,17 @@ describe("household", () => {
     const user = userEvent.setup();
     const url = "https://yomi.example/invite/abc";
     const s = open((c) =>
-      c.method === "POST" ? json(201, { invitation: { id: 30, label: "Oma", profileId: 4, createdBy: "familie", expiresAt }, url }) : undefined,
+      c.method === "POST" ? json(201, { invitation: { id: 30, label: "Grandma", profileId: 4, createdBy: "family", expiresAt }, url }) : undefined,
     );
     await user.click(await screen.findByRole("button", { name: "Invite someone" }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText(/A new household can only be made by the server's administrator/)).toBeTruthy();
-    await user.type(within(dialog).getByLabelText("Who is it for?"), "Oma");
+    await user.type(within(dialog).getByLabelText("Who is it for?"), "Grandma");
     await user.click(within(dialog).getByRole("radio", { name: /One profile/ }));
     await user.click(within(dialog).getByRole("radio", { name: "Kees" }));
     await user.click(within(dialog).getByRole("button", { name: "Create link" }));
     expect(await screen.findByDisplayValue(url)).toBeTruthy();
-    expect(s.calls.find((c) => c.method === "POST")?.body).toEqual({ label: "Oma", profileId: 4 });
+    expect(s.calls.find((c) => c.method === "POST")?.body).toEqual({ label: "Grandma", profileId: 4 });
     const shared = screen.getByRole("dialog");
     expect(within(shared).queryByRole("button", { name: "Share" })).toBeNull();
     expect(within(shared).getByRole("link", { name: "Email" }).getAttribute("href")?.startsWith("mailto:")).toBe(true);
@@ -206,7 +206,7 @@ describe("household", () => {
     const share = vi.fn(async () => {});
     Object.defineProperty(navigator, "share", { value: share, configurable: true });
     open((c) => (c.path.endsWith("/reissue") ? { url: "https://yomi.example/invite/new" } : undefined));
-    await user.click(await screen.findByRole("button", { name: "Share link again for Neef Piet" }));
+    await user.click(await screen.findByRole("button", { name: "Share link again for Cousin Piet" }));
     const dialog = await screen.findByRole("dialog");
     await user.click(await within(dialog).findByRole("button", { name: "Share" }));
     expect(share).toHaveBeenCalled();
@@ -224,7 +224,7 @@ describe("household", () => {
   it("revokes an open invitation", async () => {
     const user = userEvent.setup();
     const s = open((c) => (c.method === "DELETE" ? json(204, null) : undefined));
-    await user.click(await screen.findByRole("button", { name: "Revoke Neef Piet" }));
+    await user.click(await screen.findByRole("button", { name: "Revoke Cousin Piet" }));
     expect(s.calls.some((c) => c.method === "DELETE")).toBe(false);
     await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Revoke" }));
     await waitFor(() => expect(s.calls.some((c) => c.method === "DELETE" && c.path === "/api/v1/web/household/invitations/21")).toBe(true));
@@ -233,7 +233,7 @@ describe("household", () => {
   it("reshares an open invitation with the new url", async () => {
     const user = userEvent.setup();
     const s = open((c) => (c.path.endsWith("/reissue") ? { url: "https://yomi.example/invite/new" } : undefined));
-    await user.click(await screen.findByRole("button", { name: "Share link again for Neef Piet" }));
+    await user.click(await screen.findByRole("button", { name: "Share link again for Cousin Piet" }));
     expect(await screen.findByDisplayValue("https://yomi.example/invite/new")).toBeTruthy();
     expect(s.calls.find((c) => c.method === "POST")?.path).toBe("/api/v1/web/household/invitations/21/reissue");
   });
@@ -248,5 +248,5 @@ describe("household", () => {
 });
 
 function user_(id: number, profileId: number | null): ManagedUser {
-  return user(id, "tante", { profileId });
+  return user(id, "aunt", { profileId });
 }

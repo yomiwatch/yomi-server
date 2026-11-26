@@ -35,7 +35,7 @@ export function item(id: number, over: Partial<Item> = {}): Item {
   return {
     id,
     kind: "movie",
-    title: `Titel ${id}`,
+    title: `Title ${id}`,
     addedAt: 0,
     images: { poster: `/img/${id}/poster`, backdrop: `/img/${id}/backdrop`, logo: "", still: "" },
     favorite: false,
@@ -51,7 +51,7 @@ export interface MountOpts {
   /** The user's own profile (a profile-only user); default none. */
   ownProfile?: Profile;
   householdName?: string;
-  /** Starts signed out; POST /web/login with password "geheim12" signs in. */
+  /** Starts signed out; POST /web/login with password "secret12" signs in. */
   signedOut?: boolean;
 }
 
@@ -77,20 +77,20 @@ export function mountApp(path: string, handler: Handler, opts: MountOpts = {}) {
     };
     calls.push(call);
     if (url === "/api/v1/web/login" && opts.signedOut) {
-      if ((call.body as { password?: string })?.password !== "geheim12") return json(401, { code: "invalid_credentials" });
+      if ((call.body as { password?: string })?.password !== "secret12") return json(401, { code: "invalid_credentials" });
       signedIn = true;
-      return json(200, { user: { id: 8, username: "familie", householdId: 1, profileId: null, canManage: false } });
+      return json(200, { user: { id: 8, username: "family", householdId: 1, profileId: null, canManage: false } });
     }
-    if (url === "/api/v1/web/server" && opts.signedOut) return json(200, { name: "Thuisserver", rememberUrl: "" });
+    if (url === "/api/v1/web/server" && opts.signedOut) return json(200, { name: "Home server", rememberUrl: "" });
     if (url === "/api/v1/web/me") {
       if (!signedIn) return json(401, { code: "unauthorized" });
       return json(200, {
-        user: { id: 8, username: "familie", householdId: 1, profileId: opts.ownProfile?.id ?? null, canManage: opts.canManage ?? false },
+        user: { id: 8, username: "family", householdId: 1, profileId: opts.ownProfile?.id ?? null, canManage: opts.canManage ?? false },
         household: { id: 1, name: opts.householdName ?? "Jansen" },
         profile: opts.ownProfile ?? null,
       });
     }
-    if (url === "/api/v1/server") return json(200, { name: "Thuisserver", version: "1", profiles });
+    if (url === "/api/v1/server") return json(200, { name: "Home server", version: "1", profiles });
     if (url === "/api/v1/capabilities") return json(204, null);
     const select = /^\/api\/v1\/profiles\/(\d+)\/select$/.exec(url);
     if (select) return json(200, { sessionToken: `ys_${select[1]}` });

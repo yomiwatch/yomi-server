@@ -105,16 +105,16 @@ func TestServerListsOwnHouseholdOnly(t *testing.T) {
 	e := newEnv(t)
 	h2 := e.household("Grandparents")
 	anna := e.profileIn("Anna", 1)
-	opa := e.profileIn("Opa", h2)
+	grandpa := e.profileIn("Grandpa", h2)
 	devA := e.pairIn("Living room", 1)
 	devB := e.pairIn("Grandparents TV", h2)
 	if got := serverProfileIDs(t, e, devA); len(got) != 1 || got[0] != anna {
 		t.Fatalf("household 1 TV sees %v, want [%d]", got, anna)
 	}
-	if got := serverProfileIDs(t, e, devB); len(got) != 1 || got[0] != opa {
-		t.Fatalf("household 2 TV sees %v, want [%d]", got, opa)
+	if got := serverProfileIDs(t, e, devB); len(got) != 1 || got[0] != grandpa {
+		t.Fatalf("household 2 TV sees %v, want [%d]", got, grandpa)
 	}
-	w := e.do(e.tv, "POST", "/api/v1/profiles/"+itoa(opa)+"/select", map[string]string{}, withBearer(devA))
+	w := e.do(e.tv, "POST", "/api/v1/profiles/"+itoa(grandpa)+"/select", map[string]string{}, withBearer(devA))
 	wantStatus(t, w, http.StatusNotFound)
 	wantError(t, w, "profile_not_found")
 }
@@ -190,7 +190,7 @@ func TestClaimRequiresHouseholdWhenSeveral(t *testing.T) {
 func TestDeleteHouseholdOnlyWhenEmpty(t *testing.T) {
 	e := newEnv(t)
 	h2 := e.household("Grandparents")
-	p := e.profileIn("Opa", h2)
+	p := e.profileIn("Grandpa", h2)
 	w := e.adminDo("DELETE", "/households/"+itoa(h2), nil)
 	wantStatus(t, w, http.StatusConflict)
 	wantError(t, w, "household_not_empty")
@@ -236,11 +236,11 @@ func TestHouseholdsCRUD(t *testing.T) {
 	}
 	wantStatus(t, e.adminDo("POST", "/households", map[string]string{"name": strings.Repeat("é", 40)}), http.StatusCreated)
 
-	e.profileIn("Opa", h.ID)
+	e.profileIn("Grandpa", h.ID)
 	e.pairIn("TV", h.ID)
-	w = e.adminDo("PUT", "/households/"+itoa(h.ID), map[string]string{"name": "Opa & Oma"})
+	w = e.adminDo("PUT", "/households/"+itoa(h.ID), map[string]string{"name": "Grandpa & Grandma"})
 	wantStatus(t, w, http.StatusOK)
-	if got := decodeBody[householdResp](t, w); got.Name != "Opa & Oma" || got.ProfileCount != 1 || got.DeviceCount != 1 {
+	if got := decodeBody[householdResp](t, w); got.Name != "Grandpa & Grandma" || got.ProfileCount != 1 || got.DeviceCount != 1 {
 		t.Fatalf("updated = %+v", got)
 	}
 	w = e.adminDo("PUT", "/households/"+itoa(h.ID), map[string]string{"name": ""})
@@ -253,7 +253,7 @@ func TestHouseholdsCRUD(t *testing.T) {
 	w = e.adminDo("GET", "/households", nil)
 	wantStatus(t, w, 200)
 	list := decodeBody[[]householdResp](t, w)
-	if len(list) != 3 || list[0].ID != 1 || list[0].Name != "Home" || list[1].Name != "Opa & Oma" || list[1].ProfileCount != 1 || list[1].DeviceCount != 1 {
+	if len(list) != 3 || list[0].ID != 1 || list[0].Name != "Home" || list[1].Name != "Grandpa & Grandma" || list[1].ProfileCount != 1 || list[1].DeviceCount != 1 {
 		t.Fatalf("households = %+v", list)
 	}
 }
@@ -298,7 +298,7 @@ func TestMoveDeviceHouseholdRevokesForeignSessions(t *testing.T) {
 	e := newEnv(t)
 	h2 := e.household("Grandparents")
 	anna := e.profileIn("Anna", 1)
-	opa := e.profileIn("Opa", h2)
+	grandpa := e.profileIn("Grandpa", h2)
 	devTok := e.pairIn("Living room", 1)
 	dev := e.deviceID(devTok)
 	sesTok := e.selectProfile(devTok, anna)
@@ -314,12 +314,12 @@ func TestMoveDeviceHouseholdRevokesForeignSessions(t *testing.T) {
 	if len(e.player.stopped) != 1 {
 		t.Fatalf("playback of the old household's profile still running (stopped %v)", e.player.stopped)
 	}
-	if got := serverProfileIDs(t, e, devTok); len(got) != 1 || got[0] != opa {
-		t.Fatalf("moved TV sees %v, want [%d]", got, opa)
+	if got := serverProfileIDs(t, e, devTok); len(got) != 1 || got[0] != grandpa {
+		t.Fatalf("moved TV sees %v, want [%d]", got, grandpa)
 	}
 	w = e.do(e.tv, "POST", "/api/v1/profiles/"+itoa(anna)+"/select", map[string]string{}, withBearer(devTok))
 	wantStatus(t, w, http.StatusNotFound)
-	opaTok := e.selectProfile(devTok, opa)
+	grandpaTok := e.selectProfile(devTok, grandpa)
 
 	// Renaming only keeps the session of the household's profile.
 	w = e.adminDo("PUT", "/devices/"+itoa(dev), map[string]any{"name": "  Den  ", "householdId": h2})
@@ -327,7 +327,7 @@ func TestMoveDeviceHouseholdRevokesForeignSessions(t *testing.T) {
 	if d := decodeBody[adminDeviceResp](t, w); d.Name != "Den" {
 		t.Fatalf("device = %+v", d)
 	}
-	wantStatus(t, e.do(e.tv, "GET", "/api/v1/home", nil, withBearer(opaTok)), http.StatusOK)
+	wantStatus(t, e.do(e.tv, "GET", "/api/v1/home", nil, withBearer(grandpaTok)), http.StatusOK)
 
 	for _, c := range []struct {
 		path   string

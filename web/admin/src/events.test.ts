@@ -63,7 +63,7 @@ describe("eventText", () => {
     );
     expect(eventText(ev("user_added", { username: "anna", household: "Home" }), ctx).text).toBe("anna joined Home");
     expect(eventText(ev("user_removed", { username: "anna" }), ctx).text).toBe("User removed: anna");
-    expect(eventText(ev("invitation_created", { label: "Oma", household: "Home" }), ctx).text).toBe("Invitation “Oma” made for Home");
+    expect(eventText(ev("invitation_created", { label: "Grandma", household: "Home" }), ctx).text).toBe("Invitation “Grandma” made for Home");
   });
 
   it("certificates", () => {
@@ -88,8 +88,8 @@ describe("eventText", () => {
     const r = eventText(ev("unrecognized", { path: "/media/film_2019_final.mkv", reason: "no_match" }, { itemId: 12 }), ctx);
     expect(r.text).toBe("Geen match gevonden voor film_2019_final.mkv");
     expect(r.action?.label).toBe("Zelf koppelen");
-    expect(eventText(ev("device_paired", { name: "Woonkamer" }), ctx).text).toBe("Tv gekoppeld: Woonkamer");
-    expect(eventText(ev("device_paired", { name: "Keuken", byUser: "piet" }), ctx).text).toBe("Tv gekoppeld door piet: Keuken");
+    expect(eventText(ev("device_paired", { name: "Living room" }), ctx).text).toBe("Tv gekoppeld: Living room");
+    expect(eventText(ev("device_paired", { name: "Kitchen", byUser: "piet" }), ctx).text).toBe("Tv gekoppeld door piet: Kitchen");
     expect(eventText(ev("certificate_renewed", { expiresAt: "2027-02-21T10:00:00Z" }), ctx).text).toBe(
       "Certificaat vernieuwd, geldig tot 21 februari 2027",
     );

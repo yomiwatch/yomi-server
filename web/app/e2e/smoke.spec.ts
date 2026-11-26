@@ -147,9 +147,9 @@ test("invitation, profiles with a PIN, playing, and signing out", async ({ brows
 });
 
 test("a profile-only user pairs a TV from its QR link, locked to their profile, and unpairs it", async ({ browser }) => {
-  // The administrator makes household "Familie Jansen" with profiles Tom (PIN 1234)
+  // The administrator makes household "Family Jansen" with profiles Tom (PIN 1234)
   // and Sanne, and invites a user for Tom only.
-  const household = (await (await web.admin("POST", "/households", { name: "Familie Jansen", libraryIds: [web.libraryId] })).json()) as {
+  const household = (await (await web.admin("POST", "/households", { name: "Family Jansen", libraryIds: [web.libraryId] })).json()) as {
     id: number;
   };
   const tom = (await (await web.admin("POST", "/profiles", { name: "Tom", householdId: household.id, pin: "1234" })).json()) as { id: number };
@@ -181,7 +181,7 @@ test("a profile-only user pairs a TV from its QR link, locked to their profile, 
   const requested = await fetch(`${web.server.tvAPI}/devices/request`, {
     method: "POST",
     headers: json,
-    body: JSON.stringify({ deviceName: "Woonkamer" }),
+    body: JSON.stringify({ deviceName: "Living room" }),
   });
   expect(requested.status, "POST /devices/request").toBe(200);
   const { code } = (await requested.json()) as { code: string };
@@ -218,7 +218,7 @@ test("a profile-only user pairs a TV from its QR link, locked to their profile, 
   const exchanged = await fetch(`${web.server.tvAPI}/devices/exchange`, {
     method: "POST",
     headers: json,
-    body: JSON.stringify({ code, deviceName: "Woonkamer" }),
+    body: JSON.stringify({ code, deviceName: "Living room" }),
   });
   expect(exchanged.status, "POST /devices/exchange").toBe(200);
   const { deviceToken } = (await exchanged.json()) as { deviceToken: string };
@@ -230,7 +230,7 @@ test("a profile-only user pairs a TV from its QR link, locked to their profile, 
   expect(seen.lockedProfileId).toBe(tom.id);
 
   // The list shows the TV, locked to Tom, with Unpair and no lock select (Tom manages nothing).
-  const unpair = page.getByRole("button", { name: "Unpair Woonkamer" });
+  const unpair = page.getByRole("button", { name: "Unpair Living room" });
   await expect(unpair).toBeVisible();
   const row = page.getByRole("listitem").filter({ has: unpair });
   await expect(row).toContainText("TV · locked to profile Tom");
@@ -239,7 +239,7 @@ test("a profile-only user pairs a TV from its QR link, locked to their profile, 
   // Unpairing removes it; the TV's token stops working.
   await unpair.click();
   const confirm = page.getByRole("dialog", { name: "Unpair this device?" });
-  await expect(confirm).toContainText("Unpair Woonkamer? The TV then shows a code again.");
+  await expect(confirm).toContainText("Unpair Living room? The TV then shows a code again.");
   await confirm.getByRole("button", { name: "Unpair" }).click();
   await expect(confirm).toBeHidden();
   await expect(unpair).toHaveCount(0);

@@ -38,8 +38,8 @@ describe("loadSettings", () => {
 
   it("keeps what any PUT /settings answered, wherever it was made", async () => {
     await loadSettings();
-    await api("PUT", "/settings", { serverName: "Thuis" });
-    expect((await loadSettings()).serverName).toBe("Thuis");
+    await api("PUT", "/settings", { serverName: "Home" });
+    expect((await loadSettings()).serverName).toBe("Home");
     expect(gets).toBe(1);
   });
 
@@ -47,12 +47,12 @@ describe("loadSettings", () => {
     let release!: () => void;
     getGate = new Promise((r) => (release = r));
     const late = loadSettings();
-    await api("PUT", "/settings", { serverName: "Thuis" });
+    await api("PUT", "/settings", { serverName: "Home" });
     release();
     // The late answer is older than the PUT: whoever asked gets the newer settings.
-    expect((await late).serverName).toBe("Thuis");
+    expect((await late).serverName).toBe("Home");
     getGate = undefined;
-    expect((await loadSettings()).serverName).toBe("Thuis");
+    expect((await loadSettings()).serverName).toBe("Home");
     expect(gets).toBe(1);
   });
 });

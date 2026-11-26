@@ -97,7 +97,7 @@ beforeEach(() => {
   ];
   routes = {
     "GET /session": () => [200, { setUp: true, onboardingDone: true, admin: { id: 1, username: "jesse", mustChangePassword: false, createdAt: "2026-01-02T10:00:00Z", lastLoginAt: null }, mustChangePassword: false }],
-    "GET /settings": () => [200, { serverName: "Thuisserver", customUrl: "", onboardingDone: true }],
+    "GET /settings": () => [200, { serverName: "Home server", customUrl: "", onboardingDone: true }],
     "GET /status": () => [200, idle],
     "GET /libraries": () => [200, libraries],
     "GET /unmatched": () => [200, unmatched],
@@ -395,7 +395,7 @@ describe("Libraries", () => {
         { label: "R", age: 17 },
       ],
     };
-    routes["GET /settings"] = () => [200, { serverName: "Thuisserver", customUrl: "", onboardingDone: true, ratingCountry: "US" }];
+    routes["GET /settings"] = () => [200, { serverName: "Home server", customUrl: "", onboardingDone: true, ratingCountry: "US" }];
     routes["GET /rating-systems"] = () => [200, [us]];
     routes["GET /items/99"] = () => [200, { ...unrated[0], id: 99, rating: 12, ratingSource: "manual", status: "ok" }];
     start("/admin/libraries?item=99");
@@ -717,12 +717,12 @@ describe("Libraries unsaved changes", () => {
     const films = await screen.findByRole("region", { name: "Movies (films)" });
     fireEvent.click(within(films).getByRole("button", { name: "Edit" }));
     const dialog = await screen.findByRole("dialog", { name: "Edit library" });
-    fireEvent.input(within(dialog).getByRole("textbox", { name: "Folder" }), { target: { value: "/media/andere" } });
+    fireEvent.input(within(dialog).getByRole("textbox", { name: "Folder" }), { target: { value: "/media/other" } });
     fireEvent.keyDown(dialog, { key: "Escape" });
     const ask = await screen.findByRole("dialog", { name: "Discard changes?" });
     fireEvent.click(within(ask).getByRole("button", { name: "Keep editing" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Discard changes?" })).toBeNull());
-    expect((within(dialog).getByRole("textbox", { name: "Folder" }) as HTMLInputElement).value).toBe("/media/andere");
+    expect((within(dialog).getByRole("textbox", { name: "Folder" }) as HTMLInputElement).value).toBe("/media/other");
   });
 
   it("Escape in the folder picker closes only the picker, and Use this folder keeps an unchanged path", async () => {
@@ -813,8 +813,8 @@ describe("fetchPages", () => {
 
 describe("Add library: households", () => {
   const households = [
-    { id: 1, name: "Thuis", profileCount: 1, deviceCount: 1, libraryIds: [1, 2, 3] },
-    { id: 2, name: "Oma", profileCount: 1, deviceCount: 0, libraryIds: [] },
+    { id: 1, name: "Home", profileCount: 1, deviceCount: 1, libraryIds: [1, 2, 3] },
+    { id: 2, name: "Grandma", profileCount: 1, deviceCount: 0, libraryIds: [] },
   ];
 
   async function openAdd(): Promise<HTMLElement> {
@@ -828,10 +828,10 @@ describe("Add library: households", () => {
     routes["POST /libraries"] = () => [201, { id: 4, kind: "movies", path: "/media/more", itemCount: 0, scanning: false, progress: null, lastScanAt: null, lastScanResult: null }];
     routes["POST /libraries/4/scan"] = () => [204];
     const dialog = await openAdd();
-    const oma = (await within(dialog).findByRole("checkbox", { name: "Oma" })) as HTMLInputElement;
-    expect((within(dialog).getByRole("checkbox", { name: "Thuis" }) as HTMLInputElement).checked).toBe(true);
-    expect(oma.checked).toBe(true);
-    fireEvent.click(oma);
+    const grandma = (await within(dialog).findByRole("checkbox", { name: "Grandma" })) as HTMLInputElement;
+    expect((within(dialog).getByRole("checkbox", { name: "Home" }) as HTMLInputElement).checked).toBe(true);
+    expect(grandma.checked).toBe(true);
+    fireEvent.click(grandma);
     fireEvent.input(within(dialog).getByLabelText("Folder"), { target: { value: "/media/more" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Add and scan" }));
     await waitFor(() => expect(bodies["POST /libraries"]).toEqual({ kind: "movies", path: "/media/more", householdIds: [1] }));
