@@ -127,6 +127,17 @@ describe("devices", () => {
     );
   });
 
+  it("a failing household fetch keeps the device list and shows an error by the lock", async () => {
+    const s = server([{ ...living, canLock: true }]);
+    const base = s.handler;
+    s.handler = (c: Call) => (c.path === "/api/v1/web/household" ? json(500, { code: "internal_error" }) : base(c));
+    mountApp("/account/apparaten", s.handler, { ...stored, canManage: true });
+    expect(await screen.findByText("Philips OLED woonkamer")).toBeTruthy();
+    expect((await screen.findByRole("alert")).textContent).toContain("Your server ran into a problem");
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.getByRole("button", { name: "Unpair Philips OLED woonkamer" })).toBeTruthy();
+  });
+
   it("opens without a chosen profile", async () => {
     const s = server([living]);
     mountApp("/account/apparaten", s.handler, { profiles: [anna, bob] });

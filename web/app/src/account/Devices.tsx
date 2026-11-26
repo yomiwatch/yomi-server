@@ -92,7 +92,10 @@ export default function Devices(): JSX.Element {
                         <span class="device-name">{d.name}</span>
                         <span class="device-info">{info(d)}</span>
                       </div>
-                      <Show when={d.canLock && household()}>
+                      <Show when={d.canLock && household.error}>
+                        <ErrorText message={failureText(household.error)} />
+                      </Show>
+                      <Show when={d.canLock && household.state === "ready" && household()}>
                         {(h) => (
                           <select
                             class="input device-lock"
