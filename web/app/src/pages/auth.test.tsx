@@ -74,9 +74,11 @@ function mount(path: string) {
   render(() => <App session={session} />);
 }
 
-async function logIn(user: ReturnType<typeof userEvent.setup>, password = "geheim12") {
+async function logIn(user: ReturnType<typeof userEvent.setup>, password = "geheim12", stay = false) {
   await user.type(await screen.findByLabelText("Username"), "familie");
   await user.type(screen.getByLabelText("Password"), password);
+  const box = screen.getByLabelText("Stay signed in on this device") as HTMLInputElement;
+  if (box.checked !== stay) await user.click(box);
   await user.click(screen.getByRole("button", { name: "Sign in" }));
 }
 
@@ -102,6 +104,18 @@ describe("sign-in, profiles and PIN", () => {
       password: "geheim12",
       staySignedIn: false,
     });
+  });
+
+  it("keeps 'stay signed in' checked by default and sends it", async () => {
+    const calls = stubServer({ profiles: [anna, bob] });
+    mount("/inloggen");
+    const user = userEvent.setup();
+    expect(((await screen.findByLabelText("Stay signed in on this device")) as HTMLInputElement).checked).toBe(true);
+    await user.type(screen.getByLabelText("Username"), "familie");
+    await user.type(screen.getByLabelText("Password"), "geheim12");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    await screen.findByRole("heading", { name: "Who's watching?" });
+    expect((calls.find((c) => c.path === "/api/v1/web/login")?.body as { staySignedIn: boolean }).staySignedIn).toBe(true);
   });
 
   it("shows the error for wrong credentials and stays", async () => {

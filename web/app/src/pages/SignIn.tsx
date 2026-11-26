@@ -11,7 +11,7 @@ export default function SignIn(): JSX.Element {
   const [server] = createResource(() => session.web.serverName().then((s) => s.name, () => ""));
   const [username, setUsername] = createSignal("");
   const [password, setPassword] = createSignal("");
-  const [stay, setStay] = createSignal(false);
+  const [stay, setStay] = createSignal(true);
   const [error, setError] = createSignal<string | null>(null);
   const [busy, setBusy] = createSignal(false);
 
