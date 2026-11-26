@@ -264,7 +264,8 @@ still works: sign in with the username `admin` and your old password. You can th
 your own account under Administrators (`POST /admins`), sign in with it and delete `admin`
 afterwards (`DELETE /admins/{id}`).
 
-Age ratings keep using the Dutch Kijkwijzer (rating country `NL`); choose another country
+Age ratings keep using the Dutch Kijkwijzer: the upgrade stores rating country `NL` (and
+metadata language `nl-NL`) for a server that has no choice stored; choose another country
 under Settings (see [Age ratings](#age-ratings)). Because a US certification is now
 converted to the stricter Kijkwijzer age (for example PG-13 becomes 14 instead of 12), the
 first start after the upgrade looks up the ratings of all matched titles once more in the
@@ -615,8 +616,8 @@ language of the admin screen, which each browser keeps for itself (*My account*)
 language and an ISO 3166-1 country, such as `nl-NL`, `en-US`, `de-DE`, `fr-FR` or
 `pt-BR`; the admin screen offers a list of common ones. At the first start the setup
 page suggests one from the browser's languages (`metadataLanguage` in `POST /setup`;
-without it Dutch → `nl-NL`, otherwise `en-US`); servers from before the setting use
-`nl-NL`.
+without it Dutch → `nl-NL`, otherwise `en-US`); servers set up before the setting
+keep `nl-NL` (stored on upgrade). Without a stored language `en-US` applies.
 
 English (`en-US`) is the fallback: a title, overview, or season or episode name that TMDB
 does not have in the chosen language is taken from `en-US` (no second request when the
@@ -647,9 +648,10 @@ later): at startup, after the next TMDB matching (scan) and when a TMDB key is s
 The server has one **rating country** (`ratingCountry` in the settings). It decides whose
 certifications are taken from TMDB and which labels the admin screen shows. At the first
 start the setup page suggests one from the browser's languages (`ratingCountry` in `POST
-/setup`; without it Dutch → `NL`, otherwise `US`); servers from
-before rating countries use `NL`. Every system maps its labels to an age, and titles and
-profiles store that age, so stored ratings and limits stay valid when the country changes.
+/setup`; without it Dutch → `NL`, otherwise `US`); servers set up before rating countries
+keep `NL` (stored on upgrade). Without a stored country `US` applies. Every system maps
+its labels to an age, and titles and profiles store that age, so stored ratings and limits
+stay valid when the country changes.
 `GET /admin/api/v1/rating-systems` lists the systems:
 
 | Country | System | Labels → age |
@@ -973,7 +975,7 @@ internal_error`.
 | `DELETE /devices/{id}` | | `204` | remove a TV (an unknown id, or a browser, is left alone) |
 | `GET /devices/{id}/failures` | | `200 [{signature, count, lastFailedAt, active}]` | playback failures **Errors:** `404 device_not_found` |
 | `DELETE /devices/{id}/failures` | | `204` | clear a device's failures **Errors:** `404 device_not_found` |
-| `GET /settings` | | `200 {serverName, hasOwnTmdbKey, tmdbKeySource, customUrl, customUrlEffective, customUrlSource, customUrlRejected, addressMode, hardwareMode, maxTranscodes, maxTranscodesSource, transcodeDir, onboardingDone, ratingCountry, metadataLanguage}` | settings; `metadataLanguage` is the TMDB language of titles and overviews (default `nl-NL`, see [Metadata language](#metadata-language)); `ratingCountry` is a country of `GET /rating-systems` (default `NL`); `onboardingDone` as in `GET /setup`; `tmdbKeySource` is `own`, `connect`, `builtin` or `""`; `customUrl` is the stored setting, `customUrlEffective` the custom URL in use (`""` if none) and `customUrlSource` where that came from: `env` (`YOMI_CUSTOM_URL`, wins), `setting` or `""`; `customUrlRejected` is `true` when the stored `customUrl` was rejected as invalid at startup and has not been changed since; `addressMode` is how TVs reach the server: `unset` (not set up: no Yomi Connect, no certificate, TV port closed), `connect` (Yomi Connect) or `custom` (own address; always with `YOMI_CUSTOM_URL`); `hardwareMode` is `auto` or `cpu`; `maxTranscodesSource` is `setting`, `env` or `default`; `transcodeDir` is read-only |
+| `GET /settings` | | `200 {serverName, hasOwnTmdbKey, tmdbKeySource, customUrl, customUrlEffective, customUrlSource, customUrlRejected, addressMode, hardwareMode, maxTranscodes, maxTranscodesSource, transcodeDir, onboardingDone, ratingCountry, metadataLanguage}` | settings; `metadataLanguage` is the TMDB language of titles and overviews (stored at setup, default `en-US`, see [Metadata language](#metadata-language)); `ratingCountry` is a country of `GET /rating-systems` (stored at setup, default `US`); `onboardingDone` as in `GET /setup`; `tmdbKeySource` is `own`, `connect`, `builtin` or `""`; `customUrl` is the stored setting, `customUrlEffective` the custom URL in use (`""` if none) and `customUrlSource` where that came from: `env` (`YOMI_CUSTOM_URL`, wins), `setting` or `""`; `customUrlRejected` is `true` when the stored `customUrl` was rejected as invalid at startup and has not been changed since; `addressMode` is how TVs reach the server: `unset` (not set up: no Yomi Connect, no certificate, TV port closed), `connect` (Yomi Connect) or `custom` (own address; always with `YOMI_CUSTOM_URL`); `hardwareMode` is `auto` or `cpu`; `maxTranscodesSource` is `setting`, `env` or `default`; `transcodeDir` is read-only |
 | `PUT /settings` | any of `{serverName, tmdbKey, customUrl, addressMode, hardwareMode, maxTranscodes, uploadMbps, onboardingDone, ratingCountry, metadataLanguage}` | `200` (as `GET /settings`) | change settings; absent fields stay; `maxTranscodes` is 1 to 8 (`null` clears it); `uploadMbps` is the home upload speed in Mbit/s, a whole number from 1 to 10000 (`0` or `null` clears it; `GET` returns `0` while it is not set, and then there is no server budget); `onboardingDone` is `true` or `false`; a changed `addressMode` (or `customUrl` while the mode is `custom`) takes effect right away: Yomi Connect and the TV port start or stop in the background, see `connect.state` in `GET /status`; `custom` needs a valid `customUrl` (sent along, or stored); with `YOMI_CUSTOM_URL` the change is stored but not applied; a new `ratingCountry` (case-insensitive) looks up all TMDB ratings again in the background (see [Age ratings](#age-ratings)); a new `metadataLanguage` (`xx-YY`, e.g. `de-DE`) fetches all titles and overviews again in the background (see [Metadata language](#metadata-language)) **Errors:** `400 invalid_server_name`, `400 invalid_tmdb_key`, `400 invalid_custom_url`, `400 invalid_address_mode`, `409 tv_port_in_use`, `400 invalid_hardware_mode`, `400 invalid_max_transcodes`, `400 invalid_upload_speed`, `400 invalid_rating_country`, `400 invalid_metadata_language` |
 | `GET /internet` | | `200 {available, reason, enabled, port, suggestedPort, internalPort, lanIp, publicIp, hostname, webUrl, active, lastError, publicCheck, openInvitations, openPasswordLinks}` | internet access (see [Reachable over the internet](#reachable-over-the-internet)); `available` is `false` with a `reason`: `custom` (own address), `unset` (no address), `connect_unsupported` (Yomi Connect gave no LAN name: an older Connect) or `connect_not_ready` (no address set at Yomi Connect yet); `port` is the external port (`0`: off), `suggestedPort` and `internalPort` the TV port, `lanIp` the address the router forwards to; `active` is `true` once Yomi Connect points the name at `publicIp`; `lastError` is Yomi Connect's code for the last failed update (e.g. `no_public_ip` or `server_blocked`, `""` after a success); `publicCheck` is Yomi Connect's check that this server answers on the public address (`ok`, or `refused`, `timeout`, `no_tls`, `wrong_certificate`, `no_proof`, `rate_limited`: the name then still points at the LAN address; `""` from an older Yomi Connect or while off); `webUrl` is the address links start with; `openInvitations` and `openPasswordLinks` count the links that still work, which must be shared again when another port changes `webUrl` |
 | `PUT /internet` | `{enabled, port}` | `200` (as `GET /internet`) | turn internet access on with the external `port` (1 to 65535, not the admin port), or off (`enabled: false`); Yomi Connect is updated right away, its failures show in `lastError` and are retried in the background **Errors:** `409 internet_unavailable` (with `reason`, as in `GET /internet`), `400 invalid_internet_port` |

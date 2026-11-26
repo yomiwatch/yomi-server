@@ -70,7 +70,8 @@ func TestSortTitle(t *testing.T) {
 		{"pt-BR", "O Auto da Compadecida", "auto da compadecida"},
 		{"pt-PT", "Os Maias", "maias"},
 		{"ja-JP", "The Ring", "ring"},
-		{"", "De Avonden", "avonden"}, // no language: the default (Dutch)
+		{"", "De Avonden", "de avonden"}, // no language: the default (English)
+		{"", "The Matrix", "matrix"},
 	} {
 		if got := SortTitle(c.in, c.lang); got != c.want {
 			t.Errorf("SortTitle(%q, %q) = %q, want %q", c.in, c.lang, got, c.want)

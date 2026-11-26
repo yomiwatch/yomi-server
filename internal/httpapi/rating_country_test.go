@@ -64,12 +64,13 @@ func (e *env) ratingCountry() string {
 func TestRatingCountrySetting(t *testing.T) {
 	e := newEnv(t)
 	e.setupAdmin()
-	// An install from before rating countries has none stored: NL.
+	// None stored (setup stores one; servers set up before rating countries
+	// got NL stored by migration v14): the default, US.
 	e.db.Exec(`DELETE FROM settings WHERE key = 'rating_country'`)
-	if c := e.ratingCountry(); c != "NL" {
+	if c := e.ratingCountry(); c != "US" {
 		t.Fatalf("default ratingCountry %q", c)
 	}
-	if c := e.api.RatingCountry(); c != "NL" {
+	if c := e.api.RatingCountry(); c != "US" {
 		t.Fatalf("RatingCountry() = %q", c)
 	}
 	for _, bad := range []any{"SE", "", "NLD", 12, nil} {

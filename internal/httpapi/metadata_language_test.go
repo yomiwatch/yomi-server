@@ -30,12 +30,14 @@ func (e *env) metadataMarker() string {
 func TestMetadataLanguageSetting(t *testing.T) {
 	e := newEnv(t)
 	e.setupAdmin()
-	// An install from before the setting has none stored: Dutch, as before.
+	// None stored (setup stores one; servers set up before the setting got
+	// nl-NL stored by migration v14): the default, en-US.
 	e.db.Exec(`DELETE FROM settings WHERE key = 'metadata_language'`)
-	if l := e.metadataLanguage(); l != "nl-NL" {
+	e.api.forgetMetadataLanguage()
+	if l := e.metadataLanguage(); l != "en-US" {
 		t.Fatalf("default metadataLanguage %q", l)
 	}
-	if l := e.api.MetadataLanguage(); l != "nl-NL" {
+	if l := e.api.MetadataLanguage(); l != "en-US" {
 		t.Fatalf("MetadataLanguage() = %q", l)
 	}
 	for _, bad := range []any{"nl", "", "NL-nl", "nl_NL", "deu-DE", 12} {

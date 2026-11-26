@@ -129,10 +129,15 @@ func (s *imgServer) requested() []string {
 	return append([]string(nil), s.paths...)
 }
 
+// newTestClient is a client of the fake TMDB with metadata language nl-NL,
+// which the fixtures are written for (Dutch titles, English fallback);
+// language_test.go covers the default.
 func newTestClient(f *fakeTMDB, img *imgServer) *Client {
 	imgBase := "http://unused"
 	if img != nil {
 		imgBase = img.srv.URL
 	}
-	return New(func() string { return testKey }, f.srv.URL, imgBase)
+	c := New(func() string { return testKey }, f.srv.URL, imgBase)
+	c.SetLanguage(func() string { return "nl-NL" })
+	return c
 }

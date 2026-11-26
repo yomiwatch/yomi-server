@@ -834,3 +834,109 @@ func TestMigrationV13(t *testing.T) {
 		t.Fatalf("confirmed_until = %d, %v; want 0 (not confirmed)", until, err)
 	}
 }
+
+// settingsOf returns the metadata language and rating country as stored
+// ("-": not stored).
+func settingsOf(t *testing.T, d *sql.DB) (lang, country string) {
+	t.Helper()
+	get := func(key string) string {
+		v := "-"
+		if err := d.QueryRow(`SELECT value FROM settings WHERE key = ?`, key).Scan(&v); err != nil && err != sql.ErrNoRows {
+			t.Fatal(err)
+		}
+		return v
+	}
+	return get("metadata_language"), get("rating_country")
+}
+
+func TestMigrationV14SetUpServerKeepsDutch(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "yomi.db")
+	old := openAt(t, path, 13)
+	if _, err := old.Exec(`INSERT INTO admins(username,password_hash,created_at) VALUES('admin','x',1)`); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	d, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if lang, country := settingsOf(t, d); lang != "nl-NL" || country != "NL" {
+		t.Fatalf("set-up server: %s, %s; want nl-NL, NL", lang, country)
+	}
+}
+
+func TestMigrationV14KeepsStoredChoice(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "yomi.db")
+	old := openAt(t, path, 13)
+	for _, s := range []string{
+		`INSERT INTO admins(username,password_hash,created_at) VALUES('admin','x',1)`,
+		`INSERT INTO settings(key,value) VALUES('metadata_language','de-DE')`,
+		`INSERT INTO settings(key,value) VALUES('rating_country','US')`,
+	} {
+		if _, err := old.Exec(s); err != nil {
+			t.Fatalf("%s: %v", s, err)
+		}
+	}
+	old.Close()
+	d, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if lang, country := settingsOf(t, d); lang != "de-DE" || country != "US" {
+		t.Fatalf("stored choice: %s, %s; want de-DE, US", lang, country)
+	}
+}
+
+// An install from before version 5 with an admin password becomes a
+// set-up server (v5) and keeps Dutch; one without a password is not set
+// up yet and gets nothing (setup stores both settings).
+func TestMigrationV14FromV4(t *testing.T) {
+	for _, c := range []struct {
+		password, lang, country string
+	}{{"hash", "nl-NL", "NL"}, {"", "-", "-"}} {
+		path := filepath.Join(t.TempDir(), "yomi.db")
+		old := openAt(t, path, 4)
+		if _, err := old.Exec(`INSERT INTO settings(key,value) VALUES('admin_password',?)`, c.password); err != nil {
+			t.Fatal(err)
+		}
+		old.Close()
+		d, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if lang, country := settingsOf(t, d); lang != c.lang || country != c.country {
+			t.Errorf("password %q: %s, %s; want %s, %s", c.password, lang, country, c.lang, c.country)
+		}
+		d.Close()
+	}
+}
+
+func TestMigrationV14NotSetUp(t *testing.T) {
+	// A fresh database, and an existing one whose setup is still pending
+	// (no administrator), even with libraries: setup stores the choice.
+	d, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if lang, country := settingsOf(t, d); lang != "-" || country != "-" {
+		t.Fatalf("fresh install: %s, %s; want nothing stored", lang, country)
+	}
+
+	path := filepath.Join(t.TempDir(), "yomi.db")
+	old := openAt(t, path, 13)
+	if _, err := old.Exec(`INSERT INTO libraries(kind,path) VALUES('movies','/media/movies')`); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	d2, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d2.Close()
+	if lang, country := settingsOf(t, d2); lang != "-" || country != "-" {
+		t.Fatalf("not set up: %s, %s; want nothing stored", lang, country)
+	}
+}

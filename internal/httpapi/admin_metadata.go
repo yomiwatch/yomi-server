@@ -19,7 +19,7 @@ const (
 )
 
 // MetadataLanguage returns the metadata language: the stored setting, else
-// tmdb.DefaultLanguage (installs from before the setting). tmdb.Client
+// tmdb.DefaultLanguage (none stored; see db migration v14). tmdb.Client
 // reads it through SetLanguage, for every lookup, so it is read from the
 // database once and cached; storing it (PUT /settings, POST /setup) calls
 // forgetMetadataLanguage.

@@ -82,9 +82,15 @@ var schemaV12 string
 //go:embed schema_v13.sql
 var schemaV13 string
 
+// schemaV14: nl-NL and NL stored for set-up servers without a metadata
+// language or rating country (the fallbacks become en-US and US).
+//
+//go:embed schema_v14.sql
+var schemaV14 string
+
 // migrations[i] takes the schema from version i to version i+1.
 // Append new migrations at the end; never change existing ones.
-var migrations = []string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5, schemaV6, schemaV7, schemaV8, schemaV9, schemaV10, schemaV11, schemaV12, schemaV13}
+var migrations = []string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5, schemaV6, schemaV7, schemaV8, schemaV9, schemaV10, schemaV11, schemaV12, schemaV13, schemaV14}
 
 // Open opens (and migrates) the database at path. ":memory:" gives an
 // in-memory database. The returned handle is the only writer: it has one

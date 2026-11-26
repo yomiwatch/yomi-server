@@ -26,8 +26,9 @@ type RatingSystem struct {
 }
 
 // DefaultRatingCountry is the rating country of servers that have not
-// chosen one (also after an upgrade).
-const DefaultRatingCountry = "NL"
+// stored one. Setup stores one; servers set up before the setting got NL
+// stored by a database migration (version 14).
+const DefaultRatingCountry = "US"
 
 // fallbackRatingCountry is used when TMDB has no certification for the
 // selected country; its ages are converted to the selected system.

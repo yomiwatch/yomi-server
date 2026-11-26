@@ -1,6 +1,6 @@
 // Package tmdb talks to The Movie Database (API v3) and enriches items in
 // the database with titles, overviews and images. Metadata is fetched in
-// the metadata language (see Client.SetLanguage; Dutch, nl-NL, by
+// the metadata language (see Client.SetLanguage; English, en-US, by
 // default), with English (en-US) as fallback for missing titles and
 // overviews.
 package tmdb
@@ -25,8 +25,9 @@ const (
 	DefaultImageBaseURL = "https://image.tmdb.org/t/p"
 
 	// DefaultLanguage is the metadata language of servers that have not
-	// chosen one (also after an upgrade).
-	DefaultLanguage = "nl-NL"
+	// stored one. Setup stores one; servers set up before the setting
+	// got nl-NL stored by a database migration (version 14).
+	DefaultLanguage = "en-US"
 	// FallbackLanguage fills in titles and overviews that are missing in
 	// the metadata language.
 	FallbackLanguage = "en-US"

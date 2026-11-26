@@ -16,20 +16,20 @@ func TestValidLanguage(t *testing.T) {
 	}
 }
 
-// Without SetLanguage, or with an invalid language, metadata is Dutch.
+// Without SetLanguage, or with an invalid language, metadata is English.
 func TestClientDefaultLanguage(t *testing.T) {
 	f := newFakeTMDB(t)
 	f.set("/search/movie", "", map[string]any{"results": []any{}})
-	c := newTestClient(f, nil)
-	if got := c.Language(); got != DefaultLanguage || DefaultLanguage != "nl-NL" {
-		t.Fatalf("Language() = %q, want nl-NL", got)
+	c := New(func() string { return testKey }, f.srv.URL, "http://unused")
+	if got := c.Language(); got != DefaultLanguage || DefaultLanguage != "en-US" {
+		t.Fatalf("Language() = %q, want en-US", got)
 	}
 	c.SetLanguage(func() string { return "bogus" })
 	if _, err := c.SearchMovie(context.Background(), "X", 0); err != nil {
 		t.Fatal(err)
 	}
-	if q := f.last("/search/movie").URL.Query(); q.Get("language") != "nl-NL" {
-		t.Fatalf("language %q, want nl-NL", q.Get("language"))
+	if q := f.last("/search/movie").URL.Query(); q.Get("language") != "en-US" {
+		t.Fatalf("language %q, want en-US", q.Get("language"))
 	}
 }
 

@@ -42,6 +42,9 @@ func newMenv(t *testing.T) *menv {
 	img := newImgServer(t)
 	store := images.New(t.TempDir())
 	m := NewMatcher(d, newTestClient(f, img), store)
+	// The fixtures use Kijkwijzer certifications;
+	// TestMatcherDefaultRatingCountry covers the default.
+	m.SetRatingCountry(func() string { return "NL" })
 	return &menv{t: t, db: d, fake: f, img: img, store: store, lib: lib, m: m}
 }
 
@@ -876,5 +879,22 @@ func TestRefetchRatingsTimeoutIsTransient(t *testing.T) {
 	}
 	if r, _ := e.rating(ids[1]); r != 16 {
 		t.Fatalf("next item rating %d, want 16", r)
+	}
+}
+
+// Without SetRatingCountry, or with an unsupported country, the rating
+// country is the default: US.
+func TestMatcherDefaultRatingCountry(t *testing.T) {
+	m := NewMatcher(nil, nil, nil)
+	if got := m.ratingCountry(); got != DefaultRatingCountry || DefaultRatingCountry != "US" {
+		t.Fatalf("ratingCountry() = %q, want US", got)
+	}
+	m.SetRatingCountry(func() string { return "XX" })
+	if got := m.ratingCountry(); got != "US" {
+		t.Fatalf("unsupported country: %q, want US", got)
+	}
+	m.SetRatingCountry(func() string { return "NL" })
+	if got := m.ratingCountry(); got != "NL" {
+		t.Fatalf("NL: %q", got)
 	}
 }
