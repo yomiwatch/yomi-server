@@ -227,6 +227,28 @@ describe("createWebSession", () => {
     expect(web.me).toHaveBeenCalledTimes(1);
   });
 
+  it("refreshProfiles reloads the server's profiles and keeps the status", async () => {
+    const { s, tv } = setup({ profiles: [] });
+    await s.start();
+    expect(s.status()).toBe("chooseProfile");
+    tv.server.mockResolvedValueOnce({ name: "Yomi", version: "1", profiles: [anna, bob] });
+    await s.refreshProfiles();
+    expect(s.server()?.profiles).toEqual([anna, bob]);
+    expect(s.status()).toBe("chooseProfile");
+  });
+
+  it("refreshProfiles signs out on unauthorized and otherwise keeps the old list", async () => {
+    const { s, tv } = setup();
+    await s.start();
+    tv.server.mockRejectedValueOnce(new ApiError(500, "internal_error"));
+    await s.refreshProfiles();
+    expect(s.server()?.profiles).toEqual([anna, bob]);
+    expect(s.status()).toBe("chooseProfile");
+    tv.server.mockRejectedValueOnce(unauthorized());
+    await s.refreshProfiles();
+    expect(s.status()).toBe("signedOut");
+  });
+
   it("invalid_credentials is not a sign-out", async () => {
     const { s } = setup();
     await s.start();

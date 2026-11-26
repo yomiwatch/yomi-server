@@ -44,7 +44,6 @@ export default function Profiles(): JSX.Element {
                   <button
                     type="button"
                     class="profile"
-                    aria-label={p.hasPin ? t("profiles.withPin", { name: p.name }) : p.name}
                     onClick={() => void pick(p)}
                   >
                     <span class="profile-avatar">
@@ -58,7 +57,13 @@ export default function Profiles(): JSX.Element {
                         </span>
                       </Show>
                     </span>
-                    <span class="profile-name">{p.name}</span>
+                    {/* Named by its content, not aria-label: a label that differs from the visible text (the avatar's letter) fails WCAG 2.5.3. */}
+                    <Show when={p.hasPin} fallback={<span class="profile-name">{p.name}</span>}>
+                      <span class="profile-name" aria-hidden="true">
+                        {p.name}
+                      </span>
+                      <span class="sr-only">{t("profiles.withPin", { name: p.name })}</span>
+                    </Show>
                   </button>
                 </li>
               )}

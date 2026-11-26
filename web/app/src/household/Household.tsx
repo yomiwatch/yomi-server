@@ -54,6 +54,11 @@ function HouseholdPage(): JSX.Element {
   const [problem, setProblem] = createSignal<string | null>(null);
   const close = () => setDialog(null);
   const reload = () => void refetch();
+  // The profile choice shows the session's list: refresh that too.
+  const profilesChanged = () => {
+    reload();
+    void session.refreshProfiles();
+  };
 
   function userLine(u: ManagedUser, h: ManagedHousehold): string {
     if (u.canManage) return u.self ? t("hh.bindYou") : t("hh.bindManager");
@@ -182,7 +187,7 @@ function HouseholdPage(): JSX.Element {
             <Show when={dialog()}>
               {(d) => {
                 const x = d();
-                if (x.kind === "profile") return <ProfileDialog profile={x.profile} ages={h().ages} onChanged={reload} onClose={close} />;
+                if (x.kind === "profile") return <ProfileDialog profile={x.profile} ages={h().ages} onChanged={profilesChanged} onClose={close} />;
                 if (x.kind === "user") return <UserDialog user={x.user} household={h()} onChanged={reload} onClose={close} />;
                 if (x.kind === "invite") return <InviteDialog household={h()} onChanged={reload} onClose={close} />;
                 if (x.kind === "revoke") {

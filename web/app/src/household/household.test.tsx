@@ -46,8 +46,8 @@ function server(extra: Handler = () => undefined, data: ManagedHousehold = base)
 
 function open(extra?: Handler, data?: ManagedHousehold) {
   const s = server(extra, data);
-  mountApp("/account/huishouden", s.handler, { ...stored, canManage: true });
-  return s;
+  const all = mountApp("/account/huishouden", s.handler, { ...stored, canManage: true });
+  return { ...s, all };
 }
 
 // The account side also shows the signed-in username, so look for the list row.
@@ -87,6 +87,8 @@ describe("household", () => {
     await waitFor(() => expect(s.calls.find((c) => c.method === "POST")?.body).toEqual({ name: "Nina", color: "blue", pin: "1234", maxAge: 12 }));
     expect(s.calls.find((c) => c.method === "POST")?.path).toBe("/api/v1/web/household/profiles");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    // The profile choice learns of the new profile without a reload.
+    await waitFor(() => expect(s.all.filter((c) => c.path === "/api/v1/server")).toHaveLength(2));
   });
 
   it("delete confirmation lists the users and TVs that go with the profile", async () => {

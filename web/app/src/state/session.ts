@@ -45,6 +45,11 @@ export interface WebSession {
   enterPin(pin: string): Promise<void>;
   /** Drops the profile session: status "chooseProfile". */
   switchProfile(): void;
+  /**
+   * Reloads the server's profiles (after the household's manager changed
+   * them). A failure keeps the old list; unauthorized signs out.
+   */
+  refreshProfiles(): Promise<void>;
   /** Routes a failed request by code; true when it changed the status. */
   handleAuthError(e: unknown): boolean;
 }
@@ -264,6 +269,15 @@ export function createWebSession(deps: SessionDeps): WebSession {
     switchProfile() {
       dropProfile();
       setStatus("chooseProfile");
+    },
+    async refreshProfiles() {
+      const mine = run;
+      try {
+        const info = await tv.server();
+        if (mine === run) setServer(info);
+      } catch (e) {
+        if (mine === run) handleAuthError(e);
+      }
     },
   };
 }
