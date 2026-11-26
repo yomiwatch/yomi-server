@@ -1,11 +1,17 @@
 /// <reference types="vitest/config" />
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import solid from "vite-plugin-solid";
 
+// Code shared with web/app (the QR generator).
+const sharedDir = fileURLToPath(new URL("../shared", import.meta.url));
+
 export default defineConfig({
   plugins: [solid()],
+  resolve: { alias: { "@shared": sharedDir } },
   base: "/admin/",
   server: {
+    fs: { allow: [".", sharedDir] },
     proxy: {
       "/admin/api": "http://127.0.0.1:8097",
     },

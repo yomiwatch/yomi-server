@@ -8,6 +8,7 @@ import { errorText, t } from "./i18n";
 import AccountLayout from "./account/AccountLayout";
 import Devices from "./account/Devices";
 import Password from "./account/Password";
+import Household from "./household/Household";
 import Detail from "./browse/Detail";
 import Favorites from "./browse/Favorites";
 import Grid from "./browse/Grid";
@@ -106,7 +107,7 @@ export function AppRouter(): JSX.Element {
       <Route path="/account" component={AccountLayout}>
         <Route path="/" component={() => null} />
         <Route path="/apparaten" component={Devices} />
-        <Route path="/huishouden" component={placeholder("huishouden")} />
+        <Route path="/huishouden" component={Household} />
         <Route path="/wachtwoord" component={Password} />
       </Route>
       <Route path="*" component={placeholder("niet-gevonden")} />

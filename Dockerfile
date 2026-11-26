@@ -19,6 +19,7 @@ WORKDIR /src/yomi-server/web/admin
 COPY yomi-server/web/admin/package.json yomi-server/web/admin/package-lock.json ./
 RUN npm ci
 COPY yomi-server/internal/apierr/codes.go /src/yomi-server/internal/apierr/codes.go
+COPY yomi-server/web/shared/ /src/yomi-server/web/shared/
 COPY yomi-server/web/admin/ ./
 RUN npm run build
 
@@ -31,6 +32,7 @@ COPY yomi-server/web/app/package.json yomi-server/web/app/package-lock.json ./
 RUN npm ci
 COPY yomi-server/internal/apierr/codes.go /src/yomi-server/internal/apierr/codes.go
 COPY yomi-tv/src/core/ /src/yomi-tv/src/core/
+COPY yomi-server/web/shared/ /src/yomi-server/web/shared/
 COPY yomi-server/web/app/ ./
 RUN npm run build
 

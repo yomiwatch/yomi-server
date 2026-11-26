@@ -18,6 +18,7 @@
     "baseUrl": ".",
     "paths": {
       "@core/*": ["../../../yomi-tv/src/core/*"],
+      "@shared/*": ["../shared/*"],
       "solid-js": ["./node_modules/solid-js"],
       "solid-js/*": ["./node_modules/solid-js/*"],
       "hls.js": ["./node_modules/hls.js"]
