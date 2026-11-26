@@ -67,6 +67,10 @@ type Connect interface {
 	LANHostname() string
 	// Internet is the state of internet access.
 	Internet() connect.InternetStatus
+	// Proof answers Yomi Connect's check of the public address: the
+	// signature with the registered key over the server id and nonce.
+	// Errors: connect.ErrNotRegistered, or an invalid nonce.
+	Proof(nonce string) (string, error)
 	// SetInternetPort turns internet access on with an external port, or
 	// off with 0.
 	SetInternetPort(ctx context.Context, port int) error
@@ -251,6 +255,7 @@ type API struct {
 	passwordLimit     *limiter // wrong current passwords per admin (PUT /me/password)
 	userPasswordLimit *limiter // wrong current passwords per user (PUT /web/me/password)
 	webLimit          *limiter // user login, accept and password-link per IP (/api/v1/web)
+	proofLimit        *limiter // GET /connect-proof per IP
 	admins            *admins.Store
 	users             *users.Store
 	events            *events.Log
@@ -349,6 +354,7 @@ func New(cfg Config) *API {
 		passwordLimit:     newWindowLimiter(passwordWindow),
 		userPasswordLimit: newLimiter(),
 		webLimit:          newLimiter(),
+		proofLimit:        newLimiter(),
 		admins:            cfg.Admins,
 		users:             cfg.Users,
 		events:            cfg.Events,

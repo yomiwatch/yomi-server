@@ -39,13 +39,14 @@ type fakeConnect struct {
 	configs   int
 	tmdbKey   string
 	claims    []string
-	taken     map[string]bool               // public keys (base64url) Connect already has: 409
-	rejected  int                           // signed requests refused with invalid_signature
-	hold      chan struct{}                 // when set, requests wait until it is closed
-	publicIP  string                        // answered as PublicIP when internet access is asked for
-	noPublic  bool                          // internet access asked for: 400 no_public_ip
-	legacy    bool                          // an older Connect: 204 without a body
-	addrFail  int                           // when set: address updates fail with that status (and addrCode)
+	taken     map[string]bool // public keys (base64url) Connect already has: 409
+	rejected  int             // signed requests refused with invalid_signature
+	hold      chan struct{}   // when set, requests wait until it is closed
+	publicIP  string          // answered as PublicIP when internet access is asked for
+	publicChk string          // answered as PublicCheck; not "" or "ok": no PublicIP
+	noPublic  bool            // internet access asked for: 400 no_public_ip
+	legacy    bool            // an older Connect: 204 without a body
+	addrFail  int             // when set: address updates fail with that status (and addrCode)
 	addrCode  string
 	reach     protocol.ReachabilityResponse // answered to POST .../reachability
 	reachFail int                           // when set: that status (with reachCode) instead
@@ -118,7 +119,10 @@ func (f *fakeConnect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		res := protocol.AddressResponse{Hostname: "srv1.s.yomi.watch", LANHostname: "lan.srv1.s.yomi.watch"}
 		if req.PublicPort > 0 {
-			res.PublicIP = f.publicIP
+			res.PublicIP, res.PublicCheck = f.publicIP, f.publicChk
+			if f.publicChk != "" && f.publicChk != protocol.PublicCheckOK {
+				res.PublicIP = ""
+			}
 		}
 		json.NewEncoder(w).Encode(res)
 	case r.Method == http.MethodPost && r.URL.Path == "/v1/servers/srv1/reachability":

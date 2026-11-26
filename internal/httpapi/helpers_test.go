@@ -197,7 +197,17 @@ type fakeConnect struct {
 	setErr     error
 	reach      connect.Reachability
 	reachErr   error
-	reachPorts []int // per CheckReachability call
+	reachPorts []int    // per CheckReachability call
+	proofs     []string // nonces per Proof call
+	proofErr   error
+}
+
+func (c *fakeConnect) Proof(nonce string) (string, error) {
+	c.proofs = append(c.proofs, nonce)
+	if c.proofErr != nil {
+		return "", c.proofErr
+	}
+	return "sig-" + nonce, nil
 }
 
 func (c *fakeConnect) LANHostname() string {

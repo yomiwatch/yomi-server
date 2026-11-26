@@ -24,6 +24,7 @@ const baseInternet: Internet = {
   webUrl: "https://abc.s.yomi.watch:8098",
   active: false,
   lastError: "",
+  publicCheck: "",
   openInvitations: 0,
   openPasswordLinks: 0,
 };
@@ -222,6 +223,40 @@ describe("InternetSection", () => {
       await screen.findByText(
         "Reachable at https://abc.s.yomi.watch:8098 (203.0.113.7), but Yomi Connect couldn't be reached for the last update. It tries again by itself.",
       ),
+    ).toBeTruthy();
+  });
+
+  it("says why Connect has not published the public address yet", async () => {
+    internet = { ...baseInternet, enabled: true, port: 9443, publicIp: "", publicCheck: "no_proof" };
+    await start();
+    expect(
+      await screen.findByText(
+        "On, but not reachable from the internet yet: Yomi Connect couldn't confirm that this server answers on port 9443 of your public address (the device that answers is not this server; check which device the router forwards the port to). Until then the address only works at home. It checks again by itself.",
+      ),
+    ).toBeTruthy();
+    cleanup();
+    internet = { ...baseInternet, enabled: true, port: 9443, publicIp: "", publicCheck: "something_new" };
+    await start();
+    expect(await screen.findByText(/^On, but not reachable from the internet yet: .*\(something went wrong \(something_new\)\)\./)).toBeTruthy();
+  });
+
+  it("says so in Dutch when the check failed", async () => {
+    setLang("nl");
+    internet = { ...baseInternet, enabled: true, port: 8098, publicIp: "", publicCheck: "refused" };
+    window.history.replaceState(null, "", "/admin/settings");
+    render(() => <App />);
+    expect(
+      await screen.findByText(
+        "Aan, maar nog niet bereikbaar via internet: Yomi Connect kon niet bevestigen dat deze server antwoordt op poort 8098 van je publieke adres (de poort is dicht; controleer het doorsturen van de poort in je router). Tot dan werkt het adres alleen thuis. Het wordt vanzelf opnieuw gecontroleerd.",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("names the abuse contact when Connect blocked the server", async () => {
+    internet = { ...baseInternet, enabled: true, port: 8098, publicIp: "", lastError: "server_blocked" };
+    await start();
+    expect(
+      await screen.findByText("On, but Yomi Connect says: this server has been blocked by Yomi Connect; contact abuse@yomi.watch."),
     ).toBeTruthy();
   });
 

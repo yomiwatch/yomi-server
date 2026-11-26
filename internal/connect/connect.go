@@ -101,6 +101,7 @@ type Service struct {
 	publicIP     string // as Connect last reported it
 	lanSupported bool   // Connect gave a LAN name on the last address update
 	internetErr  string // Connect's code for the last failed public update
+	publicCheck  string // Connect's check of the public address on the last update
 
 	// addrMu serialises address updates, so an older request (an earlier
 	// internet port) never reaches Connect after a newer one.
@@ -547,7 +548,7 @@ func (s *Service) forgetIfRemoved(cl *client.Client, err error) bool {
 	}
 	s.log.Warn("Yomi Connect no longer knows this server (registered without an address); registering again", "id", s.id)
 	s.id, s.cl, s.lastAddr, s.lastKey, s.rejected = "", nil, "", "", 0
-	s.lanSupported, s.active, s.publicIP = false, false, ""
+	s.lanSupported, s.active, s.publicIP, s.publicCheck = false, false, "", ""
 	return true
 }
 

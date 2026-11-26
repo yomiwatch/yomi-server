@@ -775,8 +775,11 @@ These cannot be automated: a real router, a real ISP line, real phones and DNS. 
   - The 6th wrong sign-in within a minute gives "too many attempts".
   - The response headers of `/` show HSTS, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`.
   - From a laptop at home: `https://lan.<id>.s.yomi.watch:8098/` redirects to the web address, and `https://lan.<id>.s.yomi.watch:8098/api/v1/web/server` gives `wrong_address`.
-- [ ] **Step 11: PSL**
-  - Check the status of the `s.yomi.watch` Public Suffix List request (yomi-connect README). Open it if it is not done.
+- [ ] **Step 11: PSL and abuse (priority, before launch)**
+  - Check the status of the `s.yomi.watch` Public Suffix List request (yomi-connect README). Open it if it is not done: the owner files it (set `PSL_TXT`, re-run `setup-vps.sh`, open the pull request).
+  - The owner creates the mailbox **abuse@yomi.watch** and watches it; Connect's README and its `server_blocked` error name it as the abuse contact.
+  - On the VPS, try the kill switch on a test server: `yomi-connect block <id> test` (see Connect's README, Operations) removes `<id>` and `lan.<id>` (`dig` answers NXDOMAIN) and the server's Settings show "blocked by Yomi Connect"; `yomi-connect unblock <id>` brings both names back at the LAN IP.
+  - With internet access on, Settings only says "Reachable at ..." once Connect verified the server on the public port; with the forwarding rule removed it says why it is not reachable from the internet, and `dig +short <id>.s.yomi.watch` gives the LAN IP.
 
 ---
 

@@ -508,6 +508,11 @@ export interface Internet {
   webUrl: string;
   active: boolean;
   lastError: string;
+  /** Yomi Connect's check that this server answers on the public address:
+   * "ok", or why the name still points at the LAN IP (refused, timeout,
+   * no_tls, wrong_certificate, no_proof, rate_limited); "" from an older
+   * Connect or while off. */
+  publicCheck: string;
   /** The links already given out; they start with webUrl. */
   openInvitations: number;
   openPasswordLinks: number;

@@ -26,6 +26,11 @@ type InternetStatus struct {
 	PublicIP     string // as Connect last confirmed it
 	LANSupported bool   // Connect gave a LAN name on the last address update
 	LastError    string // Connect's code for the last failed public update; "" after a success
+	// PublicCheck is Connect's check of the public address on the last
+	// update with internet access (protocol.PublicCheck*): "ok" once it
+	// confirmed this server answers there, else why the name still points
+	// at the LAN IP; "" from an older Connect (no check) or while off.
+	PublicCheck string
 }
 
 // Internet returns the state of internet access.
@@ -34,7 +39,7 @@ func (s *Service) Internet() InternetStatus {
 	defer s.mu.RUnlock()
 	return InternetStatus{
 		Port: s.internetPort, Active: s.active, PublicIP: s.publicIP,
-		LANSupported: s.lanSupported, LastError: s.internetErr,
+		LANSupported: s.lanSupported, LastError: s.internetErr, PublicCheck: s.publicCheck,
 	}
 }
 
@@ -111,6 +116,7 @@ func (s *Service) readInternetPort(ctx context.Context) (int, error) {
 func (s *Service) noteAddressResultLocked(res protocol.AddressResponse) {
 	s.lanSupported = res.LANHostname != ""
 	s.publicIP, s.active = res.PublicIP, res.PublicIP != ""
+	s.publicCheck = res.PublicCheck
 	s.internetErr = ""
 }
 
@@ -133,7 +139,7 @@ func (s *Service) noteInternetFailure(req protocol.AddressRequest, err error) {
 			s.internetErr = ce.Code
 		}
 		if refusesInternet(ce.Code) {
-			s.active, s.publicIP = false, ""
+			s.active, s.publicIP, s.publicCheck = false, "", ""
 		}
 	}
 }
@@ -144,8 +150,22 @@ func (s *Service) noteInternetFailure(req protocol.AddressRequest, err error) {
 func refusesInternet(code string) bool {
 	switch code {
 	case protocol.CodeNoPublicIP, protocol.CodeInvalidAddressRequest, protocol.CodeInvalidLANIP,
-		protocol.CodeInvalidPort, protocol.CodeInvalidSignature, protocol.CodeForbidden:
+		protocol.CodeInvalidPort, protocol.CodeInvalidSignature, protocol.CodeForbidden, protocol.CodeServerBlocked:
 		return true
 	}
 	return false
+}
+
+// Proof answers Connect's check of the public address (the proof route,
+// protocol.ProofPath): the signature with the key this server registered
+// over its id and Connect's nonce. It reveals nothing else. Errors:
+// ErrNotRegistered, or an invalid nonce.
+func (s *Service) Proof(nonce string) (string, error) {
+	s.mu.RLock()
+	priv, id := s.priv, s.id
+	s.mu.RUnlock()
+	if id == "" || priv == nil {
+		return "", ErrNotRegistered
+	}
+	return protocol.SignProof(priv, id, nonce)
 }

@@ -25,6 +25,7 @@ type internetResp struct {
 	WebURL            string `json:"webUrl"`
 	Active            bool   `json:"active"`
 	LastError         string `json:"lastError"`
+	PublicCheck       string `json:"publicCheck"`
 	OpenInvitations   int    `json:"openInvitations"`
 	OpenPasswordLinks int    `json:"openPasswordLinks"`
 }
@@ -279,5 +280,17 @@ func TestLeavingConnectModeSendsLANOnlyFirst(t *testing.T) {
 		if len(e.connect.setPorts) != 0 {
 			t.Fatalf("%v with internet off: SetInternetPort %v", next, e.connect.setPorts)
 		}
+	}
+}
+
+// Connect's check of the public address reaches the admin page.
+func TestInternetGetPublicCheck(t *testing.T) {
+	e := internetEnv(t)
+	e.connect.internet.PublicCheck = "no_proof"
+	if err := e.connect.SetInternetPort(context.Background(), 9443); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.getInternet(); got.PublicCheck != "no_proof" || got.Active {
+		t.Fatalf("%+v", got)
 	}
 }

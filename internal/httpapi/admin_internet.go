@@ -36,6 +36,10 @@ type internetJSON struct {
 	WebURL        string `json:"webUrl"`
 	Active        bool   `json:"active"`
 	LastError     string `json:"lastError"`
+	// PublicCheck is Yomi Connect's check that this server answers on the
+	// public address ("ok", or why the name still points at the LAN IP;
+	// "" from an older Connect or while off).
+	PublicCheck string `json:"publicCheck"`
 	// The links already given out; they start with WebURL, so they must be
 	// shared again when a port other than the TV port changes it.
 	OpenInvitations   int `json:"openInvitations"`
@@ -66,6 +70,7 @@ func (a *API) internetState(ctx context.Context) (internetJSON, error) {
 	if c := a.cfg.Connect; c != nil {
 		in := c.Internet()
 		s.Enabled, s.Port, s.Active, s.PublicIP, s.LastError = in.Port > 0, in.Port, in.Active, in.PublicIP, in.LastError
+		s.PublicCheck = in.PublicCheck
 		s.Hostname = c.Hostname()
 		if host, _, err := net.SplitHostPort(c.Status().Address); err == nil {
 			s.LANIP = host

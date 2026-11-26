@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yomiwatch/yomi-connect/protocol"
 	"github.com/yomiwatch/yomi-server/internal/apierr"
 	"github.com/yomiwatch/yomi-server/internal/auth"
 	"github.com/yomiwatch/yomi-server/internal/events"
@@ -49,6 +50,7 @@ func (a *API) apiHandler() http.Handler {
 	mux.Handle("GET /api/v1/server", dev(a.serverInfo))
 	mux.Handle("POST /api/v1/profiles/{id}/select", dev(a.selectProfile))
 	mux.Handle("PUT /api/v1/capabilities", dev(a.putCapabilities))
+	mux.HandleFunc("GET "+protocol.ProofPath, a.connectProof)
 
 	// Users on the web (see web_auth.go): open, JSON only, per-IP limits.
 	web := requireJSONForChanges

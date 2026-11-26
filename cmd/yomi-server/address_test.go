@@ -78,6 +78,7 @@ func (f *fakeService) SetInternetPort(ctx context.Context, port int) error {
 	f.mu.Unlock()
 	return nil
 }
+func (f *fakeService) Proof(nonce string) (string, error) { return "sig-" + nonce, nil }
 func (f *fakeService) CheckReachability(ctx context.Context, port int) (connect.Reachability, error) {
 	return connect.Reachability{Outside: connect.ReachOK, Loopback: connect.ReachOK}, nil
 }

@@ -265,7 +265,7 @@ func TestTransientFailureKeepsInternetActive(t *testing.T) {
 // A definitive refusal (the request itself is wrong, or Connect no longer
 // knows the server) clears it.
 func TestRefusalClearsInternetActive(t *testing.T) {
-	for _, code := range []string{protocol.CodeInvalidPort, protocol.CodeInvalidSignature} {
+	for _, code := range []string{protocol.CodeInvalidPort, protocol.CodeInvalidSignature, protocol.CodeServerBlocked} {
 		t.Run(code, func(t *testing.T) {
 			e := newEnv(t)
 			s := startInternet(t, e, Options{})
@@ -293,5 +293,57 @@ func TestInternetPortKnownWhileConnectDown(t *testing.T) {
 	s.Start(t.Context())
 	if got := s.Internet(); got.Port != 9443 {
 		t.Fatalf("Internet() = %+v", got)
+	}
+}
+
+// A newer Connect publishes the public address only after checking that
+// this server answers there; until then Internet() says what it found.
+func TestPublicCheckReported(t *testing.T) {
+	e := newEnv(t)
+	e.fake.set(func(f *fakeConnect) { f.publicChk = protocol.PublicCheckNoProof })
+	s := startInternet(t, e, Options{})
+	if err := s.SetInternetPort(t.Context(), 9443); err != nil {
+		t.Fatal(err)
+	}
+	want := InternetStatus{Port: 9443, LANSupported: true, PublicCheck: protocol.PublicCheckNoProof}
+	if got := s.Internet(); got != want {
+		t.Fatalf("Internet() = %+v, want %+v", got, want)
+	}
+	e.fake.set(func(f *fakeConnect) { f.publicChk = protocol.PublicCheckOK })
+	if err := s.updateAddress(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	want = InternetStatus{Port: 9443, Active: true, PublicIP: "203.0.113.7", LANSupported: true, PublicCheck: protocol.PublicCheckOK}
+	if got := s.Internet(); got != want {
+		t.Fatalf("Internet() = %+v, want %+v", got, want)
+	}
+	if err := s.SetInternetPort(t.Context(), 0); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Internet(); got.PublicCheck != "" || got.Active {
+		t.Fatalf("Internet() after off = %+v", got)
+	}
+}
+
+// The proof route's answer: the registered key over Connect's nonce.
+func TestProofSignsWithRegisteredKey(t *testing.T) {
+	e := newEnv(t)
+	s := e.service(Options{DetectLANIP: lanDetect})
+	if _, err := s.Proof(protocol.NewNonce()); !errors.Is(err, ErrNotRegistered) {
+		t.Fatalf("before Start: %v", err)
+	}
+	if err := s.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	nonce := protocol.NewNonce()
+	sig, err := s.Proof(nonce)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !protocol.VerifyProof(e.fake.pub, "srv1", nonce, sig) {
+		t.Fatal("proof does not verify with the registered key")
+	}
+	if _, err := s.Proof("bad nonce"); err == nil || errors.Is(err, ErrNotRegistered) {
+		t.Fatalf("bad nonce: %v", err)
 	}
 }

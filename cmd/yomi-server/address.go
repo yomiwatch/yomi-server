@@ -347,6 +347,14 @@ func (c *addressController) SetInternetPort(ctx context.Context, port int) error
 	return s.SetInternetPort(ctx, port)
 }
 
+func (c *addressController) Proof(nonce string) (string, error) {
+	s := c.current()
+	if s == nil {
+		return "", connect.ErrNotRegistered
+	}
+	return s.Proof(nonce)
+}
+
 func (c *addressController) CheckReachability(ctx context.Context, port int) (connect.Reachability, error) {
 	s := c.current()
 	if s == nil {

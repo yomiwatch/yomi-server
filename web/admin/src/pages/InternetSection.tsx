@@ -3,7 +3,9 @@
 // (PUT /internet), not with the Settings form. Turning it on or off, and
 // changing the port, ask first; a failed NAT-loopback check only warns.
 // While on, a line says whether Yomi Connect confirmed it (active, the
-// public IP) or what it said (lastError).
+// public IP), what it said (lastError), or why it has not published the
+// public address yet (publicCheck: it could not confirm this server answers
+// there).
 import { createSignal, For, onMount, Show } from "solid-js";
 import { api, toApiError } from "../api/client";
 import type { Internet, InternetCheck } from "../api/types";
@@ -106,7 +108,13 @@ export default function InternetSection() {
       return i.active ? t("internet.state.staleNotReached", where) : t("internet.state.notReached");
     }
     if (i.active) return i.lastError ? t("internet.state.stale", { ...where, reason }) : t("internet.state.active", where);
-    return i.lastError ? t("internet.state.refused", { reason }) : t("internet.state.pending");
+    if (i.lastError) return t("internet.state.refused", { reason });
+    if (i.publicCheck && i.publicCheck !== "ok") {
+      const checkKey = `internet.check.${i.publicCheck}`;
+      const why = hasKey(checkKey) ? t(checkKey) : t("internet.reason.unknown", { code: i.publicCheck });
+      return t("internet.state.unverified", { port: i.port, reason: why });
+    }
+    return t("internet.state.pending");
   };
 
   /** One plain-words line for a check result, "" when there is none. */
