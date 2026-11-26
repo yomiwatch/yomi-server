@@ -29,6 +29,18 @@ const (
 	lockoutMax     = 10               // failures per username and source ...
 	lockoutWindow  = 15 * time.Minute // ... within this window
 	maxLockoutKeys = 10000            // bound on the number of tracked keys
+
+	// lockAllMax failures per username from all sources together within
+	// lockAllWindow lock its sign-ins from everywhere (s.lockAll), so many
+	// addresses cannot each make lockoutMax guesses. A stranger can then
+	// block a user's sign-in for a while; signed-in sessions keep working.
+	lockAllMax, lockAllWindow = 50, 15 * time.Minute
+	lockAllSource             = "*" // the one source in s.lockAll
+
+	// sessionSource is the source under which wrong passwords of a
+	// signed-in user (ConfirmPassword, ChangePassword) count in s.lock:
+	// all sessions of a user share it.
+	sessionSource = "session"
 )
 
 var (
@@ -67,7 +79,10 @@ type Store struct {
 	rd    *sql.DB // lookups; db unless SetReader
 	touch *yomidb.Toucher
 	now   func() time.Time
-	lock  *accounts.Lockout
+	// lock counts failed password checks per username and source (client
+	// address, or sessionSource); lockAll per username from all sources.
+	lock    *accounts.Lockout
+	lockAll *accounts.Lockout
 
 	// dummyHash is checked for unknown usernames, so a sign-in for a name
 	// that does not exist costs as much as one that does.
@@ -81,7 +96,8 @@ func New(db *sql.DB, now func() time.Time) *Store {
 	}
 	return &Store{db: db, rd: db, touch: yomidb.NewToucher(db, nil), now: now,
 		dummyHash: accounts.DummyHash(),
-		lock:      accounts.NewLockout(lockoutMax, lockoutWindow, maxLockoutKeys)}
+		lock:      accounts.NewLockout(lockoutMax, lockoutWindow, maxLockoutKeys),
+		lockAll:   accounts.NewLockout(lockAllMax, lockAllWindow, maxLockoutKeys)}
 }
 
 // SetReader makes the store read through r (read-only connections, see
@@ -92,13 +108,48 @@ func (s *Store) SetReader(r *sql.DB) {
 	}
 }
 
-// Locked reports whether sign-ins for username are currently locked.
+// Locked reports whether sign-ins for username are currently locked: from
+// some source (also sessionSource), or from all (s.lockAll).
 func (s *Store) Locked(username string) bool {
 	u, err := accounts.NormalizeUsername(username)
 	if err != nil {
 		return false
 	}
-	return s.lock.Locked(u, s.now())
+	now := s.now()
+	return s.lock.Locked(u, now) || s.lockAll.Locked(u, now)
+}
+
+// resetLocks lifts every lockout of username.
+func (s *Store) resetLocks(username string) {
+	s.lock.Reset(username)
+	s.lockAll.Reset(username)
+}
+
+// checkSessionPassword checks the password of user id for a signed-in
+// session, counted in s.lock under (username, sessionSource) like a
+// sign-in: ErrTooManyAttempts when refused (also with the right password),
+// ErrInvalidCredentials when wrong, ErrNotFound without the user.
+func (s *Store) checkSessionPassword(ctx context.Context, id int64, password string) error {
+	var username, hash string
+	err := s.db.QueryRowContext(ctx, `SELECT username, password_hash FROM users WHERE id = ?`, id).Scan(&username, &hash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	// Reserved before the (slow) check, so concurrent attempts cannot all
+	// pass the lockout.
+	r := s.lock.Reserve(username, sessionSource, s.now())
+	if r.Refused() {
+		return ErrTooManyAttempts
+	}
+	if len(password) > accounts.MaxPasswordLen || !accounts.CheckPassword(hash, password) {
+		s.lock.Finish(r, accounts.Failed, s.now())
+		return ErrInvalidCredentials
+	}
+	s.lock.Finish(r, accounts.Succeeded, s.now())
+	return nil
 }
 
 type scanner interface{ Scan(dest ...any) error }
@@ -244,12 +295,15 @@ func (s *Store) Delete(ctx context.Context, id int64) error {
 
 // AuthenticateFrom checks a username and password and records the sign-in
 // time. Wrong password, unknown and invalid usernames all give
-// ErrInvalidCredentials. After lockoutMax failures for one username from
-// one source within lockoutWindow, every attempt of that username from that
-// source gives ErrTooManyAttempts until the window has passed, also with
-// the right password.
+// ErrInvalidCredentials, and unknown names lock like known ones. After
+// lockoutMax failures for one username from one source within
+// lockoutWindow, every attempt of that username from that source gives
+// ErrTooManyAttempts until the window has passed, also with the right
+// password; after lockAllMax failures from all sources together within
+// lockAllWindow, every attempt from anywhere does.
 func (s *Store) AuthenticateFrom(ctx context.Context, source, username, password string) (User, error) {
-	id, err := accounts.Authenticate(ctx, s.lock, s.dummyHash, s.now, source, username, password,
+	locks := []accounts.LockRef{{Lock: s.lock, Source: source}, {Lock: s.lockAll, Source: lockAllSource}}
+	id, err := accounts.Authenticate(ctx, locks, s.dummyHash, s.now, username, password,
 		func(ctx context.Context, name string) (id int64, hash string, err error) {
 			err = s.db.QueryRowContext(ctx, `SELECT id, password_hash FROM users WHERE username = ?`, name).Scan(&id, &hash)
 			return
@@ -268,19 +322,13 @@ func (s *Store) AuthenticateFrom(ctx context.Context, source, username, password
 	return s.Get(ctx, id)
 }
 
-// ChangePassword sets a new password after checking the current one. Ending
-// the user's other sessions is up to the caller (RevokeOthers).
+// ChangePassword sets a new password after checking the current one. A
+// wrong current password counts in the same lockout as ConfirmPassword
+// (ErrTooManyAttempts when refused). Ending the user's other sessions is up
+// to the caller (RevokeOthers).
 func (s *Store) ChangePassword(ctx context.Context, id int64, current, next string) error {
-	var hash string
-	err := s.db.QueryRowContext(ctx, `SELECT password_hash FROM users WHERE id = ?`, id).Scan(&hash)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNotFound
-	}
-	if err != nil {
+	if err := s.checkSessionPassword(ctx, id, current); err != nil {
 		return err
-	}
-	if len(current) > accounts.MaxPasswordLen || !accounts.CheckPassword(hash, current) {
-		return ErrInvalidCredentials
 	}
 	if err := accounts.CheckLen(next, MinPasswordLen); err != nil {
 		return err

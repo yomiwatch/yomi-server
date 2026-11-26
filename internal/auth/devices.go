@@ -31,6 +31,11 @@ const (
 	pinLimit      = 5  // wrong PINs per device per window
 	limitWindow   = time.Minute
 
+	// exchangeGlobalFailures: failed exchanges per window from all IPs
+	// together, so many addresses cannot each guess exchangeLimit codes.
+	exchangeGlobalFailures = 60
+	exchangeAllKey         = "*" // the one key in exchangeFailures
+
 	usedCodeKeep = time.Hour // keep used codes this long after expiry
 
 	lastSeenEvery = time.Minute
@@ -77,8 +82,9 @@ type Service struct {
 	touch *yomidb.Toucher
 	now   func() time.Time
 
-	exchangeTries *limiter // per IP
-	pinFailures   *limiter // per device
+	exchangeTries    *limiter // per IP
+	exchangeFailures *limiter // failed exchanges, all IPs (exchangeAllKey)
+	pinFailures      *limiter // per device
 
 	// cookieLookup turns a user cookie into its browser device (see
 	// SetCookieLookup); nil: the cookie is not accepted.
@@ -94,12 +100,13 @@ func New(db *sql.DB, now func() time.Time) *Service {
 		now = time.Now
 	}
 	return &Service{
-		db:            db,
-		rd:            db,
-		touch:         yomidb.NewToucher(db, nil),
-		now:           now,
-		exchangeTries: newLimiter(),
-		pinFailures:   newLimiter(),
+		db:               db,
+		rd:               db,
+		touch:            yomidb.NewToucher(db, nil),
+		now:              now,
+		exchangeTries:    newLimiter(),
+		exchangeFailures: newLimiter(),
+		pinFailures:      newLimiter(),
 	}
 }
 
@@ -233,7 +240,10 @@ func (s *Service) RecordConnectClaim(ctx context.Context, code string, expires t
 }
 
 // Exchange exchanges an approved, valid and unused pairing code for a
-// device token. 10 attempts per minute are allowed per IP. deviceName may
+// device token. 10 attempts per minute are allowed per client (clientIP:
+// the caller's key for it, an IPv6 /64), and 60 failed exchanges per
+// minute from all clients together; past either it gives
+// ErrTooManyAttempts. deviceName may
 // be empty; the code's name is used then. The device joins the code's
 // household; a code without one (from before households) joins the
 // household with the lowest id. It is locked to the code's profile, if
@@ -246,6 +256,19 @@ func (s *Service) Exchange(ctx context.Context, code, deviceName, clientIP, secr
 	if !s.exchangeTries.hit(clientIP, exchangeLimit, now) {
 		return "", ErrTooManyAttempts
 	}
+	// Reserved before the attempt, so concurrent ones cannot pass the cap;
+	// counted when the code turns out invalid.
+	if !s.exchangeFailures.reserve(exchangeAllKey, exchangeGlobalFailures, now) {
+		return "", ErrTooManyAttempts
+	}
+	failed := true // also when exchange panics, so the reservation ends
+	defer func() { s.exchangeFailures.finish(exchangeAllKey, failed, s.now()) }()
+	tok, err := s.exchange(ctx, now, code, deviceName, secret)
+	failed = errors.Is(err, ErrInvalidCode)
+	return tok, err
+}
+
+func (s *Service) exchange(ctx context.Context, now time.Time, code, deviceName, secret string) (string, error) {
 	c, ok := protocol.NormalizeCode(code)
 	if !ok {
 		return "", ErrInvalidCode

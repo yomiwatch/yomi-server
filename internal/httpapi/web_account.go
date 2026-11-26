@@ -51,7 +51,8 @@ func writeConfirmationRequired(w http.ResponseWriter) {
 
 // webConfirmPassword: POST /web/me/confirm-password {password} confirms
 // the current session for 10 minutes (see requireConfirmed). Wrong
-// passwords count toward the same per-user limit as webChangePassword.
+// passwords count toward the same per-user limit as webChangePassword,
+// and toward the user's lockout (see lockedOut).
 func (a *API) webConfirmPassword(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Password string `json:"password"`
@@ -66,6 +67,10 @@ func (a *API) webConfirmPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err := a.users.ConfirmPassword(r.Context(), wu.session, body.Password)
+	if errors.Is(err, users.ErrTooManyAttempts) {
+		a.lockedOut(w, r, wu)
+		return
+	}
 	if errors.Is(err, users.ErrInvalidCredentials) {
 		writeError(w, http.StatusUnauthorized, apierr.CodeInvalidCredentials, "the password is incorrect")
 		return
@@ -87,9 +92,27 @@ func (a *API) webServer(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"name": a.serverName(r.Context())})
 }
 
+// lockedOut answers a password check the user's lockout refused (10 wrong
+// passwords of all their sessions in 15 minutes): the session ends, with
+// its browser device, so whoever is guessing has to sign in again, and the
+// answer is 429 rate_limited.
+func (a *API) lockedOut(w http.ResponseWriter, r *http.Request, wu webUser) {
+	if err := a.users.RevokeToken(r.Context(), wu.token); err != nil {
+		a.internal(w, err)
+		return
+	}
+	if err := a.deleteBrowserDevice(r.Context(), wu.session.DeviceID); err != nil {
+		a.internal(w, err)
+		return
+	}
+	clearUserCookie(w)
+	writeError(w, http.StatusTooManyRequests, apierr.CodeRateLimited, "too many wrong passwords, sign in again later")
+}
+
 // webChangePassword: PUT /web/me/password {currentPassword, newPassword}
 // ends the user's other sessions and browser devices. At most
-// passwordLimit wrong current passwords per user per minute.
+// passwordLimit wrong current passwords per user per minute; they also
+// count toward the user's lockout (see lockedOut).
 func (a *API) webChangePassword(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		CurrentPassword string `json:"currentPassword"`
@@ -107,6 +130,10 @@ func (a *API) webChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err := a.users.ChangePassword(r.Context(), wu.user.ID, body.CurrentPassword, body.NewPassword)
+	if errors.Is(err, users.ErrTooManyAttempts) {
+		a.lockedOut(w, r, wu)
+		return
+	}
 	if errors.Is(err, users.ErrInvalidCredentials) {
 		writeError(w, http.StatusUnauthorized, apierr.CodeInvalidCredentials, "the current password is incorrect")
 		return

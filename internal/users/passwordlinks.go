@@ -95,6 +95,6 @@ func (s *Store) UsePasswordLink(ctx context.Context, token, password string) (Us
 	if err := tx.Commit(); err != nil {
 		return User{}, err
 	}
-	s.lock.Reset(username)
+	s.resetLocks(username)
 	return s.Get(ctx, id)
 }

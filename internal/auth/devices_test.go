@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -380,5 +381,22 @@ func TestInvalidSecretHash(t *testing.T) {
 	}
 	if got := SecretHash("abc"); got != "ungWv48Bz-pBQUDeXa4iI7ADYaOWF3qctBD_YfIAFa0" {
 		t.Errorf("SecretHash(abc) = %q", got)
+	}
+}
+
+func TestExchangeGlobalFailureCap(t *testing.T) {
+	s, _, c := newTest(t)
+	ctx := t.Context()
+	for i := 0; i < 60; i++ {
+		if _, err := s.Exchange(ctx, "K7P4QX", "tv", fmt.Sprint("10.0.1.", i), ""); !errors.Is(err, ErrInvalidCode) {
+			t.Fatalf("attempt %d: %v", i, err)
+		}
+	}
+	if _, err := s.Exchange(ctx, "K7P4QX", "tv", "10.0.2.1", ""); !errors.Is(err, ErrTooManyAttempts) {
+		t.Fatalf("got %v", err)
+	}
+	c.add(time.Minute)
+	if _, err := s.Exchange(ctx, "K7P4QX", "tv", "10.0.2.1", ""); !errors.Is(err, ErrInvalidCode) {
+		t.Fatalf("a minute later: %v", err)
 	}
 }

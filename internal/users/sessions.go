@@ -124,18 +124,17 @@ func (s *Store) SessionUser(ctx context.Context, token string) (User, Session, e
 
 // ConfirmPassword checks the password of the session's user and, when it
 // is right, confirms the session for ConfirmTTL. A wrong password gives
-// ErrInvalidCredentials; a session that is gone ErrNoSession.
+// ErrInvalidCredentials; a session that is gone ErrNoSession. Wrong
+// passwords of all the user's sessions count together in the lockout
+// (sessionSource, shared with ChangePassword): after lockoutMax within
+// lockoutWindow it gives ErrTooManyAttempts, also for the right password.
 func (s *Store) ConfirmPassword(ctx context.Context, se Session, password string) error {
-	var hash string
-	err := s.db.QueryRowContext(ctx, `SELECT password_hash FROM users WHERE id = ?`, se.UserID).Scan(&hash)
-	if errors.Is(err, sql.ErrNoRows) {
+	err := s.checkSessionPassword(ctx, se.UserID, password)
+	if errors.Is(err, ErrNotFound) {
 		return ErrNoSession
 	}
 	if err != nil {
 		return err
-	}
-	if len(password) > accounts.MaxPasswordLen || !accounts.CheckPassword(hash, password) {
-		return ErrInvalidCredentials
 	}
 	res, err := s.db.ExecContext(ctx, `UPDATE user_sessions SET confirmed_until = ? WHERE id = ? AND user_id = ?`,
 		s.now().Add(ConfirmTTL).Unix(), se.ID, se.UserID)

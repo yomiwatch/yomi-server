@@ -26,18 +26,26 @@ var (
 	ErrTooManyAttempts    = errors.New("accounts: too many failed sign-in attempts")
 )
 
+// LockRef is one lockout an attempt counts in, under Source.
+type LockRef struct {
+	Lock   *Lockout
+	Source string
+}
+
 // Authenticate is the sign-in flow shared by administrators and users.
 // lookup returns the id and password hash of the account called name
 // (already normalized), or sql.ErrNoRows. Wrong password, unknown and
 // invalid usernames all give ErrInvalidCredentials; a refused attempt
-// gives ErrTooManyAttempts. The attempt is reserved with lock before the
-// (slow) password check, so concurrent attempts cannot all pass it.
-// Unknown names are checked against dummyHash, and over-long passwords
-// are refused before the lookup for all names alike, so timing does not
-// reveal which usernames exist. On success the caller records the
-// sign-in itself.
-func Authenticate(ctx context.Context, lock *Lockout, dummyHash string, now func() time.Time,
-	source, username, password string,
+// gives ErrTooManyAttempts. The attempt is reserved in every lock (each
+// under its own source) before the (slow) password check, so concurrent
+// attempts cannot all pass it; it is refused when any lock refuses, and
+// finishes in all of them with the same outcome. Unknown names are
+// checked against dummyHash and counted like known ones, and over-long
+// passwords are refused before the lookup for all names alike, so neither
+// answers nor timing reveal which usernames exist. On success the caller
+// records the sign-in itself.
+func Authenticate(ctx context.Context, locks []LockRef, dummyHash string, now func() time.Time,
+	username, password string,
 	lookup func(ctx context.Context, name string) (id int64, hash string, err error)) (int64, error) {
 	u, err := NormalizeUsername(username)
 	if err != nil {
@@ -45,12 +53,12 @@ func Authenticate(ctx context.Context, lock *Lockout, dummyHash string, now func
 		// does not fill the lockout map.
 		return 0, ErrInvalidCredentials
 	}
-	r := lock.Reserve(u, source, now())
-	if r.Refused() {
+	finish, ok := reserveAll(locks, u, now)
+	if !ok {
 		return 0, ErrTooManyAttempts
 	}
 	outcome := Failed
-	defer func() { lock.Finish(r, outcome, now()) }()
+	defer func() { finish(outcome) }()
 	if len(password) > MaxPasswordLen {
 		return 0, ErrInvalidCredentials
 	}
@@ -68,6 +76,29 @@ func Authenticate(ctx context.Context, lock *Lockout, dummyHash string, now func
 	}
 	outcome = Succeeded
 	return id, nil
+}
+
+// reserveAll reserves an attempt of user in every lock. False when one
+// refuses (the others are then given back); otherwise finish ends the
+// attempt in all of them with one outcome.
+func reserveAll(locks []LockRef, user string, now func() time.Time) (finish func(Outcome), ok bool) {
+	res := make([]Reservation, 0, len(locks))
+	end := func(o Outcome) {
+		t := now()
+		for i, r := range res {
+			locks[i].Lock.Finish(r, o, t)
+		}
+	}
+	t := now()
+	for _, l := range locks {
+		r := l.Lock.Reserve(user, l.Source, t)
+		if r.Refused() {
+			end(Aborted)
+			return nil, false
+		}
+		res = append(res, r)
+	}
+	return end, true
 }
 
 // SessionExpiredSQL matches expired rows of a session table (columns

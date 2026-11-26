@@ -25,6 +25,9 @@ import (
 const (
 	userCookie = auth.UserCookie
 	webLimit   = 5 // login, accept and password-link attempts per IP per minute
+	// tokenLookupLimit: GET of an invitation or password link per IP per
+	// minute (kinds "invitation-view" and "password-view").
+	tokenLookupLimit = 30
 )
 
 // webUser is the signed-in user of a request (requireUser).
@@ -230,10 +233,15 @@ func (a *API) webLimitKey(r *http.Request, kind string) string {
 	return kind + ":" + clientKey(a.tvClientIP(r))
 }
 
-// webLimited counts an attempt of kind from the client and answers 429
-// rate_limited (returning true) when it is over webLimit in a minute.
+// webLimited is webLimitedN with webLimit.
 func (a *API) webLimited(w http.ResponseWriter, r *http.Request, kind string) bool {
-	if a.webLimit.hit(a.webLimitKey(r, kind), webLimit, a.now()) {
+	return a.webLimitedN(w, r, kind, webLimit)
+}
+
+// webLimitedN counts an attempt of kind from the client and answers 429
+// rate_limited (returning true) when it is over n in a minute.
+func (a *API) webLimitedN(w http.ResponseWriter, r *http.Request, kind string, n int) bool {
+	if a.webLimit.hit(a.webLimitKey(r, kind), n, a.now()) {
 		return false
 	}
 	writeError(w, http.StatusTooManyRequests, apierr.CodeRateLimited, "too many attempts, try again in a minute")
@@ -340,6 +348,9 @@ func (a *API) profileOf(ctx context.Context, householdID, id int64) (*profileJSO
 // webInvitation: GET /web/invitations/{token} → what the invitation page
 // shows before the account is made.
 func (a *API) webInvitation(w http.ResponseWriter, r *http.Request) {
+	if a.webLimitedN(w, r, "invitation-view", tokenLookupLimit) {
+		return
+	}
 	ctx := r.Context()
 	inv, err := a.users.InvitationByToken(ctx, r.PathValue("token"))
 	if err != nil {
@@ -407,6 +418,9 @@ func (a *API) webAcceptInvitation(w http.ResponseWriter, r *http.Request) {
 
 // webPasswordLink: GET /web/password-links/{token} → {username}.
 func (a *API) webPasswordLink(w http.ResponseWriter, r *http.Request) {
+	if a.webLimitedN(w, r, "password-view", tokenLookupLimit) {
+		return
+	}
 	u, err := a.users.PasswordLinkUser(r.Context(), r.PathValue("token"))
 	if err != nil {
 		a.webAccountError(w, err)

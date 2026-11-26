@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	requestLimit      = 5 // POST /devices/request per IP per minute
+	requestLimit      = 5 // POST /devices/request per client (clientKey) per minute
 	defaultDeviceName = "Tv"
 	defaultServerName = "Yomi"
 	maxCapEntries     = 32
@@ -111,7 +111,7 @@ func (a *API) apiHandler() http.Handler {
 }
 
 func (a *API) deviceRequest(w http.ResponseWriter, r *http.Request) {
-	if !a.requestLimit.hit(a.tvClientIP(r), requestLimit, a.now()) {
+	if !a.requestLimit.hit(clientKey(a.tvClientIP(r)), requestLimit, a.now()) {
 		writeError(w, http.StatusTooManyRequests, apierr.CodeRateLimited, "too many requests, try again in a minute")
 		return
 	}
@@ -149,7 +149,7 @@ func (a *API) deviceExchange(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	tok, err := a.auth.Exchange(r.Context(), body.Code, body.DeviceName, a.tvClientIP(r), body.Secret)
+	tok, err := a.auth.Exchange(r.Context(), body.Code, body.DeviceName, clientKey(a.tvClientIP(r)), body.Secret)
 	switch {
 	case errors.Is(err, auth.ErrTooManyAttempts):
 		writeError(w, http.StatusTooManyRequests, apierr.CodeRateLimited, err.Error())

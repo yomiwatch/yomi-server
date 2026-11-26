@@ -230,7 +230,7 @@ func (s *Store) Authenticate(ctx context.Context, username, password string) (Ad
 // has passed, also with the right password. Other sources are not locked:
 // someone guessing from one device cannot lock the owner out.
 func (s *Store) AuthenticateFrom(ctx context.Context, source, username, password string) (Admin, error) {
-	id, err := accounts.Authenticate(ctx, s.lock, s.dummyHash, s.now, source, username, password,
+	id, err := accounts.Authenticate(ctx, []accounts.LockRef{{Lock: s.lock, Source: source}}, s.dummyHash, s.now, username, password,
 		func(ctx context.Context, name string) (id int64, hash string, err error) {
 			err = s.db.QueryRowContext(ctx, `SELECT id, password_hash FROM admins WHERE username = ?`, name).Scan(&id, &hash)
 			return
