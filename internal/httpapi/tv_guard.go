@@ -16,7 +16,10 @@ import (
 // rebinding).
 func (a *API) allowedTVHost(hostport string) bool { return a.knownHost(hostport) }
 
-// tvHosts refuses unknown Host names (403 host_not_allowed) and, with
+// tvHosts refuses unknown Host names (403 host_not_allowed) for browser
+// requests (browserRequest); the bearer-token TV API answers on any name,
+// so a TV paired with a manually entered address works without that name
+// being known. With
 // Yomi Connect, keeps the web app on one address: WebURL(). On any other
 // name (the LAN name lan.<id>.s.yomi.watch, an IP address) only the TV
 // API is served: a page (GET/HEAD outside /api/) redirects 308 to the
@@ -27,7 +30,7 @@ func (a *API) allowedTVHost(hostport string) bool { return a.knownHost(hostport)
 // is served, never redirected.
 func (a *API) tvHosts(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !a.allowedTVHost(r.Host) {
+		if browserRequest(r) && !a.allowedTVHost(r.Host) {
 			writeError(w, http.StatusForbidden, apierr.CodeHostNotAllowed, "unknown address for this server; use the server's own address")
 			return
 		}
@@ -53,6 +56,18 @@ func (a *API) tvHosts(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 		}
 	})
+}
+
+// browserRequest reports whether r is one the Host check protects
+// against DNS rebinding: a web app page (outside /api/), the web API
+// (/api/v1/web/) or any request with the user cookie. Other requests need
+// a bearer token, which a rebinding site does not have.
+func browserRequest(r *http.Request) bool {
+	if !strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/api/v1/web/") {
+		return true
+	}
+	_, err := r.Cookie(userCookie)
+	return err == nil
 }
 
 // securityHeaders sets the headers every response of the TV port gets:

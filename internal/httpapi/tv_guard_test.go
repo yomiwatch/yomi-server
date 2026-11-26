@@ -179,3 +179,37 @@ func TestAdminAcceptsLANName(t *testing.T) {
 	w := e.do(e.admin, "GET", "/admin/api/v1/status", nil, withCookie(e.adminCookie), withHost("lan.abc.s.yomi.watch:8097"))
 	wantStatus(t, w, http.StatusOK)
 }
+
+// The Host check is against DNS rebinding of browser sessions: a bearer
+// request (a TV paired with a manually entered address) passes on any
+// name, while pages, /web/... and cookie requests need a known name.
+func TestTVHostCheckOnlyForBrowsers(t *testing.T) {
+	e := newGuardEnv(t)
+	tok := e.pair("Woonkamer")
+	host := withHost("nas.thuis.lan")
+	wantStatus(t, e.do(e.tv, "GET", "/api/v1/server", nil, withBearer(tok), host), http.StatusOK)
+	wantStatus(t, e.do(e.tv, "POST", "/api/v1/devices/request", map[string]string{"deviceName": "Tv"}, host), http.StatusOK)
+	for _, path := range []string{"/", "/uitnodiging/x", "/api/v1/web/me"} {
+		w := e.do(e.tv, "GET", path, nil, host)
+		wantStatus(t, w, http.StatusForbidden)
+		wantError(t, w, apierr.CodeHostNotAllowed)
+	}
+	w := e.do(e.tv, "GET", "/api/v1/server", nil, host, withCookie(&http.Cookie{Name: userCookie, Value: "x"}))
+	wantStatus(t, w, http.StatusForbidden)
+	wantError(t, w, apierr.CodeHostNotAllowed)
+}
+
+// In Connect mode a TV paired by IP keeps working; a browser on the IP
+// is sent to the web address.
+func TestTVByIPInConnectMode(t *testing.T) {
+	e := newGuardEnv(t)
+	tok := e.pair("Woonkamer")
+	ip := withHost("192.168.1.10:8098")
+	wantStatus(t, e.do(e.tv, "GET", "/api/v1/server", nil, withBearer(tok), ip), http.StatusOK)
+	w := e.do(e.tv, "GET", "/", nil, ip)
+	wantStatus(t, w, http.StatusPermanentRedirect)
+	if loc := w.Header().Get("Location"); loc != guardWebURL+"/" {
+		t.Fatalf("Location = %q", loc)
+	}
+	wantError(t, e.do(e.tv, "GET", "/api/v1/web/server", nil, ip), apierr.CodeWrongAddress)
+}

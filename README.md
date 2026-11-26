@@ -304,9 +304,19 @@ SWAG, Caddy)? Then the pairing service can hand out that address instead of an
 - If your proxy runs in a Docker network rather than on the local network, also set
   `YOMI_TRUSTED_PROXIES` (below).
 
-If you want to reach the admin API under your own name, put that name in
-`YOMI_ADMIN_HOSTS` (names separated by commas). IP addresses, names without a dot
-(`tower`) and `.local` names always work.
+Against DNS rebinding, the admin port and, for browsers, the TV port only answer to
+known names (otherwise `403 host_not_allowed`). On the TV port this covers the web
+version's pages, `/api/v1/web/...` and every request with the user cookie; the TVs'
+bearer-token API answers on any name. Known are IP addresses, names without a dot
+(`tower`), `.local` names, the host of the custom URL, the Yomi Connect names and the names
+in `YOMI_ADMIN_HOSTS` (separated by commas). Put a name there when:
+
+- you reach the admin API under your own name;
+- your proxy rewrites `Host` to an internal name with a dot (such as `yomi.internal`);
+  passing the original `Host` (the default in Nginx Proxy Manager, SWAG and Caddy) or
+  forwarding to the IP address or a container name needs nothing;
+- browsers use a second name for the server, such as a Tailscale address
+  (`nas.tailXXXX.ts.net`).
 
 ## Reachable over the internet
 
@@ -447,7 +457,7 @@ be checked on the real server:
 | `PUID` / `PGID` | `99` / `100` | user and group the server runs as |
 | `YOMI_ADVERTISE_IP` | automatic | LAN address handed to Yomi Connect (needed with bridge) |
 | `YOMI_CUSTOM_URL` | empty | your own https address behind your own proxy |
-| `YOMI_ADMIN_HOSTS` | empty | extra hostnames for the admin API, separated by commas |
+| `YOMI_ADMIN_HOSTS` | empty | extra hostnames for the admin API and for browsers on the TV port (behind a proxy that rewrites `Host` to a dotted internal name, or a second name such as a Tailscale `ts.net` address), separated by commas; see [Custom URL](#custom-url) |
 | `YOMI_TRUSTED_PROXIES` | empty | reverse proxies (addresses or networks such as `172.18.0.0/16`, separated by commas) whose `X-Forwarded-For` counts; see [Behind a reverse proxy](#behind-a-reverse-proxy) |
 | `YOMI_HTTPS_PORT` / `YOMI_HTTP_PORT` | `8098` / `8097` | ports |
 | `YOMI_MAX_TRANSCODES` | `2` | concurrent video transcodes (a value set in the admin UI wins) |
@@ -595,9 +605,11 @@ translate `code`. The codes are stable (see [Error codes](#error-codes)).
 CORS is open (`Access-Control-Allow-Origin: *`), with Private Network Access. Every
 `OPTIONS` request gets 204.
 
-The TV port checks the `Host` like the admin port: an IP address, a name without a dot,
-a `.local` name, the Yomi Connect name, its LAN name, the custom URL's host or a name from
-`YOMI_ADMIN_HOSTS`; any other name gets `403 host_not_allowed`. With Yomi Connect the web
+For browsers (web app pages, `/web/...` and any request with the `__Host-yomi_user`
+cookie) the TV port checks the `Host` like the admin port: an IP address, a name without
+a dot, a `.local` name, the Yomi Connect name, its LAN name, the custom URL's host or a name
+from `YOMI_ADMIN_HOSTS`; any other name gets `403 host_not_allowed`. Bearer-token requests
+answer on any name. With Yomi Connect the web
 app has one address, `url` of `GET /server` (names are compared without the port): on any
 other name only the TV API answers; a page (`GET`/`HEAD` outside `/api/`) redirects `308`
 to the same path on that address, and `/web/...` answers `403 wrong_address`. Every
