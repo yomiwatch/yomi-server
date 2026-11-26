@@ -87,7 +87,8 @@ beforeEach(() => {
     calls.push(key);
     const body = typeof init.body === "string" ? JSON.parse(init.body) : undefined;
     if (body !== undefined) bodies[key] = body;
-    const handler = routes[key];
+    // Nothing is deleted along with a profile, unless a test says so.
+    const handler = routes[key] ?? (/^GET \/profiles\/\d+\/dependents$/.test(key) ? () => [200, { users: [], devices: [] }] : undefined);
     const [code, data] = handler ? handler(body) : [404, { error: "not found", code: "not_found" }];
     return new Response(code === 204 ? null : JSON.stringify(data), { status: code, headers: { "Content-Type": "application/json" } });
   });
@@ -393,6 +394,20 @@ describe("Profiles", () => {
     const confirm = await screen.findByRole("dialog", { name: "Delete profile?" });
     expect(within(confirm).getByText(/Removed too: the users daan, daan2\./)).toBeTruthy();
     expect(within(confirm).getByText(/Removed too: the TVs locked to this profile, Kinderkamer\./)).toBeTruthy();
+  });
+
+  it("shows the error instead of the confirmation when the dependents can't be read", async () => {
+    routes["GET /profiles/2/dependents"] = () => [500, { error: "boom", code: "internal_error" }];
+    start();
+    const dialog = await openEdit("Daan");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    expect(await within(dialog).findByText("Something went wrong on the server. The server log has the details.")).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: "Delete profile?" })).toBeNull();
+    // Trying again once it works opens the confirmation.
+    routes["GET /profiles/2/dependents"] = () => [200, { users: [], devices: [] }];
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    expect(await screen.findByRole("dialog", { name: "Delete profile?" })).toBeTruthy();
+    expect(within(dialog).queryByText("Something went wrong on the server. The server log has the details.")).toBeNull();
   });
 
   it("deletes a profile after confirming", async () => {

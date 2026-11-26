@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
 import type { Household, Invitation, Library, Profile, User } from "../api/types";
 import { forgetServerInfo } from "../auth";
+import { longDate } from "../events";
 import { setLang } from "../i18n";
 
 type Reply = [number, unknown?];
@@ -205,6 +206,8 @@ describe("Users", () => {
     fireEvent.click(within(await row("Oma Lotte")).getByRole("button", { name: "Share link again for Oma Lotte" }));
     const dialog = await screen.findByRole("dialog", { name: "Share invitation" });
     expect((within(dialog).getByRole("textbox", { name: "Link" }) as HTMLInputElement).value).toBe("https://yomi.example/uitnodiging/again");
+    // A reissued link keeps the invitation's expiry, not a fresh 7 days.
+    expect(within(dialog).getByText(`Link made · single use · valid until ${longDate(invitations[0].expiresAt)}`)).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Share invitation" })).toBeNull());
 
@@ -296,6 +299,13 @@ describe("Share link", () => {
     fireEvent.click(within(await row("sanne")).getByRole("button", { name: "Password link for sanne" }));
     return screen.findByRole("dialog", { name: "Password link" });
   }
+
+  it("says until when the link is valid, from the server", async () => {
+    const dialog = await shareDialog();
+    const until = longDate((routes["POST /users/1/password-link"]({}) as [number, { expiresAt: string }])[1].expiresAt);
+    expect(within(dialog).getByText(`Link made · single use · valid until ${until}`)).toBeTruthy();
+    expect(decodeURIComponent(within(dialog).getByRole("link", { name: "Email" }).getAttribute("href") ?? "")).toContain(`valid until ${until}`);
+  });
 
   it("copies the link", async () => {
     const writeText = vi.fn(async () => {});

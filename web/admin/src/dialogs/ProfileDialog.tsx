@@ -9,7 +9,8 @@
 // switching it on or "Change PIN" opens PinDialog, switching it off asks
 // first and then sends DELETE /profiles/{id}/pin. "Delete" asks first, and
 // names the users tied to the profile and the TVs locked to it, which are
-// deleted with it (GET /profiles/{id}/dependents).
+// deleted with it (GET /profiles/{id}/dependents); when those can't be
+// read the confirmation does not open and the error shows in the dialog.
 // Closing it with input that Save would still send asks first.
 // Mount it while it should be open (it reads `existing` once).
 import { createSignal, createUniqueId, For, Show } from "solid-js";
@@ -170,11 +171,14 @@ export default function ProfileDialog(props: ProfileDialogProps) {
 
   const removePin = createAction(() => api("DELETE", `/profiles/${existing!.id}/pin`).then(() => true));
   const remove = createAction(() => api("DELETE", `/profiles/${existing!.id}`).then(() => true));
-  // What the delete takes along; when it can't be read the confirmation says so.
+  // What the delete takes along. Without it the confirmation can't say
+  // what goes, so it doesn't open (the error shows in the dialog).
   const [dependents, setDependents] = createSignal<ProfileDependents>();
   const loadDependents = createAction(() => api<ProfileDependents>("GET", `/profiles/${existing!.id}/dependents`));
   async function askDelete() {
-    setDependents(await loadDependents.run());
+    const d = await loadDependents.run();
+    if (!d) return;
+    setDependents(d);
     setConfirmDelete(true);
   }
   /** "Delete {name}…" and, when there are any, who is deleted with it. */
@@ -350,7 +354,7 @@ export default function ProfileDialog(props: ProfileDialogProps) {
               </Button>
             </div>
           </Show>
-          <ErrorText>{save.error() ? errorText(save.error()!) : undefined}</ErrorText>
+          <ErrorText>{save.error() ? errorText(save.error()!) : loadDependents.error() ? errorText(loadDependents.error()!) : undefined}</ErrorText>
         </form>
       </Dialog>
 
@@ -398,11 +402,10 @@ export default function ProfileDialog(props: ProfileDialogProps) {
         confirmLabel={t("common.delete")}
         danger
         busy={remove.pending()}
-        error={remove.error() ? errorText(remove.error()!) : loadDependents.error() ? errorText(loadDependents.error()!) : undefined}
+        error={remove.error() ? errorText(remove.error()!) : undefined}
         onClose={() => {
           setConfirmDelete(false);
           remove.reset();
-          loadDependents.reset();
         }}
         onConfirm={() => {
           void remove.run().then((ok) => {

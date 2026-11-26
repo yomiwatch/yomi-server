@@ -4,7 +4,9 @@
 // "Share" (navigator.share, only where the browser has it), "Show QR code"
 // (drawn here, see qr.ts) and "Email" (a mailto: link). The server shows the
 // link only now (or after a reissue), so the dialog closes with "Done",
-// Escape or its close button, never by the backdrop.
+// Escape or its close button, never by the backdrop. How long the link is
+// valid comes from the server (expiresAt): a reissued invitation keeps its
+// original expiry.
 // Mount it while it should be open.
 import { createSignal, createUniqueId, Show } from "solid-js";
 import { serverInfo } from "../auth";
@@ -12,6 +14,7 @@ import Button from "../components/Button";
 import Dialog from "../components/Dialog";
 import Field from "../components/Field";
 import Icon from "../components/Icon";
+import { longDate } from "../events";
 import { t } from "../i18n";
 import { qrMatrix, qrPath } from "../qr";
 
@@ -21,6 +24,8 @@ export interface ShareLinkDialogProps {
   /** Who it is for (the invitation's label, the username). */
   name: string;
   url: string;
+  /** When the link stops working (the server's expiresAt). */
+  expiresAt: string;
   onClose(): void;
 }
 
@@ -45,11 +50,12 @@ export default function ShareLinkDialog(props: ShareLinkDialogProps) {
   const invite = () => props.kind === "invite";
   const canShare = typeof navigator.share === "function";
   const qr = () => (showQr() ? qrOf(props.url) : undefined);
+  const until = () => longDate(props.expiresAt);
 
   const mailHref = () => {
     const server = serverInfo().serverName || "Yomi";
     const subject = t(invite() ? "share.mailInviteSubject" : "share.mailPasswordSubject", { server });
-    const body = t(invite() ? "share.mailInviteBody" : "share.mailPasswordBody", { server, url: props.url });
+    const body = t(invite() ? "share.mailInviteBody" : "share.mailPasswordBody", { server, url: props.url, until: until() });
     return `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
   };
 
@@ -92,7 +98,7 @@ export default function ShareLinkDialog(props: ShareLinkDialogProps) {
         <p class="dialog-message">{t(invite() ? "share.inviteIntro" : "share.passwordIntro", { name: props.name })}</p>
         <p class="success-text share-made">
           <Icon name="checkCircle" size={18} />
-          {t("share.made")}
+          {t("share.made", { until: until() })}
         </p>
         <div class="temp-password">
           <Field

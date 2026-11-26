@@ -241,10 +241,15 @@ export interface InvitationCreated {
   url: string;
 }
 
-/** POST /users/{id}/password-link; POST /invitations/{id}/reissue gives only the url. */
+/** POST /users/{id}/password-link. */
 export interface ShareLink {
   url: string;
-  expiresAt?: Time;
+  expiresAt: Time;
+}
+
+/** POST /invitations/{id}/reissue: the invitation keeps its expiry. */
+export interface ReissuedLink {
+  url: string;
 }
 
 /** What a TV reported it can play. */

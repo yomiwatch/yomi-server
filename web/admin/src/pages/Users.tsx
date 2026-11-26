@@ -10,7 +10,7 @@
 import { A } from "@solidjs/router";
 import { createSignal, For, onMount, Show } from "solid-js";
 import { api, toApiError, type ApiError } from "../api/client";
-import type { Household, Invitation, InvitationCreated, Library, Profile, ShareLink, User } from "../api/types";
+import type { Household, Invitation, InvitationCreated, Library, Profile, ReissuedLink, ShareLink, User } from "../api/types";
 import AddressNotSet from "../components/AddressNotSet";
 import Button from "../components/Button";
 import ConfirmDialog from "../components/ConfirmDialog";
@@ -58,6 +58,7 @@ interface Sharing {
   kind: "invite" | "password";
   name: string;
   url: string;
+  expiresAt: string;
 }
 
 export default function Users() {
@@ -127,18 +128,19 @@ export default function Users() {
   function passwordLink(u: User) {
     void act.run(async () => {
       const link = await api<ShareLink>("POST", `/users/${u.id}/password-link`);
-      setSharing({ kind: "password", name: u.username, url: link.url });
+      setSharing({ kind: "password", name: u.username, url: link.url, expiresAt: link.expiresAt });
     });
   }
   function reshare(i: Invitation) {
     void act.run(async () => {
-      const link = await api<ShareLink>("POST", `/invitations/${i.id}/reissue`);
-      setSharing({ kind: "invite", name: i.label, url: link.url });
+      const link = await api<ReissuedLink>("POST", `/invitations/${i.id}/reissue`);
+      // A reissue keeps the invitation's expiry.
+      setSharing({ kind: "invite", name: i.label, url: link.url, expiresAt: i.expiresAt });
     });
   }
   function created(made: InvitationCreated) {
     setInviting(false);
-    setSharing({ kind: "invite", name: made.invitation.label, url: made.url });
+    setSharing({ kind: "invite", name: made.invitation.label, url: made.url, expiresAt: made.invitation.expiresAt });
     void load();
   }
 
@@ -324,7 +326,7 @@ export default function Users() {
       </Show>
 
       <Show when={sharing()} keyed>
-        {(s) => <ShareLinkDialog kind={s.kind} name={s.name} url={s.url} onClose={() => setSharing(undefined)} />}
+        {(s) => <ShareLinkDialog kind={s.kind} name={s.name} url={s.url} expiresAt={s.expiresAt} onClose={() => setSharing(undefined)} />}
       </Show>
 
       <ConfirmDialog
