@@ -97,8 +97,11 @@ export function eventText(e: Event, ctx: EventContext): EventText {
       if (hasKey(`events.code.${code}`)) return { text: t("events.scanFailedReason", { library, reason: t(`events.code.${code}`) }) };
       return { text: t("events.scanFailed", { library }) };
     }
-    case "device_paired":
+    case "device_paired": {
+      const user = str(d.byUser);
+      if (user) return { text: t("events.devicePairedBy", { name: str(d.name), user }) };
       return { text: t("events.devicePaired", { name: str(d.name) }) };
+    }
     case "device_removed":
       return { text: t("events.deviceRemoved", { name: str(d.name) }) };
     case "hardware_tested":

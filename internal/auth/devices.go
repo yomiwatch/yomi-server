@@ -59,6 +59,9 @@ var (
 	ErrInvalidToken = errors.New("invalid token")
 	// ErrCodeNotApprovable: Approve on a code that cannot be approved (any more).
 	ErrCodeNotApprovable = errors.New("unknown or expired pairing code")
+	// ErrCodeAlreadyApproved: ApprovePending on a local code that is
+	// already approved (by an administrator or another user).
+	ErrCodeAlreadyApproved = errors.New("pairing code is already approved")
 	// ErrCodeExpired: RecordConnectClaim with a code that has already expired.
 	ErrCodeExpired = errors.New("pairing code has already expired")
 	// ErrCodeInUse: RecordConnectClaim with a code that is already in use.
@@ -196,6 +199,41 @@ func (s *Service) Approve(ctx context.Context, code string, t PairingTarget) err
 		return ErrCodeNotApprovable
 	}
 	return nil
+}
+
+// ApprovePending approves a local code that is valid, unused and not yet
+// approved; the TV that exchanges it becomes t. An approved one gives
+// ErrCodeAlreadyApproved and stays as it is (a user cannot redirect a code
+// someone else approved); unknown, expired or used gives
+// ErrCodeNotApprovable.
+func (s *Service) ApprovePending(ctx context.Context, code string, t PairingTarget) error {
+	c, ok := protocol.NormalizeCode(code)
+	if !ok {
+		return ErrCodeNotApprovable
+	}
+	household, profile, user := t.args()
+	now := s.now().Unix()
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE pairing_codes SET approved = 1, household_id = ?, profile_id = ?, claimed_by_user_id = ?
+		 WHERE code = ? AND source = 'local' AND used = 0 AND approved = 0 AND expires_at > ?`,
+		household, profile, user, c, now)
+	if err != nil {
+		return fmt.Errorf("approve pairing code: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 1 {
+		return nil
+	}
+	var one int
+	err = s.db.QueryRowContext(ctx,
+		`SELECT 1 FROM pairing_codes WHERE code = ? AND source = 'local' AND used = 0 AND approved = 1 AND expires_at > ?`,
+		c, now).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrCodeNotApprovable
+	}
+	if err != nil {
+		return fmt.Errorf("look up pairing code: %w", err)
+	}
+	return ErrCodeAlreadyApproved
 }
 
 // RecordConnectClaim records that the server has claimed code at Yomi

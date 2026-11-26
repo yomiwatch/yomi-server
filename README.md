@@ -697,6 +697,7 @@ counts as signed out.
 | `GET /web/devices` | cookie | → `{devices: [{id, name, kind: "tv"\|"browser", lockedProfileId\|null, lastSeen, current, username\|null, canRemove, canLock}]}`: a household manager sees every device of the household, anyone else their own browser devices |
 | `DELETE /web/devices/{id}` | cookie | → `204`: removes an own browser device (the current one signs out); a manager also removes any TV of the household (event `device_removed` with `byUser`) and the browser devices of users who cannot manage; removing anything but an own browser needs a confirmed password. **Errors:** `404 device_not_found` (also another household's device, or a TV for a non-manager), `403 user_is_manager` (the browser of another managing user), `403 password_confirmation_required` |
 | `PUT /web/devices/{id}` `{lockedProfileId}` | cookie, manager | → `204`: locks a TV of the household to one of its profiles (sessions of other profiles end at once), `null` unlocks; needs a confirmed password. **Errors:** `403 not_household_manager`, `403 password_confirmation_required`, `404 device_not_found`, `404 profile_not_found` |
+| `POST /web/devices/claim` `{code}` | cookie | → `{source: "local"\|"connect"}`: pairs a TV by the code it shows (lower case, spaces and one dash are fine) into the user's own household; for a user with a profile the TV is locked to that profile (also when the user is later moved to another profile before the TV fetches its token). Any signed-in user may, without a password confirmation. A local code is approved here unless an administrator or another user already approved it (`409 pairing_code_used`, the code stays as it is); otherwise the code is claimed at Yomi Connect. The code no longer works when the user is removed before the TV fetches its token. At most 5 claims per user per minute and 10 wrong codes per user per hour (a successful claim, or Yomi Connect being unavailable, does not count as wrong), then `429 rate_limited`. The `device_paired` event has `byUser`. **Errors:** `404 pairing_code_unknown`, `404 pairing_code_expired`, `409 pairing_code_used`, `503 connect_not_registered`, `503 connect_no_address`, `502 connect_unreachable`, `429 rate_limited` |
 | `GET /web/household` | cookie, manager | → `{household: {id, name}, ages, profiles: [{id, name, color, hasPin, maxAge\|null}], users: [{id, username, profileId\|null, canManage, lastLoginAt\|null, locked, self}], invitations: [{id, label, profileId\|null, createdBy\|null, expiresAt}]}`: the own household only; `ages` are the ages a profile limit can have; `invitations` are the open ones, whoever made them. Every `/web/household/...` route answers `403 not_household_manager` to a user who cannot manage, and a 404 with the resource's code for an id of another household. Every `/web/household/...` route that changes something (all but the two `GET`s) also needs a password confirmed in the last 10 minutes by this browser session (`POST /web/me/confirm-password`), otherwise `403 password_confirmation_required` |
 | `POST /web/household/profiles` `{name, color?, pin?, maxAge?}` | cookie, manager | → `201 {id, name, color, hasPin, maxAge}`: a profile of the own household (a `householdId` is ignored). **Errors:** `400 profile_name_required`, `400 invalid_profile_name`, `400 invalid_color`, `400 invalid_max_age`, `400 invalid_pin` |
 | `PUT /web/household/profiles/{id}` `{name?, color?, maxAge?}` | cookie, manager | → `204`; absent fields stay, `maxAge: null` removes the limit; playback that is no longer allowed stops. **Errors:** `404 profile_not_found`, `400 invalid_profile_name`, `400 invalid_color`, `400 invalid_max_age` |
@@ -1012,7 +1013,7 @@ not apply or the item, library or device is gone.
 | `unrecognized` | `{path, reason}`: a newly added movie, episode or series that is not recognised, written after the TMDB matching that follows the scan (at most 5 per scan). `reason` is `name` when the file name could not be understood (the item was already unrecognised right after the scan) or `no_match` when TMDB found nothing for the title. `path` is the first file (of a series: of its episodes) | `itemId`, `libraryId` |
 | `unrecognized` | `{count}`: summary when a scan added more than 5 of those (total count) | `libraryId` |
 | `scan_failed` | `{code: "scan_failed"}` | `libraryId` |
-| `device_paired` / `device_removed` | `{name, byUser?}`: `byUser` is the username of the user who removed the TV in the web version | `deviceId` (paired only) |
+| `device_paired` / `device_removed` | `{name, byUser?}`: `byUser` is the username of the user who paired the TV (`POST /web/devices/claim`; absent when an administrator paired it or the user has since been removed) or removed it in the web version | `deviceId` (paired only) |
 | `hardware_tested` | `{kind}` (`vaapi`, `qsv`, `nvenc` or `cpu`) | |
 | `certificate_renewed` | `{expiresAt?}` (RFC 3339) | |
 | `certificate_failed` | `{code: "certificate_failed"}` | |
@@ -1098,6 +1099,12 @@ Web API (`/api/v1/web/...`, besides `user_unauthorized`):
 | `invitation_not_found` | 404 | the invitation does not exist, or is already used, withdrawn or expired |
 | `invalid_binding` | 400 | the household, profile and `canManage` do not go together: a profile of another household, `canManage` with a profile, or a new household without a name or with a profile |
 | `address_not_set` | 409 | no address is chosen yet, so there is no link to give out; choose one in the settings first |
+| `pairing_code_unknown` | 404 | the code is unknown here and at Yomi Connect (or has expired locally) |
+| `pairing_code_expired` | 404 | the code has expired at Yomi Connect |
+| `pairing_code_used` | 409 | the code has already been used (`POST /web/devices/claim`: or another administrator or user has already approved it) |
+| `connect_not_registered` | 503 | the server is not registered with Yomi Connect yet |
+| `connect_no_address` | 503 | the server has no address at Yomi Connect yet |
+| `connect_unreachable` | 502 | Yomi Connect is unreachable or returned an unexpected error |
 
 Admin API:
 
@@ -1139,12 +1146,6 @@ Admin API:
 | `not_rateable` | 400 | only movies and series have a rating; seasons and episodes use the rating of their series |
 | `profile_not_found` | 404 | the profile does not exist |
 | `profile_has_dependents` | 409 | a device is locked to the profile or a user is tied to it, so the profile cannot move to another household |
-| `pairing_code_unknown` | 404 | the code is unknown here and at Yomi Connect (or has expired locally) |
-| `pairing_code_expired` | 404 | the code has expired at Yomi Connect |
-| `pairing_code_used` | 409 | the code has already been used |
-| `connect_not_registered` | 503 | the server is not registered with Yomi Connect yet |
-| `connect_no_address` | 503 | the server has no address at Yomi Connect yet |
-| `connect_unreachable` | 502 | Yomi Connect is unreachable or returned an unexpected error |
 | `invalid_device_name` | 400 | a device name must have 1 to 60 characters |
 | `device_locked_to_profile` | 409 | the device is locked to a profile and cannot move to another household; unlock it first |
 | `household_not_found` | 404 | the household does not exist |

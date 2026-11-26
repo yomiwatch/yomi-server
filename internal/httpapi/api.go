@@ -256,6 +256,8 @@ type API struct {
 	userPasswordLimit *limiter // wrong current passwords per user (PUT /web/me/password)
 	webLimit          *limiter // user login, accept and password-link per IP (/api/v1/web)
 	proofLimit        *limiter // GET /connect-proof per IP
+	claimLimit        *limiter // POST /web/devices/claim per user per minute
+	claimFailLimit    *limiter // failed POST /web/devices/claim per user per hour
 	admins            *admins.Store
 	users             *users.Store
 	events            *events.Log
@@ -355,6 +357,8 @@ func New(cfg Config) *API {
 		userPasswordLimit: newLimiter(),
 		webLimit:          newLimiter(),
 		proofLimit:        newLimiter(),
+		claimLimit:        newLimiter(),
+		claimFailLimit:    newWindowLimiter(time.Hour),
 		admins:            cfg.Admins,
 		users:             cfg.Users,
 		events:            cfg.Events,

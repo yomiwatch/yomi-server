@@ -603,10 +603,17 @@ func (a *API) claimDevice(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, apierr.CodePairingCodeUnknown, "unknown or expired pairing code")
 		return
 	}
-	err = a.cfg.Connect.Claim(ctx, b.Code, target)
+	if err := a.cfg.Connect.Claim(ctx, b.Code, target); err != nil {
+		a.writeClaimError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"source": "connect"})
+}
+
+// writeClaimError answers a failed claim of a pairing code at Yomi Connect
+// (admin and web API).
+func (a *API) writeClaimError(w http.ResponseWriter, err error) {
 	switch {
-	case err == nil:
-		writeJSON(w, http.StatusOK, map[string]string{"source": "connect"})
 	case errors.Is(err, connect.ErrCodeUnknown):
 		writeError(w, http.StatusNotFound, apierr.CodePairingCodeUnknown, "unknown or expired pairing code")
 	case errors.Is(err, connect.ErrCodeExpired):

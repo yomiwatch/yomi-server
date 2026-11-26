@@ -63,6 +63,7 @@ func (a *API) apiHandler() http.Handler {
 	mux.Handle("POST /api/v1/web/me/confirm-password", user(a.webConfirmPassword))
 	mux.Handle("GET /api/v1/web/devices", user(a.webDevices))
 	mux.Handle("DELETE /api/v1/web/devices/{id}", user(a.webRemoveDevice))
+	mux.Handle("POST /api/v1/web/devices/claim", user(a.webClaimDevice))
 	// Household management (see web_household.go). Changes also need a
 	// confirmed password (requireConfirmed); so does removing a TV or
 	// another user's browser (webRemoveDevice).
@@ -167,11 +168,18 @@ func (a *API) deviceExchange(w http.ResponseWriter, r *http.Request) {
 	if id, err := a.auth.AuthenticateToken(r.Context(), tok); err == nil {
 		a.db.ExecContext(r.Context(), `UPDATE devices SET name = ? WHERE id = ? AND name = ''`, defaultDeviceName, id.DeviceID)
 		var name string
-		if err := a.rd.QueryRowContext(r.Context(), `SELECT name FROM devices WHERE id = ?`, id.DeviceID).Scan(&name); err != nil {
+		var byUser sql.NullString // the user who claimed the code, if they still exist
+		if err := a.rd.QueryRowContext(r.Context(),
+			`SELECT name, (SELECT username FROM users u WHERE u.id = devices.paired_by_user_id) FROM devices WHERE id = ?`,
+			id.DeviceID).Scan(&name, &byUser); err != nil {
 			a.log.Warn("reading the paired device failed", "err", err)
 		} else {
 			dev := id.DeviceID
-			a.event(r.Context(), events.Event{Kind: events.KindDevicePaired, DeviceID: &dev, Data: map[string]any{"name": name}})
+			data := map[string]any{"name": name}
+			if byUser.Valid {
+				data["byUser"] = byUser.String
+			}
+			a.event(r.Context(), events.Event{Kind: events.KindDevicePaired, DeviceID: &dev, Data: data})
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"deviceToken": tok})

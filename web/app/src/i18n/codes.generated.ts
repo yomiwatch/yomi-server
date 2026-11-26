@@ -57,4 +57,10 @@ export const codes = [
   "invitation_not_found",
   "invalid_binding",
   "address_not_set",
+  "pairing_code_unknown",
+  "pairing_code_expired",
+  "pairing_code_used",
+  "connect_not_registered",
+  "connect_no_address",
+  "connect_unreachable",
 ] as const;

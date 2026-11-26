@@ -53,6 +53,7 @@ describe("eventText", () => {
 
   it("devices, hardware and administrators", () => {
     expect(eventText(ev("device_paired", { name: "Philips Living room" }, { deviceId: 4 }), ctx).text).toBe("TV paired: Philips Living room");
+    expect(eventText(ev("device_paired", { name: "Kitchen", byUser: "piet" }, { deviceId: 5 }), ctx).text).toBe("TV paired by piet: Kitchen");
     expect(eventText(ev("device_removed", { name: "Bedroom" }), ctx).text).toBe("TV removed: Bedroom");
     expect(eventText(ev("hardware_tested", { kind: "qsv" }), ctx).text).toBe("Hardware tested: Intel Quick Sync");
     expect(eventText(ev("admin_added", { username: "anna" }), ctx).text).toBe("Administrator added: anna");
@@ -88,6 +89,7 @@ describe("eventText", () => {
     expect(r.text).toBe("Geen match gevonden voor film_2019_final.mkv");
     expect(r.action?.label).toBe("Zelf koppelen");
     expect(eventText(ev("device_paired", { name: "Woonkamer" }), ctx).text).toBe("Tv gekoppeld: Woonkamer");
+    expect(eventText(ev("device_paired", { name: "Keuken", byUser: "piet" }), ctx).text).toBe("Tv gekoppeld door piet: Keuken");
     expect(eventText(ev("certificate_renewed", { expiresAt: "2027-02-21T10:00:00Z" }), ctx).text).toBe(
       "Certificaat vernieuwd, geldig tot 21 februari 2027",
     );

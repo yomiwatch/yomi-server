@@ -137,6 +137,19 @@ const (
 	CodeInvalidBinding = "invalid_binding"
 	// CodeAddressNotSet (409): no address is chosen yet, so there is no link to give out; choose one in the settings first.
 	CodeAddressNotSet = "address_not_set"
+	// Pairing a TV (POST /web/devices/claim; also the admin API's POST /devices/claim):
+	// CodePairingCodeUnknown (404): pairing code unknown (locally and at Yomi Connect).
+	CodePairingCodeUnknown = "pairing_code_unknown"
+	// CodePairingCodeExpired (404): pairing code expired at Yomi Connect.
+	CodePairingCodeExpired = "pairing_code_expired"
+	// CodePairingCodeUsed (409): pairing code already used.
+	CodePairingCodeUsed = "pairing_code_used"
+	// CodeConnectNotRegistered (503): the server is not registered with Yomi Connect yet.
+	CodeConnectNotRegistered = "connect_not_registered"
+	// CodeConnectNoAddress (503): the server has no address at Yomi Connect yet.
+	CodeConnectNoAddress = "connect_no_address"
+	// CodeConnectUnreachable (502): Yomi Connect is unreachable or failed.
+	CodeConnectUnreachable = "connect_unreachable"
 
 	// --- admin API: access ---
 
@@ -216,18 +229,6 @@ const (
 
 	// --- admin API: devices ---
 
-	// CodePairingCodeUnknown (404): pairing code unknown (locally and at Yomi Connect).
-	CodePairingCodeUnknown = "pairing_code_unknown"
-	// CodePairingCodeExpired (404): pairing code expired at Yomi Connect.
-	CodePairingCodeExpired = "pairing_code_expired"
-	// CodePairingCodeUsed (409): pairing code already used.
-	CodePairingCodeUsed = "pairing_code_used"
-	// CodeConnectNotRegistered (503): the server is not registered with Yomi Connect yet.
-	CodeConnectNotRegistered = "connect_not_registered"
-	// CodeConnectNoAddress (503): the server has no address at Yomi Connect yet.
-	CodeConnectNoAddress = "connect_no_address"
-	// CodeConnectUnreachable (502): Yomi Connect is unreachable or failed.
-	CodeConnectUnreachable = "connect_unreachable"
 	// CodeInvalidDeviceName (400): a device name must be 1 to 60 characters.
 	CodeInvalidDeviceName = "invalid_device_name"
 	// CodeDeviceLockedToProfile (409): the device is locked to a profile and cannot move to another household; unlock it first.

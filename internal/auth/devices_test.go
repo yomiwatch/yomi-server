@@ -400,3 +400,62 @@ func TestExchangeGlobalFailureCap(t *testing.T) {
 		t.Fatalf("a minute later: %v", err)
 	}
 }
+
+func TestApprovePendingRefusesApproved(t *testing.T) {
+	s, d, _ := newTest(t)
+	ctx := t.Context()
+	r, err := d.Exec(`INSERT INTO households(name, created_at) VALUES('B', 0)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := r.LastInsertId()
+	code, _, err := s.RequestLocalCode(ctx, "Living room", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Approve(ctx, code, PairingTarget{HouseholdID: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ApprovePending(ctx, code, PairingTarget{HouseholdID: b}); !errors.Is(err, ErrCodeAlreadyApproved) {
+		t.Fatalf("ApprovePending on an approved code: %v, want ErrCodeAlreadyApproved", err)
+	}
+	if _, err := s.Exchange(ctx, code, "", "10.0.0.1", ""); err != nil {
+		t.Fatal(err)
+	}
+	var hh int64
+	if err := d.QueryRow(`SELECT household_id FROM devices`).Scan(&hh); err != nil {
+		t.Fatal(err)
+	}
+	if hh != 1 {
+		t.Fatalf("device in household %d, want the first approval's (1)", hh)
+	}
+	// Unknown, malformed and used codes are not approvable.
+	for _, c := range []string{"ZZZZZZ", "K7MQ2", code} {
+		if err := s.ApprovePending(ctx, c, PairingTarget{HouseholdID: b}); !errors.Is(err, ErrCodeNotApprovable) {
+			t.Errorf("ApprovePending(%q): %v, want ErrCodeNotApprovable", c, err)
+		}
+	}
+}
+
+func TestApprovePendingApprovesNewCode(t *testing.T) {
+	s, _, c := newTest(t)
+	ctx := t.Context()
+	code, _, err := s.RequestLocalCode(ctx, "Living room", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ApprovePending(ctx, strings.ToLower(code[:3]+"-"+code[3:]), PairingTarget{HouseholdID: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Exchange(ctx, code, "", "10.0.0.1", ""); err != nil {
+		t.Fatal(err)
+	}
+	expired, _, err := s.RequestLocalCode(ctx, "Kitchen", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.add(11 * time.Minute)
+	if err := s.ApprovePending(ctx, expired, PairingTarget{HouseholdID: 1}); !errors.Is(err, ErrCodeNotApprovable) {
+		t.Fatalf("expired code: %v", err)
+	}
+}

@@ -357,6 +357,7 @@
   "events.scanFailedReason": "{library} scannen is mislukt: {reason}",
   "events.code.scan_failed": "de map was niet te lezen of was leeg",
   "events.devicePaired": "Tv gekoppeld: {name}",
+  "events.devicePairedBy": "Tv gekoppeld door {user}: {name}",
   "events.deviceRemoved": "Tv ontkoppeld: {name}",
   "events.hardwareTested": "Hardware getest: {kind}",
   "events.certificateRenewed": "Certificaat vernieuwd",

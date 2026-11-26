@@ -357,6 +357,7 @@
   "events.scanFailedReason": "Scanning {library} failed: {reason}",
   "events.code.scan_failed": "the folder couldn't be read or was empty",
   "events.devicePaired": "TV paired: {name}",
+  "events.devicePairedBy": "TV paired by {user}: {name}",
   "events.deviceRemoved": "TV removed: {name}",
   "events.hardwareTested": "Hardware tested: {kind}",
   "events.certificateRenewed": "Certificate renewed",
