@@ -149,7 +149,11 @@ public reverse proxy; to reach the admin screen through a proxy at home, list th
 `YOMI_TRUSTED_PROXIES` and let it send `X-Forwarded-For`.
 
 - **Bridge network:** change the *host* port in the container settings (the *TV API* and
-  *Admin* port entries); keep the container ports as they are.
+  *Admin* port entries); keep the container ports as they are. On Linux, Docker normally
+  keeps the client's own address (iptables), but connections passed on by Docker's
+  userland proxy, and traffic that loops back through the router, arrive from the bridge
+  gateway, a local address. The admin port (and the TV port while internet access is off)
+  then counts them as local, so never forward the admin port in the router.
 - **Host network (the default):** set the `YOMI_HTTP_PORT` (admin screen) and
   `YOMI_HTTPS_PORT` (TV API) variables. The WebUI link in the template always points to
   8097, so open the admin screen on your own port by hand.
