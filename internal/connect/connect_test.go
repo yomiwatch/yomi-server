@@ -45,6 +45,8 @@ type fakeConnect struct {
 	publicIP  string                        // answered as PublicIP when internet access is asked for
 	noPublic  bool                          // internet access asked for: 400 no_public_ip
 	legacy    bool                          // an older Connect: 204 without a body
+	addrFail  int                           // when set: address updates fail with that status (and addrCode)
+	addrCode  string
 	reach     protocol.ReachabilityResponse // answered to POST .../reachability
 	reachFail int                           // when set: that status (with reachCode) instead
 	reachCode string
@@ -102,6 +104,10 @@ func (f *fakeConnect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var req protocol.AddressRequest
 		json.Unmarshal(body, &req)
 		f.addresses = append(f.addresses, req)
+		if f.addrFail != 0 {
+			f.fail(w, f.addrFail, f.addrCode, "address update failed")
+			return
+		}
 		if f.legacy || req.CustomURL != "" {
 			w.WriteHeader(204)
 			return

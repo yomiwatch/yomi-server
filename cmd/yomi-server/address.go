@@ -377,9 +377,12 @@ func (l *tvListener) Accept() (net.Conn, error) {
 
 // webURL is the https base address the TVs and browsers reach the server
 // at: the custom URL when set, otherwise the Yomi Connect name with the
-// external port while internet access is active (in.Active) and the TV
-// port otherwise, without ":443"; "" while no address is chosen
-// (httpapi.Config.WebURL).
+// external port while internet access is on (in.Port, the owner's
+// setting, also before Connect confirmed it and across transient Connect
+// failures) and the TV port otherwise, without ":443"; "" while no
+// address is chosen (httpapi.Config.WebURL). Only when Connect refused it
+// because the line has no public IPv4 address (no_public_ip) does it stay
+// on the TV port: the name then cannot point outside the home.
 func webURL(customURL, hostname string, httpsPort int, in connect.InternetStatus) string {
 	if customURL != "" {
 		return customURL
@@ -388,7 +391,7 @@ func webURL(customURL, hostname string, httpsPort int, in connect.InternetStatus
 		return ""
 	}
 	port := httpsPort
-	if in.Active && in.Port > 0 {
+	if in.Port > 0 && in.LastError != connect.ErrCodeNoPublicIP {
 		port = in.Port
 	}
 	return httpsURL(hostname, port)

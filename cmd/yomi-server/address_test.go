@@ -393,7 +393,7 @@ func TestAddressControllerFailedSwitchRestores(t *testing.T) {
 	}
 }
 
-func TestWebURLUsesExternalPortOnlyWhenActive(t *testing.T) {
+func TestWebURLFollowsInternetPort(t *testing.T) {
 	for _, c := range []struct {
 		custom, host string
 		in           connect.InternetStatus
@@ -402,7 +402,13 @@ func TestWebURLUsesExternalPortOnlyWhenActive(t *testing.T) {
 		{"https://tv.example.org", "abc.s.yomi.watch", connect.InternetStatus{}, "https://tv.example.org"},
 		{"https://tv.example.org", "abc.s.yomi.watch", connect.InternetStatus{Port: 9443, Active: true}, "https://tv.example.org"},
 		{"", "abc.s.yomi.watch", connect.InternetStatus{}, "https://abc.s.yomi.watch:8098"},
-		{"", "abc.s.yomi.watch", connect.InternetStatus{Port: 9443}, "https://abc.s.yomi.watch:8098"},
+		// Not confirmed yet (a restart while Connect is down) or a transient
+		// failure: the configured port, which the owner forwards.
+		{"", "abc.s.yomi.watch", connect.InternetStatus{Port: 9443}, "https://abc.s.yomi.watch:9443"},
+		{"", "abc.s.yomi.watch", connect.InternetStatus{Port: 9443, Active: true, LastError: "rate_limited"}, "https://abc.s.yomi.watch:9443"},
+		{"", "abc.s.yomi.watch", connect.InternetStatus{Port: 9443, LastError: "address_failed"}, "https://abc.s.yomi.watch:9443"},
+		// Connect refused it for good: no public address, so the TV port.
+		{"", "abc.s.yomi.watch", connect.InternetStatus{Port: 9443, LastError: "no_public_ip"}, "https://abc.s.yomi.watch:8098"},
 		{"", "abc.s.yomi.watch", connect.InternetStatus{Port: 9443, Active: true}, "https://abc.s.yomi.watch:9443"},
 		{"", "abc.s.yomi.watch", connect.InternetStatus{Port: 443, Active: true}, "https://abc.s.yomi.watch"},
 		{"", "", connect.InternetStatus{Port: 9443, Active: true}, ""},

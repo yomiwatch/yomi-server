@@ -22,8 +22,8 @@ const ErrCodeNoPublicIP = protocol.CodeNoPublicIP
 // InternetStatus is the state of internet access through Yomi Connect.
 type InternetStatus struct {
 	Port         int    // stored external port; 0 = off
-	Active       bool   // Connect points <id>.s.yomi.watch at the public IP
-	PublicIP     string // as Connect last reported it
+	Active       bool   // Connect confirmed <id>.s.yomi.watch points at the public IP; kept across transient failures, false after a restart until the first update
+	PublicIP     string // as Connect last confirmed it
 	LANSupported bool   // Connect gave a LAN name on the last address update
 	LastError    string // Connect's code for the last failed public update; "" after a success
 }
@@ -115,9 +115,11 @@ func (s *Service) noteAddressResultLocked(res protocol.AddressResponse) {
 }
 
 // noteInternetFailure records a failed address update that asked for
-// internet access. When Connect refused it, the name no longer points at
-// a public IP Connect confirmed; when Connect was not reached, nothing
-// is known to have changed there.
+// internet access. Only a definitive refusal (refusesInternet) means the
+// name no longer points at a public IP Connect confirmed. On any other
+// failure (rate limit, DNS provider, Connect's own outage, not reached)
+// Connect changed nothing, so the last confirmed state stays and only the
+// error is recorded.
 func (s *Service) noteInternetFailure(req protocol.AddressRequest, err error) {
 	if req.PublicPort == 0 {
 		return
@@ -130,6 +132,20 @@ func (s *Service) noteInternetFailure(req protocol.AddressRequest, err error) {
 		if ce.Code != "" {
 			s.internetErr = ce.Code
 		}
-		s.active, s.publicIP = false, ""
+		if refusesInternet(ce.Code) {
+			s.active, s.publicIP = false, ""
+		}
 	}
+}
+
+// refusesInternet: Connect's codes that refuse the request itself, or the
+// server (it no longer knows it, or the clock is off); a retry does not
+// help.
+func refusesInternet(code string) bool {
+	switch code {
+	case protocol.CodeNoPublicIP, protocol.CodeInvalidAddressRequest, protocol.CodeInvalidLANIP,
+		protocol.CodeInvalidPort, protocol.CodeInvalidSignature, protocol.CodeForbidden:
+		return true
+	}
+	return false
 }

@@ -216,3 +216,82 @@ func TestAddressNeverCarriesAdminPort(t *testing.T) {
 		}
 	}
 }
+
+// A failure where Connect changed nothing (rate limit, DNS provider, its
+// own outage, not reached) keeps internet access active with the public
+// IP it confirmed last; only the error is recorded.
+func TestTransientFailureKeepsInternetActive(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		break_ func(f *fakeConnect)
+		code   string
+	}{
+		{"rate limited", func(f *fakeConnect) { f.addrFail, f.addrCode = 429, protocol.CodeRateLimited }, protocol.CodeRateLimited},
+		{"dns failed", func(f *fakeConnect) { f.addrFail, f.addrCode = 502, protocol.CodeDNSFailed }, protocol.CodeDNSFailed},
+		{"down", func(f *fakeConnect) { f.down = true }, protocol.CodeInternal},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t)
+			s := startInternet(t, e, Options{})
+			if err := s.SetInternetPort(t.Context(), 9443); err != nil {
+				t.Fatal(err)
+			}
+			e.fake.set(c.break_)
+			if err := s.updateAddress(t.Context()); err == nil {
+				t.Fatal("update succeeded")
+			}
+			want := InternetStatus{Port: 9443, Active: true, PublicIP: "203.0.113.7", LANSupported: true, LastError: c.code}
+			if got := s.Internet(); got != want {
+				t.Fatalf("Internet() = %+v, want %+v", got, want)
+			}
+		})
+	}
+	t.Run("not reached", func(t *testing.T) {
+		e := newEnv(t)
+		s := startInternet(t, e, Options{})
+		if err := s.SetInternetPort(t.Context(), 9443); err != nil {
+			t.Fatal(err)
+		}
+		e.srv.Close()
+		if err := s.updateAddress(t.Context()); err == nil {
+			t.Fatal("update succeeded")
+		}
+		if got := s.Internet(); !got.Active || got.PublicIP != "203.0.113.7" || got.LastError != ErrCodeAddress {
+			t.Fatalf("Internet() = %+v", got)
+		}
+	})
+}
+
+// A definitive refusal (the request itself is wrong, or Connect no longer
+// knows the server) clears it.
+func TestRefusalClearsInternetActive(t *testing.T) {
+	for _, code := range []string{protocol.CodeInvalidPort, protocol.CodeInvalidSignature} {
+		t.Run(code, func(t *testing.T) {
+			e := newEnv(t)
+			s := startInternet(t, e, Options{})
+			if err := s.SetInternetPort(t.Context(), 9443); err != nil {
+				t.Fatal(err)
+			}
+			e.fake.set(func(f *fakeConnect) { f.addrFail, f.addrCode = 400, code })
+			s.updateAddress(t.Context())
+			if got := s.Internet(); got.Active || got.PublicIP != "" || got.LastError != code || got.Port != 9443 {
+				t.Fatalf("Internet() = %+v", got)
+			}
+		})
+	}
+}
+
+// After a restart while Connect is down, the stored port is known before
+// any address update succeeded (the web address follows it).
+func TestInternetPortKnownWhileConnectDown(t *testing.T) {
+	e := newEnv(t)
+	if _, err := e.db.Exec(`INSERT INTO settings(key, value) VALUES(?, '9443')`, internetSetting); err != nil {
+		t.Fatal(err)
+	}
+	e.fake.set(func(f *fakeConnect) { f.down = true })
+	s := e.service(Options{DetectLANIP: lanDetect})
+	s.Start(t.Context())
+	if got := s.Internet(); got.Port != 9443 {
+		t.Fatalf("Internet() = %+v", got)
+	}
+}
