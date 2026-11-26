@@ -317,6 +317,13 @@
   color: #a3a8b3;
 }
 
+.pl-menu-note {
+  margin: 0;
+  padding: 4px 12px 10px;
+  font-size: 14px;
+  color: #d4d7de;
+}
+
 .pl-option {
   font: inherit;
   font-size: 15px;

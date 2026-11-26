@@ -27,9 +27,9 @@ interface FakePlayback extends Playback {
   seekTo: ReturnType<typeof vi.fn<Playback["seekTo"]>>;
 }
 
-function fakePlayback(durationS: number): FakePlayback {
+function fakePlayback(durationS: number, dec: Decision | null = null): FakePlayback {
   const [state, setState] = createSignal<PlaybackState>({ kind: "loading" });
-  const [decision] = createSignal<Decision | null>(null);
+  const [decision] = createSignal<Decision | null>(dec);
   let pos = 0;
   const fake: FakePlayback = {
     itemId: 0,
@@ -72,13 +72,13 @@ const episode = (id: number, over: Partial<Detail> = {}): Detail => ({
   ...over,
 });
 
-function mount(path: string, details: Record<number, Detail>, opts: { canPlay?: boolean } = {}) {
+function mount(path: string, details: Record<number, Detail>, opts: { canPlay?: boolean; decision?: Decision } = {}) {
   vi.stubGlobal("scrollTo", () => {});
   window.history.pushState({}, "", "/titel/100");
   window.history.pushState({}, "", path);
   const playbacks: FakePlayback[] = [];
   const makePlayback = vi.fn((_video: HTMLVideoElement, _api: PlaybackApi, _profileId: number) => {
-    const p = fakePlayback(3840);
+    const p = fakePlayback(3840, opts.decision ?? null);
     playbacks.push(p);
     return p;
   });
@@ -148,6 +148,27 @@ describe("player", () => {
     await user.click(screen.getByRole("button", { name: "Dutch" }));
     expect(playbacks[0].changeTracks).toHaveBeenCalledWith(null, 3);
     expect(JSON.parse(localStorage.getItem("yomi.tracks.4") ?? "{}")).toMatchObject({ subtitleLang: "nl" });
+  });
+
+  it("shows the lowered quality in the menu", async () => {
+    const user = userEvent.setup();
+    const decision = { quality: { height: 480, kbps: 2000 } } as Decision;
+    const { playbacks } = mount("/kijken/5?t=0", { 5: episode(5) }, { decision });
+    await waitFor(() => expect(playbacks[0]?.state().kind).toBe("playing"));
+    await screen.findByText("The Rings of Power");
+    await user.click(screen.getByRole("button", { name: "Audio & subtitles" }));
+    expect(screen.getByText("QUALITY")).toBeTruthy();
+    expect(screen.getByText("480p · matched to the connection").closest("button")).toBeNull();
+  });
+
+  it("shows no quality line for the original", async () => {
+    const user = userEvent.setup();
+    const { playbacks } = mount("/kijken/5?t=0", { 5: episode(5) }, { decision: { quality: null } as Decision });
+    await waitFor(() => expect(playbacks[0]?.state().kind).toBe("playing"));
+    await screen.findByText("The Rings of Power");
+    await user.click(screen.getByRole("button", { name: "Audio & subtitles" }));
+    expect(screen.getByText("SUBTITLES")).toBeTruthy();
+    expect(screen.queryByText("QUALITY")).toBeNull();
   });
 
   it("goes to the next episode at the end", async () => {

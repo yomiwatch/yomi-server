@@ -175,6 +175,8 @@
   "player.audio": "AUDIO",
   "player.subtitles": "SUBTITLES",
   "player.subtitlesOff": "Off",
+  "player.quality": "QUALITY",
+  "player.qualityLimited": "{height}p · matched to the connection",
   "player.forced": "Forced",
   "player.unknownLanguage": "Unknown language",
   "player.channels.mono": "mono",

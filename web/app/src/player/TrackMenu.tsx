@@ -45,6 +45,8 @@ export interface TrackMenuProps {
   subtitleIndex: number | null;
   onAudio: (index: number) => void;
   onSubtitle: (index: number | null) => void;
+  /** Set when the server limited the stream to the connection; shown read-only. */
+  quality: { height: number; kbps: number } | null;
 }
 
 export function TrackMenu(props: TrackMenuProps): JSX.Element {
@@ -69,6 +71,18 @@ export function TrackMenu(props: TrackMenuProps): JSX.Element {
           {(s) => <Option label={subtitleLabel(s)} chosen={props.subtitleIndex === s.index} onChoose={() => props.onSubtitle(s.index)} />}
         </For>
       </div>
+      <Show when={props.quality}>
+        {(q) => (
+          <>
+            <div class="pl-menu-head" id="pl-menu-quality">
+              {t("player.quality")}
+            </div>
+            <p class="pl-menu-note" aria-labelledby="pl-menu-quality">
+              {t("player.qualityLimited", { height: q().height })}
+            </p>
+          </>
+        )}
+      </Show>
     </div>
   );
 }

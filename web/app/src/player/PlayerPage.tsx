@@ -409,6 +409,7 @@ function Player(props: { itemId: number; makePlayback: NonNullable<PlayerPagePro
                 subtitleIndex={currentSub()}
                 onAudio={(a) => chooseTracks(a, currentSub())}
                 onSubtitle={(s) => chooseTracks(currentAudio(), s)}
+                quality={playback.decision()?.quality ?? null}
               />
             </Show>
           </Controls>

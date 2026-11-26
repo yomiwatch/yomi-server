@@ -175,6 +175,8 @@
   "player.audio": "AUDIO",
   "player.subtitles": "ONDERTITELS",
   "player.subtitlesOff": "Uit",
+  "player.quality": "KWALITEIT",
+  "player.qualityLimited": "{height}p · aangepast aan de verbinding",
   "player.forced": "Geforceerd",
   "player.unknownLanguage": "Onbekende taal",
   "player.channels.mono": "mono",
