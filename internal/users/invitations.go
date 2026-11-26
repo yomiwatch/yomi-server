@@ -182,6 +182,17 @@ func (s *Store) OpenInvitations(ctx context.Context, householdID int64) ([]Invit
 	return list, nil
 }
 
+// OpenLinks counts the invitations and the password links that can still
+// be used: the links people have been given but not used yet.
+func (s *Store) OpenLinks(ctx context.Context) (invitations, passwordLinks int, err error) {
+	now := s.now().Unix()
+	err = s.rd.QueryRowContext(ctx,
+		`SELECT (SELECT COUNT(*) FROM invitations WHERE `+openSQL+`),
+		        (SELECT COUNT(*) FROM password_links WHERE used_at IS NULL AND expires_at > ?)`,
+		now, now).Scan(&invitations, &passwordLinks)
+	return invitations, passwordLinks, err
+}
+
 // RevokeInvitation withdraws an unused invitation; ErrNotFound if there is
 // no such open invitation.
 func (s *Store) RevokeInvitation(ctx context.Context, id int64) error {

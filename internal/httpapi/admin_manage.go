@@ -911,7 +911,8 @@ func (a *API) storeSettings(ctx context.Context, set map[string]string, clearMax
 // applyAddress puts a changed address mode or custom URL into effect
 // (validated already; nil means unchanged), before it is stored; a.addrMu
 // is locked. It answers the request and returns false on an error; on
-// success undo (nil when nothing changed) restores the previous address.
+// success undo (nil when nothing changed) restores the previous address
+// (but not internet access, which leaving Connect mode turns off).
 // With YOMI_CUSTOM_URL nothing changes.
 func (a *API) applyAddress(w http.ResponseWriter, r *http.Request, mode, customURL *string) (undo func(), ok bool) {
 	cur := a.address()
@@ -946,11 +947,22 @@ func (a *API) applyAddress(w http.ResponseWriter, r *http.Request, mode, customU
 		}
 		return nil, false
 	}
-	return func() {
+	undo = func() {
 		if err := a.setAddress(cur); err != nil {
 			a.log.Error("restoring the previous address failed", "err", err)
 		}
-	}, true
+	}
+	// Leaving Connect mode turns internet access off, so coming back never
+	// opens the server to the internet again without asking. Connect has
+	// stopped by now, so nothing writes the setting meanwhile.
+	if cur.mode == AddressConnect && next.mode != AddressConnect {
+		if _, err := a.db.ExecContext(r.Context(), `DELETE FROM settings WHERE key = ?`, internetSettingKey); err != nil {
+			undo()
+			a.internal(w, err)
+			return nil, false
+		}
+	}
+	return undo, true
 }
 
 // setAddress applies ad live (through cfg.Address) and makes it the

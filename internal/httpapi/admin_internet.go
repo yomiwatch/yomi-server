@@ -1,0 +1,174 @@
+package httpapi
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/http"
+
+	"github.com/yomiwatch/yomi-server/internal/apierr"
+	"github.com/yomiwatch/yomi-server/internal/connect"
+)
+
+// Why internet access is not available (internetJSON.Reason).
+const (
+	internetCustom             = "custom"              // an own address: the user's proxy handles the internet
+	internetUnset              = "unset"               // no address is set up
+	internetConnectUnsupported = "connect_unsupported" // Yomi Connect gave no LAN name (an older Connect)
+	internetConnectNotReady    = "connect_not_ready"   // no address update at Yomi Connect has succeeded yet
+)
+
+// internetSettingKey is the setting connect.Service keeps the external
+// port in. The API only deletes it, when leaving Connect mode.
+const internetSettingKey = "internet_port"
+
+// internetJSON is GET /admin/api/v1/internet.
+type internetJSON struct {
+	Available     bool   `json:"available"`
+	Reason        string `json:"reason"` // "", or one of the internet* reasons
+	Enabled       bool   `json:"enabled"`
+	Port          int    `json:"port"`          // the external port; 0 while off
+	SuggestedPort int    `json:"suggestedPort"` // the TV port, so the router passes it on unchanged
+	InternalPort  int    `json:"internalPort"`  // the TV port the router forwards to
+	LANIP         string `json:"lanIp"`         // the address the router forwards to
+	PublicIP      string `json:"publicIp"`
+	Hostname      string `json:"hostname"`
+	WebURL        string `json:"webUrl"`
+	Active        bool   `json:"active"`
+	LastError     string `json:"lastError"`
+	// The links already given out; they start with WebURL, so they must be
+	// shared again when a port other than the TV port changes it.
+	OpenInvitations   int `json:"openInvitations"`
+	OpenPasswordLinks int `json:"openPasswordLinks"`
+}
+
+// internetReason is why internet access is not available, "" when it is.
+func (a *API) internetReason() string {
+	switch a.address().mode {
+	case AddressCustom:
+		return internetCustom
+	case AddressUnset:
+		return internetUnset
+	}
+	if a.cfg.Connect == nil || a.cfg.Connect.Status().Address == "" {
+		return internetConnectNotReady
+	}
+	if !a.cfg.Connect.Internet().LANSupported {
+		return internetConnectUnsupported
+	}
+	return ""
+}
+
+func (a *API) internetState(ctx context.Context) (internetJSON, error) {
+	s := internetJSON{SuggestedPort: a.cfg.HTTPSPort, InternalPort: a.cfg.HTTPSPort}
+	s.Reason = a.internetReason()
+	s.Available = s.Reason == ""
+	if c := a.cfg.Connect; c != nil {
+		in := c.Internet()
+		s.Enabled, s.Port, s.Active, s.PublicIP, s.LastError = in.Port > 0, in.Port, in.Active, in.PublicIP, in.LastError
+		s.Hostname = c.Hostname()
+		if host, _, err := net.SplitHostPort(c.Status().Address); err == nil {
+			s.LANIP = host
+		}
+	}
+	if a.cfg.WebURL != nil {
+		s.WebURL = a.cfg.WebURL()
+	}
+	var err error
+	s.OpenInvitations, s.OpenPasswordLinks, err = a.users.OpenLinks(ctx)
+	return s, err
+}
+
+// writeInternetUnavailable writes 409 internet_unavailable with the reason.
+func writeInternetUnavailable(w http.ResponseWriter, reason string) {
+	writeJSON(w, http.StatusConflict, struct {
+		apierr.Body
+		Reason string `json:"reason"`
+	}{apierr.Body{Message: "internet access is not available (" + reason + ")", Code: apierr.CodeInternetUnavailable}, reason})
+}
+
+// validInternetPort: 1–65535 and not the admin port, which must never be
+// reachable from the internet.
+func (a *API) validInternetPort(port int) bool {
+	return port >= 1 && port <= 65535 && port != a.cfg.HTTPPort
+}
+
+// getInternet: GET /admin/api/v1/internet.
+func (a *API) getInternet(w http.ResponseWriter, r *http.Request) {
+	s, err := a.internetState(r.Context())
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s)
+}
+
+// putInternet: PUT /admin/api/v1/internet {enabled, port}. Only in Connect
+// mode once Connect gave a LAN name.
+func (a *API) putInternet(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		Enabled bool `json:"enabled"`
+		Port    int  `json:"port"`
+	}
+	if !decode(w, r, &b) {
+		return
+	}
+	// Under the address lock: leaving Connect mode cannot slip in between
+	// the check and storing the port.
+	a.addrMu.Lock()
+	defer a.addrMu.Unlock()
+	if reason := a.internetReason(); reason != "" {
+		writeInternetUnavailable(w, reason)
+		return
+	}
+	port := 0
+	if b.Enabled {
+		if !a.validInternetPort(b.Port) {
+			writeError(w, http.StatusBadRequest, apierr.CodeInvalidInternetPort, "port must be 1 to 65535 and not the admin port")
+			return
+		}
+		port = b.Port
+	}
+	if err := a.cfg.Connect.SetInternetPort(r.Context(), port); err != nil {
+		if errors.Is(err, connect.ErrNotRegistered) {
+			writeInternetUnavailable(w, internetConnectNotReady)
+		} else {
+			a.internal(w, err)
+		}
+		return
+	}
+	a.getInternet(w, r)
+}
+
+// checkInternet: POST /admin/api/v1/internet/check {port}. Whether port
+// is reachable from the internet (outside) and through the public
+// address from here (loopback, which TVs at home need).
+func (a *API) checkInternet(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		Port int `json:"port"`
+	}
+	if !decode(w, r, &b) {
+		return
+	}
+	if reason := a.internetReason(); reason != "" {
+		writeInternetUnavailable(w, reason)
+		return
+	}
+	if !a.validInternetPort(b.Port) {
+		writeError(w, http.StatusBadRequest, apierr.CodeInvalidInternetPort, "port must be 1 to 65535 and not the admin port")
+		return
+	}
+	res, err := a.cfg.Connect.CheckReachability(r.Context(), b.Port)
+	switch {
+	case errors.Is(err, connect.ErrTooMany):
+		writeError(w, http.StatusTooManyRequests, apierr.CodeRateLimited, err.Error())
+	case errors.Is(err, connect.ErrUnavailable):
+		writeError(w, http.StatusBadGateway, apierr.CodeConnectUnreachable, err.Error())
+	case errors.Is(err, connect.ErrNotRegistered):
+		writeInternetUnavailable(w, internetConnectNotReady)
+	case err != nil:
+		a.internal(w, err)
+	default:
+		writeJSON(w, http.StatusOK, map[string]string{"publicIp": res.PublicIP, "outside": res.Outside, "loopback": res.Loopback})
+	}
+}

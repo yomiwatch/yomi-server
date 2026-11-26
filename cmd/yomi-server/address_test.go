@@ -33,6 +33,7 @@ type fakeService struct {
 	tlsAsk   bool
 	ctx      context.Context
 	waited   bool
+	port     int // internet port
 }
 
 func (f *fakeService) StartBackground(ctx context.Context) error {
@@ -62,9 +63,24 @@ func (f *fakeService) Wait() {
 func (f *fakeService) Claim(ctx context.Context, code string, t auth.PairingTarget) error {
 	return nil
 }
-func (f *fakeService) TMDBKey() string  { return "key-" + f.cfg.CustomURL }
-func (f *fakeService) Hostname() string { return "srv.s.yomi.watch" }
-func (f *fakeService) ID() string       { return "srv" }
+func (f *fakeService) TMDBKey() string     { return "key-" + f.cfg.CustomURL }
+func (f *fakeService) Hostname() string    { return "srv.s.yomi.watch" }
+func (f *fakeService) ID() string          { return "srv" }
+func (f *fakeService) LANHostname() string { return "lan.srv.s.yomi.watch" }
+func (f *fakeService) Internet() connect.InternetStatus {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return connect.InternetStatus{Port: f.port, LANSupported: true}
+}
+func (f *fakeService) SetInternetPort(ctx context.Context, port int) error {
+	f.mu.Lock()
+	f.port = port
+	f.mu.Unlock()
+	return nil
+}
+func (f *fakeService) CheckReachability(ctx context.Context, port int) (connect.Reachability, error) {
+	return connect.Reachability{Outside: connect.ReachOK, Loopback: connect.ReachOK}, nil
+}
 func (f *fakeService) Status() connect.ConnectStatus {
 	return connect.ConnectStatus{Registered: true, Address: f.cfg.CustomURL}
 }
@@ -377,18 +393,59 @@ func TestAddressControllerFailedSwitchRestores(t *testing.T) {
 	}
 }
 
-func TestWebURL(t *testing.T) {
+func TestWebURLUsesExternalPortOnlyWhenActive(t *testing.T) {
 	for _, c := range []struct {
 		custom, host string
-		port         int
+		in           connect.InternetStatus
 		want         string
 	}{
-		{"https://tv.example.org", "abc.s.yomi.watch", 8098, "https://tv.example.org"},
-		{"", "abc.s.yomi.watch", 8098, "https://abc.s.yomi.watch:8098"},
-		{"", "", 8098, ""},
+		{"https://tv.example.org", "abc.s.yomi.watch", connect.InternetStatus{}, "https://tv.example.org"},
+		{"https://tv.example.org", "abc.s.yomi.watch", connect.InternetStatus{Port: 9443, Active: true}, "https://tv.example.org"},
+		{"", "abc.s.yomi.watch", connect.InternetStatus{}, "https://abc.s.yomi.watch:8098"},
+		{"", "abc.s.yomi.watch", connect.InternetStatus{Port: 9443}, "https://abc.s.yomi.watch:8098"},
+		{"", "abc.s.yomi.watch", connect.InternetStatus{Port: 9443, Active: true}, "https://abc.s.yomi.watch:9443"},
+		{"", "abc.s.yomi.watch", connect.InternetStatus{Port: 443, Active: true}, "https://abc.s.yomi.watch"},
+		{"", "", connect.InternetStatus{Port: 9443, Active: true}, ""},
 	} {
-		if got := webURL(c.custom, c.host, c.port); got != c.want {
-			t.Errorf("webURL(%q, %q, %d) = %q, want %q", c.custom, c.host, c.port, got, c.want)
+		if got := webURL(c.custom, c.host, 8098, c.in); got != c.want {
+			t.Errorf("webURL(%q, %q, 8098, %+v) = %q, want %q", c.custom, c.host, c.in, got, c.want)
 		}
+	}
+	if got := webURL("", "abc.s.yomi.watch", 443, connect.InternetStatus{}); got != "https://abc.s.yomi.watch" {
+		t.Errorf("TV port 443: %q", got)
+	}
+	if got := lanURL("lan.abc.s.yomi.watch", 8098); got != "https://lan.abc.s.yomi.watch:8098" {
+		t.Errorf("lanURL = %q", got)
+	}
+	if got := lanURL("", 8098); got != "" {
+		t.Errorf("lanURL without a LAN name = %q", got)
+	}
+}
+
+// While nothing runs, the controller answers the internet methods with
+// zero values and ErrNotRegistered.
+func TestAddressControllerInternetWhileUnset(t *testing.T) {
+	e := newControllerEnv(t)
+	c := e.c
+	if c.LANHostname() != "" || c.Internet() != (connect.InternetStatus{}) {
+		t.Fatalf("%q %+v", c.LANHostname(), c.Internet())
+	}
+	if err := c.SetInternetPort(context.Background(), 8098); !errors.Is(err, connect.ErrNotRegistered) {
+		t.Fatalf("SetInternetPort: %v", err)
+	}
+	if _, err := c.CheckReachability(context.Background(), 8098); !errors.Is(err, connect.ErrNotRegistered) {
+		t.Fatalf("CheckReachability: %v", err)
+	}
+	if err := c.ApplyAddress("connect", ""); err != nil {
+		t.Fatal(err)
+	}
+	if c.LANHostname() != "lan.srv.s.yomi.watch" || c.Internet().Port != 0 {
+		t.Fatalf("%q %+v", c.LANHostname(), c.Internet())
+	}
+	if err := c.SetInternetPort(context.Background(), 9443); err != nil || c.Internet().Port != 9443 {
+		t.Fatalf("%v %+v", err, c.Internet())
+	}
+	if r, err := c.CheckReachability(context.Background(), 9443); err != nil || r.Outside != connect.ReachOK {
+		t.Fatalf("%+v %v", r, err)
 	}
 }

@@ -63,6 +63,17 @@ type Connect interface {
 	Hostname() string
 	ID() string
 	Status() connect.ConnectStatus
+	// LANHostname is lan.<hostname> once Connect gave the LAN name, else "".
+	LANHostname() string
+	// Internet is the state of internet access.
+	Internet() connect.InternetStatus
+	// SetInternetPort turns internet access on with an external port, or
+	// off with 0.
+	SetInternetPort(ctx context.Context, port int) error
+	// CheckReachability checks port from the internet and through the
+	// server's own public address. Errors: connect.ErrNotRegistered,
+	// connect.ErrTooMany, connect.ErrUnavailable.
+	CheckReachability(ctx context.Context, port int) (connect.Reachability, error)
 }
 
 // AddressApplier starts or stops Yomi Connect and the TV listener for an
@@ -178,9 +189,16 @@ type Config struct {
 	Events     *events.Log // nil: a new log on DB
 	// WebURL gives the https base address of the TV API, which the links
 	// to users (invitations, password links) start with: the custom URL,
-	// or https://<Connect hostname>:<HTTPS port>. "" while no address is
-	// chosen. nil: always "". It is a func so an address change is seen.
+	// or https://<Connect hostname>:<port>, where port is the external
+	// port while internet access is active and the HTTPS port otherwise
+	// (left out when 443). "" while no address is chosen. nil: always "". It is a func so an address change is seen.
 	WebURL func() string
+	// LANURL gives the address of the TV API on the local network:
+	// https://lan.<Connect hostname>:<HTTPS port>, "" when Connect gave no
+	// LAN name (or with a custom URL). nil: always "".
+	LANURL func() string
+	// HTTPSPort and HTTPPort are the TV API's and the admin API's ports.
+	HTTPSPort, HTTPPort int
 
 	Hardware       hw.Hardware
 	RetestHardware func(ctx context.Context) hw.Hardware // "Test hardware again"

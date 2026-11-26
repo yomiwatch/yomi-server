@@ -126,7 +126,8 @@ Both are skipped when `go`, `ffmpeg` or `ffprobe` is missing.
 
 For now the web version lives at the server's own address (the TV port, `/`), so it only works
 inside the home network: phones and laptops on the same network open it there (the address is
-in the admin screen's Settings). Reaching it from outside the home comes in part 3.
+in the admin screen's Settings). To reach it from outside the home, see
+[Reachable over the internet](#reachable-over-the-internet).
 
 ### Ports
 
@@ -306,6 +307,34 @@ SWAG, Caddy)? Then the pairing service can hand out that address instead of an
 If you want to reach the admin API under your own name, put that name in
 `YOMI_ADMIN_HOSTS` (names separated by commas). IP addresses, names without a dot
 (`tower`) and `.local` names always work.
+
+## Reachable over the internet
+
+With Yomi Connect (not with an own address) the TVs and the web version can also reach the
+server from outside the home, for example on a phone on the go. It is off until you turn it
+on in *Settings* (`PUT /admin/api/v1/internet`).
+
+1. Make one rule in your router (port forwarding, often under *NAT* or *Virtual servers*):
+   **TCP, external port 8098 → the server's LAN address (shown in Settings, e.g.
+   `192.168.1.10`), port 8098**. Only forward the TV port: never forward the admin port 8097.
+   With `YOMI_HTTPS_PORT` set, forward to that port instead.
+2. Check it in *Settings* (`POST /admin/api/v1/internet/check`): Yomi Connect tries to reach
+   the server from the internet, and the server tries to reach itself through its public
+   address.
+3. Turn it on. Yomi Connect then points `<id>.s.yomi.watch` at your public IP address (and
+   keeps it up to date when that changes); `lan.<id>.s.yomi.watch` keeps pointing at the
+   LAN address, so TVs at home keep the short way.
+
+Another external port (for example 443) works too, but the address then becomes
+`https://<id>.s.yomi.watch:<port>` (without `:443`), so invitations and password links given
+out before no longer work: Settings shows how many are still open, to share again. If the
+check says the server cannot reach itself through its public address, your router does not
+do *NAT loopback*: TVs keep working, but at home the web version does not open through the
+internet address. Some connections have no public IPv4 address of their own (CGNAT,
+DS-Lite); Yomi Connect then reports `no_public_ip` and internet access cannot work.
+
+Switching to an own address or to *not set up* turns internet access off; coming back to
+Yomi Connect does not turn it on again by itself.
 
 ## Behind a reverse proxy
 
@@ -796,6 +825,9 @@ internal_error`.
 | `DELETE /devices/{id}/failures` | | `204` | clear a device's failures **Errors:** `404 device_not_found` |
 | `GET /settings` | | `200 {serverName, hasOwnTmdbKey, tmdbKeySource, customUrl, customUrlEffective, customUrlSource, customUrlRejected, addressMode, hardwareMode, maxTranscodes, maxTranscodesSource, transcodeDir, onboardingDone, ratingCountry, metadataLanguage}` | settings; `metadataLanguage` is the TMDB language of titles and overviews (default `nl-NL`, see [Metadata language](#metadata-language)); `ratingCountry` is a country of `GET /rating-systems` (default `NL`); `onboardingDone` as in `GET /setup`; `tmdbKeySource` is `own`, `connect`, `builtin` or `""`; `customUrl` is the stored setting, `customUrlEffective` the custom URL in use (`""` if none) and `customUrlSource` where that came from: `env` (`YOMI_CUSTOM_URL`, wins), `setting` or `""`; `customUrlRejected` is `true` when the stored `customUrl` was rejected as invalid at startup and has not been changed since; `addressMode` is how TVs reach the server: `unset` (not set up: no Yomi Connect, no certificate, TV port closed), `connect` (Yomi Connect) or `custom` (own address; always with `YOMI_CUSTOM_URL`); `hardwareMode` is `auto` or `cpu`; `maxTranscodesSource` is `setting`, `env` or `default`; `transcodeDir` is read-only |
 | `PUT /settings` | any of `{serverName, tmdbKey, customUrl, addressMode, hardwareMode, maxTranscodes, onboardingDone, ratingCountry, metadataLanguage}` | `200` (as `GET /settings`) | change settings; absent fields stay; `maxTranscodes` is 1 to 8 (`null` clears it); `onboardingDone` is `true` or `false`; a changed `addressMode` (or `customUrl` while the mode is `custom`) takes effect right away: Yomi Connect and the TV port start or stop in the background, see `connect.state` in `GET /status`; `custom` needs a valid `customUrl` (sent along, or stored); with `YOMI_CUSTOM_URL` the change is stored but not applied; a new `ratingCountry` (case-insensitive) looks up all TMDB ratings again in the background (see [Age ratings](#age-ratings)); a new `metadataLanguage` (`xx-YY`, e.g. `de-DE`) fetches all titles and overviews again in the background (see [Metadata language](#metadata-language)) **Errors:** `400 invalid_server_name`, `400 invalid_tmdb_key`, `400 invalid_custom_url`, `400 invalid_address_mode`, `409 tv_port_in_use`, `400 invalid_hardware_mode`, `400 invalid_max_transcodes`, `400 invalid_rating_country`, `400 invalid_metadata_language` |
+| `GET /internet` | | `200 {available, reason, enabled, port, suggestedPort, internalPort, lanIp, publicIp, hostname, webUrl, active, lastError, openInvitations, openPasswordLinks}` | internet access (see [Reachable over the internet](#reachable-over-the-internet)); `available` is `false` with a `reason`: `custom` (own address), `unset` (no address), `connect_unsupported` (Yomi Connect gave no LAN name: an older Connect) or `connect_not_ready` (no address set at Yomi Connect yet); `port` is the external port (`0`: off), `suggestedPort` and `internalPort` the TV port, `lanIp` the address the router forwards to; `active` is `true` once Yomi Connect points the name at `publicIp`; `lastError` is Yomi Connect's code for the last failed update (e.g. `no_public_ip`, `""` after a success); `webUrl` is the address links start with; `openInvitations` and `openPasswordLinks` count the links that still work, which must be shared again when another port changes `webUrl` |
+| `PUT /internet` | `{enabled, port}` | `200` (as `GET /internet`) | turn internet access on with the external `port` (1 to 65535, not the admin port), or off (`enabled: false`); Yomi Connect is updated right away, its failures show in `lastError` and are retried in the background **Errors:** `409 internet_unavailable` (with `reason`, as in `GET /internet`), `400 invalid_internet_port` |
+| `POST /internet/check` | `{port}` | `200 {publicIp, outside, loopback}` | check the router rule for the external `port` before or after turning it on; `outside` (Yomi Connect reached the server from the internet) is `ok`, `port_closed`, `timeout`, `other_device` (another device answers, e.g. the router itself), `no_public_ip`, `connect_unsupported` or `certificate_pending` (no certificate yet; Yomi Connect is not asked); `loopback` (the server reaches itself through its public address, which a TV at home needs) is `ok`, `failed`, `other_device` or `skipped`; Yomi Connect allows 10 checks per hour **Errors:** `409 internet_unavailable`, `400 invalid_internet_port`, `429 rate_limited`, `502 connect_unreachable` |
 | `GET /rating-systems` | | `200 [{country, name, levels: [{label, age}]}]` | open (no session needed); the supported rating countries with their labels, by age ascending (one label per age); see [Age ratings](#age-ratings) |
 | `POST /hardware/test` | | `200` (the hardware result) | test the hardware again (max. 2 min; on timeout the previous result stays) **Errors:** `503 hardware_test_unavailable`, `504 hardware_test_timeout` |
 | `GET /status` | | `200` (see below) | everything the overview shows in one call |
@@ -1062,6 +1094,8 @@ Admin API:
 | `invalid_custom_url` | 400 | the custom URL is not acceptable (the message says why); also when `addressMode` `custom` has no custom URL |
 | `invalid_address_mode` | 400 | `addressMode` must be `unset`, `connect` or `custom` |
 | `tv_port_in_use` | 409 | the TV API's port is used by another program, so the address cannot be set up (set `YOMI_HTTPS_PORT` to a free port) |
+| `internet_unavailable` | 409 | internet access cannot be set up: not with an own address or without an address, or Yomi Connect gave no LAN name (yet); the body also has a `reason` (see `GET /internet`) |
+| `invalid_internet_port` | 400 | the external port must be 1 to 65535 and not the admin port |
 | `invalid_hardware_mode` | 400 | `hardwareMode` must be `auto` or `cpu` |
 | `invalid_max_transcodes` | 400 | `maxTranscodes` must be a whole number from 1 to 8, or `null` |
 | `hardware_test_unavailable` | 503 | hardware testing is not available |

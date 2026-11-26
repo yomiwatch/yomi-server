@@ -256,6 +256,10 @@ const (
 	CodeInvalidAddressMode = "invalid_address_mode"
 	// CodeTVPortInUse (409): the TV API's port is used by another program, so the address cannot be set up.
 	CodeTVPortInUse = "tv_port_in_use"
+	// CodeInternetUnavailable (409): internet access cannot be set up: not in Connect mode, or Yomi Connect gave no LAN name (yet); the body also has a "reason": custom, unset, connect_unsupported or connect_not_ready.
+	CodeInternetUnavailable = "internet_unavailable"
+	// CodeInvalidInternetPort (400): the external port must be 1 to 65535 and not the admin port.
+	CodeInvalidInternetPort = "invalid_internet_port"
 	// CodeInvalidHardwareMode (400): hardwareMode must be auto or cpu.
 	CodeInvalidHardwareMode = "invalid_hardware_mode"
 	// CodeInvalidMaxTranscodes (400): maxTranscodes must be a whole number from 1 to 8 (or null).

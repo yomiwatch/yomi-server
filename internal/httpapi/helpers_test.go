@@ -186,6 +186,53 @@ type fakeConnect struct {
 	targets  []auth.PairingTarget // per Claim call
 	key      string
 	status   connect.ConnectStatus
+
+	// Internet access: internet is what Internet() reports, except Port,
+	// which comes from the internet_port setting in db (as the real
+	// service, which owns that setting, reads it at its start).
+	db         *sql.DB
+	internet   connect.InternetStatus
+	setPorts   []int // per SetInternetPort call
+	setErr     error
+	reach      connect.Reachability
+	reachErr   error
+	reachPorts []int // per CheckReachability call
+}
+
+func (c *fakeConnect) LANHostname() string {
+	if c.internet.LANSupported {
+		return "lan." + c.Hostname()
+	}
+	return ""
+}
+
+func (c *fakeConnect) Internet() connect.InternetStatus {
+	in := c.internet
+	in.Port = 0
+	var v string
+	if err := c.db.QueryRow(`SELECT value FROM settings WHERE key = 'internet_port'`).Scan(&v); err == nil {
+		in.Port, _ = strconv.Atoi(v)
+	}
+	return in
+}
+
+func (c *fakeConnect) SetInternetPort(ctx context.Context, port int) error {
+	c.setPorts = append(c.setPorts, port)
+	if c.setErr != nil {
+		return c.setErr
+	}
+	if port == 0 {
+		_, err := c.db.ExecContext(ctx, `DELETE FROM settings WHERE key = 'internet_port'`)
+		return err
+	}
+	_, err := c.db.ExecContext(ctx, `INSERT INTO settings(key, value) VALUES('internet_port', ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, strconv.Itoa(port))
+	return err
+}
+
+func (c *fakeConnect) CheckReachability(ctx context.Context, port int) (connect.Reachability, error) {
+	c.reachPorts = append(c.reachPorts, port)
+	return c.reach, c.reachErr
 }
 
 func (c *fakeConnect) Status() connect.ConnectStatus { return c.status }
@@ -430,7 +477,7 @@ func newEnv(t *testing.T, opts ...func(*Config)) *env {
 	certExp := c.now().Add(60 * 24 * time.Hour)
 	e := &env{t: t, db: d, auth: a, clock: c,
 		player: &fakePlayer{dir: t.TempDir(), sessions: map[string]*fakeStream{}},
-		connect: &fakeConnect{auth: a, now: c.now, claimErr: errors.New("not expected"),
+		connect: &fakeConnect{auth: a, now: c.now, db: d, claimErr: errors.New("not expected"),
 			status: connect.ConnectStatus{Registered: true, Address: "192.168.1.10:8443", CertificateExpiresAt: &certExp}},
 		scanner: &fakeScanner{}, matcher: &fakeMatcher{},
 		media: media, images: t.TempDir(),
@@ -455,6 +502,7 @@ func newEnv(t *testing.T, opts ...func(*Config)) *env {
 		},
 		SubtitleDir: filepath.Join(t.TempDir(), "subs"),
 		MediaDir:    e.media, Version: "1.2.3", BuiltinTMDBKey: "builtin", Now: c.now,
+		HTTPSPort: 8098, HTTPPort: 8097,
 	}
 	for _, o := range opts {
 		o(&cfg)

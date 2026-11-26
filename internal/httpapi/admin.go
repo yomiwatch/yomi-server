@@ -112,6 +112,9 @@ func (a *API) AdminHandler() http.Handler {
 
 	mux.Handle("GET "+p+"/settings", auth(a.getSettings))
 	mux.Handle("PUT "+p+"/settings", auth(a.putSettings))
+	mux.Handle("GET "+p+"/internet", auth(a.getInternet))
+	mux.Handle("PUT "+p+"/internet", auth(a.putInternet))
+	mux.Handle("POST "+p+"/internet/check", auth(a.checkInternet))
 	mux.Handle("POST "+p+"/hardware/test", auth(a.retestHardware))
 	mux.Handle("GET "+p+"/status", auth(a.status))
 	mux.Handle("GET "+p+"/events", auth(a.listEvents))

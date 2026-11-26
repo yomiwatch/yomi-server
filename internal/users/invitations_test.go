@@ -232,3 +232,35 @@ func TestAcceptFailsWhenProfileMovedHousehold(t *testing.T) {
 		t.Fatalf("%d users", n)
 	}
 }
+
+func TestOpenLinks(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	hh := e.household(t, "H")
+	_, tok, _ := e.s.CreateInvitation(ctx, NewInvitation{HouseholdID: hh})
+	u, err := e.s.AcceptInvitation(ctx, tok, "anna", goodPW) // used: not open
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv, _, _ := e.s.CreateInvitation(ctx, NewInvitation{HouseholdID: hh})
+	e.s.RevokeInvitation(ctx, inv.ID) // revoked: not open
+	e.s.CreateInvitation(ctx, NewInvitation{NewHouseholdName: "N"})
+	link, _, err := e.s.CreatePasswordLink(ctx, u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if i, p, err := e.s.OpenLinks(ctx); err != nil || i != 1 || p != 1 {
+		t.Fatalf("open = %d invitations, %d password links (%v)", i, p, err)
+	}
+	if _, err := e.s.UsePasswordLink(ctx, link, "another-long-password"); err != nil {
+		t.Fatal(err)
+	}
+	if _, p, _ := e.s.OpenLinks(ctx); p != 0 {
+		t.Fatalf("a used password link counts: %d", p)
+	}
+	e.s.CreatePasswordLink(ctx, u.ID)
+	e.clk.advance(max(InviteTTL, PasswordLinkTTL) + time.Second)
+	if i, p, err := e.s.OpenLinks(ctx); err != nil || i != 0 || p != 0 {
+		t.Fatalf("after expiry: %d invitations, %d password links (%v)", i, p, err)
+	}
+}

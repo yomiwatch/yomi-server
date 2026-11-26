@@ -325,6 +325,36 @@ func (c *addressController) Status() connect.ConnectStatus {
 	return connect.ConnectStatus{}
 }
 
+func (c *addressController) LANHostname() string {
+	if s := c.current(); s != nil {
+		return s.LANHostname()
+	}
+	return ""
+}
+
+func (c *addressController) Internet() connect.InternetStatus {
+	if s := c.current(); s != nil {
+		return s.Internet()
+	}
+	return connect.InternetStatus{}
+}
+
+func (c *addressController) SetInternetPort(ctx context.Context, port int) error {
+	s := c.current()
+	if s == nil {
+		return connect.ErrNotRegistered
+	}
+	return s.SetInternetPort(ctx, port)
+}
+
+func (c *addressController) CheckReachability(ctx context.Context, port int) (connect.Reachability, error) {
+	s := c.current()
+	if s == nil {
+		return connect.Reachability{}, connect.ErrNotRegistered
+	}
+	return s.CheckReachability(ctx, port)
+}
+
 // tvListener hands out TLS connections while a TLS configuration is set
 // (Connect mode) and plain ones otherwise (custom URL), so switching
 // modes keeps the port open. http.Server handles *tls.Conn itself
@@ -347,13 +377,36 @@ func (l *tvListener) Accept() (net.Conn, error) {
 
 // webURL is the https base address the TVs and browsers reach the server
 // at: the custom URL when set, otherwise the Yomi Connect name with the
-// TV port; "" while no address is chosen (httpapi.Config.WebURL).
-func webURL(customURL, hostname string, httpsPort int) string {
+// external port while internet access is active (in.Active) and the TV
+// port otherwise, without ":443"; "" while no address is chosen
+// (httpapi.Config.WebURL).
+func webURL(customURL, hostname string, httpsPort int, in connect.InternetStatus) string {
 	if customURL != "" {
 		return customURL
 	}
 	if hostname == "" {
 		return ""
 	}
-	return "https://" + hostname + ":" + strconv.Itoa(httpsPort)
+	port := httpsPort
+	if in.Active && in.Port > 0 {
+		port = in.Port
+	}
+	return httpsURL(hostname, port)
+}
+
+// lanURL is the address of the TV API on the local network,
+// https://lan.<id>.s.yomi.watch:<TV port>; "" without a LAN name
+// (httpapi.Config.LANURL).
+func lanURL(lanHostname string, httpsPort int) string {
+	if lanHostname == "" {
+		return ""
+	}
+	return httpsURL(lanHostname, httpsPort)
+}
+
+func httpsURL(host string, port int) string {
+	if port == 443 {
+		return "https://" + host
+	}
+	return "https://" + host + ":" + strconv.Itoa(port)
 }
