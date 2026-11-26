@@ -8,7 +8,9 @@ import (
 	"mime"
 	"net/http"
 	"strings"
+	"time"
 
+	"github.com/yomiwatch/yomi-server/internal/accounts"
 	"github.com/yomiwatch/yomi-server/internal/apierr"
 )
 
@@ -160,7 +162,8 @@ func (s *Service) requireCookieDevice(w http.ResponseWriter, r *http.Request, ne
 }
 
 // RequireSession only lets through requests with a valid session token and
-// puts device and profile in the context. The user cookie does not count
+// puts device and profile in the context. A browser's session token also
+// needs the browser's user session (see checkBrowser). The user cookie does not count
 // here: a browser selects a profile with it (RequireDevice) and then sends
 // that session token, like a TV.
 func (s *Service) RequireSession(next http.Handler) http.Handler {
@@ -217,11 +220,63 @@ func (s *Service) lookupSession(ctx context.Context, raw string) (Device, Profil
 	if err != nil {
 		return Device{}, Profile{}, fmt.Errorf("look up session: %w", err)
 	}
+	if d.Kind == "browser" {
+		if err := s.checkBrowser(ctx, d); err != nil {
+			return Device{}, Profile{}, err
+		}
+	}
 	s.TouchDevice(d.ID, devSeen)
 	if now := s.now().Unix(); now-sessSeen >= int64(lastSeenEvery.Seconds()) {
 		s.touch.Touch(fmt.Sprint("session:", sid), `UPDATE session_tokens SET last_seen = ? WHERE id = ?`, now, sid)
 	}
 	return d, p, nil
+}
+
+// SetBrowserEnd sets how a browser device is removed when its user
+// session is gone or its user's binding no longer matches it (see
+// checkBrowser): f deletes the device and stops its playbacks. nil (the
+// default) only deletes the row. Call it before serving.
+func (s *Service) SetBrowserEnd(f func(ctx context.Context, deviceID int64) error) {
+	s.browserEnd = f
+}
+
+// checkBrowser lets a profile session of browser device d through only
+// while the device has a live user session and the user's binding (household
+// and profile) is the device's; it refreshes that user session, so a
+// browser that only uses its profile session stays signed in. Otherwise
+// the device is removed and the token refused.
+func (s *Service) checkBrowser(ctx context.Context, d Device) error {
+	now := s.now()
+	var id, seen int64
+	err := s.rd.QueryRowContext(ctx,
+		`SELECT us.id, us.last_seen_at
+		 FROM (SELECT id, user_id, last_seen_at FROM user_sessions
+		       WHERE device_id = ? AND NOT `+accounts.SessionExpiredSQL+`) us
+		 JOIN users u ON u.id = us.user_id
+		 WHERE u.id = ? AND u.household_id = ? AND COALESCE(u.profile_id, 0) = ?`,
+		d.ID, now.Unix(), now.Unix(), d.UserID, d.HouseholdID, d.LockedProfileID).Scan(&id, &seen)
+	if errors.Is(err, sql.ErrNoRows) {
+		if err := s.endBrowser(ctx, d.ID); err != nil {
+			return fmt.Errorf("remove browser device: %w", err)
+		}
+		return ErrInvalidToken
+	}
+	if err != nil {
+		return fmt.Errorf("look up user session: %w", err)
+	}
+	if accounts.SessionNeedsTouch(time.Unix(seen, 0), now) {
+		s.touch.Touch(fmt.Sprint("user-session:", id),
+			`UPDATE user_sessions SET last_seen_at = ? WHERE id = ?`, now.Unix(), id)
+	}
+	return nil
+}
+
+func (s *Service) endBrowser(ctx context.Context, id int64) error {
+	if s.browserEnd != nil {
+		return s.browserEnd(ctx, id)
+	}
+	_, err := s.db.ExecContext(ctx, `DELETE FROM devices WHERE id = ? AND kind = 'browser'`, id)
+	return err
 }
 
 // TouchDevice updates a device's last_seen (seen: the stored value) at

@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -224,5 +225,43 @@ func TestRequireDeviceCookie(t *testing.T) {
 	}
 	if w := req("POST", tok, "", ""); w.Code != 200 {
 		t.Fatalf("bearer POST without a type: %d", w.Code)
+	}
+}
+
+// A browser's profile session needs a live user session on that device
+// for a user whose binding matches the device; it refreshes that session.
+func TestBrowserSessionNeedsUserSession(t *testing.T) {
+	s, d, c := newTest(t)
+	ctx := t.Context()
+	p := addProfile(t, d, "A")
+	dev := addBrowser(t, d, 0)
+	if _, err := d.Exec(`INSERT INTO user_sessions(token_hash, user_id, device_id, created_at, last_seen_at)
+		SELECT 'h', user_id, id, ?, ? FROM devices WHERE id = ?`, c.now().Unix(), c.now().Unix(), dev); err != nil {
+		t.Fatal(err)
+	}
+	tok, err := s.SelectProfile(ctx, dev, p, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.add(time.Hour)
+	if _, err := s.AuthenticateToken(ctx, tok); err != nil {
+		t.Fatalf("with a live user session: %v", err)
+	}
+	s.WaitTouches()
+	var seen int64
+	d.QueryRow(`SELECT last_seen_at FROM user_sessions WHERE device_id = ?`, dev).Scan(&seen)
+	if seen != c.now().Unix() {
+		t.Fatalf("user session last_seen_at = %d, want %d", seen, c.now().Unix())
+	}
+	if _, err := d.Exec(`DELETE FROM user_sessions`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AuthenticateToken(ctx, tok); !errors.Is(err, ErrInvalidToken) {
+		t.Fatalf("without a user session: %v", err)
+	}
+	var n int
+	d.QueryRow(`SELECT COUNT(*) FROM devices WHERE id = ?`, dev).Scan(&n)
+	if n != 0 {
+		t.Fatal("browser device without a user session must be removed")
 	}
 }

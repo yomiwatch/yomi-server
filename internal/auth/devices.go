@@ -83,6 +83,9 @@ type Service struct {
 	// cookieLookup turns a user cookie into its browser device (see
 	// SetCookieLookup); nil: the cookie is not accepted.
 	cookieLookup func(ctx context.Context, token string) (Device, error)
+	// browserEnd removes a browser device (see SetBrowserEnd); nil: only
+	// the row.
+	browserEnd func(ctx context.Context, deviceID int64) error
 }
 
 // New creates a Service. now is the clock (time.Now in production).

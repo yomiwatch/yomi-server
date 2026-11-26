@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/yomiwatch/yomi-server/internal/apierr"
 	"github.com/yomiwatch/yomi-server/internal/users"
@@ -205,5 +206,86 @@ func TestEndingUserAccessStopsPlays(t *testing.T) {
 				t.Fatalf("stopped = %v, want [%s]", e.player.stopped, pl.SessionID)
 			}
 		})
+	}
+}
+
+// webProfileSession signs username in (stay: "stay signed in") and
+// returns the cookie and a profile session of p.
+func (e *env) webProfileSession(username string, p int64, stay bool) (*http.Cookie, string) {
+	e.t.Helper()
+	w := e.webLogin(username, userPassword, stay)
+	wantStatus(e.t, w, http.StatusOK)
+	c := userCookieFrom(e.t, w)
+	w = e.webSelect(c, p, "")
+	wantStatus(e.t, w, http.StatusOK)
+	return c, decodeBody[map[string]string](e.t, w)["sessionToken"]
+}
+
+// A browser that only uses its profile session (browsing, playing) keeps
+// its user session alive.
+func TestProfileSessionKeepsUserSessionAlive(t *testing.T) {
+	e := newEnv(t)
+	hh := e.household("Home")
+	p := e.profileIn("Anna", hh)
+	e.newUser("anna", hh, 0, false)
+	c, ses := e.webProfileSession("anna", p, false)
+	for i := 0; i < 3; i++ {
+		e.clock.add(users.IdleTTL - time.Hour)
+		wantStatus(t, e.do(e.tv, "GET", "/api/v1/home", nil, withBearer(ses)), http.StatusOK)
+		e.auth.WaitTouches()
+	}
+	wantStatus(t, e.webDo("GET", "/me", nil, withCookie(c)), http.StatusOK)
+}
+
+// A profile session of a browser lives no longer than its user session:
+// when that is gone the profile session is refused and the browser device
+// removed (stopping its plays).
+func TestProfileSessionEndsWithUserSession(t *testing.T) {
+	for _, tc := range []struct {
+		name, change string
+		stay         bool
+	}{
+		{"idle user session", `UPDATE user_sessions SET last_seen_at = last_seen_at - 13*3600 WHERE user_id = ?`, false},
+		{"stay-signed-in session past 30 days", `UPDATE user_sessions SET created_at = created_at - 31*86400 WHERE user_id = ?`, true},
+		{"user session deleted", `DELETE FROM user_sessions WHERE user_id = ?`, false},
+		{"unlocked browser device", `UPDATE devices SET locked_profile_id = NULL WHERE user_id = ?`, false},
+		{"user binding changed", `UPDATE users SET profile_id = NULL WHERE id = ?`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			hh := e.household("Home")
+			p := e.profileIn("Anna", hh)
+			item, _ := e.movie("Alpha", probeH264, "")
+			u := e.newUser("anna", hh, p, false)
+			_, ses := e.webProfileSession("anna", p, tc.stay)
+			pl := e.play(ses, item, 0)
+			e.player.stopped = nil
+			if _, err := e.db.Exec(tc.change, u.ID); err != nil {
+				t.Fatal(err)
+			}
+			wantStatus(t, e.do(e.tv, "GET", "/api/v1/home", nil, withBearer(ses)), http.StatusUnauthorized)
+			if devs := e.browserDevices(u.ID); len(devs) != 0 {
+				t.Fatalf("devices = %+v, want the browser removed", devs)
+			}
+			if len(e.player.stopped) != 1 || e.player.stopped[0] != pl.SessionID {
+				t.Fatalf("stopped = %v, want [%s]", e.player.stopped, pl.SessionID)
+			}
+		})
+	}
+}
+
+func TestCookieTouchesBrowserDevice(t *testing.T) {
+	e := newEnv(t)
+	u := e.newUser("anna", e.household("Home"), 0, false)
+	c := e.webCookie("anna")
+	e.clock.add(5 * time.Minute)
+	wantStatus(t, e.do(e.tv, "GET", "/api/v1/server", nil, withCookie(c)), http.StatusOK)
+	e.auth.WaitTouches()
+	var seen int64
+	if err := e.db.QueryRow(`SELECT last_seen FROM devices WHERE user_id = ?`, u.ID).Scan(&seen); err != nil {
+		t.Fatal(err)
+	}
+	if seen != e.clock.now().Unix() {
+		t.Fatalf("last_seen = %d, want %d", seen, e.clock.now().Unix())
 	}
 }

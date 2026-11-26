@@ -542,7 +542,11 @@ one; it always follows the user's current household and profile (a browser devic
 disagrees is removed, and the request answers `401`). The cookie counts as that device on the routes marked "device" when there is no
 bearer token (a bearer token always wins); a cookie request with a method other than
 `GET`/`HEAD` must have `Content-Type: application/json` (otherwise `415 json_required`).
-The browser then selects a profile and uses the `ys_…` session token like a TV. Against
+The browser then selects a profile and uses the `ys_…` session token like a TV. That token
+only works while the user session lives, and using it keeps the user session alive (it
+counts as use, so watching without cookie requests does not sign the user out); once the
+user session has ended, the token answers `401` and the browser device is removed, and
+its playback stops. Against
 other sites (including other Yomi servers under `yomi.watch`, which can count as the
 same site, so `SameSite` alone is not relied on): CORS never allows credentials, so a
 cross-site request that needs a preflight (every JSON request) is never sent with the
