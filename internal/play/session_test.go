@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -265,6 +266,62 @@ func TestIntegrationRemux(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(s.Dir, "init.mp4")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A limited session on the CPU really comes out in the step's box: 1080p in,
+// 720p out.
+func TestIntegrationLimitedTranscode(t *testing.T) {
+	ffmpeg, ffprobe := ffTools(t)
+	src := filepath.Join(t.TempDir(), "test.mkv")
+	gen := exec.Command(ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+		"-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=24", "-t", "6",
+		"-c:v", "libx264", "-preset", "ultrafast", "-g", "24", src)
+	if out, err := gen.CombinedOutput(); err != nil {
+		t.Fatalf("create test file: %v\n%s", err, out)
+	}
+
+	d := Decision{Method: "video", VideoCodec: "h264", VideoKbps: 4000, BoxWidth: 1280, BoxHeight: 720, OutHeight: 720,
+		AudioIndex: -1, SubtitleIndex: -1, SourceVideoCodec: "h264", SourceWidth: 1920, SourceHeight: 1080}
+	m := mustManager(t, ManagerConfig{Dir: t.TempDir(), FFmpeg: ffmpeg})
+	s, err := m.Start(context.Background(), src, d, 0, hw.Hardware{Kind: "cpu"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := s.WaitReady(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(s.Dir, "seg0.m4s")); err == nil {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("seg0.m4s not within 30 s")
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	initSeg, err := os.ReadFile(filepath.Join(s.Dir, "init.mp4"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seg0, err := os.ReadFile(filepath.Join(s.Dir, "seg0.m4s"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := filepath.Join(t.TempDir(), "seg0.mp4")
+	if err := os.WriteFile(joined, append(initSeg, seg0...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command(ffprobe, "-v", "error", "-select_streams", "v:0",
+		"-show_entries", "stream=width,height", "-of", "csv=p=0", joined).Output()
+	if err != nil {
+		t.Fatalf("ffprobe: %v", err)
+	}
+	if got := strings.TrimSpace(string(out)); got != "1280,720" {
+		t.Errorf("width,height = %q, want 1280,720", got)
 	}
 }
 

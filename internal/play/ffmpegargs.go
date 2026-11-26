@@ -79,6 +79,14 @@ func BuildArgs(path string, d Decision, startS float64, hwInfo hw.Hardware, outD
 		if d.SourceWidth > 1920 {
 			bitrate = "20M"
 		}
+		// A limited session (C5) gets the step's bitrate as target and cap;
+		// HEVC keeps the same numbers. Unlimited stays as it was.
+		var capArgs []string
+		if d.VideoKbps > 0 {
+			k := strconv.Itoa(d.VideoKbps)
+			bitrate = k + "k"
+			capArgs = []string{"-maxrate", k + "k", "-bufsize", strconv.Itoa(2*d.VideoKbps) + "k"}
+		}
 		switch hwInfo.Kind {
 		case "vaapi", "qsv":
 			enc := "h264_" + hwInfo.Kind
@@ -86,6 +94,7 @@ func BuildArgs(path string, d Decision, startS float64, hwInfo hw.Hardware, outD
 				enc = "hevc_" + hwInfo.Kind
 			}
 			a = append(a, "-c:v", enc, "-b:v", bitrate)
+			a = append(a, capArgs...)
 			if hwInfo.Kind == "qsv" {
 				a = append(a, "-forced_idr", "1")
 			}
@@ -95,11 +104,18 @@ func BuildArgs(path string, d Decision, startS float64, hwInfo hw.Hardware, outD
 			if hevc {
 				enc = "hevc_nvenc"
 			}
-			a = append(a, "-c:v", enc, "-preset", "p4", "-b:v", bitrate, "-forced-idr", "1")
+			a = append(a, "-c:v", enc, "-preset", "p4", "-b:v", bitrate)
+			a = append(a, capArgs...)
+			a = append(a, "-forced-idr", "1")
 			hevcOut = hevc
 		default:
 			// Software: always H.264 (HEVC in software is too slow).
-			a = append(a, "-c:v", "libx264", "-preset", "veryfast", "-crf", "21")
+			crf := "21"
+			if d.VideoKbps > 0 {
+				crf = "23"
+			}
+			a = append(a, "-c:v", "libx264", "-preset", "veryfast", "-crf", crf)
+			a = append(a, capArgs...)
 		}
 		a = append(a, "-force_key_frames", keyframeExpr)
 	}
@@ -145,7 +161,15 @@ func videoFilter(d Decision, hwInfo hw.Hardware, burnIn bool) (pre, post string)
 	hwKind := hwInfo.Kind == "vaapi" || hwInfo.Kind == "qsv"
 	// tonemap_vaapi/vpp_qsv are aimed at PQ; HLG and burn-in go through the CPU.
 	hwTonemap := hdr && hwKind && hwInfo.Tonemap && !burnIn && d.SourceHDR != "hlg"
-	if !hwKind && hwInfo.Kind != "nvenc" && d.SourceWidth > 1920 {
+	if d.VideoKbps > 0 {
+		// Limited (C5): scale into the step's box for every encoder kind;
+		// frames are still in system memory here (before hwupload). Only
+		// when the source is larger than the box, so it never upscales.
+		if d.BoxWidth > 0 && d.BoxHeight > 0 && (d.SourceWidth > d.BoxWidth || d.SourceHeight > d.BoxHeight) {
+			p = append(p, "scale=w="+strconv.Itoa(d.BoxWidth)+":h="+strconv.Itoa(d.BoxHeight)+
+				":force_original_aspect_ratio=decrease:force_divisible_by=2")
+		}
+	} else if !hwKind && hwInfo.Kind != "nvenc" && d.SourceWidth > 1920 {
 		p = append(p, "scale=1920:-2")
 	}
 	if hdr && !hwTonemap {
