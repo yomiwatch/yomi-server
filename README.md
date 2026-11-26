@@ -115,6 +115,19 @@ Vite serves the app with hot reload and proxies `/api` to `YOMI_DEV_API` (defaul
 change: `git checkout internal/webapp/dist/index.html` restores the placeholder); `npm test` and
 `npm run typecheck` check the code.
 
+`npm run e2e` builds the web version and the admin UI and runs the Playwright specs in
+`web/app/e2e` against the real server, started the same way as for the admin UI (see above;
+the web version is opened at `http://localhost:<TV port>/`, a secure context, so the browser
+keeps the `Secure` session cookie). `smoke.spec.ts` accepts an invitation into a new household,
+adds profiles, chooses one with a PIN, plays the test video, checks that a reload keeps the
+profile and a new browser asks for the PIN again, and signs out, with any console error or CSP
+violation failing it; `a11y.spec.ts` checks the main pages with axe at 1280 and 390 px wide.
+Both are skipped when `go`, `ffmpeg` or `ffprobe` is missing.
+
+For now the web version lives at the server's own address (the TV port, `/`), so it only works
+inside the home network: phones and laptops on the same network open it there (the address is
+in the admin screen's Settings). Reaching it from outside the home comes in part 3.
+
 ### Ports
 
 Yomi uses port **8097** for the admin screen (http) and **8098** for the TV API (https), which also serves the web version at `/`.

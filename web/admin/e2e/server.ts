@@ -1,5 +1,6 @@
 // Starts the real yomi-server for the end-to-end specs: builds the Go binary
-// (with the admin UI from the last `npm run build` embedded), creates temp
+// (with the admin UI and, for web/app's specs, the web version from the last
+// `npm run build` embedded), creates temp
 // config/media/transcode folders with one tiny MKV made by ffmpeg, and runs
 // it with a custom URL (so the TV API is plain http and no certificate is
 // requested) on two free ports. Yomi Connect points at a closed local port,
@@ -14,7 +15,8 @@ import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 /** The repository root (web/admin/e2e → ../../..). */
 const repoRoot = resolve(here, "../../..");
-const builtIndex = join(repoRoot, "internal/adminui/dist/index.html");
+const adminIndex = join(repoRoot, "internal/adminui/dist/index.html");
+const webIndex = join(repoRoot, "internal/webapp/dist/index.html");
 
 /** The tools the real server needs that are missing from the PATH. */
 export function missingTools(): string[] {
@@ -32,6 +34,11 @@ export function skipReason(): string | undefined {
   return missing.length > 0 ? `needs ${missing.join(", ")} in the PATH` : undefined;
 }
 
+export interface StartOptions {
+  /** Also require the web version's build (web/app's specs); the admin UI's is always required. */
+  webApp?: boolean;
+}
+
 export interface RunningServer {
   /** The admin UI, e.g. http://127.0.0.1:12345/admin/. */
   adminURL: string;
@@ -39,6 +46,13 @@ export interface RunningServer {
   adminAPI: string;
   /** Base of the TV API, e.g. http://127.0.0.1:12346/api/v1. */
   tvAPI: string;
+  /**
+   * The web version on the TV port, e.g. http://localhost:12346/. On host
+   * localhost: the session cookie is Secure, and a browser keeps that only
+   * in a secure context, which http://localhost is (http://127.0.0.1 is too
+   * in Chromium, but not in every browser).
+   */
+  webURL: string;
   /** The media folder (the container's /media). */
   mediaDir: string;
   stop(): Promise<void>;
@@ -191,9 +205,12 @@ async function launch(bin: string, tmp: string, configDir: string, mediaDir: str
  * binding it, the start is retried once on new ports. Whatever fails, the
  * temp folder and the child do not outlive the call.
  */
-export async function startServer(): Promise<RunningServer> {
-  if (!existsSync(builtIndex) || !readFileSync(builtIndex, "utf8").includes("/admin/assets/")) {
+export async function startServer(options: StartOptions = {}): Promise<RunningServer> {
+  if (!existsSync(adminIndex) || !readFileSync(adminIndex, "utf8").includes("/admin/assets/")) {
     throw new Error("The admin UI has not been built: run `npm run build` in web/admin first (npm run e2e does that).");
+  }
+  if (options.webApp && (!existsSync(webIndex) || !readFileSync(webIndex, "utf8").includes("/assets/"))) {
+    throw new Error("The web version has not been built: run `npm run build` in web/app first (its npm run e2e does that).");
   }
   // realpath: on macOS the temp folder is a symlink, and the server shows real paths.
   const tmp = mkdtempSync(join(realpathSync(tmpdir()), "yomi-e2e-"));
@@ -229,6 +246,7 @@ export async function startServer(): Promise<RunningServer> {
     adminURL: `http://127.0.0.1:${httpPort}/admin/`,
     adminAPI: `http://127.0.0.1:${httpPort}/admin/api/v1`,
     tvAPI: `http://127.0.0.1:${tvPort}/api/v1`,
+    webURL: `http://localhost:${tvPort}/`,
     mediaDir,
     stop: async () => {
       await kill(child);
