@@ -10,12 +10,15 @@ import "./pages/links.css";
 import "./household/household.css";
 import "./browse/browse.css";
 import "./player/player.css";
+import "./pwa/pwa.css";
 import { createTvApi } from "@core/api/tv";
 import { detectCapabilities } from "@core/caps/detect";
 import { createStorage } from "@core/storage";
 import App from "./App";
 import { createWebApi } from "./api/web";
 import { webCapsEnv } from "./player/caps";
+import { listenForInstallPrompt } from "./pwa/install";
+import { registerServiceWorker } from "./pwa/register";
 import { createWebSession } from "./state/session";
 
 const root = document.getElementById("root");
@@ -29,5 +32,7 @@ const session = createWebSession({
   tabStore: createStorage(() => sessionStorage),
   detectCaps: () => detectCapabilities(webCapsEnv()),
 });
+listenForInstallPrompt();
+registerServiceWorker();
 void session.start();
 render(() => <App session={session} />, root);

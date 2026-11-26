@@ -325,5 +325,14 @@
   "pwlink.submit": "Opslaan",
   "pwlink.invalid": "Deze link werkt niet meer. Vraag om een nieuwe.",
   "links.hint": "Minimaal 10 tekens.",
-  "links.mismatch": "De twee wachtwoorden komen niet overeen."
+  "links.mismatch": "De twee wachtwoorden komen niet overeen.",
+  "install.title": "Zet Yomi op je beginscherm",
+  "install.body": "Dan open je Yomi als een app en hoef je het adres niet te onthouden.",
+  "install.step1": "Tik onderin op",
+  "install.shareButton": "Deel-knop",
+  "install.step2": "Kies",
+  "install.addToHome": "Zet op beginscherm",
+  "install.install": "Installeren",
+  "install.notNow": "Niet nu",
+  "install.gotIt": "Begrepen"
 }

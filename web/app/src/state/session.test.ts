@@ -278,6 +278,14 @@ describe("createWebSession", () => {
     expect(s.freshLogin()).toBe(true);
   });
 
+  it("consumeFreshLogin returns the mark once and clears it", async () => {
+    const { s } = setup();
+    await s.afterAccountCreated();
+    expect(s.consumeFreshLogin()).toBe(true);
+    expect(s.freshLogin()).toBe(false);
+    expect(s.consumeFreshLogin()).toBe(false);
+  });
+
   it("switchProfile drops the profile session", async () => {
     const { s, tabStore, sentTokens } = setup({ stored: { userId: 8, profile: bob, token: "ys_old" } });
     await s.start();

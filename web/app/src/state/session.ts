@@ -36,6 +36,8 @@ export interface WebSession {
   afterAccountCreated(): Promise<void>;
   /** True after signIn/afterAccountCreated in this page load; false after a reload. */
   freshLogin(): boolean;
+  /** Returns freshLogin() and clears it: whoever acts on a fresh login (the install sheet) does so once. */
+  consumeFreshLogin(): boolean;
   signOut(): Promise<void>;
   /** No PIN: select it. PIN: status "pin". */
   choose(p: Profile): Promise<void>;
@@ -233,6 +235,11 @@ export function createWebSession(deps: SessionDeps): WebSession {
     error,
     start,
     freshLogin,
+    consumeFreshLogin() {
+      const was = freshLogin();
+      if (was) setFreshLogin(false);
+      return was;
+    },
     handleAuthError,
     choose,
     enterPin,
