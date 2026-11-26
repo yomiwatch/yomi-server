@@ -1,4 +1,4 @@
-// First start, step 2 (canvas "BeheerInstellenBibliotheek"): add one or
+// First start, step 2: add one or
 // more libraries. Added libraries are listed with their scan phase and
 // progress (GET /status polling, see ScanProgress); "Later" and "Next" both
 // go on to the address step.

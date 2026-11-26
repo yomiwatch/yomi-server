@@ -1,4 +1,4 @@
-// Libraries (canvas "BeheerBibliotheken"): a card per library with its scan
+// Libraries: a card per library with its scan
 // state and Scan now / Stop, Edit and Delete; the unrecognised files
 // (GET /unmatched) and the titles without an age rating
 // (GET /items?unrated=true, 50 at a time) with the "Edit title" dialog; and

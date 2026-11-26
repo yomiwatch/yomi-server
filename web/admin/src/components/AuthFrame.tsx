@@ -1,5 +1,4 @@
-// The centred frame of the screens before the admin pages (canvas
-// "BeheerInstellen" / "BeheerInloggen"): the Yomi mark, optional first-start
+// The centred frame of the screens before the admin pages (admin setup and sign-in): the Yomi mark, optional first-start
 // steps, a card with a title and intro, and an optional note below. With a
 // title it is a page: it sets the document title and takes focus after a
 // page change (page.ts). The steps are never wider than the card: they

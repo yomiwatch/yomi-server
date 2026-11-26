@@ -1,4 +1,4 @@
-// Profiles (canvas "BeheerProfielen"): who watches on the TV, grouped by
+// Profiles: who watches on the TV, grouped by
 // household. Each household is a section with its name, "N TVs", "N
 // profiles" and "Edit household", also when there is only one (the default
 // household, which can be renamed).

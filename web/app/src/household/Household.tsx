@@ -1,4 +1,4 @@
-// "Huishouden beheren" (/account/household): profiles, users and open
+// "Manage household" (/account/household): profiles, users and open
 // invitations of the manager's own household. The rights are the server's and
 // the page mirrors them: a manager acts only on users without the manage right
 // (rows of managing users, themselves included, have no actions here), invites

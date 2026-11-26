@@ -1,4 +1,4 @@
-// Administrators (canvas "BeheerBeheerders"): who may use these admin pages.
+// Administrators: who may use these admin pages.
 // A row shows the initial, the username (with "You" for yourself) and when
 // they last signed in. Others get "New password" (asks first, then shows the
 // temporary password once) and "Delete" (asks first); your own row only says

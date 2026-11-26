@@ -1,4 +1,4 @@
-// My account (canvas "BeheerAccount"): who you are, change your password,
+// My account: who you are, change your password,
 // where you are signed in, the UI language and signing out.
 import { createSignal, For, onMount, Show } from "solid-js";
 import { api, ApiError, toApiError } from "../api/client";

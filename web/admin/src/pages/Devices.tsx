@@ -1,4 +1,4 @@
-// Devices (canvas "BeheerApparaten"): pair a TV (PairForm, with a profile
+// Devices: pair a TV (PairForm, with a profile
 // lock) and the paired TVs. A row shows the name, what it can play ("4K",
 // "HDR10", "H.265"), its household (hidden with one household), the profile
 // it is locked to and who paired it (an administrator or a user), "Watching <title>" from the status

@@ -1,4 +1,4 @@
-// First start, step 1 (canvas "BeheerInstellen"): server name, the first
+// First start, step 1: server name, the first
 // administrator, and the language and region (prefilled from the browser,
 // so nobody has to change them). On success the guard moves on to
 // /setup/library.

@@ -1,5 +1,5 @@
 // After a fresh sign-in the browser passes once through Yomi Connect's /remember
-// page, so it remembers this server ("Naar je server", the QR route). Nothing
+// page, so it remembers this server ("Go to your server", the QR route). Nothing
 // personal goes along: only the server's origin and name, the name in the
 // fragment so it never reaches Connect's logs.
 

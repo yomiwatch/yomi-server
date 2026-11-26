@@ -1,4 +1,4 @@
-// "Invite someone" (canvas "BeheerUitnodigen"): who it is for (only a label to
+// "Invite someone": who it is for (only a label to
 // recognize the invitation), an existing household or a new one (its name and
 // the libraries it sees), whole household or one profile (not for a new
 // household, which has no profiles yet) and whether they may manage the

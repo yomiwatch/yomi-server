@@ -1,5 +1,4 @@
-// "Add profile" / "Edit profile" (canvas "BeheerProfielenToevoegen" and
-// "BeheerProfielenBewerken"): name, household (only with several), age
+// "Add profile" / "Edit profile": name, household (only with several), age
 // limit (with the rating country's labels once loaded, see ratings.ts),
 // colour and PIN.
 // Adding: with the PIN switch on, the PIN is typed here and sent along in

@@ -7,7 +7,7 @@ import { lang, t } from "../i18n";
 
 type DisplayNamesCtor = new (l: string[], o: { type: "language" }) => { of(code: string): string | undefined };
 
-/** "Engels" for "eng"/"en" in Dutch; the code itself when the name is unknown. */
+/** "English" for "eng"/"en"; the code itself when the name is unknown. */
 export function languageName(code: string | undefined): string {
   if (!code) return t("player.unknownLanguage");
   const DisplayNames = (Intl as unknown as { DisplayNames?: DisplayNamesCtor }).DisplayNames;
@@ -28,10 +28,10 @@ function channels(n: number): string {
   return t("player.channels.n", { n });
 }
 
-/** "Engels 5.1". */
+/** "English 5.1". */
 export const audioLabel = (a: AudioTrack) => `${languageName(a.language)} ${channels(a.channels)}`;
 
-/** "Nederlands", "Nederlands · Geforceerd" or "Nederlands · {track title}". */
+/** "Dutch", "Dutch · Forced" or "Dutch · {track title}". */
 export function subtitleLabel(s: SubtitleTrack): string {
   const extra = s.title || (s.forced ? t("player.forced") : "");
   return extra ? `${languageName(s.language)} · ${extra}` : languageName(s.language);

@@ -1,4 +1,4 @@
-// "Wie kijkt er?": the profile choice. While a profile waits for its PIN the
+// "Who's watching?": the profile choice. While a profile waits for its PIN the
 // same route shows the PIN page.
 import { A } from "@solidjs/router";
 import { createSignal, For, Show, type JSX } from "solid-js";

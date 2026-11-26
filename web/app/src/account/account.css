@@ -206,7 +206,7 @@
   font-weight: 600;
 }
 
-/* "Tv koppelen": the code card above the device list. */
+/* "Pair a TV": the code card above the device list. */
 .pair-card {
   display: flex;
   flex-direction: column;

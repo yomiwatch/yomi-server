@@ -1,4 +1,4 @@
-// "Add administrator" (canvas "BeheerBeheerdersToevoegen"): the username →
+// "Add administrator": the username →
 // POST /admins. The server makes the temporary password; onAdded hands it to
 // the page, which shows it once in TempPasswordDialog. Errors
 // (invalid_username, username_taken…) show at the field; the input stays.

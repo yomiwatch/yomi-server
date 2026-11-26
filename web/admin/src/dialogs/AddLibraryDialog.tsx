@@ -1,5 +1,4 @@
-// "Add library" / "Edit library" on the Libraries page (canvas
-// "BeheerBibliothekenToevoegen"): the LibraryForm in a dialog. It adds the
+// "Add library" / "Edit library" on the Libraries page: the LibraryForm in a dialog. It adds the
 // library (or changes `existing`) and starts its scan. Closing it with
 // unsaved input asks first. A new library asks which households see it (all
 // checked), when there is more than one.

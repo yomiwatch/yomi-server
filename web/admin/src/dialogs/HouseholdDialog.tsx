@@ -1,4 +1,4 @@
-// "Add household" / "Edit household" (canvas "BeheerHuishouden"): the name,
+// "Add household" / "Edit household": the name,
 // and when editing the household's TVs (GET /devices, by householdId) and
 // profiles. Delete is only enabled when both are empty (otherwise disabled
 // with the explanation; also for the only household) and asks first; the server's 409s (household_not_empty,

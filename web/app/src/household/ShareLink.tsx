@@ -1,6 +1,5 @@
-// The link of an invitation or a password link, to pass on (WebUitnodigen,
-// MobielUitnodigen): a read-only field with Kopiëren, Delen (only where the
-// browser has navigator.share), QR-code tonen and Mailen (mailto:). The QR
+// The link of an invitation or a password link, to pass on (web and mobile invite): a read-only field with Copy, Share (only where the
+// browser has navigator.share), Show QR code and Email (mailto:). The QR
 // code is always drawn but shown only when asked for, except on a phone, where
 // it sits inline (see household.css). The server shows the link only now, so
 // the caller closes it with `onDone` and never by the backdrop. How long the

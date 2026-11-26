@@ -1,4 +1,4 @@
-// Users (canvas "BeheerLogins", named Gebruikers / Users): the watcher
+// Users: the watcher
 // accounts, grouped by household with the libraries it sees. A row shows
 // the avatar, the username, whether it is one profile or the whole
 // household, the last activity, a badge when sign-ins are blocked, the

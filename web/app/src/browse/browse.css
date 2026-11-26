@@ -1,4 +1,4 @@
-/* Start, Films, Series, Favorieten, Zoeken and the title page. */
+/* Start, Movies, Series, Favorites, Search and the title page. */
 
 :root {
   --pad: 32px;
@@ -249,7 +249,7 @@
   background: var(--accent);
 }
 
-/* Lists: Films, Series, Favorieten, Zoeken */
+/* Lists: Movies, Series, Favorites, Search */
 .browse {
   display: flex;
   flex-direction: column;

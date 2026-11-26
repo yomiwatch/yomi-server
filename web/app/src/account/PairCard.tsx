@@ -1,4 +1,4 @@
-// "Tv koppelen": the code a TV shows (six boxes in two groups of three) and
+// "Pair a TV": the code a TV shows (six boxes in two groups of three) and
 // where the TV will end up. Pairing is a plain request: no password (D2).
 import { createEffect, createSignal, For, on, Show, type JSX } from "solid-js";
 import { CODE_ALPHABET, codeFromScan, normalizeCode } from "@core/pairing/code";

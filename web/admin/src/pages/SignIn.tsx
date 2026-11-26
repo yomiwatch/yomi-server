@@ -1,4 +1,4 @@
-// Sign-in (canvas "BeheerInloggen"). On success the guard moves on to the
+// Sign-in. On success the guard moves on to the
 // remembered page, or to the forced password change. When someone else
 // finished the first start meanwhile, a notice says so.
 import { createSignal, createUniqueId, Show } from "solid-js";

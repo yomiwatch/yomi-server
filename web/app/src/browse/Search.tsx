@@ -1,4 +1,4 @@
-// Zoeken: the term lives in the URL (?q=) so the desktop search field and this
+// Search: the term lives in the URL (?q=) so the desktop search field and this
 // page's own field (mobile) stay in step. A pause of 250 ms, then one request;
 // a newer term aborts the older request.
 import { useSearchParams } from "@solidjs/router";

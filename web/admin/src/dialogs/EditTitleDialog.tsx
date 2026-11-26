@@ -1,4 +1,4 @@
-// "Edit title" (canvas "BeheerTitelBewerken"): match a movie or series with
+// "Edit title": match a movie or series with
 // TMDB by hand and set its age rating. The TMDB search is pre-filled with
 // the item's suggested query and year (the title for an item from
 // GET /items/{id}) and runs 400 ms after typing stops, or with Search; the

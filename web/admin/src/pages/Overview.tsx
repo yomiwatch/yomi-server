@@ -1,4 +1,4 @@
-// Overview (canvas "BeheerOverzicht"): the status pill, four cards
+// Overview: the status pill, four cards
 // (library, now watching, transcoding, pairing service), what is busy (a
 // scan with its phase, see ScanProgress; the TMDB enrichment unless a scan
 // shows it as its matching phase; the re-fetch of age ratings) and the

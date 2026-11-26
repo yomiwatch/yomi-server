@@ -1,4 +1,4 @@
-// First start, step 4 (canvas "BeheerInstellenTv"), only after an address
+// First start, step 4, only after an address
 // was chosen in step 3: pair a TV. "Done" and
 // "Later" both finish the first start (PUT /settings {onboardingDone: true})
 // and go to the overview. Reached without an address (a deep link, Back

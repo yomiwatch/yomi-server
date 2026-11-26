@@ -1,5 +1,4 @@
-// The link of an invitation or a password link, to pass on (canvas
-// "WebUitnodigen"): read-only field with "Copy" (navigator.clipboard; when
+// The link of an invitation or a password link, to pass on (invite): read-only field with "Copy" (navigator.clipboard; when
 // that fails the text is selected with a hint to press Ctrl+C / Cmd+C),
 // "Share" (navigator.share, only where the browser has it), "Show QR code"
 // (drawn here, see qr.ts) and "Email" (a mailto: link). The server shows the

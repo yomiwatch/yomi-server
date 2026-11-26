@@ -1,4 +1,4 @@
-// Settings (canvas "BeheerInstellingen"): general (with the rating
+// Settings: general (with the rating
 // country), TMDB, transcoding and the address and pairing section share one
 // Save that sends only the changed fields. Save and Discard sit in a bar at
 // the bottom that only shows while something changed. The address applies
