@@ -267,7 +267,7 @@ func TestWebServerRememberURL(t *testing.T) {
 		noConnect bool
 		want      string
 	}{
-		{name: "connect", mode: AddressConnect, want: "https://connect.yomi.watch/onthoud"},
+		{name: "connect", mode: AddressConnect, want: "https://connect.yomi.watch/remember"},
 		{name: "custom", mode: AddressCustom, custom: "https://yomi.example.com", want: ""},
 		{name: "unset", mode: AddressUnset, want: ""},
 		{name: "no connect", noConnect: true, want: ""},

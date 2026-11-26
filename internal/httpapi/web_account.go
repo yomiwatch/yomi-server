@@ -97,7 +97,7 @@ func (a *API) webConfirmPassword(w http.ResponseWriter, r *http.Request) {
 func (a *API) webServer(w http.ResponseWriter, r *http.Request) {
 	remember := ""
 	if a.address().mode == AddressConnect && a.cfg.Connect != nil && a.cfg.Connect.Hostname() != "" {
-		remember = strings.TrimRight(a.cfg.ConnectURL, "/") + "/onthoud"
+		remember = strings.TrimRight(a.cfg.ConnectURL, "/") + "/remember"
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"name": a.serverName(r.Context()), "rememberUrl": remember})
 }

@@ -319,8 +319,8 @@ Users pair their own TVs, without an administrator and without a password:
   (after signing in, when needed). *Scan QR code* on the card reads the code with the camera
   inside the web version (the browser's `BarcodeDetector`, or else the `qr-scanner` library).
 - **Remembering the server.** After a fresh sign-in, a server registered at Yomi Connect
-  passes once through Connect's `/onthoud`. That page stores the server in this browser's
-  storage at Connect only, so the pairing page and `/naar-je-server` can list it later.
+  passes once through Connect's `/remember`. That page stores the server in this browser's
+  storage at Connect only, so the pairing page and `/go` can list it later.
   Connect only accepts servers it knows; for any other address it shows a refusal page with
   a *Back* button. A server without Connect skips this step (`rememberUrl` is `""`).
 
@@ -330,8 +330,8 @@ without a password. The TV, a plain `fetch` client there, then sees only that pr
 After *Unpair*, its device token gets `401`. `qr.spec.ts` renders the TV's QR code (the shared
 generator `yomi-tv/src/core/qr.ts`) in Chromium and decodes it with `qr-scanner`.
 `connect.spec.ts` builds and starts the sibling `yomi-connect` checkout (or `YOMI_CONNECT_DIR`)
-with in-memory DNS on a local port. It then opens `/k/K7MQ2F`, `/naar-je-server` and a refused
-`/onthoud` under their CSP, and fails on any console error or CSP violation. It is skipped
+with in-memory DNS on a local port. It then opens `/k/K7MQ2F`, `/go` and a refused
+`/remember` under their CSP, and fails on any console error or CSP violation. It is skipped
 without that checkout or without `go`.
 
 ## Custom URL
@@ -742,7 +742,7 @@ counts as signed out.
 | `POST /web/invitations/{token}/accept` `{username, password}` | – | → `201 {user}` and the cookie (browser session): makes the account (and the household) and signs in; a refusal leaves the invitation open. **Errors:** `410 invitation_invalid`, `400 invalid_username`, `400 password_too_short` (at least 10), `400 password_too_long`, `409 username_taken`, `429 rate_limited` |
 | `GET /web/password-links/{token}` | – | → `{username}`. At most 30 per address per minute. **Errors:** `410 password_link_invalid`, `429 rate_limited` |
 | `POST /web/password-links/{token}` `{password}` | – | → `{user}` and the cookie: sets the password, ends all the user's sessions and browser devices (their playback stops), and signs in anew. **Errors:** `410 password_link_invalid`, `400 password_too_short`, `400 password_too_long`, `429 rate_limited` |
-| `GET /web/server` | – | → `{name, rememberUrl}`: the server name, for the sign-in page; `rememberUrl` is `<YOMI_CONNECT_URL>/onthoud`, Yomi Connect's page that remembers this server in the browser, only in Connect mode while the server is registered at Yomi Connect, otherwise `""` (custom URLs are not remembered yet) |
+| `GET /web/server` | – | → `{name, rememberUrl}`: the server name, for the sign-in page; `rememberUrl` is `<YOMI_CONNECT_URL>/remember`, Yomi Connect's page that remembers this server in the browser, only in Connect mode while the server is registered at Yomi Connect, otherwise `""` (custom URLs are not remembered yet) |
 | `PUT /web/me/password` `{currentPassword, newPassword}` | cookie | → `204`; ends the user's other sessions and their browser devices. At most 5 wrong current passwords per user per minute; wrong passwords here and at `POST /web/me/confirm-password` also count in the user's sign-in lockout, all their sessions together: after 10 within 15 minutes the check is refused (also with the right password) and the session that tried is signed out (`429 rate_limited`, the cookie is cleared). **Errors:** `401 invalid_credentials`, `429 rate_limited`, `400 password_too_short` / `password_too_long` |
 | `POST /web/me/confirm-password` `{password}` | cookie | → `204`: confirms the current browser session with the user's own password for 10 minutes; changes to the household and to TV locks need it. Wrong passwords count toward the same limits as `PUT /web/me/password` (5 per user per minute, and 10 within 15 minutes for all sessions together, after which the session is signed out). **Errors:** `401 invalid_credentials`, `429 rate_limited` |
 | `GET /web/devices` | cookie | → `{devices: [{id, name, kind: "tv"\|"browser", lockedProfileId\|null, lockedProfileName\|null, lastSeen, current, username\|null, canRemove, canLock}]}`: a household manager sees every device of the household, anyone else their own browser devices and the TVs of their household they paired themselves (`POST /web/devices/claim`; `canRemove` true, `canLock` false; for a user with a profile only while the TV is locked to that profile). `lockedProfileName` is the name of the profile in `lockedProfileId` |

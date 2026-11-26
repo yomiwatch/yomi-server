@@ -197,7 +197,7 @@ export function createWebSession(deps: SessionDeps): WebSession {
     }
   }
 
-  /** After a fresh sign-in: once through Yomi Connect's /onthoud, then back to where the user was going. */
+  /** After a fresh sign-in: once through Yomi Connect's /remember, then back to where the user was going. */
   async function rememberAtConnect(afterLogin: string | null): Promise<void> {
     const navigate = deps.navigate;
     if (!navigate || status() === "signedOut" || status() === "error") return;

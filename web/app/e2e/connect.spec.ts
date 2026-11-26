@@ -1,7 +1,7 @@
 // Yomi Connect's own pages in Chromium, under their production CSP: the
-// pairing page of a QR code (/k/K7MQ2F), the entry page (/naar-je-server)
+// pairing page of a QR code (/k/K7MQ2F), the entry page (/go)
 // and the remember pass's refusal for a server Connect does not know
-// (/onthoud, 400 with a "Back" button). pages.js must run (the server list
+// (/remember, 400 with a "Back" button). pages.js must run (the server list
 // from localStorage, the address form, the iPhone hint only on an iPhone)
 // and no page may log a console error, throw, or violate its CSP.
 //
@@ -75,7 +75,7 @@ test.beforeAll(async () => {
     .poll(
       async () => {
         try {
-          return (await fetch(`${base}/naar-je-server`, { signal: AbortSignal.timeout(1_000) })).status;
+          return (await fetch(`${base}/go`, { signal: AbortSignal.timeout(1_000) })).status;
         } catch {
           return 0;
         }
@@ -167,11 +167,11 @@ test("the pairing page shows the iPhone hint on an iPhone", async ({ browser }) 
   await context.close();
 });
 
-test("the entry page (/naar-je-server) and the refused remember pass (/onthoud)", async ({ page }) => {
-  const refused = (status: number, url: string) => status === 400 && new URL(url).pathname === "/onthoud";
+test("the entry page (/go) and the refused remember pass (/remember)", async ({ page }) => {
+  const refused = (status: number, url: string) => status === 400 && new URL(url).pathname === "/remember";
   const problems = await watch(page, refused);
   await remember(page, home, "");
-  const res = await page.goto(`${base}/naar-je-server`);
+  const res = await page.goto(`${base}/go`);
   expect(res?.status()).toBe(200);
   expect(res?.headers()["content-security-policy"]).toContain("script-src 'self'");
   await expect(page.locator("#address-form")).toBeVisible();
@@ -183,8 +183,8 @@ test("the entry page (/naar-je-server) and the refused remember pass (/onthoud)"
   await expect(page.locator("#address-error")).toBeVisible();
 
   // Connect knows no server at all here: the pass refuses, without a link, and offers Back.
-  const unknown = new URLSearchParams({ server: "https://onbekend.example", terug: "https://onbekend.example/" });
-  const pass = await page.goto(`${base}/onthoud?${unknown}`);
+  const unknown = new URLSearchParams({ server: "https://onbekend.example", back: "https://onbekend.example/" });
+  const pass = await page.goto(`${base}/remember?${unknown}`);
   expect(pass?.status()).toBe(400);
   expect(pass?.headers()["content-security-policy"]).toContain("script-src 'self'");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Unknown address");
@@ -193,6 +193,6 @@ test("the entry page (/naar-je-server) and the refused remember pass (/onthoud)"
   const back = page.locator("#go-back");
   await expect(back).toBeVisible();
   await back.click();
-  await expect(page).toHaveURL(`${base}/naar-je-server`);
+  await expect(page).toHaveURL(`${base}/go`);
   expect(problems()).toEqual([]);
 });
