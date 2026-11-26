@@ -15,6 +15,7 @@
   "errors.profile_not_found": "This profile no longer exists",
   "errors.wrong_pin": "Wrong PIN",
   "errors.too_many_pin_attempts": "Too many wrong PINs. Wait a minute and try again",
+  "errors.wrong_address": "Open Yomi at its usual address",
   "errors.profile_locked": "This TV is locked to another profile.",
   "errors.item_not_found": "This title isn't available",
   "errors.invalid_query": "That search isn't valid",

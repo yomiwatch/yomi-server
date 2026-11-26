@@ -43,6 +43,7 @@ export const codes = [
   "user_unauthorized",
   "invitation_invalid",
   "password_link_invalid",
+  "wrong_address",
   "not_household_manager",
   "user_is_manager",
   "password_confirmation_required",

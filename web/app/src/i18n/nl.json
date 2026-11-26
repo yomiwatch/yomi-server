@@ -15,6 +15,7 @@
   "errors.profile_not_found": "Dit profiel bestaat niet meer",
   "errors.wrong_pin": "Onjuiste pincode",
   "errors.too_many_pin_attempts": "Te veel foute pincodes. Wacht een minuut en probeer het opnieuw",
+  "errors.wrong_address": "Open Yomi op het gewone adres",
   "errors.profile_locked": "Deze tv staat vast op een ander profiel.",
   "errors.item_not_found": "Deze titel is niet beschikbaar",
   "errors.invalid_query": "Die zoekopdracht klopt niet",
