@@ -227,15 +227,16 @@ type API struct {
 	now     func() time.Time
 	log     *slog.Logger
 
-	requestLimit  *limiter // POST /devices/request per IP
-	loginLimit    *limiter // admin login per IP
-	setupLimit    *limiter // admin setup per IP
-	passwordLimit *limiter // wrong current passwords per admin (PUT /me/password)
-	webLimit      *limiter // user login, accept and password-link per IP (/api/v1/web)
-	admins        *admins.Store
-	users         *users.Store
-	events        *events.Log
-	subs          *subtitleCache
+	requestLimit      *limiter // POST /devices/request per IP
+	loginLimit        *limiter // admin login per IP
+	setupLimit        *limiter // admin setup per IP
+	passwordLimit     *limiter // wrong current passwords per admin (PUT /me/password)
+	userPasswordLimit *limiter // wrong current passwords per user (PUT /web/me/password)
+	webLimit          *limiter // user login, accept and password-link per IP (/api/v1/web)
+	admins            *admins.Store
+	users             *users.Store
+	events            *events.Log
+	subs              *subtitleCache
 
 	mu       sync.Mutex
 	hardware hw.Hardware
@@ -317,26 +318,27 @@ func New(cfg Config) *API {
 		ad.customURL, ad.source = cfg.CustomURL, cfg.CustomURLSource
 	}
 	a := &API{
-		cfg:           cfg,
-		db:            cfg.DB,
-		rd:            cfg.ReadDB,
-		auth:          cfg.Auth,
-		catalog:       catalog.New(cfg.DB, cfg.Now),
-		now:           cfg.Now,
-		log:           cfg.Logger,
-		requestLimit:  newLimiter(),
-		loginLimit:    newLimiter(),
-		setupLimit:    newLimiter(),
-		passwordLimit: newWindowLimiter(passwordWindow),
-		webLimit:      newLimiter(),
-		admins:        cfg.Admins,
-		users:         cfg.Users,
-		events:        cfg.Events,
-		subs:          newSubtitleCache(cfg.SubtitleDir, cfg.Subtitles),
-		hardware:      cfg.Hardware,
-		plays:         map[string]*playRecord{},
-		scans:         map[int64]context.CancelCauseFunc{},
-		matching:      map[int64]bool{},
+		cfg:               cfg,
+		db:                cfg.DB,
+		rd:                cfg.ReadDB,
+		auth:              cfg.Auth,
+		catalog:           catalog.New(cfg.DB, cfg.Now),
+		now:               cfg.Now,
+		log:               cfg.Logger,
+		requestLimit:      newLimiter(),
+		loginLimit:        newLimiter(),
+		setupLimit:        newLimiter(),
+		passwordLimit:     newWindowLimiter(passwordWindow),
+		userPasswordLimit: newLimiter(),
+		webLimit:          newLimiter(),
+		admins:            cfg.Admins,
+		users:             cfg.Users,
+		events:            cfg.Events,
+		subs:              newSubtitleCache(cfg.SubtitleDir, cfg.Subtitles),
+		hardware:          cfg.Hardware,
+		plays:             map[string]*playRecord{},
+		scans:             map[int64]context.CancelCauseFunc{},
+		matching:          map[int64]bool{},
 	}
 	a.catalog.SetReader(cfg.ReadDB)
 	if cfg.Auth != nil {

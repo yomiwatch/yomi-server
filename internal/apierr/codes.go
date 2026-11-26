@@ -107,6 +107,15 @@ const (
 	// CodePasswordLinkInvalid (410): the password link is unknown, used or expired.
 	CodePasswordLinkInvalid = "password_link_invalid"
 
+	// --- web API: account and household ---
+
+	// CodeNotHouseholdManager (403): the user may not manage the household.
+	CodeNotHouseholdManager = "not_household_manager"
+	// CodeUserIsManager (403): the target user may manage the household; only the server admin changes them.
+	CodeUserIsManager = "user_is_manager"
+	// CodeDeviceNotFound (404): the device does not exist (for a user: or is not one they may handle).
+	CodeDeviceNotFound = "device_not_found"
+
 	// --- admin API: access ---
 
 	// CodeHostNotAllowed (403): unknown Host for the admin API (DNS rebinding protection).
@@ -205,8 +214,6 @@ const (
 	CodeConnectNoAddress = "connect_no_address"
 	// CodeConnectUnreachable (502): Yomi Connect is unreachable or failed.
 	CodeConnectUnreachable = "connect_unreachable"
-	// CodeDeviceNotFound (404): the device does not exist.
-	CodeDeviceNotFound = "device_not_found"
 	// CodeInvalidDeviceName (400): a device name must be 1 to 60 characters.
 	CodeInvalidDeviceName = "invalid_device_name"
 	// CodeDeviceLockedToProfile (409): the device is locked to a profile and cannot move to another household; unlock it first.

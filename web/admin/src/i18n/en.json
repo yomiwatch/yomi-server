@@ -257,6 +257,8 @@
   "errors.connect_no_address": "The server has no address at Yomi Connect yet. Try again in a moment.",
   "errors.connect_unreachable": "Can't reach Yomi Connect. Try again in a moment.",
   "errors.device_not_found": "This device doesn't exist (anymore).",
+  "errors.not_household_manager": "You can't manage this household.",
+  "errors.user_is_manager": "This user can manage the household too; only the server administrator can change them.",
   "errors.invalid_device_name": "A device name has 1 to 60 characters.",
   "errors.household_not_found": "This household doesn't exist (anymore).",
   "errors.profile_locked": "This TV is locked to another profile.",

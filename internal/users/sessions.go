@@ -117,10 +117,20 @@ func (s *Store) RevokeToken(ctx context.Context, token string) error {
 	return err
 }
 
-// RevokeOthers ends all sessions of userID except the one of keepToken.
+// RevokeOthers ends all sessions of userID except the one of keepToken and
+// deletes the user's other browser devices (the caller stops their plays).
 func (s *Store) RevokeOthers(ctx context.Context, userID int64, keepToken string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM user_sessions WHERE user_id = ? AND token_hash != ?`,
-		userID, accounts.HashSecret(keepToken))
+	keepHash := accounts.HashSecret(keepToken)
+	var keepDevice int64 // 0: no such session, so no device is kept
+	err := s.db.QueryRowContext(ctx, `SELECT device_id FROM user_sessions WHERE user_id = ? AND token_hash = ?`,
+		userID, keepHash).Scan(&keepDevice)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM user_sessions WHERE user_id = ? AND token_hash != ?`, userID, keepHash); err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `DELETE FROM devices WHERE user_id = ? AND kind = 'browser' AND id != ?`, userID, keepDevice)
 	return err
 }
 

@@ -438,3 +438,30 @@ func TestListGetDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRevokeOthersRemovesTheirBrowserDevices(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	u := e.newUser(t, "anna", e.household(t, "Home"), 0, false)
+	tv := e.device(t, u.HouseholdID, 0, "tv")
+	d1, d2 := e.device(t, u.HouseholdID, u.ID, "browser"), e.device(t, u.HouseholdID, u.ID, "browser")
+	keep, _ := e.s.NewSession(ctx, u.ID, d1, "", false)
+	e.s.NewSession(ctx, u.ID, d2, "", false)
+	if err := e.s.RevokeOthers(ctx, u.ID, keep); err != nil {
+		t.Fatal(err)
+	}
+	var ids []int64
+	rows, err := e.d.Query(`SELECT id FROM devices WHERE id IN (?, ?, ?) ORDER BY id`, tv, d1, d2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		rows.Scan(&id)
+		ids = append(ids, id)
+	}
+	if len(ids) != 2 || ids[0] != tv || ids[1] != d1 {
+		t.Fatalf("devices left = %v, want the TV %d and the kept browser %d", ids, tv, d1)
+	}
+}

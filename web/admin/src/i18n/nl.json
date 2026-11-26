@@ -257,6 +257,8 @@
   "errors.connect_no_address": "De server heeft nog geen adres bij Yomi Connect. Probeer het zo nog eens.",
   "errors.connect_unreachable": "Yomi Connect is niet bereikbaar. Probeer het zo nog eens.",
   "errors.device_not_found": "Dit apparaat bestaat niet (meer).",
+  "errors.not_household_manager": "Je kunt dit huishouden niet beheren.",
+  "errors.user_is_manager": "Deze gebruiker kan het huishouden ook beheren; alleen de serverbeheerder kan die aanpassen.",
   "errors.invalid_device_name": "Een apparaatnaam heeft 1 tot 60 tekens.",
   "errors.household_not_found": "Dit huishouden bestaat niet (meer).",
   "errors.profile_locked": "Deze tv is vergrendeld op een ander profiel.",

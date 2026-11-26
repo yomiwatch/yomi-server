@@ -1,0 +1,256 @@
+package httpapi
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/yomiwatch/yomi-server/internal/apierr"
+	"github.com/yomiwatch/yomi-server/internal/auth"
+	"github.com/yomiwatch/yomi-server/internal/events"
+	"github.com/yomiwatch/yomi-server/internal/users"
+)
+
+// requireManager is requireUser for users who may manage their household
+// (otherwise 403 not_household_manager).
+func (a *API) requireManager(next http.HandlerFunc) http.Handler {
+	return a.requireUser(func(w http.ResponseWriter, r *http.Request) {
+		if !currentUser(r).user.CanManage {
+			writeError(w, http.StatusForbidden, apierr.CodeNotHouseholdManager, "only a household manager can do this")
+			return
+		}
+		next(w, r)
+	})
+}
+
+// webServer: GET /web/server → {name}, for the sign-in page.
+func (a *API) webServer(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"name": a.serverName(r.Context())})
+}
+
+// webChangePassword: PUT /web/me/password {currentPassword, newPassword}
+// ends the user's other sessions and browser devices. At most
+// passwordLimit wrong current passwords per user per minute.
+func (a *API) webChangePassword(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		CurrentPassword string `json:"currentPassword"`
+		NewPassword     string `json:"newPassword"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	wu := currentUser(r)
+	key := strconv.FormatInt(wu.user.ID, 10)
+	// Counted before the (slow) check, so concurrent wrong attempts cannot
+	// get past the limit; refunded when the current password is right.
+	if !a.userPasswordLimit.hit(key, passwordLimit, a.now()) {
+		writeError(w, http.StatusTooManyRequests, apierr.CodeRateLimited, "too many wrong passwords, try again in a minute")
+		return
+	}
+	err := a.users.ChangePassword(r.Context(), wu.user.ID, body.CurrentPassword, body.NewPassword)
+	if errors.Is(err, users.ErrInvalidCredentials) {
+		writeError(w, http.StatusUnauthorized, apierr.CodeInvalidCredentials, "the current password is incorrect")
+		return
+	}
+	a.userPasswordLimit.refund(key, a.now())
+	if err != nil {
+		a.webAccountError(w, err)
+		return
+	}
+	if err := a.users.RevokeOthers(r.Context(), wu.user.ID, wu.token); err != nil {
+		a.internal(w, err)
+		return
+	}
+	a.stopDisallowedPlays(r.Context()) // of the browser devices that ended
+	w.WriteHeader(http.StatusNoContent)
+}
+
+type webDeviceJSON struct {
+	ID              int64     `json:"id"`
+	Name            string    `json:"name"`
+	Kind            string    `json:"kind"` // "tv" or "browser"
+	LockedProfileID *int64    `json:"lockedProfileId"`
+	LastSeen        time.Time `json:"lastSeen"`
+	Current         bool      `json:"current"`
+	Username        *string   `json:"username"` // of a browser device
+	CanRemove       bool      `json:"canRemove"`
+	CanLock         bool      `json:"canLock"`
+}
+
+// webDevices: GET /web/devices → {devices}. A manager sees every device of
+// the household, anyone else their own browser devices.
+func (a *API) webDevices(w http.ResponseWriter, r *http.Request) {
+	wu := currentUser(r)
+	q := `SELECT d.id, d.name, d.kind, d.locked_profile_id, d.last_seen, u.username
+	      FROM devices d LEFT JOIN users u ON u.id = d.user_id `
+	args := []any{wu.user.ID}
+	if wu.user.CanManage {
+		q += `WHERE d.household_id = ? ORDER BY d.id`
+		args = []any{wu.user.HouseholdID}
+	} else {
+		q += `WHERE d.user_id = ? AND d.kind = 'browser' ORDER BY d.id`
+	}
+	rows, err := a.rd.QueryContext(r.Context(), q, args...)
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	defer rows.Close()
+	out := []webDeviceJSON{}
+	for rows.Next() {
+		var d webDeviceJSON
+		var locked sql.NullInt64
+		var seen int64
+		var username sql.NullString
+		if err := rows.Scan(&d.ID, &d.Name, &d.Kind, &locked, &seen, &username); err != nil {
+			a.internal(w, err)
+			return
+		}
+		d.LastSeen = time.Unix(seen, 0).UTC()
+		if locked.Valid {
+			d.LockedProfileID = &locked.Int64
+		}
+		if username.Valid {
+			d.Username = &username.String
+		}
+		d.Current = d.ID == wu.session.DeviceID
+		d.CanRemove = true // listed only what the user may remove (or, for a manager, see)
+		d.CanLock = wu.user.CanManage && d.Kind == "tv"
+		out = append(out, d)
+	}
+	if err := rows.Err(); err != nil {
+		a.internal(w, err)
+		return
+	}
+	// A manager cannot remove another manager's browser.
+	if wu.user.CanManage {
+		for i := range out {
+			if out[i].Kind == "browser" && !out[i].Current {
+				if m, err := a.browserOwnerManages(r, out[i].ID); err != nil {
+					a.internal(w, err)
+					return
+				} else if m {
+					out[i].CanRemove = false
+				}
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"devices": out})
+}
+
+// browserOwnerManages: whether the user of browser device id may manage
+// their household.
+func (a *API) browserOwnerManages(r *http.Request, id int64) (bool, error) {
+	var m bool
+	err := a.rd.QueryRowContext(r.Context(),
+		`SELECT u.can_manage FROM devices d JOIN users u ON u.id = d.user_id WHERE d.id = ?`, id).Scan(&m)
+	return m, err
+}
+
+// webRemoveDevice: DELETE /web/devices/{id}. Own browser devices (the
+// current one signs out); for a manager also the household's TVs and the
+// browser devices of its non-managing users. Anything else is 404, another
+// manager's browser 403 user_is_manager.
+func (a *API) webRemoveDevice(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	wu := currentUser(r)
+	ctx := r.Context()
+	var name, kind string
+	var household int64
+	var owner sql.NullInt64
+	var ownerManages sql.NullBool
+	err := a.rd.QueryRowContext(ctx,
+		`SELECT d.name, d.kind, d.household_id, d.user_id, u.can_manage FROM devices d
+		 LEFT JOIN users u ON u.id = d.user_id WHERE d.id = ?`, id).Scan(&name, &kind, &household, &owner, &ownerManages)
+	own := owner.Valid && owner.Int64 == wu.user.ID
+	switch {
+	case errors.Is(err, sql.ErrNoRows),
+		err == nil && household != wu.user.HouseholdID,
+		err == nil && !wu.user.CanManage && !(kind == "browser" && own):
+		writeError(w, http.StatusNotFound, apierr.CodeDeviceNotFound, "device not found")
+		return
+	case err != nil:
+		a.internal(w, err)
+		return
+	}
+	if kind == "browser" {
+		if !own && ownerManages.Bool {
+			writeError(w, http.StatusForbidden, apierr.CodeUserIsManager, "the user may manage the household; only the server admin changes them")
+			return
+		}
+		if err := a.deleteBrowserDevice(ctx, id); err != nil {
+			a.internal(w, err)
+			return
+		}
+		if id == wu.session.DeviceID {
+			clearUserCookie(w)
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if err := a.auth.RemoveDevice(ctx, id); err != nil {
+		a.internal(w, err)
+		return
+	}
+	// No deviceId: the device is gone (and the reference would be cleared).
+	a.event(ctx, events.Event{Kind: events.KindDeviceRemoved, Data: map[string]any{"name": name, "byUser": wu.user.Username}})
+	a.stopDevicePlays(id, 0)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// webLockDevice: PUT /web/devices/{id} {lockedProfileId|null} locks a TV of
+// the household to a profile of it, or (null) unlocks it.
+func (a *API) webLockDevice(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	var b struct {
+		LockedProfileID json.RawMessage `json:"lockedProfileId"`
+	}
+	if !decode(w, r, &b) {
+		return
+	}
+	var v *int64
+	if len(b.LockedProfileID) == 0 || json.Unmarshal(b.LockedProfileID, &v) != nil || (v != nil && *v <= 0) {
+		writeError(w, http.StatusBadRequest, apierr.CodeInvalidJSON, "lockedProfileId must be a profile id or null")
+		return
+	}
+	var lock int64
+	if v != nil {
+		lock = *v
+	}
+	ctx := r.Context()
+	var one int
+	err := a.rd.QueryRowContext(ctx, `SELECT 1 FROM devices WHERE id = ? AND kind = 'tv' AND household_id = ?`,
+		id, currentUser(r).user.HouseholdID).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, apierr.CodeDeviceNotFound, "device not found")
+		return
+	}
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	switch err := a.auth.LockDevice(ctx, id, lock); {
+	case errors.Is(err, auth.ErrUnknownDevice):
+		writeError(w, http.StatusNotFound, apierr.CodeDeviceNotFound, "device not found")
+		return
+	case errors.Is(err, auth.ErrUnknownProfile):
+		writeError(w, http.StatusNotFound, apierr.CodeProfileNotFound, "profile not found")
+		return
+	case err != nil:
+		a.internal(w, err)
+		return
+	}
+	if lock != 0 {
+		a.stopDevicePlays(id, lock)
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

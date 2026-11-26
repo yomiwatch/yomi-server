@@ -571,6 +571,11 @@ counts as signed out.
 | `POST /web/invitations/{token}/accept` `{username, password}` | – | → `201 {user}` and the cookie (browser session): makes the account (and the household) and signs in; a refusal leaves the invitation open. **Errors:** `410 invitation_invalid`, `400 invalid_username`, `400 password_too_short` (at least 10), `400 password_too_long`, `409 username_taken`, `429 rate_limited` |
 | `GET /web/password-links/{token}` | – | → `{username}`. **Errors:** `410 password_link_invalid` |
 | `POST /web/password-links/{token}` `{password}` | – | → `{user}` and the cookie: sets the password, ends all the user's sessions and browser devices (their playback stops), and signs in anew. **Errors:** `410 password_link_invalid`, `400 password_too_short`, `400 password_too_long`, `429 rate_limited` |
+| `GET /web/server` | – | → `{name}`: the server name, for the sign-in page |
+| `PUT /web/me/password` `{currentPassword, newPassword}` | cookie | → `204`; ends the user's other sessions and their browser devices. At most 5 wrong current passwords per user per minute. **Errors:** `401 invalid_credentials`, `429 rate_limited`, `400 password_too_short` / `password_too_long` |
+| `GET /web/devices` | cookie | → `{devices: [{id, name, kind: "tv"\|"browser", lockedProfileId\|null, lastSeen, current, username\|null, canRemove, canLock}]}`: a household manager sees every device of the household, anyone else their own browser devices |
+| `DELETE /web/devices/{id}` | cookie | → `204`: removes an own browser device (the current one signs out); a manager also removes any TV of the household (event `device_removed` with `byUser`) and the browser devices of users who cannot manage. **Errors:** `404 device_not_found` (also another household's device, or a TV for a non-manager), `403 user_is_manager` (the browser of another managing user) |
+| `PUT /web/devices/{id}` `{lockedProfileId}` | cookie, manager | → `204`: locks a TV of the household to one of its profiles (sessions of other profiles end at once), `null` unlocks. **Errors:** `403 not_household_manager`, `404 device_not_found`, `404 profile_not_found` |
 | `GET /home` | session | rows `{continueWatching, recentlyAdded}` |
 | `GET /items?kind=movie\|series&filter=all\|unwatched&sort=recent\|title&offset=&limit=` | session | overview `{total, items}` |
 | `GET /items/{id}` | session | detail (movie, series, season, episode) |
@@ -870,7 +875,7 @@ not apply or the item, library or device is gone.
 | `unrecognized` | `{path, reason}`: a newly added movie, episode or series that is not recognised, written after the TMDB matching that follows the scan (at most 5 per scan). `reason` is `name` when the file name could not be understood (the item was already unrecognised right after the scan) or `no_match` when TMDB found nothing for the title. `path` is the first file (of a series: of its episodes) | `itemId`, `libraryId` |
 | `unrecognized` | `{count}`: summary when a scan added more than 5 of those (total count) | `libraryId` |
 | `scan_failed` | `{code: "scan_failed"}` | `libraryId` |
-| `device_paired` / `device_removed` | `{name}` | `deviceId` (paired only) |
+| `device_paired` / `device_removed` | `{name, byUser?}`: `byUser` is the username of the user who removed the TV in the web version | `deviceId` (paired only) |
 | `hardware_tested` | `{kind}` (`vaapi`, `qsv`, `nvenc` or `cpu`) | |
 | `certificate_renewed` | `{expiresAt?}` (RFC 3339) | |
 | `certificate_failed` | `{code: "certificate_failed"}` | |
@@ -892,7 +897,7 @@ Both APIs:
 | `not_found` | 404 | unknown route, or malformed id in the path |
 | `internal_error` | 500 | unexpected server error (details in the log) |
 | `invalid_json` | 400 | the request body is not valid JSON |
-| `rate_limited` | 429 | too many attempts (pairing request or exchange per address, admin setup or login per address (an IPv6 address counts per /64), claims at Yomi Connect, user sign-in, invitation acceptance or password link per address); try again in a minute. Also 10 failed sign-ins for one username (administrator or user) from one address within 15 minutes (other addresses can still sign in), and 5 wrong current passwords per administrator within 15 minutes |
+| `rate_limited` | 429 | too many attempts (pairing request or exchange per address, admin setup or login per address (an IPv6 address counts per /64), claims at Yomi Connect, user sign-in, invitation acceptance or password link per address); try again in a minute. Also 10 failed sign-ins for one username (administrator or user) from one address within 15 minutes (other addresses can still sign in), and 5 wrong current passwords per administrator within 15 minutes (per user: within a minute) |
 | `json_required` | 415 | a changing request without `Content-Type: application/json` (admin API; TV API requests with the user cookie) |
 | `invalid_credentials` | 401 | incorrect username or password (the same for an unknown username); for `PUT /me/password`: the current password is incorrect |
 | `invalid_username` | 400 | a username has 2 to 32 characters: `a-z`, `0-9`, `.`, `_` or `-` (upper case is lowered) |
@@ -937,6 +942,14 @@ TV API:
 | `user_unauthorized` | 401 | `/web/...`: no, or an invalid or expired, user cookie |
 | `invitation_invalid` | 410 | the invitation is unknown, already used, revoked or expired |
 | `password_link_invalid` | 410 | the password link is unknown, already used or expired |
+
+Web API (`/api/v1/web/...`, besides `user_unauthorized`):
+
+| Code | Status | Meaning |
+|------|--------|---------|
+| `not_household_manager` | 403 | the user may not manage the household |
+| `user_is_manager` | 403 | the target user may manage the household; only the server admin changes them |
+| `device_not_found` | 404 | the device does not exist (for a user: or is not one they may handle) |
 
 Admin API:
 
@@ -988,7 +1001,6 @@ Admin API:
 | `connect_not_registered` | 503 | the server is not registered with Yomi Connect yet |
 | `connect_no_address` | 503 | the server has no address at Yomi Connect yet |
 | `connect_unreachable` | 502 | Yomi Connect is unreachable or returned an unexpected error |
-| `device_not_found` | 404 | the device does not exist |
 | `invalid_device_name` | 400 | a device name must have 1 to 60 characters |
 | `device_locked_to_profile` | 409 | the device is locked to a profile and cannot move to another household; unlock it first |
 | `household_not_found` | 404 | the household does not exist |
