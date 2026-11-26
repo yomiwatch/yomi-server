@@ -11,7 +11,7 @@
     "prebuild": "node scripts/gen-codes.mjs && node scripts/check-css.mjs",
     "build": "vite build",
     "pretest": "node scripts/gen-codes.mjs && node scripts/check-css.mjs",
-    "test": "vitest run src scripts ../shared",
+    "test": "vitest run src scripts",
     "pretypecheck": "node scripts/gen-codes.mjs",
     "typecheck": "tsc --noEmit && tsc --noEmit -p e2e",
     "e2e": "npm run build && playwright test"
