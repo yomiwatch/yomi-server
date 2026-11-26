@@ -730,9 +730,16 @@ git add -A && git commit -m "TV: try the LAN address first, fall back to the pub
 
 These cannot be automated: a real router, a real ISP line, real phones and DNS. The owner runs them after Tasks 1–10 are deployed (Connect first, then the server and the TV app). Each item says what passing looks like.
 
+- [ ] **Step 0: Compatibility, after deploying Connect and before the server**
+  - The unchanged server still logs "address at Yomi Connect updated" on its next address update.
+  - A TV still pairs through Connect.
+  - After the server's next address update, `dig +short lan.<id>.s.yomi.watch` gives the LAN IP (the back-fill).
 - [ ] **Step 1: Before turning it on**
   - Yomi Connect is deployed with Tasks 1–2. The server's Settings show the internet section as available (not `connect_unsupported`).
   - The certificate for `*.<id>.s.yomi.watch` has been issued. Nothing like `certificate_failed` appears in Events.
+  - Certificates: on the server deploy every existing server makes one new Let's Encrypt order for the wildcard. Until the PSL entry lands these count against the shared `yomi.watch` limits, so with many servers watch the count of issued orders (and the Events of a few servers) against Let's Encrypt's rate limits.
+  - DNS-rebind protection: from a device on the home network, **using the router's DNS** (not a public resolver), `dig lan.<id>.s.yomi.watch` gives the LAN IP. Fritz!Box, dnsmasq, Pi-hole and AdGuard often drop public names that resolve to private IPs; an exception made for `<id>.s.yomi.watch` alone does not cover `lan.<id>.s.yomi.watch`, so add it (or the whole `s.yomi.watch`). Otherwise TVs silently depend on NAT loopback.
+  - VPN egress: if the server's traffic goes out through a VPN (gluetun, or a VPN on the whole NAS), Connect sees and publishes the VPN's exit IP, not the home's. Step 2's check then gives `timeout`; route the server's traffic outside the VPN or do not use internet access.
   - A paired TV started once. `yomi.lanUrl` is stored, which is visible as playback still working after the steps below.
 - [ ] **Step 2: Router**
   - Forward TCP 8098 to `<LAN IP>:8098`.
@@ -752,6 +759,7 @@ These cannot be automated: a real router, a real ISP line, real phones and DNS. 
   - From the phone on mobile data, `http://<public IP>:8097` does not answer (not forwarded).
   - Even if it were forwarded for a moment as a test, every request gets `admin_lan_only`.
   - If the server has a global IPv6 address, `http://[<server IPv6>]:8097/admin/` from outside gives `admin_lan_only` or no answer.
+  - Reverse proxy: if the owner runs one (NPM, SWAG, Caddy), check from the phone on 4G that no proxy host reaches port 8097. A proxy host that does gets `admin_lan_only` (forwarded requests from a proxy not in `YOMI_TRUSTED_PROXIES` are refused), but it should not exist at all.
 - [ ] **Step 7: Another external port (e.g. 443 → 8098)**
   - The dialog lists the open links to share again.
   - The new address works from outside.
@@ -759,10 +767,14 @@ These cannot be automated: a real router, a real ISP line, real phones and DNS. 
 - [ ] **Step 8: Public IP change**
   - Restart the modem (or wait for a new lease). Within about 6 minutes the name points at the new IP and the phone on 4G reconnects.
 - [ ] **Step 9: Turn it off**
+  - The dialog tells you to remove the port forwarding rule. Before removing it: from the phone on 4G, `https://<public IP>:<port>/api/v1/server` gives `403 internet_off` (the server refuses public clients).
+  - Remove the forwarding rule in the router. From the phone on 4G, `https://<public IP>:<port>` no longer answers at all.
   - DNS goes back to the LAN IP. The phone on 4G no longer connects. TVs and the web version at home keep working.
+  - Turn it on again and switch the address to *not set up* (or an own address): `dig +short <id>.s.yomi.watch` gives the LAN IP again within a minute. Remove the router rule.
 - [ ] **Step 10: Hardening spot checks (phone on 4G)**
   - The 6th wrong sign-in within a minute gives "too many attempts".
   - The response headers of `/` show HSTS, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`.
+  - From a laptop at home: `https://lan.<id>.s.yomi.watch:8098/` redirects to the web address, and `https://lan.<id>.s.yomi.watch:8098/api/v1/web/server` gives `wrong_address`.
 - [ ] **Step 11: PSL**
   - Check the status of the `s.yomi.watch` Public Suffix List request (yomi-connect README). Open it if it is not done.
 
