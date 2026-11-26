@@ -1,6 +1,8 @@
 // Pairs a TV by the code it shows: the six-box code, a household select
-// (only when there is more than one household, and then required) and
-// "Pair" → POST /devices/claim {code, householdId?}.
+// (only when there is more than one household, and then required), with
+// chooseProfile a profile lock ("All profiles" or one profile of the chosen
+// household; shown once the household is known and has profiles) and
+// "Pair" → POST /devices/claim {code, householdId?, lockedProfileId?}.
 //
 // The claim only approves the code; the TV appears as a device once it has
 // fetched its token (usually within seconds). So after the claim the form
@@ -14,7 +16,7 @@
 // could be taken for this one; at worst the wrong name is shown.
 import { createSignal, createUniqueId, onCleanup, onMount, Show } from "solid-js";
 import { api } from "../api/client";
-import type { Device, Household } from "../api/types";
+import type { Device, Household, Profile } from "../api/types";
 import { createAction } from "../forms";
 import { cachedQuery, fetchQuery } from "../queries";
 import { errorText, t } from "../i18n";
@@ -27,6 +29,8 @@ import Spinner from "./Spinner";
 
 export interface PairFormProps {
   onPaired(device: Device): void;
+  /** Offer to lock the TV to one profile of its household. */
+  chooseProfile?: boolean;
 }
 
 /** How often GET /devices is checked while waiting for the TV. */
@@ -41,6 +45,9 @@ export default function PairForm(props: PairFormProps) {
   const [households, setHouseholds] = createSignal<Household[]>(cachedQuery<Household[]>("/households") ?? []);
   const [household, setHousehold] = createSignal("");
   const [householdCheck, setHouseholdCheck] = createSignal<string>();
+  // "" is all profiles. Without the profiles the lock isn't offered.
+  const [profiles, setProfiles] = createSignal<Profile[]>();
+  const [lock, setLock] = createSignal("");
   const [waiting, setWaiting] = createSignal<Waiting>("no");
   const [paired, setPaired] = createSignal<Device>();
   const errorId = createUniqueId();
@@ -68,9 +75,21 @@ export default function PairForm(props: PairFormProps) {
     fetchQuery<Household[]>("/households").then((hs) => {
       if (!disposed) setHouseholds(hs);
     }, () => {});
+    if (props.chooseProfile) {
+      fetchQuery<Profile[]>("/profiles").then((ps) => {
+        if (!disposed) setProfiles(ps);
+      }, () => {});
+    }
   });
 
   const chooseHousehold = () => households().length > 1;
+  /** The household the TV will join, once known. */
+  const targetHousehold = (): number | undefined =>
+    chooseHousehold() ? (household() === "" ? undefined : Number(household())) : households()[0]?.id;
+  const lockProfiles = () => {
+    const h = targetHousehold();
+    return h === undefined ? [] : (profiles() ?? []).filter((p) => p.householdId === h);
+  };
 
   function watchFor(known: Set<number>) {
     if (disposed) return;
@@ -102,9 +121,12 @@ export default function PairForm(props: PairFormProps) {
     void check();
   }
 
-  const action = createAction(async (c: string, householdId: number | undefined) => {
+  const action = createAction(async (c: string, householdId: number | undefined, lockedProfileId: number | undefined) => {
     const before = await fetchQuery<Device[]>("/devices");
-    await api("POST", "/devices/claim", householdId === undefined ? { code: c } : { code: c, householdId });
+    const body: { code: string; householdId?: number; lockedProfileId?: number } = { code: c };
+    if (householdId !== undefined) body.householdId = householdId;
+    if (lockedProfileId !== undefined) body.lockedProfileId = lockedProfileId;
+    await api("POST", "/devices/claim", body);
     return new Set(before.map((d) => d.id));
   });
 
@@ -123,7 +145,8 @@ export default function PairForm(props: PairFormProps) {
     stopWatching();
     setWaiting("no");
     setPaired(undefined);
-    const known = await action.run(code(), householdId);
+    const lockedProfileId = lock() !== "" && lockProfiles().some((p) => String(p.id) === lock()) ? Number(lock()) : undefined;
+    const known = await action.run(code(), householdId, lockedProfileId);
     if (!known || disposed) return;
     setCode("");
     watchFor(known);
@@ -152,9 +175,20 @@ export default function PairForm(props: PairFormProps) {
             onChange={(v) => {
               setHousehold(v);
               setHouseholdCheck(undefined);
+              setLock("");
             }}
             required
             error={householdError()}
+          />
+        </Show>
+        <Show when={props.chooseProfile && lockProfiles().length > 0}>
+          <Select
+            label={t("devices.profileLock")}
+            hint={t("devices.profileLockHint")}
+            class="field-narrow"
+            options={[{ value: "", label: t("devices.profileLockAll") }, ...lockProfiles().map((p) => ({ value: String(p.id), label: p.name }))]}
+            value={lock()}
+            onChange={setLock}
           />
         </Show>
         <div class="field">

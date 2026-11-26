@@ -1,13 +1,14 @@
-// Devices (canvas "BeheerApparaten"): pair a TV (PairForm) and the paired
-// TVs. A row shows the name, what it can play ("4K", "HDR10", "H.265"), its
-// household (hidden with one household), "Watching <title>" from the status
+// Devices (canvas "BeheerApparaten"): pair a TV (PairForm, with a profile
+// lock) and the paired TVs. A row shows the name, what it can play ("4K",
+// "HDR10", "H.265"), its household (hidden with one household), the profile
+// it is locked to and who paired it (an administrator or a user), "Watching <title>" from the status
 // or when it was last active, the number of active playback problems with
 // "Reset" (asks first; from the device's activeFailures) or "unknown" while
 // the list couldn't be refreshed, "Change" (name, household) and "Unpair" (asks first).
 // The list reloads after pairing, Change, Unpair and Reset.
 import { createSignal, For, onMount, Show } from "solid-js";
 import { api, toApiError, type ApiError } from "../api/client";
-import type { Device, DeviceCapabilities, Household } from "../api/types";
+import type { Device, DeviceCapabilities, Household, Profile } from "../api/types";
 import Button from "../components/Button";
 import ConfirmDialog from "../components/ConfirmDialog";
 import Icon from "../components/Icon";
@@ -43,7 +44,7 @@ export function capabilitiesSummary(c: DeviceCapabilities | null): string[] {
   return parts.length > 0 ? parts : [t("devices.capsUnknown")];
 }
 
-registerPrefetch("/devices", ["/devices", "/households"]);
+registerPrefetch("/devices", ["/devices", "/households", "/profiles"]);
 
 export default function Devices() {
   const status = useStatus();
@@ -54,6 +55,8 @@ export default function Devices() {
   // devices, nor make their problem counts unknown.
   const [devicesError, setDevicesError] = createSignal<ApiError>();
   const [householdsError, setHouseholdsError] = createSignal<ApiError>();
+  // Only for the names of the lock profiles; without them a lock still shows.
+  const [profiles, setProfiles] = createSignal<Profile[]>(cachedQuery<Profile[]>("/profiles") ?? []);
   const loadError = () => devicesError() ?? householdsError();
   const [editing, setEditing] = createSignal<Device>();
   const [confirmUnpair, setConfirmUnpair] = createSignal<Device>();
@@ -87,6 +90,12 @@ export default function Devices() {
         if (n === seq) setHouseholdsError(toApiError(e));
       },
     );
+    fetchQuery<Profile[]>("/profiles").then(
+      (list) => {
+        if (n === seq) setProfiles(list);
+      },
+      () => {},
+    );
   }
   onMount(load);
 
@@ -119,6 +128,17 @@ export default function Devices() {
   }
 
   const householdName = (id: number) => households().find((h) => h.id === id)?.name ?? "";
+  const lockText = (d: Device) => {
+    if (d.lockedProfileId === null) return undefined;
+    const p = profiles().find((p) => p.id === d.lockedProfileId);
+    return p ? t("devices.lockedTo", { name: p.name }) : t("devices.lockedToUnknown");
+  };
+  const pairedByText = (d: Device) =>
+    !d.pairedBy
+      ? t("devices.pairedByAdmin")
+      : d.pairedBy.username === null
+        ? t("devices.pairedByRemoved")
+        : t("devices.pairedByUser", { name: d.pairedBy.username });
   const byId = (id: number) => devices()?.find((d) => d.id === id);
   /**
    * The active playback problems of a device; null (unknown) while the
@@ -141,7 +161,7 @@ export default function Devices() {
           <h2 id="devices-pair">{t("devices.pairTitle")}</h2>
           <p class="section-intro">{t("devices.pairIntro")}</p>
         </div>
-        <PairForm onPaired={() => load()} />
+        <PairForm chooseProfile onPaired={() => load()} />
       </section>
 
       <section class="ov-section" aria-labelledby="devices-list">
@@ -172,6 +192,7 @@ export default function Devices() {
                         <span class="row-main">
                           <span class="row-title">{d().name}</span>
                           <Meta class="row-sub" parts={capabilitiesSummary(d().capabilities)} />
+                          <Meta class="row-sub" parts={[lockText(d()), pairedByText(d())]} />
                           <Show when={households().length > 1}>
                             <span class="chip">{householdName(d().householdId)}</span>
                           </Show>

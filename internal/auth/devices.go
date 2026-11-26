@@ -147,17 +147,41 @@ func (s *Service) RequestLocalCode(ctx context.Context, deviceName, secretHash s
 	return "", time.Time{}, errors.New("no free pairing code found")
 }
 
+// PairingTarget says what a TV that exchanges a pairing code becomes.
+type PairingTarget struct {
+	// HouseholdID is the household the TV joins.
+	HouseholdID int64
+	// ProfileID locks the TV to that profile of the household; 0: none.
+	// The caller checks that the profile belongs to the household; if it
+	// no longer does at the exchange, the code is refused.
+	ProfileID int64
+	// UserID is the user who paired the TV; 0: an administrator.
+	UserID int64
+}
+
+func (t PairingTarget) args() (household int64, profile, user any) {
+	return t.HouseholdID, nullID(t.ProfileID), nullID(t.UserID)
+}
+
+func nullID(id int64) any {
+	if id == 0 {
+		return nil
+	}
+	return id
+}
+
 // Approve approves a local pairing code that is still valid; the TV that
-// exchanges it joins householdID.
-func (s *Service) Approve(ctx context.Context, code string, householdID int64) error {
+// exchanges it becomes t.
+func (s *Service) Approve(ctx context.Context, code string, t PairingTarget) error {
 	c, ok := protocol.NormalizeCode(code)
 	if !ok {
 		return ErrCodeNotApprovable
 	}
+	household, profile, user := t.args()
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE pairing_codes SET approved = 1, household_id = ?
+		`UPDATE pairing_codes SET approved = 1, household_id = ?, profile_id = ?, claimed_by_user_id = ?
 		 WHERE code = ? AND source = 'local' AND used = 0 AND expires_at > ?`,
-		householdID, c, s.now().Unix())
+		household, profile, user, c, s.now().Unix())
 	if err != nil {
 		return fmt.Errorf("approve pairing code: %w", err)
 	}
@@ -169,11 +193,11 @@ func (s *Service) Approve(ctx context.Context, code string, householdID int64) e
 
 // RecordConnectClaim records that the server has claimed code at Yomi
 // Connect. The code is thereby approved; valid until expires, at most 10
-// minutes. The TV that exchanges it joins householdID. secretHash is the
+// minutes. The TV that exchanges it becomes t. secretHash is the
 // hash the TV gave Yomi Connect when it asked for the code (empty from an
 // older TV or Connect); as with RequestLocalCode, Exchange then requires
 // the secret.
-func (s *Service) RecordConnectClaim(ctx context.Context, code string, expires time.Time, householdID int64, secretHash string) error {
+func (s *Service) RecordConnectClaim(ctx context.Context, code string, expires time.Time, t PairingTarget, secretHash string) error {
 	c, ok := protocol.NormalizeCode(code)
 	if !ok {
 		return ErrInvalidCode
@@ -191,12 +215,14 @@ func (s *Service) RecordConnectClaim(ctx context.Context, code string, expires t
 	if err := s.purgeExpired(ctx, now); err != nil {
 		return err
 	}
+	household, profile, user := t.args()
 	res, err := s.db.ExecContext(ctx,
-		`INSERT INTO pairing_codes(code, source, expires_at, approved, household_id, secret_hash) VALUES(?, 'connect', ?, 1, ?, ?)
+		`INSERT INTO pairing_codes(code, source, expires_at, approved, household_id, profile_id, claimed_by_user_id, secret_hash)
+		 VALUES(?, 'connect', ?, 1, ?, ?, ?, ?)
 		 ON CONFLICT(code) DO UPDATE SET expires_at = excluded.expires_at, household_id = excluded.household_id,
-		   secret_hash = excluded.secret_hash
+		   profile_id = excluded.profile_id, claimed_by_user_id = excluded.claimed_by_user_id, secret_hash = excluded.secret_hash
 		 WHERE pairing_codes.source = 'connect' AND pairing_codes.used = 0`,
-		c, expires.Unix(), householdID, nullable(secretHash))
+		c, expires.Unix(), household, profile, user, nullable(secretHash))
 	if err != nil {
 		return fmt.Errorf("store pairing code: %w", err)
 	}
@@ -210,7 +236,9 @@ func (s *Service) RecordConnectClaim(ctx context.Context, code string, expires t
 // device token. 10 attempts per minute are allowed per IP. deviceName may
 // be empty; the code's name is used then. The device joins the code's
 // household; a code without one (from before households) joins the
-// household with the lowest id. A code bound to a TV (a secret hash was
+// household with the lowest id. It is locked to the code's profile, if
+// any (a profile that has since left the household makes the code
+// invalid), and remembers the user who claimed the code. A code bound to a TV (a secret hash was
 // given) is only exchanged with that TV's secret; a wrong or missing secret
 // gets ErrInvalidCode, like an unknown code, and leaves the code usable.
 func (s *Service) Exchange(ctx context.Context, code, deviceName, clientIP, secret string) (string, error) {
@@ -233,12 +261,14 @@ func (s *Service) Exchange(ctx context.Context, code, deviceName, clientIP, secr
 	defer tx.Rollback()
 
 	var codeName string
-	var household sql.NullInt64
+	var household, profile, profileHousehold, user sql.NullInt64
 	var secretHash sql.NullString
 	err = tx.QueryRowContext(ctx,
-		`SELECT device_name, COALESCE(household_id, (SELECT MIN(id) FROM households)), secret_hash FROM pairing_codes
+		`SELECT device_name, COALESCE(household_id, (SELECT MIN(id) FROM households)), secret_hash,
+		   profile_id, (SELECT household_id FROM profiles WHERE id = pairing_codes.profile_id), claimed_by_user_id
+		 FROM pairing_codes
 		 WHERE code = ? AND approved = 1 AND used = 0 AND device_id IS NULL AND expires_at > ?`,
-		c, now.Unix()).Scan(&codeName, &household, &secretHash)
+		c, now.Unix()).Scan(&codeName, &household, &secretHash, &profile, &profileHousehold, &user)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrInvalidCode
 	}
@@ -251,13 +281,19 @@ func (s *Service) Exchange(ctx context.Context, code, deviceName, clientIP, secr
 	if !household.Valid {
 		return "", errors.New("no household to pair into")
 	}
+	// The lock's profile moved to another household since the claim: the
+	// TV would not be locked to a profile of its own household.
+	if profile.Valid && profileHousehold.Int64 != household.Int64 {
+		return "", ErrInvalidCode
+	}
 	name := cleanName(deviceName)
 	if name == "" {
 		name = codeName
 	}
 	res, err := tx.ExecContext(ctx,
-		`INSERT INTO devices(name, token_hash, created_at, last_seen, household_id) VALUES(?, ?, ?, ?, ?)`,
-		name, hash, now.Unix(), now.Unix(), household.Int64)
+		`INSERT INTO devices(name, token_hash, created_at, last_seen, household_id, locked_profile_id, paired_by_user_id)
+		 VALUES(?, ?, ?, ?, ?, ?, ?)`,
+		name, hash, now.Unix(), now.Unix(), household.Int64, profile, user)
 	if err != nil {
 		return "", fmt.Errorf("store device: %w", err)
 	}

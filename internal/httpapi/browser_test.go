@@ -289,3 +289,87 @@ func TestCookieTouchesBrowserDevice(t *testing.T) {
 		t.Fatalf("last_seen = %d, want %d", seen, e.clock.now().Unix())
 	}
 }
+
+type pairedDeviceResp struct {
+	ID              int64  `json:"id"`
+	LockedProfileID *int64 `json:"lockedProfileId"`
+	PairedBy        *struct {
+		UserID   int64   `json:"userId"`
+		Username *string `json:"username"`
+	} `json:"pairedBy"`
+}
+
+func (e *env) pairedDevices() []pairedDeviceResp {
+	e.t.Helper()
+	w := e.adminDo("GET", "/devices", nil)
+	wantStatus(e.t, w, http.StatusOK)
+	return decodeBody[[]pairedDeviceResp](e.t, w)
+}
+
+func TestClaimWithProfileLock(t *testing.T) {
+	e := newEnv(t)
+	hh := e.household("Home")
+	other := e.household("Other")
+	p := e.profileIn("Anna", hh)
+	foreign := e.profileIn("Oma", other)
+
+	w := e.do(e.tv, "POST", "/api/v1/devices/request", map[string]string{"deviceName": "TV"}, withRemote("10.9.9.9:1"))
+	wantStatus(t, w, 200)
+	code := decodeBody[map[string]string](t, w)["code"]
+	for _, bad := range []int64{foreign, 9999} {
+		w = e.adminDo("POST", "/devices/claim", map[string]any{"code": code, "householdId": hh, "lockedProfileId": bad})
+		wantStatus(t, w, http.StatusNotFound)
+		wantError(t, w, apierr.CodeProfileNotFound)
+	}
+	wantStatus(t, e.adminDo("POST", "/devices/claim", map[string]any{"code": code, "householdId": hh, "lockedProfileId": p}), http.StatusOK)
+	w = e.do(e.tv, "POST", "/api/v1/devices/exchange", map[string]string{"code": code}, withRemote("10.9.9.9:1"))
+	wantStatus(t, w, http.StatusOK)
+	tok := decodeBody[map[string]string](t, w)["deviceToken"]
+
+	// Through Yomi Connect too.
+	e.connect.claimErr = nil
+	wantStatus(t, e.adminDo("POST", "/devices/claim", map[string]any{"code": "K7P4QX", "householdId": hh, "lockedProfileId": p}), http.StatusOK)
+	if n := len(e.connect.targets); n != 1 || e.connect.targets[0].ProfileID != p {
+		t.Fatalf("Connect.Claim targets = %+v", e.connect.targets)
+	}
+	wantStatus(t, e.do(e.tv, "POST", "/api/v1/devices/exchange", map[string]string{"code": "K7P4QX"}, withRemote("10.9.9.9:1")), http.StatusOK)
+
+	ds := e.pairedDevices()
+	if len(ds) != 2 {
+		t.Fatalf("devices = %+v", ds)
+	}
+	for _, d := range ds {
+		if d.LockedProfileID == nil || *d.LockedProfileID != p || d.PairedBy != nil {
+			t.Fatalf("device = %+v, want locked to %d and paired by an administrator", d, p)
+		}
+	}
+	// The TV sees and selects only that profile.
+	e.profileIn("Bram", hh)
+	w = e.do(e.tv, "GET", "/api/v1/server", nil, withBearer(tok))
+	wantStatus(t, w, http.StatusOK)
+	if got := decodeBody[struct {
+		Profiles []struct{ ID int64 } `json:"profiles"`
+	}](t, w).Profiles; len(got) != 1 || got[0].ID != p {
+		t.Fatalf("profiles = %+v, want only %d", got, p)
+	}
+}
+
+func TestDevicesShowWhoPaired(t *testing.T) {
+	e := newEnv(t)
+	hh := e.household("Home")
+	u := e.newUser("anna", hh, 0, false)
+	tv := e.deviceID(e.pairIn("TV", hh))
+	if _, err := e.db.Exec(`UPDATE devices SET paired_by_user_id = ? WHERE id = ?`, u.ID, tv); err != nil {
+		t.Fatal(err)
+	}
+	ds := e.pairedDevices()
+	if len(ds) != 1 || ds[0].PairedBy == nil || ds[0].PairedBy.UserID != u.ID || ds[0].PairedBy.Username == nil || *ds[0].PairedBy.Username != "anna" {
+		t.Fatalf("devices = %+v, want paired by anna", ds)
+	}
+	// After the user is removed the TV still shows it was a user.
+	wantStatus(t, e.adminDo("DELETE", "/users/"+itoa(u.ID), nil), http.StatusNoContent)
+	ds = e.pairedDevices()
+	if len(ds) != 1 || ds[0].PairedBy == nil || ds[0].PairedBy.UserID != u.ID || ds[0].PairedBy.Username != nil {
+		t.Fatalf("devices = %+v, want paired by a removed user", ds)
+	}
+}

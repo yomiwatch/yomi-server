@@ -28,6 +28,7 @@ const woonkamer: Device = {
   capabilities: { video: ["h264", "hevc"], audio: ["aac"], hdr10: true, hlg: false, dolbyVision: false, maxWidth: 3840 },
   activeFailures: 0,
   lastFailedAt: null,
+  pairedBy: null,
 };
 const zolder: Device = {
   id: 8,
@@ -39,6 +40,7 @@ const zolder: Device = {
   capabilities: null,
   activeFailures: 0,
   lastFailedAt: null,
+  pairedBy: null,
 };
 
 const status = (watching: Status["watching"]): Status => ({
@@ -347,6 +349,63 @@ describe("Devices unsaved changes", () => {
     fireEvent.click(within(again).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(bodies["PUT /devices/7"]).toEqual({ lockedProfileId: null });
+  });
+
+  it("pairs a TV locked to one profile of the chosen household", async () => {
+    routes["GET /profiles"] = () => [
+      200,
+      [
+        { id: 1, name: "Jesse", color: "amber", hasPin: false, householdId: 1, maxAge: null },
+        { id: 2, name: "Kinderen", color: "blue", hasPin: false, householdId: 1, maxAge: 9 },
+        { id: 3, name: "Mark", color: "green", hasPin: false, householdId: 2, maxAge: null },
+      ],
+    ];
+    routes["POST /devices/claim"] = () => [200, { source: "local" }];
+    const user = userEvent.setup();
+    start();
+    await row("Woonkamer");
+    const form = screen.getByRole("button", { name: "Pair" }).closest("form")!;
+    // No household chosen yet: no profiles to choose from.
+    await waitFor(() => expect(calls).toContain("GET /profiles"));
+    expect(within(form).queryByRole("combobox", { name: "Profile on this TV" })).toBeNull();
+    fireEvent.change(within(form).getByRole("combobox", { name: "Household" }), { target: { value: "2" } });
+    const lock = (await within(form).findByRole("combobox", { name: "Profile on this TV" })) as HTMLSelectElement;
+    expect(Array.from(lock.options).map((o) => o.textContent)).toEqual(["All profiles", "Mark"]);
+    fireEvent.change(lock, { target: { value: "3" } });
+    // Another household starts again at all profiles.
+    fireEvent.change(within(form).getByRole("combobox", { name: "Household" }), { target: { value: "1" } });
+    expect(lock.value).toBe("");
+    expect(Array.from(lock.options).map((o) => o.textContent)).toEqual(["All profiles", "Jesse", "Kinderen"]);
+    fireEvent.change(lock, { target: { value: "2" } });
+    screen.getByLabelText("Character 1 of 6").focus();
+    await user.paste("K7PM4X");
+    await user.click(screen.getByRole("button", { name: "Pair" }));
+    await waitFor(() => expect(bodies["POST /devices/claim"]).toEqual({ code: "K7PM4X", householdId: 1, lockedProfileId: 2 }));
+  });
+
+  it("shows the profile lock and who paired each TV", async () => {
+    routes["GET /profiles"] = () => [200, [{ id: 2, name: "Kinderen", color: "blue", hasPin: false, householdId: 1, maxAge: 9 }]];
+    devices = [
+      { ...woonkamer, lockedProfileId: 2, pairedBy: null },
+      { ...zolder, pairedBy: { userId: 4, username: "anna" } },
+      { ...zolder, id: 9, name: "Keuken", pairedBy: { userId: 5, username: null } },
+    ];
+    start();
+    const tv = await row("Woonkamer");
+    expect(await within(tv).findByText("Locked to Kinderen")).toBeTruthy();
+    expect(within(tv).getByText("Paired by an administrator")).toBeTruthy();
+    const other = await row("Zolder");
+    expect(within(other).queryByText(/Locked to/)).toBeNull();
+    expect(within(other).getByText("Paired by anna")).toBeTruthy();
+    expect(within(await row("Keuken")).getByText("Paired by a removed user")).toBeTruthy();
+  });
+
+  it("still says a TV is locked when the profiles don't load", async () => {
+    devices = [{ ...woonkamer, lockedProfileId: 2 }];
+    start();
+    const tv = await row("Woonkamer");
+    await waitFor(() => expect(calls).toContain("GET /profiles"));
+    expect(within(tv).getByText("Locked to one profile")).toBeTruthy();
   });
 
   it("leaves the lock out when the profiles don't load", async () => {

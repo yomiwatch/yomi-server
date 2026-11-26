@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/yomiwatch/yomi-connect/protocol"
+	"github.com/yomiwatch/yomi-server/internal/auth"
 	"github.com/yomiwatch/yomi-server/internal/config"
 	"github.com/yomiwatch/yomi-server/internal/connect"
 	"github.com/yomiwatch/yomi-server/internal/httpapi"
@@ -276,12 +277,12 @@ func (c *addressController) current() connectService {
 // Claim, TMDBKey, Hostname, ID and Status make the controller an
 // httpapi.Connect.
 
-func (c *addressController) Claim(ctx context.Context, code string, householdID int64) error {
+func (c *addressController) Claim(ctx context.Context, code string, t auth.PairingTarget) error {
 	s := c.current()
 	if s == nil {
 		return connect.ErrNotRegistered
 	}
-	return s.Claim(ctx, code, householdID)
+	return s.Claim(ctx, code, t)
 }
 
 // TMDBKey is the running service's key, or the last one known (also from

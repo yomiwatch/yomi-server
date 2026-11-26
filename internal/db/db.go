@@ -69,7 +69,9 @@ var schemaV10 string
 //go:embed schema_v11.sql
 var schemaV11 string
 
-// schemaV12: wrong PINs of browsers per user and profile (user_pin_failures).
+// schemaV12: wrong PINs of browsers per user and profile (user_pin_failures),
+// pairing with a profile lock and who paired a TV (pairing_codes.profile_id,
+// claimed_by_user_id, devices.paired_by_user_id).
 //
 //go:embed schema_v12.sql
 var schemaV12 string

@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yomiwatch/yomi-server/internal/auth"
 	"github.com/yomiwatch/yomi-server/internal/config"
 	"github.com/yomiwatch/yomi-server/internal/connect"
 	"github.com/yomiwatch/yomi-server/internal/httpapi"
@@ -58,10 +59,12 @@ func (f *fakeService) Wait() {
 	f.waited = true
 	f.mu.Unlock()
 }
-func (f *fakeService) Claim(ctx context.Context, code string, householdID int64) error { return nil }
-func (f *fakeService) TMDBKey() string                                                 { return "key-" + f.cfg.CustomURL }
-func (f *fakeService) Hostname() string                                                { return "srv.s.yomi.watch" }
-func (f *fakeService) ID() string                                                      { return "srv" }
+func (f *fakeService) Claim(ctx context.Context, code string, t auth.PairingTarget) error {
+	return nil
+}
+func (f *fakeService) TMDBKey() string  { return "key-" + f.cfg.CustomURL }
+func (f *fakeService) Hostname() string { return "srv.s.yomi.watch" }
+func (f *fakeService) ID() string       { return "srv" }
 func (f *fakeService) Status() connect.ConnectStatus {
 	return connect.ConnectStatus{Registered: true, Address: f.cfg.CustomURL}
 }
@@ -158,7 +161,7 @@ func TestAddressControllerUnset(t *testing.T) {
 	if st := e.c.Status(); st.Registered || e.c.Hostname() != "" || e.c.ID() != "" {
 		t.Fatalf("status while unset = %+v", st)
 	}
-	if err := e.c.Claim(t.Context(), "ABC234", 1); !errors.Is(err, connect.ErrNotRegistered) {
+	if err := e.c.Claim(t.Context(), "ABC234", auth.PairingTarget{HouseholdID: 1}); !errors.Is(err, connect.ErrNotRegistered) {
 		t.Fatalf("claim while unset: %v", err)
 	}
 	// custom without a URL is not set up either.

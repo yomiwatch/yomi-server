@@ -39,6 +39,7 @@ const device = (id: number, name: string, householdId: number): Device => ({
   capabilities: null,
   activeFailures: 0,
   lastFailedAt: null,
+  pairedBy: null,
 });
 
 const usRatings: RatingSystem = {

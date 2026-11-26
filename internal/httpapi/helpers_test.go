@@ -179,24 +179,24 @@ func (p *fakePlayer) lastCall(t *testing.T) startCall {
 }
 
 type fakeConnect struct {
-	auth       *auth.Service
-	now        func() time.Time
-	claimErr   error
-	claimed    []string
-	households []int64 // household per Claim call
-	key        string
-	status     connect.ConnectStatus
+	auth     *auth.Service
+	now      func() time.Time
+	claimErr error
+	claimed  []string
+	targets  []auth.PairingTarget // per Claim call
+	key      string
+	status   connect.ConnectStatus
 }
 
 func (c *fakeConnect) Status() connect.ConnectStatus { return c.status }
 
-func (c *fakeConnect) Claim(ctx context.Context, code string, householdID int64) error {
+func (c *fakeConnect) Claim(ctx context.Context, code string, t auth.PairingTarget) error {
 	c.claimed = append(c.claimed, code)
-	c.households = append(c.households, householdID)
+	c.targets = append(c.targets, t)
 	if c.claimErr != nil {
 		return c.claimErr
 	}
-	return c.auth.RecordConnectClaim(ctx, code, c.now().Add(5*time.Minute), householdID, "")
+	return c.auth.RecordConnectClaim(ctx, code, c.now().Add(5*time.Minute), t, "")
 }
 func (c *fakeConnect) TMDBKey() string  { return c.key }
 func (c *fakeConnect) Hostname() string { return "abc.s.yomi.watch" }

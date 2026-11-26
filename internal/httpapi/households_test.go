@@ -133,8 +133,8 @@ func TestClaimStoresHousehold(t *testing.T) {
 	if decodeBody[map[string]string](t, w)["source"] != "connect" {
 		t.Fatalf("claim = %s", w.Body)
 	}
-	if len(e.connect.households) != 1 || e.connect.households[0] != h2 {
-		t.Fatalf("Connect.Claim households = %v, want [%d]", e.connect.households, h2)
+	if len(e.connect.targets) != 1 || e.connect.targets[0].HouseholdID != h2 {
+		t.Fatalf("Connect.Claim targets = %v, want household %d", e.connect.targets, h2)
 	}
 	w = e.do(e.tv, "POST", "/api/v1/devices/exchange", map[string]string{"code": "K7P4QX"}, withRemote("10.9.9.9:1"))
 	wantStatus(t, w, 200)

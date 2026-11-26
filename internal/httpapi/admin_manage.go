@@ -359,6 +359,14 @@ type deviceJSON struct {
 	// failure of any signature, nil without one.
 	ActiveFailures int        `json:"activeFailures"`
 	LastFailedAt   *time.Time `json:"lastFailedAt"`
+	// PairedBy is the user who paired the TV; null: an administrator.
+	PairedBy *pairedByJSON `json:"pairedBy"`
+}
+
+// pairedByJSON: Username is null once the user is removed.
+type pairedByJSON struct {
+	UserID   int64   `json:"userId"`
+	Username *string `json:"username"`
 }
 
 // adminDevices lists the TVs (browser devices belong to user sessions and
@@ -366,7 +374,8 @@ type deviceJSON struct {
 func (a *API) adminDevices(ctx context.Context, where string, args ...any) ([]deviceJSON, error) {
 	rows, err := a.rd.QueryContext(ctx, `SELECT id, name, household_id, locked_profile_id, created_at, last_seen, capabilities_json,
 		(SELECT COUNT(*) FROM play_failures f WHERE f.device_id = devices.id AND f.count >= ?),
-		(SELECT COALESCE(MAX(f.last_failed), 0) FROM play_failures f WHERE f.device_id = devices.id)
+		(SELECT COALESCE(MAX(f.last_failed), 0) FROM play_failures f WHERE f.device_id = devices.id),
+		paired_by_user_id, (SELECT username FROM users u WHERE u.id = devices.paired_by_user_id)
 		FROM devices WHERE kind = 'tv' `+where+` ORDER BY id`, append([]any{failureThreshold}, args...)...)
 	if err != nil {
 		return nil, err
@@ -377,9 +386,17 @@ func (a *API) adminDevices(ctx context.Context, where string, args ...any) ([]de
 		var d deviceJSON
 		var created, seen, lastFailed int64
 		var caps string
-		var locked sql.NullInt64
-		if err := rows.Scan(&d.ID, &d.Name, &d.HouseholdID, &locked, &created, &seen, &caps, &d.ActiveFailures, &lastFailed); err != nil {
+		var locked, pairedBy sql.NullInt64
+		var pairedByName sql.NullString
+		if err := rows.Scan(&d.ID, &d.Name, &d.HouseholdID, &locked, &created, &seen, &caps, &d.ActiveFailures, &lastFailed,
+			&pairedBy, &pairedByName); err != nil {
 			return nil, err
+		}
+		if pairedBy.Valid {
+			d.PairedBy = &pairedByJSON{UserID: pairedBy.Int64}
+			if pairedByName.Valid {
+				d.PairedBy.Username = &pairedByName.String
+			}
 		}
 		d.CreatedAt, d.LastSeen = time.Unix(created, 0).UTC(), time.Unix(seen, 0).UTC()
 		if locked.Valid {
@@ -506,22 +523,39 @@ func (a *API) updateDevice(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, ds[0])
 }
 
-// claimDevice: POST /admin/api/v1/devices/claim {code, householdId?}.
-// First approve it as a local code; if that is unknown, claim it at Yomi
-// Connect. The TV joins the household (required when there are several).
+// claimDevice: POST /admin/api/v1/devices/claim {code, householdId?,
+// lockedProfileId?}. First approve it as a local code; if that is unknown,
+// claim it at Yomi Connect. The TV joins the household (required when
+// there are several), locked to lockedProfileId (a profile of that
+// household) when given.
 func (a *API) claimDevice(w http.ResponseWriter, r *http.Request) {
 	var b struct {
-		Code        string `json:"code"`
-		HouseholdID *int64 `json:"householdId"`
+		Code            string `json:"code"`
+		HouseholdID     *int64 `json:"householdId"`
+		LockedProfileID *int64 `json:"lockedProfileId"`
 	}
 	if !decode(w, r, &b) {
 		return
 	}
-	household, ok := a.resolveHousehold(w, r.Context(), b.HouseholdID)
+	ctx := r.Context()
+	household, ok := a.resolveHousehold(w, ctx, b.HouseholdID)
 	if !ok {
 		return
 	}
-	err := a.auth.Approve(r.Context(), b.Code, household)
+	target := auth.PairingTarget{HouseholdID: household}
+	if b.LockedProfileID != nil {
+		ok, err := a.exists(ctx, `SELECT EXISTS (SELECT 1 FROM profiles WHERE id = ? AND household_id = ?)`, *b.LockedProfileID, household)
+		if err != nil {
+			a.internal(w, err)
+			return
+		}
+		if !ok {
+			writeError(w, http.StatusNotFound, apierr.CodeProfileNotFound, "profile not found in the household")
+			return
+		}
+		target.ProfileID = *b.LockedProfileID
+	}
+	err := a.auth.Approve(ctx, b.Code, target)
 	if err == nil {
 		writeJSON(w, http.StatusOK, map[string]string{"source": "local"})
 		return
@@ -534,7 +568,7 @@ func (a *API) claimDevice(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, apierr.CodePairingCodeUnknown, "unknown or expired pairing code")
 		return
 	}
-	err = a.cfg.Connect.Claim(r.Context(), b.Code, household)
+	err = a.cfg.Connect.Claim(ctx, b.Code, target)
 	switch {
 	case err == nil:
 		writeJSON(w, http.StatusOK, map[string]string{"source": "connect"})

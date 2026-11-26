@@ -355,7 +355,7 @@ func TestClaim(t *testing.T) {
 	e := newEnv(t)
 	e.cfg.AdvertiseIP = "10.0.0.2"
 	s := e.service(Options{})
-	if err := s.Claim(t.Context(), "abc 234", 1); !errors.Is(err, ErrNotRegistered) {
+	if err := s.Claim(t.Context(), "abc 234", auth.PairingTarget{HouseholdID: 1}); !errors.Is(err, ErrNotRegistered) {
 		t.Fatalf("before Start: %v", err)
 	}
 	// Refuse the address so Connect returns 412.
@@ -366,14 +366,14 @@ func TestClaim(t *testing.T) {
 	e.fake.set(func(f *fakeConnect) { f.down = false })
 	waitFor(t, "registration", func() bool { return len(e.fake.snapshot().addresses) == 1 })
 	e.fake.set(func(f *fakeConnect) { f.addresses = nil })
-	if err := s.Claim(t.Context(), "abc 234", 1); !errors.Is(err, ErrNoAddress) {
+	if err := s.Claim(t.Context(), "abc 234", auth.PairingTarget{HouseholdID: 1}); !errors.Is(err, ErrNoAddress) {
 		t.Fatalf("412: %v", err)
 	}
 	e.fake.set(func(f *fakeConnect) { f.addresses = []protocol.AddressRequest{{LANIP: "10.0.0.2", Port: 8443}} })
-	if err := s.Claim(t.Context(), "ZZZ999", 1); !errors.Is(err, ErrCodeUnknown) {
+	if err := s.Claim(t.Context(), "ZZZ999", auth.PairingTarget{HouseholdID: 1}); !errors.Is(err, ErrCodeUnknown) {
 		t.Fatalf("404: %v", err)
 	}
-	if err := s.Claim(t.Context(), "!!", 1); !errors.Is(err, ErrCodeUnknown) {
+	if err := s.Claim(t.Context(), "!!", auth.PairingTarget{HouseholdID: 1}); !errors.Is(err, ErrCodeUnknown) {
 		t.Fatalf("invalid code: %v", err)
 	}
 	for code, want := range map[string]error{
@@ -389,7 +389,7 @@ func TestClaim(t *testing.T) {
 		"NCD234": ErrNoAddress,
 		"NCE234": ErrTooMany,
 	} {
-		if err := s.Claim(t.Context(), code, 1); !errors.Is(err, want) {
+		if err := s.Claim(t.Context(), code, auth.PairingTarget{HouseholdID: 1}); !errors.Is(err, want) {
 			t.Errorf("%s: %v, want %v", code, err, want)
 		}
 	}
@@ -397,7 +397,7 @@ func TestClaim(t *testing.T) {
 	if _, err := e.db.Exec(`INSERT INTO households(id, name, created_at) VALUES(2, 'Grandparents', 0)`); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Claim(t.Context(), "abc 234", 2); err != nil {
+	if err := s.Claim(t.Context(), "abc 234", auth.PairingTarget{HouseholdID: 2}); err != nil {
 		t.Fatal(err)
 	}
 	if c := e.fake.snapshot().claims; len(c) != 1 || c[0] != "ABC234" {
@@ -421,21 +421,21 @@ func TestClaimStoresTheTVsSecretHash(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "registration", func() bool { return len(e.fake.snapshot().addresses) == 1 })
-	if err := s.Claim(t.Context(), "BND234", 1); err != nil {
+	if err := s.Claim(t.Context(), "BND234", auth.PairingTarget{HouseholdID: 1}); err != nil {
 		t.Fatal(err)
 	}
 	var hash sql.NullString
 	if err := e.db.QueryRow(`SELECT secret_hash FROM pairing_codes WHERE code = 'BND234'`).Scan(&hash); err != nil || hash.String != boundHash {
 		t.Fatalf("secret_hash %v %v, want %q", hash, err, boundHash)
 	}
-	if err := s.Claim(t.Context(), "ABC234", 1); err != nil {
+	if err := s.Claim(t.Context(), "ABC234", auth.PairingTarget{HouseholdID: 1}); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.db.QueryRow(`SELECT secret_hash FROM pairing_codes WHERE code = 'ABC234'`).Scan(&hash); err != nil || hash.Valid {
 		t.Fatalf("an older Connect's claim: secret_hash %v %v, want NULL", hash, err)
 	}
 	// A malformed hash is not stored as an unbound code.
-	if err := s.Claim(t.Context(), "BAD234", 1); err == nil {
+	if err := s.Claim(t.Context(), "BAD234", auth.PairingTarget{HouseholdID: 1}); err == nil {
 		t.Fatal("a malformed secret hash was accepted")
 	}
 	var n int

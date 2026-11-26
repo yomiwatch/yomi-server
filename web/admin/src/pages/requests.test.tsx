@@ -92,7 +92,7 @@ const pages: [string, string, string[]][] = [
   ["Libraries", "/libraries", ["GET /items?unrated=true&offset=0&limit=50", "GET /libraries", "GET /rating-systems", "GET /unmatched"]],
   ["Profiles", "/profiles", ["GET /households", "GET /profiles", "GET /rating-systems"]],
   ["Administrators", "/administrators", ["GET /admins"]],
-  ["Devices", "/devices", ["GET /devices", "GET /households"]],
+  ["Devices", "/devices", ["GET /devices", "GET /households", "GET /profiles"]],
   ["Settings", "/settings", ["GET /rating-systems"]],
   ["Account", "/account", ["GET /me/sessions"]],
 ];
@@ -129,10 +129,10 @@ describe("requests per page load", () => {
     gates["GET /session"] = new Promise((r) => (release = r));
     start("/devices");
     await waitFor(() => expect(calls).toContain("GET /households"));
-    expect(calls).toEqual(["GET /devices", "GET /households", "GET /session"]);
+    expect(calls).toEqual(["GET /devices", "GET /households", "GET /profiles", "GET /session"]);
     release();
     expect(await screen.findByText("Woonkamer")).toBeTruthy();
-    expect(await settled()).toEqual([...base, "GET /devices", "GET /households"].sort());
+    expect(await settled()).toEqual([...base, "GET /devices", "GET /households", "GET /profiles"].sort());
   });
 
   it("keeps loading, not showing sign-in, while a prefetch is refused before GET /session answers", async () => {

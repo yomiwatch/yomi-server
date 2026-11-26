@@ -272,6 +272,8 @@ export interface Device {
   activeFailures: number;
   /** The latest failure of any kind; null without one (or only from before it was recorded). */
   lastFailedAt: Time | null;
+  /** Who paired the TV: null for an administrator; username null once that user is removed. */
+  pairedBy: { userId: number; username: string | null } | null;
 }
 
 /** POST /devices/claim */

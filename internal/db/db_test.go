@@ -771,3 +771,42 @@ func TestMigrationV11(t *testing.T) {
 		t.Fatal("device locked to a deleted profile must be deleted")
 	}
 }
+
+func TestMigrationV12(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "yomi.db")
+	old := openAt(t, path, 11)
+	for _, s := range []string{
+		`INSERT INTO profiles(id,name,household_id) VALUES(1,'p',1)`,
+		`INSERT INTO devices(id,name,token_hash) VALUES(1,'tv','h1')`,
+		`INSERT INTO users(id,username,password_hash,household_id,created_at) VALUES(1,'a','x',1,1)`,
+		`INSERT INTO pairing_codes(code,source,expires_at) VALUES('ABC234','local',1)`,
+	} {
+		if _, err := old.Exec(s); err != nil {
+			t.Fatalf("%s: %v", s, err)
+		}
+	}
+	old.Close()
+	d, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	var by, profile, claimedBy sql.NullInt64
+	if err := d.QueryRow(`SELECT paired_by_user_id FROM devices WHERE id=1`).Scan(&by); err != nil || by.Valid {
+		t.Fatalf("paired_by_user_id = %v, %v; want NULL (paired by an administrator)", by, err)
+	}
+	if err := d.QueryRow(`SELECT profile_id, claimed_by_user_id FROM pairing_codes`).Scan(&profile, &claimedBy); err != nil || profile.Valid || claimedBy.Valid {
+		t.Fatalf("pairing code profile %v, claimed by %v, %v", profile, claimedBy, err)
+	}
+	if _, err := d.Exec(`INSERT INTO user_pin_failures(user_id,profile_id,failures) VALUES(1,1,3)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`DELETE FROM users WHERE id=1`); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	d.QueryRow(`SELECT COUNT(*) FROM user_pin_failures`).Scan(&n)
+	if n != 0 {
+		t.Fatal("a user's PIN failures must go with the user")
+	}
+}

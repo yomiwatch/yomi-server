@@ -152,7 +152,7 @@ func TestClaimStoresHousehold(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Approve(ctx, code, h2); err != nil {
+	if err := s.Approve(ctx, code, PairingTarget{HouseholdID: h2}); err != nil {
 		t.Fatal(err)
 	}
 	tok, err := s.Exchange(ctx, code, "", "10.0.0.1", "")
@@ -167,7 +167,7 @@ func TestClaimStoresHousehold(t *testing.T) {
 		t.Fatalf("local: device household = %d, want %d", got, h2)
 	}
 
-	if err := s.RecordConnectClaim(ctx, "K7P4QX", c.now().Add(5*time.Minute), h2, ""); err != nil {
+	if err := s.RecordConnectClaim(ctx, "K7P4QX", c.now().Add(5*time.Minute), PairingTarget{HouseholdID: h2}, ""); err != nil {
 		t.Fatal(err)
 	}
 	tok, err = s.Exchange(ctx, "K7P4QX", "Kitchen", "10.0.0.1", "")
@@ -200,5 +200,77 @@ func TestExchangeWithoutHouseholdUsesLowest(t *testing.T) {
 	id, _ := s.AuthenticateToken(ctx, tok)
 	if got := deviceHousehold(t, d, id.DeviceID); got != 1 {
 		t.Fatalf("device household = %d, want 1", got)
+	}
+}
+
+// A pairing target with a profile and a user locks the TV to the profile
+// and records who paired it, for local and Connect codes alike.
+func TestPairingTargetLockAndUser(t *testing.T) {
+	s, d, c := newTest(t)
+	ctx := t.Context()
+	h2 := addHousehold(t, d, "Grandparents")
+	p, _ := d.Exec(`INSERT INTO profiles(name, household_id) VALUES('Oma', ?)`, h2)
+	profile, _ := p.LastInsertId()
+	u, err := d.Exec(`INSERT INTO users(username, password_hash, household_id, created_at) VALUES('anna', 'x', ?, 0)`, h2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, _ := u.LastInsertId()
+	target := PairingTarget{HouseholdID: h2, ProfileID: profile, UserID: user}
+	check := func(tok string) {
+		t.Helper()
+		id, err := s.AuthenticateToken(ctx, tok)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var locked, by sql.NullInt64
+		d.QueryRow(`SELECT locked_profile_id, paired_by_user_id FROM devices WHERE id = ?`, id.DeviceID).Scan(&locked, &by)
+		if locked.Int64 != profile || by.Int64 != user {
+			t.Fatalf("device locked to %v, paired by %v; want %d, %d", locked, by, profile, user)
+		}
+	}
+
+	code, _, _ := s.RequestLocalCode(ctx, "Bedroom", "")
+	if err := s.Approve(ctx, code, target); err != nil {
+		t.Fatal(err)
+	}
+	tok, err := s.Exchange(ctx, code, "", "10.0.0.1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(tok)
+	if err := s.RecordConnectClaim(ctx, "K7P4QX", c.now().Add(5*time.Minute), target, ""); err != nil {
+		t.Fatal(err)
+	}
+	tok, err = s.Exchange(ctx, "K7P4QX", "Kitchen", "10.0.0.1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(tok)
+
+	// An administrator's pairing without a lock leaves both empty.
+	_, dev := pairDevice(t, s, "tv")
+	var locked, by sql.NullInt64
+	d.QueryRow(`SELECT locked_profile_id, paired_by_user_id FROM devices WHERE id = ?`, dev).Scan(&locked, &by)
+	if locked.Valid || by.Valid {
+		t.Fatalf("admin pairing: locked %v, paired by %v; want both NULL", locked, by)
+	}
+}
+
+// A code whose lock profile moved to another household is refused.
+func TestPairingLockProfileMovedRefused(t *testing.T) {
+	s, d, _ := newTest(t)
+	ctx := t.Context()
+	h2 := addHousehold(t, d, "Grandparents")
+	p := addProfile(t, d, "A") // household 1
+	code, _, _ := s.RequestLocalCode(ctx, "Bedroom", "")
+	if err := s.Approve(ctx, code, PairingTarget{HouseholdID: 1, ProfileID: p}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`UPDATE profiles SET household_id = ? WHERE id = ?`, h2, p); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Exchange(ctx, code, "", "10.0.0.1", ""); !errors.Is(err, ErrInvalidCode) {
+		t.Fatalf("exchange = %v, want ErrInvalidCode", err)
 	}
 }
