@@ -76,4 +76,24 @@ describe("InstallSheet", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(b.store.get("installHint")).toBe("done");
   });
+
+  it("focuses the primary button, keeps Tab inside and closes on Escape like Not now", async () => {
+    const user = userEvent.setup();
+    const outside = document.createElement("button");
+    document.body.append(outside);
+    const { store } = setup(true, env());
+    const gotIt = screen.getByRole("button", { name: "Got it" });
+    const notNow = screen.getByRole("button", { name: "Not now" });
+    expect(document.activeElement).toBe(gotIt);
+    await user.tab();
+    expect(document.activeElement).toBe(notNow);
+    await user.tab();
+    expect(document.activeElement).toBe(gotIt);
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(notNow);
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(store.get("installHintUntil")).toBe(String(1_800_000_000_000 + 30 * 24 * 3600 * 1000));
+    outside.remove();
+  });
 });

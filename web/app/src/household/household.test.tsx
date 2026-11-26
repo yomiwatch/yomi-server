@@ -138,6 +138,28 @@ describe("household", () => {
     expect(await screen.findByDisplayValue("https://yomi.example/wachtwoord/abc")).toBeTruthy();
   });
 
+  it("says a password link cannot be revoked, an invitation can", async () => {
+    const user = userEvent.setup();
+    open((c) => (c.path.endsWith("/password-link") ? { url: "https://yomi.example/wachtwoord/abc", expiresAt } : undefined));
+    await user.click(await screen.findByRole("button", { name: "Edit tante" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Password link" }));
+    await screen.findByDisplayValue("https://yomi.example/wachtwoord/abc");
+    expect(screen.queryByText(/revoke/)).toBeNull();
+    expect(screen.getByText(/Works once/)).toBeTruthy();
+  });
+
+  it("removes a PIN even when a bad new PIN was typed first", async () => {
+    const user = userEvent.setup();
+    const s = open((c) => (c.method === "PUT" ? json(200, kid) : c.method === "DELETE" ? json(204, null) : undefined));
+    await user.click(await screen.findByRole("button", { name: "Edit Kees" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByLabelText("New PIN (4 digits)"), "12");
+    await user.click(within(dialog).getByRole("checkbox", { name: "Remove the PIN" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(s.calls.some((c) => c.method === "DELETE" && c.path.endsWith("/profiles/4/pin"))).toBe(true));
+    expect(screen.queryByText("A PIN is 4 digits.")).toBeNull();
+  });
+
   it("offers no actions on another managing user", async () => {
     open();
     const row = await rowOf("mama");

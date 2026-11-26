@@ -29,7 +29,8 @@ export default function Devices(): JSX.Element {
   const [devices, { refetch }] = createResource(() => guarded(session.web.devices()).then((r) => r.devices));
   // The profile names for the lock select: only a manager has TVs to lock.
   const [household] = createResource(
-    () => devices()?.some((d) => d.canLock) === true,
+    // Reading an errored resource throws, so only look at a loaded list.
+    () => devices.state === "ready" && devices()?.some((d) => d.canLock) === true,
     () => guarded(session.web.household()),
   );
   const [asking, setAsking] = createSignal<WebDevice | null>(null);

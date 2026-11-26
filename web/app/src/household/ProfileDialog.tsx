@@ -36,7 +36,8 @@ export function ProfileDialog(props: ProfileDialogProps): JSX.Element {
   async function save(e: SubmitEvent) {
     e.preventDefault();
     if (busy()) return;
-    if (pin() !== "" && !PIN.test(pin())) {
+    // Removing the PIN needs no valid new one; the field is ignored then.
+    if (!removePin() && pin() !== "" && !PIN.test(pin())) {
       setError(t("hh.pinInvalid"));
       return;
     }

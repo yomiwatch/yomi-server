@@ -138,6 +138,18 @@ describe("devices", () => {
     expect(screen.getByRole("button", { name: "Unpair Philips OLED woonkamer" })).toBeTruthy();
   });
 
+  it("a failing devices fetch shows the error with a retry", async () => {
+    const s = server([living]);
+    const base = s.handler;
+    let fail = true;
+    s.handler = (c: Call) => (c.path === "/api/v1/web/devices" && fail ? json(500, { code: "internal_error" }) : base(c));
+    mountApp("/account/apparaten", s.handler, stored);
+    expect((await screen.findByRole("alert")).textContent).toContain("Your server ran into a problem");
+    fail = false;
+    await userEvent.setup().click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Philips OLED woonkamer")).toBeTruthy();
+  });
+
   it("opens without a chosen profile", async () => {
     const s = server([living]);
     mountApp("/account/apparaten", s.handler, { profiles: [anna, bob] });

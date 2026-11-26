@@ -26,6 +26,8 @@ interface Server {
   loggedIn?: boolean;
   /** PIN answers, in order; the default accepts "1234". */
   pinOk?: (pin: string) => boolean;
+  /** While true, GET /web/me answers 503. */
+  meFails?: boolean;
 }
 
 /** Stubs fetch for the routes the sign-in flow uses; returns the recorded calls. */
@@ -48,6 +50,8 @@ function stubServer(s: Server) {
       loggedIn = false;
       return json(204, null);
     }
+    if (path === "/api/v1/web/me" && s.meFails) return json(503, { code: "internal_error" });
+    if (path === "/api/v1/web/invitations/tok") return json(410, { code: "invitation_invalid" });
     if (path === "/api/v1/web/me") return loggedIn ? json(200, me(s.canManage ?? false)) : json(401, { code: "unauthorized" });
     if (path === "/api/v1/server") return json(200, { name: "Thuisserver", version: "1", profiles: s.profiles });
     if (path === "/api/v1/capabilities") return json(204, null);
@@ -197,5 +201,44 @@ describe("sign-in, profiles and PIN", () => {
     await screen.findByRole("heading", { name: "PIN for Bob" });
     await user.keyboard("1234");
     await waitFor(() => expect(window.location.pathname).toBe("/titel/3"));
+  });
+
+  it("does not send the next person to the page the previous one left", async () => {
+    stubServer({ profiles: [anna], loggedIn: true });
+    mount("/titel/3");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Profile Anna, open menu" }));
+    await user.click(screen.getByRole("button", { name: "Sign out" }));
+    await logIn(user);
+    await waitFor(() => expect(window.location.pathname).toBe("/"));
+  });
+});
+
+describe("a failed session start", () => {
+  it("offers a retry that starts again", async () => {
+    const s: Server = { profiles: [anna], loggedIn: true, meFails: true };
+    stubServer(s);
+    mount("/titel/3");
+    expect((await screen.findByRole("alert")).textContent).toContain("Your server ran into a problem");
+    s.meFails = false;
+    await userEvent.setup().click(screen.getByRole("button", { name: "Try again" }));
+    expect(window.location.pathname).toBe("/titel/3");
+    expect(await screen.findByRole("button", { name: "Profile Anna, open menu" })).toBeTruthy();
+  });
+
+  it("offers a way out to the sign-in page", async () => {
+    stubServer({ profiles: [anna], loggedIn: true, meFails: true });
+    mount("/titel/3");
+    await screen.findByRole("alert");
+    await userEvent.setup().click(screen.getByRole("button", { name: "Sign out" }));
+    expect(await screen.findByRole("button", { name: "Sign in" })).toBeTruthy();
+    expect(window.location.pathname).toBe("/inloggen");
+  });
+
+  it("still renders a public page with its own content", async () => {
+    stubServer({ profiles: [anna], meFails: true });
+    mount("/uitnodiging/tok");
+    expect((await screen.findByRole("alert")).textContent).not.toContain("Your server ran into a problem");
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 });

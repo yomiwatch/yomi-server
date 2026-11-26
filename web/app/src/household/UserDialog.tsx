@@ -104,7 +104,7 @@ export function UserDialog(props: UserDialogProps): JSX.Element {
       <Show when={link()}>
         {(l) => (
           <Dialog title={t("hh.passwordLinkTitle", { name: props.user.username })} onClose={() => setLink(null)}>
-            <ShareLink url={l().url} label={props.user.username} expiresAt={l().expiresAt} onDone={() => setLink(null)} />
+            <ShareLink url={l().url} label={props.user.username} revocable={false} expiresAt={l().expiresAt} onDone={() => setLink(null)} />
           </Dialog>
         )}
       </Show>

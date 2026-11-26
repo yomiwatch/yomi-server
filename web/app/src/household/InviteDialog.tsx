@@ -81,7 +81,7 @@ export function InviteDialog(props: InviteDialogProps): JSX.Element {
           </form>
         }
       >
-        {(m) => <ShareLink url={m().url} label={m().label} expiresAt={m().expiresAt} onDone={props.onClose} />}
+        {(m) => <ShareLink url={m().url} label={m().label} revocable expiresAt={m().expiresAt} onDone={props.onClose} />}
       </Show>
     </Dialog>
   );

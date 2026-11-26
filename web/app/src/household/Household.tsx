@@ -214,7 +214,7 @@ function HouseholdPage(): JSX.Element {
                 }
                 return (
                   <Dialog title={t("hh.invite.title")} onClose={close}>
-                    <ShareLink url={x.url} label={x.invitation.label} expiresAt={x.invitation.expiresAt} onDone={close} />
+                    <ShareLink url={x.url} label={x.invitation.label} revocable expiresAt={x.invitation.expiresAt} onDone={close} />
                   </Dialog>
                 );
               }}

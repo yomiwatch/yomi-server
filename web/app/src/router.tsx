@@ -5,6 +5,7 @@ import { createEffect, createMemo, Match, Switch, type JSX } from "solid-js";
 import { ApiError } from "@core/api/errors";
 import { createStorage, type KeyValueStore } from "@core/storage";
 import { errorText, t } from "./i18n";
+import { Button } from "./ui/Button";
 import AccountLayout from "./account/AccountLayout";
 import Devices from "./account/Devices";
 import Password from "./account/Password";
@@ -75,8 +76,16 @@ function Guard(props: RouteSectionProps): JSX.Element {
       <Match when={session.status() === "loading"}>
         <main aria-busy="true">{t("app.loading")}</main>
       </Match>
-      <Match when={session.status() === "error"}>
-        <main role="alert">{failureText(session.error())}</main>
+      <Match when={session.status() === "error" && !isPublic(location.pathname)}>
+        <main class="session-error">
+          <p role="alert">{failureText(session.error())}</p>
+          <div class="session-error-actions">
+            <Button onClick={() => void session.start()}>{t("common.retry")}</Button>
+            <Button variant="outline" onClick={() => void session.signOut()}>
+              {t("common.signOut")}
+            </Button>
+          </div>
+        </main>
       </Match>
       <Match when={target() !== undefined}>{null}</Match>
     </Switch>

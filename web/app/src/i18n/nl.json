@@ -301,6 +301,7 @@
   "share.qrAlt": "QR-code van de link",
   "share.nextToYou": "Staat {label} naast je? Laat deze code scannen.",
   "share.mobileNote": "Werkt één keer · intrekken kan bij Gebruikers",
+  "share.mobileNoteLink": "Werkt één keer · kwijt? Maak dan een nieuwe link",
   "share.mailSubject": "Je link voor Yomi",
   "share.mailBody": "Hier is je link voor Yomi: {url}\n\nHij werkt één keer en is geldig tot {date}.",
   "invite.kicker": "UITNODIGING",

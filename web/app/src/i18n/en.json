@@ -301,6 +301,7 @@
   "share.qrAlt": "QR code of the link",
   "share.nextToYou": "Is {label} next to you? Let them scan this code.",
   "share.mobileNote": "Works once · you can revoke it under Users",
+  "share.mobileNoteLink": "Works once · a lost link can be replaced by creating a new one",
   "share.mailSubject": "Your link for Yomi",
   "share.mailBody": "Here is your link for Yomi: {url}\n\nIt works once and is valid until {date}.",
   "invite.kicker": "INVITATION",

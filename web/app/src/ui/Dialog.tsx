@@ -5,13 +5,19 @@
 // focusable element of the body, else the close button. Clicking the backdrop
 // does nothing (no lost input). With nested dialogs only the topmost reacts to
 // keys. The parent decides whether it is open: render it inside <Show>.
-import { createUniqueId, onCleanup, onMount, type JSX } from "solid-js";
+import { createUniqueId, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
 import { t } from "../i18n";
 
 export interface DialogProps {
   title: string;
   onClose: () => void;
+  /**
+   * "sheet": a bottom sheet that brings its own heading, without the header and
+   * close button (`title` then only names it for assistive technology).
+   * Focus trap, Escape and focus return are the same.
+   */
+  variant?: "sheet";
   children?: JSX.Element;
 }
 
@@ -29,7 +35,7 @@ export function Dialog(props: DialogProps): JSX.Element {
   const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   let panel!: HTMLElement;
   let body!: HTMLDivElement;
-  let closeButton!: HTMLButtonElement;
+  let closeButton: HTMLButtonElement | undefined;
 
   // On the document (capture): a portal's events bubble to its owner in Solid, so
   // a nested dialog's keys would also reach the outer one.
@@ -68,7 +74,7 @@ export function Dialog(props: DialogProps): JSX.Element {
     stack.push(panel);
     document.body.classList.add("dialog-open");
     document.addEventListener("keydown", onKeyDown, true);
-    (panel.querySelector<HTMLElement>("[data-autofocus]") ?? focusables(body)[0] ?? closeButton).focus();
+    (panel.querySelector<HTMLElement>("[data-autofocus]") ?? focusables(body)[0] ?? closeButton ?? panel).focus();
   });
 
   onCleanup(() => {
@@ -82,27 +88,31 @@ export function Dialog(props: DialogProps): JSX.Element {
 
   return (
     <Portal>
-      <div class="dialog-overlay">
+      <div class="dialog-overlay" classList={{ "dialog-sheet-overlay": props.variant === "sheet" }}>
         <section
           ref={panel}
           class="dialog"
+          classList={{ "dialog-sheet": props.variant === "sheet" }}
           role="dialog"
           aria-modal="true"
-          aria-labelledby={titleId}
+          aria-labelledby={props.variant === "sheet" ? undefined : titleId}
+          aria-label={props.variant === "sheet" ? props.title : undefined}
           tabindex="-1"
           onFocusOut={onFocusOut}
         >
-          <header class="dialog-header">
-            <h2 id={titleId} class="dialog-title">
-              {props.title}
-            </h2>
-            <button ref={closeButton} type="button" class="dialog-close" aria-label={t("common.close")} onClick={() => props.onClose()}>
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                <path d="M6 6l12 12M18 6L6 18" />
-              </svg>
-            </button>
-          </header>
-          <div ref={body} class="dialog-body">
+          <Show when={props.variant !== "sheet"}>
+            <header class="dialog-header">
+              <h2 id={titleId} class="dialog-title">
+                {props.title}
+              </h2>
+              <button ref={closeButton} type="button" class="dialog-close" aria-label={t("common.close")} onClick={() => props.onClose()}>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M6 6l12 12M18 6L6 18" />
+                </svg>
+              </button>
+            </header>
+          </Show>
+          <div ref={body} class="dialog-body" classList={{ "dialog-sheet-body": props.variant === "sheet" }}>
             {props.children}
           </div>
         </section>

@@ -27,6 +27,17 @@
   background: #000;
 }
 
+/* Subtitles are drawn by the browser at the bottom of the video, which is where
+   the controls sit. While the controls show, lift them above the bar. Only the
+   WebKit/Blink pseudo-element can be moved; Firefox keeps its own position. */
+.pl-video::-webkit-media-text-track-container {
+  transition: transform 0.25s;
+}
+
+.pl:not(.pl-idle) .pl-video::-webkit-media-text-track-container {
+  transform: translateY(-120px);
+}
+
 /* Over the picture, under the controls: takes the clicks on the picture. */
 .pl-picture {
   position: absolute;
@@ -361,6 +372,10 @@
 /* ---- a phone (portrait, or landscape) ---- */
 
 @media (max-width: 767px), (pointer: coarse) and (max-height: 500px) {
+  .pl:not(.pl-idle) .pl-video::-webkit-media-text-track-container {
+    transform: translateY(-80px);
+  }
+
   .pl-ui {
     grid-template-rows: auto 1fr auto 1fr auto auto;
     grid-template-areas:

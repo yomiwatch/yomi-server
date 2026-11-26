@@ -589,12 +589,30 @@ body.dialog-open {
   background: #ff8f85;
   color: var(--on-accent);
 }
+/* A bottom sheet (Dialog variant "sheet"): at the bottom at every width. */
+.dialog-overlay.dialog-sheet-overlay {
+  z-index: 60;
+  align-items: flex-end;
+  padding: 0;
+  background: rgba(0, 0, 0, 0.65);
+}
+.dialog.dialog-sheet {
+  max-width: 480px;
+  max-height: 100%;
+  border: 0;
+  border-radius: 22px 22px 0 0;
+  box-shadow: none;
+}
+.dialog-body.dialog-sheet-body {
+  gap: 0;
+  padding: 0;
+}
 @media (max-width: 767px) {
   .dialog-overlay {
     align-items: flex-end;
     padding: 0;
   }
-  .dialog {
+  .dialog:not(.dialog-sheet) {
     max-width: none;
     max-height: 100%;
     border-bottom: 0;
@@ -609,4 +627,19 @@ body.dialog-open {
   .dialog-actions .btn {
     flex: 1 1 auto;
   }
+}
+
+/* The session could not start: a message with a retry and a way out. */
+.session-error {
+  display: grid;
+  gap: 16px;
+  justify-items: center;
+  padding: 48px 16px;
+  text-align: center;
+}
+.session-error-actions {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  justify-content: center;
 }

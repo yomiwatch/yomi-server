@@ -263,8 +263,10 @@ export function createWebSession(deps: SessionDeps): WebSession {
       } catch {
         /* the cookie may already be gone; sign out here regardless */
       }
-      tabStore.remove(AFTER_LOGIN_KEY);
       signedOut();
+      // After signedOut(): the router remembers the page it is on when the status
+      // changes, and that page is the one the next person must not land on.
+      tabStore.remove(AFTER_LOGIN_KEY);
     },
     switchProfile() {
       dropProfile();

@@ -4,6 +4,7 @@ import { createEffect, createSignal, on, Show, type JSX } from "solid-js";
 import type { KeyValueStore } from "@core/storage";
 import { t } from "../i18n";
 import { useSession } from "../state/session";
+import { Dialog } from "../ui/Dialog";
 import { Mark } from "../ui/Mark";
 import { dismissInstallHint, installHint, installStore, readInstallEnv, savedPrompt, type InstallEnv } from "./install";
 
@@ -46,15 +47,15 @@ export function InstallSheet(props: InstallSheetProps): JSX.Element {
   return (
     <Show when={kind()}>
       {(k) => (
-        <div class="install-overlay">
-          <section class="install-sheet" role="dialog" aria-modal="true" aria-labelledby="install-title">
+        <Dialog title={t("install.title")} variant="sheet" onClose={() => dismiss("later")}>
+          <div class="install-sheet">
             <span class="install-grip" aria-hidden="true" />
             <div class="install-head">
               <span class="install-icon">
                 <Mark class="install-mark" />
               </span>
               <div>
-                <h2 id="install-title" class="install-title">
+                <h2 class="install-title">
                   {t("install.title")}
                 </h2>
                 <p class="install-body">{t("install.body")}</p>
@@ -95,8 +96,8 @@ export function InstallSheet(props: InstallSheetProps): JSX.Element {
                 </button>
               </Show>
             </div>
-          </section>
-        </div>
+          </div>
+        </Dialog>
       )}
     </Show>
   );

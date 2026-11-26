@@ -16,6 +16,8 @@ export interface ShareLinkProps {
   label: string;
   /** When the link stops working (the server's expiresAt). */
   expiresAt: string;
+  /** True for an invitation (it can be revoked); false for a password link, which cannot. */
+  revocable: boolean;
   onDone(): void;
 }
 
@@ -127,7 +129,7 @@ export function ShareLink(props: ShareLinkProps): JSX.Element {
           </div>
         )}
       </Show>
-      <p class="share-note">{t("share.mobileNote")}</p>
+      <p class="share-note">{t(props.revocable ? "share.mobileNote" : "share.mobileNoteLink")}</p>
       <div class="dialog-actions">
         <Button onClick={() => props.onDone()}>{t("share.done")}</Button>
       </div>
