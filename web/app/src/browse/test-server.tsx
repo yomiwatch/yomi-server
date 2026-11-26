@@ -41,8 +41,11 @@ export function item(id: number, over: Partial<Item> = {}): Item {
 }
 
 /** `handler` returns a Response, or any value (sent as 200 JSON); undefined answers 404. */
-export function mountApp(path: string, handler: Handler, opts: { profiles?: Profile[]; canManage?: boolean } = {}) {
+export function mountApp(path: string, handler: Handler, opts: { profiles?: Profile[]; canManage?: boolean; stored?: Profile } = {}) {
   sessionStorage.clear();
+  // A profile chosen earlier in this tab: the session starts ready.
+  if (opts.stored)
+    sessionStorage.setItem("yomi.profileSession", JSON.stringify({ userId: 8, profile: opts.stored, token: `ys_${opts.stored.id}` }));
   window.history.pushState({}, "", path);
   const profiles = opts.profiles ?? [anna];
   const calls: Call[] = [];

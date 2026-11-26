@@ -29,10 +29,16 @@ describe("home", () => {
     expect(screen.getByRole("link", { name: "More info" }).getAttribute("href")).toBe("/titel/5");
   });
 
-  it("a 401 unauthorized on home goes to the profile choice", async () => {
-    mountApp("/", (c) => (c.path === "/api/v1/home" ? json(401, { code: "unauthorized" }) : undefined), { profiles: [anna, bob] });
+  it("a 401 unauthorized on home drops the profile session and goes to the profile choice", async () => {
+    const calls = mountApp("/", (c) => (c.path === "/api/v1/home" ? json(401, { code: "unauthorized" }) : undefined), {
+      profiles: [anna, bob],
+      stored: anna,
+    });
     await screen.findByRole("heading", { name: "Who's watching?" });
-    await waitFor(() => expect(window.location.pathname).toBe("/profielen"));
+    const home = calls.find((c) => c.path === "/api/v1/home");
+    expect(home?.authorization).toBe("Bearer ys_1");
+    expect(sessionStorage.getItem("yomi.profileSession")).toBeNull();
+    expect(window.location.pathname).toBe("/profielen");
   });
 });
 
