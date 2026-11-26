@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/caddyserver/certmagic"
@@ -105,31 +106,51 @@ type eventAdder interface {
 // certEventHandler is a certmagic OnEvent handler that writes
 // cert_obtained as certificate_renewed (with the new certificate's expiry
 // when it can be read through load at the event's certificate_path) and
-// cert_failed as certificate_failed. Other events are ignored. It never
+// cert_failed as certificate_failed. Other events are ignored. The wildcard
+// certificate (*.<hostname>) is always obtained and renewed with the
+// hostname's, so only the hostname's events are written; and a failure is
+// written once, not again for each retry, until a certificate comes in. It never
 // asks certmagic to abort, and the error from certmagic (which may name
 // internals) is not stored.
 func certEventHandler(ev eventAdder, load func(context.Context, string) ([]byte, error), log *slog.Logger) func(context.Context, string, map[string]any) error {
 	if log == nil {
 		log = slog.Default()
 	}
+	var (
+		mu      sync.Mutex
+		failing bool // a failure was written and no certificate came in since
+	)
 	return func(ctx context.Context, name string, data map[string]any) error {
 		if ev == nil {
 			return nil
 		}
+		if id, _ := data["identifier"].(string); strings.HasPrefix(id, "*.") {
+			return nil
+		}
+		mu.Lock()
+		defer mu.Unlock()
 		var e events.Event
 		switch name {
 		case "cert_obtained":
+			failing = false
 			e = events.Event{Kind: events.KindCertificateRenewed, Data: map[string]any{}}
 			if exp, ok := certExpiry(ctx, load, data); ok {
 				e.Data["expiresAt"] = exp.UTC().Format(time.RFC3339)
 			}
 		case "cert_failed":
+			if failing {
+				return nil
+			}
+			failing = true
 			e = events.Event{Kind: events.KindCertificateFailed, Data: map[string]any{"code": "certificate_failed"}}
 		default:
 			return nil
 		}
 		if err := ev.Add(context.WithoutCancel(ctx), e); err != nil {
 			log.Warn("writing certificate event failed", "kind", e.Kind, "err", err)
+			if name == "cert_failed" {
+				failing = false // not written: the next failure tries again
+			}
 		}
 		return nil
 	}

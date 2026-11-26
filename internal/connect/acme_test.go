@@ -186,6 +186,26 @@ func TestCertEventsMapped(t *testing.T) {
 		t.Fatalf("failed = %+v", e)
 	}
 
+	// The wildcard certificate goes with the hostname's: its events are not
+	// written a second time.
+	h(ctx, "cert_obtained", map[string]any{"identifier": "*.srv1.s.yomi.watch", "certificate_path": "certs/srv1.crt"})
+	h(ctx, "cert_failed", map[string]any{"identifier": "*.srv1.s.yomi.watch"})
+	if len(f.list) != 3 {
+		t.Fatalf("wildcard events written: %+v", f.list[3:])
+	}
+
+	// Retries of a failure are one event, until a certificate comes in.
+	h(ctx, "cert_failed", map[string]any{"identifier": "srv1.s.yomi.watch"})
+	h(ctx, "cert_failed", map[string]any{"identifier": "srv1.s.yomi.watch"})
+	if len(f.list) != 3 {
+		t.Fatalf("retried failure written again: %+v", f.list[3:])
+	}
+	h(ctx, "cert_obtained", map[string]any{"identifier": "srv1.s.yomi.watch", "certificate_path": "certs/srv1.crt"})
+	h(ctx, "cert_failed", map[string]any{"identifier": "srv1.s.yomi.watch"})
+	if len(f.list) != 5 || f.list[3].Kind != "certificate_renewed" || f.list[4].Kind != "certificate_failed" {
+		t.Fatalf("after a new certificate: %+v", f.list[3:])
+	}
+
 	// Without an event log the handler does nothing.
 	if err := certEventHandler(nil, load, nil)(ctx, "cert_failed", map[string]any{}); err != nil {
 		t.Fatal(err)
