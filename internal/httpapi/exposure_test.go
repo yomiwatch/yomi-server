@@ -57,6 +57,7 @@ func TestChangePasswordLockoutEndsSession(t *testing.T) {
 
 func TestDeviceRequestLimitedPer64(t *testing.T) {
 	e := newEnv(t)
+	e.internetOn(8098) // public clients reach the TV port
 	for i := 1; i <= 5; i++ {
 		wantStatus(t, e.do(e.tv, "POST", "/api/v1/devices/request", map[string]string{},
 			withRemote("[2001:db8::"+itoa(int64(i))+"]:1")), http.StatusOK)
@@ -71,6 +72,7 @@ func TestDeviceRequestLimitedPer64(t *testing.T) {
 
 func TestExchangeLimitedPer64(t *testing.T) {
 	e := newEnv(t)
+	e.internetOn(8098) // public clients reach the TV port
 	bad := map[string]string{"code": "AAAAAA"}
 	for i := 1; i <= 10; i++ {
 		wantStatus(t, e.do(e.tv, "POST", "/api/v1/devices/exchange", bad,

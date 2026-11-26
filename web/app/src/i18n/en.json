@@ -17,6 +17,7 @@
   "errors.too_many_pin_attempts": "Too many wrong PINs. Wait a minute and try again",
   "errors.wrong_address": "Open Yomi at its usual address",
   "errors.profile_locked": "This TV is locked to another profile.",
+  "errors.internet_off": "Your server can't be reached via the internet. At home it works as usual",
   "errors.item_not_found": "This title isn't available",
   "errors.invalid_query": "That search isn't valid",
   "errors.invalid_paging": "Couldn't load that part of the list",

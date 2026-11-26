@@ -939,6 +939,18 @@ func (a *API) applyAddress(w http.ResponseWriter, r *http.Request, mode, customU
 	if next == cur {
 		return nil, true
 	}
+	// Leaving Connect mode with internet access on: first one address
+	// update without the public port, so <id>.s.yomi.watch points back at
+	// the LAN IP before Connect stops (nothing would update it after).
+	// A Connect failure is only logged by the service; a local one stops
+	// the change here, before anything changed.
+	leaving := cur.mode == AddressConnect && next.mode != AddressConnect
+	if leaving && a.cfg.Connect != nil && a.cfg.Connect.Internet().Port > 0 {
+		if err := a.cfg.Connect.SetInternetPort(r.Context(), 0); err != nil && !errors.Is(err, connect.ErrNotRegistered) {
+			a.internal(w, err)
+			return nil, false
+		}
+	}
 	if err := a.setAddress(next); err != nil {
 		if errors.Is(err, ErrTVPortInUse) {
 			writeError(w, http.StatusConflict, apierr.CodeTVPortInUse, err.Error())
@@ -955,7 +967,7 @@ func (a *API) applyAddress(w http.ResponseWriter, r *http.Request, mode, customU
 	// Leaving Connect mode turns internet access off, so coming back never
 	// opens the server to the internet again without asking. Connect has
 	// stopped by now, so nothing writes the setting meanwhile.
-	if cur.mode == AddressConnect && next.mode != AddressConnect {
+	if leaving {
 		if _, err := a.db.ExecContext(r.Context(), `DELETE FROM settings WHERE key = ?`, internetSettingKey); err != nil {
 			undo()
 			a.internal(w, err)

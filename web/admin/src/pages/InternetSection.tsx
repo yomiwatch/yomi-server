@@ -174,7 +174,7 @@ export default function InternetSection() {
       <ConfirmDialog
         open={asking() === "off"}
         title={t("internet.offTitle")}
-        message={t("internet.confirmOff")}
+        message={t("internet.confirmOff", { port: info()?.port ?? 0 })}
         confirmLabel={t("internet.turnOff")}
         danger
         busy={apply.pending()}

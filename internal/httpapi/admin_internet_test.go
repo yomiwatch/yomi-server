@@ -240,3 +240,44 @@ func TestStayingInConnectModeKeepsInternet(t *testing.T) {
 		t.Fatal("internet access was turned off")
 	}
 }
+
+// recordApplier records the address changes and what Connect had been
+// told by then.
+type recordApplier struct {
+	c       *fakeConnect
+	applied []string
+	ports   [][]int // c.setPorts at each ApplyAddress
+}
+
+func (r *recordApplier) ApplyAddress(mode, customURL string) error {
+	r.applied = append(r.applied, mode)
+	r.ports = append(r.ports, slices.Clone(r.c.setPorts))
+	return nil
+}
+
+// Leaving Connect mode with internet access on first tells Connect to drop
+// the public port (the name points back at the LAN IP), before Connect is
+// stopped; with it off, nothing extra is sent.
+func TestLeavingConnectModeSendsLANOnlyFirst(t *testing.T) {
+	for _, next := range []map[string]any{
+		{"addressMode": "custom", "customUrl": "https://media.example"},
+		{"addressMode": "unset"},
+	} {
+		rec := &recordApplier{}
+		e := internetEnv(t, func(c *Config) { c.Address = rec })
+		rec.c = e.connect
+		e.internetOn(8098)
+		wantStatus(t, e.adminDo("PUT", "/settings", next), http.StatusOK)
+		if len(rec.applied) != 1 || !slices.Equal(rec.ports[0], []int{0}) {
+			t.Fatalf("%v: applied %v with SetInternetPort calls %v", next, rec.applied, rec.ports)
+		}
+
+		rec = &recordApplier{}
+		e = internetEnv(t, func(c *Config) { c.Address = rec })
+		rec.c = e.connect
+		wantStatus(t, e.adminDo("PUT", "/settings", next), http.StatusOK)
+		if len(e.connect.setPorts) != 0 {
+			t.Fatalf("%v with internet off: SetInternetPort %v", next, e.connect.setPorts)
+		}
+	}
+}

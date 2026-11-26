@@ -36,7 +36,7 @@ func (a *API) TVHandler() http.Handler {
 	// rather than a page of the web app.
 	root.Handle("/admin/", api)
 	root.Handle("/", webapp.Handler())
-	return securityHeaders(a.tvHosts(root))
+	return securityHeaders(a.internetGate(a.tvHosts(root)))
 }
 
 func (a *API) apiHandler() http.Handler {

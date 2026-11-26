@@ -347,8 +347,24 @@ do *NAT loopback*: TVs keep working, but at home the web version does not open t
 internet address. Some connections have no public IPv4 address of their own (CGNAT,
 DS-Lite); Yomi Connect then reports `no_public_ip` and internet access cannot work.
 
-Switching to an own address or to *not set up* turns internet access off; coming back to
-Yomi Connect does not turn it on again by itself.
+**Turning it off:** also remove the port forwarding rule from your router. Turning it off
+points `<id>.s.yomi.watch` back at the LAN address, and the TV port then answers only local
+addresses (home network, VPN, Tailscale): any other client gets `403 internet_off` (after
+the TLS handshake, so a TV outside the home shows a clear message). That covers a forgotten
+rule, but the router rule is the real switch: without it nothing from outside reaches the
+server at all. With Docker's bridge network, connections that Docker's userland proxy
+passes on (or that loop back through the router) arrive with a local address and are
+served.
+
+Switching to an own address or to *not set up* turns internet access off too: first Yomi
+Connect is told to point `<id>.s.yomi.watch` back at the LAN address, then Connect stops.
+Coming back to Yomi Connect does not turn it on again by itself. Remove the router rule
+then as well.
+
+While internet access is on, the web address keeps the external port you set, also right
+after a restart and while Yomi Connect is not reachable or refuses an update for a moment;
+Settings shows whether Connect confirmed it. Only when Connect reports `no_public_ip` does
+the address go back to the TV port.
 
 ## Behind a reverse proxy
 
@@ -616,7 +632,9 @@ from `YOMI_ADMIN_HOSTS`; any other name gets `403 host_not_allowed`. Bearer-toke
 answer on any name. With Yomi Connect the web
 app has one address, `url` of `GET /server` (names are compared without the port): on any
 other name only the TV API answers; a page (`GET`/`HEAD` outside `/api/`) redirects `308`
-to the same path on that address, and `/web/...` answers `403 wrong_address`. Every
+to the same path on that address, and `/web/...` answers `403 wrong_address`. With Yomi
+Connect and internet access off, every request from a client that is not local gets
+`403 internet_off`. Every
 response has `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`, and over
 TLS `Strict-Transport-Security: max-age=31536000` (no `includeSubDomains`, no `preload`);
 the web app's pages also have `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy:
@@ -1018,6 +1036,7 @@ TV API:
 | `wrong_pin` | 403 | PIN missing or incorrect |
 | `too_many_pin_attempts` | 429 | 5 wrong PINs on this device (in a browser: by this user) within a minute, or the profile is locked on this device (for this user) after repeated wrong PINs |
 | `profile_locked` | 403 | the device is locked to another profile |
+| `internet_off` | 403 | with Yomi Connect and internet access off, the TV port only answers local addresses (loopback, private, link-local, 100.64.0.0/10); the client's address is public |
 | `item_not_found` | 404 | the item does not exist (for `POST /play`: or has no playable file) |
 | `invalid_query` | 400 | invalid `kind`, `filter` or `sort` |
 | `invalid_paging` | 400 | `offset` or `limit` is not a non-negative number |

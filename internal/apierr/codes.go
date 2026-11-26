@@ -45,6 +45,8 @@ const (
 	CodeTooManyPINAttempts = "too_many_pin_attempts"
 	// CodeProfileLocked (403): the device is locked to another profile.
 	CodeProfileLocked = "profile_locked"
+	// CodeInternetOff (403): with Yomi Connect and internet access off, the TV port only answers local addresses (home network, VPN); this client's address is public.
+	CodeInternetOff = "internet_off"
 
 	// --- TV API: catalogue ---
 

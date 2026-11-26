@@ -17,6 +17,7 @@ export const codes = [
   "wrong_pin",
   "too_many_pin_attempts",
   "profile_locked",
+  "internet_off",
   "item_not_found",
   "invalid_query",
   "invalid_paging",

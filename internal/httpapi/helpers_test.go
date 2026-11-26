@@ -191,6 +191,7 @@ type fakeConnect struct {
 	// which comes from the internet_port setting in db (as the real
 	// service, which owns that setting, reads it at its start).
 	db         *sql.DB
+	rd         *sql.DB // reads the setting, so a write transaction does not block it (the real one is in memory)
 	internet   connect.InternetStatus
 	setPorts   []int // per SetInternetPort call
 	setErr     error
@@ -210,7 +211,7 @@ func (c *fakeConnect) Internet() connect.InternetStatus {
 	in := c.internet
 	in.Port = 0
 	var v string
-	if err := c.db.QueryRow(`SELECT value FROM settings WHERE key = 'internet_port'`).Scan(&v); err == nil {
+	if err := c.rd.QueryRow(`SELECT value FROM settings WHERE key = 'internet_port'`).Scan(&v); err == nil {
 		in.Port, _ = strconv.Atoi(v)
 	}
 	return in
@@ -477,7 +478,7 @@ func newEnv(t *testing.T, opts ...func(*Config)) *env {
 	certExp := c.now().Add(60 * 24 * time.Hour)
 	e := &env{t: t, db: d, auth: a, clock: c,
 		player: &fakePlayer{dir: t.TempDir(), sessions: map[string]*fakeStream{}},
-		connect: &fakeConnect{auth: a, now: c.now, db: d, claimErr: errors.New("not expected"),
+		connect: &fakeConnect{auth: a, now: c.now, db: d, rd: rd, claimErr: errors.New("not expected"),
 			status: connect.ConnectStatus{Registered: true, Address: "192.168.1.10:8443", CertificateExpiresAt: &certExp}},
 		scanner: &fakeScanner{}, matcher: &fakeMatcher{},
 		media: media, images: t.TempDir(),
@@ -521,6 +522,17 @@ func newEnv(t *testing.T, opts ...func(*Config)) *env {
 		t.Fatal(err)
 	}
 	return e
+}
+
+// internetOn turns internet access on with an external port (the setting
+// the fake Connect reads), so clients with a public address reach the TV
+// port (internetGate).
+func (e *env) internetOn(port int) {
+	e.t.Helper()
+	if _, err := e.db.Exec(`INSERT INTO settings(key, value) VALUES('internet_port', ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, port); err != nil {
+		e.t.Fatal(err)
+	}
 }
 
 type reqOpt func(*http.Request)

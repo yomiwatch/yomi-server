@@ -213,3 +213,34 @@ func TestTVByIPInConnectMode(t *testing.T) {
 	}
 	wantError(t, e.do(e.tv, "GET", "/api/v1/web/server", nil, ip), apierr.CodeWrongAddress)
 }
+
+// With Yomi Connect and internet access off, the TV port answers only
+// local clients: a router rule left in place exposes nothing.
+func TestInternetOffRefusesPublicClients(t *testing.T) {
+	e := newGuardEnv(t)
+	tok := e.pair("Woonkamer")
+	for _, path := range []string{"/api/v1/server", "/api/v1/devices/request", "/api/v1/web/server", "/", "/api/v1/images/x"} {
+		w := e.do(e.tv, "GET", path, nil, withBearer(tok), withRemote("203.0.113.9:4000"))
+		wantStatus(t, w, http.StatusForbidden)
+		wantError(t, w, apierr.CodeInternetOff)
+	}
+	// Local clients (LAN, VPN, hairpinned) are served as before.
+	for _, remote := range []string{"192.168.1.50:4000", "100.101.102.103:4000", "[::1]:4000"} {
+		w := e.do(e.tv, "GET", "/api/v1/server", nil, withBearer(tok), withRemote(remote))
+		wantStatus(t, w, http.StatusOK)
+	}
+	// Internet access on: public clients are served.
+	e.internetOn(8098)
+	w := e.do(e.tv, "GET", "/api/v1/server", nil, withBearer(tok), withRemote("203.0.113.9:4000"))
+	wantStatus(t, w, http.StatusOK)
+}
+
+// With an own address the user's proxy decides who reaches the server.
+func TestInternetOffGateOnlyInConnectMode(t *testing.T) {
+	e := newGuardEnv(t, func(c *Config) {
+		c.AddressMode, c.CustomURL, c.CustomURLSource = AddressCustom, "https://tv.example.org", "setting"
+	})
+	tok := e.pair("Woonkamer")
+	w := e.do(e.tv, "GET", "/api/v1/server", nil, withBearer(tok), withRemote("203.0.113.9:4000"), withHost("tv.example.org"))
+	wantStatus(t, w, http.StatusOK)
+}

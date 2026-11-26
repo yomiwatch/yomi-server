@@ -58,6 +58,25 @@ func (a *API) tvHosts(next http.Handler) http.Handler {
 	})
 }
 
+// internetGate answers 403 internet_off to clients that are not local
+// (tvClientIP) while the address is Yomi Connect and internet access is
+// off (no internet port set), so a port forwarding rule left in the router
+// exposes nothing. It answers after the TLS handshake rather than closing
+// the connection: Connect's reachability check, made before turning it
+// on, only does the handshake, and a TV outside the home gets a clear
+// error instead of a network failure. With an own address the user's
+// proxy decides who gets in.
+func (a *API) internetGate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if a.address().mode == AddressConnect && a.cfg.Connect != nil && a.cfg.Connect.Internet().Port == 0 &&
+			!localClient(a.tvClientIP(r)) {
+			writeError(w, http.StatusForbidden, apierr.CodeInternetOff, "internet access to this server is off; it only answers on the home network")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // browserRequest reports whether r is one the Host check protects
 // against DNS rebinding: a web app page (outside /api/), the web API
 // (/api/v1/web/) or any request with the user cookie. Other requests need

@@ -179,7 +179,7 @@ describe("InternetSection", () => {
     expect(sw.getAttribute("aria-checked")).toBe("true");
     fireEvent.click(sw);
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText("Friends outside your home can no longer watch.")).toBeTruthy();
+    expect(within(dialog).getByText(/Friends outside your home can no longer watch\. Also remove the port forwarding rule for port 8098 from your router/)).toBeTruthy();
     expect(bodies["PUT /internet"]).toBeUndefined();
     fireEvent.click(within(dialog).getByRole("button", { name: "Turn off" }));
     await waitFor(() => expect(bodies["PUT /internet"]).toEqual({ enabled: false }));
