@@ -12,3 +12,4 @@ yomi-connect/deploy
 yomi-server/internal/adminui/dist/assets
 **/web/admin/test-results
 **/web/admin/playwright-report
+yomi-server/internal/webapp/dist/assets

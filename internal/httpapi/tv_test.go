@@ -425,3 +425,50 @@ func TestPINLockIsAnEvent(t *testing.T) {
 	e.clock.add(time.Minute)
 	wantStatus(t, e.do(e.tv, "POST", "/api/v1/profiles/"+itoa(pid)+"/select", map[string]string{"pin": "1234"}, withBearer(devTok)), 200)
 }
+
+func TestWebAppServedAtRoot(t *testing.T) {
+	e := newEnv(t)
+	w := e.do(e.tv, "GET", "/", nil)
+	wantStatus(t, w, http.StatusOK)
+	if !strings.HasPrefix(w.Header().Get("Content-Type"), "text/html") {
+		t.Errorf("Content-Type = %q", w.Header().Get("Content-Type"))
+	}
+	csp := w.Header().Get("Content-Security-Policy")
+	for _, want := range []string{"media-src 'self' blob:", "frame-ancestors 'none'"} {
+		if !strings.Contains(csp, want) {
+			t.Errorf("CSP %q lacks %q", csp, want)
+		}
+	}
+	if v := w.Header().Get("Access-Control-Allow-Origin"); v != "" {
+		t.Errorf("Access-Control-Allow-Origin = %q", v)
+	}
+}
+
+func TestWebAppDeepLinks(t *testing.T) {
+	e := newEnv(t)
+	index := e.do(e.tv, "GET", "/", nil).Body.String()
+	for _, p := range []string{"/uitnodiging/abc_DEF-1", "/wachtwoord/x", "/titel/12", "/account/huishouden"} {
+		w := e.do(e.tv, "GET", p, nil)
+		wantStatus(t, w, http.StatusOK)
+		if w.Body.String() != index {
+			t.Errorf("%s: not the index page", p)
+		}
+	}
+}
+
+func TestUnknownAPIPathStaysJSON404(t *testing.T) {
+	e := newEnv(t)
+	w := e.do(e.tv, "GET", "/api/v1/nope", nil)
+	wantStatus(t, w, http.StatusNotFound)
+	if !strings.Contains(w.Body.String(), `"code":"not_found"`) && !strings.Contains(w.Body.String(), `"code": "not_found"`) {
+		t.Errorf("body = %q", w.Body.String())
+	}
+	if w.Header().Get("Access-Control-Allow-Origin") != "*" {
+		t.Error("Access-Control-Allow-Origin missing")
+	}
+}
+
+func TestWebAppRejectsPost(t *testing.T) {
+	e := newEnv(t)
+	wantStatus(t, e.do(e.tv, "POST", "/", nil), http.StatusMethodNotAllowed)
+}

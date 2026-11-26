@@ -1,4 +1,4 @@
-package adminui
+package spa
 
 import (
 	"bytes"
@@ -43,7 +43,7 @@ func gunzip(t *testing.T, b []byte) string {
 }
 
 func TestGzipTextAssets(t *testing.T) {
-	h := newHandler(gzipFS)
+	h := New(gzipFS, "/admin/", testCSP)
 	for range 2 { // the second time from the cache
 		w := getWith(h, "/admin/assets/index-abc1.js", "br, gzip;q=0.8")
 		if w.Code != http.StatusOK || w.Header().Get("Content-Encoding") != "gzip" {
@@ -76,7 +76,7 @@ func TestGzipTextAssets(t *testing.T) {
 }
 
 func TestGzipOnlyWhenAccepted(t *testing.T) {
-	h := newHandler(gzipFS)
+	h := New(gzipFS, "/admin/", testCSP)
 	for _, ae := range []string{"", "br", "gzip;q=0", "identity", "*;q=0", "GZIP;Q=0", "gzip;q=0, *", "br, gzip; q=0.000"} {
 		w := getWith(h, "/admin/assets/index-abc1.js", ae)
 		if w.Header().Get("Content-Encoding") != "" || w.Body.String() != bigJS {

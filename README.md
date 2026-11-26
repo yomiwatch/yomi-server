@@ -101,7 +101,7 @@ axe at 1280 and 390 px wide. Both are skipped when `go`, `ffmpeg` or `ffprobe` i
 
 ### Ports
 
-Yomi uses port **8097** for the admin screen (http) and **8098** for the TV API (https).
+Yomi uses port **8097** for the admin screen (http) and **8098** for the TV API (https), which also serves the web version at `/`.
 These are not 8096 and 8443 on purpose: Jellyfin and Emby use 8096, and 8443 is used by
 many other programs (UniFi, for example), and Yomi is meant to run next to them. If a port
 is still taken, the server stops at startup with a message that names the port and the
@@ -373,7 +373,7 @@ be checked on the real server:
 
 | Port | Protocol | Use |
 |------|----------|-----|
-| 8098 | https (http with a custom URL) | TV API `/api/v1/...`; only open once an address for the TVs is set up |
+| 8098 | https (http with a custom URL) | TV API `/api/v1/...` and the web version `/`; only open once an address for the TVs is set up |
 | 8097 | http | admin web UI `/admin/` and admin API `/admin/api/v1/...` (only use it on your home network) |
 
 | Path in the container | Content |

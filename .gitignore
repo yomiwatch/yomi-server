@@ -7,3 +7,6 @@ internal/adminui/dist/*
 # Playwright output of the admin UI end-to-end specs.
 /web/admin/test-results/
 /web/admin/playwright-report/
+# The built web version; only the placeholder is committed.
+internal/webapp/dist/*
+!internal/webapp/dist/index.html
