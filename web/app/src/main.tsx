@@ -20,13 +20,14 @@ import { webCapsEnv } from "./player/caps";
 import { listenForInstallPrompt } from "./pwa/install";
 import { registerServiceWorker } from "./pwa/register";
 import { createWebSession } from "./state/session";
+import { askPassword } from "./ui/PasswordPrompt";
 
 const root = document.getElementById("root");
 if (!root) {
   throw new Error("#root is missing from index.html");
 }
 const session = createWebSession({
-  web: createWebApi(),
+  web: createWebApi({ askPassword }),
   makeTv: createTvApi,
   // Per tab: a reload keeps the profile, a new tab asks again.
   tabStore: createStorage(() => sessionStorage),

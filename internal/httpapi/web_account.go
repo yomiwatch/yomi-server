@@ -26,6 +26,62 @@ func (a *API) requireManager(next http.HandlerFunc) http.Handler {
 	})
 }
 
+// requireConfirmed lets a request through only when the user's session
+// was confirmed with their password in the last 10 minutes (otherwise 403
+// password_confirmation_required). It goes inside requireUser. Changes to
+// the household and TV locks need it, so a signed-in browser left open
+// ("stay signed in") does not let anyone remove a PIN or an age limit.
+func (a *API) requireConfirmed(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !a.sessionConfirmed(r) {
+			writeConfirmationRequired(w)
+			return
+		}
+		next(w, r)
+	}
+}
+
+func (a *API) sessionConfirmed(r *http.Request) bool {
+	return currentUser(r).session.Confirmed(a.now())
+}
+
+func writeConfirmationRequired(w http.ResponseWriter) {
+	writeError(w, http.StatusForbidden, apierr.CodePasswordConfirmationRequired, "confirm your password first")
+}
+
+// webConfirmPassword: POST /web/me/confirm-password {password} confirms
+// the current session for 10 minutes (see requireConfirmed). Wrong
+// passwords count toward the same per-user limit as webChangePassword.
+func (a *API) webConfirmPassword(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Password string `json:"password"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	wu := currentUser(r)
+	key := strconv.FormatInt(wu.user.ID, 10)
+	if !a.userPasswordLimit.hit(key, passwordLimit, a.now()) {
+		writeError(w, http.StatusTooManyRequests, apierr.CodeRateLimited, "too many wrong passwords, try again in a minute")
+		return
+	}
+	err := a.users.ConfirmPassword(r.Context(), wu.session, body.Password)
+	if errors.Is(err, users.ErrInvalidCredentials) {
+		writeError(w, http.StatusUnauthorized, apierr.CodeInvalidCredentials, "the password is incorrect")
+		return
+	}
+	a.userPasswordLimit.refund(key, a.now())
+	switch {
+	case errors.Is(err, users.ErrNoSession):
+		writeError(w, http.StatusUnauthorized, apierr.CodeUserUnauthorized, "not signed in")
+		return
+	case err != nil:
+		a.internal(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // webServer: GET /web/server → {name}, for the sign-in page.
 func (a *API) webServer(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"name": a.serverName(r.Context())})
@@ -179,11 +235,16 @@ func (a *API) webRemoveDevice(w http.ResponseWriter, r *http.Request) {
 		a.internal(w, err)
 		return
 	}
+	if kind == "browser" && !own && ownerManages.Bool {
+		writeError(w, http.StatusForbidden, apierr.CodeUserIsManager, "the user may manage the household; only the server admin changes them")
+		return
+	}
+	// Removing a TV or someone else's browser is household management.
+	if !(kind == "browser" && own) && !a.sessionConfirmed(r) {
+		writeConfirmationRequired(w)
+		return
+	}
 	if kind == "browser" {
-		if !own && ownerManages.Bool {
-			writeError(w, http.StatusForbidden, apierr.CodeUserIsManager, "the user may manage the household; only the server admin changes them")
-			return
-		}
 		if err := a.deleteBrowserDevice(ctx, id); err != nil {
 			a.internal(w, err)
 			return

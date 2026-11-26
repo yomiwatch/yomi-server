@@ -45,6 +45,7 @@ export const codes = [
   "password_link_invalid",
   "not_household_manager",
   "user_is_manager",
+  "password_confirmation_required",
   "device_not_found",
   "profile_name_required",
   "invalid_profile_name",

@@ -17,6 +17,10 @@ const (
 	// IdleTTL is how long any other session lasts after its last use.
 	IdleTTL = accounts.IdleTTL
 
+	// ConfirmTTL is how long a session stays confirmed after the user
+	// entered their password (ConfirmPassword).
+	ConfirmTTL = 10 * time.Minute
+
 	sessionPrefix = "yu_"
 )
 
@@ -28,21 +32,32 @@ type Session struct {
 	LastSeenAt           time.Time
 	UserAgent            string
 	StaySignedIn         bool
+	// ConfirmedUntil: until when the user's password confirmed this session
+	// (zero: never).
+	ConfirmedUntil time.Time
+}
+
+// Confirmed reports whether the session is confirmed at now.
+func (s Session) Confirmed(now time.Time) bool {
+	return now.Before(s.ConfirmedUntil)
 }
 
 func (s Session) expired(now time.Time) bool {
 	return accounts.SessionExpired(s.StaySignedIn, s.CreatedAt, s.LastSeenAt, now)
 }
 
-const sessionColumns = `id, user_id, device_id, created_at, last_seen_at, user_agent, stay_signed_in`
+const sessionColumns = `id, user_id, device_id, created_at, last_seen_at, user_agent, stay_signed_in, confirmed_until`
 
 func scanSession(row scanner) (Session, error) {
 	var se Session
-	var created, seen int64
-	if err := row.Scan(&se.ID, &se.UserID, &se.DeviceID, &created, &seen, &se.UserAgent, &se.StaySignedIn); err != nil {
+	var created, seen, confirmed int64
+	if err := row.Scan(&se.ID, &se.UserID, &se.DeviceID, &created, &seen, &se.UserAgent, &se.StaySignedIn, &confirmed); err != nil {
 		return Session{}, err
 	}
 	se.CreatedAt, se.LastSeenAt = time.Unix(created, 0), time.Unix(seen, 0)
+	if confirmed != 0 {
+		se.ConfirmedUntil = time.Unix(confirmed, 0)
+	}
 	return se, nil
 }
 
@@ -105,6 +120,34 @@ func (s *Store) SessionUser(ctx context.Context, token string) (User, Session, e
 		se.LastSeenAt = time.Unix(now.Unix(), 0)
 	}
 	return u, se, nil
+}
+
+// ConfirmPassword checks the password of the session's user and, when it
+// is right, confirms the session for ConfirmTTL. A wrong password gives
+// ErrInvalidCredentials; a session that is gone ErrNoSession.
+func (s *Store) ConfirmPassword(ctx context.Context, se Session, password string) error {
+	var hash string
+	err := s.db.QueryRowContext(ctx, `SELECT password_hash FROM users WHERE id = ?`, se.UserID).Scan(&hash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNoSession
+	}
+	if err != nil {
+		return err
+	}
+	if len(password) > accounts.MaxPasswordLen || !accounts.CheckPassword(hash, password) {
+		return ErrInvalidCredentials
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE user_sessions SET confirmed_until = ? WHERE id = ? AND user_id = ?`,
+		s.now().Add(ConfirmTTL).Unix(), se.ID, se.UserID)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n != 1 {
+		return ErrNoSession
+	}
+	return nil
 }
 
 // WaitTouches waits until the background last_seen_at updates are done.

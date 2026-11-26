@@ -59,11 +59,12 @@ test("invitation, profiles with a PIN, playing, and signing out", async ({ brows
   await acceptInvitation(page, "bakker", password);
   await expect(page).toHaveURL(/\/profielen$/);
 
-  // The household has no profiles yet: its manager adds two, one with a PIN.
+  // The household has no profiles yet: its manager adds two, one with a PIN
+  // (the first change asks for the manager's own password).
   await page.getByRole("link", { name: "Manage profiles" }).click();
   await expect(page).toHaveURL(/\/account\/huishouden$/);
   await expect(page.getByRole("heading", { level: 1, name: "Bakker" })).toBeVisible();
-  await addProfile(page, "Tom", "1234");
+  await addProfile(page, "Tom", "1234", password);
   await addProfile(page, "Kids");
 
   // Back to the profile choice: Tom asks for his PIN.

@@ -113,6 +113,8 @@ const (
 	CodeNotHouseholdManager = "not_household_manager"
 	// CodeUserIsManager (403): the target user may manage the household; only the server admin changes them.
 	CodeUserIsManager = "user_is_manager"
+	// CodePasswordConfirmationRequired (403): confirm the own password first (POST /web/me/confirm-password).
+	CodePasswordConfirmationRequired = "password_confirmation_required"
 	// CodeDeviceNotFound (404): the device does not exist (for a user: or is not one they may handle).
 	CodeDeviceNotFound = "device_not_found"
 	// CodeProfileNameRequired (400): name missing when creating a profile.

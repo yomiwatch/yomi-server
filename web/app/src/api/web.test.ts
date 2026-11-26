@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { createWebApi, type WebApi } from "./web";
+import { ApiError } from "@core/api/errors";
+import { ConfirmationCancelled, createWebApi, type WebApi } from "./web";
 
 type Call = (api: WebApi) => Promise<unknown>;
 const W = "/api/v1/web";
@@ -15,6 +16,7 @@ const table: [string, Call, string, string, unknown][] = [
   ["passwordLink", (a) => a.passwordLink("t?x"), "GET", `${W}/password-links/t%3Fx`, undefined],
   ["usePasswordLink", (a) => a.usePasswordLink("t?x", "p"), "POST", `${W}/password-links/t%3Fx`, { password: "p" }],
   ["changePassword", (a) => a.changePassword("old", "new"), "PUT", `${W}/me/password`, { currentPassword: "old", newPassword: "new" }],
+  ["confirmPassword", (a) => a.confirmPassword("pw"), "POST", `${W}/me/confirm-password`, { password: "pw" }],
   ["devices", (a) => a.devices(), "GET", `${W}/devices`, undefined],
   ["removeDevice", (a) => a.removeDevice(4), "DELETE", `${W}/devices/4`, undefined],
   ["lockDevice", (a) => a.lockDevice(4, null), "PUT", `${W}/devices/4`, { lockedProfileId: null }],
@@ -57,5 +59,46 @@ describe("createWebApi", () => {
   it("returns undefined for 204", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 204 })));
     await expect(createWebApi().logout()).resolves.toBeUndefined();
+  });
+});
+
+describe("password confirmation", () => {
+  const needs = () => new Response(JSON.stringify({ code: "password_confirmation_required" }), { status: 403 });
+  const ok = () => new Response(null, { status: 204 });
+
+  it("asks, confirms and retries the request once", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(needs()).mockResolvedValueOnce(ok()).mockResolvedValueOnce(ok());
+    vi.stubGlobal("fetch", fetchMock);
+    const ask = vi.fn(async (confirm: (pw: string) => Promise<void>) => {
+      await confirm("pw");
+      return true;
+    });
+    await createWebApi({ askPassword: ask }).clearPin(2);
+    expect(ask).toHaveBeenCalledTimes(1);
+    const urls = fetchMock.mock.calls.map((c) => c[0] as string);
+    expect(urls).toEqual([`${W}/household/profiles/2/pin`, `${W}/me/confirm-password`, `${W}/household/profiles/2/pin`]);
+  });
+
+  it("retries only once", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => needs()));
+    const ask = vi.fn(async () => true);
+    await expect(createWebApi({ askPassword: ask }).clearPin(2)).rejects.toMatchObject({ code: "password_confirmation_required" });
+    expect(ask).toHaveBeenCalledTimes(1);
+  });
+
+  it("a cancel rejects with ConfirmationCancelled and sends nothing more", async () => {
+    const fetchMock = vi.fn(async () => needs());
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(createWebApi({ askPassword: async () => false }).lockDevice(4, null)).rejects.toBeInstanceOf(ConfirmationCancelled);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("other errors and routes outside household changes never ask", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => needs()));
+    const ask = vi.fn(async () => true);
+    const api = createWebApi({ askPassword: ask });
+    await expect(api.household()).rejects.toBeInstanceOf(ApiError);
+    await expect(api.changePassword("a", "b")).rejects.toBeInstanceOf(ApiError);
+    expect(ask).not.toHaveBeenCalled();
   });
 });

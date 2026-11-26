@@ -61,7 +61,8 @@ for (const width of [1280, 390]) {
     await page.goto(web.url(`uitnodiging/${token}`));
     await expect(page.getByRole("heading", { level: 1, name: /invited you to watch along/ })).toBeVisible();
     await check(page, width, "Invitation");
-    await acceptInvitation(page, `user${width}`, "a-long-enough-password");
+    const password = "a-long-enough-password";
+    await acceptInvitation(page, `user${width}`, password);
     // A phone may offer the home screen once after a fresh sign-in.
     const sheet = page.getByRole("dialog", { name: "Put Yomi on your home screen" });
     if (await sheet.isVisible()) {
@@ -79,7 +80,7 @@ for (const width of [1280, 390]) {
     await check(page, width, "Household with the Add profile dialog");
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog")).toBeHidden();
-    await addProfile(page, "Tom", "1234");
+    await addProfile(page, "Tom", "1234", password);
     await addProfile(page, "Kids");
 
     await page.goto(web.url("profielen"));

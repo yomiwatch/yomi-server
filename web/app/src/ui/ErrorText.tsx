@@ -1,9 +1,14 @@
 import { Show, type JSX } from "solid-js";
 import { ApiError } from "@core/api/errors";
+import { ConfirmationCancelled } from "../api/web";
 import { errorText, t } from "../i18n";
 
-/** The text for a failed request: the server's code translated, else "can't reach your server". */
+/**
+ * The text for a failed request: the server's code translated, else "can't
+ * reach your server"; empty when the user cancelled the password confirmation.
+ */
 export function failureText(e: unknown): string {
+  if (e instanceof ConfirmationCancelled) return "";
   return e instanceof ApiError ? errorText(e.code) : t("errors.network");
 }
 

@@ -165,7 +165,7 @@ func TestManagerCanRemoveTVAndOthersBrowser(t *testing.T) {
 	anna := e.newUser("anna", hh, 0, false)
 	tv := e.tvIn("TV", hh)
 	e.webCookie("anna")
-	c := e.webCookie("boss")
+	c := e.confirmedCookie("boss")
 	wantStatus(t, e.webDo("DELETE", "/devices/"+itoa(tv), nil, withCookie(c)), http.StatusNoContent)
 	bs := e.browserDevices(anna.ID)
 	wantStatus(t, e.webDo("DELETE", "/devices/"+itoa(bs[0].id), nil, withCookie(c)), http.StatusNoContent)
@@ -216,7 +216,7 @@ func TestLockDeviceByManager(t *testing.T) {
 	e.mustExec(`UPDATE profiles SET household_id = ? WHERE id = ?`, hh, p)
 	e.newUser("boss", hh, 0, true)
 	tv := e.tvIn("TV", hh)
-	c := e.webCookie("boss")
+	c := e.confirmedCookie("boss")
 	wantStatus(t, e.webDo("PUT", "/devices/"+itoa(tv), map[string]any{"lockedProfileId": p}, withCookie(c)), http.StatusNoContent)
 	for _, d := range e.listWebDevices(c) {
 		if d.ID == tv && (d.LockedProfileID == nil || *d.LockedProfileID != p) {
@@ -249,7 +249,7 @@ func TestLockDeviceProfileOtherHousehold404(t *testing.T) {
 	e.mustExec(`UPDATE profiles SET household_id = ? WHERE id = ?`, other, p)
 	e.newUser("boss", hh, 0, true)
 	tv := e.tvIn("TV", hh)
-	c := e.webCookie("boss")
+	c := e.confirmedCookie("boss")
 	w := e.webDo("PUT", "/devices/"+itoa(tv), map[string]any{"lockedProfileId": p}, withCookie(c))
 	wantStatus(t, w, http.StatusNotFound)
 	wantError(t, w, "profile_not_found")

@@ -19,7 +19,7 @@ type hhFixture struct {
 	a, b                    int64
 	pa, pb                  int64
 	mia, max, uma, pia, xan users.User
-	cm                      *http.Cookie // mia's
+	cm                      *http.Cookie // mia's, password confirmed
 }
 
 func newHouseholdFixture(t *testing.T, opts ...func(*Config)) *hhFixture {
@@ -32,7 +32,7 @@ func newHouseholdFixture(t *testing.T, opts ...func(*Config)) *hhFixture {
 	f.uma = e.newUser("uma", f.a, 0, false)
 	f.pia = e.newUser("pia", f.a, f.pa, false)
 	f.xan = e.newUser("xan", f.b, 0, false)
-	f.cm = e.webCookie("mia")
+	f.cm = e.confirmedCookie("mia")
 	return f
 }
 

@@ -1,5 +1,11 @@
 // The web version's API: every call goes through the core's request() with
 // base "" (same origin); the session is the user cookie.
+//
+// Changes to the household and to TVs need a password confirmed in the last
+// 10 minutes (server: 403 password_confirmation_required). Those calls go
+// through `change`: on that answer it asks the user (askPassword), and after
+// a right password retries the request once.
+import { ApiError } from "@core/api/errors";
 import { request } from "@core/api/http";
 import type {
   InvitationInfo,
@@ -25,6 +31,8 @@ export interface WebApi {
   passwordLink(token: string): Promise<{ username: string }>;
   usePasswordLink(token: string, password: string): Promise<{ user: WebUser }>;
   changePassword(currentPassword: string, newPassword: string): Promise<void>;
+  /** Confirms this browser session for 10 minutes; rejects with invalid_credentials or rate_limited. */
+  confirmPassword(password: string): Promise<void>;
   devices(): Promise<{ devices: WebDevice[] }>;
   removeDevice(id: number): Promise<void>;
   lockDevice(id: number, lockedProfileId: number | null): Promise<void>;
@@ -44,12 +52,38 @@ export interface WebApi {
   revokeInvitation(id: number): Promise<void>;
 }
 
+/**
+ * Asks the user for their password and sends it with `confirm` (which rejects
+ * on a wrong one, the asker then asks again). Resolves true once confirmed,
+ * false when the user cancels.
+ */
+export type AskPassword = (confirm: (password: string) => Promise<void>) => Promise<boolean>;
+
+/** The user cancelled the password confirmation: nothing was changed (never shown as an error). */
+export class ConfirmationCancelled extends Error {
+  constructor() {
+    super("password confirmation cancelled");
+    this.name = "ConfirmationCancelled";
+  }
+}
+
 const W = "/api/v1/web";
 const enc = encodeURIComponent;
 
-export function createWebApi(): WebApi {
+export function createWebApi(opts: { askPassword?: AskPassword } = {}): WebApi {
   const get = <T>(path: string) => request<T>("", W + path);
   const send = <T>(method: string, path: string, body?: unknown) => request<T>("", W + path, { method, body });
+  const confirmPassword = (password: string) => send<void>("POST", "/me/confirm-password", { password });
+  const change = async <T>(method: string, path: string, body?: unknown): Promise<T> => {
+    try {
+      return await send<T>(method, path, body);
+    } catch (e) {
+      const ask = opts.askPassword;
+      if (!(e instanceof ApiError && e.code === "password_confirmation_required") || !ask) throw e;
+      if (!(await ask(confirmPassword))) throw new ConfirmationCancelled();
+      return send<T>(method, path, body);
+    }
+  };
 
   return {
     serverName: () => get("/server"),
@@ -62,22 +96,23 @@ export function createWebApi(): WebApi {
     passwordLink: (token) => get(`/password-links/${enc(token)}`),
     usePasswordLink: (token, password) => send("POST", `/password-links/${enc(token)}`, { password }),
     changePassword: (currentPassword, newPassword) => send("PUT", "/me/password", { currentPassword, newPassword }),
+    confirmPassword,
     devices: () => get("/devices"),
-    removeDevice: (id) => send("DELETE", `/devices/${id}`),
-    lockDevice: (id, lockedProfileId) => send("PUT", `/devices/${id}`, { lockedProfileId }),
+    removeDevice: (id) => change("DELETE", `/devices/${id}`),
+    lockDevice: (id, lockedProfileId) => change("PUT", `/devices/${id}`, { lockedProfileId }),
     household: () => get("/household"),
-    createProfile: (body) => send("POST", "/household/profiles", body),
-    updateProfile: (id, body) => send("PUT", `/household/profiles/${id}`, body),
-    deleteProfile: (id) => send("DELETE", `/household/profiles/${id}`),
+    createProfile: (body) => change("POST", "/household/profiles", body),
+    updateProfile: (id, body) => change("PUT", `/household/profiles/${id}`, body),
+    deleteProfile: (id) => change("DELETE", `/household/profiles/${id}`),
     profileDependents: (id) => get(`/household/profiles/${id}/dependents`),
-    setPin: (id, pin) => send("PUT", `/household/profiles/${id}/pin`, { pin }),
-    clearPin: (id) => send("DELETE", `/household/profiles/${id}/pin`),
-    updateUser: (id, profileId) => send("PUT", `/household/users/${id}`, { profileId }),
-    deleteUser: (id) => send("DELETE", `/household/users/${id}`),
-    passwordLinkFor: (id) => send("POST", `/household/users/${id}/password-link`),
-    endSessions: (id) => send("DELETE", `/household/users/${id}/sessions`),
-    invite: (label, profileId) => send("POST", "/household/invitations", { label, profileId }),
-    reissueInvitation: (id) => send("POST", `/household/invitations/${id}/reissue`),
-    revokeInvitation: (id) => send("DELETE", `/household/invitations/${id}`),
+    setPin: (id, pin) => change("PUT", `/household/profiles/${id}/pin`, { pin }),
+    clearPin: (id) => change("DELETE", `/household/profiles/${id}/pin`),
+    updateUser: (id, profileId) => change("PUT", `/household/users/${id}`, { profileId }),
+    deleteUser: (id) => change("DELETE", `/household/users/${id}`),
+    passwordLinkFor: (id) => change("POST", `/household/users/${id}/password-link`),
+    endSessions: (id) => change("DELETE", `/household/users/${id}/sessions`),
+    invite: (label, profileId) => change("POST", "/household/invitations", { label, profileId }),
+    reissueInvitation: (id) => change("POST", `/household/invitations/${id}/reissue`),
+    revokeInvitation: (id) => change("DELETE", `/household/invitations/${id}`),
   };
 }

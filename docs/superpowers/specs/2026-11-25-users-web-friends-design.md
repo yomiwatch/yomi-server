@@ -116,6 +116,8 @@ Every query that lists or returns items, profiles, progress, favorites, search r
 
 Inside their own household a managing user can, for users **without** "Mag beheren": edit (change between whole household and one of the household's profiles), delete, make a Wachtwoordlink, and see/end their browser sessions. They can revoke **any** open invitation for their household, whoever made it. They **cannot** touch other managing users (only the admin can), cannot set "Mag beheren", and cannot move a user to another household. The admin can do all of this for every user, including moving a user to another household (which ends the user's sessions and browser devices; TVs stay with their household).
 
+**Password before changes (owner's decision, 2026-11-26).** Before every change in *Huishouden beheren* (profiles, PINs, age limits, users, invitations) and before locking/unlocking or removing a TV or another user's browser, Yomi asks the user's own password; after a correct password it is not asked again for 10 minutes in that browser session. The server enforces it (`POST /web/me/confirm-password`, otherwise `403 password_confirmation_required`), so a manager's browser left signed in ("Ingelogd blijven") cannot be used to remove a PIN or lift an age limit and then pick that profile.
+
 ### When a profile, household or locked TV changes (my call)
 
 - **Deleting a profile** that has profile-only users or locked TVs: the confirmation lists them, and on confirm those users are deleted and those TVs unpaired (database: `ON DELETE CASCADE` for `users.profile_id`; locked devices removed in the same transaction). A missing locked profile never means "whole household".

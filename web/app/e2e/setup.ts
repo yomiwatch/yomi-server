@@ -85,14 +85,28 @@ export async function acceptInvitation(page: Page, username: string, password: s
 }
 
 /** On the household page: adds a profile with an optional PIN through the "Add profile" dialog. */
-export async function addProfile(page: Page, name: string, pin?: string): Promise<void> {
+/**
+ * Adds a profile in Manage household. `confirmWith`: the user's password, for
+ * the first change (the server then asks for it; 10 minutes not again).
+ */
+export async function addProfile(page: Page, name: string, pin?: string, confirmWith?: string): Promise<void> {
   await page.getByRole("main").getByRole("button", { name: "Add profile" }).click();
   const dialog = page.getByRole("dialog", { name: "Add profile" });
   await dialog.getByLabel("Name").fill(name);
   if (pin) await dialog.getByLabel("PIN (4 digits)").fill(pin);
   await dialog.getByRole("button", { name: "Save" }).click();
+  if (confirmWith !== undefined) await confirmPassword(page, confirmWith);
   await expect(dialog).toBeHidden();
   await expect(page.getByRole("main")).toContainText(name);
+}
+
+/** Answers the "Confirm with your password" dialog. */
+export async function confirmPassword(page: Page, password: string): Promise<void> {
+  const ask = page.getByRole("dialog", { name: "Confirm with your password" });
+  await expect(ask).toBeVisible();
+  await ask.getByLabel("Password").fill(password);
+  await ask.getByRole("button", { name: "Confirm" }).click();
+  await expect(ask).toBeHidden();
 }
 
 /** On the PIN page: taps the PIN on the keypad where it shows (touch screens), else types it. */

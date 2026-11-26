@@ -8,6 +8,7 @@ import { createStorage } from "@core/storage";
 import App from "../App";
 import { createWebApi } from "../api/web";
 import { createWebSession } from "../state/session";
+import { askPassword } from "../ui/PasswordPrompt";
 
 export const anna: Profile = { id: 1, name: "Anna", color: "green", hasPin: false };
 export const bob: Profile = { id: 2, name: "Bob", color: "blue", hasPin: false };
@@ -78,7 +79,7 @@ export function mountApp(path: string, handler: Handler, opts: { profiles?: Prof
     return out === undefined ? json(404, { code: "not_found" }) : json(200, out);
   });
   const session = createWebSession({
-    web: createWebApi(),
+    web: createWebApi({ askPassword }),
     makeTv: createTvApi,
     tabStore: createStorage(() => sessionStorage),
     detectCaps: async () => ({ video: ["h264"], audio: ["aac"], hdr10: false, hlg: false, dolbyVision: false, maxWidth: 1920 }),

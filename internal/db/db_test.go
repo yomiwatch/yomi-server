@@ -810,3 +810,27 @@ func TestMigrationV12(t *testing.T) {
 		t.Fatal("a user's PIN failures must go with the user")
 	}
 }
+
+func TestMigrationV13(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "yomi.db")
+	old := openAt(t, path, 12)
+	for _, s := range []string{
+		`INSERT INTO devices(id,name,token_hash,kind) VALUES(1,'browser','h1','browser')`,
+		`INSERT INTO users(id,username,password_hash,household_id,created_at) VALUES(1,'a','x',1,1)`,
+		`INSERT INTO user_sessions(id,token_hash,user_id,device_id,created_at,last_seen_at) VALUES(1,'t1',1,1,1,1)`,
+	} {
+		if _, err := old.Exec(s); err != nil {
+			t.Fatalf("%s: %v", s, err)
+		}
+	}
+	old.Close()
+	d, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	var until int64
+	if err := d.QueryRow(`SELECT confirmed_until FROM user_sessions WHERE id=1`).Scan(&until); err != nil || until != 0 {
+		t.Fatalf("confirmed_until = %d, %v; want 0 (not confirmed)", until, err)
+	}
+}
