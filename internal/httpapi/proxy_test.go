@@ -62,9 +62,9 @@ func TestAdminLoginBehindTrustedProxy(t *testing.T) {
 		return []reqOpt{withRemote("172.18.0.2:1"), withHeader("X-Forwarded-For", client)}
 	}
 	for range 10 {
-		e.do(e.admin, "POST", "/admin/api/v1/login", loginBody("admin", "wrong-wrong-wrong"), via("203.0.113.5")...)
+		e.do(e.admin, "POST", "/admin/api/v1/login", loginBody("admin", "wrong-wrong-wrong"), via("192.168.1.77")...)
 	}
-	w := e.do(e.admin, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"), via("203.0.113.5")...)
+	w := e.do(e.admin, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"), via("192.168.1.77")...)
 	wantStatus(t, w, http.StatusTooManyRequests)
 	w = e.do(e.admin, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"), via("192.168.1.5")...)
 	wantStatus(t, w, http.StatusOK)
@@ -77,7 +77,7 @@ func TestAdminLoginIgnoresForwardedForWithoutSetting(t *testing.T) {
 	e.setupAdmin()
 	for i := range 10 {
 		e.do(e.admin, "POST", "/admin/api/v1/login", loginBody("admin", "wrong-wrong-wrong"),
-			withRemote("172.18.0.2:1"), withHeader("X-Forwarded-For", "203.0.113."+strconv.Itoa(i)))
+			withRemote("172.18.0.2:1"), withHeader("X-Forwarded-For", "192.168.2."+strconv.Itoa(i)))
 	}
 	w := e.do(e.admin, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"),
 		withRemote("172.18.0.2:1"), withHeader("X-Forwarded-For", "192.168.1.5"))
