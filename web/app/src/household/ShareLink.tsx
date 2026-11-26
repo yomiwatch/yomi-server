@@ -6,7 +6,7 @@
 // the caller closes it with `onDone` and never by the backdrop. How long the
 // link is valid comes from the server's expiresAt. The caller wraps this in a Dialog.
 import { createSignal, createUniqueId, Show, type JSX } from "solid-js";
-import { qrMatrix, qrPath } from "@shared/qr";
+import { qrMatrix, qrPath } from "@core/qr";
 import { lang, t } from "../i18n";
 import { Button } from "../ui/Button";
 

@@ -16,7 +16,7 @@ import Field from "../components/Field";
 import Icon from "../components/Icon";
 import { longDate } from "../events";
 import { t } from "../i18n";
-import { qrMatrix, qrPath } from "@shared/qr";
+import { qrMatrix, qrPath } from "@core/qr";
 
 export interface ShareLinkDialogProps {
   /** An invitation, or a link to choose a new password. */
