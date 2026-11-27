@@ -20,8 +20,8 @@ const baseInternet: Internet = {
   internalPort: 8098,
   lanIp: "192.168.1.10",
   publicIp: "203.0.113.7",
-  hostname: "abc.s.yomi.watch",
-  webUrl: "https://abc.s.yomi.watch:8098",
+  hostname: "abc.yomi.direct",
+  webUrl: "https://abc.yomi.direct:8098",
   active: false,
   lastError: "",
   publicCheck: "",
@@ -61,7 +61,7 @@ const status: Status = {
     state: "registered",
     registered: true,
     address: "192.168.1.10:8098",
-    hostname: "abc.s.yomi.watch",
+    hostname: "abc.yomi.direct",
     certificateExpiresAt: "2027-02-21T10:00:00Z",
     lastError: "",
     lastErrorDetail: null,
@@ -171,7 +171,7 @@ describe("InternetSection", () => {
     expect(await screen.findByText("Reachable from outside on 203.0.113.7:8098.")).toBeTruthy();
     fireEvent.click(turnOn());
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText(/web version then may not work through abc\.s\.yomi\.watch/)).toBeTruthy();
+    expect(within(dialog).getByText(/web version then may not work through abc\.yomi\.direct/)).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Turn on" }));
     await waitFor(() => expect(bodies["PUT /internet"]).toEqual({ enabled: true, port: 8098 }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -195,7 +195,7 @@ describe("InternetSection", () => {
     expect(within(dialog).getByText(/Share 2 open invitations again/)).toBeTruthy();
     expect(within(dialog).getByText(/Share 1 password link again/)).toBeTruthy();
     expect(within(dialog).getByText(/Home-screen icons/)).toBeTruthy();
-    expect(within(dialog).getByText(/https:\/\/abc\.s\.yomi\.watch\./)).toBeTruthy();
+    expect(within(dialog).getByText(/https:\/\/abc\.yomi\.direct\./)).toBeTruthy();
   });
 
   it("does not list links when the address stays the same", async () => {
@@ -228,9 +228,9 @@ describe("InternetSection", () => {
   });
 
   it("shows that Connect confirmed it, with the address and public IP", async () => {
-    internet = { ...baseInternet, enabled: true, port: 9443, active: true, webUrl: "https://abc.s.yomi.watch:9443" };
+    internet = { ...baseInternet, enabled: true, port: 9443, active: true, webUrl: "https://abc.yomi.direct:9443" };
     await start();
-    expect(await screen.findByText("Reachable at https://abc.s.yomi.watch:9443 (203.0.113.7).")).toBeTruthy();
+    expect(await screen.findByText("Reachable at https://abc.yomi.direct:9443 (203.0.113.7).")).toBeTruthy();
   });
 
   it("shows Connect's refusal in plain words", async () => {
@@ -244,7 +244,7 @@ describe("InternetSection", () => {
     await start();
     expect(
       await screen.findByText(
-        "Reachable at https://abc.s.yomi.watch:8098 (203.0.113.7), but the last update failed. Yomi Connect says: too many updates; it tries again later.",
+        "Reachable at https://abc.yomi.direct:8098 (203.0.113.7), but the last update failed. Yomi Connect says: too many updates; it tries again later.",
       ),
     ).toBeTruthy();
   });
@@ -262,7 +262,7 @@ describe("InternetSection", () => {
     await start();
     expect(
       await screen.findByText(
-        "Reachable at https://abc.s.yomi.watch:8098 (203.0.113.7), but Yomi Connect couldn't be reached for the last update. It tries again by itself.",
+        "Reachable at https://abc.yomi.direct:8098 (203.0.113.7), but Yomi Connect couldn't be reached for the last update. It tries again by itself.",
       ),
     ).toBeTruthy();
   });

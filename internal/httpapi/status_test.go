@@ -79,7 +79,7 @@ func TestStatusOKWhenAllFine(t *testing.T) {
 		t.Fatalf("hardware %+v", s.Hardware)
 	}
 	if s.Connect == nil || !s.Connect.Registered || s.Connect.Address != "192.168.1.10:8443" ||
-		s.Connect.Hostname != "abc.s.yomi.watch" || s.Connect.CertificateExpiresAt == nil ||
+		s.Connect.Hostname != "abc.yomi.direct" || s.Connect.CertificateExpiresAt == nil ||
 		s.Connect.LastError != "" || s.Connect.LastErrorDetail != nil {
 		t.Fatalf("connect %+v", s.Connect)
 	}

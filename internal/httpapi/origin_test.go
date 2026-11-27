@@ -30,7 +30,7 @@ func TestRequestOrigin(t *testing.T) {
 			t.Fatalf("requestOrigin(%s) = %q, %v; want %q, %v", r.Host, got, secure, want, wantSecure)
 		}
 	}
-	check(e, req("abc.s.yomi.watch:8098", withTLS), "https://abc.s.yomi.watch:8098", true)
+	check(e, req("abc.yomi.direct:8098", withTLS), "https://abc.yomi.direct:8098", true)
 	check(e, req("192.168.1.10:8098"), "http://192.168.1.10:8098", false)
 
 	c := newEnv(t, func(c *Config) {
@@ -55,7 +55,7 @@ func TestUserCookiePerScheme(t *testing.T) {
 	}
 	wantStatus(t, e.webDo("GET", "/me", nil, lan, withCookie(plain)), http.StatusOK)
 
-	tlsHost := []reqOpt{withHost("abc.s.yomi.watch:8098"), withTLS}
+	tlsHost := []reqOpt{withHost("abc.yomi.direct:8098"), withTLS}
 	w = e.webLogin("anna", userPassword, false, tlsHost...)
 	wantStatus(t, w, http.StatusOK)
 	secure := userCookieFrom(t, w)
@@ -81,7 +81,7 @@ func TestOriginCheck(t *testing.T) {
 	wantStatus(t, put(withOrigin("http://192.168.1.10:8098")), http.StatusOK)
 	wantStatus(t, put(withOrigin("HTTP://192.168.1.10:8098")), http.StatusOK)
 	for name, o := range map[string]reqOpt{
-		"another port of the same name": withOrigin("https://abc.s.yomi.watch"),
+		"another port of the same name": withOrigin("https://abc.yomi.direct"),
 		"another port":                  withOrigin("http://192.168.1.10:8080"),
 		"https":                         withOrigin("https://192.168.1.10:8098"),
 		"null":                          withOrigin("null"),
@@ -95,12 +95,12 @@ func TestOriginCheck(t *testing.T) {
 	}
 	// The Unraid case: a page on 443 of the Connect name, the request on 8098.
 	w := e.adminDo("PUT", "/settings", map[string]any{"serverName": "Yomi"},
-		withHost("abc.s.yomi.watch:8098"), withTLS, withOrigin("https://abc.s.yomi.watch"))
+		withHost("abc.yomi.direct:8098"), withTLS, withOrigin("https://abc.yomi.direct"))
 	wantStatus(t, w, http.StatusForbidden)
 	wantError(t, w, apierr.CodeOriginMismatch)
 	// Default ports are normalised.
 	wantStatus(t, e.adminDo("PUT", "/settings", map[string]any{"serverName": "Yomi"},
-		withHost("abc.s.yomi.watch"), withTLS, withOrigin("https://abc.s.yomi.watch:443")), http.StatusOK)
+		withHost("abc.yomi.direct"), withTLS, withOrigin("https://abc.yomi.direct:443")), http.StatusOK)
 
 	// GET is never checked.
 	wantStatus(t, e.adminDo("GET", "/settings", nil, lan, withoutOrigin), http.StatusOK)

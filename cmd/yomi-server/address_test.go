@@ -60,9 +60,9 @@ func (f *fakeService) Claim(ctx context.Context, code string, t auth.PairingTarg
 	return nil
 }
 func (f *fakeService) TMDBKey() string     { return "key-" + f.cfg.CustomURL }
-func (f *fakeService) Hostname() string    { return "srv.s.yomi.watch" }
+func (f *fakeService) Hostname() string    { return "srv.yomi.direct" }
 func (f *fakeService) ID() string          { return "srv" }
-func (f *fakeService) LANHostname() string { return "lan.srv.s.yomi.watch" }
+func (f *fakeService) LANHostname() string { return "lan.srv.yomi.direct" }
 func (f *fakeService) Internet() connect.InternetStatus {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -154,7 +154,7 @@ func TestAddressControllerLiveSwitch(t *testing.T) {
 	if !s0.started || !s0.tlsAsk || s0.cfg.CustomURL != "" {
 		t.Fatalf("connect service = %+v", s0)
 	}
-	if !e.c.Status().Registered || e.c.Hostname() != "srv.s.yomi.watch" {
+	if !e.c.Status().Registered || e.c.Hostname() != "srv.yomi.direct" {
 		t.Fatal("status not from the running service")
 	}
 	// The same again changes nothing.
@@ -357,28 +357,28 @@ func TestWebURLFollowsInternetPort(t *testing.T) {
 		in           connect.InternetStatus
 		want         string
 	}{
-		{"https://tv.example.org", "abc.s.yomi.watch", connect.InternetStatus{}, "https://tv.example.org"},
-		{"https://tv.example.org", "abc.s.yomi.watch", connect.InternetStatus{Port: 9443, Active: true}, "https://tv.example.org"},
-		{"", "abc.s.yomi.watch", connect.InternetStatus{}, "https://abc.s.yomi.watch:8098"},
+		{"https://tv.example.org", "abc.yomi.direct", connect.InternetStatus{}, "https://tv.example.org"},
+		{"https://tv.example.org", "abc.yomi.direct", connect.InternetStatus{Port: 9443, Active: true}, "https://tv.example.org"},
+		{"", "abc.yomi.direct", connect.InternetStatus{}, "https://abc.yomi.direct:8098"},
 		// Not confirmed yet (a restart while Connect is down) or a transient
 		// failure: the configured port, which the owner forwards.
-		{"", "abc.s.yomi.watch", connect.InternetStatus{Port: 9443}, "https://abc.s.yomi.watch:9443"},
-		{"", "abc.s.yomi.watch", connect.InternetStatus{Port: 9443, Active: true, LastError: "rate_limited"}, "https://abc.s.yomi.watch:9443"},
-		{"", "abc.s.yomi.watch", connect.InternetStatus{Port: 9443, LastError: "address_failed"}, "https://abc.s.yomi.watch:9443"},
+		{"", "abc.yomi.direct", connect.InternetStatus{Port: 9443}, "https://abc.yomi.direct:9443"},
+		{"", "abc.yomi.direct", connect.InternetStatus{Port: 9443, Active: true, LastError: "rate_limited"}, "https://abc.yomi.direct:9443"},
+		{"", "abc.yomi.direct", connect.InternetStatus{Port: 9443, LastError: "address_failed"}, "https://abc.yomi.direct:9443"},
 		// Connect refused it for good: no public address, so the TV port.
-		{"", "abc.s.yomi.watch", connect.InternetStatus{Port: 9443, LastError: "no_public_ip"}, "https://abc.s.yomi.watch:8098"},
-		{"", "abc.s.yomi.watch", connect.InternetStatus{Port: 9443, Active: true}, "https://abc.s.yomi.watch:9443"},
-		{"", "abc.s.yomi.watch", connect.InternetStatus{Port: 443, Active: true}, "https://abc.s.yomi.watch"},
+		{"", "abc.yomi.direct", connect.InternetStatus{Port: 9443, LastError: "no_public_ip"}, "https://abc.yomi.direct:8098"},
+		{"", "abc.yomi.direct", connect.InternetStatus{Port: 9443, Active: true}, "https://abc.yomi.direct:9443"},
+		{"", "abc.yomi.direct", connect.InternetStatus{Port: 443, Active: true}, "https://abc.yomi.direct"},
 		{"", "", connect.InternetStatus{Port: 9443, Active: true}, ""},
 	} {
 		if got := webURL(c.custom, c.host, 8098, c.in); got != c.want {
 			t.Errorf("webURL(%q, %q, 8098, %+v) = %q, want %q", c.custom, c.host, c.in, got, c.want)
 		}
 	}
-	if got := webURL("", "abc.s.yomi.watch", 443, connect.InternetStatus{}); got != "https://abc.s.yomi.watch" {
+	if got := webURL("", "abc.yomi.direct", 443, connect.InternetStatus{}); got != "https://abc.yomi.direct" {
 		t.Errorf("TV port 443: %q", got)
 	}
-	if got := lanURL("lan.abc.s.yomi.watch", 8098); got != "https://lan.abc.s.yomi.watch:8098" {
+	if got := lanURL("lan.abc.yomi.direct", 8098); got != "https://lan.abc.yomi.direct:8098" {
 		t.Errorf("lanURL = %q", got)
 	}
 	if got := lanURL("", 8098); got != "" {
@@ -403,7 +403,7 @@ func TestAddressControllerInternetWhileUnset(t *testing.T) {
 	if err := c.ApplyAddress("connect", ""); err != nil {
 		t.Fatal(err)
 	}
-	if c.LANHostname() != "lan.srv.s.yomi.watch" || c.Internet().Port != 0 {
+	if c.LANHostname() != "lan.srv.yomi.direct" || c.Internet().Port != 0 {
 		t.Fatalf("%q %+v", c.LANHostname(), c.Internet())
 	}
 	if err := c.SetInternetPort(context.Background(), 9443); err != nil || c.Internet().Port != 9443 {

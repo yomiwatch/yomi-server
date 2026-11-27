@@ -96,7 +96,7 @@ func TestEffectiveCustomURL(t *testing.T) {
 		t.Fatalf("invalid: error %v is not an invalidCustomURLError for the stored value", err)
 	}
 	// A name under the Yomi zone is invalid too.
-	if _, err := d.Exec(`UPDATE settings SET value = 'https://abc.s.yomi.watch' WHERE key = 'custom_url'`); err != nil {
+	if _, err := d.Exec(`UPDATE settings SET value = 'https://abc.yomi.direct' WHERE key = 'custom_url'`); err != nil {
 		t.Fatal(err)
 	}
 	if u, src, err := effectiveCustomURL(ctx, d, ""); u != "" || src != "" || err == nil {

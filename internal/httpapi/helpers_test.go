@@ -272,7 +272,7 @@ func (c *fakeConnect) Hostname() string {
 	if c.hostless {
 		return ""
 	}
-	return "abc.s.yomi.watch"
+	return "abc.yomi.direct"
 }
 func (c *fakeConnect) ID() string { return "abc" }
 
@@ -604,7 +604,7 @@ func (e *env) do(h http.Handler, method, path string, body any, opts ...reqOpt) 
 	// With Connect the Connect name, where the web app is used.
 	r.Host = "192.168.1.10:8096"
 	if e.cfg.Connect != nil {
-		r.Host = "abc.s.yomi.watch:8098"
+		r.Host = "abc.yomi.direct:8098"
 	}
 	if body != nil {
 		r.Header.Set("Content-Type", "application/json")

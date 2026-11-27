@@ -19,7 +19,7 @@ import (
 	"github.com/yomiwatch/yomi-connect/protocol"
 )
 
-// testTLSCert makes a self-signed certificate for srv1.s.yomi.watch.
+// testTLSCert makes a self-signed certificate for srv1.yomi.direct.
 func testTLSCert(t *testing.T) tls.Certificate {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -27,8 +27,8 @@ func testTLSCert(t *testing.T) tls.Certificate {
 		t.Fatal(err)
 	}
 	tpl := &x509.Certificate{
-		SerialNumber: big.NewInt(time.Now().UnixNano()), Subject: pkix.Name{CommonName: "srv1.s.yomi.watch"},
-		DNSNames: []string{"srv1.s.yomi.watch"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		SerialNumber: big.NewInt(time.Now().UnixNano()), Subject: pkix.Name{CommonName: "srv1.yomi.direct"},
+		DNSNames: []string{"srv1.yomi.direct"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &key.PublicKey, key)
 	if err != nil {
@@ -78,7 +78,7 @@ func newReachEnv(t *testing.T, serveOther bool) (*reachEnv, *Service) {
 	})
 	s := startInternet(t, e.testEnv, Options{
 		OwnCertificate: func(host string) []byte {
-			if host != "srv1.s.yomi.watch" {
+			if host != "srv1.yomi.direct" {
 				return nil
 			}
 			return e.own.Certificate[0]

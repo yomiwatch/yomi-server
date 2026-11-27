@@ -57,7 +57,7 @@ func (a *API) apiCORS(next http.Handler) http.Handler {
 // bearer-token TV API answers on any name, so a TV paired with a manually
 // entered address works without that name being known.
 //
-// The Connect LAN name (lan.<id>.s.yomi.watch) is for the TVs only: every
+// The Connect LAN name (lan.<id>.yomi.direct) is for the TVs only: every
 // browser path (browserPath: the admin screen, the web app and the web
 // API) answers 403 wrong_address there, so no cookie and no browser
 // origin is ever that of the LAN name.

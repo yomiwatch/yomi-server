@@ -14,7 +14,7 @@ const proofNonce = "AAAAAAAAAAAAAAAAAAAAAA"
 // Connect's check of the public address: no login, the signature only.
 func TestConnectProof(t *testing.T) {
 	e := newGuardEnv(t)
-	w := e.do(e.h, "GET", "/api/v1/connect-proof?nonce="+proofNonce, nil, withHost("abc.s.yomi.watch:8098"))
+	w := e.do(e.h, "GET", "/api/v1/connect-proof?nonce="+proofNonce, nil, withHost("abc.yomi.direct:8098"))
 	wantStatus(t, w, http.StatusOK)
 	got := decodeBody[map[string]any](t, w)
 	if len(got) != 1 || got["signature"] != "sig-"+proofNonce {

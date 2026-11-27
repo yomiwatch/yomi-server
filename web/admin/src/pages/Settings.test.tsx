@@ -42,7 +42,7 @@ const status: Status = {
     state: "registered",
     registered: true,
     address: "192.168.1.20:8443",
-    hostname: "abc.s.yomi.watch",
+    hostname: "abc.yomi.direct",
     certificateExpiresAt: "2027-02-21T10:00:00Z",
     lastError: "",
     lastErrorDetail: null,
@@ -139,7 +139,7 @@ describe("Settings", () => {
     expect((screen.getByLabelText("Temporary folder") as HTMLInputElement).readOnly).toBe(true);
     expect((screen.getByRole("radio", { name: /Use the built-in key/ }) as HTMLInputElement).checked).toBe(true);
     expect((screen.getByRole("radio", { name: /Automatic via Yomi Connect/ }) as HTMLInputElement).checked).toBe(true);
-    expect(await screen.findByText("abc.s.yomi.watch")).toBeTruthy();
+    expect(await screen.findByText("abc.yomi.direct")).toBeTruthy();
     expect(screen.getByText("Connected")).toBeTruthy();
     // Nothing changed: no save bar.
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();

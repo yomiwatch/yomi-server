@@ -183,8 +183,8 @@ func manageAsync(ctx context.Context, cfg *certmagic.Config, names []string) err
 }
 
 // TLSConfig returns the TLS configuration for the TV API with an
-// automatically managed certificate for <id>.s.yomi.watch and
-// *.<id>.s.yomi.watch. Requesting
+// automatically managed certificate for <id>.yomi.direct and
+// *.<id>.yomi.direct. Requesting
 // happens in the background (and only once the server is registered), so
 // this call does not block on ACME. With CustomURL there is no ACME and
 // the result is nil: the TV API then runs on http behind the user's own

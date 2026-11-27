@@ -22,7 +22,7 @@ const ErrCodeNoPublicIP = protocol.CodeNoPublicIP
 // InternetStatus is the state of internet access through Yomi Connect.
 type InternetStatus struct {
 	Port         int    // stored external port; 0 = off
-	Active       bool   // Connect confirmed <id>.s.yomi.watch points at the public IP; kept across transient failures, false after a restart until the first update
+	Active       bool   // Connect confirmed <id>.yomi.direct points at the public IP; kept across transient failures, false after a restart until the first update
 	PublicIP     string // as Connect last confirmed it
 	LANSupported bool   // Connect gave a LAN name on the last address update
 	LastError    string // Connect's code for the last failed public update; "" after a success
@@ -43,7 +43,7 @@ func (s *Service) Internet() InternetStatus {
 	}
 }
 
-// LANHostname returns lan.<id>.s.yomi.watch once Connect gave the LAN name
+// LANHostname returns lan.<id>.yomi.direct once Connect gave the LAN name
 // on an address update, else "".
 func (s *Service) LANHostname() string {
 	s.mu.RLock()

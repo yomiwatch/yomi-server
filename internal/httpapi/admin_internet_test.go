@@ -35,7 +35,7 @@ type internetResp struct {
 // internetEnv is Connect mode with a Connect that gave a LAN name.
 func internetEnv(t *testing.T, opts ...func(*Config)) *env {
 	t.Helper()
-	e := newEnv(t, append([]func(*Config){withWebURLOf("https://abc.s.yomi.watch:8098")}, opts...)...)
+	e := newEnv(t, append([]func(*Config){withWebURLOf("https://abc.yomi.direct:8098")}, opts...)...)
 	e.connect.status.Address = "192.168.1.10:8098"
 	e.connect.internet.LANSupported = true
 	return e
@@ -65,7 +65,7 @@ func TestInternetGetConnectMode(t *testing.T) {
 	}
 	got := e.getInternet()
 	want := internetResp{Available: true, SuggestedPort: 8098, InternalPort: 8098, LANIP: "192.168.1.10",
-		Hostname: "abc.s.yomi.watch", WebURL: "https://abc.s.yomi.watch:8098", OpenInvitations: 1, OpenPasswordLinks: 1}
+		Hostname: "abc.yomi.direct", WebURL: "https://abc.yomi.direct:8098", OpenInvitations: 1, OpenPasswordLinks: 1}
 	if got != want {
 		t.Fatalf("got  %+v\nwant %+v", got, want)
 	}
@@ -320,7 +320,7 @@ func TestInternetAdminSwitch(t *testing.T) {
 	if got := decodeBody[adminInternetResp](t, w); !got.AdminAvailable || !got.AdminEnabled {
 		t.Fatalf("%+v", got)
 	}
-	out := []reqOpt{withRemote("203.0.113.9:1"), withHost("abc.s.yomi.watch:8098"), withTLS}
+	out := []reqOpt{withRemote("203.0.113.9:1"), withHost("abc.yomi.direct:8098"), withTLS}
 	wantStatus(t, e.do(e.h, "GET", "/admin/api/v1/setup", nil, out...), http.StatusOK)
 
 	w = e.adminDo("PUT", "/internet", map[string]any{"enabled": false})
@@ -376,7 +376,7 @@ func TestInternetAdminNotRevivedByTurningInternetBackOn(t *testing.T) {
 	wantStatus(t, e.putInternetAdmin(true), http.StatusOK)
 	wantStatus(t, e.adminDo("PUT", "/internet", map[string]any{"enabled": false}), http.StatusOK)
 	wantStatus(t, e.adminDo("PUT", "/internet", map[string]any{"enabled": true, "port": 8098}), http.StatusOK)
-	out := []reqOpt{withRemote("203.0.113.9:1"), withHost("abc.s.yomi.watch:8098"), withTLS}
+	out := []reqOpt{withRemote("203.0.113.9:1"), withHost("abc.yomi.direct:8098"), withTLS}
 	w := e.do(e.h, "GET", "/admin/api/v1/setup", nil, out...)
 	wantStatus(t, w, http.StatusForbidden)
 	wantError(t, w, apierr.CodeAdminLANOnly)
@@ -411,7 +411,7 @@ func TestInternetAdminSwitchLANOnly(t *testing.T) {
 	e := internetEnv(t)
 	wantStatus(t, e.adminDo("PUT", "/internet", map[string]any{"enabled": true, "port": 8098}), http.StatusOK)
 	wantStatus(t, e.putInternetAdmin(true), http.StatusOK)
-	out := []reqOpt{withRemote("203.0.113.9:1"), withHost("abc.s.yomi.watch:8098"), withTLS}
+	out := []reqOpt{withRemote("203.0.113.9:1"), withHost("abc.yomi.direct:8098"), withTLS}
 	w := e.putInternetAdmin(false, out...)
 	wantStatus(t, w, http.StatusForbidden)
 	wantError(t, w, apierr.CodeAdminLANOnly)
@@ -438,7 +438,7 @@ func TestInternetAdminLoadedAtStartup(t *testing.T) {
 		}
 		cfg := e.cfg
 		a := New(cfg)
-		out := []reqOpt{withRemote("203.0.113.9:1"), withHost("abc.s.yomi.watch:8098"), withTLS}
+		out := []reqOpt{withRemote("203.0.113.9:1"), withHost("abc.yomi.direct:8098"), withTLS}
 		w := e.do(a.Handler(), "GET", "/admin/api/v1/setup", nil, out...)
 		if internetOn {
 			wantStatus(t, w, http.StatusOK)

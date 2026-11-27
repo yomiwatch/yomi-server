@@ -45,14 +45,14 @@ func TestDNSProvider(t *testing.T) {
 		libdns.RR{Type: "TXT", Name: "something-else", Data: "x"},
 		libdns.RR{Type: "A", Name: "_acme-challenge", Data: "192.168.1.2"},
 	}
-	got, err := p.AppendRecords(ctx, "yomi.watch.", recs)
+	got, err := p.AppendRecords(ctx, "yomi.direct.", recs)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(got) != 2 || len(f.set) != 2 || f.set[0] != "value1" || f.set[1] != "value2" {
 		t.Fatalf("added %v, set %v", got, f.set)
 	}
-	got, err = p.DeleteRecords(ctx, "yomi.watch.", recs)
+	got, err = p.DeleteRecords(ctx, "yomi.direct.", recs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,11 +61,11 @@ func TestDNSProvider(t *testing.T) {
 	}
 
 	f.err = errors.New("broken")
-	if _, err := p.AppendRecords(ctx, "yomi.watch.", recs[:1]); err == nil {
+	if _, err := p.AppendRecords(ctx, "yomi.direct.", recs[:1]); err == nil {
 		t.Fatal("expected an error")
 	}
 	p.client = func() (challenger, error) { return nil, errors.New("not registered") }
-	if _, err := p.AppendRecords(ctx, "yomi.watch.", recs[:1]); err == nil {
+	if _, err := p.AppendRecords(ctx, "yomi.direct.", recs[:1]); err == nil {
 		t.Fatal("expected an error without a client")
 	}
 }
@@ -113,7 +113,7 @@ func TestTLSConfigManagesName(t *testing.T) {
 	if err != nil || tc == nil || tc.GetCertificate == nil {
 		t.Fatalf("%v, %v", tc, err)
 	}
-	if !slices.Equal(managed, []string{"srv1.s.yomi.watch", "*.srv1.s.yomi.watch"}) {
+	if !slices.Equal(managed, []string{"srv1.yomi.direct", "*.srv1.yomi.direct"}) {
 		t.Fatalf("managed names %v", managed)
 	}
 	if !onEvent {
@@ -139,7 +139,7 @@ func testCertPEM(t *testing.T, notAfter time.Time) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "srv1.s.yomi.watch"},
+	tpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "srv1.yomi.direct"},
 		NotBefore: notAfter.Add(-90 * 24 * time.Hour), NotAfter: notAfter}
 	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &key.PublicKey, key)
 	if err != nil {
@@ -162,7 +162,7 @@ func TestCertEventsMapped(t *testing.T) {
 	ctx := context.Background()
 
 	for _, name := range []string{"cert_obtaining", "cached_managed_cert", "tls_get_certificate"} {
-		if err := h(ctx, name, map[string]any{"identifier": "srv1.s.yomi.watch"}); err != nil {
+		if err := h(ctx, name, map[string]any{"identifier": "srv1.yomi.direct"}); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
@@ -170,9 +170,9 @@ func TestCertEventsMapped(t *testing.T) {
 		t.Fatalf("other events wrote %+v", f.list)
 	}
 
-	h(ctx, "cert_obtained", map[string]any{"renewal": true, "identifier": "srv1.s.yomi.watch", "certificate_path": "certs/srv1.crt"})
-	h(ctx, "cert_obtained", map[string]any{"renewal": false, "identifier": "srv1.s.yomi.watch", "certificate_path": "certs/missing.crt"})
-	h(ctx, "cert_failed", map[string]any{"renewal": true, "identifier": "srv1.s.yomi.watch", "error": errors.New("secret details")})
+	h(ctx, "cert_obtained", map[string]any{"renewal": true, "identifier": "srv1.yomi.direct", "certificate_path": "certs/srv1.crt"})
+	h(ctx, "cert_obtained", map[string]any{"renewal": false, "identifier": "srv1.yomi.direct", "certificate_path": "certs/missing.crt"})
+	h(ctx, "cert_failed", map[string]any{"renewal": true, "identifier": "srv1.yomi.direct", "error": errors.New("secret details")})
 	if len(f.list) != 3 {
 		t.Fatalf("events = %+v, want 3", f.list)
 	}
@@ -188,20 +188,20 @@ func TestCertEventsMapped(t *testing.T) {
 
 	// The wildcard certificate goes with the hostname's: its events are not
 	// written a second time.
-	h(ctx, "cert_obtained", map[string]any{"identifier": "*.srv1.s.yomi.watch", "certificate_path": "certs/srv1.crt"})
-	h(ctx, "cert_failed", map[string]any{"identifier": "*.srv1.s.yomi.watch"})
+	h(ctx, "cert_obtained", map[string]any{"identifier": "*.srv1.yomi.direct", "certificate_path": "certs/srv1.crt"})
+	h(ctx, "cert_failed", map[string]any{"identifier": "*.srv1.yomi.direct"})
 	if len(f.list) != 3 {
 		t.Fatalf("wildcard events written: %+v", f.list[3:])
 	}
 
 	// Retries of a failure are one event, until a certificate comes in.
-	h(ctx, "cert_failed", map[string]any{"identifier": "srv1.s.yomi.watch"})
-	h(ctx, "cert_failed", map[string]any{"identifier": "srv1.s.yomi.watch"})
+	h(ctx, "cert_failed", map[string]any{"identifier": "srv1.yomi.direct"})
+	h(ctx, "cert_failed", map[string]any{"identifier": "srv1.yomi.direct"})
 	if len(f.list) != 3 {
 		t.Fatalf("retried failure written again: %+v", f.list[3:])
 	}
-	h(ctx, "cert_obtained", map[string]any{"identifier": "srv1.s.yomi.watch", "certificate_path": "certs/srv1.crt"})
-	h(ctx, "cert_failed", map[string]any{"identifier": "srv1.s.yomi.watch"})
+	h(ctx, "cert_obtained", map[string]any{"identifier": "srv1.yomi.direct", "certificate_path": "certs/srv1.crt"})
+	h(ctx, "cert_failed", map[string]any{"identifier": "srv1.yomi.direct"})
 	if len(f.list) != 5 || f.list[3].Kind != "certificate_renewed" || f.list[4].Kind != "certificate_failed" {
 		t.Fatalf("after a new certificate: %+v", f.list[3:])
 	}

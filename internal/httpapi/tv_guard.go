@@ -26,7 +26,7 @@ func browserRequest(r *http.Request) bool {
 
 // securityHeaders sets the headers every response of the port gets:
 // nosniff and no referrer, HSTS over TLS (without includeSubDomains or
-// preload: the other names under yomi.watch are not ours to pin), and on
+// preload: the other names under yomi.direct are not ours to pin), and on
 // the pages (everything outside /api/: the web app and the admin
 // screen) no framing, its own
 // browsing context group, and of the powerful features only the camera.

@@ -11,7 +11,7 @@ import (
 	"github.com/yomiwatch/yomi-connect/protocol"
 )
 
-const customURLZone = "s.yomi.watch"
+const customURLZone = "yomi.direct"
 
 // Config holds all settings from the environment.
 type Config struct {

@@ -975,7 +975,7 @@ func (a *API) applyAddress(w http.ResponseWriter, r *http.Request, mode, customU
 		return nil, true
 	}
 	// Leaving Connect mode with internet access on: first one address
-	// update without the public port, so <id>.s.yomi.watch points back at
+	// update without the public port, so <id>.yomi.direct points back at
 	// the LAN IP before Connect stops (nothing would update it after).
 	// A Connect failure is only logged by the service; a local one stops
 	// the change here, before anything changed.

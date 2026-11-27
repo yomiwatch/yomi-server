@@ -281,7 +281,7 @@ func TestAdminHostCheck(t *testing.T) {
 		// The custom URL's host is the user's proxy: from outside, so
 		// the admin gate refuses it (TestAdminGateThroughCustomProxy).
 		"media.example.com":     http.StatusForbidden,
-		"abc.s.yomi.watch:8096": 200,
+		"abc.yomi.direct:8096": 200,
 		"tower:8096":            200,
 		"Tower":                 200,
 		"evil.example:8096":     http.StatusForbidden,

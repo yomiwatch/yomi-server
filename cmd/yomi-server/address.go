@@ -344,7 +344,7 @@ func webURL(customURL, hostname string, port int, in connect.InternetStatus) str
 }
 
 // lanURL is the address of the server on the local network,
-// https://lan.<id>.s.yomi.watch:<port>; "" without a LAN name
+// https://lan.<id>.yomi.direct:<port>; "" without a LAN name
 // (httpapi.Config.LANURL).
 func lanURL(lanHostname string, port int) string {
 	if lanHostname == "" {

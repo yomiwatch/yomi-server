@@ -54,7 +54,7 @@ func TestHandlerRoutes(t *testing.T) {
 func TestHTTPSRequiredFromOutside(t *testing.T) {
 	e := newGuardEnv(t)
 	e.internetOn(8098)
-	out := []reqOpt{withRemote("203.0.113.9:1"), withHost("abc.s.yomi.watch:8098")}
+	out := []reqOpt{withRemote("203.0.113.9:1"), withHost("abc.yomi.direct:8098")}
 	for _, tc := range []struct{ method, path string }{
 		{"GET", "/web/login"},
 		{"POST", "/api/v1/web/login"},
@@ -110,7 +110,7 @@ func TestInternetGateUnsetMode(t *testing.T) {
 func TestAdminGateFromOutside(t *testing.T) {
 	e := newGuardEnv(t)
 	e.internetOn(8098)
-	out := []reqOpt{withRemote("203.0.113.9:1"), withHost("abc.s.yomi.watch:8098"), withTLS}
+	out := []reqOpt{withRemote("203.0.113.9:1"), withHost("abc.yomi.direct:8098"), withTLS}
 	for _, path := range []string{"/admin/api/v1/setup", "/admin/", "/admin/assets/x.js", "/admin/api/v2/nothing"} {
 		w := e.do(e.h, "GET", path, nil, out...)
 		wantStatus(t, w, http.StatusForbidden)
@@ -126,7 +126,7 @@ func TestAdminGateUntrustedProxy(t *testing.T) {
 	e := newGuardEnv(t)
 	e.internetOn(8098)
 	w := e.do(e.h, "GET", "/admin/api/v1/setup", nil, withRemote("192.168.1.2:1"),
-		withHeader("X-Forwarded-For", "203.0.113.9"), withHost("abc.s.yomi.watch:8098"), withTLS)
+		withHeader("X-Forwarded-For", "203.0.113.9"), withHost("abc.yomi.direct:8098"), withTLS)
 	wantStatus(t, w, http.StatusForbidden)
 	wantError(t, w, apierr.CodeAdminLANOnly)
 }
@@ -209,7 +209,7 @@ func TestIPNotRedirected(t *testing.T) {
 func TestDotSegmentsToAdmin(t *testing.T) {
 	e := newGuardEnv(t)
 	e.internetOn(8098)
-	out := []reqOpt{withRemote("203.0.113.9:1"), withHost("abc.s.yomi.watch:8098"), withTLS}
+	out := []reqOpt{withRemote("203.0.113.9:1"), withHost("abc.yomi.direct:8098"), withTLS}
 	for _, path := range []string{"//admin/", "/api/../admin/api/v1/setup", "/api/v1/../../admin/", "/x/..//admin/api/v1/setup"} {
 		w := e.do(e.h, "GET", path, nil, out...)
 		if w.Code == http.StatusOK {

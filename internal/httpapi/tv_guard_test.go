@@ -10,13 +10,13 @@ import (
 )
 
 const (
-	guardWebURL = "https://abc.s.yomi.watch:8098"
-	guardLANURL = "https://lan.abc.s.yomi.watch:8098"
-	guardLAN    = "lan.abc.s.yomi.watch:8098"
+	guardWebURL = "https://abc.yomi.direct:8098"
+	guardLANURL = "https://lan.abc.yomi.direct:8098"
+	guardLAN    = "lan.abc.yomi.direct:8098"
 )
 
 // newGuardEnv is a Connect server with a LAN name and the web address
-// https://abc.s.yomi.watch:8098.
+// https://abc.yomi.direct:8098.
 func newGuardEnv(t *testing.T, opts ...func(*Config)) *env {
 	t.Helper()
 	urls := func(c *Config) {
@@ -66,8 +66,8 @@ func TestConnectNameIgnoresPort(t *testing.T) {
 	// Internet access on external port 443: the web address has no port,
 	// while the request arrives on the internal port 8098 with the port in
 	// the Host header. It must be served on any of these forms.
-	e := newGuardEnv(t, func(c *Config) { c.WebURL = func() string { return "https://abc.s.yomi.watch" } })
-	for _, host := range []string{"abc.s.yomi.watch:8098", "abc.s.yomi.watch", "ABC.s.yomi.watch.:443"} {
+	e := newGuardEnv(t, func(c *Config) { c.WebURL = func() string { return "https://abc.yomi.direct" } })
+	for _, host := range []string{"abc.yomi.direct:8098", "abc.yomi.direct", "ABC.yomi.direct.:443"} {
 		w := e.do(e.h, "GET", "/web/", nil, withHost(host))
 		wantStatus(t, w, http.StatusOK)
 		w = e.do(e.h, "GET", "/api/v1/web/server", nil, withHost(host))
@@ -88,7 +88,7 @@ func TestCustomModeServesIPAndCustomHost(t *testing.T) {
 
 func TestSecurityHeaders(t *testing.T) {
 	e := newGuardEnv(t)
-	host := withHost("abc.s.yomi.watch:8098")
+	host := withHost("abc.yomi.direct:8098")
 	common := map[string]string{
 		"X-Content-Type-Options": "nosniff",
 		"Referrer-Policy":        "no-referrer",
@@ -243,7 +243,7 @@ func TestInternetOffGateOnlyInConnectMode(t *testing.T) {
 // the code; the admin screen and the web app get none.
 func TestGateErrorsOnAPICarryCORS(t *testing.T) {
 	e := newGuardEnv(t)
-	out := []reqOpt{withRemote("203.0.113.9:1"), withHost("abc.s.yomi.watch:8098"), withHeader("Origin", "https://tv-app.yomi.watch")}
+	out := []reqOpt{withRemote("203.0.113.9:1"), withHost("abc.yomi.direct:8098"), withHeader("Origin", "https://tv-app.yomi.watch")}
 	w := e.do(e.h, "GET", "/api/v1/server", nil, out...)
 	wantStatus(t, w, http.StatusForbidden)
 	wantError(t, w, apierr.CodeHTTPSRequired)
@@ -264,7 +264,7 @@ func TestGateErrorsOnAPICarryCORS(t *testing.T) {
 		}
 	}
 	// A preflight from the home network still answers 204 with PNA.
-	w = e.do(e.h, "OPTIONS", "/api/v1/server", nil, withHost("abc.s.yomi.watch:8098"), withHeader("Origin", "https://tv-app.yomi.watch"))
+	w = e.do(e.h, "OPTIONS", "/api/v1/server", nil, withHost("abc.yomi.direct:8098"), withHeader("Origin", "https://tv-app.yomi.watch"))
 	wantStatus(t, w, http.StatusNoContent)
 	if w.Header().Get("Access-Control-Allow-Private-Network") != "true" {
 		t.Errorf("preflight lost PNA header: %v", w.Header())

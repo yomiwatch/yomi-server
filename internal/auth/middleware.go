@@ -89,7 +89,7 @@ func (s *Service) AuthenticateToken(ctx context.Context, raw string) (Identity, 
 const (
 	// SecureUserCookie (HttpOnly; Secure; SameSite=Strict; Path=/): the
 	// __Host- prefix makes browsers refuse it with a Domain or a Path other
-	// than /, so another host of the same site (a sibling *.yomi.watch
+	// than /, so another host of the same site (a sibling *.yomi.direct
 	// server) cannot plant one that shadows it.
 	SecureUserCookie = "__Host-yomi_user"
 	// PlainUserCookie (HttpOnly; SameSite=Strict; Path=/, no Secure).

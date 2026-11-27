@@ -479,13 +479,13 @@ func TestWebServerRememberURLOnlyOnConnectName(t *testing.T) {
 	if got := get(withHost("192.168.1.10:8098")); got != "" {
 		t.Errorf("plain http on the IP: rememberUrl %q, want empty", got)
 	}
-	if got := get(withHost("abc.s.yomi.watch:8098")); got != "" {
+	if got := get(withHost("abc.yomi.direct:8098")); got != "" {
 		t.Errorf("plain http on the Connect name: rememberUrl %q, want empty", got)
 	}
 	if got := get(withHost("192.168.1.10:8098"), withTLS); got != "" {
 		t.Errorf("TLS on the IP: rememberUrl %q, want empty", got)
 	}
-	if got := get(withHost("abc.s.yomi.watch:8098"), withTLS); got != "https://connect.yomi.watch/remember" {
+	if got := get(withHost("abc.yomi.direct:8098"), withTLS); got != "https://connect.yomi.watch/remember" {
 		t.Errorf("TLS on the Connect name: rememberUrl %q", got)
 	}
 }

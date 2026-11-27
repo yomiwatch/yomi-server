@@ -1,5 +1,5 @@
 // Package connect links the server to Yomi Connect: registration, the LAN
-// address as <id>.s.yomi.watch, claiming pairing codes, the TMDB key and a
+// address as <id>.yomi.direct, claiming pairing codes, the TMDB key and a
 // Let's Encrypt certificate via DNS-01.
 package connect
 

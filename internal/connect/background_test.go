@@ -46,7 +46,7 @@ func TestStartBackground(t *testing.T) {
 	waitFor(t, "certificate management", func() bool {
 		mmu.Lock()
 		defer mmu.Unlock()
-		return slices.Equal(managed, []string{"srv1.s.yomi.watch", "*.srv1.s.yomi.watch"})
+		return slices.Equal(managed, []string{"srv1.yomi.direct", "*.srv1.yomi.direct"})
 	})
 	cancel()
 	done := make(chan struct{})

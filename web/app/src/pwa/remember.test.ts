@@ -3,7 +3,7 @@ import { rememberTarget } from "./remember";
 
 const env = {
   rememberUrl: "https://connect.yomi.watch/remember",
-  origin: "https://abc.s.yomi.watch:8098",
+  origin: "https://abc.yomi.direct:8098",
   serverName: "Home",
   back: "/",
   standalone: false,
@@ -14,7 +14,7 @@ describe("rememberTarget", () => {
   it("builds the Connect URL with the name only in the fragment", () => {
     const url = rememberTarget(env)!;
     expect(url).toBe(
-      "https://connect.yomi.watch/remember?server=https%3A%2F%2Fabc.s.yomi.watch%3A8098&back=https%3A%2F%2Fabc.s.yomi.watch%3A8098%2Fweb%2F#name=Home",
+      "https://connect.yomi.watch/remember?server=https%3A%2F%2Fabc.yomi.direct%3A8098&back=https%3A%2F%2Fabc.yomi.direct%3A8098%2Fweb%2F#name=Home",
     );
     expect(url.split("#")[0]).not.toContain("Home");
   });

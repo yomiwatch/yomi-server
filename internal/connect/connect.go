@@ -22,7 +22,7 @@ import (
 )
 
 // Zone is the DNS zone under which Yomi Connect publishes servers.
-const Zone = "s.yomi.watch"
+const Zone = "yomi.direct"
 
 const (
 	tmdbSetting    = "connect_tmdb_key"
@@ -236,7 +236,7 @@ func (s *Service) ID() string {
 	return s.id
 }
 
-// Hostname returns <id>.s.yomi.watch ("" while not registered).
+// Hostname returns <id>.yomi.direct ("" while not registered).
 func (s *Service) Hostname() string {
 	id := s.ID()
 	if id == "" {

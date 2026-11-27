@@ -23,7 +23,7 @@ const idle: Status = {
   connect: {
     registered: true,
     address: "192.168.1.20:8096",
-    hostname: "abc.s.yomi.watch",
+    hostname: "abc.yomi.direct",
     certificateExpiresAt: "2027-02-21T10:00:00Z",
     lastError: "",
     lastErrorDetail: null,
@@ -123,7 +123,7 @@ describe("Overview", () => {
 
     const connect = card("Pairing service");
     expect(within(connect).getByText("Connected")).toBeTruthy();
-    expect(within(connect).getByText("abc.s.yomi.watch")).toBeTruthy();
+    expect(within(connect).getByText("abc.yomi.direct")).toBeTruthy();
     expect(within(connect).getByText("Certificate valid until February 21, 2027")).toBeTruthy();
   });
 

@@ -87,7 +87,7 @@ func (f *fakeConnect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		f.pub = pub
 		f.registers++
-		json.NewEncoder(w).Encode(protocol.RegisterResponse{ID: "srv1", Hostname: "srv1.s.yomi.watch"})
+		json.NewEncoder(w).Encode(protocol.RegisterResponse{ID: "srv1", Hostname: "srv1.yomi.direct"})
 		return
 	}
 	auth, err := protocol.ParseAuth(r.Header.Get("Authorization"))
@@ -118,7 +118,7 @@ func (f *fakeConnect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			f.fail(w, 400, protocol.CodeNoPublicIP, "the request did not come from a public IPv4 address")
 			return
 		}
-		res := protocol.AddressResponse{Hostname: "srv1.s.yomi.watch", LANHostname: "lan.srv1.s.yomi.watch"}
+		res := protocol.AddressResponse{Hostname: "srv1.yomi.direct", LANHostname: "lan.srv1.yomi.direct"}
 		if req.PublicPort > 0 {
 			res.PublicIP, res.PublicCheck = f.publicIP, f.publicChk
 			if f.publicChk != "" && f.publicChk != protocol.PublicCheckOK {
@@ -256,7 +256,7 @@ func TestStartRegistersAndSetsAddress(t *testing.T) {
 	if len(got.addresses) != 1 || got.addresses[0] != (protocol.AddressRequest{LANIP: "192.168.1.50", Port: 8443}) {
 		t.Fatalf("addresses %+v", got.addresses)
 	}
-	if s.ID() != "srv1" || s.Hostname() != "srv1.s.yomi.watch" {
+	if s.ID() != "srv1" || s.Hostname() != "srv1.yomi.direct" {
 		t.Fatalf("id %q hostname %q", s.ID(), s.Hostname())
 	}
 	if s.TMDBKey() != "tmdb-from-connect" {
@@ -509,7 +509,7 @@ func TestConnectStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tpl := &x509.Certificate{SerialNumber: big.NewInt(2), DNSNames: []string{"srv1.s.yomi.watch"},
+	tpl := &x509.Certificate{SerialNumber: big.NewInt(2), DNSNames: []string{"srv1.yomi.direct"},
 		NotBefore: notAfter.Add(-90 * 24 * time.Hour), NotAfter: notAfter}
 	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &key.PublicKey, key)
 	if err != nil {

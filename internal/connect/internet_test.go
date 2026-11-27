@@ -50,7 +50,7 @@ func storedInternetPort(t *testing.T, e *testEnv) (string, bool) {
 func TestInternetPortSentToConnect(t *testing.T) {
 	e := newEnv(t)
 	s := startInternet(t, e, Options{})
-	if s.LANHostname() != "lan.srv1.s.yomi.watch" {
+	if s.LANHostname() != "lan.srv1.yomi.direct" {
 		t.Fatalf("LAN hostname %q", s.LANHostname())
 	}
 	if err := s.SetInternetPort(t.Context(), 9443); err != nil {
@@ -190,7 +190,7 @@ func TestCertificateCoversLANName(t *testing.T) {
 	if _, err := s.TLSConfig(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(managed, []string{"srv1.s.yomi.watch", "*.srv1.s.yomi.watch"}) {
+	if !slices.Equal(managed, []string{"srv1.yomi.direct", "*.srv1.yomi.direct"}) {
 		t.Fatalf("managed names %v", managed)
 	}
 }

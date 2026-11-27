@@ -216,7 +216,7 @@ URL's host (the IP address, or a name in `YOMI_ADMIN_HOSTS`).
    *Address* step below, or *Settings*), the server contacts nobody: no Yomi Connect, no
    certificate request, and the port (8098) serves plain http only.
 2. **Certificate:** once you choose *Automatic via Yomi Connect*, the server registers with
-   Yomi Connect and requests a certificate for `<id>.s.yomi.watch` through it, without a
+   Yomi Connect and requests a certificate for `<id>.yomi.direct` through it, without a
    restart. The log then says *"requesting a certificate…"*. The TV can only connect once
    the certificate is there, and the first time that can take a few minutes. After that the
    certificate is kept in `/config` and renewed automatically. The certificate library
@@ -227,7 +227,7 @@ URL's host (the IP address, or a name in `YOMI_ADMIN_HOSTS`).
    The registration is kept in `/config/identity.key` (the server's key) and
    `/config/identity.json` (its id). If `identity.json` is lost but the key is kept, Yomi
    Connect refuses the key (`public_key_taken`); the server then makes a new key and
-   registers again, under a new `<id>.s.yomi.watch`. Yomi Connect removes a registration
+   registers again, under a new `<id>.yomi.direct`. Yomi Connect removes a registration
    that never set an address after 7 days. When every signed call is then refused, the
    server registers again by itself. A registration that ever had an address is never
    dropped this way, because the same error can also mean that the clock is wrong. Check
@@ -411,7 +411,7 @@ without that checkout or without `go`.
 
 Do you have your own domain with a reverse proxy and certificate (Nginx Proxy Manager,
 SWAG, Caddy)? Then the pairing service can hand out that address instead of an
-`s.yomi.watch` address:
+`yomi.direct` address:
 
 - Choose *Own address* in the admin screen (`PUT /admin/api/v1/settings` with
   `{"addressMode": "custom", "customUrl": "https://yomi.example.com"}`); it takes effect
@@ -441,7 +441,7 @@ Against DNS rebinding, browser requests are only answered on known names (otherw
 `/api/v1/web/...` and every request with the user cookie. The TVs' bearer-token API answers
 on any name. Known are IP addresses, names without a dot (`tower`), `.local` names, the host
 of the custom URL, the Yomi Connect names and the names in `YOMI_ADMIN_HOSTS` (separated by
-commas). The Yomi Connect LAN name (`lan.<id>.s.yomi.watch`) is for the TVs only: the admin
+commas). The Yomi Connect LAN name (`lan.<id>.yomi.direct`) is for the TVs only: the admin
 screen, the web version and their APIs answer `403 wrong_address` there. Put a name in `YOMI_ADMIN_HOSTS` when:
 
 - you reach the admin screen under your own name (through a proxy at home, for example);
@@ -464,15 +464,15 @@ on in *Settings* (`PUT /admin/api/v1/internet`).
 3. Turn it on. Yomi Connect first checks that this Yomi server answers on your public IP
    address and the external port (it connects there, needs the server's certificate and
    asks `GET /api/v1/connect-proof` for a signature with the server's Connect key), then
-   points `<id>.s.yomi.watch` at your public IP address (and keeps it up to date when that
-   changes, checking again on every change and once a day); `lan.<id>.s.yomi.watch` keeps
+   points `<id>.yomi.direct` at your public IP address (and keeps it up to date when that
+   changes, checking again on every change and once a day); `lan.<id>.yomi.direct` keeps
    pointing at the LAN address, so TVs at home keep the short way. Until the check passes
    the name stays on the LAN address and Settings says why (the port is closed, nothing
-   answers, another device answers, ...). This keeps the names under `yomi.watch` from
+   answers, another device answers, ...). This keeps the names under `yomi.direct` from
    being used for anything but Yomi servers; report abuse to abuse@yomi.watch.
 
 Another external port (for example 443) works too, but the address then becomes
-`https://<id>.s.yomi.watch:<port>` (without `:443`), so invitations and password links given
+`https://<id>.yomi.direct:<port>` (without `:443`), so invitations and password links given
 out before no longer work: Settings shows how many are still open, to share again. If the
 check says the server cannot reach itself through its public address, your router does not
 do *NAT loopback*: TVs keep working, but at home the web version does not open through the
@@ -480,7 +480,7 @@ internet address. Some connections have no public IPv4 address of their own (CGN
 DS-Lite); Yomi Connect then reports `no_public_ip` and internet access cannot work.
 
 **Turning it off:** also remove the port forwarding rule from your router. Turning it off
-points `<id>.s.yomi.watch` back at the LAN address, and the port then answers only local
+points `<id>.yomi.direct` back at the LAN address, and the port then answers only local
 addresses (home network, VPN, Tailscale): any other client gets `403 internet_off` (after
 the TLS handshake, so a TV outside the home shows a clear message). That covers a forgotten
 rule, but the router rule is the real switch: without it nothing from outside reaches the
@@ -489,7 +489,7 @@ passes on (or that loop back through the router) arrive with a local address and
 served.
 
 Switching to an own address or to *not set up* turns internet access off too: first Yomi
-Connect is told to point `<id>.s.yomi.watch` back at the LAN address, then Connect stops.
+Connect is told to point `<id>.yomi.direct` back at the LAN address, then Connect stops.
 Coming back to Yomi Connect does not turn it on again by itself. Remove the router rule
 then as well.
 
@@ -833,7 +833,7 @@ only works while the user session lives, and using it keeps the user session ali
 counts as use, so watching without cookie requests does not sign the user out); once the
 user session has ended, the token answers `401` and the browser device is removed, and
 its playback stops. Against
-other sites (including other Yomi servers under `yomi.watch`, which can count as the
+other sites (including other Yomi servers under `yomi.direct`, which can count as the
 same site, so `SameSite` alone is not relied on): CORS never allows credentials, so a
 cross-site request that needs a preflight (every JSON request) is never sent with the
 cookie; changing cookie requests must be JSON; the `__Host-` prefix stops another
@@ -845,7 +845,7 @@ no `__Host-` prefix, so another service on the same IP could plant it; that is a
 tradeoff on the home network.
 
 HSTS on the Connect name covers every port of that name: after visiting
-`https://<id>.s.yomi.watch` the browser no longer uses plain http on that name, so at home use
+`https://<id>.yomi.direct` the browser no longer uses plain http on that name, so at home use
 the server's IP address for plain http.
 
 | Request | Token | Purpose |
@@ -853,7 +853,7 @@ the server's IP address for plain http.
 | `POST /devices/request` `{deviceName, secretHash}` | – | local pairing code `{code, expiresAt}`; at most 5 per address per minute (an IPv6 address counts per /64). `secretHash` (optional, but sent by current TV apps): base64url without padding of SHA-256 over a secret only the TV knows; it binds the code to this TV |
 | `POST /devices/exchange` `{code, deviceName, secret}` | – | approved code → `{deviceToken}` (`yd_…`). For a code with a secret hash (local, or given to Yomi Connect), `secret` must match; otherwise `invalid_pairing_code`, and the code stays usable for the TV. At most 10 attempts per address per minute (an IPv6 address counts per /64) and 60 failed exchanges per minute from all addresses together, then `429 rate_limited` |
 | `GET /connect-proof?nonce=<nonce>` | – | Yomi Connect's check of the public address before it publishes the name there: `{signature}`, Ed25519 with the server's Connect key over `Yomi-Connect-Proof-v1\n<id>\n<nonce>` (nothing else, nothing about users). At most 30 per address per minute; `400 invalid_query` for a nonce that is not 16 to 64 base64url characters, `404 not_found` while not registered with Yomi Connect |
-| `GET /server` | device | `{name, version, profiles, url, lanUrl, lockedProfileId}`: the profiles of the TV's household only (see [Households](#households-and-age-limits)), each `{id, name, color, hasPin, maxAge}`; `maxAge` is the profile's age limit (an age of [Age ratings](#age-ratings), 0–18) or `null` (no limit). `url` is the server's web address (the custom URL, or `https://<id>.s.yomi.watch` with the external port while internet access is on and the server's port otherwise); `lanUrl` is its address on the local network, `https://lan.<id>.s.yomi.watch:<port>` (with Yomi Connect, once Connect gave the LAN name). Each is `""` when there is none. `lockedProfileId` is the profile the device is locked to (then the only one in `profiles`), `null` when none; a browser of a user with a profile reports that profile |
+| `GET /server` | device | `{name, version, profiles, url, lanUrl, lockedProfileId}`: the profiles of the TV's household only (see [Households](#households-and-age-limits)), each `{id, name, color, hasPin, maxAge}`; `maxAge` is the profile's age limit (an age of [Age ratings](#age-ratings), 0–18) or `null` (no limit). `url` is the server's web address (the custom URL, or `https://<id>.yomi.direct` with the external port while internet access is on and the server's port otherwise); `lanUrl` is its address on the local network, `https://lan.<id>.yomi.direct:<port>` (with Yomi Connect, once Connect gave the LAN name). Each is `""` when there is none. `lockedProfileId` is the profile the device is locked to (then the only one in `profiles`), `null` when none; a browser of a user with a profile reports that profile |
 | `POST /profiles/{id}/select` `{pin}` | device | → `{sessionToken}` (`ys_…`); at most 5 PIN attempts per minute; every 5 wrong PINs in a row lock the profile on that TV, for 1 minute, then 2, 4 … at most a day (also after a restart; the right PIN or a new PIN resets this, and every lock is a `pin_locked` event). A browser counts for its user instead of its device: all the user's browsers share these limits, and signing out and in again does not reset them. A device locked to another profile answers `403 profile_locked`. A session token unused for 12 hours expires (`401`): choose the profile again |
 | `PUT /capabilities` | device | what the TV can play |
 | `POST /web/login` `{username, password, staySignedIn}` | – | → `{user}` and the cookie; ends the session the request's cookie had. Sign-in, accepting an invitation and using a password link each allow 5 attempts per address per minute (an IPv6 address counts per /64); a successful sign-in does not count. After 10 failed sign-ins for one username from one address within 15 minutes that address is locked out for that username, and after 50 from all addresses together every sign-in for it is, also with the right password, until the 15 minutes have passed (sessions that are already signed in keep working). Unknown usernames lock and answer the same way. **Errors:** `401 invalid_credentials` (also for an unknown username), `429 rate_limited` |
@@ -1129,7 +1129,7 @@ previous result stays). `lastScanResult` is `{added, updated, removed, problems}
   `registered` once it is registered (check `certificateExpiresAt` for the certificate)
   and `error` while `lastError` is set. `address` is the address last set at Yomi
   Connect (`<ip>:<port>` or the custom URL), `hostname` the server's name
-  (`<id>.s.yomi.watch`, `""` while not registered), `certificateExpiresAt` (RFC 3339) the
+  (`<id>.yomi.direct`, `""` while not registered), `certificateExpiresAt` (RFC 3339) the
   expiry of the TV API certificate (`null` when there is none yet, and always with a custom
   URL). `lastError` is the code of the last failed call to Yomi Connect (`""` when none);
   it is cleared by the next successful call of the same kind and by any fully successful

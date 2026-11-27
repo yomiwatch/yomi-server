@@ -341,7 +341,7 @@ describe("createWebSession", () => {
 describe("remembering the server at Yomi Connect", () => {
   // Connect only takes https origins; jsdom's is http.
   beforeEach(() => {
-    vi.stubGlobal("location", { origin: "https://abc.s.yomi.watch:8098" });
+    vi.stubGlobal("location", { origin: "https://abc.yomi.direct:8098" });
   });
   afterEach(() => {
     vi.unstubAllGlobals();
