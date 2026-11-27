@@ -95,43 +95,36 @@ func writePasswordChangeRequired(w http.ResponseWriter) {
 }
 
 // requestUser returns the user of the request: of its bearer token when
-// it has one (only a yu_ token counts, and an invalid one does not fall
-// back to the cookie), otherwise of its cookie; false without a valid one.
+// it has one (only an app session's yu_ token counts, and an invalid one
+// does not fall back to the cookie), otherwise of its cookie; false
+// without a valid one.
 func (a *API) requestUser(r *http.Request) (webUser, bool, error) {
-	if tok, ok := userBearer(r); ok {
+	if tok, ok := auth.Bearer(r); ok {
 		if !strings.HasPrefix(tok, accounts.UserTokenPrefix) {
 			return webUser{}, false, nil
 		}
-		return a.tokenUser(r.Context(), tok)
+		return a.tokenUser(r.Context(), tok, true)
 	}
 	return a.cookieUser(r)
 }
 
-// userBearer returns the request's bearer token, if it has an
-// Authorization header of that kind.
-func userBearer(r *http.Request) (string, bool) {
-	h := r.Header.Get("Authorization")
-	const p = "Bearer "
-	if len(h) <= len(p) || !strings.EqualFold(h[:len(p)], p) {
-		return "", false
-	}
-	return strings.TrimSpace(h[len(p):]), true
-}
-
 // cookieUser returns the user of the request's cookie; false without a
-// valid one. It never looks at a bearer token: the admin API
-// (requireAdmin, session) only takes the cookie.
+// valid one, and for an app session's token (that is a bearer token
+// only). It never looks at a bearer token: the admin API (requireAdmin,
+// session) only takes the cookie, so never an app session.
 func (a *API) cookieUser(r *http.Request) (webUser, bool, error) {
 	tok, ok := auth.UserCookieValue(r, a.userCookieName(r))
 	if !ok {
 		return webUser{}, false, nil
 	}
-	return a.tokenUser(r.Context(), tok)
+	return a.tokenUser(r.Context(), tok, false)
 }
 
 // tokenUser returns the user of user session token tok; false for an
-// unknown or expired one.
-func (a *API) tokenUser(ctx context.Context, tok string) (webUser, bool, error) {
+// unknown or expired one, and for one of the other transport: app is
+// true for a bearer token, which must be an app session's, false for the
+// cookie, which must be a browser session's.
+func (a *API) tokenUser(ctx context.Context, tok string, app bool) (webUser, bool, error) {
 	u, se, err := a.users.SessionUser(ctx, tok)
 	if errors.Is(err, users.ErrNoSession) {
 		return webUser{}, false, nil
@@ -139,19 +132,36 @@ func (a *API) tokenUser(ctx context.Context, tok string) (webUser, bool, error) 
 	if err != nil {
 		return webUser{}, false, err
 	}
+	if se.App != app {
+		return webUser{}, false, nil
+	}
 	return webUser{user: u, session: se, token: tok}, true, nil
 }
 
 // cookieDevice is the auth cookie lookup: the browser device of the
-// session of token. Household and lock come from the user's current
+// browser session of token (an app session's token is refused, see
+// appDevice). Household and lock come from the user's current
 // binding, never only from the device row: a device that disagrees (its
 // row was changed, or the binding changed while it was being made) is
 // removed and the cookie refused. While the user must still change a
 // temporary password the cookie is refused with
 // auth.ErrPasswordChangeRequired (403 password_change_required).
 func (a *API) cookieDevice(ctx context.Context, token string) (auth.Device, error) {
+	return a.userDevice(ctx, token, false)
+}
+
+// appDevice is the auth user bearer lookup: cookieDevice for an app
+// session's token sent as bearer (a browser session's is refused).
+func (a *API) appDevice(ctx context.Context, token string) (auth.Device, error) {
+	return a.userDevice(ctx, token, true)
+}
+
+func (a *API) userDevice(ctx context.Context, token string, app bool) (auth.Device, error) {
 	u, se, err := a.users.SessionUser(ctx, token)
 	if errors.Is(err, users.ErrNoSession) {
+		return auth.Device{}, auth.ErrInvalidToken
+	}
+	if err == nil && se.App != app {
 		return auth.Device{}, auth.ErrInvalidToken
 	}
 	if err != nil {

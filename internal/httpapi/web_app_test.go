@@ -6,9 +6,11 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/yomiwatch/yomi-server/internal/accounts"
 	"github.com/yomiwatch/yomi-server/internal/apierr"
+	"github.com/yomiwatch/yomi-server/internal/auth"
 	"github.com/yomiwatch/yomi-server/internal/users"
 )
 
@@ -71,7 +73,17 @@ func TestAppLoginDeviceName(t *testing.T) {
 	wantStatus(t, e.webDo("POST", "/login", map[string]any{"username": "sanne", "password": userPassword, "client": "ios",
 		"deviceName": strings.Repeat("é", 200)}), http.StatusOK)
 	devs := e.browserDevices(u.ID)
-	if len(devs) != 2 || devs[0].name != "iPhone" || len(devs[1].name) > maxUserAgentLen || !strings.HasPrefix(devs[1].name, "éé") {
+	var plain, cut int
+	for _, d := range devs {
+		switch {
+		case d.name == "iPhone":
+			plain++
+		case len(d.name) <= maxUserAgentLen && len(d.name) >= maxUserAgentLen-1 && utf8.ValidString(d.name) &&
+			strings.Trim(d.name, "é") == "":
+			cut++
+		}
+	}
+	if len(devs) != 2 || plain != 1 || cut != 1 {
 		t.Fatalf("devices = %+v, want iPhone and a cut-off name", devs)
 	}
 }
@@ -235,4 +247,59 @@ func TestAppProfileSessionEndsWithIdleAppSession(t *testing.T) {
 	if devs := e.browserDevices(u.ID); len(devs) != 0 {
 		t.Fatalf("devices = %+v, want the app device removed", devs)
 	}
+}
+
+// An app token is a bearer token only: sent as the user cookie it counts
+// as signed out, on the admin API and on the TV and web API alike.
+func TestAppTokenAsCookieRefused(t *testing.T) {
+	e := newEnv(t)
+	e.setupAdmin()
+	tok := e.appToken("admin", "secret-password")
+	for _, tc := range []struct {
+		name string
+		opts []reqOpt
+	}{
+		{auth.PlainUserCookie, []reqOpt{withCookie(&http.Cookie{Name: auth.PlainUserCookie, Value: tok})}},
+		{auth.SecureUserCookie, []reqOpt{withTLS, withCookie(&http.Cookie{Name: auth.SecureUserCookie, Value: tok})}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := e.do(e.h, "GET", "/admin/api/v1/status", nil, tc.opts...)
+			wantStatus(t, w, http.StatusUnauthorized)
+			wantError(t, w, apierr.CodeAdminUnauthorized)
+			w = e.do(e.h, "GET", "/admin/api/v1/session", nil, tc.opts...)
+			wantStatus(t, w, http.StatusOK)
+			if decodeBody[map[string]any](t, w)["user"] != nil {
+				t.Fatalf("session = %s, want no user", w.Body)
+			}
+			w = e.do(e.h, "GET", "/api/v1/server", nil, tc.opts...)
+			wantStatus(t, w, http.StatusUnauthorized)
+			wantStatus(t, e.webDo("GET", "/me", nil, tc.opts...), http.StatusUnauthorized)
+		})
+	}
+	// Still fine as a bearer.
+	wantStatus(t, e.webDo("GET", "/me", nil, withBearer(tok)), http.StatusOK)
+	wantStatus(t, e.do(e.h, "GET", "/api/v1/server", nil, withBearer(tok)), http.StatusOK)
+}
+
+// And the other way round: a browser's cookie token is no bearer token.
+func TestWebTokenAsBearerRefused(t *testing.T) {
+	e := newEnv(t)
+	e.newUser("anna", e.household("Home"), 0, false)
+	c := e.webCookie("anna")
+	wantStatus(t, e.webDo("GET", "/me", nil, withBearer(c.Value)), http.StatusUnauthorized)
+	wantStatus(t, e.do(e.h, "GET", "/api/v1/server", nil, withBearer(c.Value)), http.StatusUnauthorized)
+	wantStatus(t, e.webDo("GET", "/me", nil, withCookie(c)), http.StatusOK)
+}
+
+func TestAppBearerPasswordChangeRequired(t *testing.T) {
+	e := newEnv(t)
+	u := e.newUser("sanne", e.household("Home"), 0, false)
+	tok := e.appToken("sanne", userPassword)
+	if _, err := e.db.Exec(`UPDATE users SET must_change_password = 1 WHERE id = ?`, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	w := e.do(e.h, "GET", "/api/v1/server", nil, withBearer(tok))
+	wantStatus(t, w, http.StatusForbidden)
+	wantError(t, w, apierr.CodePasswordChangeRequired)
+	wantStatus(t, e.webDo("GET", "/me", nil, withBearer(tok)), http.StatusOK)
 }

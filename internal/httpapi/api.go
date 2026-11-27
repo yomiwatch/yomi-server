@@ -368,6 +368,7 @@ func New(cfg Config) *API {
 	a.catalog.SetReader(cfg.ReadDB)
 	if cfg.Auth != nil {
 		cfg.Auth.SetCookieLookup(a.cookieDevice)
+		cfg.Auth.SetUserBearerLookup(a.appDevice)
 		cfg.Auth.SetCookieName(a.userCookieName)
 		cfg.Auth.SetBrowserEnd(a.deleteBrowserDevice)
 	}

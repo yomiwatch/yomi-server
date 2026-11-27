@@ -317,3 +317,38 @@ func TestBrowserSessionNeedsUserSession(t *testing.T) {
 		t.Fatal("browser device without a user session must be removed")
 	}
 }
+
+// A yu_ bearer goes to the user bearer lookup only, never to the cookie
+// lookup, and wins over a cookie.
+func TestRequireDeviceUserBearer(t *testing.T) {
+	s, _, _ := newTest(t)
+	s.SetCookieLookup(func(ctx context.Context, token string) (Device, error) {
+		return Device{ID: 1, Kind: "browser"}, nil
+	})
+	h := s.RequireDevice(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		d, _ := DeviceFromContext(r.Context())
+		fmt.Fprint(w, d.ID)
+	}))
+	req := func(cookie bool) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Header.Set("Authorization", "Bearer yu_app")
+		if cookie {
+			r.AddCookie(&http.Cookie{Name: SecureUserCookie, Value: "yu_web"})
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	if w := req(true); w.Code != http.StatusUnauthorized {
+		t.Fatalf("yu_ bearer without a bearer lookup: %d %s", w.Code, w.Body)
+	}
+	s.SetUserBearerLookup(func(ctx context.Context, token string) (Device, error) {
+		if token != "yu_app" {
+			return Device{}, ErrInvalidToken
+		}
+		return Device{ID: 2, Kind: "browser"}, nil
+	})
+	if w := req(true); w.Code != 200 || w.Body.String() != "2" {
+		t.Fatalf("yu_ bearer with a cookie: %d %q", w.Code, w.Body)
+	}
+}

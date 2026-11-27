@@ -132,9 +132,18 @@ func (s *Service) SetCookieLookup(f func(ctx context.Context, token string) (Dev
 	s.cookieLookup = f
 }
 
+// SetUserBearerLookup makes RequireDevice accept a user session token
+// (accounts.UserTokenPrefix) as bearer, the iOS app's: f returns the
+// device of that session, or ErrInvalidToken. Each kind of token works
+// through its own transport only, so f and the cookie lookup refuse each
+// other's sessions. Call it before serving.
+func (s *Service) SetUserBearerLookup(f func(ctx context.Context, token string) (Device, error)) {
+	s.userBearerLookup = f
+}
+
 // RequireDevice only lets through requests with a valid device token, a
-// valid user session token as bearer (the iOS app; looked up like the
-// cookie, see SetCookieLookup), or without any bearer token a valid user
+// valid app session token as bearer (the iOS app, see
+// SetUserBearerLookup), or without any bearer token a valid user
 // cookie, and puts the device in the context. A bearer token always wins
 // over the cookie. Against CSRF, a cookie request with a method other
 // than GET or HEAD must have Content-Type: application/json (415
@@ -143,17 +152,17 @@ func (s *Service) SetCookieLookup(f func(ctx context.Context, token string) (Dev
 // a browser send it.
 func (s *Service) RequireDevice(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		raw, ok := bearer(r)
+		raw, ok := Bearer(r)
 		if !ok {
 			s.requireCookieDevice(w, r, next)
 			return
 		}
 		if strings.HasPrefix(raw, accounts.UserTokenPrefix) {
-			if s.cookieLookup == nil {
+			if s.userBearerLookup == nil {
 				unauthorized(w)
 				return
 			}
-			d, err := s.cookieLookup(r.Context(), raw)
+			d, err := s.userBearerLookup(r.Context(), raw)
 			if err != nil {
 				fail(w, err)
 				return
@@ -203,7 +212,7 @@ func (s *Service) requireCookieDevice(w http.ResponseWriter, r *http.Request, ne
 // and then sends that session token, like a TV.
 func (s *Service) RequireSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		raw, ok := bearer(r)
+		raw, ok := Bearer(r)
 		if !ok || !strings.HasPrefix(raw, sessionPrefix) {
 			unauthorized(w)
 			return
@@ -323,7 +332,9 @@ func (s *Service) TouchDevice(id, seen int64) {
 	}
 }
 
-func bearer(r *http.Request) (string, bool) {
+// Bearer returns the request's bearer token (Authorization: Bearer ...);
+// false without one.
+func Bearer(r *http.Request) (string, bool) {
 	h := r.Header.Get("Authorization")
 	const p = "Bearer "
 	if len(h) <= len(p) || !strings.EqualFold(h[:len(p)], p) {

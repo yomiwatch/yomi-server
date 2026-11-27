@@ -40,12 +40,14 @@ func (a *API) userCookieName(r *http.Request) string {
 
 // originCheck answers 403 origin_mismatch to a change (any method but
 // GET, HEAD and OPTIONS) whose Origin header is missing or is not the
-// request's own (requestOrigin): on the admin API and the web API always,
-// elsewhere when it carries a user cookie. A browser shares
+// request's own (requestOrigin): every change under /admin/api and
+// /api/v1/web, bearer or not; elsewhere a change that carries a user
+// cookie. A browser shares
 // cookies across the ports of one name and counts the other ports as the
 // same site, so SameSite=Strict does not stop a page of another service
 // on this name (Unraid on 443 of the Connect name, say); its Origin
-// differs. Bearer-token requests without cookies (the TVs) are exempt.
+// differs. Outside /admin/api and /api/v1/web, bearer-token requests
+// without cookies (the TVs, the iOS app) are exempt.
 func (a *API) originCheck(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if originChecked(r) {
