@@ -959,6 +959,10 @@
   height: 40px;
 }
 
+.auth-brand .brand-text {
+  align-items: center;
+}
+
 .auth-brand .brand-sub {
   font-size: 14px;
 }
