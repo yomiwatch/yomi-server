@@ -8,6 +8,7 @@ import { Button } from "../ui/Button";
 import { ErrorText, failureText } from "../ui/ErrorText";
 import { Field } from "../ui/Field";
 import { clearTabProfile, InvalidLink, LinkShell, MIN_PASSWORD } from "./Invitation";
+import { appLink, showAppLinkHere } from "./openInApp";
 
 const isGone = (e: unknown) => e instanceof ApiError && e.code === "password_link_invalid";
 
@@ -65,6 +66,11 @@ export default function PasswordLink(): JSX.Element {
                 <header class="card-head">
                   <h1>{t("pwlink.title", { username: l().username })}</h1>
                 </header>
+                <Show when={showAppLinkHere()}>
+                  <a class="btn btn-outline open-in-app" href={appLink("password", location.origin, params.token)}>
+                    {t("links.openInApp")}
+                  </a>
+                </Show>
                 <form class="form" onSubmit={(e) => void submit(e)}>
                   <input type="text" class="link-hidden" autocomplete="username" value={l().username} readonly tabindex="-1" aria-hidden="true" />
                   <Field

@@ -369,6 +369,7 @@
   "pwlink.invalid": "This link no longer works. Ask for a new one.",
   "links.hint": "At least 10 characters.",
   "links.mismatch": "The two passwords do not match.",
+  "links.openInApp": "Open in the app",
   "install.title": "Put Yomi on your home screen",
   "install.body": "Then Yomi opens like an app and you do not have to remember the address.",
   "install.step1": "Tap at the bottom on",

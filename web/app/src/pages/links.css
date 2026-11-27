@@ -150,3 +150,9 @@
     background: var(--card);
   }
 }
+
+/* "Open in the app" (iPhone only): a full-width outline button above the form. */
+.open-in-app {
+  display: flex;
+  margin-bottom: 18px;
+}

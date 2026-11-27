@@ -369,6 +369,7 @@
   "pwlink.invalid": "Deze link werkt niet meer. Vraag om een nieuwe.",
   "links.hint": "Minimaal 10 tekens.",
   "links.mismatch": "De twee wachtwoorden komen niet overeen.",
+  "links.openInApp": "Openen in de app",
   "install.title": "Zet Yomi op je beginscherm",
   "install.body": "Dan open je Yomi als een app en hoef je het adres niet te onthouden.",
   "install.step1": "Tik onderin op",
