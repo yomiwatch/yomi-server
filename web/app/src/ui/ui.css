@@ -216,14 +216,17 @@ h1 {
 .logo-topbar {
   height: 28px;
 }
+/* The wordmark with the server's name under it. */
 .brand {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 12px;
+  gap: 6px;
 }
 .brand-text {
   display: flex;
   flex-direction: column;
+  align-items: center;
 }
 .brand-server {
   font-size: 14px;

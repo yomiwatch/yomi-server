@@ -74,14 +74,6 @@ export default function SignIn(): JSX.Element {
             {t("signin.submit")}
           </Button>
         </form>
-        <div class="aside">
-          <p>
-            <strong>{t("signin.invite.title")}</strong> {t("signin.invite.body")}
-          </p>
-          <p>
-            <strong>{t("signin.forgot.title")}</strong> {t("signin.forgot.body")}
-          </p>
-        </div>
       </main>
     </div>
   );
