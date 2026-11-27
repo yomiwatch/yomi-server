@@ -41,7 +41,7 @@ func (a *API) userCookieName(r *http.Request) string {
 // originCheck answers 403 origin_mismatch to a change (any method but
 // GET, HEAD and OPTIONS) whose Origin header is missing or is not the
 // request's own (requestOrigin): on the admin API and the web API always,
-// elsewhere when it carries the admin or a user cookie. A browser shares
+// elsewhere when it carries a user cookie. A browser shares
 // cookies across the ports of one name and counts the other ports as the
 // same site, so SameSite=Strict does not stop a page of another service
 // on this name (Unraid on 443 of the Connect name, say); its Origin
@@ -69,12 +69,11 @@ func originChecked(r *http.Request) bool {
 	return under(r.URL.Path, "/admin/api") || under(r.URL.Path, "/api/v1/web") || hasSessionCookie(r)
 }
 
-// hasSessionCookie reports whether r carries the admin cookie or a user
-// cookie (either name).
+// hasSessionCookie reports whether r carries a user cookie (either name).
 func hasSessionCookie(r *http.Request) bool {
 	for _, c := range r.Cookies() {
 		switch c.Name {
-		case adminCookie, auth.SecureUserCookie, auth.PlainUserCookie:
+		case auth.SecureUserCookie, auth.PlainUserCookie:
 			return true
 		}
 	}

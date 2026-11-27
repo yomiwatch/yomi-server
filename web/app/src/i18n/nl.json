@@ -43,6 +43,7 @@
   "errors.subtitle_not_found": "Ondertitels niet gevonden",
   "errors.subtitle_is_image": "Deze ondertitels kunnen niet los worden getoond",
   "errors.subtitle_conversion_failed": "Deze ondertitels konden niet worden geladen",
+  "errors.password_change_required": "Wijzig eerst je tijdelijke wachtwoord",
   "errors.user_unauthorized": "Je bent uitgelogd",
   "errors.invitation_invalid": "Die uitnodiging werkt niet",
   "errors.password_link_invalid": "Die link werkt niet",

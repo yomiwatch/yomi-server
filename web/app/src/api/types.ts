@@ -8,6 +8,10 @@ export interface WebUser {
   householdId: number;
   profileId: number | null;
   canManage: boolean;
+  /** Server administrator. */
+  isAdmin: boolean;
+  /** A temporary password must be changed first; until then only GET /web/me, PUT /web/me/password and sign-out work. */
+  mustChangePassword: boolean;
 }
 
 export interface Me {

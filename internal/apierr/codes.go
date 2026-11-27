@@ -12,17 +12,17 @@ const (
 	CodeInternal = "internal_error"
 	// CodeInvalidJSON (400): the request body is not valid JSON.
 	CodeInvalidJSON = "invalid_json"
-	// CodeRateLimited (429): too many attempts (from this address, for this username or by this administrator); try again later.
+	// CodeRateLimited (429): too many attempts (from this address, for this username or by this user); try again later.
 	CodeRateLimited = "rate_limited"
 	// CodeJSONRequired (415): a changing request without Content-Type: application/json (admin API; TV API requests signed in with the user cookie).
 	CodeJSONRequired = "json_required"
-	// CodeInvalidCredentials (401): incorrect username or password of an administrator or user (also the current password on a change).
+	// CodeInvalidCredentials (401): incorrect username or password (also the current password on a change).
 	CodeInvalidCredentials = "invalid_credentials"
 	// CodeInvalidUsername (400): a username has 2 to 32 characters a-z, 0-9, ".", "_" or "-".
 	CodeInvalidUsername = "invalid_username"
-	// CodeUsernameTaken (409): another administrator (or, for users, another user) already has this username.
+	// CodeUsernameTaken (409): another user already has this username.
 	CodeUsernameTaken = "username_taken"
-	// CodePasswordTooShort (400): a password has fewer than 8 (admins) or 10 (users) characters.
+	// CodePasswordTooShort (400): a password has fewer than 10 characters.
 	CodePasswordTooShort = "password_too_short"
 	// CodePasswordTooLong (400): a password is longer than 1024 bytes.
 	CodePasswordTooLong = "password_too_long"
@@ -49,7 +49,7 @@ const (
 	CodeInternetOff = "internet_off"
 	// CodeHTTPSRequired (403): a plain-http request from outside the home network (a router forward straight to the port); only https is served there, so passwords never cross the internet in the clear. In custom-URL mode a request on the custom URL's host is exempt: the user's proxy terminated TLS.
 	CodeHTTPSRequired = "https_required"
-	// CodeOriginMismatch (403): a change (a method other than GET, HEAD or OPTIONS) on the admin API or the web API, or with the admin or a user cookie, whose Origin header is missing or is not the request's own origin: a page of another site, or of another port or service on the same name, sent it.
+	// CodeOriginMismatch (403): a change (a method other than GET, HEAD or OPTIONS) on the admin API or the web API, or with a user cookie, whose Origin header is missing or is not the request's own origin: a page of another site, or of another port or service on the same name, sent it.
 	CodeOriginMismatch = "origin_mismatch"
 
 	// --- TV API: catalogue ---
@@ -114,6 +114,8 @@ const (
 	CodePasswordLinkInvalid = "password_link_invalid"
 	// CodeWrongAddress (403): the web app, the web API, the admin screen or the admin API on the Yomi Connect LAN name, which is for the TVs only.
 	CodeWrongAddress = "wrong_address"
+	// CodePasswordChangeRequired (403): the user must change the temporary password first (web API, admin API and the TV API with the user cookie).
+	CodePasswordChangeRequired = "password_change_required"
 
 	// --- web API: account and household ---
 
@@ -161,29 +163,19 @@ const (
 	CodeHostNotAllowed = "host_not_allowed"
 	// CodeAdminLANOnly (403): the admin screen only answers local addresses (home network, VPN); this client's address is public, or unknown (forwarded by a proxy that is not trusted, or by a trusted one without X-Forwarded-For).
 	CodeAdminLANOnly = "admin_lan_only"
-	// CodeAdminUnauthorized (401): not signed in as administrator.
+	// CodeAdminUnauthorized (401): not signed in (no valid user session on the admin API).
 	CodeAdminUnauthorized = "admin_unauthorized"
-	// CodePasswordUnchanged (400): the new password is the same as the current one.
-	CodePasswordUnchanged = "password_unchanged"
+	// CodeAdminRequired (403): signed in, but the user does not have the server administrator right.
+	CodeAdminRequired = "admin_required"
 	// CodeAlreadySetUp (409): the first administrator has already been created.
 	CodeAlreadySetUp = "already_set_up"
-	// CodeNotSetUp (409): sign-in before the first administrator has been created.
-	CodeNotSetUp = "not_set_up"
-	// CodePasswordChangeRequired (403): the administrator must change the temporary password first.
-	CodePasswordChangeRequired = "password_change_required"
 
-	// --- admin API: administrators and their sessions ---
+	// --- admin API: server administrators ---
 
-	// CodeAdminNotFound (404): the administrator does not exist.
-	CodeAdminNotFound = "admin_not_found"
-	// CodeCannotDeleteSelf (409): an administrator cannot delete their own account.
+	// CodeCannotDeleteSelf (409): you cannot delete your own account.
 	CodeCannotDeleteSelf = "cannot_delete_self"
-	// CodeCannotResetSelf (409): reset your own password with PUT /me/password instead.
-	CodeCannotResetSelf = "cannot_reset_self"
-	// CodeLastAdmin (409): the last administrator cannot be deleted.
+	// CodeLastAdmin (409): the last server administrator cannot be deleted or lose the right.
 	CodeLastAdmin = "last_admin"
-	// CodeAdminSessionNotFound (404): the sign-in session does not exist (or is not yours).
-	CodeAdminSessionNotFound = "admin_session_not_found"
 
 	// --- admin API: libraries and matching ---
 

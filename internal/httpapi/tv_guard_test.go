@@ -161,7 +161,7 @@ func TestServerInfoGivesURLs(t *testing.T) {
 }
 
 // The Connect LAN name is for the TVs only: the admin screen and its API
-// answer 403 wrong_address there too, also with a valid admin cookie.
+// answer 403 wrong_address there too, also with a valid administrator's user cookie.
 func TestAdminRefusedOnLANName(t *testing.T) {
 	e := newGuardEnv(t)
 	e.setupAdmin()

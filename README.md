@@ -231,7 +231,7 @@ URL's host (the IP address, or a name in `YOMI_ADMIN_HOSTS`).
 3. Open the admin screen in a browser on your home network: `http://<server-ip>:8098/admin/`
    (for example `http://192.168.1.10:8098/admin/`). On the first start it walks you through these steps:
    1. **Account:** give the server a name (the TV shows it) and create the first
-      administrator with a username and a password of at least 8 characters. Below that,
+      server administrator with a username and a password of at least 10 characters. Below that,
       *Language and region* holds the language of the admin screen (it switches right
       away), the language of titles and descriptions (see
       [Metadata language](#metadata-language)) and the age ratings (see
@@ -251,14 +251,16 @@ URL's host (the IP address, or a name in `YOMI_ADMIN_HOSTS`).
       6-character code it shows (see [Pairing](#pairing)), or choose *Do this later*.
 
    After that you land on the overview. In the menu on the left (behind the menu button on
-   a phone) you manage libraries, profiles and households, administrators, devices and
-   settings; *My account* changes your password and the language of the admin screen.
+   a phone) you manage libraries, profiles and households, users, devices and settings.
    Everything the admin screen does goes through the admin API (see
    [API overview](#api-overview)), which you can also use directly, for example with curl.
 
-   Administrators (who manage the server) and profiles (who watch on the TV) are separate:
-   a profile never gives access to the admin screen. Add more administrators under
-   *Administrators*; each gets a temporary password to change at the first sign-in.
+   There is one kind of account: the user. The first administrator is a user of the
+   default household (for the whole household, no profile) with the *server
+   administrator* right; it signs in like every user, on the web version's sign-in page
+   (`/web/login`), and that one session (the user cookie) also opens the admin screen. A
+   user without the right gets `403 admin_required` on the admin API, and a profile (who
+   watches on the TV) never gives access to it.
 4. The server scans at startup, then every 15 minutes, and whenever you start a scan on
    the *Libraries* page. After every scan new movies and series are looked up at TMDB.
 
@@ -271,10 +273,17 @@ folder names such as `Seizoen 1` are recognised too).
 
 ### Upgrading from an earlier version
 
-Earlier versions had one admin password and no usernames. After the upgrade that password
-still works: sign in with the username `admin` and your old password. You can then add
-your own account under Administrators (`POST /admins`), sign in with it and delete `admin`
-afterwards (`DELETE /admins/{id}`).
+Earlier versions had separate administrator accounts (and before that one admin
+password). **There is no upgrade path from administrator accounts:** the upgrade removes
+them with their sessions, and the server counts as not set up again until a user has the
+server administrator right. Open `http://<server-ip>:8098/admin/` and run the setup once
+more: it creates the new first administrator, a user of household 1 (or, when that
+household was deleted, the oldest one), with a password of at least 10 characters. Use a
+username no user has yet. Libraries, households, profiles, users and paired TVs stay as
+they were. Like a first setup it sets the server name and the language choices of the
+*Account* step (metadata language and age ratings); check them under *Settings*
+afterwards. Invitations made by an administrator account stay valid but no longer show
+who made them.
 
 Age ratings keep using the Dutch Kijkwijzer: the upgrade stores rating country `NL` (and
 metadata language `nl-NL`) for a server that has no choice stored; choose another country
@@ -285,22 +294,24 @@ background; ratings set by hand stay.
 
 ## Forgot your password?
 
-Upgraded from an earlier version with a single admin password? Your username is `admin`
-(see [Upgrading from an earlier version](#upgrading-from-an-earlier-version)).
-
-First ask another administrator: they can give you a new temporary password under
-*Administrators* (*New password*), and you then choose your own at your next sign-in.
+First ask a server administrator (or, for a user, the household's manager): they can
+give you a password link (`POST /users/{id}/password-link`) to choose a new password.
 
 If you are the only administrator (or none of them can sign in), open the console of the
 container in Unraid (Docker tab, click the container icon, **Console**) and run it there.
-It needs no extra flags or variables:
+It needs no extra flags or variables, and works for every user:
 
 ```sh
 yomi-server reset-password <username>
 ```
 
-It prints a new temporary password, which you must change at your next sign-in. It also
-signs that administrator out everywhere. The command works while the server is running.
+It prints a new temporary password and the address to sign in with it,
+`http://<server-ip>:8098/web/login` (the IP from `YOMI_ADVERTISE_IP`). Sign in there and
+choose your own password: until you do, that session can only show who you are
+(`GET /web/me`), change the password (`PUT /web/me/password`) and sign out; everything
+else, the admin screen included, answers `403 password_change_required`. It also signs
+that user out everywhere. Before the setup has made an administrator it only says to open
+`/admin/` and set the server up. The command works while the server is running.
 The command does not clear the sign-in lockout, which is kept in the running server. The
 lockout only applies to the address the failed attempts came from (10 per username within
 15 minutes): sign in from another device, wait 15 minutes or restart the container. Behind
@@ -728,7 +739,7 @@ segments and subtitles) contain a session key and are redacted. The container ha
 A request (admin or TV API) that takes longer than 500 ms is logged as `"msg":"slow
 request"` with its `route` (e.g. `GET /admin/api/v1/status`), `path`, `status` and `ms`;
 streams, subtitles and images are left out. Routes that are slow by design (setup, sign-in,
-password changes, new administrators, `POST /hardware/test`, starting playback, selecting a
+password changes, `POST /hardware/test`, starting playback, selecting a
 profile) are only logged beyond 10 s. `docker logs yomi-server 2>&1 | grep "slow request"`
 shows which page is slow.
 
@@ -756,13 +767,13 @@ translate `code`. The codes are stable (see [Error codes](#error-codes)).
 
 On the one port, a changing request (any method but `GET`, `HEAD` and `OPTIONS`) to the
 admin API (`/admin/api/...`) or the web API (`/api/v1/web/...`), and anywhere else one that
-carries the admin cookie `yomi_admin` or a user cookie, must have an `Origin` header equal to
+carries a user cookie (`__Host-yomi_user` or `yomi_user`), must have an `Origin` header equal to
 the request's own origin; a missing or other `Origin` gets `403 origin_mismatch`. The own
 origin is `https://<Host>` over TLS, the custom URL's origin on its host in custom-URL mode,
 and `http://<Host>` otherwise (`X-Forwarded-Proto` is never read). Scheme and host are
 compared without case, and `:80` (http) and `:443` (https) count as no port. Browsers send
 `Origin` with every such request; bearer-token requests without cookies (the TVs) are
-exempt. The admin cookie is `Secure` on a secure origin too.
+exempt. The user cookie is the only session cookie; the admin API uses it too.
 
 ### TV API (`/api/v1`, port 8098)
 
@@ -788,7 +799,13 @@ on the home network, where a browser refuses a `Secure` cookie) `yomi_user` (`Ht
 SameSite=Strict; Path=/`, no `Secure`). A request only counts the name of its own scheme; the
 other one means signed out. With `staySignedIn` it
 lasts 30 days, otherwise it is a browser-session cookie that the server forgets after
-12 h without use); the session token is never in a response body. Each sign-in makes a
+12 h without use); the session token is never in a response body. A server administrator
+signs in here too; the same cookie opens the admin API. While a user must still change a
+temporary password (after `yomi-server reset-password`, see
+[Forgot your password?](#forgot-your-password)), the cookie only works for `GET /web/me`,
+`PUT /web/me/password`, `POST /web/logout` and `GET /web/server`; every other request with
+it (web API, the TV API routes marked "device", admin API) answers
+`403 password_change_required`. Each sign-in makes a
 browser device in the user's household, locked to the user's profile when the user has
 one; it always follows the user's current household and profile (a browser device that
 disagrees is removed, and the request answers `401`). The cookie counts as that device on the routes marked "device" when there is no
@@ -824,8 +841,8 @@ the server's IP address for plain http.
 | `PUT /capabilities` | device | what the TV can play |
 | `POST /web/login` `{username, password, staySignedIn}` | – | → `{user}` and the cookie; ends the session the request's cookie had. Sign-in, accepting an invitation and using a password link each allow 5 attempts per address per minute (an IPv6 address counts per /64); a successful sign-in does not count. After 10 failed sign-ins for one username from one address within 15 minutes that address is locked out for that username, and after 50 from all addresses together every sign-in for it is, also with the right password, until the 15 minutes have passed (sessions that are already signed in keep working). Unknown usernames lock and answer the same way. **Errors:** `401 invalid_credentials` (also for an unknown username), `429 rate_limited` |
 | `POST /web/logout` | cookie | → `204`; deletes the session and its browser device (also `204` without a valid cookie) |
-| `GET /web/me` | cookie | → `{user, household: {id, name}, profile}`; `profile` is the user's profile (as in `GET /server`) or `null` for the whole household. **Errors:** `401 user_unauthorized` |
-| `GET /web/invitations/{token}` | – | → `{label, serverName, household, newHouseholdName, profile, invitedBy, expiresAt}`; `household` is `{name}` of an existing household or `null` when `newHouseholdName` is made on acceptance; `profile` `null` for the whole household; `invitedBy` the administrator or user who made it (`null` when gone). At most 30 per address per minute. **Errors:** `410 invitation_invalid`, `429 rate_limited` |
+| `GET /web/me` | cookie | → `{user, household: {id, name}, profile}`; `user` is `{id, username, householdId, profileId, canManage, createdAt, lastLoginAt, locked, isAdmin, mustChangePassword}` (`isAdmin`: server administrator; `mustChangePassword`: a temporary password must be changed first); `profile` is the user's profile (as in `GET /server`) or `null` for the whole household. **Errors:** `401 user_unauthorized` |
+| `GET /web/invitations/{token}` | – | → `{label, serverName, household, newHouseholdName, profile, invitedBy, expiresAt}`; `household` is `{name}` of an existing household or `null` when `newHouseholdName` is made on acceptance; `profile` `null` for the whole household; `invitedBy` the user who made it (`null` when gone or unknown). At most 30 per address per minute. **Errors:** `410 invitation_invalid`, `429 rate_limited` |
 | `POST /web/invitations/{token}/accept` `{username, password}` | – | → `201 {user}` and the cookie (browser session): makes the account (and the household) and signs in; a refusal leaves the invitation open. **Errors:** `410 invitation_invalid`, `400 invalid_username`, `400 password_too_short` (at least 10), `400 password_too_long`, `409 username_taken`, `429 rate_limited` |
 | `GET /web/password-links/{token}` | – | → `{username}`. At most 30 per address per minute. **Errors:** `410 password_link_invalid`, `429 rate_limited` |
 | `POST /web/password-links/{token}` `{password}` | – | → `{user}` and the cookie: sets the password, ends all the user's sessions and browser devices (their playback stops), and signs in anew. **Errors:** `410 password_link_invalid`, `400 password_too_short`, `400 password_too_long`, `429 rate_limited` |
@@ -958,41 +975,32 @@ the server choose a heavier step. They can be cleared in the admin API
 ### Admin API (`/admin/api/v1`)
 
 Only from the home network (from outside `403 admin_lan_only`, see [Ports](#ports)), and
-only with the session cookie you get after `setup` or `login`. While you
-still have to change a temporary password, every request except `GET /me`,
-`PUT /me/password`, `POST /logout` and `GET /setup` answers `403 password_change_required`. **Every** request except
-`GET` (so also `POST /hardware/test`, `POST /logout` and `DELETE`) must have
+only with the user cookie of a server administrator: the session of `POST /setup`, or of
+signing in at `POST /api/v1/web/login` (see [TV API](#tv-api-apiv1-port-8098); signing out,
+changing the password and the session list are there too). Without a valid session the
+admin API answers `401 admin_unauthorized`, for a user without the server administrator
+right `403 admin_required`, and while the user still has to change a temporary password
+`403 password_change_required` (change it with `PUT /api/v1/web/me/password`).
+**Every** request except `GET` (so also `POST /hardware/test` and `DELETE`) must have
 `Content-Type: application/json`, even without a body; otherwise `415`.
 
-Every route is listed once. Routes need the cookie session, except `GET /session`, `GET /setup`, `POST /setup`, `POST /login` and `GET /rating-systems` (static data the setup page shows before anyone is signed in).
-Routes marked (gated) also work while a temporary password must still be changed. Ids are numbers. Errors are `{error, code}`; the codes, with their status and meaning, are in
+Every route is listed once. Routes need a server administrator's session, except `GET /session`, `GET /setup`, `POST /setup` and `GET /rating-systems` (static data the setup page shows before anyone is signed in). Ids are numbers. Errors are `{error, code}`; the codes, with their status and meaning, are in
 [Error codes](#error-codes). Each row lists the errors specific to that route. These apply
 to every route and are not repeated: `403 host_not_allowed`, `403 admin_lan_only`, `403 https_required`, `403 internet_off`, `403 origin_mismatch` (see [Origin check](#origin-check)), `415 json_required` (a
 changing request without `Content-Type: application/json`), `401 admin_unauthorized` (no
-session; not for the open routes above), `403
-password_change_required` (except gated routes), `400 invalid_json` (a body that is not
+session), `403 admin_required` and `403 password_change_required` (not for the open routes
+above), `400 invalid_json` (a body that is not
 valid JSON), `404 not_found` (a malformed id in the path, or an unknown route) and `500
 internal_error`.
 
 | Request | Body | Response | Purpose |
 |---------|------|----------|---------|
-| `GET /session` | | `200 {setUp, onboardingDone, admin, mustChangePassword}` | everything the web UI needs at startup in one call: `setUp` and `onboardingDone` as in `GET /setup`; `admin` is the signed-in administrator as in `GET /me` (`null` without a valid session cookie; never `401`), `mustChangePassword` whether that administrator must still change a temporary password (`false` when not signed in) |
-| `GET /setup` | | `200 {setUp, onboardingDone}` | has the first administrator been created; `onboardingDone` is whether the web UI's first-run onboarding is finished (`false` after a fresh setup, `true` on an install upgraded from an earlier version) |
-| `POST /setup` | `{serverName, username, password, language?}` | `201 {admin}` | create the first administrator and the server name, once; signs in (stay signed in); `language` is the admin screen's language (`nl` or `en`; absent: the browser's `Accept-Language`) and sets the name of the default household ("Thuis" or "Home"); optional `metadataLanguage` (as in `PUT /settings`) and `ratingCountry` (a country of `GET /rating-systems`, case-insensitive) are stored as given, and when absent follow `language`: `nl` → `nl-NL` and `NL`, otherwise `en-US` and `US`; invalid values are refused before anything is created **Errors:** `409 already_set_up`, `400 invalid_server_name`, `400 invalid_metadata_language`, `400 invalid_rating_country`, `400 invalid_username`, `400 password_too_short`, `400 password_too_long`, `429 rate_limited` |
-| `POST /login` | `{username, password, staySignedIn}` | `200 {admin, mustChangePassword}` | sign in; with `staySignedIn` the cookie lasts 30 days, otherwise it is a browser-session cookie that the server forgets after 12 h without use **Errors:** `409 not_set_up`, `401 invalid_credentials` (also for an unknown username), `429 rate_limited` |
-| `POST /logout` (gated) | | `204` | end this session |
-| `GET /me` (gated) | | `200 {id, username, mustChangePassword, createdAt, lastLoginAt}` | who am I |
-| `PUT /me/password` (gated) | `{currentPassword, newPassword}` | `204` | change your password (the new one must differ); ends your other sessions; at most 5 wrong current passwords per 15 minutes **Errors:** `401 invalid_credentials` (the current password is wrong), `400 password_unchanged`, `400 password_too_short`, `400 password_too_long`, `429 rate_limited` |
-| `GET /me/sessions` | | `200 [{id, createdAt, lastSeenAt, userAgent, staySignedIn, current}]` | your sessions |
-| `DELETE /me/sessions/{id}` | | `204` | end one of your sessions **Errors:** `404 admin_session_not_found` (unknown or not yours) |
-| `DELETE /me/sessions?others=true` | | `204` | end all sessions except this one **Errors:** `404 not_found` without `others=true` |
-| `GET /admins` | | `200 [{id, username, createdAt, lastLoginAt, mustChangePassword, you}]` | administrators |
-| `POST /admins` | `{username}` | `201 {admin, temporaryPassword}` | add an administrator; the temporary password is shown only here and must be changed at the first sign-in **Errors:** `400 invalid_username`, `409 username_taken` |
-| `DELETE /admins/{id}` | | `204` | remove another administrator **Errors:** `404 admin_not_found`, `409 cannot_delete_self`, `409 last_admin` |
-| `POST /admins/{id}/reset-password` | | `200 {temporaryPassword}` | new temporary password for another administrator; ends that administrator's sessions **Errors:** `404 admin_not_found`, `409 cannot_reset_self` (use `PUT /me/password`) |
-| `GET /users` | | `200 {users: [{id, username, householdId, profileId, canManage, createdAt, lastLoginAt, locked}]}` | the users (watcher accounts), by household and name; `profileId` is `null` for a user of the whole household; `locked` is `true` while sign-ins are blocked after too many wrong passwords |
+| `GET /session` | | `200 {setUp, onboardingDone, user}` | everything the web UI needs at startup in one call: `setUp` and `onboardingDone` as in `GET /setup`; `user` is the signed-in user `{id, username, isAdmin, mustChangePassword}` (`null` without a valid user cookie; never `401`), also when that user is not a server administrator (`isAdmin: false`) or must still change a temporary password |
+| `GET /setup` | | `200 {setUp, onboardingDone}` | is the server set up, that is: does a user with the server administrator right exist; `onboardingDone` is whether the web UI's first-run onboarding is finished (`false` after a fresh setup, `true` on an install upgraded from an earlier version) |
+| `POST /setup` | `{serverName, username, password, language?}` | `201 {user}` (as in `GET /session`) | create the first server administrator (a user of household 1 for the whole household, password at least 10 characters) and the server name, once; signs in with the user cookie (stay signed in, a browser device in that household); `language` is the admin screen's language (`nl` or `en`; absent: the browser's `Accept-Language`) and sets the name of the default household ("Thuis" or "Home"); optional `metadataLanguage` (as in `PUT /settings`) and `ratingCountry` (a country of `GET /rating-systems`, case-insensitive) are stored as given, and when absent follow `language`: `nl` → `nl-NL` and `NL`, otherwise `en-US` and `US`; invalid values are refused before anything is created **Errors:** `409 already_set_up`, `400 invalid_server_name`, `400 invalid_metadata_language`, `400 invalid_rating_country`, `400 invalid_username`, `400 password_too_short`, `400 password_too_long`, `429 rate_limited` |
+| `GET /users` | | `200 {users: [{id, username, householdId, profileId, canManage, createdAt, lastLoginAt, locked, isAdmin, mustChangePassword}]}` | the users, by household and name; `profileId` is `null` for a user of the whole household; `locked` is `true` while sign-ins are blocked after too many wrong passwords; `isAdmin`: server administrator; `mustChangePassword`: a temporary password must be changed first |
 | `PUT /users/{id}` | `{householdId, profileId, canManage}` | `200` (the user) | set household, profile (`null`: the whole household) and manage right; `canManage` needs `profileId: null`; any change ends the user's sessions and browser devices, and their playback stops **Errors:** `404 not_found`, `404 household_not_found`, `404 profile_not_found`, `400 invalid_binding` (profile of another household, or `canManage` with a profile) |
-| `DELETE /users/{id}` | | `204` | remove a user with their sessions and browser devices (their playback stops) **Errors:** `404 not_found` |
+| `DELETE /users/{id}` | | `204` | remove a user with their sessions and browser devices (their playback stops) **Errors:** `404 not_found`, `409 last_admin` (the last server administrator) |
 | `POST /users/{id}/password-link` | | `200 {url, expiresAt}` | a single-use link (7 days) to set a new password, to pass on to the user; an earlier unused link stops working **Errors:** `404 not_found`, `409 address_not_set` |
 | `DELETE /users/{id}/sessions` | | `204` | sign the user out everywhere: their sessions and browser devices end, and their playback stops **Errors:** `404 not_found` |
 | `GET /invitations` | | `200 {invitations: [{id, label, householdId, newHouseholdName, libraryIds, profileId, canManage, createdAt, expiresAt, createdBy}]}` | the open invitations, newest first; `householdId` is `null` when accepting makes a new household (`newHouseholdName`, with `libraryIds`); `createdBy` is the name of who made it (`null` when that account is gone) |
@@ -1015,7 +1023,7 @@ internal_error`.
 | `GET /households` | | `200 [{id, name, profileCount, deviceCount, libraryIds}]` | households; `libraryIds` are the libraries the household's TVs and profiles can see |
 | `POST /households` | `{name, libraryIds?}` | `201 {id, name, libraryIds}` | add a household (name 1-40 characters); `libraryIds` absent: every library **Errors:** `400 invalid_household_name`, `404 library_not_found` |
 | `PUT /households/{id}` | `{name, libraryIds?}` | `200 {id, name, profileCount, deviceCount, libraryIds}` | rename a household; `libraryIds` (when present) replaces the libraries it can see (titles of other libraries disappear from its TVs and its playback stops) **Errors:** `404 household_not_found`, `400 invalid_household_name`, `404 library_not_found` |
-| `DELETE /households/{id}` | | `204` | remove a household without profiles or TVs; its pending pairing codes are dropped (users and invitations of the household go with it, and so do the users' browsers: their playback stops) **Errors:** `404 household_not_found`, `409 household_not_empty`, `409 last_household` |
+| `DELETE /households/{id}` | | `204` | remove a household without profiles or TVs; its pending pairing codes are dropped (users and invitations of the household go with it, and so do the users' browsers: their playback stops) **Errors:** `404 household_not_found`, `409 household_not_empty`, `409 last_household`, `409 last_admin` (no server administrator would be left) |
 | `GET /profiles` | | `200 [{id, name, color, hasPin, householdId, maxAge}]` | profiles |
 | `POST /profiles` | `{name, color?, householdId?, maxAge?, pin?}` | `201 {id, name, color, hasPin, householdId, maxAge}` | add a profile (optional `pin`: 4 digits); `color` is a colour key (default `amber`); `householdId` is required when there is more than one household (`400 household_required`); `maxAge` is an age of [Age ratings](#age-ratings) other than `0` and `18` (`6`, `7`, `8`, `9`, `10`, `12`, `13`, `14`, `15`, `16`, `17`) or `null` (no limit) **Errors:** `400 profile_name_required`, `400 invalid_profile_name`, `400 invalid_color`, `400 invalid_max_age`, `400 invalid_pin`, `400 household_required`, `404 household_not_found` |
 | `PUT /profiles/{id}` | `{name?, color?, householdId?, maxAge?}` | `204` | change a profile; absent fields stay; `maxAge: null` removes the limit; changing `householdId` signs the profile out on TVs of other households; playback that is no longer allowed stops **Errors:** `404 profile_not_found`, `400 invalid_profile_name`, `400 invalid_color`, `400 invalid_max_age`, `404 household_not_found`, `409 profile_has_dependents` (moving a profile that has a locked device or a tied user) |
@@ -1181,16 +1189,16 @@ Both APIs:
 | `not_found` | 404 | unknown route, or malformed id in the path |
 | `internal_error` | 500 | unexpected server error (details in the log) |
 | `invalid_json` | 400 | the request body is not valid JSON |
-| `rate_limited` | 429 | too many attempts (pairing request or exchange per address, admin setup or login per address (an IPv6 address counts per /64), claims at Yomi Connect, user sign-in, invitation acceptance or password link per address); try again in a minute. Also 10 failed sign-ins for one username (administrator or user) from one address within 15 minutes (other addresses can still sign in; for a user, 50 from all addresses together lock every address), and 5 wrong current passwords per administrator within 15 minutes (per user: within a minute; 10 wrong passwords of a signed-in user within 15 minutes also sign that session out). Also failed pairing exchanges from all addresses together (60 per minute) and opening invitations or password links (30 per address per minute) |
+| `rate_limited` | 429 | too many attempts (pairing request or exchange per address, admin setup per address (an IPv6 address counts per /64), claims at Yomi Connect, user sign-in, invitation acceptance or password link per address); try again in a minute. Also 10 failed sign-ins for one username from one address within 15 minutes (other addresses can still sign in; 50 from all addresses together lock every address), and 5 wrong current passwords per user within a minute (10 wrong passwords of a signed-in user within 15 minutes also sign that session out). Also failed pairing exchanges from all addresses together (60 per minute) and opening invitations or password links (30 per address per minute) |
 | `json_required` | 415 | a changing request without `Content-Type: application/json` (admin API; TV API requests with the user cookie) |
-| `invalid_credentials` | 401 | incorrect username or password (the same for an unknown username); for `PUT /me/password`: the current password is incorrect |
+| `invalid_credentials` | 401 | incorrect username or password (the same for an unknown username); for `PUT /web/me/password`: the current password is incorrect |
 | `invalid_username` | 400 | a username has 2 to 32 characters: `a-z`, `0-9`, `.`, `_` or `-` (upper case is lowered) |
-| `username_taken` | 409 | another administrator already has this username (users: another user; the two have separate names) |
-| `password_too_short` | 400 | the password has fewer than 8 (administrators) or 10 (users) characters |
+| `username_taken` | 409 | another user already has this username |
+| `password_too_short` | 400 | the password has fewer than 10 characters |
 | `password_too_long` | 400 | the password is longer than 1024 bytes |
 | `internet_off` | 403 | internet access is off (no address chosen yet, or Yomi Connect without *Reachable over the internet*), so the server only answers local addresses (loopback, private, link-local, 100.64.0.0/10); the client is outside the home network (see [Ports](#ports)) |
 | `https_required` | 403 | plain http from outside the home network (see [Ports](#ports)); use https. With an own address, requests on the custom URL's host are exempt (the proxy did the https) |
-| `origin_mismatch` | 403 | a changing request on the admin API or the web API, or with the admin or a user cookie, without an `Origin` header equal to the request's own origin (see [Origin check](#origin-check)): a page of another site, or of another port or service on the same name, sent it |
+| `origin_mismatch` | 403 | a changing request on the admin API or the web API, or with a user cookie, without an `Origin` header equal to the request's own origin (see [Origin check](#origin-check)): a page of another site, or of another port or service on the same name, sent it |
 
 TV API:
 
@@ -1230,6 +1238,7 @@ TV API:
 | `invitation_invalid` | 410 | the invitation is unknown, already used, revoked or expired |
 | `password_link_invalid` | 410 | the password link is unknown, already used or expired |
 | `wrong_address` | 403 | a web app page, the web API (`/api/v1/web/...`) or the admin screen and admin API on the Yomi Connect LAN name (`lanUrl` of `GET /server`), which is for the TVs only |
+| `password_change_required` | 403 | the user must change a temporary password first (`PUT /web/me/password`): the web API, the TV API with the user cookie and the admin API answer this to every other request with that cookie |
 
 Web API (`/api/v1/web/...`, besides `user_unauthorized`):
 
@@ -1260,16 +1269,11 @@ Admin API:
 |------|--------|---------|
 | `admin_lan_only` | 403 | the admin screen and the admin API only answer local addresses (loopback, private, link-local, 100.64.0.0/10 for Tailscale); the client is outside (see [Ports](#ports)): its address is public, or unknown (`X-Forwarded-For`/`Forwarded` from a proxy not in `YOMI_TRUSTED_PROXIES`, or a trusted proxy without a usable `X-Forwarded-For`), or with an own address the request is on the custom URL's host (through your proxy) |
 | `host_not_allowed` | 403 | unknown `Host` for a browser request: the admin screen, the web app, `/api/v1/web/...` or a request with a user cookie (DNS rebinding protection); use the server's IP address or `YOMI_ADMIN_HOSTS` |
-| `admin_unauthorized` | 401 | not signed in as administrator |
-| `password_unchanged` | 400 | the new password is the same as the current one |
+| `admin_unauthorized` | 401 | not signed in (no valid user cookie) |
+| `admin_required` | 403 | signed in, but the user does not have the server administrator right |
 | `already_set_up` | 409 | the first administrator has already been created |
-| `not_set_up` | 409 | sign-in before the first administrator has been created |
-| `password_change_required` | 403 | change your temporary password first (`PUT /me/password`) |
-| `admin_not_found` | 404 | the administrator does not exist |
 | `cannot_delete_self` | 409 | you cannot delete your own account |
-| `cannot_reset_self` | 409 | you cannot reset your own password; change it with `PUT /me/password` |
-| `last_admin` | 409 | the last administrator cannot be deleted |
-| `admin_session_not_found` | 404 | the sign-in session does not exist, or is not yours |
+| `last_admin` | 409 | the last server administrator cannot be deleted or lose the right, and the household that holds the last ones cannot be deleted |
 | `invalid_library_kind` | 400 | `kind` is not `movies` or `series` |
 | `path_not_absolute` | 400 | the library path is empty or not absolute |
 | `path_outside_media` | 400 | the library path is not inside the media folder (also after following symlinks) |

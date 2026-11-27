@@ -23,7 +23,7 @@ func TestAdminLoginIgnoresForwardedFor(t *testing.T) {
 	e := newEnv(t, func(c *Config) { c.CustomURL = "https://media.example.com" })
 	e.setupAdmin()
 	for i := range 6 {
-		w := e.do(e.h, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"),
+		w := e.do(e.h, "POST", "/admin/api/v1/setup", setupBody("secret-password"),
 			withRemote("127.0.0.1:1"), withHeader("X-Forwarded-For", "10.0.0."+strconv.Itoa(i)))
 		wantStatus(t, w, http.StatusForbidden)
 	}
@@ -295,8 +295,12 @@ func TestAdminHostCheck(t *testing.T) {
 			t.Errorf("Host %q: status %d, want %d", host, w.Code, code)
 		}
 	}
-	// Setup and login are covered too.
-	w := e.do(e.h, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"),
+	// Setup and the sign-in are covered too.
+	w := e.do(e.h, "POST", "/admin/api/v1/setup", setupBody("secret-password"),
+		func(r *http.Request) { r.Host = "evil.example" })
+	wantStatus(t, w, http.StatusForbidden)
+	wantError(t, w, "host_not_allowed")
+	w = e.do(e.h, "POST", "/api/v1/web/login", loginBody("admin", "secret-password"),
 		func(r *http.Request) { r.Host = "evil.example" })
 	wantStatus(t, w, http.StatusForbidden)
 	wantError(t, w, "host_not_allowed")
@@ -321,16 +325,16 @@ func TestAdminLockoutDoesNotBlockOtherAddresses(t *testing.T) {
 	attacker := withRemote("192.168.2.66:1")
 	// Ten wrong passwords from one address (within the per-address limit).
 	for i := range 10 {
-		w := e.do(e.h, "POST", "/admin/api/v1/login", loginBody("admin", "wrong-wrong-wrong"), attacker)
+		w := e.do(e.h, "POST", "/api/v1/web/login", loginBody("admin", "wrong-wrong-wrong"), attacker)
 		wantStatus(t, w, http.StatusUnauthorized)
 		if i%5 == 4 {
 			e.clock.add(time.Minute)
 		}
 	}
-	w := e.do(e.h, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"), attacker)
+	w := e.do(e.h, "POST", "/api/v1/web/login", loginBody("admin", "secret-password"), attacker)
 	wantStatus(t, w, http.StatusTooManyRequests)
 	// The owner, from another address, still signs in.
-	w = e.do(e.h, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"), withRemote("192.168.2.10:1"))
+	w = e.do(e.h, "POST", "/api/v1/web/login", loginBody("admin", "secret-password"), withRemote("192.168.2.10:1"))
 	wantStatus(t, w, http.StatusOK)
 }
 
@@ -339,14 +343,14 @@ func TestAdminLoginLimitPerIPv6Network(t *testing.T) {
 	e.setupAdmin()
 	// Every attempt from another address in the same /64.
 	for i := range 5 {
-		w := e.do(e.h, "POST", "/admin/api/v1/login", loginBody("admin", "wrong-wrong-wrong"),
+		w := e.do(e.h, "POST", "/api/v1/web/login", loginBody("admin", "wrong-wrong-wrong"),
 			withRemote("[fd00:1:2:3::"+strconv.Itoa(i+1)+"]:1"))
 		wantStatus(t, w, http.StatusUnauthorized)
 	}
-	w := e.do(e.h, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"), withRemote("[fd00:1:2:3::99]:1"))
+	w := e.do(e.h, "POST", "/api/v1/web/login", loginBody("admin", "secret-password"), withRemote("[fd00:1:2:3::99]:1"))
 	wantStatus(t, w, http.StatusTooManyRequests)
 	// Another /64 is another client.
-	w = e.do(e.h, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"), withRemote("[fd00:1:2:4::1]:1"))
+	w = e.do(e.h, "POST", "/api/v1/web/login", loginBody("admin", "secret-password"), withRemote("[fd00:1:2:4::1]:1"))
 	wantStatus(t, w, http.StatusOK)
 }
 

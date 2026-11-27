@@ -96,7 +96,7 @@ beforeEach(() => {
     { id: 3, kind: "series", path: "/media/series", itemCount: 38, scanning: true, progress: 0.64, lastScanAt: null, lastScanResult: null },
   ];
   routes = {
-    "GET /session": () => [200, { setUp: true, onboardingDone: true, admin: { id: 1, username: "jesse", mustChangePassword: false, createdAt: "2026-01-02T10:00:00Z", lastLoginAt: null }, mustChangePassword: false }],
+    "GET /session": () => [200, { setUp: true, onboardingDone: true, user: { id: 1, username: "jesse", isAdmin: true, mustChangePassword: false } }],
     "GET /settings": () => [200, { serverName: "Home server", customUrl: "", onboardingDone: true }],
     "GET /status": () => [200, idle],
     "GET /libraries": () => [200, libraries],

@@ -192,7 +192,7 @@ func TestAdminDeviceFailures(t *testing.T) {
 	p := e.play(sesTok, item, 0)
 	wantStatus(t, e.do(e.h, "POST", "/api/v1/play/"+p.SessionID+"/failed", map[string]string{"stage": "audio"}, withBearer(sesTok)), http.StatusNoContent)
 	var devID int64
-	if err := e.db.QueryRow(`SELECT id FROM devices`).Scan(&devID); err != nil {
+	if err := e.db.QueryRow(`SELECT id FROM devices WHERE kind = 'tv'`).Scan(&devID); err != nil {
 		t.Fatal(err)
 	}
 	path := "/devices/" + itoa(devID) + "/failures"
@@ -215,7 +215,7 @@ func TestAdminDeviceFailures(t *testing.T) {
 	}
 	wantStatus(t, e.adminDo("GET", "/devices/999/failures", nil), http.StatusNotFound)
 	wantStatus(t, e.adminDo("DELETE", "/devices/999/failures", nil), http.StatusNotFound)
-	// No access without the admin cookie.
+	// No access without the administrator's user cookie.
 	wantStatus(t, e.do(e.h, "GET", "/admin/api/v1"+path, nil), http.StatusUnauthorized)
 }
 
@@ -326,7 +326,7 @@ func TestAdminDevicesFailureSummary(t *testing.T) {
 	e.pair("Living room")
 	e.pair("Bedroom")
 	var first, second int64
-	if err := e.db.QueryRow(`SELECT MIN(id), MAX(id) FROM devices`).Scan(&first, &second); err != nil {
+	if err := e.db.QueryRow(`SELECT MIN(id), MAX(id) FROM devices WHERE kind = 'tv'`).Scan(&first, &second); err != nil {
 		t.Fatal(err)
 	}
 	for _, q := range []struct {

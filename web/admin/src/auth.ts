@@ -8,10 +8,10 @@ import { resetRatings } from "./ratings";
 import { forgetQueries } from "./queries";
 import { forgetSettings, loadSettings } from "./settings";
 import { ensureStatus, latestStatus, resetStatus } from "./status";
-import type { Admin, LoginResponse, SessionState, SetupResponse } from "./api/types";
+import type { LoginResponse, SessionState, SessionUser, SetupResponse, Time } from "./api/types";
 
-/** GET /me */
-export type Me = Admin;
+/** The signed-in user (GET /session); `createdAt` only where the server sent it. */
+export type Me = SessionUser & { createdAt?: Time };
 
 export type AuthState =
   | { status: "loading" }
@@ -192,7 +192,8 @@ onAuthError(handleAuthError);
 
 /**
  * Finds out the state from the server in one call, GET /session: not set
- * up → "setup", no admin (or 401) → signedOut, else signedIn or mustChange.
+ * up → "setup", no user, a user without the administrator right (or 401)
+ * → signedOut, else signedIn or mustChange.
  * Any other failure stays "loading" with `loadError` set (the screen offers
  * a retry).
  */
@@ -211,9 +212,9 @@ export async function refreshAuth(): Promise<void> {
     return;
   }
   if (!s.setUp) setAuth({ status: "setup" });
-  else if (!s.admin) setAuth({ status: "signedOut" });
-  else if (s.mustChangePassword || s.admin.mustChangePassword) setAuth({ status: "mustChange", me: s.admin });
-  else setAuth({ status: "signedIn", me: s.admin, onboardingDone: s.onboardingDone });
+  else if (!s.user || !s.user.isAdmin) setAuth({ status: "signedOut" });
+  else if (s.user.mustChangePassword) setAuth({ status: "mustChange", me: s.user });
+  else setAuth({ status: "signedIn", me: s.user, onboardingDone: s.onboardingDone });
 }
 
 /** After signing in or the forced change: GET /session for whether onboarding is done. */
@@ -227,12 +228,13 @@ async function enterSignedIn(me: Me): Promise<void> {
 export async function signIn(username: string, password: string, stay: boolean): Promise<void> {
   const res = await api<LoginResponse>("POST", "/login", { username, password, staySignedIn: stay });
   setSetupTaken(false);
+  const me: Me = { ...res.admin, isAdmin: true };
   if (res.mustChangePassword) {
     signedOutOnPurpose = false;
-    setAuth({ status: "mustChange", me: res.admin });
+    setAuth({ status: "mustChange", me });
     return;
   }
-  await enterSignedIn(res.admin);
+  await enterSignedIn(me);
 }
 
 /** POST /logout, then signedOut (also when the call fails: the user wants out). */
@@ -275,7 +277,7 @@ export async function completeSetup(serverName: string, username: string, passwo
     throw e;
   }
   signedOutOnPurpose = false;
-  setAuth({ status: "signedIn", me: res.admin, onboardingDone: false });
+  setAuth({ status: "signedIn", me: res.user, onboardingDone: false });
 }
 
 /**

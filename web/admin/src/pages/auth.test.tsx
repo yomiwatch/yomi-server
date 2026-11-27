@@ -6,7 +6,7 @@ import { forgetServerInfo, safeAppPath } from "../auth";
 import { resetPageFocus } from "../components/page";
 import { setLang } from "../i18n";
 import { refreshStatus } from "../status";
-import type { Admin, Session, SessionState } from "../api/types";
+import type { Admin, Session, SessionState, SessionUser } from "../api/types";
 
 type Reply = [number, unknown?];
 type Call = { method: string; path: string; body: unknown };
@@ -22,6 +22,9 @@ const me: Admin = {
   lastLoginAt: "2026-11-20T10:00:00Z",
 };
 
+/** `me` as GET /session and POST /setup give it. */
+const sessionUser: SessionUser = { id: 1, username: "jesse", isAdmin: true, mustChangePassword: false };
+
 const sessions: Session[] = [
   { id: 7, createdAt: "2026-11-01T10:00:00Z", lastSeenAt: "2026-11-23T10:00:00Z", userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36", staySignedIn: true, current: true },
   { id: 8, createdAt: "2026-10-01T10:00:00Z", lastSeenAt: "2026-11-02T10:00:00Z", userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1", staySignedIn: false, current: false },
@@ -31,12 +34,12 @@ const unauthorized: Reply = [401, { error: "not signed in", code: "admin_unautho
 
 /** A GET /session answer: set up, onboarding done, signed in as `me` unless overridden. */
 function session(over: Partial<SessionState> = {}): Reply {
-  const s: SessionState = { setUp: true, onboardingDone: true, admin: me, mustChangePassword: false, ...over };
+  const s: SessionState = { setUp: true, onboardingDone: true, user: sessionUser, ...over };
   return [200, s];
 }
 
-const signedOutSession = () => session({ admin: null });
-const freshServer = () => session({ setUp: false, onboardingDone: false, admin: null });
+const signedOutSession = () => session({ user: null });
+const freshServer = () => session({ setUp: false, onboardingDone: false, user: null });
 
 /** A signed-in server with onboarding done; override routes per test. */
 function signedInRoutes(): Record<string, (body: unknown) => Reply> {
@@ -148,7 +151,7 @@ describe("first start", () => {
   it("shows the setup screen on a fresh server and creates the account", async () => {
     routes = {
       "GET /session": freshServer,
-      "POST /setup": () => [201, { admin: me }],
+      "POST /setup": () => [201, { user: sessionUser }],
     };
     const user = start("/admin/");
     expect(await screen.findByRole("heading", { name: "Welcome to Yomi" })).toBeTruthy();
@@ -156,8 +159,8 @@ describe("first start", () => {
     const name = screen.getByLabelText("Server name") as HTMLInputElement;
     expect(name.value).toBe("Yomi");
     await user.type(screen.getByLabelText("Username"), "jesse");
-    await user.type(screen.getByLabelText("Password"), "secret123");
-    await user.type(screen.getByLabelText("Repeat password"), "secret123");
+    await user.type(screen.getByLabelText("Password"), "secret1234");
+    await user.type(screen.getByLabelText("Repeat password"), "secret1234");
     await user.click(screen.getByRole("button", { name: "Create account and continue" }));
     await at("/admin/setup/library");
     // Without rating systems (GET /rating-systems failed) the server
@@ -165,7 +168,7 @@ describe("first start", () => {
     expect(called("POST", "/setup")[0].body).toEqual({
       serverName: "Yomi",
       username: "jesse",
-      password: "secret123",
+      password: "secret1234",
       language: "en",
       metadataLanguage: "en-US",
     });
@@ -178,8 +181,8 @@ describe("first start", () => {
 
     async function fill(user: ReturnType<typeof userEvent.setup>) {
       await user.type(screen.getByLabelText(/Username|Gebruikersnaam/), "jesse");
-      await user.type(screen.getByLabelText(/^(Password|Wachtwoord)$/), "secret123");
-      await user.type(screen.getByLabelText(/Repeat password|Herhaal wachtwoord/), "secret123");
+      await user.type(screen.getByLabelText(/^(Password|Wachtwoord)$/), "secret1234");
+      await user.type(screen.getByLabelText(/Repeat password|Herhaal wachtwoord/), "secret1234");
     }
 
     it("is prefilled from the browser and sent along", async () => {
@@ -187,7 +190,7 @@ describe("first start", () => {
       routes = {
         "GET /session": freshServer,
         "GET /rating-systems": () => [200, ratingSystems],
-        "POST /setup": () => [201, { admin: me }],
+        "POST /setup": () => [201, { user: sessionUser }],
       };
       const user = start("/admin/setup");
       const region = await screen.findByRole("group", { name: "Language and region" });
@@ -202,7 +205,7 @@ describe("first start", () => {
       expect(called("POST", "/setup")[0].body).toEqual({
         serverName: "Yomi",
         username: "jesse",
-        password: "secret123",
+        password: "secret1234",
         language: "en",
         metadataLanguage: "de-DE",
         ratingCountry: "DE",
@@ -214,7 +217,7 @@ describe("first start", () => {
       routes = {
         "GET /session": freshServer,
         "GET /rating-systems": () => [200, ratingSystems],
-        "POST /setup": () => [201, { admin: me }],
+        "POST /setup": () => [201, { user: sessionUser }],
       };
       const user = start("/admin/setup");
       const region = await screen.findByRole("group", { name: "Language and region" });
@@ -234,7 +237,7 @@ describe("first start", () => {
       routes = {
         "GET /session": freshServer,
         "GET /rating-systems": () => [200, ratingSystems],
-        "POST /setup": () => [201, { admin: me }],
+        "POST /setup": () => [201, { user: sessionUser }],
       };
       const user = start("/admin/setup");
       const region = await screen.findByRole("group", { name: "Language and region" });
@@ -274,9 +277,9 @@ describe("first start", () => {
     await user.type(screen.getByLabelText("Password"), "short");
     await user.type(screen.getByLabelText("Repeat password"), "short");
     await user.click(screen.getByRole("button", { name: "Create account and continue" }));
-    expect(await screen.findByText("A password needs at least 8 characters.")).toBeTruthy();
+    expect(await screen.findByText("A password needs at least 10 characters.")).toBeTruthy();
     await user.clear(screen.getByLabelText("Password"));
-    await user.type(screen.getByLabelText("Password"), "secret123");
+    await user.type(screen.getByLabelText("Password"), "secret1234");
     await user.click(screen.getByRole("button", { name: "Create account and continue" }));
     expect(await screen.findByText("The passwords don't match.")).toBeTruthy();
     expect(called("POST", "/setup")).toHaveLength(0);
@@ -290,8 +293,8 @@ describe("first start", () => {
     const user = start("/admin/setup");
     await screen.findByRole("heading", { name: "Welcome to Yomi" });
     await user.type(screen.getByLabelText("Username"), "J!");
-    await user.type(screen.getByLabelText("Password"), "secret123");
-    await user.type(screen.getByLabelText("Repeat password"), "secret123");
+    await user.type(screen.getByLabelText("Password"), "secret1234");
+    await user.type(screen.getByLabelText("Repeat password"), "secret1234");
     await user.click(screen.getByRole("button", { name: "Create account and continue" }));
     expect(await screen.findByText(/A username has 2 to 32 characters/)).toBeTruthy();
     expect((screen.getByLabelText("Username") as HTMLInputElement).value).toBe("J!");
@@ -309,8 +312,8 @@ describe("first start", () => {
     expect(slot.classList.contains("field-error")).toBe(true);
     expect(slot.textContent).toBe("");
     await user.type(screen.getByLabelText("Username"), "jesse");
-    await user.type(screen.getByLabelText("Password"), "secret123");
-    await user.type(screen.getByLabelText("Repeat password"), "secret123");
+    await user.type(screen.getByLabelText("Password"), "secret1234");
+    await user.type(screen.getByLabelText("Repeat password"), "secret1234");
     await user.click(submit);
     await waitFor(() => expect(within(slot).getByRole("alert")).toBeTruthy());
     expect(submit.previousElementSibling).toBe(slot);
@@ -334,8 +337,8 @@ describe("first start", () => {
     const user = start("/admin/setup");
     await screen.findByRole("heading", { name: "Welcome to Yomi" });
     await user.type(screen.getByLabelText("Username"), "jesse");
-    await user.type(screen.getByLabelText("Password"), "secret123");
-    await user.type(screen.getByLabelText("Repeat password"), "secret123");
+    await user.type(screen.getByLabelText("Password"), "secret1234");
+    await user.type(screen.getByLabelText("Repeat password"), "secret1234");
     await user.click(screen.getByRole("button", { name: "Create account and continue" }));
     await at("/admin/signin");
     expect(await screen.findByText("This server has already been set up. Sign in instead.")).toBeTruthy();
@@ -356,10 +359,10 @@ describe("sign-in", () => {
     expect(stay.checked).toBe(true);
     routes["GET /session"] = () => session();
     await user.type(screen.getByLabelText("Username"), "jesse");
-    await user.type(screen.getByLabelText("Password"), "secret123");
+    await user.type(screen.getByLabelText("Password"), "secret1234");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
     await at("/admin/libraries");
-    expect(called("POST", "/login")[0].body).toEqual({ username: "jesse", password: "secret123", staySignedIn: true });
+    expect(called("POST", "/login")[0].body).toEqual({ username: "jesse", password: "secret1234", staySignedIn: true });
     const heading = await screen.findByRole("heading", { level: 1, name: "Libraries" });
     // A client-side page change: focus on the new page's heading, title updated.
     await waitFor(() => expect(document.activeElement).toBe(heading));
@@ -389,7 +392,7 @@ describe("sign-in", () => {
     const user = start("/admin/signin");
     await screen.findByRole("heading", { name: "Sign in" });
     await user.type(screen.getByLabelText("Username"), "jesse");
-    await user.type(screen.getByLabelText("Password"), "secret123");
+    await user.type(screen.getByLabelText("Password"), "secret1234");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
     expect(await screen.findByText("Too many attempts. Wait a while and try again.")).toBeTruthy();
   });
@@ -412,7 +415,7 @@ describe("sign-in", () => {
 describe("forced password change", () => {
   it("goes to /password and back to the previous page after the change", async () => {
     let changed = false;
-    routes["GET /session"] = () => session({ admin: { ...me, mustChangePassword: !changed }, mustChangePassword: !changed });
+    routes["GET /session"] = () => session({ user: { ...sessionUser, mustChangePassword: !changed } });
     routes["PUT /me/password"] = () => {
       changed = true;
       return [204];
@@ -421,11 +424,11 @@ describe("forced password change", () => {
     expect(await screen.findByRole("heading", { name: "Choose a new password" })).toBeTruthy();
     await at("/admin/password");
     await user.type(screen.getByLabelText("Temporary password"), "temp-pass");
-    await user.type(screen.getByLabelText("New password"), "secret123");
-    await user.type(screen.getByLabelText("Repeat new password"), "secret123");
+    await user.type(screen.getByLabelText("New password"), "secret1234");
+    await user.type(screen.getByLabelText("Repeat new password"), "secret1234");
     await user.click(screen.getByRole("button", { name: "Change password" }));
     await at("/admin/devices");
-    expect(called("PUT", "/me/password")[0].body).toEqual({ currentPassword: "temp-pass", newPassword: "secret123" });
+    expect(called("PUT", "/me/password")[0].body).toEqual({ currentPassword: "temp-pass", newPassword: "secret1234" });
     expect(await screen.findByRole("heading", { name: "Devices" })).toBeTruthy();
   });
 
@@ -435,7 +438,7 @@ describe("forced password change", () => {
     routes["GET /session"] = () =>
       failSetup-- > 0
         ? [503, { error: "down", code: "internal_error" }]
-        : session({ admin: { ...me, mustChangePassword: !changed }, mustChangePassword: !changed });
+        : session({ user: { ...sessionUser, mustChangePassword: !changed } });
     routes["PUT /me/password"] = () => {
       changed = true;
       failSetup = 1;
@@ -444,8 +447,8 @@ describe("forced password change", () => {
     const user = start("/admin/devices");
     await screen.findByRole("heading", { name: "Choose a new password" });
     await user.type(screen.getByLabelText("Temporary password"), "temp-pass");
-    await user.type(screen.getByLabelText("New password"), "secret123");
-    await user.type(screen.getByLabelText("Repeat new password"), "secret123");
+    await user.type(screen.getByLabelText("New password"), "secret1234");
+    await user.type(screen.getByLabelText("Repeat new password"), "secret1234");
     await user.click(screen.getByRole("button", { name: "Change password" }));
     await at("/admin/devices");
     expect(await screen.findByRole("heading", { name: "Devices" })).toBeTruthy();
@@ -469,7 +472,7 @@ describe("session expiry", () => {
     await at("/admin/signin");
     routes["GET /me/sessions"] = () => [200, sessions];
     await user.type(screen.getByLabelText("Username"), "jesse");
-    await user.type(screen.getByLabelText("Password"), "secret123");
+    await user.type(screen.getByLabelText("Password"), "secret1234");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
     await at("/admin/account");
     expect(await screen.findByRole("heading", { name: "My account" })).toBeTruthy();
@@ -594,13 +597,13 @@ describe("my account", () => {
     const user = start("/admin/account");
     await screen.findByRole("heading", { name: "My account" });
     await user.type(screen.getByLabelText("Current password"), "oldpass12");
-    await user.type(screen.getByLabelText("New password"), "secret123");
+    await user.type(screen.getByLabelText("New password"), "secret1234");
     await user.type(screen.getByLabelText("Repeat new password"), "secret124");
     await user.click(screen.getByRole("button", { name: "Change password" }));
     expect(await screen.findByText("The passwords don't match.")).toBeTruthy();
     expect(called("PUT", "/me/password")).toHaveLength(0);
     await user.clear(screen.getByLabelText("Repeat new password"));
-    await user.type(screen.getByLabelText("Repeat new password"), "secret123");
+    await user.type(screen.getByLabelText("Repeat new password"), "secret1234");
     await user.click(screen.getByRole("button", { name: "Change password" }));
     expect(await screen.findByText("The current password is wrong.")).toBeTruthy();
     expect(window.location.pathname).toBe("/admin/account");

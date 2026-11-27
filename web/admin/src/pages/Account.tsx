@@ -105,7 +105,7 @@ export default function Account() {
 
   const createdAt = () => {
     const s = auth();
-    return s.status === "signedIn" ? formatDate(s.me.createdAt, false) : "";
+    return s.status === "signedIn" && s.me.createdAt ? formatDate(s.me.createdAt, false) : "";
   };
 
   return (

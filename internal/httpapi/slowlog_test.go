@@ -98,7 +98,7 @@ func TestExpectedSlowRoutesHaveTheirOwnThreshold(t *testing.T) {
 	for _, m := range slowLines(&logs) {
 		routes[m["route"].(string)] = true
 	}
-	if routes["POST /admin/api/v1/login"] || routes["POST /admin/api/v1/hardware/test"] {
+	if routes["POST /api/v1/web/login"] || routes["POST /admin/api/v1/hardware/test"] {
 		t.Fatalf("expected-slow route logged below its threshold: %v", routes)
 	}
 	if !routes["GET /admin/api/v1/status"] {
@@ -109,7 +109,7 @@ func TestExpectedSlowRoutesHaveTheirOwnThreshold(t *testing.T) {
 	e.login("admin", "secret-password", false)
 	found := false
 	for _, m := range slowLines(&logs) {
-		found = found || m["route"] == "POST /admin/api/v1/login"
+		found = found || m["route"] == "POST /api/v1/web/login"
 	}
 	if !found {
 		t.Fatal("login beyond its own threshold not logged")

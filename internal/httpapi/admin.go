@@ -8,60 +8,39 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"time"
 	"unicode/utf8"
 
-	"github.com/yomiwatch/yomi-server/internal/admins"
 	"github.com/yomiwatch/yomi-server/internal/adminui"
 	"github.com/yomiwatch/yomi-server/internal/apierr"
 	"github.com/yomiwatch/yomi-server/internal/auth"
 	"github.com/yomiwatch/yomi-server/internal/tmdb"
+	"github.com/yomiwatch/yomi-server/internal/users"
 )
 
 const (
-	loginLimit     = 5                // attempts per IP per minute
-	setupLimit     = 5                // attempts per IP per minute
-	passwordLimit  = 5                // wrong current passwords per admin ...
-	passwordWindow = 15 * time.Minute // ... within this window
+	setupLimit    = 5 // attempts per IP per minute
+	passwordLimit = 5 // wrong current passwords per user per minute (web_account.go)
 
-	adminCookie     = "yomi_admin"
-	adminCookiePath = "/admin"
 	maxUserAgentLen = 256 // bytes of the User-Agent kept with a session
 )
 
 // adminHandler serves the admin API (/admin/api/v1/...) and the web UI
-// (/admin/, see package adminui). Only its own session cookie gives
-// access; device and session tokens of the TV (even of an admin profile)
-// are never accepted. No CORS headers. Against CSRF: SameSite=Strict, and
-// every changing request must have Content-Type: application/json (a form
-// on another site cannot send that without a preflight). Handler puts the
-// Host check (DNS rebinding) and the admin gate (only from the home
-// network) in front of it.
+// (/admin/, see package adminui). Only the user cookie of a server
+// administrator gives access (requireAdmin); device and session tokens of
+// the TV are never accepted. No CORS headers. Against CSRF: SameSite=Strict,
+// the Origin check (originCheck) and every changing request must have
+// Content-Type: application/json (a form on another site cannot send that
+// without a preflight). Handler puts the Host check (DNS rebinding) and
+// the admin gate (only from the home network) in front of it.
 func (a *API) adminHandler() http.Handler {
 	mux := http.NewServeMux()
 	open := func(h http.HandlerFunc) http.Handler { return h }
-	// auth: signed in, and no password change pending.
-	auth := func(h http.HandlerFunc) http.Handler { return a.requireAdmin(false, h) }
-	// gated: signed in, also while the password must still be changed.
-	gated := func(h http.HandlerFunc) http.Handler { return a.requireAdmin(true, h) }
+	auth := func(h http.HandlerFunc) http.Handler { return a.requireAdmin(h) }
 	const p = "/admin/api/v1"
 
 	mux.Handle("GET "+p+"/session", open(a.session))
 	mux.Handle("GET "+p+"/setup", open(a.setupStatus))
 	mux.Handle("POST "+p+"/setup", open(a.setup))
-	mux.Handle("POST "+p+"/login", open(a.login))
-	mux.Handle("POST "+p+"/logout", gated(a.logout))
-
-	mux.Handle("GET "+p+"/me", gated(a.getMe))
-	mux.Handle("PUT "+p+"/me/password", gated(a.changeMyPassword))
-	mux.Handle("GET "+p+"/me/sessions", auth(a.listMySessions))
-	mux.Handle("DELETE "+p+"/me/sessions", auth(a.revokeMySessions))
-	mux.Handle("DELETE "+p+"/me/sessions/{id}", auth(a.revokeMySession))
-
-	mux.Handle("GET "+p+"/admins", auth(a.listAdmins))
-	mux.Handle("POST "+p+"/admins", auth(a.createAdmin))
-	mux.Handle("DELETE "+p+"/admins/{id}", auth(a.deleteAdmin))
-	mux.Handle("POST "+p+"/admins/{id}/reset-password", auth(a.resetAdminPassword))
 
 	mux.Handle("GET "+p+"/users", auth(a.listUsers))
 	mux.Handle("PUT "+p+"/users/{id}", auth(a.updateUser))
@@ -179,64 +158,34 @@ func requireJSONForChanges(next http.Handler) http.Handler {
 	})
 }
 
-// requireAdmin lets a request through only with a valid admin session
-// cookie, and puts the admin and the session in the request context.
-// While the admin must still change a temporary password only the routes
-// made with duringPasswordChange are allowed; the others answer 403.
-func (a *API) requireAdmin(duringPasswordChange bool, next http.Handler) http.Handler {
+// requireAdmin lets a request through only with the user cookie of a
+// server administrator (the same lookup as cookieUser) and puts the user
+// in the request context (currentUser). Without a valid session 401
+// admin_unauthorized; while the temporary password must still be changed
+// 403 password_change_required; without the administrator right 403
+// admin_required.
+func (a *API) requireAdmin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		c, err := r.Cookie(adminCookie)
-		if err != nil || c.Value == "" {
-			writeError(w, http.StatusUnauthorized, apierr.CodeAdminUnauthorized, "not signed in as administrator")
-			return
-		}
 		// Not cancelled with the request: the lookup is short, and a
 		// handler that keeps working after the client went away (the
 		// hardware test) must still get through.
-		ad, se, err := a.admins.SessionAdmin(context.WithoutCancel(r.Context()), c.Value)
-		if errors.Is(err, admins.ErrNoSession) {
-			writeError(w, http.StatusUnauthorized, apierr.CodeAdminUnauthorized, "not signed in as administrator")
-			return
-		}
-		if err != nil {
+		wu, ok, err := a.cookieUser(r.WithContext(context.WithoutCancel(r.Context())))
+		switch {
+		case err != nil:
 			a.internal(w, err)
 			return
-		}
-		if ad.MustChangePassword && !duringPasswordChange {
-			writeError(w, http.StatusForbidden, apierr.CodePasswordChangeRequired, "change your temporary password first")
+		case !ok:
+			writeError(w, http.StatusUnauthorized, apierr.CodeAdminUnauthorized, "not signed in")
+			return
+		case wu.user.MustChangePassword:
+			writePasswordChangeRequired(w)
+			return
+		case !wu.user.IsAdmin:
+			writeError(w, http.StatusForbidden, apierr.CodeAdminRequired, "only a server administrator can do this")
 			return
 		}
-		ctx := withAdminContext(r.Context(), adminContext{admin: ad, session: se, token: c.Value})
-		next.ServeHTTP(w, r.WithContext(ctx))
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), webUserKey{}, wu)))
 	})
-}
-
-// startAdminSession creates a session for ad and sets its cookie: with
-// stay a cookie for 30 days, otherwise a browser-session cookie.
-func (a *API) startAdminSession(w http.ResponseWriter, r *http.Request, ad admins.Admin, stay bool) error {
-	tok, err := a.admins.NewSession(r.Context(), ad.ID, truncateUTF8(r.UserAgent(), maxUserAgentLen), stay)
-	if err != nil {
-		return err
-	}
-	// Secure on a secure origin; on plain http (http://<ip>) a browser
-	// refuses a Secure cookie.
-	_, secure := a.requestOrigin(r)
-	c := &http.Cookie{
-		Name: adminCookie, Value: tok, Path: adminCookiePath,
-		HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode,
-	}
-	if stay {
-		c.MaxAge = int(admins.StaySignedInTTL.Seconds())
-		c.Expires = a.now().Add(admins.StaySignedInTTL)
-	}
-	http.SetCookie(w, c)
-	return nil
-}
-
-func (a *API) clearAdminCookie(w http.ResponseWriter, r *http.Request) {
-	_, secure := a.requestOrigin(r)
-	http.SetCookie(w, &http.Cookie{Name: adminCookie, Value: "", Path: adminCookiePath, MaxAge: -1,
-		HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode})
 }
 
 // truncateUTF8 cuts s to at most n bytes without splitting a character.
@@ -252,7 +201,7 @@ func truncateUTF8(s string, n int) string {
 }
 
 func (a *API) setupStatus(w http.ResponseWriter, r *http.Request) {
-	n, err := a.admins.Count(r.Context())
+	n, err := a.users.CountAdmins(r.Context())
 	if err != nil {
 		a.internal(w, err)
 		return
@@ -260,38 +209,51 @@ func (a *API) setupStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"setUp": n > 0, "onboardingDone": a.onboardingDone(r.Context())})
 }
 
+// sessionUserJSON is the signed-in user of GET /session and POST /setup.
+type sessionUserJSON struct {
+	ID                 int64  `json:"id"`
+	Username           string `json:"username"`
+	IsAdmin            bool   `json:"isAdmin"`
+	MustChangePassword bool   `json:"mustChangePassword"`
+}
+
+func toSessionUserJSON(u users.User) sessionUserJSON {
+	return sessionUserJSON{ID: u.ID, Username: u.Username, IsAdmin: u.IsAdmin, MustChangePassword: u.MustChangePassword}
+}
+
 // session: GET /session is what the web UI needs at startup in one call:
-// whether the server is set up, whether onboarding is finished, and the
-// signed-in administrator (null without a valid session cookie).
+// whether the server is set up (a server administrator exists), whether
+// onboarding is finished, and the signed-in user (null without a valid
+// user cookie; also a user without the administrator right, or one who
+// must still change the password, so the UI can say so).
 func (a *API) session(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	n, err := a.admins.Count(ctx)
+	n, err := a.users.CountAdmins(ctx)
 	if err != nil {
 		a.internal(w, err)
 		return
 	}
 	out := struct {
-		SetUp              bool       `json:"setUp"`
-		OnboardingDone     bool       `json:"onboardingDone"`
-		Admin              *adminJSON `json:"admin"`
-		MustChangePassword bool       `json:"mustChangePassword"`
+		SetUp          bool             `json:"setUp"`
+		OnboardingDone bool             `json:"onboardingDone"`
+		User           *sessionUserJSON `json:"user"`
 	}{SetUp: n > 0, OnboardingDone: a.onboardingDone(ctx)}
-	if c, err := r.Cookie(adminCookie); err == nil && c.Value != "" {
-		ad, _, err := a.admins.SessionAdmin(context.WithoutCancel(ctx), c.Value)
-		switch {
-		case err == nil:
-			j := toAdminJSON(ad)
-			out.Admin, out.MustChangePassword = &j, ad.MustChangePassword
-		case !errors.Is(err, admins.ErrNoSession):
-			a.internal(w, err)
-			return
-		}
+	wu, ok, err := a.cookieUser(r.WithContext(context.WithoutCancel(ctx)))
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	if ok {
+		j := toSessionUserJSON(wu.user)
+		out.User = &j
 	}
 	writeJSON(w, http.StatusOK, out)
 }
 
-// setup creates the first administrator and the server name, once; after
-// that 409. The new administrator is signed in (stay signed in).
+// setup creates the first server administrator (a whole-household user of
+// household 1) and the server name, once; after that 409 already_set_up.
+// The new user is signed in (stay signed in), with a browser device in
+// that household.
 func (a *API) setup(w http.ResponseWriter, r *http.Request) {
 	if !a.setupLimit.hit(clientKey(a.adminClientIP(r)), setupLimit, a.now()) {
 		writeError(w, http.StatusTooManyRequests, apierr.CodeRateLimited, "too many attempts, try again in a minute")
@@ -326,11 +288,11 @@ func (a *API) setup(w http.ResponseWriter, r *http.Request) {
 		}
 		choice.ratingCountry = c
 	}
-	if n, err := a.admins.Count(r.Context()); err != nil {
+	if n, err := a.users.CountAdmins(r.Context()); err != nil {
 		a.internal(w, err)
 		return
 	} else if n > 0 {
-		writeError(w, http.StatusConflict, apierr.CodeAlreadySetUp, "the server has already been set up")
+		writeAlreadySetUp(w)
 		return
 	}
 	name, ok := validServerName(body.ServerName)
@@ -338,9 +300,21 @@ func (a *API) setup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, apierr.CodeInvalidServerName, "server name must have 1 to 64 characters")
 		return
 	}
-	ad, err := a.admins.CreateFirst(r.Context(), body.Username, body.Password)
+	// Household 1, the default one; on a server upgraded from
+	// administrator accounts that deleted it, the oldest household.
+	var household int64
+	if err := a.db.QueryRowContext(r.Context(),
+		`SELECT id FROM households ORDER BY id = 1 DESC, id LIMIT 1`).Scan(&household); err != nil {
+		a.internal(w, err)
+		return
+	}
+	u, err := a.users.CreateFirstAdmin(r.Context(), body.Username, body.Password, household)
+	if errors.Is(err, users.ErrAlreadySetUp) {
+		writeAlreadySetUp(w)
+		return
+	}
 	if err != nil {
-		a.adminError(w, err)
+		a.webAccountError(w, err)
 		return
 	}
 	// Only the setup that created the administrator sets the name.
@@ -352,61 +326,15 @@ func (a *API) setup(w http.ResponseWriter, r *http.Request) {
 		a.internal(w, err)
 		return
 	}
-	if err := a.startAdminSession(w, r, ad, true); err != nil {
+	if err := a.startUserSession(w, r, u, true); err != nil {
 		a.internal(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"admin": toAdminJSON(ad)})
+	writeJSON(w, http.StatusCreated, map[string]any{"user": toSessionUserJSON(u)})
 }
 
-func (a *API) login(w http.ResponseWriter, r *http.Request) {
-	client := clientKey(a.adminClientIP(r))
-	if !a.loginLimit.hit(client, loginLimit, a.now()) {
-		writeError(w, http.StatusTooManyRequests, apierr.CodeRateLimited, "too many attempts, try again in a minute")
-		return
-	}
-	var body struct {
-		Username     string `json:"username"`
-		Password     string `json:"password"`
-		StaySignedIn bool   `json:"staySignedIn"`
-	}
-	if !decode(w, r, &body) {
-		return
-	}
-	if n, err := a.admins.Count(r.Context()); err != nil {
-		a.internal(w, err)
-		return
-	} else if n == 0 {
-		writeError(w, http.StatusConflict, apierr.CodeNotSetUp, "create the first administrator first")
-		return
-	}
-	ad, err := a.admins.AuthenticateFrom(r.Context(), client, body.Username, body.Password)
-	switch {
-	case errors.Is(err, admins.ErrInvalidCredentials):
-		writeError(w, http.StatusUnauthorized, apierr.CodeInvalidCredentials, "incorrect username or password")
-		return
-	case errors.Is(err, admins.ErrTooManyAttempts):
-		writeError(w, http.StatusTooManyRequests, apierr.CodeRateLimited, "too many failed sign-ins for this account, try again later")
-		return
-	case err != nil:
-		a.internal(w, err)
-		return
-	}
-	if err := a.startAdminSession(w, r, ad, body.StaySignedIn); err != nil {
-		a.internal(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"admin": toAdminJSON(ad), "mustChangePassword": ad.MustChangePassword})
-}
-
-// logout ends this session and clears the cookie.
-func (a *API) logout(w http.ResponseWriter, r *http.Request) {
-	if err := a.admins.RevokeToken(r.Context(), currentAdmin(r).token); err != nil {
-		a.internal(w, err)
-		return
-	}
-	a.clearAdminCookie(w, r)
-	w.WriteHeader(http.StatusNoContent)
+func writeAlreadySetUp(w http.ResponseWriter) {
+	writeError(w, http.StatusConflict, apierr.CodeAlreadySetUp, "the server has already been set up")
 }
 
 // bgContext is the context for background tasks.

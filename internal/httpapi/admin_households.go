@@ -217,7 +217,8 @@ func (a *API) updateHousehold(w http.ResponseWriter, r *http.Request) {
 
 // deleteHousehold removes a household without profiles and TVs; its users
 // and their browser devices go with it. Unused pairing codes for it are
-// dropped (no TV may join a removed household); used ones forget it.
+// dropped (no TV may join a removed household); used ones forget it. A
+// household with the last server administrators is kept (409 last_admin).
 func (a *API) deleteHousehold(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r, "id")
 	if !ok {
@@ -230,12 +231,14 @@ func (a *API) deleteHousehold(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	var exists, others, members int
+	var exists, others, members, admins, adminsElsewhere int
 	err = tx.QueryRowContext(ctx, `SELECT
 		(SELECT COUNT(*) FROM households WHERE id = ?),
 		(SELECT COUNT(*) FROM households WHERE id != ?),
-		(SELECT COUNT(*) FROM profiles WHERE household_id = ?) + (SELECT COUNT(*) FROM devices WHERE household_id = ? AND kind = 'tv')`,
-		id, id, id, id).Scan(&exists, &others, &members)
+		(SELECT COUNT(*) FROM profiles WHERE household_id = ?) + (SELECT COUNT(*) FROM devices WHERE household_id = ? AND kind = 'tv'),
+		(SELECT COUNT(*) FROM users WHERE is_admin = 1 AND household_id = ?),
+		(SELECT COUNT(*) FROM users WHERE is_admin = 1 AND household_id != ?)`,
+		id, id, id, id, id, id).Scan(&exists, &others, &members, &admins, &adminsElsewhere)
 	switch {
 	case err != nil:
 		a.internal(w, err)
@@ -248,6 +251,10 @@ func (a *API) deleteHousehold(w http.ResponseWriter, r *http.Request) {
 		return
 	case others == 0:
 		writeError(w, http.StatusConflict, apierr.CodeLastHousehold, "the last household cannot be deleted")
+		return
+	case admins > 0 && adminsElsewhere == 0:
+		// Its users go with it: the server would have no administrator.
+		writeError(w, http.StatusConflict, apierr.CodeLastAdmin, "the household has the last server administrator")
 		return
 	}
 	for _, q := range []string{

@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"database/sql"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -394,15 +393,14 @@ func TestInviteOwnHouseholdOnly(t *testing.T) {
 		t.Fatalf("answer = %+v", got)
 	}
 	var hh, byUser int64
-	var byAdmin sql.NullInt64
 	var manage bool
 	var newName string
-	if err := f.e.db.QueryRow(`SELECT household_id, can_manage, new_household_name, created_by_admin, created_by_user
-		FROM invitations WHERE id = ?`, got.Invitation.ID).Scan(&hh, &manage, &newName, &byAdmin, &byUser); err != nil {
+	if err := f.e.db.QueryRow(`SELECT household_id, can_manage, new_household_name, created_by_user
+		FROM invitations WHERE id = ?`, got.Invitation.ID).Scan(&hh, &manage, &newName, &byUser); err != nil {
 		t.Fatal(err)
 	}
-	if hh != f.a || manage || newName != "" || byAdmin.Valid || byUser != f.mia.ID {
-		t.Fatalf("stored: household %d, canManage %v, new %q, admin %v, user %d", hh, manage, newName, byAdmin, byUser)
+	if hh != f.a || manage || newName != "" || byUser != f.mia.ID {
+		t.Fatalf("stored: household %d, canManage %v, new %q, user %d", hh, manage, newName, byUser)
 	}
 	var libs int
 	if err := f.e.db.QueryRow(`SELECT COUNT(*) FROM invitation_libraries WHERE invitation_id = ?`, got.Invitation.ID).Scan(&libs); err != nil || libs != 0 {

@@ -216,7 +216,7 @@ func TestExchangeEmptyDeviceNameDefaultsToTv(t *testing.T) {
 	wantStatus(t, e.adminDo("POST", "/devices/claim", map[string]string{"code": code}), 200)
 	wantStatus(t, e.do(e.h, "POST", "/api/v1/devices/exchange", map[string]string{"code": code}), 200)
 
-	rows, err := e.db.Query(`SELECT name FROM devices ORDER BY id`)
+	rows, err := e.db.Query(`SELECT name FROM devices WHERE kind = 'tv' ORDER BY id`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +243,7 @@ func TestCapabilitiesAreNormalized(t *testing.T) {
 	}, withBearer(devTok))
 	wantStatus(t, w, 200)
 	var stored string
-	e.db.QueryRow(`SELECT capabilities_json FROM devices`).Scan(&stored)
+	e.db.QueryRow(`SELECT capabilities_json FROM devices WHERE kind = 'tv'`).Scan(&stored)
 	if !strings.Contains(stored, `"video":["h264","vp9"]`) || !strings.Contains(stored, `"audio":["aac","eac3"]`) {
 		t.Fatalf("stored = %s", stored)
 	}

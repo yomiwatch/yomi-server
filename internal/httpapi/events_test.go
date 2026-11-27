@@ -163,29 +163,6 @@ func TestEventOnClaimAndUnpair(t *testing.T) {
 	}
 }
 
-func TestEventOnAdminAddRemove(t *testing.T) {
-	e := newEnv(t)
-	w := e.adminDo("POST", "/admins", map[string]string{"username": "bob"})
-	wantStatus(t, w, http.StatusCreated)
-	body := decodeBody[map[string]any](t, w)
-	id := int64(body["admin"].(map[string]any)["id"].(float64))
-	added := e.eventsOf("admin_added")
-	if len(added) != 1 || added[0].Data["username"] != "bob" || len(added[0].Data) != 1 {
-		t.Fatalf("admin_added = %+v", added)
-	}
-	wantStatus(t, e.adminDo("DELETE", "/admins/"+itoa(id), nil), http.StatusNoContent)
-	removed := e.eventsOf("admin_removed")
-	if len(removed) != 1 || removed[0].Data["username"] != "bob" {
-		t.Fatalf("admin_removed = %+v", removed)
-	}
-	// A refused removal (yourself) writes nothing.
-	me := decodeBody[map[string]any](t, e.adminDo("GET", "/me", nil))
-	e.adminDo("DELETE", "/admins/"+itoa(int64(me["id"].(float64))), nil)
-	if n := len(e.eventsOf("admin_removed")); n != 1 {
-		t.Fatalf("admin_removed events = %d, want 1", n)
-	}
-}
-
 // With the real scanner and TMDB matcher (TMDB finds nothing): a title
 // TMDB cannot match gives unrecognized {reason: "no_match"} after the
 // enrichment, an unparseable episode name {reason: "name"}; one event per

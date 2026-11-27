@@ -14,13 +14,13 @@ import (
 // new household called NewHouseholdName with LibraryIDs (then ProfileID
 // must be 0); for an existing household LibraryIDs is ignored.
 type NewInvitation struct {
-	Label                         string
-	HouseholdID                   int64
-	NewHouseholdName              string
-	LibraryIDs                    []int64
-	ProfileID                     int64
-	CanManage                     bool
-	CreatedByAdmin, CreatedByUser int64
+	Label            string
+	HouseholdID      int64
+	NewHouseholdName string
+	LibraryIDs       []int64
+	ProfileID        int64
+	CanManage        bool
+	CreatedByUser    int64 // 0: unknown
 }
 
 // Invitation is a stored invitation (never its token).
@@ -105,10 +105,10 @@ func (s *Store) CreateInvitation(ctx context.Context, n NewInvitation) (Invitati
 	}
 	res, err := tx.ExecContext(ctx,
 		`INSERT INTO invitations(token_hash, label, household_id, new_household_name, profile_id, can_manage,
-		                         created_by_admin, created_by_user, created_at, expires_at)
-		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		                         created_by_user, created_at, expires_at)
+		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		accounts.HashSecret(tok), n.Label, nullID(n.HouseholdID), newName, nullID(n.ProfileID), n.CanManage,
-		nullID(n.CreatedByAdmin), nullID(n.CreatedByUser), now.Unix(), now.Add(InviteTTL).Unix())
+		nullID(n.CreatedByUser), now.Unix(), now.Add(InviteTTL).Unix())
 	if err != nil {
 		return Invitation{}, "", err
 	}
@@ -253,14 +253,14 @@ func (s *Store) AcceptInvitation(ctx context.Context, token, username, password 
 	defer tx.Rollback()
 	now := s.now().Unix()
 	var invID int64
-	var hh, profile, byAdmin, byUser sql.NullInt64
+	var hh, profile, byUser sql.NullInt64
 	var newName string
 	var manage bool
 	err = tx.QueryRowContext(ctx,
 		`UPDATE invitations SET used_at = ?
 		 WHERE token_hash = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?
-		 RETURNING id, household_id, new_household_name, profile_id, can_manage, created_by_admin, created_by_user`,
-		now, accounts.HashSecret(token), now).Scan(&invID, &hh, &newName, &profile, &manage, &byAdmin, &byUser)
+		 RETURNING id, household_id, new_household_name, profile_id, can_manage, created_by_user`,
+		now, accounts.HashSecret(token), now).Scan(&invID, &hh, &newName, &profile, &manage, &byUser)
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, ErrInvitationInvalid
 	}
@@ -294,9 +294,9 @@ func (s *Store) AcceptInvitation(ctx context.Context, token, username, password 
 		}
 	}
 	res, err := tx.ExecContext(ctx,
-		`INSERT INTO users(username, password_hash, household_id, profile_id, can_manage, created_at, created_by_admin, created_by_user)
-		 VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
-		uname, hash, household, profile, manage, now, byAdmin, byUser)
+		`INSERT INTO users(username, password_hash, household_id, profile_id, can_manage, created_at, created_by_user)
+		 VALUES(?, ?, ?, ?, ?, ?, ?)`,
+		uname, hash, household, profile, manage, now, byUser)
 	if isUniqueViolation(err) {
 		return User{}, ErrUsernameTaken
 	}

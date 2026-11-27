@@ -56,7 +56,8 @@ func TestForwardedFor(t *testing.T) {
 	}
 }
 
-// Behind a trusted proxy one client's failed logins do not lock out others.
+// Behind a trusted proxy one client's failed sign-ins (also of a server
+// administrator) do not lock out others.
 func TestAdminLoginBehindTrustedProxy(t *testing.T) {
 	e := newEnv(t, trustProxies("172.18.0.0/16"))
 	e.setupAdmin()
@@ -64,22 +65,22 @@ func TestAdminLoginBehindTrustedProxy(t *testing.T) {
 		return []reqOpt{withRemote("172.18.0.2:1"), withHeader("X-Forwarded-For", client)}
 	}
 	for range 10 {
-		e.do(e.h, "POST", "/admin/api/v1/login", loginBody("admin", "wrong-wrong-wrong"), via("192.168.1.77")...)
+		e.do(e.h, "POST", "/api/v1/web/login", loginBody("admin", "wrong-wrong-wrong"), via("192.168.1.77")...)
 	}
-	w := e.do(e.h, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"), via("192.168.1.77")...)
+	w := e.do(e.h, "POST", "/api/v1/web/login", loginBody("admin", "secret-password"), via("192.168.1.77")...)
 	wantStatus(t, w, http.StatusTooManyRequests)
-	w = e.do(e.h, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"), via("192.168.1.5")...)
+	w = e.do(e.h, "POST", "/api/v1/web/login", loginBody("admin", "secret-password"), via("192.168.1.5")...)
 	wantStatus(t, w, http.StatusOK)
 }
 
 // Without the setting, a request with X-Forwarded-For on the admin API
 // comes through an unknown proxy: refused, so it never counts as local
-// (TestAdminRefusesUnknownProxy) and never reaches the login.
+// (TestAdminRefusesUnknownProxy) and never reaches the handler.
 func TestAdminLoginRefusedThroughUnknownProxy(t *testing.T) {
 	e := newEnv(t)
 	e.internetOn(8098) // so the admin gate answers, not the internet gate
 	e.setupAdmin()
-	w := e.do(e.h, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"),
+	w := e.do(e.h, "GET", "/admin/api/v1/status", nil, withUserCookie(e.adminCookie),
 		withRemote("172.18.0.2:1"), withHeader("X-Forwarded-For", "192.168.1.5"), withTLS)
 	wantStatus(t, w, http.StatusForbidden)
 	wantError(t, w, apierr.CodeAdminLANOnly)

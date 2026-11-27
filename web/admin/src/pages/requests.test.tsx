@@ -24,8 +24,7 @@ const answers: Record<string, unknown> = {
   "GET /session": {
     setUp: true,
     onboardingDone: true,
-    admin: { id: 1, username: "jesse", mustChangePassword: false, createdAt: "2026-01-02T10:00:00Z", lastLoginAt: null },
-    mustChangePassword: false,
+    user: { id: 1, username: "jesse", isAdmin: true, mustChangePassword: false },
   },
   "GET /settings": { serverName: "Home server", customUrl: "", addressMode: "connect", ratingCountry: "NL", onboardingDone: true },
   "GET /status": status,

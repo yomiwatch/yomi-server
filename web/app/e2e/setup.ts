@@ -2,12 +2,12 @@
 // a set-up server with the tiny test movie scanned into a library, and
 // invitations into a new household made through the admin API.
 import { expect, type Page } from "@playwright/test";
-import { originOf, startServer, type RunningServer } from "../../admin/e2e/server";
+import { originOf, startServer, userCookie, type RunningServer } from "../../admin/e2e/server";
 
 export interface WebServer {
   server: RunningServer;
   libraryId: number;
-  /** Calls the admin API from Node as the administrator of the setup. */
+  /** Calls the admin API from Node as the administrator of the setup (its user cookie). */
   admin(method: string, path: string, body?: unknown): Promise<Response>;
   /** A web address on the server, e.g. url("login"). */
   url(path: string): string;
@@ -26,7 +26,8 @@ export async function startWebServer(): Promise<WebServer> {
       body: JSON.stringify({ serverName: "Home", username: "jesse", password: "a-long-password", language: "en" }),
     });
     expect(res.status, "POST /setup").toBe(201);
-    const cookie = res.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
+    // The setup signs the first administrator in with the user cookie.
+    const cookie = userCookie(res);
     const admin = async (method: string, path: string, body?: unknown) => {
       const r = await fetch(`${server.adminAPI}${path}`, {
         method,

@@ -13,7 +13,7 @@ const caps: Capabilities = { video: ["h264"], audio: ["aac"], hdr10: false, hlg:
 
 function meFor(userId: number, profile: Profile | null = null): Me {
   return {
-    user: { id: userId, username: "u", householdId: 1, profileId: profile?.id ?? null, canManage: false },
+    user: { id: userId, username: "u", householdId: 1, profileId: profile?.id ?? null, canManage: false, isAdmin: false, mustChangePassword: false },
     household: { id: 1, name: "Home" },
     profile,
   };

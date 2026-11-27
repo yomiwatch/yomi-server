@@ -26,7 +26,7 @@ function invitation(over: Partial<InvitationInfo> = {}): InvitationInfo {
 }
 
 const newMe: Me = {
-  user: { id: 9, username: "grandma", householdId: 1, profileId: 3, canManage: false },
+  user: { id: 9, username: "grandma", householdId: 1, profileId: 3, canManage: false, isAdmin: false, mustChangePassword: false },
   household: { id: 1, name: "Jansen" },
   profile: kids,
 };

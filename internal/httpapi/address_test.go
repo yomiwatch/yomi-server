@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yomiwatch/yomi-server/internal/auth"
 	"github.com/yomiwatch/yomi-server/internal/connect"
 	"github.com/yomiwatch/yomi-server/internal/hw"
 )
@@ -264,34 +265,26 @@ func TestSettingsAddressModeEnvForced(t *testing.T) {
 
 func TestSession(t *testing.T) {
 	e := newEnv(t)
-	type sessionResp struct {
-		SetUp              bool `json:"setUp"`
-		OnboardingDone     bool `json:"onboardingDone"`
-		MustChangePassword bool `json:"mustChangePassword"`
-		Admin              *struct {
-			Username string `json:"username"`
-		} `json:"admin"`
-	}
 	get := func(opts ...reqOpt) (sessionResp, string) {
 		w := e.do(e.h, "GET", "/admin/api/v1/session", nil, opts...)
 		wantStatus(t, w, http.StatusOK)
 		return decodeBody[sessionResp](t, w), w.Body.String()
 	}
 	s, body := get()
-	if s.SetUp || s.Admin != nil || s.MustChangePassword || !strings.Contains(body, `"admin":null`) {
+	if s.SetUp || s.User != nil || !strings.Contains(body, `"user":null`) {
 		t.Fatalf("fresh = %s", body)
 	}
 	e.setupAdmin()
 	s, body = get()
-	if !s.SetUp || s.Admin != nil {
+	if !s.SetUp || s.User != nil {
 		t.Fatalf("set up, no cookie = %s", body)
 	}
-	s, body = get(withCookie(&http.Cookie{Name: adminCookie, Value: "bogus"}))
-	if s.Admin != nil {
+	s, body = get(withCookie(&http.Cookie{Name: auth.PlainUserCookie, Value: "bogus"}))
+	if s.User != nil {
 		t.Fatalf("bogus cookie = %s", body)
 	}
 	s, body = get(withCookie(e.adminCookie))
-	if !s.SetUp || s.OnboardingDone || s.Admin == nil || s.Admin.Username != "admin" || s.MustChangePassword {
+	if !s.SetUp || s.OnboardingDone || s.User == nil || s.User.Username != "admin" || !s.User.IsAdmin || s.User.MustChangePassword {
 		t.Fatalf("signed in = %s", body)
 	}
 }

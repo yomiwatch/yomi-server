@@ -14,13 +14,21 @@ export interface SetupState {
 }
 
 /**
- * GET /session: everything the start of the app needs in one call (instead
- * of GET /setup, then GET /me). `admin` is null when not signed in.
+ * GET /session: everything the start of the app needs in one call. `user`
+ * is null when not signed in; a signed-in user without the server
+ * administrator right has `isAdmin: false`.
  */
 export interface SessionState {
   setUp: boolean;
   onboardingDone: boolean;
-  admin: Admin | null;
+  user: SessionUser | null;
+}
+
+/** The signed-in user of GET /session and POST /setup. */
+export interface SessionUser {
+  id: number;
+  username: string;
+  isAdmin: boolean;
   mustChangePassword: boolean;
 }
 
@@ -35,7 +43,7 @@ export interface Admin {
 
 /** POST /setup (201) */
 export interface SetupResponse {
-  admin: Admin;
+  user: SessionUser;
 }
 
 /** POST /login */

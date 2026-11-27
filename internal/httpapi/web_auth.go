@@ -49,7 +49,20 @@ func currentUser(r *http.Request) webUser {
 
 // requireUser lets a request through only with a valid user cookie
 // (otherwise 401 user_unauthorized) and puts the user in the context.
+// While the user must still change a temporary password it answers 403
+// password_change_required (see requireUserDuringChange).
 func (a *API) requireUser(next http.HandlerFunc) http.Handler {
+	return a.userGate(false, next)
+}
+
+// requireUserDuringChange is requireUser that also lets a user through
+// who must still change the password: for GET /web/me and
+// PUT /web/me/password.
+func (a *API) requireUserDuringChange(next http.HandlerFunc) http.Handler {
+	return a.userGate(true, next)
+}
+
+func (a *API) userGate(duringChange bool, next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		wu, ok, err := a.cookieUser(r)
 		if err != nil {
@@ -60,8 +73,16 @@ func (a *API) requireUser(next http.HandlerFunc) http.Handler {
 			writeError(w, http.StatusUnauthorized, apierr.CodeUserUnauthorized, "not signed in")
 			return
 		}
+		if wu.user.MustChangePassword && !duringChange {
+			writePasswordChangeRequired(w)
+			return
+		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), webUserKey{}, wu)))
 	})
+}
+
+func writePasswordChangeRequired(w http.ResponseWriter) {
+	writeError(w, http.StatusForbidden, apierr.CodePasswordChangeRequired, "change your temporary password first")
 }
 
 // cookieUser returns the user of the request's cookie; false without a
@@ -85,7 +106,9 @@ func (a *API) cookieUser(r *http.Request) (webUser, bool, error) {
 // session of token. Household and lock come from the user's current
 // binding, never only from the device row: a device that disagrees (its
 // row was changed, or the binding changed while it was being made) is
-// removed and the cookie refused.
+// removed and the cookie refused. While the user must still change a
+// temporary password the cookie is refused with
+// auth.ErrPasswordChangeRequired (403 password_change_required).
 func (a *API) cookieDevice(ctx context.Context, token string) (auth.Device, error) {
 	u, se, err := a.users.SessionUser(ctx, token)
 	if errors.Is(err, users.ErrNoSession) {
@@ -93,6 +116,9 @@ func (a *API) cookieDevice(ctx context.Context, token string) (auth.Device, erro
 	}
 	if err != nil {
 		return auth.Device{}, err
+	}
+	if u.MustChangePassword {
+		return auth.Device{}, auth.ErrPasswordChangeRequired
 	}
 	d := auth.Device{UserID: u.ID}
 	var seen int64
@@ -373,8 +399,7 @@ func (a *API) webInvitation(w http.ResponseWriter, r *http.Request) {
 	}
 	var by sql.NullString
 	if err := a.rd.QueryRowContext(ctx,
-		`SELECT COALESCE(ad.username, u.username) FROM invitations i
-		 LEFT JOIN admins ad ON ad.id = i.created_by_admin
+		`SELECT u.username FROM invitations i
 		 LEFT JOIN users u ON u.id = i.created_by_user
 		 WHERE i.id = ?`, inv.ID).Scan(&by); err != nil {
 		a.internal(w, err)

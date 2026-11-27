@@ -131,10 +131,6 @@ func TestLoginErrorDoesNotRevealUsername(t *testing.T) {
 	if len(unknown.Result().Cookies()) != 0 || len(wrong.Result().Cookies()) != 0 {
 		t.Fatal("a failed sign-in set a cookie")
 	}
-	// An administrator's name and password (household made it) do not sign in as a user.
-	w := e.webLogin("admin", "secret-password", false)
-	wantStatus(t, w, http.StatusUnauthorized)
-	wantError(t, w, apierr.CodeInvalidCredentials)
 }
 
 func TestWebLoginRateLimited(t *testing.T) {
@@ -262,30 +258,21 @@ func TestCookiePostWithoutJSON415(t *testing.T) {
 	wantStatus(t, e.webDo("GET", "/me", nil, withCookie(c)), http.StatusOK)
 }
 
-func TestAdminCookieRejectedOnWeb(t *testing.T) {
+// One account: the setup's cookie is a user cookie, valid on the web API
+// and the TV API like any user's; a cookie of an unknown session is
+// refused on both, and on the admin API.
+func TestAdminCookieIsUserCookie(t *testing.T) {
 	e := newEnv(t)
 	e.setupAdmin()
-	admin := e.adminCookie
-	asUser := &http.Cookie{Name: auth.PlainUserCookie, Value: admin.Value}
-	for _, c := range []*http.Cookie{admin, asUser} {
-		w := e.webDo("GET", "/me", nil, withCookie(c))
-		wantStatus(t, w, http.StatusUnauthorized)
-		wantError(t, w, apierr.CodeUserUnauthorized)
-		w = e.do(e.h, "GET", "/api/v1/server", nil, withCookie(c))
-		wantStatus(t, w, http.StatusUnauthorized)
-		wantError(t, w, apierr.CodeUnauthorized)
-	}
-}
-
-func TestRealUserCookieRejectedOnAdminAPI(t *testing.T) {
-	e := newEnv(t)
-	e.newUser("anna", e.household("Home"), 0, true)
-	c := e.webCookie("anna")
-	for _, ck := range []*http.Cookie{c, {Name: adminCookie, Value: c.Value}} {
-		w := e.do(e.h, "GET", "/admin/api/v1/users", nil, withCookie(ck))
-		wantStatus(t, w, http.StatusUnauthorized)
-		wantError(t, w, apierr.CodeAdminUnauthorized)
-	}
+	wantStatus(t, e.webDo("GET", "/me", nil, withCookie(e.adminCookie)), http.StatusOK)
+	wantStatus(t, e.do(e.h, "GET", "/api/v1/server", nil, withCookie(e.adminCookie)), http.StatusOK)
+	bogus := &http.Cookie{Name: auth.PlainUserCookie, Value: "yu_bogus"}
+	w := e.webDo("GET", "/me", nil, withCookie(bogus))
+	wantStatus(t, w, http.StatusUnauthorized)
+	wantError(t, w, apierr.CodeUserUnauthorized)
+	w = e.do(e.h, "GET", "/admin/api/v1/users", nil, withCookie(bogus))
+	wantStatus(t, w, http.StatusUnauthorized)
+	wantError(t, w, apierr.CodeAdminUnauthorized)
 }
 
 func TestLogoutDeletesBrowserDevice(t *testing.T) {
@@ -442,7 +429,6 @@ func TestAcceptInvalid410(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The administrator "admin" exists (household made it), yet the name is free for users.
 	for _, c := range []struct {
 		username, password, code string
 		status                   int
@@ -460,7 +446,7 @@ func TestAcceptInvalid410(t *testing.T) {
 	wantStatus(t, w, http.StatusConflict)
 	wantError(t, w, apierr.CodeUsernameTaken)
 	// The refusals left the invitation open.
-	wantStatus(t, e.webDo("POST", "/invitations/"+tok+"/accept", map[string]string{"username": "admin", "password": userPassword}), http.StatusCreated)
+	wantStatus(t, e.webDo("POST", "/invitations/"+tok+"/accept", map[string]string{"username": "anna", "password": userPassword}), http.StatusCreated)
 }
 
 func TestPasswordLinkFlow(t *testing.T) {

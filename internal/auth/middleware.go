@@ -321,6 +321,10 @@ func fail(w http.ResponseWriter, err error) {
 		unauthorized(w)
 		return
 	}
+	if errors.Is(err, ErrPasswordChangeRequired) {
+		apierr.Write(w, http.StatusForbidden, apierr.CodePasswordChangeRequired, "change your temporary password first")
+		return
+	}
 	apierr.Write(w, http.StatusInternalServerError, apierr.CodeInternal, "internal error")
 }
 

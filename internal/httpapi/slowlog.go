@@ -14,18 +14,16 @@ var slowRequestAfter = 500 * time.Millisecond
 var expectedSlowAfter = 10 * time.Second
 
 // expectedSlow are routes that are slow by design: hashing a password
-// (setup, sign-in, password changes, new administrators), the hardware
+// (setup, sign-in, password changes), the hardware
 // test, and starting playback or selecting a profile with a PIN (waiting
 // for ffmpeg, hashing the PIN).
 var expectedSlow = map[string]bool{
-	"POST /admin/api/v1/setup":                      true,
-	"POST /admin/api/v1/login":                      true,
-	"PUT /admin/api/v1/me/password":                 true,
-	"POST /admin/api/v1/admins":                     true,
-	"POST /admin/api/v1/admins/{id}/reset-password": true,
-	"POST /admin/api/v1/hardware/test":              true,
-	"POST /api/v1/play":                             true,
-	"POST /api/v1/profiles/{id}/select":             true,
+	"POST /admin/api/v1/setup":          true,
+	"POST /admin/api/v1/hardware/test":  true,
+	"POST /api/v1/web/login":            true,
+	"PUT /api/v1/web/me/password":       true,
+	"POST /api/v1/play":                 true,
+	"POST /api/v1/profiles/{id}/select": true,
 }
 
 // slowThreshold is how long a request on route may take before it is logged.

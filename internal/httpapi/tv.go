@@ -41,11 +41,14 @@ func (a *API) apiHandler() http.Handler {
 	// Users on the web (see web_auth.go): open, JSON only, per-IP limits.
 	web := requireJSONForChanges
 	user := func(h http.HandlerFunc) http.Handler { return web(a.requireUser(h)) }
+	// Also while a temporary password must still be changed: only these,
+	// sign-out and GET /web/server (no cookie needed).
+	changing := func(h http.HandlerFunc) http.Handler { return web(a.requireUserDuringChange(h)) }
 	mux.Handle("POST /api/v1/web/login", web(http.HandlerFunc(a.webLogin)))
 	mux.Handle("POST /api/v1/web/logout", web(http.HandlerFunc(a.webLogout)))
-	mux.Handle("GET /api/v1/web/me", user(a.webMe))
+	mux.Handle("GET /api/v1/web/me", changing(a.webMe))
 	mux.Handle("GET /api/v1/web/server", web(http.HandlerFunc(a.webServer)))
-	mux.Handle("PUT /api/v1/web/me/password", user(a.webChangePassword))
+	mux.Handle("PUT /api/v1/web/me/password", changing(a.webChangePassword))
 	mux.Handle("POST /api/v1/web/me/confirm-password", user(a.webConfirmPassword))
 	mux.Handle("GET /api/v1/web/devices", user(a.webDevices))
 	mux.Handle("DELETE /api/v1/web/devices/{id}", user(a.webRemoveDevice))

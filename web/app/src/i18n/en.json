@@ -43,6 +43,7 @@
   "errors.subtitle_not_found": "Subtitles not found",
   "errors.subtitle_is_image": "These subtitles can't be shown separately",
   "errors.subtitle_conversion_failed": "Couldn't load these subtitles",
+  "errors.password_change_required": "Change your temporary password first",
   "errors.user_unauthorized": "You've been signed out",
   "errors.invitation_invalid": "That invitation doesn't work",
   "errors.password_link_invalid": "That link doesn't work",

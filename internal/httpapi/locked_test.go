@@ -147,7 +147,7 @@ func TestDeleteProfileRemovesLockedDevicesAndUsers(t *testing.T) {
 		t.Fatalf("devices = %d, want 1", got)
 	}
 	var n int
-	if err := e.db.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&n); err != nil || n != 1 {
+	if err := e.db.QueryRow(`SELECT COUNT(*) FROM users WHERE username != 'admin'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("users = %d, %v; want only the free user", n, err)
 	}
 	if got := e.eventsOf("device_removed"); len(got) != 1 || got[0].Data["name"] != "Kitchen" {
@@ -166,7 +166,7 @@ func TestDeleteEmptyHouseholdWithUsers(t *testing.T) {
 	}
 	wantStatus(t, e.adminDo("DELETE", "/households/"+itoa(h2), nil), http.StatusNoContent)
 	var n int
-	if err := e.db.QueryRow(`SELECT (SELECT COUNT(*) FROM users) + (SELECT COUNT(*) FROM invitations)`).Scan(&n); err != nil || n != 0 {
+	if err := e.db.QueryRow(`SELECT (SELECT COUNT(*) FROM users WHERE username != 'admin') + (SELECT COUNT(*) FROM invitations)`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("leftover users/invitations = %d, %v", n, err)
 	}
 }

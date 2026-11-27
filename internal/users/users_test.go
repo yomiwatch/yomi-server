@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/yomiwatch/yomi-server/internal/accounts"
-	"github.com/yomiwatch/yomi-server/internal/admins"
 	"github.com/yomiwatch/yomi-server/internal/db"
 )
 
@@ -134,16 +133,6 @@ func TestUsernameTakenAmongUsers(t *testing.T) {
 	if _, err := e.s.AcceptInvitation(context.Background(), tok, "bob", goodPW); err != nil {
 		t.Fatalf("retry: %v", err)
 	}
-}
-
-func TestSameNameAsAdminAllowed(t *testing.T) {
-	e := newEnv(t)
-	a := admins.New(e.d, e.clk.now)
-	if _, err := a.Create(context.Background(), "anna", "secret-password", false); err != nil {
-		t.Fatal(err)
-	}
-	hh := e.household(t, "H")
-	e.newUser(t, "anna", hh, 0, false)
 }
 
 func TestSetBindingRejectsProfileOfOtherHousehold(t *testing.T) {

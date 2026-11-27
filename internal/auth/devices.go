@@ -58,6 +58,9 @@ var (
 	ErrTooManyAttempts = errors.New("too many attempts, try again in a minute")
 	// ErrInvalidToken: token unknown, of the wrong kind or revoked.
 	ErrInvalidToken = errors.New("invalid token")
+	// ErrPasswordChangeRequired: the user cookie is valid, but its user
+	// must change a temporary password first (403 password_change_required).
+	ErrPasswordChangeRequired = errors.New("password change required")
 	// ErrCodeNotApprovable: Approve on a code that cannot be approved (any more).
 	ErrCodeNotApprovable = errors.New("unknown or expired pairing code")
 	// ErrCodeAlreadyApproved: ApprovePending on a local code that is

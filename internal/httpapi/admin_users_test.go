@@ -71,6 +71,18 @@ func (e *env) userSession(u users.User) string {
 	return tok
 }
 
+// othersThanAdmin leaves the administrator of the setup (adminDo) out of
+// a user list.
+func othersThanAdmin(list []userResp) []userResp {
+	var out []userResp
+	for _, u := range list {
+		if u.Username != "admin" {
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
 func TestListUsers(t *testing.T) {
 	e := newEnv(t, withWebURL)
 	hh := e.household("Home")
@@ -79,7 +91,7 @@ func TestListUsers(t *testing.T) {
 	e.newUser("bram", hh, p, false)
 	w := e.adminDo("GET", "/users", nil)
 	wantStatus(t, w, 200)
-	got := decodeBody[struct{ Users []userResp }](t, w).Users
+	got := othersThanAdmin(decodeBody[struct{ Users []userResp }](t, w).Users)
 	if len(got) != 2 || got[0].Username != "anna" || !got[0].CanManage || got[0].ProfileID != nil || got[0].HouseholdID != hh {
 		t.Fatalf("%+v", got)
 	}
@@ -95,7 +107,7 @@ func TestListUsersLocked(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		e.api.users.AuthenticateFrom(context.Background(), "1.2.3.4", "anna", "wrong-password")
 	}
-	got := decodeBody[struct{ Users []userResp }](t, e.adminDo("GET", "/users", nil)).Users
+	got := othersThanAdmin(decodeBody[struct{ Users []userResp }](t, e.adminDo("GET", "/users", nil)).Users)
 	if len(got) != 1 || !got[0].Locked {
 		t.Fatalf("%+v", got)
 	}
@@ -158,7 +170,7 @@ func TestDeleteUser(t *testing.T) {
 	hh := e.household("Home")
 	u := e.newUser("anna", hh, 0, false)
 	wantStatus(t, e.adminDo("DELETE", "/users/"+itoa(u.ID), nil), 204)
-	got := decodeBody[struct{ Users []userResp }](t, e.adminDo("GET", "/users", nil)).Users
+	got := othersThanAdmin(decodeBody[struct{ Users []userResp }](t, e.adminDo("GET", "/users", nil)).Users)
 	if len(got) != 0 {
 		t.Fatalf("%+v", got)
 	}

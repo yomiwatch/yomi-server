@@ -14,7 +14,7 @@ const bob: Profile = { id: 2, name: "Bob", color: "blue", hasPin: true };
 
 function me(canManage: boolean): Me {
   return {
-    user: { id: 8, username: "family", householdId: 1, profileId: null, canManage },
+    user: { id: 8, username: "family", householdId: 1, profileId: null, canManage, isAdmin: false, mustChangePassword: false },
     household: { id: 1, name: "Jansen" },
     profile: null,
   };

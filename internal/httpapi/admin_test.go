@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yomiwatch/yomi-server/internal/auth"
 	"github.com/yomiwatch/yomi-server/internal/connect"
 	"github.com/yomiwatch/yomi-server/internal/tmdb"
 )
@@ -24,7 +25,7 @@ func TestSetupWorksOnlyOnce(t *testing.T) {
 	w = e.do(e.h, "POST", "/admin/api/v1/setup", setupBody("secret-password"))
 	wantStatus(t, w, http.StatusCreated)
 	c := cookieFrom(t, w)
-	if !c.HttpOnly || c.SameSite != http.SameSiteStrictMode || c.Path != "/admin" || c.MaxAge != 30*24*3600 {
+	if !c.HttpOnly || c.SameSite != http.SameSiteStrictMode || c.Path != "/" || c.MaxAge != 30*24*3600 {
 		t.Fatalf("cookie = %+v", c)
 	}
 	wantStatus(t, e.do(e.h, "GET", "/admin/api/v1/status", nil, withCookie(c)), 200)
@@ -52,8 +53,8 @@ func TestTVTokensGiveNoAdminAccess(t *testing.T) {
 				t.Errorf("%s with %s…: status %d, want 401", path, tok[:3], w.Code)
 			}
 		}
-		// Pasted as a cookie too: no valid admin session.
-		w := e.do(e.h, "GET", "/admin/api/v1/status", nil, withCookie(&http.Cookie{Name: adminCookie, Value: tok}))
+		// Pasted as a cookie too: no valid user session.
+		w := e.do(e.h, "GET", "/admin/api/v1/status", nil, withCookie(&http.Cookie{Name: auth.PlainUserCookie, Value: tok}))
 		wantStatus(t, w, http.StatusUnauthorized)
 		wantError(t, w, "admin_unauthorized")
 		w = e.do(e.h, "POST", "/admin/api/v1/devices/claim", map[string]string{"code": "ABCDEF"}, withBearer(tok))
@@ -77,22 +78,18 @@ func TestAdminChangesRequireJSON(t *testing.T) {
 	wantStatus(t, w, http.StatusUnsupportedMediaType)
 }
 
-func TestLoginRateLimitAndLogout(t *testing.T) {
+// Signing out on the web ends the admin API's access too: it is one session.
+func TestLogoutEndsAdminAccess(t *testing.T) {
 	e := newEnv(t)
 	e.setupAdmin()
-	ip := withRemote("192.168.1.77:1")
-	for range 5 {
-		wantStatus(t, e.do(e.h, "POST", "/admin/api/v1/login", loginBody("admin", "wrong-wrong-wrong"), ip), http.StatusUnauthorized)
-	}
-	w := e.do(e.h, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"), ip)
-	wantStatus(t, w, http.StatusTooManyRequests)
-	wantError(t, w, "rate_limited")
-
-	w = e.do(e.h, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"), withRemote("192.168.1.78:1"))
-	wantStatus(t, w, http.StatusOK)
-	c := cookieFrom(t, w)
-	wantStatus(t, e.do(e.h, "POST", "/admin/api/v1/logout", map[string]string{}, withCookie(c)), http.StatusNoContent)
-	wantStatus(t, e.do(e.h, "GET", "/admin/api/v1/status", nil, withCookie(c)), http.StatusUnauthorized)
+	c := e.loginCookie("admin", "secret-password", false)
+	wantStatus(t, e.as(c, "GET", "/status", nil), http.StatusOK)
+	wantStatus(t, e.do(e.h, "POST", "/api/v1/web/logout", map[string]string{}, withCookie(c)), http.StatusNoContent)
+	w := e.as(c, "GET", "/status", nil)
+	wantStatus(t, w, http.StatusUnauthorized)
+	wantError(t, w, "admin_unauthorized")
+	// The setup's own session is another one and still works.
+	wantStatus(t, e.adminDo("GET", "/status", nil), http.StatusOK)
 }
 
 func TestLibraryPathValidation(t *testing.T) {

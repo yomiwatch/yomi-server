@@ -66,6 +66,20 @@ export function originOf(url: string): string {
   return new URL(url).origin;
 }
 
+/**
+ * The user cookie a response set (POST /setup, or a sign-in at
+ * /api/v1/web/login), as a Cookie header value for calls from Node. Over
+ * plain http it is yomi_user; it is the one session for the admin API too.
+ */
+export function userCookie(res: Response): string {
+  const c = res.headers
+    .getSetCookie()
+    .map((h) => h.split(";")[0])
+    .find((h) => h.startsWith("yomi_user="));
+  if (!c) throw new Error(`no yomi_user cookie in the ${res.status} response`);
+  return c;
+}
+
 function freePort(): Promise<number> {
   return new Promise((ok, fail) => {
     const s = createServer();

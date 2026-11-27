@@ -8,15 +8,16 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 
-	"github.com/yomiwatch/yomi-server/internal/admins"
 	"github.com/yomiwatch/yomi-server/internal/config"
 	"github.com/yomiwatch/yomi-server/internal/db"
+	"github.com/yomiwatch/yomi-server/internal/users"
 )
 
 // runResetPassword implements "yomi-server reset-password <username>": it
-// gives the administrator a new temporary password and prints it to stdout.
+// gives the user (any user, not only a server administrator) a new
+// temporary password, which must be changed at the next sign-in, ends the
+// user's sessions and prints the password to stdout.
 // It returns the process exit code. The password is written nowhere else.
 func runResetPassword(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	if len(args) != 1 {
@@ -44,37 +45,33 @@ func runResetPassword(ctx context.Context, args []string, getenv func(string) st
 		return 1
 	}
 	defer database.Close()
-	store := admins.New(database, nil)
+	store := users.New(database, nil)
 
-	list, err := store.List(ctx)
+	host := cfg.AdvertiseIP
+	if host == "" {
+		host = "<server-ip>"
+	}
+	n, err := store.CountAdmins(ctx)
 	if err != nil {
-		fmt.Fprintln(stderr, "Cannot read the administrators:", err)
+		fmt.Fprintln(stderr, "Cannot read the users:", err)
 		return 1
 	}
-	if len(list) == 0 {
-		host := cfg.AdvertiseIP
-		if host == "" {
-			host = "<server-ip>"
-		}
+	if n == 0 {
 		fmt.Fprintf(stderr, "No administrator exists yet. Open http://%s:%d/admin/ to set up the server.\n", host, cfg.Port)
 		return 1
 	}
 
-	password, err := store.ResetPasswordByName(ctx, args[0])
+	u, password, err := store.ResetPasswordByName(ctx, args[0])
 	switch {
-	case errors.Is(err, admins.ErrNotFound), errors.Is(err, admins.ErrInvalidUsername):
-		names := make([]string, len(list))
-		for i, a := range list {
-			names[i] = a.Username
-		}
-		fmt.Fprintf(stderr, "No administrator %s. Administrators: %s\n", strconv.Quote(args[0]), strings.Join(names, ", "))
+	case errors.Is(err, users.ErrNotFound):
+		fmt.Fprintf(stderr, "No user %s.\n", strconv.Quote(args[0]))
 		return 1
 	case err != nil:
 		fmt.Fprintln(stderr, "Resetting the password failed:", err)
 		return 1
 	}
-	fmt.Fprintf(stdout, "New temporary password for %s: %s\n", strings.ToLower(strings.TrimSpace(args[0])), password)
-	fmt.Fprintln(stdout, "Sign in and choose your own password.")
+	fmt.Fprintf(stdout, "New temporary password for %s: %s\n", u.Username, password)
+	fmt.Fprintf(stdout, "Sign in at http://%s:%d/web/login and choose your own password.\n", host, cfg.Port)
 	fmt.Fprintln(stdout, "If sign-in is still blocked after too many attempts, wait 15 minutes or restart the container.")
 	return 0
 }

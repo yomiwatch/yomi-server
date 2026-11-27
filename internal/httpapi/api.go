@@ -1,6 +1,6 @@
 // Package httpapi holds the HTTP handlers: the TV API (https, /api/v1/...,
-// with CORS and Private Network Access) and the admin API (http,
-// /admin/api/v1/..., only with its own session cookie). Errors from both
+// with CORS and Private Network Access) and the admin API
+// (/admin/api/v1/..., only with the user cookie of a server administrator). Errors from both
 // have the shape {"error": "<English message>", "code": "<code>"}; the
 // codes are in package apierr.
 package httpapi
@@ -22,7 +22,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/yomiwatch/yomi-server/internal/admins"
 	"github.com/yomiwatch/yomi-server/internal/apierr"
 	"github.com/yomiwatch/yomi-server/internal/auth"
 	"github.com/yomiwatch/yomi-server/internal/catalog"
@@ -178,8 +177,7 @@ type Config struct {
 	// ReadDB holds read-only connections (db.OpenReader), so the admin
 	// pages and the TV catalogue never wait behind a write; nil: DB.
 	ReadDB  *sql.DB
-	Admins  *admins.Store // nil: a new store on DB
-	Users   *users.Store  // nil: a new store on DB
+	Users   *users.Store // nil: a new store on DB
 	Auth    *auth.Service
 	Player  Player
 	Connect Connect // nil: no Yomi Connect
@@ -253,15 +251,12 @@ type API struct {
 	log     *slog.Logger
 
 	requestLimit      *limiter // POST /devices/request per IP
-	loginLimit        *limiter // admin login per IP
 	setupLimit        *limiter // admin setup per IP
-	passwordLimit     *limiter // wrong current passwords per admin (PUT /me/password)
 	userPasswordLimit *limiter // wrong current passwords per user (PUT /web/me/password)
 	webLimit          *limiter // user login, accept and password-link per IP (/api/v1/web)
 	proofLimit        *limiter // GET /connect-proof per IP
 	claimLimit        *limiter // POST /web/devices/claim per user per minute
 	claimFailLimit    *limiter // failed POST /web/devices/claim per user per hour
-	admins            *admins.Store
 	users             *users.Store
 	events            *events.Log
 	subs              *subtitleCache
@@ -328,10 +323,6 @@ func New(cfg Config) *API {
 	if cfg.ReadDB == nil {
 		cfg.ReadDB = cfg.DB
 	}
-	if cfg.Admins == nil {
-		cfg.Admins = admins.New(cfg.DB, cfg.Now)
-		cfg.Admins.SetReader(cfg.ReadDB)
-	}
 	if cfg.Users == nil {
 		cfg.Users = users.New(cfg.DB, cfg.Now)
 		cfg.Users.SetReader(cfg.ReadDB)
@@ -363,15 +354,12 @@ func New(cfg Config) *API {
 		now:               cfg.Now,
 		log:               cfg.Logger,
 		requestLimit:      newLimiter(),
-		loginLimit:        newLimiter(),
 		setupLimit:        newLimiter(),
-		passwordLimit:     newWindowLimiter(passwordWindow),
 		userPasswordLimit: newLimiter(),
 		webLimit:          newLimiter(),
 		proofLimit:        newLimiter(),
 		claimLimit:        newLimiter(),
 		claimFailLimit:    newWindowLimiter(time.Hour),
-		admins:            cfg.Admins,
 		users:             cfg.Users,
 		events:            cfg.Events,
 		subs:              newSubtitleCache(cfg.SubtitleDir, cfg.Subtitles),

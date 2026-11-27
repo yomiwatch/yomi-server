@@ -153,7 +153,13 @@ func TestClaimDefaultsToOnlyHousehold(t *testing.T) {
 	// The only household need not be household 1.
 	h2 := e.household("Flat")
 	wantStatus(t, e.adminDo("DELETE", "/devices/"+itoa(e.deviceID(tok)), nil), http.StatusNoContent)
+	// The administrator of the setup moves out first (household 1 would
+	// take the account with it), and signs in again there.
+	if _, err := e.db.Exec(`UPDATE users SET household_id = ? WHERE username = 'admin'`, h2); err != nil {
+		t.Fatal(err)
+	}
 	wantStatus(t, e.adminDo("DELETE", "/households/1", nil), http.StatusNoContent)
+	e.adminCookie = e.loginCookie("admin", "secret-password", true)
 	tok = e.pair("Kitchen")
 	if got := e.deviceHousehold(e.deviceID(tok)); got != h2 {
 		t.Fatalf("device household = %d, want %d", got, h2)

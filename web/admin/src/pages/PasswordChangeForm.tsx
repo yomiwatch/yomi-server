@@ -10,7 +10,7 @@ import { createAction } from "../forms";
 import { errorText, t } from "../i18n";
 
 /** Minimum password length (the server's rule; README `password_too_short`). */
-export const minPasswordLength = 8;
+export const minPasswordLength = 10;
 
 /** Client-side checks of a new password and its repeat; translated errors. */
 export function checkNewPassword(password: string, repeat: string): { password?: string; repeat?: string } {

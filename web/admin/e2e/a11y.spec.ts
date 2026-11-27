@@ -7,7 +7,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { watchPage } from "./console";
-import { originOf, skipReason, startServer, type RunningServer } from "./server";
+import { originOf, skipReason, startServer, userCookie, type RunningServer } from "./server";
 
 const reason = skipReason();
 test.skip(reason !== undefined, reason ?? "");
@@ -18,7 +18,7 @@ const password = "a-long-password";
 
 let server: RunningServer;
 
-/** Calls the admin API from Node with the session cookie of the setup. */
+/** Calls the admin API from Node with the user cookie of the setup. */
 async function adminCall(cookie: string, method: string, path: string, body?: unknown): Promise<Response> {
   const res = await fetch(`${server.adminAPI}${path}`, {
     method,
@@ -39,7 +39,7 @@ test.beforeAll(async () => {
     body: JSON.stringify({ serverName: "Home", username, password }),
   });
   expect(res.ok, `POST /setup: ${res.status}`).toBe(true);
-  const cookie = res.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
+  const cookie = userCookie(res);
   await adminCall(cookie, "PUT", "/settings", { onboardingDone: true });
   const lib = (await (await adminCall(cookie, "POST", "/libraries", { kind: "movies", path: `${server.mediaDir}/Movies` })).json()) as {
     id: number;

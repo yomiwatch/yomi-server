@@ -123,18 +123,19 @@ func TestOriginCheck(t *testing.T) {
 	wantStatus(t, w, http.StatusOK)
 }
 
-// The admin cookie keeps its name and path, and is Secure on a secure
-// origin only.
+// The setup signs in with the user cookie: yomi_user on plain http,
+// __Host-yomi_user (Secure) on a secure origin.
 func TestAdminCookieSecurePerScheme(t *testing.T) {
 	e := newEnv(t)
 	e.setupAdmin()
-	if c := e.adminCookie; c.Secure || c.Path != "/admin" {
-		t.Fatalf("plain http admin cookie = %+v, want Path=/admin without Secure", c)
+	if c := e.adminCookie; c.Name != auth.PlainUserCookie || c.Secure || c.Path != "/" {
+		t.Fatalf("plain http setup cookie = %+v, want %s with Path=/ without Secure", c, auth.PlainUserCookie)
 	}
 	c := e.loginCookie("admin", "secret-password", false, withTLS)
-	if !c.Secure || c.Path != "/admin" || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode {
-		t.Fatalf("https admin cookie = %+v, want Secure, HttpOnly, SameSite=Strict, Path=/admin", c)
+	if c.Name != auth.SecureUserCookie || !c.Secure || c.Path != "/" || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode {
+		t.Fatalf("https cookie = %+v, want %s: Secure, HttpOnly, SameSite=Strict, Path=/", c, auth.SecureUserCookie)
 	}
+	wantStatus(t, e.as(c, "GET", "/status", nil, withTLS), http.StatusOK)
 }
 
 func TestNormalOrigin(t *testing.T) {

@@ -64,7 +64,7 @@ beforeEach(() => {
     },
   ];
   routes = {
-    "GET /session": () => [200, { setUp: true, onboardingDone: true, admin: { id: 1, username: "jesse", mustChangePassword: false, createdAt: "2026-01-02T10:00:00Z", lastLoginAt: null }, mustChangePassword: false }],
+    "GET /session": () => [200, { setUp: true, onboardingDone: true, user: { id: 1, username: "jesse", isAdmin: true, mustChangePassword: false } }],
     "GET /settings": () => [200, { serverName: "Home server", customUrl: "", onboardingDone: true }],
     "GET /households": () => [200, [home, deVries]],
     "GET /profiles": () => [200, profiles],

@@ -336,6 +336,7 @@ func TestMigrationForeignKeyCheckNamesRow(t *testing.T) {
 }
 
 func TestMigrationV5FromV4(t *testing.T) {
+	withMigrations(t, 15) // version 16 drops the admins
 	path := filepath.Join(t.TempDir(), "yomi.db")
 	old := openAt(t, path, 4)
 	const hash = "pbkdf2-sha256$1$c2FsdA$a2V5"
@@ -424,6 +425,7 @@ func TestMigrationV5FromV4(t *testing.T) {
 // An empty admin_password (the old "no password set yet") is not migrated:
 // no "admin" with an empty hash, and setup is still pending.
 func TestMigrationV5EmptyPassword(t *testing.T) {
+	withMigrations(t, 15) // version 16 drops the admins
 	path := filepath.Join(t.TempDir(), "yomi.db")
 	old := openAt(t, path, 4)
 	if _, err := old.Exec(`INSERT INTO settings(key,value) VALUES('admin_password','')`); err != nil {
@@ -451,6 +453,7 @@ func TestMigrationV5EmptyPassword(t *testing.T) {
 }
 
 func TestMigrationV5FreshInstall(t *testing.T) {
+	withMigrations(t, 15) // version 16 drops the admins
 	d, err := Open(":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -963,5 +966,126 @@ func TestMigrationV15UserColumns(t *testing.T) {
 	}
 	if _, err := d.Exec(`UPDATE users SET is_admin = 2`); err == nil {
 		t.Fatal("is_admin = 2 accepted")
+	}
+}
+
+// withMigrations makes Open migrate only up to version n (for tests of an
+// old migration whose tables a later one drops).
+func withMigrations(t *testing.T, n int) {
+	t.Helper()
+	saved := migrations
+	migrations = saved[:n]
+	t.Cleanup(func() { migrations = saved })
+}
+
+func TestMigrationV16DropsAdmins(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "yomi.db")
+	old := openAt(t, path, 15)
+	for _, s := range []string{
+		`INSERT INTO admins(id,username,password_hash,created_at) VALUES(1,'root','x',1)`,
+		`INSERT INTO admin_sessions(token_hash,admin_id,created_at,last_seen_at) VALUES('t',1,1,1)`,
+		`INSERT INTO profiles(id,name,household_id) VALUES(5,'Kid',1)`,
+		`INSERT INTO users(id,username,password_hash,household_id,profile_id,can_manage,created_at,last_login_at,created_by_admin,is_admin,must_change_password)
+		 VALUES(3,'anna','h1',1,NULL,1,10,11,1,1,1)`,
+		`INSERT INTO users(id,username,password_hash,household_id,profile_id,can_manage,created_at,created_by_user)
+		 VALUES(4,'kid','h2',1,5,0,12,3)`,
+		`INSERT INTO invitations(id,token_hash,label,household_id,profile_id,can_manage,created_by_admin,created_at,expires_at)
+		 VALUES(7,'i1','by admin',1,5,0,1,1,2)`,
+		`INSERT INTO invitations(id,token_hash,label,new_household_name,can_manage,created_by_user,created_at,expires_at,used_at,user_id)
+		 VALUES(8,'i2','by anna','Other',1,3,1,2,3,4)`,
+		`INSERT INTO invitation_libraries(invitation_id,library_id) SELECT 8, id FROM libraries`,
+		`INSERT INTO users(id,username,password_hash,household_id,created_at) VALUES(9,'gone','h',1,1)`,
+		`DELETE FROM users WHERE id = 9`,
+	} {
+		if _, err := old.Exec(s); err != nil {
+			t.Fatalf("%s: %v", s, err)
+		}
+	}
+	old.Close()
+	d, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	for _, tbl := range []string{"admins", "admin_sessions"} {
+		var n int
+		d.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, tbl).Scan(&n)
+		if n != 0 {
+			t.Errorf("table %s still exists", tbl)
+		}
+	}
+	for _, tbl := range []string{"users", "invitations"} {
+		var n int
+		d.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = 'created_by_admin'`, tbl).Scan(&n)
+		if n != 0 {
+			t.Errorf("%s.created_by_admin still exists", tbl)
+		}
+	}
+	var users string
+	d.QueryRow(`SELECT group_concat(id||':'||username||':'||password_hash||':'||household_id||':'||COALESCE(profile_id,'-')||':'||can_manage||':'||created_at||':'||COALESCE(last_login_at,'-')||':'||COALESCE(created_by_user,'-')||':'||is_admin||':'||must_change_password, ' ')
+		FROM (SELECT * FROM users ORDER BY id)`).Scan(&users)
+	if want := "3:anna:h1:1:-:1:10:11:-:1:1 4:kid:h2:1:5:0:12:-:3:0:0"; users != want {
+		t.Errorf("users = %q, want %q", users, want)
+	}
+	var invs string
+	d.QueryRow(`SELECT group_concat(id||':'||label||':'||COALESCE(household_id,'-')||':'||new_household_name||':'||COALESCE(profile_id,'-')||':'||can_manage||':'||COALESCE(created_by_user,'-')||':'||COALESCE(used_at,'-')||':'||COALESCE(user_id,'-'), ' ')
+		FROM (SELECT * FROM invitations ORDER BY id)`).Scan(&invs)
+	if want := "7:by admin:1::5:0:-:-:- 8:by anna:-:Other:-:1:3:3:4"; invs != want {
+		t.Errorf("invitations = %q, want %q", invs, want)
+	}
+	var libs int
+	d.QueryRow(`SELECT COUNT(*) FROM invitation_libraries WHERE invitation_id = 8`).Scan(&libs)
+	var nlibs int
+	d.QueryRow(`SELECT COUNT(*) FROM libraries`).Scan(&nlibs)
+	if libs != nlibs {
+		t.Errorf("invitation libraries = %d, want %d", libs, nlibs)
+	}
+	// AUTOINCREMENT high-water marks: the id of deleted user 9 must not
+	// come back.
+	var seq int64
+	d.QueryRow(`SELECT seq FROM sqlite_sequence WHERE name = 'users'`).Scan(&seq)
+	if seq != 9 {
+		t.Errorf("users sequence = %d", seq)
+	}
+	// Checks, triggers, indexes and foreign keys are still there.
+	for _, s := range []string{
+		`UPDATE users SET profile_id = 5 WHERE id = 3`,                                                                    // admin trigger
+		`INSERT INTO users(username,password_hash,household_id,profile_id,can_manage,created_at) VALUES('x','h',1,5,1,1)`, // CHECK
+		`UPDATE users SET is_admin = 2 WHERE id = 4`,
+		`INSERT INTO users(username,password_hash,household_id,created_at) VALUES('anna','h',1,1)`, // UNIQUE
+		`INSERT INTO invitations(token_hash,household_id,new_household_name,created_at,expires_at) VALUES('i3',1,'x',1,2)`,
+		`INSERT INTO invitations(token_hash,household_id,created_at,expires_at) VALUES('i3',99,1,2)`, // FK
+	} {
+		if _, err := d.Exec(s); err == nil {
+			t.Errorf("accepted: %s", s)
+		}
+	}
+	for _, idx := range []string{"users_household_id", "users_profile_id"} {
+		var n int
+		d.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?`, idx).Scan(&n)
+		if n != 1 {
+			t.Errorf("index %s missing", idx)
+		}
+	}
+	for _, trg := range []string{"users_admin_no_profile_insert", "users_admin_no_profile_update"} {
+		var n int
+		d.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name = ?`, trg).Scan(&n)
+		if n != 1 {
+			t.Errorf("trigger %s missing", trg)
+		}
+	}
+	// Deleting a user still cascades and sets null where it did.
+	if _, err := d.Exec(`DELETE FROM users WHERE id = 3`); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	d.QueryRow(`SELECT COUNT(*) FROM invitations WHERE id = 8`).Scan(&n)
+	if n != 0 {
+		t.Error("invitation of a deleted creator kept (created_by_user cascades)")
+	}
+	var by sql.NullInt64
+	d.QueryRow(`SELECT created_by_user FROM users WHERE id = 4`).Scan(&by)
+	if by.Valid {
+		t.Errorf("created_by_user = %v after its creator was deleted", by)
 	}
 }

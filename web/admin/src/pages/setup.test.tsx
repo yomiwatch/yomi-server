@@ -5,7 +5,7 @@ import App from "../App";
 import { forgetServerInfo } from "../auth";
 import { setLang } from "../i18n";
 import { refreshStatus } from "../status";
-import type { Admin, Device, FolderListing, Household, Library, Settings } from "../api/types";
+import type { Device, FolderListing, Household, Library, Settings } from "../api/types";
 import { meta } from "../test-meta";
 
 type Reply = [number, unknown?];
@@ -14,7 +14,6 @@ type Call = { method: string; path: string; body: unknown };
 let routes: Record<string, (body: unknown) => Reply | Promise<Reply>>;
 let calls: Call[];
 
-const me: Admin = { id: 1, username: "jesse", mustChangePassword: false, createdAt: "2026-01-02T10:00:00Z", lastLoginAt: null };
 
 const media: FolderListing = {
   path: "/media",
@@ -66,7 +65,7 @@ const freshSettings: Settings = {
 
 function baseRoutes(): Record<string, (body: unknown) => Reply | Promise<Reply>> {
   return {
-    "GET /session": () => [200, { setUp: true, onboardingDone: false, admin: me, mustChangePassword: false }],
+    "GET /session": () => [200, { setUp: true, onboardingDone: false, user: { id: 1, username: "jesse", isAdmin: true, mustChangePassword: false } }],
     "GET /settings": () => [200, freshSettings],
     "GET /status": () => [200, { version: "1.2.3", scans: [], enrichment: { running: false, done: 0, total: 0 } }],
     "GET /libraries": () => [200, []],
@@ -299,7 +298,7 @@ describe("first start: address", () => {
       done = true;
       return [200, { ...freshSettings, ...(b as Partial<Settings>) }];
     };
-    routes["GET /session"] = () => [200, { setUp: true, onboardingDone: done, admin: me, mustChangePassword: false }];
+    routes["GET /session"] = () => [200, { setUp: true, onboardingDone: done, user: { id: 1, username: "jesse", isAdmin: true, mustChangePassword: false } }];
     const user = start("/admin/setup/address");
     await user.click(await screen.findByRole("radio", { name: /Set up later/ }));
     // Without an address the TV step stays, unavailable.
@@ -432,7 +431,7 @@ describe("first start: TV", () => {
       done = true;
       return [200, { serverName: "Home server", onboardingDone: true }];
     };
-    routes["GET /session"] = () => [200, { setUp: true, onboardingDone: done, admin: me, mustChangePassword: false }];
+    routes["GET /session"] = () => [200, { setUp: true, onboardingDone: done, user: { id: 1, username: "jesse", isAdmin: true, mustChangePassword: false } }];
     const user = start("/admin/setup/tv");
     await user.click(await screen.findByRole("button", { name: "Done, go to the overview" }));
     await at("/admin");

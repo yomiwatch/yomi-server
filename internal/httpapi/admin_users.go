@@ -14,10 +14,10 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/users"
 )
 
-// The administrator manages every user: moves them to another household,
-// ties them to a profile, lets them manage, ends their sessions, gives out
-// password links and invitations. A user can never sign in here; the admin
-// cookie is the only way in.
+// The server administrator (a user with is_admin, see requireAdmin)
+// manages every user: moves them to another household, ties them to a
+// profile, lets them manage, ends their sessions, gives out password links
+// and invitations.
 
 type userJSON struct {
 	ID          int64      `json:"id"`
@@ -29,11 +29,17 @@ type userJSON struct {
 	LastLoginAt *time.Time `json:"lastLoginAt"`
 	// Locked: sign-ins are locked after too many wrong passwords.
 	Locked bool `json:"locked"`
+	// IsAdmin: server administrator.
+	IsAdmin bool `json:"isAdmin"`
+	// MustChangePassword: the password is a temporary one that must be
+	// changed first.
+	MustChangePassword bool `json:"mustChangePassword"`
 }
 
 func (a *API) toUserJSON(u users.User) userJSON {
 	j := userJSON{ID: u.ID, Username: u.Username, HouseholdID: u.HouseholdID, CanManage: u.CanManage,
-		CreatedAt: u.CreatedAt.UTC(), Locked: a.users.Locked(u.Username)}
+		CreatedAt: u.CreatedAt.UTC(), Locked: a.users.Locked(u.Username),
+		IsAdmin: u.IsAdmin, MustChangePassword: u.MustChangePassword}
 	if u.ProfileID != 0 {
 		id := u.ProfileID
 		j.ProfileID = &id
@@ -55,8 +61,8 @@ type invitationJSON struct {
 	CanManage        bool      `json:"canManage"`
 	CreatedAt        time.Time `json:"createdAt"`
 	ExpiresAt        time.Time `json:"expiresAt"`
-	// CreatedBy is the name of the administrator or user who made it
-	// (null when that account is gone).
+	// CreatedBy is the name of the user who made it (null when that
+	// account is gone).
 	CreatedBy *string `json:"createdBy"`
 }
 
@@ -89,6 +95,8 @@ func (a *API) userError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, apierr.CodeInvalidBinding, "the household, profile and manage setting do not go together")
 	case errors.Is(err, users.ErrUsernameTaken):
 		writeError(w, http.StatusConflict, apierr.CodeUsernameTaken, "this username is already taken")
+	case errors.Is(err, users.ErrLastAdmin):
+		writeError(w, http.StatusConflict, apierr.CodeLastAdmin, "the last server administrator cannot be removed")
 	default:
 		a.internal(w, err)
 	}
@@ -265,16 +273,14 @@ func (a *API) createPasswordLink(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"url": base + "/password/" + tok, "expiresAt": expires.UTC()})
 }
 
-// invitationCreators maps the open invitations to the name of their
-// creator (administrator or user).
+// invitationCreators maps the open invitations to the name of the user
+// who made them.
 func (a *API) invitationCreators(ctx context.Context) (map[int64]string, error) {
 	rows, err := a.rd.QueryContext(ctx,
-		`SELECT i.id, COALESCE(ad.username, u.username)
+		`SELECT i.id, u.username
 		 FROM invitations i
-		 LEFT JOIN admins ad ON ad.id = i.created_by_admin
-		 LEFT JOIN users u ON u.id = i.created_by_user
-		 WHERE i.used_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > ?
-		   AND COALESCE(ad.username, u.username) IS NOT NULL`, a.now().Unix())
+		 JOIN users u ON u.id = i.created_by_user
+		 WHERE i.used_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > ?`, a.now().Unix())
 	if err != nil {
 		return nil, err
 	}
@@ -333,7 +339,7 @@ func (a *API) createInvitation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	n := users.NewInvitation{Label: strings.TrimSpace(body.Label), NewHouseholdName: strings.TrimSpace(body.NewHouseholdName),
-		CanManage: body.CanManage, CreatedByAdmin: adminFromContext(r).ID}
+		CanManage: body.CanManage, CreatedByUser: currentUser(r).user.ID}
 	if body.HouseholdID != nil {
 		n.HouseholdID = *body.HouseholdID
 	}
@@ -376,7 +382,7 @@ func (a *API) createInvitation(w http.ResponseWriter, r *http.Request) {
 		household = a.householdNameOf(ctx, inv.HouseholdID)
 	}
 	a.event(ctx, events.Event{Kind: events.KindInvitationCreated, Data: map[string]any{"label": inv.Label, "household": household}})
-	by := adminFromContext(r).Username
+	by := currentUser(r).user.Username
 	writeJSON(w, http.StatusCreated, map[string]any{"invitation": toInvitationJSON(inv, &by), "url": base + "/invite/" + tok})
 }
 
