@@ -995,6 +995,14 @@ func (a *API) applyAddress(w http.ResponseWriter, r *http.Request, mode, customU
 			a.log.Error("restoring the previous address failed", "err", err)
 		}
 	}
+	// Any change of the address mode turns the admin switch off.
+	if cur.mode != next.mode {
+		if err := a.clearInternetAdmin(r.Context()); err != nil {
+			undo()
+			a.internal(w, err)
+			return nil, false
+		}
+	}
 	// Leaving Connect mode turns internet access off, so coming back never
 	// opens the server to the internet again without asking. Connect has
 	// stopped by now, so nothing writes the setting meanwhile.

@@ -527,6 +527,10 @@ export interface Internet {
   /** The links already given out; they start with webUrl. */
   openInvitations: number;
   openPasswordLinks: number;
+  /** The admin screen may be turned on for outside: an own address, or Connect with internet access on. */
+  adminAvailable: boolean;
+  /** The admin screen answers from outside (PUT /internet/admin). */
+  adminEnabled: boolean;
 }
 
 /** POST /internet/check. */

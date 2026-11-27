@@ -126,9 +126,8 @@ func (a *API) adminGate(next http.Handler) http.Handler {
 }
 
 // adminFromOutsideAllowed reports whether the admin screen may be used
-// from outside the home network. Always false for now: the admin switch
-// does not exist yet.
-func (a *API) adminFromOutsideAllowed() bool { return false }
+// from outside the home network: the admin switch (internet_admin).
+func (a *API) adminFromOutsideAllowed() bool { return a.internetAdmin.Load() }
 
 // customHost reports whether r is on the custom URL's host while the
 // address mode is custom: a request that came through the user's proxy

@@ -27,6 +27,8 @@ const baseInternet: Internet = {
   publicCheck: "",
   openInvitations: 0,
   openPasswordLinks: 0,
+  adminAvailable: false,
+  adminEnabled: false,
 };
 
 const settings: Settings = {
@@ -76,6 +78,10 @@ beforeEach(() => {
     "GET /status": () => [200, status],
     "GET /rating-systems": () => [200, []],
     "GET /internet": () => [200, internet],
+    "PUT /internet/admin": (b) => {
+      internet = { ...internet, adminEnabled: (b as { enabled: boolean }).enabled };
+      return [200, internet];
+    },
     "PUT /internet": (b) => {
       const body = b as { enabled: boolean; port?: number };
       internet = { ...internet, enabled: body.enabled, port: body.enabled ? body.port! : 0 };
@@ -107,7 +113,32 @@ async function start() {
 
 const turnOn = () => screen.getByRole("switch", { name: /Reachable via the internet/ });
 
+const adminSwitch = () => screen.getByRole("switch", { name: /Admin screen from outside/ });
+
 describe("InternetSection", () => {
+  it("keeps the admin switch off while internet access is off, with its warning", async () => {
+    await start();
+    await screen.findByText(/Lets anyone who knows the address/);
+    expect((adminSwitch() as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("Turn on internet access first to use this.")).toBeTruthy();
+  });
+
+  it("turns the admin switch on", async () => {
+    internet = { ...internet, enabled: true, port: 8098, adminAvailable: true };
+    await start();
+    await screen.findByText(/Lets anyone who knows the address/);
+    fireEvent.click(adminSwitch());
+    await waitFor(() => expect(bodies["PUT /internet/admin"]).toEqual({ enabled: true }));
+    await waitFor(() => expect(adminSwitch().getAttribute("aria-checked")).toBe("true"));
+  });
+
+  it("shows the admin switch with an own address too", async () => {
+    internet = { ...internet, available: false, reason: "custom", adminAvailable: true };
+    await start();
+    expect(await screen.findByText(/You use your own address/)).toBeTruthy();
+    expect((adminSwitch() as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it("shows the forwarding rule with the LAN IP and the internal port", async () => {
     await start();
     expect(await screen.findByText(/8098 \(TCP\)/)).toBeTruthy();

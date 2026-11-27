@@ -5,9 +5,11 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"testing"
 
+	"github.com/yomiwatch/yomi-server/internal/apierr"
 	"github.com/yomiwatch/yomi-server/internal/connect"
 	"github.com/yomiwatch/yomi-server/internal/users"
 )
@@ -291,6 +293,78 @@ func TestInternetGetPublicCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := e.getInternet(); got.PublicCheck != "no_proof" || got.Active {
+		t.Fatalf("%+v", got)
+	}
+}
+
+type adminInternetResp struct {
+	AdminAvailable bool `json:"adminAvailable"`
+	AdminEnabled   bool `json:"adminEnabled"`
+}
+
+func (e *env) putInternetAdmin(enabled bool, opts ...reqOpt) *httptest.ResponseRecorder {
+	e.t.Helper()
+	return e.adminDo("PUT", "/internet/admin", map[string]any{"enabled": enabled}, opts...)
+}
+
+func TestInternetAdminSwitch(t *testing.T) {
+	e := internetEnv(t)
+	w := e.putInternetAdmin(true)
+	wantStatus(t, w, http.StatusConflict)
+	wantError(t, w, apierr.CodeInternetAdminUnavailable)
+
+	wantStatus(t, e.adminDo("PUT", "/internet", map[string]any{"enabled": true, "port": 8098}), http.StatusOK)
+	w = e.putInternetAdmin(true)
+	wantStatus(t, w, http.StatusOK)
+	if got := decodeBody[adminInternetResp](t, w); !got.AdminAvailable || !got.AdminEnabled {
+		t.Fatalf("%+v", got)
+	}
+	out := []reqOpt{withRemote("203.0.113.9:1"), withHost("abc.s.yomi.watch:8098"), withTLS}
+	wantStatus(t, e.do(e.h, "GET", "/admin/api/v1/setup", nil, out...), http.StatusOK)
+
+	w = e.adminDo("PUT", "/internet", map[string]any{"enabled": false})
+	wantStatus(t, w, http.StatusOK)
+	if got := decodeBody[adminInternetResp](t, w); got.AdminAvailable || got.AdminEnabled {
+		t.Fatalf("%+v", got)
+	}
+	// Internet access is off now, so the internet gate answers first.
+	w = e.do(e.h, "GET", "/admin/api/v1/setup", nil, out...)
+	wantStatus(t, w, http.StatusForbidden)
+	wantError(t, w, apierr.CodeInternetOff)
+	// Back on, the admin switch is still off.
+	e.internetOn(8098)
+	w = e.do(e.h, "GET", "/admin/api/v1/setup", nil, out...)
+	wantStatus(t, w, http.StatusForbidden)
+	wantError(t, w, apierr.CodeAdminLANOnly)
+}
+
+func TestAdminGateCustomHost(t *testing.T) {
+	e := newGuardEnv(t, func(c *Config) {
+		c.AddressMode, c.CustomURL, c.CustomURLSource = AddressCustom, "https://yomi.example.org", "setting"
+	})
+	proxy := []reqOpt{withRemote("192.168.1.2:1"), withHost("yomi.example.org")}
+	w := e.do(e.h, "GET", "/admin/api/v1/setup", nil, proxy...)
+	wantStatus(t, w, http.StatusForbidden)
+	wantError(t, w, apierr.CodeAdminLANOnly)
+	wantStatus(t, e.do(e.h, "GET", "/admin/api/v1/setup", nil, withRemote("192.168.1.5:1"), withHost("192.168.1.10:8098")), http.StatusOK)
+
+	w = e.putInternetAdmin(true)
+	wantStatus(t, w, http.StatusOK)
+	if got := decodeBody[adminInternetResp](t, w); !got.AdminAvailable || !got.AdminEnabled {
+		t.Fatalf("%+v", got)
+	}
+	wantStatus(t, e.do(e.h, "GET", "/admin/api/v1/setup", nil, proxy...), http.StatusOK)
+}
+
+func TestAddressModeResetsAdminSwitch(t *testing.T) {
+	e := internetEnv(t, func(c *Config) {
+		c.AddressMode, c.CustomURL, c.CustomURLSource = AddressCustom, "https://yomi.example.org", "setting"
+	})
+	wantStatus(t, e.putInternetAdmin(true), http.StatusOK)
+	wantStatus(t, e.adminDo("PUT", "/settings", map[string]any{"addressMode": "connect"}), http.StatusOK)
+	w := e.adminDo("GET", "/internet", nil)
+	wantStatus(t, w, http.StatusOK)
+	if got := decodeBody[adminInternetResp](t, w); got.AdminEnabled {
 		t.Fatalf("%+v", got)
 	}
 }

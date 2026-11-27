@@ -5,7 +5,9 @@
 // While on, a line says whether Yomi Connect confirmed it (active, the
 // public IP), what it said (lastError), or why it has not published the
 // public address yet (publicCheck: it could not confirm this server answers
-// there).
+// there). Below it, in Connect mode and with an own address, the switch "Admin
+// screen from outside" (PUT /internet/admin): off by itself, and not
+// available while internet access is off.
 import { createSignal, For, onMount, Show } from "solid-js";
 import { api, toApiError } from "../api/client";
 import type { Internet, InternetCheck } from "../api/types";
@@ -20,6 +22,7 @@ import { errorText, hasKey, t } from "../i18n";
 
 const titleId = "settings-internet";
 const switchId = "settings-internet-switch";
+const adminSwitchId = "settings-internet-admin";
 
 /** The address links get once the external port is `port`. */
 function addressFor(info: Internet, port: number): string {
@@ -65,6 +68,10 @@ export default function InternetSection() {
     show(await api<Internet>("PUT", "/internet", body));
     setCheck(undefined);
     setAsking(undefined);
+  });
+
+  const setAdmin = createAction(async (enabled: boolean) => {
+    show(await api<Internet>("PUT", "/internet/admin", { enabled }));
   });
 
   function edit(value: string) {
@@ -126,6 +133,33 @@ export default function InternetSection() {
       : "";
   };
 
+  /** The admin screen switch; it saves by itself. */
+  const adminSwitch = (i: Internet) => (
+    <>
+      <div class="settings-row">
+        <Switch
+          id={adminSwitchId}
+          labelledBy={`${adminSwitchId}-text`}
+          describedBy={`${adminSwitchId}-hint`}
+          checked={i.adminEnabled}
+          disabled={!i.adminAvailable || setAdmin.pending()}
+          onChange={(on) => {
+            setAdmin.reset();
+            void setAdmin.run(on);
+          }}
+        />
+        <span id={`${adminSwitchId}-text`}>{t("internet.admin.label")}</span>
+      </div>
+      <p class="settings-note" id={`${adminSwitchId}-hint`}>
+        {t("internet.admin.hint")}
+      </p>
+      <Show when={!i.adminAvailable}>
+        <p class="settings-note">{t("internet.admin.needsInternet")}</p>
+      </Show>
+      <ErrorText>{setAdmin.error() && errorText(setAdmin.error()!)}</ErrorText>
+    </>
+  );
+
   return (
     <section class="card" aria-labelledby={titleId}>
       <h2 id={titleId}>{t("internet.title")}</h2>
@@ -136,7 +170,12 @@ export default function InternetSection() {
         {(i) => (
           <Show
             when={i().available}
-            fallback={<p class="settings-note">{t(`internet.unavailable.${i().reason}`)}</p>}
+            fallback={
+              <>
+                <p class="settings-note">{t(`internet.unavailable.${i().reason}`)}</p>
+                <Show when={i().adminAvailable}>{adminSwitch(i())}</Show>
+              </>
+            }
           >
             <div class="settings-row">
               <Switch
@@ -187,6 +226,7 @@ export default function InternetSection() {
                 </div>
               )}
             </Show>
+            {adminSwitch(i())}
           </Show>
         )}
       </Show>

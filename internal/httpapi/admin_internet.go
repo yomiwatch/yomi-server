@@ -22,6 +22,9 @@ const (
 // port in. The API only deletes it, when leaving Connect mode.
 const internetSettingKey = "internet_port"
 
+// internetAdminKey is the setting of the admin switch: "1", or absent.
+const internetAdminKey = "internet_admin"
+
 // internetJSON is GET /admin/api/v1/internet.
 type internetJSON struct {
 	Available     bool   `json:"available"`
@@ -44,6 +47,10 @@ type internetJSON struct {
 	// shared again when a port other than the TV port changes it.
 	OpenInvitations   int `json:"openInvitations"`
 	OpenPasswordLinks int `json:"openPasswordLinks"`
+	// The admin switch: the admin screen from outside. Available with an
+	// own address and with Yomi Connect while internet access is on.
+	AdminAvailable bool `json:"adminAvailable"`
+	AdminEnabled   bool `json:"adminEnabled"`
 }
 
 // internetReason is why internet access is not available, "" when it is.
@@ -79,6 +86,8 @@ func (a *API) internetState(ctx context.Context) (internetJSON, error) {
 	if a.cfg.WebURL != nil {
 		s.WebURL = a.cfg.WebURL()
 	}
+	s.AdminAvailable = a.adminAvailable()
+	s.AdminEnabled = a.internetAdmin.Load()
 	var err error
 	s.OpenInvitations, s.OpenPasswordLinks, err = a.users.OpenLinks(ctx)
 	return s, err
@@ -141,6 +150,12 @@ func (a *API) putInternet(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if !b.Enabled {
+		if err := a.clearInternetAdmin(r.Context()); err != nil {
+			a.internal(w, err)
+			return
+		}
+	}
 	a.getInternet(w, r)
 }
 
@@ -175,4 +190,46 @@ func (a *API) checkInternet(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeJSON(w, http.StatusOK, map[string]string{"publicIp": res.PublicIP, "outside": res.Outside, "loopback": res.Loopback})
 	}
+}
+
+// adminAvailable: the admin switch can be turned on: with an own address,
+// and with Yomi Connect while an internet port is set.
+func (a *API) adminAvailable() bool { return a.internetOn() }
+
+// clearInternetAdmin turns the admin switch off (a.addrMu is locked or the
+// caller is otherwise serialised with the other writers).
+func (a *API) clearInternetAdmin(ctx context.Context) error {
+	if _, err := a.db.ExecContext(ctx, `DELETE FROM settings WHERE key = ?`, internetAdminKey); err != nil {
+		return err
+	}
+	a.internetAdmin.Store(false)
+	return nil
+}
+
+// putInternetAdmin: PUT /admin/api/v1/internet/admin {enabled}. Answers
+// as GET /internet.
+func (a *API) putInternetAdmin(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		Enabled bool `json:"enabled"`
+	}
+	if !decode(w, r, &b) {
+		return
+	}
+	a.addrMu.Lock()
+	defer a.addrMu.Unlock()
+	if b.Enabled {
+		if !a.adminAvailable() {
+			writeError(w, http.StatusConflict, apierr.CodeInternetAdminUnavailable, "turn on internet access first")
+			return
+		}
+		if err := a.setSetting(r.Context(), internetAdminKey, "1"); err != nil {
+			a.internal(w, err)
+			return
+		}
+		a.internetAdmin.Store(true)
+	} else if err := a.clearInternetAdmin(r.Context()); err != nil {
+		a.internal(w, err)
+		return
+	}
+	a.getInternet(w, r)
 }

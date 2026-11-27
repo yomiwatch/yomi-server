@@ -267,6 +267,8 @@ const (
 	CodeInvalidAddressMode = "invalid_address_mode"
 	// CodeInternetUnavailable (409): internet access cannot be set up: not in Connect mode, or Yomi Connect gave no LAN name (yet); the body also has a "reason": custom, unset, connect_unsupported or connect_not_ready.
 	CodeInternetUnavailable = "internet_unavailable"
+	// CodeInternetAdminUnavailable (409): the admin screen cannot be opened to the internet: no address is set up, or with Yomi Connect internet access is off.
+	CodeInternetAdminUnavailable = "internet_admin_unavailable"
 	// CodeInvalidInternetPort (400): the external port must be 1 to 65535.
 	CodeInvalidInternetPort = "invalid_internet_port"
 	// CodeInvalidHardwareMode (400): hardwareMode must be auto or cpu.

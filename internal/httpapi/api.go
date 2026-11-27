@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/yomiwatch/yomi-server/internal/admins"
@@ -283,6 +284,10 @@ type API struct {
 	// changing it (applying can take a moment).
 	addr   address
 	addrMu sync.Mutex
+
+	// internetAdmin is the admin switch (setting internet_admin): the admin
+	// screen may be used from outside. Written under addrMu.
+	internetAdmin atomic.Bool
 	// scans holds the stop function of every library being scanned now
 	// (admin scans and loop scans); see claimScan.
 	scans map[int64]context.CancelCauseFunc
@@ -382,6 +387,7 @@ func New(cfg Config) *API {
 		cfg.Auth.SetBrowserEnd(a.deleteBrowserDevice)
 	}
 	a.hardwarePending, a.addr = cfg.HardwarePending, ad
+	a.internetAdmin.Store(a.setting(context.Background(), internetAdminKey) == "1")
 	a.ratingRefetch = newRatingRefetch(a)
 	a.metadataRefetch = newMetadataRefetch(a)
 	return a

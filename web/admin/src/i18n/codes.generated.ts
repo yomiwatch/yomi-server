@@ -111,6 +111,7 @@ export const apiCodes: string[] = [
   "invalid_custom_url",
   "invalid_address_mode",
   "internet_unavailable",
+  "internet_admin_unavailable",
   "invalid_internet_port",
   "invalid_hardware_mode",
   "invalid_max_transcodes",
