@@ -11,6 +11,7 @@ import { Avatar } from "../ui/Avatar";
 import { Button } from "../ui/Button";
 import { ErrorText, failureText } from "../ui/ErrorText";
 import { Field } from "../ui/Field";
+import { appLink, showAppLinkHere } from "./openInApp";
 import logoUrl from "../brand/yomi-logo.svg";
 
 export const MIN_PASSWORD = 10;
@@ -123,6 +124,11 @@ export default function Invitation(): JSX.Element {
                     </span>
                   </div>
                 </div>
+                <Show when={showAppLinkHere()}>
+                  <a class="btn btn-outline open-in-app" href={appLink("invite", location.origin, params.token)}>
+                    {t("links.openInApp")}
+                  </a>
+                </Show>
                 <form class="form" onSubmit={(e) => void submit(e)}>
                   <Field
                     label={t("invite.username")}

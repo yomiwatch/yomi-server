@@ -8,6 +8,7 @@ import App from "../App";
 import { createWebApi } from "../api/web";
 import type { InvitationInfo, Me } from "../api/types";
 import { createWebSession } from "../state/session";
+import { appLink, showAppLink } from "./openInApp";
 
 const kids: Profile = { id: 3, name: "Kids", color: "purple", hasPin: true };
 const DAY = 24 * 3600 * 1000;
@@ -218,5 +219,44 @@ describe("password link page", () => {
     mount("/password/tok");
     await waitFor(() => expect(screen.getByText("This link no longer works. Ask for a new one.")).toBeTruthy());
     expect(screen.getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe("/web/login");
+  });
+});
+
+const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X)";
+
+describe("open in the app", () => {
+  it("builds the app link with the encoded origin", () => {
+    expect(appLink("invite", "https://k7qm28.yomi.direct:8098", "tok_1")).toBe(
+      "yomi://invite?server=https%3A%2F%2Fk7qm28.yomi.direct%3A8098&token=tok_1",
+    );
+  });
+
+  it("shows the app link only on iPhone outside the home-screen app", () => {
+    expect(showAppLink(IPHONE, false)).toBe(true);
+    expect(showAppLink(IPHONE, true)).toBe(false);
+    expect(showAppLink("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", false)).toBe(false);
+  });
+
+  it("invitation page shows 'Open in the app' on iPhone", async () => {
+    stubServer({});
+    vi.stubGlobal("navigator", { ...navigator, userAgent: IPHONE });
+    mount("/invite/tok");
+    const link = await screen.findByRole("link", { name: "Open in the app" });
+    expect(link.getAttribute("href")).toBe(appLink("invite", location.origin, "tok"));
+  });
+
+  it("password-link page shows 'Open in the app' on iPhone", async () => {
+    stubServer({});
+    vi.stubGlobal("navigator", { ...navigator, userAgent: IPHONE });
+    mount("/password/tok");
+    const link = await screen.findByRole("link", { name: "Open in the app" });
+    expect(link.getAttribute("href")).toBe(appLink("password", location.origin, "tok"));
+  });
+
+  it("no app link on other browsers", async () => {
+    stubServer({});
+    mount("/invite/tok");
+    await screen.findByRole("heading", { name: "Sanne invited you to watch along" });
+    expect(screen.queryByRole("link", { name: "Open in the app" })).toBeNull();
   });
 });
