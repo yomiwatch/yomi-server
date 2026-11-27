@@ -100,9 +100,14 @@ var schemaV15 string
 //go:embed schema_v16.sql
 var schemaV16 string
 
+// schemaV17: user_sessions.app marks the sessions of the native app.
+//
+//go:embed schema_v17.sql
+var schemaV17 string
+
 // migrations[i] takes the schema from version i to version i+1.
 // Append new migrations at the end; never change existing ones.
-var migrations = []string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5, schemaV6, schemaV7, schemaV8, schemaV9, schemaV10, schemaV11, schemaV12, schemaV13, schemaV14, schemaV15, schemaV16}
+var migrations = []string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5, schemaV6, schemaV7, schemaV8, schemaV9, schemaV10, schemaV11, schemaV12, schemaV13, schemaV14, schemaV15, schemaV16, schemaV17}
 
 // Open opens (and migrates) the database at path. ":memory:" gives an
 // in-memory database. The returned handle is the only writer: it has one

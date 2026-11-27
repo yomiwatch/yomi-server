@@ -14,6 +14,8 @@ const (
 	StaySignedInTTL = 30 * 24 * time.Hour
 	// IdleTTL is how long any other session lasts after its last use.
 	IdleTTL = 12 * time.Hour
+	// AppIdleTTL is how long an app session lasts after its last use.
+	AppIdleTTL = 90 * 24 * time.Hour
 	// TouchInterval: last_seen_at is written at most this often.
 	TouchInterval = time.Minute
 )
@@ -102,13 +104,16 @@ func reserveAll(locks []LockRef, user string, now func() time.Time) (finish func
 }
 
 // SessionExpiredSQL matches expired rows of a session table (columns
-// stay_signed_in, created_at, last_seen_at); both parameters are
-// now.Unix().
-var SessionExpiredSQL = fmt.Sprintf(`((stay_signed_in = 1 AND created_at <= ? - %d) OR (stay_signed_in = 0 AND last_seen_at <= ? - %d))`,
-	int64(StaySignedInTTL/time.Second), int64(IdleTTL/time.Second))
+// app, stay_signed_in, created_at, last_seen_at); all three parameters
+// are now.Unix().
+var SessionExpiredSQL = fmt.Sprintf(`((app = 1 AND last_seen_at <= ? - %d) OR (app = 0 AND stay_signed_in = 1 AND created_at <= ? - %d) OR (app = 0 AND stay_signed_in = 0 AND last_seen_at <= ? - %d))`,
+	int64(AppIdleTTL/time.Second), int64(StaySignedInTTL/time.Second), int64(IdleTTL/time.Second))
 
 // SessionExpired is the Go form of SessionExpiredSQL.
-func SessionExpired(stay bool, created, lastSeen, now time.Time) bool {
+func SessionExpired(app, stay bool, created, lastSeen, now time.Time) bool {
+	if app {
+		return !now.Before(lastSeen.Add(AppIdleTTL))
+	}
 	if stay {
 		return !now.Before(created.Add(StaySignedInTTL))
 	}

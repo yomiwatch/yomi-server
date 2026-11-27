@@ -65,7 +65,7 @@ func (e *env) userSession(u users.User) string {
 		e.t.Fatal(err)
 	}
 	dev, _ := r.LastInsertId()
-	tok, err := e.api.users.NewSession(context.Background(), u.ID, dev, "ua", false)
+	tok, err := e.api.users.NewSession(context.Background(), u.ID, dev, "ua", users.WebSession)
 	if err != nil {
 		e.t.Fatal(err)
 	}

@@ -273,7 +273,7 @@ func (s *Service) checkBrowser(ctx context.Context, d Device) error {
 		       WHERE device_id = ? AND NOT `+accounts.SessionExpiredSQL+`) us
 		 JOIN users u ON u.id = us.user_id
 		 WHERE u.id = ? AND u.household_id = ? AND COALESCE(u.profile_id, 0) = ?`,
-		d.ID, now.Unix(), now.Unix(), d.UserID, d.HouseholdID, d.LockedProfileID).Scan(&id, &seen)
+		d.ID, now.Unix(), now.Unix(), now.Unix(), d.UserID, d.HouseholdID, d.LockedProfileID).Scan(&id, &seen)
 	if errors.Is(err, sql.ErrNoRows) {
 		if err := s.endBrowser(ctx, d.ID); err != nil {
 			return fmt.Errorf("remove browser device: %w", err)

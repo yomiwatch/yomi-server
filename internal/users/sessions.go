@@ -32,6 +32,8 @@ type Session struct {
 	LastSeenAt           time.Time
 	UserAgent            string
 	StaySignedIn         bool
+	// App: a session of the native app (a bearer token, not a cookie).
+	App bool
 	// ConfirmedUntil: until when the user's password confirmed this session
 	// (zero: never).
 	ConfirmedUntil time.Time
@@ -43,15 +45,15 @@ func (s Session) Confirmed(now time.Time) bool {
 }
 
 func (s Session) expired(now time.Time) bool {
-	return accounts.SessionExpired(s.StaySignedIn, s.CreatedAt, s.LastSeenAt, now)
+	return accounts.SessionExpired(s.App, s.StaySignedIn, s.CreatedAt, s.LastSeenAt, now)
 }
 
-const sessionColumns = `id, user_id, device_id, created_at, last_seen_at, user_agent, stay_signed_in, confirmed_until`
+const sessionColumns = `id, user_id, device_id, created_at, last_seen_at, user_agent, stay_signed_in, app, confirmed_until`
 
 func scanSession(row scanner) (Session, error) {
 	var se Session
 	var created, seen, confirmed int64
-	if err := row.Scan(&se.ID, &se.UserID, &se.DeviceID, &created, &seen, &se.UserAgent, &se.StaySignedIn, &confirmed); err != nil {
+	if err := row.Scan(&se.ID, &se.UserID, &se.DeviceID, &created, &seen, &se.UserAgent, &se.StaySignedIn, &se.App, &confirmed); err != nil {
 		return Session{}, err
 	}
 	se.CreatedAt, se.LastSeenAt = time.Unix(created, 0), time.Unix(seen, 0)
@@ -61,23 +63,35 @@ func scanSession(row scanner) (Session, error) {
 	return se, nil
 }
 
+// SessionKind says how long a session lives and where its token is kept.
+type SessionKind int
+
+const (
+	// WebSession is a browser session that ends after IdleTTL unused.
+	WebSession SessionKind = iota
+	// WebStaySignedIn is a browser session that lasts StaySignedInTTL.
+	WebStaySignedIn
+	// AppSession is a native app session that ends after AppIdleTTL unused.
+	AppSession
+)
+
 // NewSession starts a session for userID on browser device deviceID and
 // returns its token ("yu_" and 32 random bytes, base64url). Expired
 // sessions of all users are deleted.
-func (s *Store) NewSession(ctx context.Context, userID, deviceID int64, userAgent string, stay bool) (string, error) {
+func (s *Store) NewSession(ctx context.Context, userID, deviceID int64, userAgent string, kind SessionKind) (string, error) {
 	raw, err := accounts.NewToken()
 	if err != nil {
 		return "", err
 	}
 	tok := sessionPrefix + raw
 	now := s.now().Unix()
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM user_sessions WHERE `+accounts.SessionExpiredSQL, now, now); err != nil {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM user_sessions WHERE `+accounts.SessionExpiredSQL, now, now, now); err != nil {
 		return "", err
 	}
 	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO user_sessions(token_hash, user_id, device_id, created_at, last_seen_at, user_agent, stay_signed_in)
-		 VALUES(?, ?, ?, ?, ?, ?, ?)`,
-		accounts.HashSecret(tok), userID, deviceID, now, now, userAgent, stay)
+		`INSERT INTO user_sessions(token_hash, user_id, device_id, created_at, last_seen_at, user_agent, stay_signed_in, app)
+		 VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
+		accounts.HashSecret(tok), userID, deviceID, now, now, userAgent, kind == WebStaySignedIn, kind == AppSession)
 	if err != nil {
 		return "", err
 	}

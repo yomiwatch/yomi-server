@@ -169,7 +169,7 @@ func bindingFixture(t *testing.T) (*env, User, string, int64) {
 	h1 := e.household(t, "A")
 	u := e.newUser(t, "anna", h1, 0, false)
 	dev := e.device(t, h1, u.ID, "browser")
-	tok, err := e.s.NewSession(context.Background(), u.ID, dev, "ua", false)
+	tok, err := e.s.NewSession(context.Background(), u.ID, dev, "ua", WebSession)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -317,8 +317,8 @@ func TestSessionsLifecycle(t *testing.T) {
 		t.Fatalf("idle: %v", err)
 	}
 	dev := e.device(t, u.HouseholdID, u.ID, "browser")
-	keep, _ := e.s.NewSession(ctx, u.ID, dev, "", true)
-	other, _ := e.s.NewSession(ctx, u.ID, dev, "", true)
+	keep, _ := e.s.NewSession(ctx, u.ID, dev, "", WebStaySignedIn)
+	other, _ := e.s.NewSession(ctx, u.ID, dev, "", WebStaySignedIn)
 	if err := e.s.RevokeOthers(ctx, u.ID, keep); err != nil {
 		t.Fatal(err)
 	}
@@ -434,7 +434,7 @@ func TestListGetDelete(t *testing.T) {
 		t.Fatalf("%+v", one)
 	}
 	dev := e.device(t, h2, b.ID, "browser")
-	tok, _ := e.s.NewSession(ctx, b.ID, dev, "", false)
+	tok, _ := e.s.NewSession(ctx, b.ID, dev, "", WebSession)
 	if err := e.s.Delete(ctx, b.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -453,8 +453,8 @@ func TestRevokeOthersRemovesTheirBrowserDevices(t *testing.T) {
 	u := e.newUser(t, "anna", e.household(t, "Home"), 0, false)
 	tv := e.device(t, u.HouseholdID, 0, "tv")
 	d1, d2 := e.device(t, u.HouseholdID, u.ID, "browser"), e.device(t, u.HouseholdID, u.ID, "browser")
-	keep, _ := e.s.NewSession(ctx, u.ID, d1, "", false)
-	e.s.NewSession(ctx, u.ID, d2, "", false)
+	keep, _ := e.s.NewSession(ctx, u.ID, d1, "", WebSession)
+	e.s.NewSession(ctx, u.ID, d2, "", WebSession)
 	if err := e.s.RevokeOthers(ctx, u.ID, keep); err != nil {
 		t.Fatal(err)
 	}
@@ -673,10 +673,10 @@ func TestResetPassword(t *testing.T) {
 	hh := e.household(t, "H")
 	anna := e.newUser(t, "anna", hh, 0, false)
 	dev := e.device(t, hh, anna.ID, "browser")
-	if _, err := e.s.NewSession(ctx, anna.ID, dev, "ua", false); err != nil {
+	if _, err := e.s.NewSession(ctx, anna.ID, dev, "ua", WebSession); err != nil {
 		t.Fatal(err)
 	}
-	tok, _ := e.s.NewSession(ctx, anna.ID, 0, "ua", false)
+	tok, _ := e.s.NewSession(ctx, anna.ID, 0, "ua", WebSession)
 	for range lockoutMax {
 		e.s.AuthenticateFrom(ctx, "9.9.9.9", "anna", "wrong-password")
 	}

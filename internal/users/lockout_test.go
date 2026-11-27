@@ -12,7 +12,7 @@ import (
 func (e *env) sessionOf(t *testing.T, u User) Session {
 	t.Helper()
 	ctx := context.Background()
-	tok, err := e.s.NewSession(ctx, u.ID, e.device(t, u.HouseholdID, u.ID, "browser"), "", false)
+	tok, err := e.s.NewSession(ctx, u.ID, e.device(t, u.HouseholdID, u.ID, "browser"), "", WebSession)
 	if err != nil {
 		t.Fatal(err)
 	}

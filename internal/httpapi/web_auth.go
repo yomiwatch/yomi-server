@@ -177,7 +177,11 @@ func (a *API) startUserSession(w http.ResponseWriter, r *http.Request, u users.U
 	if err != nil {
 		return err
 	}
-	tok, err := a.users.NewSession(ctx, u.ID, dev, ua, stay)
+	kind := users.WebSession
+	if stay {
+		kind = users.WebStaySignedIn
+	}
+	tok, err := a.users.NewSession(ctx, u.ID, dev, ua, kind)
 	if err != nil {
 		a.deleteBrowserDevice(ctx, dev)
 		return err
