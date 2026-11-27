@@ -252,7 +252,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     adminURL: `http://127.0.0.1:${port}/admin/`,
     adminAPI: `http://127.0.0.1:${port}/admin/api/v1`,
     tvAPI: `http://127.0.0.1:${port}/api/v1`,
-    webURL: `http://localhost:${port}/`,
+    webURL: `http://localhost:${port}/web/`,
     mediaDir,
     stop: async () => {
       await kill(child);

@@ -53,7 +53,7 @@ describe("pair a TV", () => {
     await waitFor(() => expect(codeValue()).toBe("K7MQ2F"));
     expect(screen.getByText("New TV")).toBeTruthy();
     expect(screen.getByText("Code taken from the QR code")).toBeTruthy();
-    expect(window.location.pathname).toBe("/account/devices");
+    expect(window.location.pathname).toBe("/web/account/devices");
     // The code leaves the address bar once it is in the boxes.
     await waitFor(() => expect(window.location.search).toBe(""));
     expect((screen.getByRole("button", { name: "Pair" }) as HTMLButtonElement).disabled).toBe(false);
@@ -62,7 +62,7 @@ describe("pair a TV", () => {
   it("/pair without a valid code goes to the devices with empty boxes", async () => {
     mountApp("/pair?code=nope", server(() => [living]).handler, stored);
     await screen.findByRole("heading", { name: "Pair a TV" });
-    expect(window.location.pathname).toBe("/account/devices");
+    expect(window.location.pathname).toBe("/web/account/devices");
     expect(codeValue()).toBe("");
     expect(screen.queryByText("New TV")).toBeNull();
     expect((screen.getByRole("button", { name: "Pair" }) as HTMLButtonElement).disabled).toBe(true);
@@ -228,18 +228,18 @@ describe("pair a TV", () => {
     await waitFor(() => expect(codeValue()).toBe("K7MQ2F"));
     await user.click(screen.getByRole("button", { name: "Pair" }));
     expect((await screen.findByRole("alert")).textContent).toContain("Too many attempts");
-    expect(window.location.pathname).toBe("/account/devices");
+    expect(window.location.pathname).toBe("/web/account/devices");
   });
 
   it("signed out, /pair?code= returns to the card after sign-in", async () => {
     const user = userEvent.setup();
     mountApp("/pair?code=K7MQ2F", server(() => [living]).handler, { profiles: [anna, bob], signedOut: true });
-    await waitFor(() => expect(window.location.pathname).toBe("/login"));
+    await waitFor(() => expect(window.location.pathname).toBe("/web/login"));
     await user.type(await screen.findByLabelText("Username"), "family");
     await user.type(screen.getByLabelText("Password"), "secret12");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
     await screen.findByRole("heading", { name: "Pair a TV" });
-    expect(window.location.pathname).toBe("/account/devices");
+    expect(window.location.pathname).toBe("/web/account/devices");
     await waitFor(() => expect(codeValue()).toBe("K7MQ2F"));
     expect(screen.getByText("Code taken from the QR code")).toBeTruthy();
   });

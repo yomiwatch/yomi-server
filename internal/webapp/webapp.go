@@ -16,7 +16,7 @@ import (
 var dist embed.FS
 
 // Prefix is where the app is mounted.
-const Prefix = "/"
+const Prefix = "/web/"
 
 const webCSP = "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; worker-src 'self' blob:; style-src 'self'; script-src 'self'; connect-src 'self'; font-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 

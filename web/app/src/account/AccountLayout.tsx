@@ -1,9 +1,11 @@
 // The account pages' frame: a side list on a desktop; on a phone `/account` is
 // that list as a full screen and each item opens its page. Outside the shell,
 // so the pages work before a profile is chosen.
-import { A, useLocation, useNavigate } from "@solidjs/router";
+import { A, useNavigate } from "@solidjs/router";
 import { createEffect, createSignal, onCleanup, Show, type JSX, type ParentProps } from "solid-js";
 import { t } from "../i18n";
+import { useAppLocation } from "../appPath";
+import { NavLink } from "../ui/NavLink";
 import { useSession } from "../state/session";
 import { Mark } from "../ui/Mark";
 
@@ -40,20 +42,20 @@ function AccountNav(): JSX.Element {
   const session = useSession();
   return (
     <nav class="account-nav" aria-label={t("account.nav")}>
-      <A href="/account/devices">
+      <NavLink href="/account/devices">
         <Icon path={ICONS.devices} />
         {t("shell.devices")}
-      </A>
+      </NavLink>
       <Show when={session.me()?.user.canManage}>
-        <A href="/account/household">
+        <NavLink href="/account/household">
           <Icon path={ICONS.household} />
           {t("shell.household")}
-        </A>
+        </NavLink>
       </Show>
-      <A href="/account/password">
+      <NavLink href="/account/password">
         <Icon path={ICONS.password} />
         {t("shell.password")}
-      </A>
+      </NavLink>
       <button type="button" onClick={() => void session.signOut()}>
         <Icon path={ICONS.signOut} />
         {t("common.signOut")}
@@ -64,7 +66,7 @@ function AccountNav(): JSX.Element {
 
 export default function AccountLayout(props: ParentProps): JSX.Element {
   const session = useSession();
-  const location = useLocation();
+  const location = useAppLocation();
   const navigate = useNavigate();
   const narrow = useNarrow();
   const atIndex = () => location.pathname.replace(/\/+$/, "") === "/account";

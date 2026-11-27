@@ -25,8 +25,8 @@ describe("home", () => {
       c.path === "/api/v1/home" ? { continueWatching: [resume, item(6)], recentlyAdded: [item(7)] } : undefined,
     );
     const link = await screen.findByRole("link", { name: "Continue · 24 min left" });
-    expect(link.getAttribute("href")).toBe("/watch/5?t=600");
-    expect(screen.getByRole("link", { name: "More info" }).getAttribute("href")).toBe("/title/5");
+    expect(link.getAttribute("href")).toBe("/web/watch/5?t=600");
+    expect(screen.getByRole("link", { name: "More info" }).getAttribute("href")).toBe("/web/title/5");
   });
 
   it("a 401 unauthorized on home drops the profile session and goes to the profile choice", async () => {
@@ -38,7 +38,7 @@ describe("home", () => {
     const home = calls.find((c) => c.path === "/api/v1/home");
     expect(home?.authorization).toBe("Bearer ys_1");
     expect(sessionStorage.getItem("yomi.profileSession")).toBeNull();
-    expect(window.location.pathname).toBe("/profiles");
+    expect(window.location.pathname).toBe("/web/profiles");
   });
 });
 
@@ -100,17 +100,17 @@ describe("detail", () => {
     const user = userEvent.setup();
     mountApp("/title/9", server());
     const resume = await screen.findByRole("link", { name: "S2 · E3 continue watching" });
-    expect(resume.getAttribute("href")).toBe("/watch/23?t=300");
+    expect(resume.getAttribute("href")).toBe("/web/watch/23?t=300");
     // the season of the next episode is open
     expect(screen.getByRole("tab", { name: "Season 2", selected: true })).toBeTruthy();
     const list = await screen.findByRole("list", { name: "Episodes" });
     const eps = within(list).getAllByRole("link");
     expect(eps).toHaveLength(2);
-    expect(eps[0].getAttribute("href")).toBe("/watch/23?t=300");
+    expect(eps[0].getAttribute("href")).toBe("/web/watch/23?t=300");
     expect(eps[0].textContent).toContain("3. Episode-3");
     expect(eps[0].textContent).toContain("45 min left");
     await user.click(screen.getByRole("tab", { name: "Season 1" }));
-    await waitFor(() => expect(within(screen.getByRole("list", { name: "Episodes" })).getAllByRole("link")[0].getAttribute("href")).toBe("/watch/21?t=0"));
+    await waitFor(() => expect(within(screen.getByRole("list", { name: "Episodes" })).getAllByRole("link")[0].getAttribute("href")).toBe("/web/watch/21?t=0"));
   });
 
   it("favourite toggle sends PUT then DELETE", async () => {
@@ -126,7 +126,7 @@ describe("detail", () => {
   it("an unavailable title shows the message, not an error page", async () => {
     mountApp("/title/77", (c) => (c.path === "/api/v1/items/77" ? json(404, { code: "item_not_found" }) : undefined));
     expect((await screen.findByRole("alert")).textContent).toBe("This title isn't available");
-    expect(screen.getByRole("link", { name: "Back to home" }).getAttribute("href")).toBe("/");
+    expect(screen.getByRole("link", { name: "Back to home" }).getAttribute("href")).toBe("/web");
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 
@@ -135,7 +135,7 @@ describe("detail", () => {
       c.path === "/api/v1/items/4" ? { ...item(4, { progress: { positionS: 90.7, durationS: 3600, watched: false } }), durationS: 3600 } : undefined,
     );
     const link = await screen.findByRole("link", { name: "Continue watching" });
-    expect(link.getAttribute("href")).toBe("/watch/4?t=90");
-    expect(screen.getByRole("link", { name: "Play from start" }).getAttribute("href")).toBe("/watch/4?t=0");
+    expect(link.getAttribute("href")).toBe("/web/watch/4?t=90");
+    expect(screen.getByRole("link", { name: "Play from start" }).getAttribute("href")).toBe("/web/watch/4?t=0");
   });
 });

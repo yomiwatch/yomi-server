@@ -74,8 +74,8 @@ const episode = (id: number, over: Partial<Detail> = {}): Detail => ({
 
 function mount(path: string, details: Record<number, Detail>, opts: { canPlay?: boolean; decision?: Decision } = {}) {
   vi.stubGlobal("scrollTo", () => {});
-  window.history.pushState({}, "", "/title/100");
-  window.history.pushState({}, "", path);
+  window.history.pushState({}, "", "/web/title/100");
+  window.history.pushState({}, "", "/web" + path);
   const playbacks: FakePlayback[] = [];
   const makePlayback = vi.fn((_video: HTMLVideoElement, _api: PlaybackApi, _profileId: number) => {
     const p = fakePlayback(3840, opts.decision ?? null);
@@ -97,7 +97,7 @@ function mount(path: string, details: Record<number, Detail>, opts: { canPlay?: 
   } as unknown as WebSession;
   render(() => (
     <SessionContext.Provider value={session}>
-      <Router>
+      <Router base="/web">
         <Route
           path="/watch/:id"
           component={() => <PlayerPage makePlayback={makePlayback} canPlay={() => opts.canPlay ?? true} />}
@@ -177,7 +177,7 @@ describe("player", () => {
     await waitFor(() => expect(playbacks[0]?.state().kind).toBe("playing"));
     await screen.findByText("S2 · E3 · Episode 5");
     playbacks[0].setState({ kind: "ended" });
-    await waitFor(() => expect(window.location.pathname + window.location.search).toBe("/watch/7?t=120"));
+    await waitFor(() => expect(window.location.pathname + window.location.search).toBe("/web/watch/7?t=120"));
     expect(playbacks[0].stop).toHaveBeenCalled();
     await waitFor(() => expect(playbacks[1]?.start).toHaveBeenCalledWith(7, 120));
   });
@@ -193,7 +193,7 @@ describe("player", () => {
       playbacks[0].setPosition(3815);
       await vi.advanceTimersByTimeAsync(600);
       fireEvent.click(await screen.findByRole("button", { name: "Next episode" }));
-      await waitFor(() => expect(window.location.pathname).toBe("/watch/7"));
+      await waitFor(() => expect(window.location.pathname).toBe("/web/watch/7"));
     } finally {
       vi.useRealTimers();
     }

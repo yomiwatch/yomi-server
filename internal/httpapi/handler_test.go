@@ -36,10 +36,10 @@ func TestHandlerRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w = e.do(e.h, "GET", "/login", nil, lan...)
+	w = e.do(e.h, "GET", "/web/login", nil, lan...)
 	wantStatus(t, w, http.StatusOK)
 	if w.Body.String() != string(index) {
-		t.Errorf("/login: body is not the web app's index.html: %q", w.Body)
+		t.Errorf("/web/login: body is not the web app's index.html: %q", w.Body)
 	}
 
 	// Unknown admin API paths stay a JSON 404, not a page.
@@ -198,7 +198,7 @@ func TestLANNameNotForBrowsers(t *testing.T) {
 func TestIPNotRedirected(t *testing.T) {
 	e := newGuardEnv(t)
 	ip := []reqOpt{withRemote("192.168.1.5:1"), withHost("192.168.1.10:8098")}
-	wantStatus(t, e.do(e.h, "GET", "/login", nil, ip...), http.StatusOK)
+	wantStatus(t, e.do(e.h, "GET", "/web/login", nil, ip...), http.StatusOK)
 	wantStatus(t, e.do(e.h, "GET", "/api/v1/web/server", nil, ip...), http.StatusOK)
 }
 
@@ -228,4 +228,18 @@ func TestDotSegmentsToAdmin(t *testing.T) {
 	w := e.do(e.h, "GET", "/api/../admin/api/v1/setup", nil, withHost(guardLAN), withTLS)
 	wantStatus(t, w, http.StatusForbidden)
 	wantError(t, w, apierr.CodeWrongAddress)
+}
+
+// The web app lives under /web/; the root sends browsers there and the
+// old root paths are not the web app.
+func TestRootToWeb(t *testing.T) {
+	e := newEnv(t)
+	lan := []reqOpt{withRemote("192.168.1.2:1")}
+	w := e.do(e.h, "GET", "/", nil, lan...)
+	wantStatus(t, w, http.StatusPermanentRedirect)
+	if loc := w.Header().Get("Location"); loc != "/web/" {
+		t.Errorf("/: Location = %q", loc)
+	}
+	wantStatus(t, e.do(e.h, "GET", "/login", nil, lan...), http.StatusNotFound)
+	wantStatus(t, e.do(e.h, "GET", "/web/", nil, lan...), http.StatusOK)
 }

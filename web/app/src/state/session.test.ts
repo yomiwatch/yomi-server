@@ -344,7 +344,7 @@ describe("remembering the server at Yomi Connect", () => {
     await s.signIn("a", "b", false);
     expect(navigate).toHaveBeenCalledTimes(1);
     expect(navigate).toHaveBeenCalledWith(
-      `https://connect.yomi.watch/remember?server=${encodeURIComponent(location.origin)}&back=${encodeURIComponent(location.origin + "/")}#name=Home`,
+      `https://connect.yomi.watch/remember?server=${encodeURIComponent(location.origin)}&back=${encodeURIComponent(location.origin + "/web/")}#name=Home`,
     );
     expect(tabStore.get("freshLoginPending")).toBe("1");
   });
@@ -360,14 +360,14 @@ describe("remembering the server at Yomi Connect", () => {
     const { s, navigate, tabStore } = setup({ navigate: true, profiles: [anna] });
     tabStore.set("afterLogin", "/pair?code=K7MQ2F");
     await s.signIn("a", "b", false);
-    expect(navigate.mock.calls[0][0]).toContain("%2Fpair%3Fcode%3DK7MQ2F#");
+    expect(navigate.mock.calls[0][0]).toContain("%2Fweb%2Fpair%3Fcode%3DK7MQ2F#");
   });
 
   it("returns to / when the remembered page needs a profile", async () => {
     const { s, navigate, tabStore } = setup({ navigate: true, profiles: [anna] });
     tabStore.set("afterLogin", "/title/3");
     await s.afterAccountCreated();
-    expect(navigate.mock.calls[0][0]).toContain(`back=${encodeURIComponent(location.origin + "/")}#`);
+    expect(navigate.mock.calls[0][0]).toContain(`back=${encodeURIComponent(location.origin + "/web/")}#`);
   });
 
   it("does not pass through on a reload", async () => {

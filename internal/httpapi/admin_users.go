@@ -103,7 +103,7 @@ func (a *API) invitationError(w http.ResponseWriter, err error) {
 	a.userError(w, err)
 }
 
-// webURL returns the https base address for links to users, or writes 409
+// webURL returns the https address of the web app (base + /web) for links to users, or writes 409
 // address_not_set and returns false.
 func (a *API) webURL(w http.ResponseWriter) (string, bool) {
 	var base string
@@ -114,7 +114,7 @@ func (a *API) webURL(w http.ResponseWriter) (string, bool) {
 		writeError(w, http.StatusConflict, apierr.CodeAddressNotSet, "no address is set up yet; choose one in the settings first")
 		return "", false
 	}
-	return base, true
+	return base + "/web", true
 }
 
 func (a *API) exists(ctx context.Context, query string, args ...any) (bool, error) {

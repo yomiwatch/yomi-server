@@ -431,9 +431,9 @@ func TestPINLockIsAnEvent(t *testing.T) {
 	wantStatus(t, e.do(e.h, "POST", "/api/v1/profiles/"+itoa(pid)+"/select", map[string]string{"pin": "1234"}, withBearer(devTok)), 200)
 }
 
-func TestWebAppServedAtRoot(t *testing.T) {
+func TestWebAppServedUnderWeb(t *testing.T) {
 	e := newEnv(t)
-	w := e.do(e.h, "GET", "/", nil)
+	w := e.do(e.h, "GET", "/web/", nil)
 	wantStatus(t, w, http.StatusOK)
 	if !strings.HasPrefix(w.Header().Get("Content-Type"), "text/html") {
 		t.Errorf("Content-Type = %q", w.Header().Get("Content-Type"))
@@ -451,8 +451,8 @@ func TestWebAppServedAtRoot(t *testing.T) {
 
 func TestWebAppDeepLinks(t *testing.T) {
 	e := newEnv(t)
-	index := e.do(e.h, "GET", "/", nil).Body.String()
-	for _, p := range []string{"/invite/abc_DEF-1", "/password/x", "/title/12", "/account/household"} {
+	index := e.do(e.h, "GET", "/web/", nil).Body.String()
+	for _, p := range []string{"/web/invite/abc_DEF-1", "/web/password/x", "/web/title/12", "/web/account/household"} {
 		w := e.do(e.h, "GET", p, nil)
 		wantStatus(t, w, http.StatusOK)
 		if w.Body.String() != index {

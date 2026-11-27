@@ -7,13 +7,13 @@ const read = (name: string) => readFileSync(join(process.cwd(), "public", name),
 describe("manifest", () => {
   it("is valid JSON with 192 and 512 icons", () => {
     const m = JSON.parse(read("manifest.webmanifest"));
-    expect(m).toMatchObject({ name: "Yomi", short_name: "Yomi", start_url: "/", scope: "/", display: "standalone" });
+    expect(m).toMatchObject({ name: "Yomi", short_name: "Yomi", start_url: "/web/", scope: "/web/", display: "standalone" });
     expect(m.background_color).toBe("#0e1014");
     expect(m.theme_color).toBe("#0e1014");
     const sizes = m.icons.map((i: { sizes: string }) => i.sizes);
     expect(sizes).toContain("192x192");
     expect(sizes).toContain("512x512");
-    for (const i of m.icons) expect(i.src).toMatch(/^\/[\w.-]+$/);
+    for (const i of m.icons) expect(i.src).toMatch(/^\/web\/[\w.-]+$/);
   });
 });
 

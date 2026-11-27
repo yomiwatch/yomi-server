@@ -149,7 +149,7 @@ change: `git checkout internal/webapp/dist/index.html` restores the placeholder)
 
 `npm run e2e` builds the web version and the admin UI and runs the Playwright specs in
 `web/app/e2e` against the real server, started the same way as for the admin UI (see above;
-the web version is opened at `http://localhost:<port>/` over plain http, so it gets the plain
+the web version is opened at `http://localhost:<port>/web/` over plain http, so it gets the plain
 `yomi_user` cookie). `smoke.spec.ts` accepts an invitation into a new household,
 adds profiles, chooses one with a PIN, plays the test video, checks that a reload keeps the
 profile and a new browser asks for the PIN again, and signs out, with any console error or CSP
@@ -158,14 +158,14 @@ violation failing it, and then pairs a TV as a profile-only user (see
 pages with axe at 1280 and 390 px wide. Both are skipped when `go`, `ffmpeg` or `ffprobe` is
 missing. `qr.spec.ts` and `connect.spec.ts` are described there too.
 
-For now the web version lives at the server's own address (the one port, `/`), so it only works
+For now the web version lives at the server's own address (the one port, under `/web/`; the root `/` redirects there), so it only works
 inside the home network: phones and laptops on the same network open it there (the address is
 in the admin screen's Settings). To reach it from outside the home, see
 [Reachable over the internet](#reachable-over-the-internet).
 
 ### Ports
 
-Yomi uses one port, **8098**, for the admin screen (`/admin/`), the web version (`/`) and the
+Yomi uses one port, **8098**, for the admin screen (`/admin/`), the web version (`/web/`) and the
 TV API. It speaks plain http on the home network and https for the TVs: the server tells the
 two apart per connection. 8098 is not 8096 or 8443 on purpose: Jellyfin and Emby use 8096, and
 8443 is used by many other programs (UniFi, for example), and Yomi is meant to run next to
@@ -359,7 +359,7 @@ Users pair their own TVs, without an administrator and without a password:
 - **The QR code.** The TV's pairing screen also shows a QR code of
   `https://connect.yomi.watch/p/<code>`. A phone camera opens Yomi Connect's pairing page,
   which lists the servers this browser has used before. Choosing one, or typing its address,
-  opens `<server>/pair?code=<code>`. That lands on the pairing card with the code filled in
+  opens `<server>/web/pair?code=<code>`. That lands on the pairing card with the code filled in
   (after signing in, when needed). *Scan QR code* on the card reads the code with the camera
   inside the web version (the browser's `BarcodeDetector`, or else the `qr-scanner` library).
 - **Remembering the server.** After a fresh sign-in, a server registered at Yomi Connect
@@ -369,7 +369,7 @@ Users pair their own TVs, without an administrator and without a password:
   a *Back* button. A server without Connect skips this step (`rememberUrl` is `""`).
 
 In `web/app/e2e`, `smoke.spec.ts` also walks through this path against the real server. A
-profile-only user opens `/pair?code=…` while signed out, signs in, and pairs the TV
+profile-only user opens `/web/pair?code=…` while signed out, signs in, and pairs the TV
 without a password. The TV, a plain `fetch` client there, then sees only that profile, locked.
 After *Unpair*, its device token gets `401`. `qr.spec.ts` renders the TV's QR code (the shared
 generator `yomi-tv/src/core/qr.ts`) in Chromium and decodes it with `qr-scanner`.
@@ -589,7 +589,7 @@ be checked on the real server:
 
 | Port | Protocol | Use |
 |------|----------|-----|
-| 8098 | http, and https for the TVs (per connection) | admin web UI `/admin/` and admin API `/admin/api/v1/...` (only on your home network), TV API `/api/v1/...` and the web version `/`; open from the start |
+| 8098 | http, and https for the TVs (per connection) | admin web UI `/admin/` and admin API `/admin/api/v1/...` (only on your home network), TV API `/api/v1/...` and the web version `/web/` (`/` redirects there); open from the start |
 
 | Path in the container | Content |
 |-----------------------|---------|
@@ -765,11 +765,11 @@ exempt. The admin cookie is `Secure` on a secure origin too.
 CORS is open (`Access-Control-Allow-Origin: *`), with Private Network Access. Every
 `OPTIONS` request gets 204.
 
-For browsers (web app pages, `/web/...` and any request with a user cookie,
+For browsers (web app pages under `/web/`, the web API `/api/v1/web/...` and any request with a user cookie,
 `__Host-yomi_user` or `yomi_user`) the `Host` must be known, as for the admin screen: an IP address, a name without
 a dot, a `.local` name, the Yomi Connect name, its LAN name, the custom URL's host or a name
 from `YOMI_ADMIN_HOSTS`; any other name gets `403 host_not_allowed`. Bearer-token requests
-answer on any name. On the Yomi Connect LAN name the web app's pages, `/web/...` and the
+answer on any name. On the Yomi Connect LAN name the web app's pages, the web API and the
 admin screen answer `403 wrong_address`: that name is for the TVs only. From outside the home network (see
 [Ports](#ports)) a request over plain http gets `403 https_required` (except on the custom
 URL's host), and while internet access is off every request gets `403 internet_off`. Every
@@ -1219,7 +1219,7 @@ TV API:
 | `user_unauthorized` | 401 | `/web/...`: no, or an invalid or expired, user cookie |
 | `invitation_invalid` | 410 | the invitation is unknown, already used, revoked or expired |
 | `password_link_invalid` | 410 | the password link is unknown, already used or expired |
-| `wrong_address` | 403 | a web app page, `/web/...` or the admin screen and admin API on the Yomi Connect LAN name (`lanUrl` of `GET /server`), which is for the TVs only |
+| `wrong_address` | 403 | a web app page, the web API (`/api/v1/web/...`) or the admin screen and admin API on the Yomi Connect LAN name (`lanUrl` of `GET /server`), which is for the TVs only |
 
 Web API (`/api/v1/web/...`, besides `user_unauthorized`):
 

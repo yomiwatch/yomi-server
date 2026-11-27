@@ -60,7 +60,7 @@ export function mountApp(path: string, handler: Handler, opts: MountOpts = {}) {
   // A profile chosen earlier in this tab: the session starts ready.
   if (opts.stored)
     sessionStorage.setItem("yomi.profileSession", JSON.stringify({ userId: 8, profile: opts.stored, token: `ys_${opts.stored.id}` }));
-  window.history.pushState({}, "", path);
+  window.history.pushState({}, "", "/web" + path);
   const profiles = opts.profiles ?? [anna];
   const calls: Call[] = [];
   let signedIn = !opts.signedOut;

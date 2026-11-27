@@ -16,16 +16,16 @@ describe("shell", () => {
     mountApp("/", routes);
     const menu = await screen.findByRole("navigation", { name: "Main menu" });
     const href = (nav: HTMLElement, name: string) => within(nav).getByRole("link", { name }).getAttribute("href");
-    expect(href(menu, "Home")).toBe("/");
-    expect(href(menu, "Movies")).toBe("/movies");
-    expect(href(menu, "Series")).toBe("/series");
-    expect(href(menu, "Favorites")).toBe("/favorites");
+    expect(href(menu, "Home")).toBe("/web");
+    expect(href(menu, "Movies")).toBe("/web/movies");
+    expect(href(menu, "Series")).toBe("/web/series");
+    expect(href(menu, "Favorites")).toBe("/web/favorites");
     const tabs = screen.getByRole("navigation", { name: "Tabs" });
-    expect(href(tabs, "Home")).toBe("/");
-    expect(href(tabs, "Movies")).toBe("/movies");
-    expect(href(tabs, "Series")).toBe("/series");
-    expect(href(tabs, "Search")).toBe("/search");
-    expect(href(tabs, "Favorites")).toBe("/favorites");
+    expect(href(tabs, "Home")).toBe("/web");
+    expect(href(tabs, "Movies")).toBe("/web/movies");
+    expect(href(tabs, "Series")).toBe("/web/series");
+    expect(href(tabs, "Search")).toBe("/web/search");
+    expect(href(tabs, "Favorites")).toBe("/web/favorites");
     expect(within(tabs).getByRole("link", { name: "Home" }).getAttribute("aria-current")).toBe("page");
   });
 
@@ -33,8 +33,8 @@ describe("shell", () => {
     const user = userEvent.setup();
     mountApp("/", routes, { canManage: false });
     await user.click(await screen.findByRole("button", { name: "Profile Anna, open menu" }));
-    expect(screen.getByRole("link", { name: "Devices" }).getAttribute("href")).toBe("/account/devices");
-    expect(screen.getByRole("link", { name: "Password" }).getAttribute("href")).toBe("/account/password");
+    expect(screen.getByRole("link", { name: "Devices" }).getAttribute("href")).toBe("/web/account/devices");
+    expect(screen.getByRole("link", { name: "Password" }).getAttribute("href")).toBe("/web/account/password");
     expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy();
     expect(screen.queryByRole("link", { name: "Manage household" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Other profile" })).toBeNull();
@@ -46,7 +46,7 @@ describe("shell", () => {
     await screen.findByRole("heading", { name: "Who's watching?" });
     await user.click(screen.getByRole("button", { name: "Anna" }));
     await user.click(await screen.findByRole("button", { name: "Profile Anna, open menu" }));
-    expect(screen.getByRole("link", { name: "Manage household" }).getAttribute("href")).toBe("/account/household");
+    expect(screen.getByRole("link", { name: "Manage household" }).getAttribute("href")).toBe("/web/account/household");
     await user.click(screen.getByRole("button", { name: "Other profile" }));
     expect(await screen.findByRole("heading", { name: "Who's watching?" })).toBeTruthy();
   });
@@ -56,6 +56,6 @@ describe("shell", () => {
     mountApp("/", (c) => (c.path.startsWith("/api/v1/search") ? { items: [] } : routes(c)));
     const field = await screen.findByRole("searchbox", { name: "Search" });
     await user.type(field, "ring");
-    await waitFor(() => expect(window.location.pathname + window.location.search).toBe("/search?q=ring"));
+    await waitFor(() => expect(window.location.pathname + window.location.search).toBe("/web/search?q=ring"));
   });
 });

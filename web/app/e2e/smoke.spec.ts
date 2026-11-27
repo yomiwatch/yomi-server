@@ -82,7 +82,7 @@ test("invitation, profiles with a PIN, playing, and signing out", async ({ brows
   await enterPin(page, "1234");
 
   // Home ("Start" in Dutch), then the movie's page and the player.
-  await expect(page).toHaveURL(web.url(""));
+  await expect(page).toHaveURL(/\/web\/?$/);
   await expect(page.getByRole("link", { name: "Home", exact: true }).first()).toBeVisible();
   await page.getByRole("link", { name: /^Tiny/ }).first().click();
   await expect(page).toHaveURL(/\/title\/\d+$/);
@@ -103,7 +103,7 @@ test("invitation, profiles with a PIN, playing, and signing out", async ({ brows
   await expect(page.getByRole("link", { name: /^Tiny/ }).first()).toBeVisible();
   await page.waitForLoadState("networkidle");
   await page.reload();
-  await expect(page).toHaveURL(web.url(""));
+  await expect(page).toHaveURL(/\/web\/?$/);
   await expect(page.getByRole("link", { name: /^Tiny/ }).first()).toBeVisible();
   await expect(page.getByRole("button", { name: "Profile Tom, open menu" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "PIN for Tom" })).toHaveCount(0);
@@ -119,7 +119,7 @@ test("invitation, profiles with a PIN, playing, and signing out", async ({ brows
   await enterPin(otherPage, "9999");
   await expect(otherPage.getByRole("alert")).toContainText("Wrong PIN");
   await enterPin(otherPage, "1234");
-  await expect(otherPage).toHaveURL(web.url(""));
+  await expect(otherPage).toHaveURL(/\/web\/?$/);
   expect(otherProblems(), "console errors, page errors or CSP violations in the second browser").toEqual([]);
   await other.close();
 

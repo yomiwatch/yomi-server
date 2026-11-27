@@ -1,8 +1,10 @@
 // The frame around every page of a signed-in profile: desktop top menu, mobile
 // top bar and tab bar, the profile menu.
-import { A, useLocation, useNavigate } from "@solidjs/router";
+import { A, useNavigate } from "@solidjs/router";
 import { createEffect, createSignal, createUniqueId, on, onCleanup, Show, type JSX, type ParentProps } from "solid-js";
 import { t } from "../i18n";
+import { useAppLocation } from "../appPath";
+import { NavLink } from "../ui/NavLink";
 import { useSession } from "../state/session";
 import { Avatar } from "../ui/Avatar";
 import { Mark } from "../ui/Mark";
@@ -25,7 +27,7 @@ const SECTIONS = [
 
 export default function Shell(props: ParentProps): JSX.Element {
   const session = useSession();
-  const location = useLocation();
+  const location = useAppLocation();
   const navigate = useNavigate();
   const profile = () => session.profile();
 
@@ -73,12 +75,12 @@ export default function Shell(props: ParentProps): JSX.Element {
           </main>
           <nav class="shell-tabs" aria-label={t("shell.tabs")}>
             {SECTIONS.map((s) => (
-              <A href={s.href} end={s.end} class="tab-link">
+              <NavLink href={s.href} end={s.end} class="tab-link">
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                   <path d={s.icon} />
                 </svg>
                 <span>{t(s.key)}</span>
-              </A>
+              </NavLink>
             ))}
           </nav>
         </div>
@@ -92,9 +94,9 @@ function DesktopLinks(): JSX.Element {
   return (
     <>
       {SECTIONS.filter((s) => s.desktop).map((s) => (
-        <A href={s.href} end={s.end} class="menu-link">
+        <NavLink href={s.href} end={s.end} class="menu-link">
           {t(s.key)}
-        </A>
+        </NavLink>
       ))}
     </>
   );
@@ -103,7 +105,7 @@ function DesktopLinks(): JSX.Element {
 /** The avatar button and its list of links. Closes on Escape, an outside click and navigation. */
 function ProfileMenu(props: { name: string; color: string }): JSX.Element {
   const session = useSession();
-  const location = useLocation();
+  const location = useAppLocation();
   const [open, setOpen] = createSignal(false);
   const id = createUniqueId();
   let root: HTMLDivElement | undefined;

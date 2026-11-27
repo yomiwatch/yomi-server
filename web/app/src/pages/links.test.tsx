@@ -82,7 +82,7 @@ function stubServer(s: Server) {
 function mount(path: string, tab: Record<string, string> = {}) {
   sessionStorage.clear();
   for (const [k, v] of Object.entries(tab)) sessionStorage.setItem(k, v);
-  window.history.pushState({}, "", path);
+  window.history.pushState({}, "", "/web" + path);
   const session = createWebSession({
     web: createWebApi(),
     makeTv: createTvApi,
@@ -165,7 +165,7 @@ describe("invitation page", () => {
     stubServer({ invitationGone: true });
     mount("/invite/tok");
     expect(await screen.findByText("This invitation no longer works. Ask for a new link.")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe("/login");
+    expect(screen.getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe("/web/login");
   });
 
   it("opens directly while signed in as someone else", async () => {
@@ -210,6 +210,6 @@ describe("password link page", () => {
     stubServer({ linkGone: true });
     mount("/password/tok");
     await waitFor(() => expect(screen.getByText("This link no longer works. Ask for a new one.")).toBeTruthy());
-    expect(screen.getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe("/login");
+    expect(screen.getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe("/web/login");
   });
 });

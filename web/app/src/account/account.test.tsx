@@ -111,7 +111,7 @@ describe("devices", () => {
     mountApp("/account/devices", s.handler, stored);
     await user.click(await screen.findByRole("button", { name: "Unpair Chrome op MacBook" }));
     await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Unpair" }));
-    await waitFor(() => expect(window.location.pathname).toBe("/login"));
+    await waitFor(() => expect(window.location.pathname).toBe("/web/login"));
   });
 
   it("a manager can lock a TV to a profile", async () => {
@@ -154,7 +154,7 @@ describe("devices", () => {
     const s = server([living]);
     mountApp("/account/devices", s.handler, { profiles: [anna, bob] });
     expect(await screen.findByText("Philips OLED living room")).toBeTruthy();
-    expect(window.location.pathname).toBe("/account/devices");
+    expect(window.location.pathname).toBe("/web/account/devices");
   });
 });
 
@@ -173,7 +173,7 @@ describe("password", () => {
     mountApp("/account/password", s.handler, stored);
     await fill(user, "wrong", "new-password", "new-password");
     expect((await screen.findByRole("alert")).textContent).toContain("current password");
-    expect(window.location.pathname).toBe("/account/password");
+    expect(window.location.pathname).toBe("/web/account/password");
     expect(screen.getByLabelText("Current password")).toBeTruthy();
   });
 
@@ -183,7 +183,7 @@ describe("password", () => {
     mountApp("/account/password", s.handler, stored);
     await fill(user, "old", "new-password", "new-password");
     expect((await screen.findByRole("alert")).textContent).toContain("Too many attempts");
-    expect(window.location.pathname).toBe("/account/password");
+    expect(window.location.pathname).toBe("/web/account/password");
   });
 
   it("mismatched new passwords never reach the server", async () => {
@@ -226,12 +226,12 @@ describe("account menu", () => {
     mountApp("/account", server([]).handler, { ...stored, canManage: true });
     const nav = await screen.findByRole("navigation", { name: "Account" });
     const href = (name: string) => within(nav).getByRole("link", { name }).getAttribute("href");
-    expect(href("Devices")).toBe("/account/devices");
-    expect(href("Manage household")).toBe("/account/household");
-    expect(href("Password")).toBe("/account/password");
+    expect(href("Devices")).toBe("/web/account/devices");
+    expect(href("Manage household")).toBe("/web/account/household");
+    expect(href("Password")).toBe("/web/account/password");
     expect(within(nav).getByRole("button", { name: "Sign out" })).toBeTruthy();
     expect(screen.getByText("Signed in as")).toBeTruthy();
-    expect(window.location.pathname).toBe("/account");
+    expect(window.location.pathname).toBe("/web/account");
   });
 
   it("on a phone hides 'Manage household' from a non-manager", async () => {
@@ -244,7 +244,7 @@ describe("account menu", () => {
   it("on a desktop /account goes to the devices", async () => {
     narrow(false);
     mountApp("/account", server([living]).handler, stored);
-    await waitFor(() => expect(window.location.pathname).toBe("/account/devices"));
+    await waitFor(() => expect(window.location.pathname).toBe("/web/account/devices"));
     expect(await screen.findByText("Philips OLED living room")).toBeTruthy();
     expect(screen.getByRole("navigation", { name: "Account" })).toBeTruthy();
   });

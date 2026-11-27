@@ -33,7 +33,7 @@ func withTLS(r *http.Request)  { r.TLS = &tls.ConnectionState{} }
 
 func TestTVHostUnknownRefused(t *testing.T) {
 	e := newGuardEnv(t)
-	for _, path := range []string{"/api/v1/web/server", "/", "/invite/x"} {
+	for _, path := range []string{"/api/v1/web/server", "/web/", "/web/invite/x"} {
 		w := e.do(e.h, "GET", path, nil, withHost("evil.example"))
 		wantStatus(t, w, http.StatusForbidden)
 		wantError(t, w, apierr.CodeHostNotAllowed)
@@ -68,7 +68,7 @@ func TestConnectNameIgnoresPort(t *testing.T) {
 	// the Host header. It must be served on any of these forms.
 	e := newGuardEnv(t, func(c *Config) { c.WebURL = func() string { return "https://abc.s.yomi.watch" } })
 	for _, host := range []string{"abc.s.yomi.watch:8098", "abc.s.yomi.watch", "ABC.s.yomi.watch.:443"} {
-		w := e.do(e.h, "GET", "/", nil, withHost(host))
+		w := e.do(e.h, "GET", "/web/", nil, withHost(host))
 		wantStatus(t, w, http.StatusOK)
 		w = e.do(e.h, "GET", "/api/v1/web/server", nil, withHost(host))
 		wantStatus(t, w, http.StatusOK)
@@ -81,7 +81,7 @@ func TestCustomModeServesIPAndCustomHost(t *testing.T) {
 		c.WebURL = func() string { return "https://tv.example.com" }
 	})
 	for _, host := range []string{"192.168.1.5:8098", "tv.example.com"} {
-		wantStatus(t, e.do(e.h, "GET", "/", nil, withHost(host)), http.StatusOK)
+		wantStatus(t, e.do(e.h, "GET", "/web/", nil, withHost(host)), http.StatusOK)
 		wantStatus(t, e.do(e.h, "GET", "/api/v1/web/server", nil, withHost(host)), http.StatusOK)
 	}
 }
@@ -120,7 +120,7 @@ func TestSecurityHeaders(t *testing.T) {
 		t.Errorf("api: CORS header lost")
 	}
 
-	root := e.do(e.h, "GET", "/", nil, host, withTLS)
+	root := e.do(e.h, "GET", "/web/", nil, host, withTLS)
 	wantStatus(t, root, http.StatusOK)
 	want(root, "page", common)
 	want(root, "page", page)
@@ -187,7 +187,7 @@ func TestTVHostCheckOnlyForBrowsers(t *testing.T) {
 	host := withHost("nas.home.lan")
 	wantStatus(t, e.do(e.h, "GET", "/api/v1/server", nil, withBearer(tok), host), http.StatusOK)
 	wantStatus(t, e.do(e.h, "POST", "/api/v1/devices/request", map[string]string{"deviceName": "Tv"}, host), http.StatusOK)
-	for _, path := range []string{"/", "/invite/x", "/api/v1/web/me"} {
+	for _, path := range []string{"/web/", "/web/invite/x", "/api/v1/web/me"} {
 		w := e.do(e.h, "GET", path, nil, host)
 		wantStatus(t, w, http.StatusForbidden)
 		wantError(t, w, apierr.CodeHostNotAllowed)

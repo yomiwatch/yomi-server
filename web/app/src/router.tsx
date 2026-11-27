@@ -1,6 +1,6 @@
 // The web app's routes (Dutch paths) and the guard that sends a visitor to the
 // page their sign-in state allows. Later tasks replace the placeholders.
-import { Navigate, Route, Router, useLocation, useNavigate, useSearchParams, type RouteSectionProps } from "@solidjs/router";
+import { Navigate, Route, Router, useNavigate, useSearchParams, type RouteSectionProps } from "@solidjs/router";
 import { createEffect, createMemo, Match, Switch, type JSX } from "solid-js";
 import { ApiError } from "@core/api/errors";
 import { normalizeCode } from "@core/pairing/code";
@@ -20,6 +20,7 @@ import Search from "./browse/Search";
 import Invitation from "./pages/Invitation";
 import PasswordLink from "./pages/PasswordLink";
 import Profiles from "./pages/Profiles";
+import { BASE, useAppLocation } from "./appPath";
 import Shell from "./shell/Shell";
 import SignIn from "./pages/SignIn";
 import { AFTER_LOGIN_KEY, useSession, type Status } from "./state/session";
@@ -75,7 +76,7 @@ export function guardTarget(status: Status, path: string, store: KeyValueStore =
 
 function Guard(props: RouteSectionProps): JSX.Element {
   const session = useSession();
-  const location = useLocation();
+  const location = useAppLocation();
   const navigate = useNavigate();
   // A memo: guardTarget reads and clears the remembered page, so it must run once per change.
   const target = createMemo(() => guardTarget(session.status(), location.pathname + location.search));
@@ -123,7 +124,7 @@ const placeholder = (name: string) => () => <main data-page={name} />;
 
 export function AppRouter(): JSX.Element {
   return (
-    <Router root={Guard}>
+    <Router base={BASE} root={Guard}>
       <Route path="/login" component={SignIn} />
       <Route path="/invite/:token" component={Invitation} />
       <Route path="/password/:token" component={PasswordLink} />

@@ -67,7 +67,7 @@ function stubServer(s: Server) {
 
 function mount(path: string) {
   sessionStorage.clear();
-  window.history.pushState({}, "", path);
+  window.history.pushState({}, "", "/web" + path);
   const session = createWebSession({
     web: createWebApi(),
     makeTv: createTvApi,
@@ -127,7 +127,7 @@ describe("sign-in, profiles and PIN", () => {
     mount("/login");
     await logIn(userEvent.setup(), "wrong");
     expect((await screen.findByRole("alert")).textContent).toBe("Wrong username or password");
-    expect(window.location.pathname).toBe("/login");
+    expect(window.location.pathname).toBe("/web/login");
     expect((screen.getByLabelText("Password") as HTMLInputElement).value).toBe("");
   });
 
@@ -141,7 +141,7 @@ describe("sign-in, profiles and PIN", () => {
     await user.keyboard("123");
     expect(calls.some((c) => c.path === "/api/v1/profiles/2/select")).toBe(false);
     await user.keyboard("4");
-    await waitFor(() => expect(window.location.pathname).toBe("/"));
+    await waitFor(() => expect(window.location.pathname).toBe("/web"));
     expect(calls.find((c) => c.path === "/api/v1/profiles/2/select")?.body).toEqual({ pin: "1234" });
   });
 
@@ -159,7 +159,7 @@ describe("sign-in, profiles and PIN", () => {
     await user.click(screen.getByRole("button", { name: "9" }));
     expect((await screen.findByRole("alert")).textContent).toBe("Wrong PIN");
     expect(screen.getByRole("group", { name: "PIN, 0 of 4 entered" })).toBeTruthy();
-    expect(window.location.pathname).toBe("/profiles");
+    expect(window.location.pathname).toBe("/web/profiles");
   });
 
   it("a profile-only user goes straight to the PIN without 'Other profile'", async () => {
@@ -184,7 +184,7 @@ describe("sign-in, profiles and PIN", () => {
     stubServer({ profiles: [anna, bob], canManage: true, loggedIn: true });
     mount("/profiles");
     const link = await screen.findByRole("link", { name: "Manage profiles" });
-    expect(link.getAttribute("href")).toBe("/account/household");
+    expect(link.getAttribute("href")).toBe("/web/account/household");
     cleanup();
     stubServer({ profiles: [anna, bob], canManage: false, loggedIn: true });
     mount("/profiles");
@@ -200,7 +200,7 @@ describe("sign-in, profiles and PIN", () => {
     await user.click(await screen.findByRole("button", { name: "Bob, with PIN" }));
     await screen.findByRole("heading", { name: "PIN for Bob" });
     await user.keyboard("1234");
-    await waitFor(() => expect(window.location.pathname).toBe("/title/3"));
+    await waitFor(() => expect(window.location.pathname).toBe("/web/title/3"));
   });
 
   it("does not send the next person to the page the previous one left", async () => {
@@ -210,7 +210,7 @@ describe("sign-in, profiles and PIN", () => {
     await user.click(await screen.findByRole("button", { name: "Profile Anna, open menu" }));
     await user.click(screen.getByRole("button", { name: "Sign out" }));
     await logIn(user);
-    await waitFor(() => expect(window.location.pathname).toBe("/"));
+    await waitFor(() => expect(window.location.pathname).toBe("/web"));
   });
 });
 
@@ -222,7 +222,7 @@ describe("a failed session start", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("Your server ran into a problem");
     s.meFails = false;
     await userEvent.setup().click(screen.getByRole("button", { name: "Try again" }));
-    expect(window.location.pathname).toBe("/title/3");
+    expect(window.location.pathname).toBe("/web/title/3");
     expect(await screen.findByRole("button", { name: "Profile Anna, open menu" })).toBeTruthy();
   });
 
@@ -232,7 +232,7 @@ describe("a failed session start", () => {
     await screen.findByRole("alert");
     await userEvent.setup().click(screen.getByRole("button", { name: "Sign out" }));
     expect(await screen.findByRole("button", { name: "Sign in" })).toBeTruthy();
-    expect(window.location.pathname).toBe("/login");
+    expect(window.location.pathname).toBe("/web/login");
   });
 
   it("still renders a public page with its own content", async () => {

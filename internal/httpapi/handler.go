@@ -32,7 +32,8 @@ func (a *API) Handler() http.Handler {
 	root.Handle("/admin/", admin)
 	root.Handle("/admin", admin)
 	root.Handle("/api/", a.apiHandler())
-	root.Handle("/", webapp.Handler())
+	root.Handle("/web/", webapp.Handler())
+	root.Handle("GET /{$}", http.RedirectHandler("/web/", http.StatusPermanentRedirect))
 	return securityHeaders(a.hostCheck(a.httpsGate(a.internetGate(a.adminGate(a.originCheck(root))))))
 }
 

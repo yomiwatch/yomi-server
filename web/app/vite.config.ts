@@ -9,7 +9,7 @@ const coreDir = resolve(process.env.YOMI_TV_DIR ?? "../../../yomi-tv", "src/core
 
 export default defineConfig({
   plugins: [solid()],
-  base: "/",
+  base: "/web/",
   resolve: {
     alias: { "@core": coreDir },
     // Core files must use this app's copies (yomi-tv has no node_modules in Docker).

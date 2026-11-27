@@ -92,7 +92,7 @@ for (const width of [1280, 390]) {
     await check(page, width, "PIN");
     await enterPin(page, "1234");
 
-    await expect(page).toHaveURL(web.url(""));
+    await expect(page).toHaveURL(/\/web\/?$/);
     await expect(page.getByRole("link", { name: /^Tiny/ }).first()).toBeVisible();
     await check(page, width, "Home");
 

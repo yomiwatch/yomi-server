@@ -96,7 +96,7 @@ describe("password confirmation", () => {
     expect(updateCalls(s.calls)).toHaveLength(1);
     expect(clearPinCalls(s.calls)).toHaveLength(0);
     // Still signed in: a wrong password here is not a sign-out.
-    expect(window.location.pathname).toBe("/account/household");
+    expect(window.location.pathname).toBe("/web/account/household");
   });
 
   it("cancel sends nothing more and leaves the page as it was", async () => {

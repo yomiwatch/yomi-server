@@ -172,7 +172,7 @@ describe("household", () => {
     open();
     const row = await rowOf("family");
     expect(within(row).queryAllByRole("button")).toHaveLength(0);
-    expect(within(row).getByRole("link", { name: "Password" }).getAttribute("href")).toBe("/account/password");
+    expect(within(row).getByRole("link", { name: "Password" }).getAttribute("href")).toBe("/web/account/password");
   });
 
   it("invites for one profile and shows the share options", async () => {
@@ -242,7 +242,7 @@ describe("household", () => {
     const s = server();
     mountApp("/account/household", s.handler, { ...stored, canManage: false });
     expect(await screen.findByRole("heading", { name: "Paired devices" })).toBeTruthy();
-    expect(window.location.pathname).not.toBe("/account/household");
+    expect(window.location.pathname).not.toBe("/web/account/household");
     expect(s.calls.some((c) => c.path === "/api/v1/web/household" && c.method === "GET")).toBe(false);
   });
 });
