@@ -273,7 +273,7 @@ func TestSession(t *testing.T) {
 		} `json:"admin"`
 	}
 	get := func(opts ...reqOpt) (sessionResp, string) {
-		w := e.do(e.admin, "GET", "/admin/api/v1/session", nil, opts...)
+		w := e.do(e.h, "GET", "/admin/api/v1/session", nil, opts...)
 		wantStatus(t, w, http.StatusOK)
 		return decodeBody[sessionResp](t, w), w.Body.String()
 	}

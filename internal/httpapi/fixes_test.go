@@ -23,7 +23,7 @@ func TestAdminLoginIgnoresForwardedFor(t *testing.T) {
 	e := newEnv(t, func(c *Config) { c.CustomURL = "https://media.example.com" })
 	e.setupAdmin()
 	for i := range 6 {
-		w := e.do(e.admin, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"),
+		w := e.do(e.h, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"),
 			withRemote("127.0.0.1:1"), withHeader("X-Forwarded-For", "10.0.0."+strconv.Itoa(i)))
 		wantStatus(t, w, http.StatusForbidden)
 	}
@@ -33,21 +33,22 @@ func TestTVForwardedForOnlyFromPrivatePeerWithStartupCustomURL(t *testing.T) {
 	e := newEnv(t, func(c *Config) { c.CustomURL = "https://media.example.com" })
 	// Public connection address: X-Forwarded-For is made up.
 	for i := range 5 {
-		wantStatus(t, e.do(e.tv, "POST", "/api/v1/devices/request", map[string]string{},
-			withRemote("203.0.113.5:1"), withHeader("X-Forwarded-For", "192.168.1."+strconv.Itoa(i))), 200)
+		wantStatus(t, e.do(e.h, "POST", "/api/v1/devices/request", map[string]string{},
+			withRemote("203.0.113.5:1"), withHost("media.example.com"), withHeader("X-Forwarded-For", "192.168.1."+strconv.Itoa(i))), 200)
 	}
-	wantStatus(t, e.do(e.tv, "POST", "/api/v1/devices/request", map[string]string{},
-		withRemote("203.0.113.5:1"), withHeader("X-Forwarded-For", "192.168.1.99")), http.StatusTooManyRequests)
+	wantStatus(t, e.do(e.h, "POST", "/api/v1/devices/request", map[string]string{},
+		withRemote("203.0.113.5:1"), withHost("media.example.com"), withHeader("X-Forwarded-For", "192.168.1.99")), http.StatusTooManyRequests)
 
 	// Without CustomURL at startup the custom_url setting does not count.
 	e2 := newEnv(t)
+	e2.internetOn(8098) // X-Forwarded-For from the peer counts as outside
 	wantStatus(t, e2.adminDo("PUT", "/settings", map[string]string{"customUrl": "https://media.example.com"}), 200)
 	for i := range 5 {
-		wantStatus(t, e2.do(e2.tv, "POST", "/api/v1/devices/request", map[string]string{},
-			withRemote("172.18.0.2:1"), withHeader("X-Forwarded-For", "192.168.1."+strconv.Itoa(i))), 200)
+		wantStatus(t, e2.do(e2.h, "POST", "/api/v1/devices/request", map[string]string{},
+			withRemote("172.18.0.2:1"), withHeader("X-Forwarded-For", "192.168.1."+strconv.Itoa(i)), withTLS), 200)
 	}
-	wantStatus(t, e2.do(e2.tv, "POST", "/api/v1/devices/request", map[string]string{},
-		withRemote("172.18.0.2:1"), withHeader("X-Forwarded-For", "192.168.1.99")), http.StatusTooManyRequests)
+	wantStatus(t, e2.do(e2.h, "POST", "/api/v1/devices/request", map[string]string{},
+		withRemote("172.18.0.2:1"), withHeader("X-Forwarded-For", "192.168.1.99"), withTLS), http.StatusTooManyRequests)
 }
 
 func TestLimiterIsBounded(t *testing.T) {
@@ -80,7 +81,7 @@ func TestSubtitleExtractedOnceForConcurrentRequests(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			results[i] = e.do(e.tv, "GET", url, nil)
+			results[i] = e.do(e.h, "GET", url, nil)
 		}()
 	}
 	eventually(t, "extraction started", func() bool { return e.subCalls() == 1 })
@@ -97,7 +98,7 @@ func TestSubtitleExtractedOnceForConcurrentRequests(t *testing.T) {
 		t.Fatalf("ffmpeg started %d times, want 1", n)
 	}
 	// After that from the cache.
-	wantStatus(t, e.do(e.tv, "GET", url, nil), 200)
+	wantStatus(t, e.do(e.h, "GET", url, nil), 200)
 	if n := e.subCalls(); n != 1 {
 		t.Fatalf("not from the cache: %d extractions", n)
 	}
@@ -132,7 +133,7 @@ func TestSubtitleExtractionsAreBounded(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			wantStatus(t, e.do(e.tv, "GET", u, nil), 200)
+			wantStatus(t, e.do(e.h, "GET", u, nil), 200)
 		}()
 	}
 	eventually(t, "two extractions", func() bool { return cur.Load() == 2 })
@@ -163,7 +164,7 @@ func TestSubtitleRequestCanceledExtractionContinues(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan *httptest.ResponseRecorder)
 	go func() {
-		done <- e.do(e.tv, "GET", url, nil, func(r *http.Request) { *r = *r.WithContext(ctx) })
+		done <- e.do(e.h, "GET", url, nil, func(r *http.Request) { *r = *r.WithContext(ctx) })
 	}()
 	eventually(t, "extraction started", func() bool { return e.subCalls() == 1 })
 	cancel()
@@ -173,7 +174,7 @@ func TestSubtitleRequestCanceledExtractionContinues(t *testing.T) {
 	if v, _ := extCtxErr.Load().(bool); v {
 		t.Fatal("extraction depended on the request context")
 	}
-	wantStatus(t, e.do(e.tv, "GET", url, nil), 200)
+	wantStatus(t, e.do(e.h, "GET", url, nil), 200)
 	if n := e.subCalls(); n != 1 {
 		t.Fatalf("%d extractions, want 1 (cache)", n)
 	}
@@ -183,12 +184,12 @@ func TestPlayWithTextSubtitleStartsExtraction(t *testing.T) {
 	e := newEnv(t)
 	_, sesTok, _ := e.tvSession()
 	item, _ := e.movie("Alpha", probeH264, "")
-	w := e.do(e.tv, "POST", "/api/v1/play", map[string]any{"itemId": item, "subtitleIndex": 2}, withBearer(sesTok))
+	w := e.do(e.h, "POST", "/api/v1/play", map[string]any{"itemId": item, "subtitleIndex": 2}, withBearer(sesTok))
 	wantStatus(t, w, 200)
 	eventually(t, "extraction after /play", func() bool { return e.subCalls() == 1 })
 	p := decodeBody[playResp](t, w)
 	e.api.Wait()
-	wantStatus(t, e.do(e.tv, "GET", p.Subtitles[0].URL, nil), 200)
+	wantStatus(t, e.do(e.h, "GET", p.Subtitles[0].URL, nil), 200)
 	if n := e.subCalls(); n != 1 {
 		t.Fatalf("%d extractions, want 1", n)
 	}
@@ -208,7 +209,7 @@ func TestSubtitleListOnlyTextCodecs(t *testing.T) {
 		t.Fatalf("subtitles = %+v, want only mov_text", p.Subtitles)
 	}
 	_ = fileID
-	wantStatus(t, e.do(e.tv, "GET", p.subURL(1), nil), http.StatusNotFound)
+	wantStatus(t, e.do(e.h, "GET", p.subURL(1), nil), http.StatusNotFound)
 }
 
 // --- 5: a new /play stops the previous one ---
@@ -228,10 +229,10 @@ func TestNewPlayStopsPreviousSessionOfDevice(t *testing.T) {
 	if len(e.player.stopped) != 2 || e.player.stopped[0] != first.SessionID || e.player.stopped[1] != second.SessionID {
 		t.Fatalf("stopped = %v, want [%s %s]", e.player.stopped, first.SessionID, second.SessionID)
 	}
-	wantStatus(t, e.do(e.tv, "GET", first.PlaylistURL, nil), http.StatusNotFound)
-	wantStatus(t, e.do(e.tv, "GET", second.PlaylistURL, nil), http.StatusNotFound)
-	wantStatus(t, e.do(e.tv, "GET", bob.PlaylistURL, nil), 200)
-	wantStatus(t, e.do(e.tv, "GET", elsewhere.PlaylistURL, nil), 200)
+	wantStatus(t, e.do(e.h, "GET", first.PlaylistURL, nil), http.StatusNotFound)
+	wantStatus(t, e.do(e.h, "GET", second.PlaylistURL, nil), http.StatusNotFound)
+	wantStatus(t, e.do(e.h, "GET", bob.PlaylistURL, nil), 200)
+	wantStatus(t, e.do(e.h, "GET", elsewhere.PlaylistURL, nil), 200)
 }
 
 func TestParallelPlaysOfOneDeviceLeaveOneSession(t *testing.T) {
@@ -244,7 +245,7 @@ func TestParallelPlaysOfOneDeviceLeaveOneSession(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			w := e.do(e.tv, "POST", "/api/v1/play", map[string]any{"itemId": item}, withBearer(sesTok))
+			w := e.do(e.h, "POST", "/api/v1/play", map[string]any{"itemId": item}, withBearer(sesTok))
 			wantStatus(t, w, 200)
 		}()
 	}
@@ -262,7 +263,7 @@ func TestTooManySessionsIsBusy(t *testing.T) {
 	_, sesTok, _ := e.tvSession()
 	item, _ := e.movie("Alpha", probeH264, "")
 	e.player.startErr = play.ErrTooManySessions
-	w := e.do(e.tv, "POST", "/api/v1/play", map[string]any{"itemId": item}, withBearer(sesTok))
+	w := e.do(e.h, "POST", "/api/v1/play", map[string]any{"itemId": item}, withBearer(sesTok))
 	wantStatus(t, w, http.StatusServiceUnavailable)
 	wantError(t, w, "transcoder_busy")
 }
@@ -273,11 +274,13 @@ func TestAdminHostCheck(t *testing.T) {
 	e := newEnv(t, func(c *Config) { c.CustomURL = "https://media.example.com" })
 	e.setupAdmin()
 	for host, code := range map[string]int{
-		"192.168.1.10:8096":     200,
-		"[::1]:8096":            200,
-		"localhost:8096":        200,
-		"nas.local:8096":        200,
-		"media.example.com":     200,
+		"192.168.1.10:8096": 200,
+		"[::1]:8096":        200,
+		"localhost:8096":    200,
+		"nas.local:8096":    200,
+		// The custom URL's host is the user's proxy: from outside, so
+		// the admin gate refuses it (TestAdminGateThroughCustomProxy).
+		"media.example.com":     http.StatusForbidden,
 		"abc.s.yomi.watch:8096": 200,
 		"tower:8096":            200,
 		"Tower":                 200,
@@ -286,14 +289,14 @@ func TestAdminHostCheck(t *testing.T) {
 		"192.168.1.10.nip.io":   http.StatusForbidden,
 		"":                      http.StatusForbidden,
 	} {
-		w := e.do(e.admin, "GET", "/admin/api/v1/status", nil, withCookie(e.adminCookie),
+		w := e.do(e.h, "GET", "/admin/api/v1/status", nil, withCookie(e.adminCookie),
 			func(r *http.Request) { r.Host = host })
 		if w.Code != code {
 			t.Errorf("Host %q: status %d, want %d", host, w.Code, code)
 		}
 	}
 	// Setup and login are covered too.
-	w := e.do(e.admin, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"),
+	w := e.do(e.h, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"),
 		func(r *http.Request) { r.Host = "evil.example" })
 	wantStatus(t, w, http.StatusForbidden)
 	wantError(t, w, "host_not_allowed")
@@ -302,11 +305,11 @@ func TestAdminHostCheck(t *testing.T) {
 func TestSetupRateLimited(t *testing.T) {
 	e := newEnv(t)
 	for range 5 {
-		wantStatus(t, e.do(e.admin, "POST", "/admin/api/v1/setup", setupBody("short")), http.StatusBadRequest)
+		wantStatus(t, e.do(e.h, "POST", "/admin/api/v1/setup", setupBody("short")), http.StatusBadRequest)
 	}
-	w := e.do(e.admin, "POST", "/admin/api/v1/setup", setupBody("secret-password"))
+	w := e.do(e.h, "POST", "/admin/api/v1/setup", setupBody("secret-password"))
 	wantStatus(t, w, http.StatusTooManyRequests)
-	wantStatus(t, e.do(e.admin, "POST", "/admin/api/v1/setup", setupBody("secret-password"),
+	wantStatus(t, e.do(e.h, "POST", "/admin/api/v1/setup", setupBody("secret-password"),
 		withRemote("192.168.1.51:1")), http.StatusCreated)
 }
 
@@ -318,16 +321,16 @@ func TestAdminLockoutDoesNotBlockOtherAddresses(t *testing.T) {
 	attacker := withRemote("192.168.2.66:1")
 	// Ten wrong passwords from one address (within the per-address limit).
 	for i := range 10 {
-		w := e.do(e.admin, "POST", "/admin/api/v1/login", loginBody("admin", "wrong-wrong-wrong"), attacker)
+		w := e.do(e.h, "POST", "/admin/api/v1/login", loginBody("admin", "wrong-wrong-wrong"), attacker)
 		wantStatus(t, w, http.StatusUnauthorized)
 		if i%5 == 4 {
 			e.clock.add(time.Minute)
 		}
 	}
-	w := e.do(e.admin, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"), attacker)
+	w := e.do(e.h, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"), attacker)
 	wantStatus(t, w, http.StatusTooManyRequests)
 	// The owner, from another address, still signs in.
-	w = e.do(e.admin, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"), withRemote("192.168.2.10:1"))
+	w = e.do(e.h, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"), withRemote("192.168.2.10:1"))
 	wantStatus(t, w, http.StatusOK)
 }
 
@@ -336,14 +339,14 @@ func TestAdminLoginLimitPerIPv6Network(t *testing.T) {
 	e.setupAdmin()
 	// Every attempt from another address in the same /64.
 	for i := range 5 {
-		w := e.do(e.admin, "POST", "/admin/api/v1/login", loginBody("admin", "wrong-wrong-wrong"),
+		w := e.do(e.h, "POST", "/admin/api/v1/login", loginBody("admin", "wrong-wrong-wrong"),
 			withRemote("[fd00:1:2:3::"+strconv.Itoa(i+1)+"]:1"))
 		wantStatus(t, w, http.StatusUnauthorized)
 	}
-	w := e.do(e.admin, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"), withRemote("[fd00:1:2:3::99]:1"))
+	w := e.do(e.h, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"), withRemote("[fd00:1:2:3::99]:1"))
 	wantStatus(t, w, http.StatusTooManyRequests)
 	// Another /64 is another client.
-	w = e.do(e.admin, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"), withRemote("[fd00:1:2:4::1]:1"))
+	w = e.do(e.h, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"), withRemote("[fd00:1:2:4::1]:1"))
 	wantStatus(t, w, http.StatusOK)
 }
 

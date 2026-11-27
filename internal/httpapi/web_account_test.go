@@ -344,7 +344,7 @@ func TestUserUnpairsOwnTVWithoutPassword(t *testing.T) {
 	f.e.mustExec(`UPDATE devices SET paired_by_user_id = ? WHERE id = ?`, f.u.ID, tv1)
 	c := f.e.webCookie("ulla") // not confirmed
 	wantStatus(t, f.e.webDo("DELETE", "/devices/"+itoa(tv1), nil, withCookie(c)), http.StatusNoContent)
-	wantStatus(t, f.e.do(f.e.tv, "GET", "/api/v1/server", nil, withBearer(tok)), http.StatusUnauthorized)
+	wantStatus(t, f.e.do(f.e.h, "GET", "/api/v1/server", nil, withBearer(tok)), http.StatusUnauthorized)
 	if ev := f.e.eventsOf("device_removed"); len(ev) != 1 || ev[0].Data["name"] != "TV1" || ev[0].Data["byUser"] != "ulla" {
 		t.Fatalf("events = %+v", ev)
 	}

@@ -45,8 +45,10 @@ const (
 	CodeTooManyPINAttempts = "too_many_pin_attempts"
 	// CodeProfileLocked (403): the device is locked to another profile.
 	CodeProfileLocked = "profile_locked"
-	// CodeInternetOff (403): with Yomi Connect and internet access off, the TV port only answers local addresses (home network, VPN); this client's address is public.
+	// CodeInternetOff (403): internet access is off (no address chosen yet, or Yomi Connect without an internet port), so the server only answers local addresses (home network, VPN); this client is outside (public, or unknown behind a proxy that is not trusted).
 	CodeInternetOff = "internet_off"
+	// CodeHTTPSRequired (403): a plain-http request from outside the home network (a router forward straight to the port); only https is served there, so passwords never cross the internet in the clear. In custom-URL mode a request on the custom URL's host is exempt: the user's proxy terminated TLS.
+	CodeHTTPSRequired = "https_required"
 
 	// --- TV API: catalogue ---
 
@@ -108,7 +110,7 @@ const (
 	CodeInvitationInvalid = "invitation_invalid"
 	// CodePasswordLinkInvalid (410): the password link is unknown, used or expired.
 	CodePasswordLinkInvalid = "password_link_invalid"
-	// CodeWrongAddress (403): /web/... on an address other than the server's web address (such as the LAN name, which is for the TVs only).
+	// CodeWrongAddress (403): the web app or the web API on the Yomi Connect LAN name, which is for the TVs only.
 	CodeWrongAddress = "wrong_address"
 
 	// --- web API: account and household ---
@@ -153,7 +155,7 @@ const (
 
 	// --- admin API: access ---
 
-	// CodeHostNotAllowed (403): unknown Host for the admin API or the TV API (DNS rebinding protection).
+	// CodeHostNotAllowed (403): unknown Host for a browser request: the admin screen, the web app, the web API or a request with the user cookie (DNS rebinding protection).
 	CodeHostNotAllowed = "host_not_allowed"
 	// CodeAdminLANOnly (403): the admin screen only answers local addresses (home network, VPN); this client's address is public, or unknown (forwarded by a proxy that is not trusted, or by a trusted one without X-Forwarded-For).
 	CodeAdminLANOnly = "admin_lan_only"

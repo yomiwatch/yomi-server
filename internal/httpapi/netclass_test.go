@@ -24,22 +24,26 @@ func TestLocalAddr(t *testing.T) {
 	}
 }
 
+// With internet access on and over https, so the admin gate is the one
+// that answers (the https and internet gates have tests in handler_test.go).
 func TestAdminRefusesPublicClient(t *testing.T) {
 	e := newEnv(t)
+	e.internetOn(8098)
 	for remote, want := range map[string]int{
 		"203.0.113.7:5000":  403,
 		"[2001:db8::5]:1":   403,
 		"192.168.1.20:5000": 200,
 	} {
-		w := e.adminDo("GET", "/session", nil, withRemote(remote))
+		w := e.adminDo("GET", "/session", nil, withRemote(remote), withTLS)
 		wantStatus(t, w, want)
 		if want == 403 && decodeBody[map[string]any](t, w)["code"] != "admin_lan_only" {
 			t.Errorf("%s: body %s", remote, w.Body)
 		}
 	}
 	// The UI files too.
-	w := e.do(e.admin, "GET", "/admin/", nil, withRemote("203.0.113.7:5000"))
+	w := e.do(e.h, "GET", "/admin/", nil, withRemote("203.0.113.7:5000"), withTLS)
 	wantStatus(t, w, 403)
+	wantError(t, w, apierr.CodeAdminLANOnly)
 }
 
 func TestAdminRefusesPublicClientViaTrustedProxy(t *testing.T) {
@@ -57,12 +61,13 @@ func TestAdminRefusesPublicClientViaTrustedProxy(t *testing.T) {
 // X-Forwarded-For.
 func TestAdminRefusesUnknownProxy(t *testing.T) {
 	e := newEnv(t)
+	e.internetOn(8098) // so the admin gate answers, not the internet gate
 	for _, h := range [][2]string{
 		{"X-Forwarded-For", "192.168.1.9"},
 		{"X-Forwarded-For", "203.0.113.7"},
 		{"Forwarded", "for=192.168.1.9"},
 	} {
-		w := e.adminDo("GET", "/session", nil, withRemote("172.18.0.2:1"), withHeader(h[0], h[1]))
+		w := e.adminDo("GET", "/session", nil, withRemote("172.18.0.2:1"), withHeader(h[0], h[1]), withTLS)
 		wantStatus(t, w, http.StatusForbidden)
 		wantError(t, w, apierr.CodeAdminLANOnly)
 	}
@@ -70,8 +75,9 @@ func TestAdminRefusesUnknownProxy(t *testing.T) {
 	wantStatus(t, e.adminDo("GET", "/session", nil, withRemote("172.18.0.2:1")), http.StatusOK)
 
 	e = newEnv(t, trustProxies("172.18.0.0/16"))
+	e.internetOn(8098)
 	for _, xff := range []string{"", "garbage"} {
-		opts := []reqOpt{withRemote("172.18.0.2:1")}
+		opts := []reqOpt{withRemote("172.18.0.2:1"), withTLS}
 		if xff != "" {
 			opts = append(opts, withHeader("X-Forwarded-For", xff))
 		}

@@ -15,7 +15,6 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/auth"
 	"github.com/yomiwatch/yomi-server/internal/events"
 	"github.com/yomiwatch/yomi-server/internal/play"
-	"github.com/yomiwatch/yomi-server/internal/webapp"
 )
 
 const (
@@ -25,21 +24,8 @@ const (
 	maxCapEntries     = 32
 )
 
-// TVHandler returns the handler of the TV port: the TV and web API under
-// /api/ (with CORS and Private Network Access) and the web app everywhere
-// else, behind the Host check and the one web address (tvHosts), with the
-// security headers.
-func (a *API) TVHandler() http.Handler {
-	root := http.NewServeMux()
-	api := a.apiHandler()
-	root.Handle("/api/", api)
-	// The admin UI lives on the admin port only: here it stays a JSON 404
-	// rather than a page of the web app.
-	root.Handle("/admin/", api)
-	root.Handle("/", webapp.Handler())
-	return securityHeaders(a.internetGate(a.tvHosts(root)))
-}
-
+// apiHandler serves the TV and web API under /api/, with CORS and
+// Private Network Access; Handler puts the gates in front of it.
 func (a *API) apiHandler() http.Handler {
 	mux := http.NewServeMux()
 	dev := func(h http.HandlerFunc) http.Handler { return a.auth.RequireDevice(h) }

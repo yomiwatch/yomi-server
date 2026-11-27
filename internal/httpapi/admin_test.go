@@ -13,23 +13,23 @@ import (
 
 func TestSetupWorksOnlyOnce(t *testing.T) {
 	e := newEnv(t)
-	w := e.do(e.admin, "GET", "/admin/api/v1/setup", nil)
+	w := e.do(e.h, "GET", "/admin/api/v1/setup", nil)
 	if decodeBody[map[string]bool](t, w)["setUp"] != false {
 		t.Fatal("must not be set up yet")
 	}
-	w = e.do(e.admin, "POST", "/admin/api/v1/setup", setupBody("short"))
+	w = e.do(e.h, "POST", "/admin/api/v1/setup", setupBody("short"))
 	wantStatus(t, w, http.StatusBadRequest)
 	wantError(t, w, "password_too_short")
 
-	w = e.do(e.admin, "POST", "/admin/api/v1/setup", setupBody("secret-password"))
+	w = e.do(e.h, "POST", "/admin/api/v1/setup", setupBody("secret-password"))
 	wantStatus(t, w, http.StatusCreated)
 	c := cookieFrom(t, w)
 	if !c.HttpOnly || c.SameSite != http.SameSiteStrictMode || c.Path != "/admin" || c.MaxAge != 30*24*3600 {
 		t.Fatalf("cookie = %+v", c)
 	}
-	wantStatus(t, e.do(e.admin, "GET", "/admin/api/v1/status", nil, withCookie(c)), 200)
+	wantStatus(t, e.do(e.h, "GET", "/admin/api/v1/status", nil, withCookie(c)), 200)
 
-	w = e.do(e.admin, "POST", "/admin/api/v1/setup", setupBody("yet-another-password"))
+	w = e.do(e.h, "POST", "/admin/api/v1/setup", setupBody("yet-another-password"))
 	wantStatus(t, w, http.StatusConflict)
 	wantError(t, w, "already_set_up")
 	// The original password stays valid.
@@ -47,22 +47,20 @@ func TestTVTokensGiveNoAdminAccess(t *testing.T) {
 
 	for _, tok := range []string{devTok, sesTok} {
 		for _, path := range []string{"/status", "/devices", "/profiles", "/settings"} {
-			w := e.do(e.admin, "GET", "/admin/api/v1"+path, nil, withBearer(tok))
+			w := e.do(e.h, "GET", "/admin/api/v1"+path, nil, withBearer(tok))
 			if w.Code != http.StatusUnauthorized {
 				t.Errorf("%s with %s…: status %d, want 401", path, tok[:3], w.Code)
 			}
 		}
 		// Pasted as a cookie too: no valid admin session.
-		w := e.do(e.admin, "GET", "/admin/api/v1/status", nil, withCookie(&http.Cookie{Name: adminCookie, Value: tok}))
+		w := e.do(e.h, "GET", "/admin/api/v1/status", nil, withCookie(&http.Cookie{Name: adminCookie, Value: tok}))
 		wantStatus(t, w, http.StatusUnauthorized)
 		wantError(t, w, "admin_unauthorized")
-		w = e.do(e.admin, "POST", "/admin/api/v1/devices/claim", map[string]string{"code": "ABCDEF"}, withBearer(tok))
+		w = e.do(e.h, "POST", "/admin/api/v1/devices/claim", map[string]string{"code": "ABCDEF"}, withBearer(tok))
 		wantStatus(t, w, http.StatusUnauthorized)
 	}
-	// The TV API does not know the admin routes.
-	wantStatus(t, e.do(e.tv, "GET", "/admin/api/v1/status", nil, withBearer(sesTok)), http.StatusNotFound)
 	// No CORS on the admin API.
-	w := e.do(e.admin, "GET", "/admin/api/v1/status", nil)
+	w := e.do(e.h, "GET", "/admin/api/v1/status", nil)
 	if w.Header().Get("Access-Control-Allow-Origin") != "" {
 		t.Fatal("the admin API must not send CORS headers")
 	}
@@ -71,11 +69,11 @@ func TestTVTokensGiveNoAdminAccess(t *testing.T) {
 func TestAdminChangesRequireJSON(t *testing.T) {
 	e := newEnv(t)
 	e.setupAdmin()
-	w := e.do(e.admin, "POST", "/admin/api/v1/profiles", nil, withCookie(e.adminCookie),
+	w := e.do(e.h, "POST", "/admin/api/v1/profiles", nil, withCookie(e.adminCookie),
 		withHeader("Content-Type", "application/x-www-form-urlencoded"))
 	wantStatus(t, w, http.StatusUnsupportedMediaType)
 	wantError(t, w, "json_required")
-	w = e.do(e.admin, "DELETE", "/admin/api/v1/devices/1", nil, withCookie(e.adminCookie))
+	w = e.do(e.h, "DELETE", "/admin/api/v1/devices/1", nil, withCookie(e.adminCookie))
 	wantStatus(t, w, http.StatusUnsupportedMediaType)
 }
 
@@ -84,17 +82,17 @@ func TestLoginRateLimitAndLogout(t *testing.T) {
 	e.setupAdmin()
 	ip := withRemote("192.168.1.77:1")
 	for range 5 {
-		wantStatus(t, e.do(e.admin, "POST", "/admin/api/v1/login", loginBody("admin", "wrong-wrong-wrong"), ip), http.StatusUnauthorized)
+		wantStatus(t, e.do(e.h, "POST", "/admin/api/v1/login", loginBody("admin", "wrong-wrong-wrong"), ip), http.StatusUnauthorized)
 	}
-	w := e.do(e.admin, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"), ip)
+	w := e.do(e.h, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"), ip)
 	wantStatus(t, w, http.StatusTooManyRequests)
 	wantError(t, w, "rate_limited")
 
-	w = e.do(e.admin, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"), withRemote("192.168.1.78:1"))
+	w = e.do(e.h, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"), withRemote("192.168.1.78:1"))
 	wantStatus(t, w, http.StatusOK)
 	c := cookieFrom(t, w)
-	wantStatus(t, e.do(e.admin, "POST", "/admin/api/v1/logout", map[string]string{}, withCookie(c)), http.StatusNoContent)
-	wantStatus(t, e.do(e.admin, "GET", "/admin/api/v1/status", nil, withCookie(c)), http.StatusUnauthorized)
+	wantStatus(t, e.do(e.h, "POST", "/admin/api/v1/logout", map[string]string{}, withCookie(c)), http.StatusNoContent)
+	wantStatus(t, e.do(e.h, "GET", "/admin/api/v1/status", nil, withCookie(c)), http.StatusUnauthorized)
 }
 
 func TestLibraryPathValidation(t *testing.T) {
@@ -221,8 +219,8 @@ func TestDevicesListAndRemove(t *testing.T) {
 		t.Fatalf("devices = %s", w.Body)
 	}
 	wantStatus(t, e.adminDo("DELETE", "/devices/"+itoa(devs[0].ID), nil), http.StatusNoContent)
-	wantStatus(t, e.do(e.tv, "GET", "/api/v1/server", nil, withBearer(devTok)), http.StatusUnauthorized)
-	wantStatus(t, e.do(e.tv, "GET", "/api/v1/home", nil, withBearer(sesTok)), http.StatusUnauthorized)
+	wantStatus(t, e.do(e.h, "GET", "/api/v1/server", nil, withBearer(devTok)), http.StatusUnauthorized)
+	wantStatus(t, e.do(e.h, "GET", "/api/v1/home", nil, withBearer(sesTok)), http.StatusUnauthorized)
 	if len(e.player.stopped) != 1 {
 		t.Fatal("playback session of a removed device still running")
 	}
@@ -310,7 +308,7 @@ func TestSettingsAndTMDBKey(t *testing.T) {
 	}
 	// The server name appears on the TV.
 	devTok := e.pair("Tv")
-	w = e.do(e.tv, "GET", "/api/v1/server", nil, withBearer(devTok))
+	w = e.do(e.h, "GET", "/api/v1/server", nil, withBearer(devTok))
 	if !strings.Contains(w.Body.String(), `"name":"Home"`) {
 		t.Fatalf("server = %s", w.Body)
 	}

@@ -39,7 +39,7 @@ type sessionJSONTest struct {
 
 func TestSetupCreatesAdminAndSignsIn(t *testing.T) {
 	e := newEnv(t)
-	w := e.do(e.admin, "GET", "/admin/api/v1/setup", nil)
+	w := e.do(e.h, "GET", "/admin/api/v1/setup", nil)
 	wantStatus(t, w, 200)
 	if decodeBody[map[string]bool](t, w)["setUp"] {
 		t.Fatal("setUp must be false before setup")
@@ -54,7 +54,7 @@ func TestSetupCreatesAdminAndSignsIn(t *testing.T) {
 		{map[string]string{"serverName": " ", "username": "jesse", "password": "secret-password"}, "invalid_server_name"},
 		{map[string]string{"serverName": strings.Repeat("n", 65), "username": "jesse", "password": "secret-password"}, "invalid_server_name"},
 	} {
-		w = e.do(e.admin, "POST", "/admin/api/v1/setup", c.body, withRemote("192.168.3.1:1"))
+		w = e.do(e.h, "POST", "/admin/api/v1/setup", c.body, withRemote("192.168.3.1:1"))
 		wantStatus(t, w, http.StatusBadRequest)
 		wantError(t, w, c.code)
 	}
@@ -62,7 +62,7 @@ func TestSetupCreatesAdminAndSignsIn(t *testing.T) {
 		t.Fatalf("%d admins after invalid setups", n)
 	}
 
-	w = e.do(e.admin, "POST", "/admin/api/v1/setup",
+	w = e.do(e.h, "POST", "/admin/api/v1/setup",
 		map[string]string{"serverName": " Home ", "username": " Jesse ", "password": "secret-password"})
 	wantStatus(t, w, http.StatusCreated)
 	created := decodeBody[map[string]adminJSONTest](t, w)["admin"]
@@ -87,11 +87,11 @@ func TestSetupCreatesAdminAndSignsIn(t *testing.T) {
 		t.Fatalf("createdAt %q: %v", me.CreatedAt, err)
 	}
 
-	w = e.do(e.admin, "GET", "/admin/api/v1/setup", nil)
+	w = e.do(e.h, "GET", "/admin/api/v1/setup", nil)
 	if !decodeBody[map[string]bool](t, w)["setUp"] {
 		t.Fatal("setUp must be true after setup")
 	}
-	w = e.do(e.admin, "POST", "/admin/api/v1/setup",
+	w = e.do(e.h, "POST", "/admin/api/v1/setup",
 		map[string]string{"serverName": "Other", "username": "mallory", "password": "secret-password"})
 	wantStatus(t, w, http.StatusConflict)
 	wantError(t, w, "already_set_up")
@@ -178,7 +178,7 @@ func TestMustChangePasswordGate(t *testing.T) {
 		wantStatus(t, w, http.StatusForbidden)
 		wantError(t, w, "password_change_required")
 	}
-	wantStatus(t, e.do(e.admin, "GET", "/admin/api/v1/setup", nil, withCookie(bob)), 200)
+	wantStatus(t, e.do(e.h, "GET", "/admin/api/v1/setup", nil, withCookie(bob)), 200)
 	w = e.as(bob, "GET", "/me", nil)
 	wantStatus(t, w, 200)
 	if !decodeBody[adminJSONTest](t, w).MustChangePassword {
@@ -395,8 +395,8 @@ func TestTVTokenStillRejected(t *testing.T) {
 	devTok, sesTok, _ := e.tvSession()
 	for _, tok := range []string{devTok, sesTok} {
 		for _, path := range []string{"/me", "/me/sessions", "/admins", "/status"} {
-			wantStatus(t, e.do(e.admin, "GET", "/admin/api/v1"+path, nil, withBearer(tok)), http.StatusUnauthorized)
-			w := e.do(e.admin, "GET", "/admin/api/v1"+path, nil, withCookie(&http.Cookie{Name: adminCookie, Value: tok}))
+			wantStatus(t, e.do(e.h, "GET", "/admin/api/v1"+path, nil, withBearer(tok)), http.StatusUnauthorized)
+			w := e.do(e.h, "GET", "/admin/api/v1"+path, nil, withCookie(&http.Cookie{Name: adminCookie, Value: tok}))
 			wantStatus(t, w, http.StatusUnauthorized)
 			wantError(t, w, "admin_unauthorized")
 		}
@@ -410,7 +410,7 @@ func TestSessionSurvivesRestart(t *testing.T) {
 	cfg.Admins = nil // a new store over the same database
 	restarted := New(cfg)
 	t.Cleanup(restarted.Wait)
-	w := e.do(restarted.AdminHandler(), "GET", "/admin/api/v1/me", nil, withCookie(e.adminCookie))
+	w := e.do(restarted.Handler(), "GET", "/admin/api/v1/me", nil, withCookie(e.adminCookie))
 	wantStatus(t, w, 200)
 	if decodeBody[adminJSONTest](t, w).Username != "admin" {
 		t.Fatalf("me = %s", w.Body)
@@ -506,7 +506,7 @@ func TestOnboardingDone(t *testing.T) {
 	e := newEnv(t)
 	setup := func() map[string]bool {
 		t.Helper()
-		w := e.do(e.admin, "GET", "/admin/api/v1/setup", nil)
+		w := e.do(e.h, "GET", "/admin/api/v1/setup", nil)
 		wantStatus(t, w, 200)
 		m := decodeBody[map[string]bool](t, w)
 		if _, ok := m["onboardingDone"]; !ok {

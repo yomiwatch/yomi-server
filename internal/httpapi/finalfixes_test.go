@@ -33,7 +33,7 @@ func TestPlayHEVCOnlyWithHEVCHardware(t *testing.T) {
 		_, sesTok, _ := e.tvSession()
 		item, _ := e.movie("Alpha", probeH264, "")
 		// Burning in PGS forces a video transcode.
-		wantStatus(t, e.do(e.tv, "POST", "/api/v1/play", playBody(item, 3), withBearer(sesTok)), 200)
+		wantStatus(t, e.do(e.h, "POST", "/api/v1/play", playBody(item, 3), withBearer(sesTok)), 200)
 		call := e.player.lastCall(t)
 		if call.d.Method != "video" || call.d.VideoCodec != tc.want {
 			t.Errorf("%+v: method %q codec %q, want video %q", tc.hw, call.d.Method, call.d.VideoCodec, tc.want)
@@ -47,7 +47,7 @@ func TestPlayNoSpace(t *testing.T) {
 	_, sesTok, _ := e.tvSession()
 	item, _ := e.movie("Alpha", probeH264, "")
 	e.player.startErr = play.ErrNoSpace
-	w := e.do(e.tv, "POST", "/api/v1/play", map[string]any{"itemId": item}, withBearer(sesTok))
+	w := e.do(e.h, "POST", "/api/v1/play", map[string]any{"itemId": item}, withBearer(sesTok))
 	wantStatus(t, w, http.StatusInsufficientStorage)
 	if f := wantError(t, w, "transcode_dir_full"); !strings.Contains(f, "not enough space in the transcode folder") {
 		t.Fatalf("error = %q", f)
@@ -110,7 +110,7 @@ func TestPlayServerFailureRetryAlsoFails(t *testing.T) {
 	_, sesTok, _ := e.tvSession()
 	item, _ := e.movie("Alpha", probeH264, "")
 	e.player.readyErr = errors.New("broken file")
-	w := e.do(e.tv, "POST", "/api/v1/play", map[string]any{"itemId": item}, withBearer(sesTok))
+	w := e.do(e.h, "POST", "/api/v1/play", map[string]any{"itemId": item}, withBearer(sesTok))
 	wantStatus(t, w, http.StatusBadGateway)
 	if f := wantError(t, w, "ffmpeg_failed"); !strings.Contains(f, "playback could not be started") {
 		t.Fatalf("error = %q", f)
@@ -125,10 +125,10 @@ func TestPlayServerFailureNoHeavierStep(t *testing.T) {
 	e := newEnv(t)
 	devTok, sesTok, _ := e.tvSession()
 	// No h264 and no aac: video becomes H.264 (cpu) and audio stereo aac.
-	wantStatus(t, e.do(e.tv, "PUT", "/api/v1/capabilities", map[string]any{"video": []string{"vp9"}, "audio": []string{"opus"}}, withBearer(devTok)), 200)
+	wantStatus(t, e.do(e.h, "PUT", "/api/v1/capabilities", map[string]any{"video": []string{"vp9"}, "audio": []string{"opus"}}, withBearer(devTok)), 200)
 	item, _ := e.movie("Alpha", probeH264, "")
 	e.player.readyErr = errors.New("encoder broken")
-	w := e.do(e.tv, "POST", "/api/v1/play", map[string]any{"itemId": item}, withBearer(sesTok))
+	w := e.do(e.h, "POST", "/api/v1/play", map[string]any{"itemId": item}, withBearer(sesTok))
 	wantStatus(t, w, http.StatusBadGateway)
 	if n := e.player.startCount(); n != 1 {
 		t.Fatalf("starts = %d, want 1", n)
@@ -140,10 +140,10 @@ func TestPlayFailedNoHeavierStep(t *testing.T) {
 	e := newEnv(t)
 	_, sesTok, _ := e.tvSession()
 	item, _ := e.movie("Alpha", probeH264, "")
-	w := e.do(e.tv, "POST", "/api/v1/play", playBody(item, 3), withBearer(sesTok)) // burn-in → video h264
+	w := e.do(e.h, "POST", "/api/v1/play", playBody(item, 3), withBearer(sesTok)) // burn-in → video h264
 	wantStatus(t, w, 200)
 	p := decodeBody[playResp](t, w)
-	w = e.do(e.tv, "POST", "/api/v1/play/"+p.SessionID+"/failed", map[string]string{"stage": "video"}, withBearer(sesTok))
+	w = e.do(e.h, "POST", "/api/v1/play/"+p.SessionID+"/failed", map[string]string{"stage": "video"}, withBearer(sesTok))
 	wantStatus(t, w, http.StatusConflict)
 	wantError(t, w, "no_heavier_step")
 }
@@ -156,24 +156,24 @@ func TestKeepaliveRefreshesSession(t *testing.T) {
 	p := e.play(sesTok, item, 0)
 
 	before := e.player.getCount(p.SessionID)
-	wantStatus(t, e.do(e.tv, "POST", "/api/v1/play/"+p.SessionID+"/keepalive", nil, withBearer(sesTok)), http.StatusNoContent)
+	wantStatus(t, e.do(e.h, "POST", "/api/v1/play/"+p.SessionID+"/keepalive", nil, withBearer(sesTok)), http.StatusNoContent)
 	if e.player.getCount(p.SessionID) != before+1 {
 		t.Fatal("keepalive did not touch the session")
 	}
 	// Another profile: not its session.
 	other := e.selectProfile(devTok, e.profile("Bob"))
-	wantStatus(t, e.do(e.tv, "POST", "/api/v1/play/"+p.SessionID+"/keepalive", nil, withBearer(other)), http.StatusNotFound)
+	wantStatus(t, e.do(e.h, "POST", "/api/v1/play/"+p.SessionID+"/keepalive", nil, withBearer(other)), http.StatusNotFound)
 
 	// Progress with sessionId touches the session too.
 	before = e.player.getCount(p.SessionID)
-	wantStatus(t, e.do(e.tv, "PUT", "/api/v1/progress/"+itoa(item),
+	wantStatus(t, e.do(e.h, "PUT", "/api/v1/progress/"+itoa(item),
 		map[string]any{"positionS": 100, "durationS": 6000, "sessionId": p.SessionID}, withBearer(sesTok)), http.StatusNoContent)
 	if e.player.getCount(p.SessionID) != before+1 {
 		t.Fatal("progress with sessionId did not touch the session")
 	}
 	// A foreign session with the progress is ignored (and touches nothing).
 	before = e.player.getCount(p.SessionID)
-	wantStatus(t, e.do(e.tv, "PUT", "/api/v1/progress/"+itoa(item),
+	wantStatus(t, e.do(e.h, "PUT", "/api/v1/progress/"+itoa(item),
 		map[string]any{"positionS": 100, "durationS": 6000, "sessionId": p.SessionID}, withBearer(other)), http.StatusNoContent)
 	if e.player.getCount(p.SessionID) != before {
 		t.Fatal("progress of another profile touched the session")
@@ -181,7 +181,7 @@ func TestKeepaliveRefreshesSession(t *testing.T) {
 
 	// Already stopped at the player → 404.
 	e.player.Stop(p.SessionID)
-	wantStatus(t, e.do(e.tv, "POST", "/api/v1/play/"+p.SessionID+"/keepalive", nil, withBearer(sesTok)), http.StatusNotFound)
+	wantStatus(t, e.do(e.h, "POST", "/api/v1/play/"+p.SessionID+"/keepalive", nil, withBearer(sesTok)), http.StatusNotFound)
 }
 
 // I3: view and clear failures per device.
@@ -190,7 +190,7 @@ func TestAdminDeviceFailures(t *testing.T) {
 	_, sesTok, _ := e.tvSession()
 	item, _ := e.movie("Alpha", probeH264, "")
 	p := e.play(sesTok, item, 0)
-	wantStatus(t, e.do(e.tv, "POST", "/api/v1/play/"+p.SessionID+"/failed", map[string]string{"stage": "audio"}, withBearer(sesTok)), http.StatusNoContent)
+	wantStatus(t, e.do(e.h, "POST", "/api/v1/play/"+p.SessionID+"/failed", map[string]string{"stage": "audio"}, withBearer(sesTok)), http.StatusNoContent)
 	var devID int64
 	if err := e.db.QueryRow(`SELECT id FROM devices`).Scan(&devID); err != nil {
 		t.Fatal(err)
@@ -216,7 +216,7 @@ func TestAdminDeviceFailures(t *testing.T) {
 	wantStatus(t, e.adminDo("GET", "/devices/999/failures", nil), http.StatusNotFound)
 	wantStatus(t, e.adminDo("DELETE", "/devices/999/failures", nil), http.StatusNotFound)
 	// No access without the admin cookie.
-	wantStatus(t, e.do(e.admin, "GET", "/admin/api/v1"+path, nil), http.StatusUnauthorized)
+	wantStatus(t, e.do(e.h, "GET", "/admin/api/v1"+path, nil), http.StatusUnauthorized)
 }
 
 // I4: an aborted request does not abort the hardware test and stores no "cpu".
@@ -269,14 +269,14 @@ func TestHardwareRetestTimeoutKeepsOld(t *testing.T) {
 func TestCapabilitiesEmptyListsUseDefaults(t *testing.T) {
 	e := newEnv(t)
 	devTok, _, _ := e.tvSession()
-	w := e.do(e.tv, "PUT", "/api/v1/capabilities", map[string]any{"video": []string{}, "audio": []string{"aac"}, "hdr10": true}, withBearer(devTok))
+	w := e.do(e.h, "PUT", "/api/v1/capabilities", map[string]any{"video": []string{}, "audio": []string{"aac"}, "hdr10": true}, withBearer(devTok))
 	wantStatus(t, w, 200)
 	got := decodeBody[capsJSON](t, w)
 	def := play.DefaultCapabilities()
 	if strings.Join(got.Video, ",") != strings.Join(def.Video, ",") || strings.Join(got.Audio, ",") != "aac" {
 		t.Fatalf("caps = %+v", got)
 	}
-	w = e.do(e.tv, "PUT", "/api/v1/capabilities", map[string]any{"video": []string{"h264"}}, withBearer(devTok))
+	w = e.do(e.h, "PUT", "/api/v1/capabilities", map[string]any{"video": []string{"h264"}}, withBearer(devTok))
 	wantStatus(t, w, 200)
 	got = decodeBody[capsJSON](t, w)
 	if strings.Join(got.Video, ",") != "h264" || strings.Join(got.Audio, ",") != strings.Join(def.Audio, ",") {
@@ -292,7 +292,7 @@ func TestPlayReadyTimeoutIsNotAFailure(t *testing.T) {
 	_, sesTok, _ := e.tvSession()
 	item, _ := e.movie("Alpha", probeH264, "")
 	e.player.readyErrs = []error{context.DeadlineExceeded}
-	w := e.do(e.tv, "POST", "/api/v1/play", map[string]any{"itemId": item}, withBearer(sesTok))
+	w := e.do(e.h, "POST", "/api/v1/play", map[string]any{"itemId": item}, withBearer(sesTok))
 	wantStatus(t, w, http.StatusBadGateway)
 	wantError(t, w, "stream_not_ready")
 	if n := e.player.startCount(); n != 1 {
@@ -306,7 +306,7 @@ func TestPlayReadyTimeoutIsNotAFailure(t *testing.T) {
 	}
 	// A wrapped deadline from a cancelled request context counts the same.
 	e.player.readyErrs = []error{fmt.Errorf("wait: %w", context.Canceled)}
-	w = e.do(e.tv, "POST", "/api/v1/play", map[string]any{"itemId": item}, withBearer(sesTok))
+	w = e.do(e.h, "POST", "/api/v1/play", map[string]any{"itemId": item}, withBearer(sesTok))
 	wantStatus(t, w, http.StatusBadGateway)
 	wantError(t, w, "stream_not_ready")
 	if n := e.player.startCount(); n != 2 {

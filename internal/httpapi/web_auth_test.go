@@ -23,7 +23,7 @@ func (e *env) webDo(method, path string, body any, opts ...reqOpt) *httptest.Res
 	e.loginN++
 	opts = append([]reqOpt{withRemote("192.168.3." + strconv.Itoa(e.loginN%250+1) + ":1"),
 		withHeader("Content-Type", "application/json")}, opts...)
-	return e.do(e.tv, method, "/api/v1/web"+path, body, opts...)
+	return e.do(e.h, method, "/api/v1/web"+path, body, opts...)
 }
 
 func (e *env) webLogin(username, password string, stay bool, opts ...reqOpt) *httptest.ResponseRecorder {
@@ -189,7 +189,7 @@ func TestCookieWorksOnServerInfo(t *testing.T) {
 	e.profileIn("Other", e.household("Elsewhere"))
 	e.newUser("anna", hh, 0, false)
 	c := e.webCookie("anna")
-	w := e.do(e.tv, "GET", "/api/v1/server", nil, withCookie(c))
+	w := e.do(e.h, "GET", "/api/v1/server", nil, withCookie(c))
 	wantStatus(t, w, http.StatusOK)
 	ps := decodeBody[struct{ Profiles []profileJSON }](t, w).Profiles
 	if len(ps) != 2 || ps[0].ID != p1 || ps[1].ID != p2 {
@@ -197,13 +197,13 @@ func TestCookieWorksOnServerInfo(t *testing.T) {
 	}
 	// No cookie, or a made-up one: the TV's 401.
 	for _, opt := range []reqOpt{func(*http.Request) {}, withCookie(&http.Cookie{Name: userCookie, Value: "yu_made-up"})} {
-		w := e.do(e.tv, "GET", "/api/v1/server", nil, opt)
+		w := e.do(e.h, "GET", "/api/v1/server", nil, opt)
 		wantStatus(t, w, http.StatusUnauthorized)
 		wantError(t, w, apierr.CodeUnauthorized)
 	}
 	// A TV's bearer token keeps working, and wins over a cookie.
 	tv := e.pairIn("Living room", e.household("Elsewhere 2"))
-	w = e.do(e.tv, "GET", "/api/v1/server", nil, withBearer(tv), withCookie(c))
+	w = e.do(e.h, "GET", "/api/v1/server", nil, withBearer(tv), withCookie(c))
 	wantStatus(t, w, http.StatusOK)
 	if ps := decodeBody[struct{ Profiles []profileJSON }](t, w).Profiles; len(ps) != 0 {
 		t.Fatalf("bearer request saw the cookie's household: %+v", ps)
@@ -219,18 +219,18 @@ func TestCookieProfileOnlyUserSeesOneProfile(t *testing.T) {
 	if devs := e.browserDevices(u.ID); len(devs) != 1 || devs[0].locked.Int64 != p2 {
 		t.Fatalf("devices = %+v, want one locked to profile %d", devs, p2)
 	}
-	w := e.do(e.tv, "GET", "/api/v1/server", nil, withCookie(c))
+	w := e.do(e.h, "GET", "/api/v1/server", nil, withCookie(c))
 	wantStatus(t, w, http.StatusOK)
 	if ps := decodeBody[struct{ Profiles []profileJSON }](t, w).Profiles; len(ps) != 1 || ps[0].ID != p2 {
 		t.Fatalf("profiles = %+v, want only %d", ps, p2)
 	}
-	w = e.do(e.tv, "POST", "/api/v1/profiles/"+itoa(p1)+"/select", map[string]string{}, withCookie(c))
+	w = e.do(e.h, "POST", "/api/v1/profiles/"+itoa(p1)+"/select", map[string]string{}, withCookie(c))
 	wantStatus(t, w, http.StatusForbidden)
 	wantError(t, w, apierr.CodeProfileLocked)
-	w = e.do(e.tv, "POST", "/api/v1/profiles/"+itoa(p2)+"/select", map[string]string{}, withCookie(c))
+	w = e.do(e.h, "POST", "/api/v1/profiles/"+itoa(p2)+"/select", map[string]string{}, withCookie(c))
 	wantStatus(t, w, http.StatusOK)
 	ses := decodeBody[map[string]string](t, w)["sessionToken"]
-	wantStatus(t, e.do(e.tv, "GET", "/api/v1/home", nil, withBearer(ses)), http.StatusOK)
+	wantStatus(t, e.do(e.h, "GET", "/api/v1/home", nil, withBearer(ses)), http.StatusOK)
 }
 
 func TestCookiePostWithoutJSON415(t *testing.T) {
@@ -242,21 +242,21 @@ func TestCookiePostWithoutJSON415(t *testing.T) {
 	noType := func(r *http.Request) { r.Header.Del("Content-Type") }
 	form := withHeader("Content-Type", "application/x-www-form-urlencoded")
 	for _, opt := range []reqOpt{noType, form} {
-		w := e.do(e.tv, "POST", "/api/v1/profiles/"+itoa(p)+"/select", map[string]string{}, withCookie(c), opt)
+		w := e.do(e.h, "POST", "/api/v1/profiles/"+itoa(p)+"/select", map[string]string{}, withCookie(c), opt)
 		wantStatus(t, w, http.StatusUnsupportedMediaType)
 		wantError(t, w, apierr.CodeJSONRequired)
-		w = e.do(e.tv, "PUT", "/api/v1/capabilities", map[string]any{}, withCookie(c), opt)
+		w = e.do(e.h, "PUT", "/api/v1/capabilities", map[string]any{}, withCookie(c), opt)
 		wantStatus(t, w, http.StatusUnsupportedMediaType)
 		w = e.webDo("POST", "/logout", nil, withCookie(c), opt)
 		wantStatus(t, w, http.StatusUnsupportedMediaType)
 		wantError(t, w, apierr.CodeJSONRequired)
 	}
 	// GET needs no type; nor does a TV with a bearer token (unchanged).
-	wantStatus(t, e.do(e.tv, "GET", "/api/v1/server", nil, withCookie(c)), http.StatusOK)
+	wantStatus(t, e.do(e.h, "GET", "/api/v1/server", nil, withCookie(c)), http.StatusOK)
 	tv := e.pairIn("Living room", hh)
-	wantStatus(t, e.do(e.tv, "POST", "/api/v1/profiles/"+itoa(p)+"/select", map[string]string{}, withBearer(tv), noType), http.StatusOK)
+	wantStatus(t, e.do(e.h, "POST", "/api/v1/profiles/"+itoa(p)+"/select", map[string]string{}, withBearer(tv), noType), http.StatusOK)
 	// With the type the cookie request goes through, and the session is still there.
-	wantStatus(t, e.do(e.tv, "POST", "/api/v1/profiles/"+itoa(p)+"/select", map[string]string{}, withCookie(c)), http.StatusOK)
+	wantStatus(t, e.do(e.h, "POST", "/api/v1/profiles/"+itoa(p)+"/select", map[string]string{}, withCookie(c)), http.StatusOK)
 	wantStatus(t, e.webDo("GET", "/me", nil, withCookie(c)), http.StatusOK)
 }
 
@@ -269,7 +269,7 @@ func TestAdminCookieRejectedOnWeb(t *testing.T) {
 		w := e.webDo("GET", "/me", nil, withCookie(c))
 		wantStatus(t, w, http.StatusUnauthorized)
 		wantError(t, w, apierr.CodeUserUnauthorized)
-		w = e.do(e.tv, "GET", "/api/v1/server", nil, withCookie(c))
+		w = e.do(e.h, "GET", "/api/v1/server", nil, withCookie(c))
 		wantStatus(t, w, http.StatusUnauthorized)
 		wantError(t, w, apierr.CodeUnauthorized)
 	}
@@ -280,7 +280,7 @@ func TestRealUserCookieRejectedOnAdminAPI(t *testing.T) {
 	e.newUser("anna", e.household("Home"), 0, true)
 	c := e.webCookie("anna")
 	for _, ck := range []*http.Cookie{c, {Name: adminCookie, Value: c.Value}} {
-		w := e.do(e.admin, "GET", "/admin/api/v1/users", nil, withCookie(ck))
+		w := e.do(e.h, "GET", "/admin/api/v1/users", nil, withCookie(ck))
 		wantStatus(t, w, http.StatusUnauthorized)
 		wantError(t, w, apierr.CodeAdminUnauthorized)
 	}
@@ -293,7 +293,7 @@ func TestLogoutDeletesBrowserDevice(t *testing.T) {
 	u := e.newUser("anna", hh, 0, false)
 	c := e.webCookie("anna")
 	other := e.webCookie("anna") // another browser of the same user stays
-	w := e.do(e.tv, "POST", "/api/v1/profiles/"+itoa(p)+"/select", map[string]string{}, withCookie(c))
+	w := e.do(e.h, "POST", "/api/v1/profiles/"+itoa(p)+"/select", map[string]string{}, withCookie(c))
 	wantStatus(t, w, http.StatusOK)
 	ses := decodeBody[map[string]string](t, w)["sessionToken"]
 	if n := len(e.browserDevices(u.ID)); n != 2 {
@@ -316,7 +316,7 @@ func TestLogoutDeletesBrowserDevice(t *testing.T) {
 	w = e.webDo("GET", "/me", nil, withCookie(c))
 	wantStatus(t, w, http.StatusUnauthorized)
 	wantError(t, w, apierr.CodeUserUnauthorized)
-	wantStatus(t, e.do(e.tv, "GET", "/api/v1/home", nil, withBearer(ses)), http.StatusUnauthorized)
+	wantStatus(t, e.do(e.h, "GET", "/api/v1/home", nil, withBearer(ses)), http.StatusUnauthorized)
 	wantStatus(t, e.webDo("GET", "/me", nil, withCookie(other)), http.StatusOK)
 	// Signing out again (or without a cookie) is not an error.
 	wantStatus(t, e.webDo("POST", "/logout", nil, withCookie(c)), http.StatusNoContent)
@@ -329,7 +329,7 @@ func TestRevokeAllEndsWebSessions(t *testing.T) {
 	c := e.webCookie("anna")
 	wantStatus(t, e.adminDo("DELETE", "/users/"+itoa(u.ID)+"/sessions", nil), http.StatusNoContent)
 	wantStatus(t, e.webDo("GET", "/me", nil, withCookie(c)), http.StatusUnauthorized)
-	wantStatus(t, e.do(e.tv, "GET", "/api/v1/server", nil, withCookie(c)), http.StatusUnauthorized)
+	wantStatus(t, e.do(e.h, "GET", "/api/v1/server", nil, withCookie(c)), http.StatusUnauthorized)
 	if devs := e.browserDevices(u.ID); len(devs) != 0 {
 		t.Fatalf("devices = %+v, want none", devs)
 	}
@@ -518,10 +518,10 @@ func TestExpiredSessionDeviceRemovedAtNextSignIn(t *testing.T) {
 	p := e.profileIn("Anna", hh)
 	u := e.newUser("anna", hh, 0, false)
 	c := e.webCookie("anna")
-	w := e.do(e.tv, "POST", "/api/v1/profiles/"+itoa(p)+"/select", map[string]string{}, withCookie(c))
+	w := e.do(e.h, "POST", "/api/v1/profiles/"+itoa(p)+"/select", map[string]string{}, withCookie(c))
 	wantStatus(t, w, http.StatusOK)
 	e.clock.add(users.IdleTTL + time.Minute)
-	wantStatus(t, e.do(e.tv, "GET", "/api/v1/server", nil, withCookie(c)), http.StatusUnauthorized)
+	wantStatus(t, e.do(e.h, "GET", "/api/v1/server", nil, withCookie(c)), http.StatusUnauthorized)
 	e.webCookie("anna")
 	if devs := e.browserDevices(u.ID); len(devs) != 1 {
 		t.Fatalf("devices = %+v, want only the new one", devs)
@@ -543,7 +543,7 @@ func TestTwoUserCookiesRejected(t *testing.T) {
 		w := e.webDo("GET", "/me", nil, opts...)
 		wantStatus(t, w, http.StatusUnauthorized)
 		wantError(t, w, apierr.CodeUserUnauthorized)
-		wantStatus(t, e.do(e.tv, "GET", "/api/v1/server", nil, opts...), http.StatusUnauthorized)
+		wantStatus(t, e.do(e.h, "GET", "/api/v1/server", nil, opts...), http.StatusUnauthorized)
 	}
 	// The old name means nothing.
 	wantStatus(t, e.webDo("GET", "/me", nil, withCookie(&http.Cookie{Name: "yomi_user", Value: c.Value})), http.StatusUnauthorized)

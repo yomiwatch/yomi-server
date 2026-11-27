@@ -167,7 +167,7 @@ func TestSetupLanguageDefaults(t *testing.T) {
 			if c.acceptLanguage != "" {
 				opts = append(opts, withHeader("Accept-Language", c.acceptLanguage))
 			}
-			w := e.do(e.admin, "POST", "/admin/api/v1/setup", body, opts...)
+			w := e.do(e.h, "POST", "/admin/api/v1/setup", body, opts...)
 			wantStatus(t, w, http.StatusCreated)
 			e.adminCookie = cookieFrom(t, w)
 			if got := e.ratingCountry(); got != c.country {
@@ -188,7 +188,7 @@ func TestSetupKeepsRenamedHousehold(t *testing.T) {
 	e := newEnv(t)
 	e.db.Exec(`UPDATE households SET name = 'Cabin' WHERE id = 1`)
 	body := map[string]string{"serverName": "Yomi", "username": "admin", "password": "secret-password", "language": "nl"}
-	wantStatus(t, e.do(e.admin, "POST", "/admin/api/v1/setup", body), http.StatusCreated)
+	wantStatus(t, e.do(e.h, "POST", "/admin/api/v1/setup", body), http.StatusCreated)
 	var name string
 	e.db.QueryRow(`SELECT name FROM households WHERE id = 1`).Scan(&name)
 	if name != "Cabin" {

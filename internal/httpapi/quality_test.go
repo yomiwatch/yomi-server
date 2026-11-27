@@ -70,7 +70,7 @@ func (e *env) playOK(tok string, item int64, remote string, extra map[string]any
 	for k, v := range extra {
 		body[k] = v
 	}
-	w := e.do(e.tv, "POST", "/api/v1/play", body, withBearer(tok), withRemote(remote))
+	w := e.do(e.h, "POST", "/api/v1/play", body, withBearer(tok), withRemote(remote), withTLS)
 	wantStatus(e.t, w, http.StatusOK)
 	return decodeBody[qualityResp](e.t, w)
 }
@@ -152,7 +152,7 @@ func TestRemoteStartsShareTheUpload(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			w := e.do(e.tv, "POST", "/api/v1/play", map[string]any{"itemId": big}, withBearer(toks[n]), withRemote(remoteAddr))
+			w := e.do(e.h, "POST", "/api/v1/play", map[string]any{"itemId": big}, withBearer(toks[n]), withRemote(remoteAddr), withTLS)
 			if w.Code != http.StatusOK {
 				t.Errorf("%s: %d %s", n, w.Code, w.Body)
 				return
@@ -205,7 +205,7 @@ func TestStoppedRemoteSessionFreesBudget(t *testing.T) {
 		t.Fatalf("B with A running = %+v", b.Decision)
 	}
 	// A stops: B gets the full budget again.
-	wantStatus(t, e.do(e.tv, "DELETE", "/api/v1/play/"+a.SessionID, nil, withBearer(ta), withRemote(remoteAddr)), http.StatusNoContent)
+	wantStatus(t, e.do(e.h, "DELETE", "/api/v1/play/"+a.SessionID, nil, withBearer(ta), withRemote(remoteAddr), withTLS), http.StatusNoContent)
 	if b := e.playOK(tb, mid, remoteAddr, nil); b.Decision.Method != "remux" {
 		t.Fatalf("B after A stopped = %+v", b.Decision)
 	}
@@ -240,7 +240,7 @@ func TestBandwidthHintLowersTheStep(t *testing.T) {
 		}
 	}
 	// Not a number: the existing invalid_json.
-	w := e.do(e.tv, "POST", "/api/v1/play", map[string]any{"itemId": big, "bandwidthKbps": "fast"}, withBearer(tok), withRemote(remoteAddr))
+	w := e.do(e.h, "POST", "/api/v1/play", map[string]any{"itemId": big, "bandwidthKbps": "fast"}, withBearer(tok), withRemote(remoteAddr), withTLS)
 	wantStatus(t, w, http.StatusBadRequest)
 	wantError(t, w, "invalid_json")
 }
@@ -304,7 +304,7 @@ func TestRemoteKeepsATranscodeForHome(t *testing.T) {
 			t.Fatalf("upload %d: A = %+v", upload, p.Decision)
 		}
 		starts := e.player.startCount()
-		w := e.do(e.tv, "POST", "/api/v1/play", map[string]any{"itemId": item}, withBearer(tb), withRemote(remoteAddr))
+		w := e.do(e.h, "POST", "/api/v1/play", map[string]any{"itemId": item}, withBearer(tb), withRemote(remoteAddr), withTLS)
 		wantStatus(t, w, http.StatusServiceUnavailable)
 		wantError(t, w, "transcoder_busy")
 		if e.player.startCount() != starts {
@@ -329,7 +329,7 @@ func TestRemoteMayUseTheOnlySlot(t *testing.T) {
 	if p := e.playOK(ta, item, remoteAddr, nil); p.Decision.Method != "video" {
 		t.Fatalf("A = %+v", p.Decision)
 	}
-	w := e.do(e.tv, "POST", "/api/v1/play", map[string]any{"itemId": item}, withBearer(tb), withRemote(remoteAddr))
+	w := e.do(e.h, "POST", "/api/v1/play", map[string]any{"itemId": item}, withBearer(tb), withRemote(remoteAddr), withTLS)
 	wantStatus(t, w, http.StatusServiceUnavailable)
 	wantError(t, w, "transcoder_busy")
 }

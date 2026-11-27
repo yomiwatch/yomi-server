@@ -68,7 +68,7 @@ func TestHardwareModeCPU(t *testing.T) {
 	_, sess, _ := e.tvSession()
 	wantStatus(t, e.adminDo("PUT", "/settings", map[string]any{"hardwareMode": "cpu"}), 200)
 	item, _ := e.movie("Movie", probeHEVC, "")
-	w := e.do(e.tv, "POST", "/api/v1/play", map[string]any{"itemId": item, "startSeconds": 0}, withBearer(sess))
+	w := e.do(e.h, "POST", "/api/v1/play", map[string]any{"itemId": item, "startSeconds": 0}, withBearer(sess))
 	wantStatus(t, w, 200)
 	if got := e.player.lastCall(t).hw.Kind; got != "cpu" {
 		t.Fatalf("hardware kind = %q, want cpu", got)

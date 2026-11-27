@@ -64,11 +64,11 @@ func TestAdminLoginBehindTrustedProxy(t *testing.T) {
 		return []reqOpt{withRemote("172.18.0.2:1"), withHeader("X-Forwarded-For", client)}
 	}
 	for range 10 {
-		e.do(e.admin, "POST", "/admin/api/v1/login", loginBody("admin", "wrong-wrong-wrong"), via("192.168.1.77")...)
+		e.do(e.h, "POST", "/admin/api/v1/login", loginBody("admin", "wrong-wrong-wrong"), via("192.168.1.77")...)
 	}
-	w := e.do(e.admin, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"), via("192.168.1.77")...)
+	w := e.do(e.h, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"), via("192.168.1.77")...)
 	wantStatus(t, w, http.StatusTooManyRequests)
-	w = e.do(e.admin, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"), via("192.168.1.5")...)
+	w = e.do(e.h, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"), via("192.168.1.5")...)
 	wantStatus(t, w, http.StatusOK)
 }
 
@@ -77,9 +77,10 @@ func TestAdminLoginBehindTrustedProxy(t *testing.T) {
 // (TestAdminRefusesUnknownProxy) and never reaches the login.
 func TestAdminLoginRefusedThroughUnknownProxy(t *testing.T) {
 	e := newEnv(t)
+	e.internetOn(8098) // so the admin gate answers, not the internet gate
 	e.setupAdmin()
-	w := e.do(e.admin, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"),
-		withRemote("172.18.0.2:1"), withHeader("X-Forwarded-For", "192.168.1.5"))
+	w := e.do(e.h, "POST", "/admin/api/v1/login", loginBody("admin", "secret-password"),
+		withRemote("172.18.0.2:1"), withHeader("X-Forwarded-For", "192.168.1.5"), withTLS)
 	wantStatus(t, w, http.StatusForbidden)
 	wantError(t, w, apierr.CodeAdminLANOnly)
 }
@@ -88,15 +89,15 @@ func TestAdminLoginRefusedThroughUnknownProxy(t *testing.T) {
 func TestTVRequestLimitBehindTrustedProxy(t *testing.T) {
 	e := newEnv(t, trustProxies("172.18.0.0/16"))
 	for i := range requestLimit {
-		wantStatus(t, e.do(e.tv, "POST", "/api/v1/devices/request", map[string]string{"deviceName": "tv"},
+		wantStatus(t, e.do(e.h, "POST", "/api/v1/devices/request", map[string]string{"deviceName": "tv"},
 			withRemote("172.18.0.2:1"), withHeader("X-Forwarded-For", "192.168.1."+strconv.Itoa(i))), 200)
 	}
-	wantStatus(t, e.do(e.tv, "POST", "/api/v1/devices/request", map[string]string{"deviceName": "tv"},
+	wantStatus(t, e.do(e.h, "POST", "/api/v1/devices/request", map[string]string{"deviceName": "tv"},
 		withRemote("172.18.0.2:1"), withHeader("X-Forwarded-For", "192.168.1.99")), 200)
 	for range requestLimit {
-		e.do(e.tv, "POST", "/api/v1/devices/request", map[string]string{"deviceName": "tv"},
+		e.do(e.h, "POST", "/api/v1/devices/request", map[string]string{"deviceName": "tv"},
 			withRemote("172.18.0.2:1"), withHeader("X-Forwarded-For", "192.168.1.50"))
 	}
-	wantStatus(t, e.do(e.tv, "POST", "/api/v1/devices/request", map[string]string{"deviceName": "tv"},
+	wantStatus(t, e.do(e.h, "POST", "/api/v1/devices/request", map[string]string{"deviceName": "tv"},
 		withRemote("172.18.0.2:1"), withHeader("X-Forwarded-For", "192.168.1.50")), http.StatusTooManyRequests)
 }

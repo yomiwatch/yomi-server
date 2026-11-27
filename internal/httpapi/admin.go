@@ -29,16 +29,15 @@ const (
 	maxUserAgentLen = 256 // bytes of the User-Agent kept with a session
 )
 
-// AdminHandler returns the handler of the admin port: the admin API
-// (/admin/api/v1/...) and the web UI (/admin/, see package adminui).
-// Only its own session cookie gives access; device and session tokens of
-// the TV (even of an admin profile) are never accepted. No CORS headers.
-// Against CSRF: SameSite=Strict, and every changing request must have
-// Content-Type: application/json (a form on another site cannot send that
-// without a preflight). Against DNS rebinding: only known Host values (see
-// allowedAdminHost). Only local client addresses are served (lanOnly, 403
-// admin_lan_only); X-Forwarded-For counts only from a trusted proxy.
-func (a *API) AdminHandler() http.Handler {
+// adminHandler serves the admin API (/admin/api/v1/...) and the web UI
+// (/admin/, see package adminui). Only its own session cookie gives
+// access; device and session tokens of the TV (even of an admin profile)
+// are never accepted. No CORS headers. Against CSRF: SameSite=Strict, and
+// every changing request must have Content-Type: application/json (a form
+// on another site cannot send that without a preflight). Handler puts the
+// Host check (DNS rebinding) and the admin gate (only from the home
+// network) in front of it.
+func (a *API) adminHandler() http.Handler {
 	mux := http.NewServeMux()
 	open := func(h http.HandlerFunc) http.Handler { return h }
 	// auth: signed in, and no password change pending.
@@ -128,26 +127,20 @@ func (a *API) AdminHandler() http.Handler {
 	mux.HandleFunc("/admin/api", apiNotFound)
 
 	// The web UI: public (the API behind it is protected), but behind the
-	// Host check like everything on this port.
+	// gates like everything on the port.
 	mux.Handle(adminui.Prefix, adminui.Handler())
-	toUI := func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /admin", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, adminui.Prefix, http.StatusPermanentRedirect)
-	}
-	mux.HandleFunc("GET /{$}", toUI)
-	mux.HandleFunc("GET /admin", toUI)
-	return a.logSlow(a.lanOnly(a.checkHost(requireJSONForChanges(mux))))
+	})
+	return a.logSlow(requireJSONForChanges(mux))
 }
 
-// allowedAdminHost: an IP address, a name without a dot (localhost, or a
-// local hostname such as Unraid's "tower"), a name in .local, the host of
-// the custom URL, the Yomi Connect name, its LAN name or a name from
-// AdminHosts. DNS rebinding needs a public name of the attacker, and that
-// always has a dot; such an unknown name means a site is sending the
-// user's browser to this port.
-func (a *API) allowedAdminHost(hostport string) bool { return a.knownHost(hostport) }
-
-// knownHost is the Host check of both ports (allowedAdminHost,
-// allowedTVHost).
+// knownHost is the Host check (hostCheck): an IP address, a name without
+// a dot (localhost, or a local hostname such as Unraid's "tower"), a name
+// in .local, the host of the custom URL, the Yomi Connect name, its LAN
+// name or a name from AdminHosts. DNS rebinding needs a public name of
+// the attacker, and that always has a dot; such an unknown name means a
+// site is sending the user's browser to this port.
 func (a *API) knownHost(hostport string) bool {
 	host := hostName(hostport)
 	switch {
@@ -169,16 +162,6 @@ func (a *API) knownHost(hostport string) bool {
 		}
 	}
 	return slices.ContainsFunc(a.cfg.AdminHosts, func(h string) bool { return strings.EqualFold(h, host) })
-}
-
-func (a *API) checkHost(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !a.allowedAdminHost(r.Host) {
-			writeError(w, http.StatusForbidden, apierr.CodeHostNotAllowed, "unknown address for the admin screen; use the server's IP address")
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
 }
 
 func requireJSONForChanges(next http.Handler) http.Handler {

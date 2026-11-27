@@ -61,7 +61,7 @@ func TestSlowRequestsLogged(t *testing.T) {
 	e.status()
 	e.adminDo("GET", "/libraries/12345/x", nil) // unknown path: still logged, as the catch-all
 	_, sesTok, _ := e.tvSession()
-	e.do(e.tv, "GET", "/api/v1/home", nil, withBearer(sesTok))
+	e.do(e.h, "GET", "/api/v1/home", nil, withBearer(sesTok))
 
 	byRoute := map[string]map[string]any{}
 	for _, m := range slowLines(&logs) {

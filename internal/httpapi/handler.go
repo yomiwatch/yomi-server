@@ -1,0 +1,168 @@
+package httpapi
+
+import (
+	"net/http"
+	"net/url"
+	"path"
+	"strings"
+
+	"github.com/yomiwatch/yomi-server/internal/apierr"
+	"github.com/yomiwatch/yomi-server/internal/webapp"
+)
+
+// Handler returns the handler of the server's one port (YOMI_PORT), which
+// takes plain http and https on the same socket (listen.Sniff). It serves
+// the admin screen and its API under /admin/ (adminHandler), the TV and
+// web API under /api/ (apiHandler) and the web app everywhere else.
+//
+// The rules, in this order:
+//  1. securityHeaders on every response, refused ones too.
+//  2. The Host check against DNS rebinding for browser requests, and the
+//     Connect LAN name for the TVs only (hostCheck).
+//  3. Plain http only from the home network (httpsGate).
+//  4. Nothing from outside while internet access is off (internetGate).
+//  5. The admin screen only from the home network (adminGate).
+//
+// "From outside" is one rule for 3 to 5: outside.
+func (a *API) Handler() http.Handler {
+	root := http.NewServeMux()
+	admin := a.adminHandler()
+	root.Handle("/admin/", admin)
+	root.Handle("/admin", admin)
+	root.Handle("/api/", a.apiHandler())
+	root.Handle("/", webapp.Handler())
+	return securityHeaders(a.hostCheck(a.httpsGate(a.internetGate(a.adminGate(root)))))
+}
+
+// hostCheck refuses browser requests (browserRequest: pages, which
+// includes everything under /admin/, the web API and anything with the
+// user cookie) on a name the server does not know (knownHost): 403
+// host_not_allowed. Such a name means a site is sending the user's
+// browser here (DNS rebinding). The bearer-token TV API answers on any
+// name, so a TV paired with a manually entered address works without that
+// name being known.
+//
+// The Connect LAN name (lan.<id>.s.yomi.watch) is for the TVs only: the
+// web app and the web API answer 403 wrong_address there, so the user
+// cookie and the web app's origin are never those of the LAN name. The
+// admin screen, which has its own cookie, is served on it.
+func (a *API) hostCheck(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if browserRequest(r) && !a.knownHost(r.Host) {
+			writeError(w, http.StatusForbidden, apierr.CodeHostNotAllowed, "unknown address for this server; use the server's own address")
+			return
+		}
+		if a.lanName(r.Host) && webPath(r.URL.Path) {
+			writeError(w, http.StatusForbidden, apierr.CodeWrongAddress, "this address is for the TVs only; open Yomi on the server's web address")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// httpsGate answers 403 https_required to a plain-http request from
+// outside (outside), so a router forward straight to the port never
+// takes passwords in the clear. The one exception is a request on the
+// custom URL's host in custom-URL mode: the user's proxy terminated TLS
+// and speaks plain http to the port. On the home network plain http
+// stays: before an address is chosen there is no certificate, and
+// http://<ip> must keep working.
+func (a *API) httpsGate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS == nil && a.outside(r) && !a.customHost(r) {
+			writeError(w, http.StatusForbidden, apierr.CodeHTTPSRequired, "use https to reach this server from outside the home network")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// internetGate answers 403 internet_off to requests from outside
+// (outside) while internet access is off: before an address is chosen,
+// and with Yomi Connect while no internet port is set, so a port
+// forwarding rule left in the router exposes nothing. It answers after
+// the TLS handshake rather than closing the connection: Connect's
+// reachability check, made before turning it on, only does the
+// handshake, and a TV outside the home gets a clear error instead of a
+// network failure. With an own address the user's proxy decides who gets
+// in.
+func (a *API) internetGate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if a.outside(r) && !a.internetOn() {
+			writeError(w, http.StatusForbidden, apierr.CodeInternetOff, "internet access to this server is off; it only answers on the home network")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// internetOn reports whether requests from outside may reach the server
+// at all: in custom-URL mode always (the proxy decides), with Yomi
+// Connect only while an internet port is set, before an address is
+// chosen never.
+func (a *API) internetOn() bool {
+	switch a.address().mode {
+	case AddressCustom:
+		return true
+	case AddressConnect:
+		return a.cfg.Connect != nil && a.cfg.Connect.Internet().Port != 0
+	default:
+		return false
+	}
+}
+
+// adminGate answers 403 admin_lan_only to the admin screen and its API
+// (adminPath) from outside (outside), unless the admin switch allows it
+// (adminFromOutsideAllowed).
+func (a *API) adminGate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if adminPath(r.URL.Path) && a.outside(r) && !a.adminFromOutsideAllowed() {
+			writeError(w, http.StatusForbidden, apierr.CodeAdminLANOnly, "the admin screen is only available from the home network")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// adminFromOutsideAllowed reports whether the admin screen may be used
+// from outside the home network. Always false for now: the admin switch
+// does not exist yet.
+func (a *API) adminFromOutsideAllowed() bool { return false }
+
+// customHost reports whether r is on the custom URL's host while the
+// address mode is custom: a request that came through the user's proxy
+// (which must pass the original Host).
+func (a *API) customHost(r *http.Request) bool {
+	ad := a.address()
+	if ad.mode != AddressCustom || ad.customURL == "" {
+		return false
+	}
+	u, err := url.Parse(ad.customURL)
+	return err == nil && u.Host != "" && hostName(u.Host) == hostName(r.Host)
+}
+
+// lanName reports whether hostport is the Connect LAN name.
+func (a *API) lanName(hostport string) bool {
+	if a.cfg.Connect == nil {
+		return false
+	}
+	lan := a.cfg.Connect.LANHostname()
+	return lan != "" && hostName(lan) == hostName(hostport)
+}
+
+// adminPath reports whether p is the admin screen or its API. The path is
+// cleaned first, so a path with dot segments that the mux would send to
+// /admin/ is gated as well.
+func adminPath(p string) bool {
+	p = path.Clean(p)
+	return p == "/admin" || strings.HasPrefix(p, "/admin/")
+}
+
+// webPath reports whether p is the web app (everything outside /api/ and
+// the admin screen) or the web API (/api/v1/web/).
+func webPath(p string) bool {
+	if strings.HasPrefix(p, "/api/") {
+		return strings.HasPrefix(p, "/api/v1/web/")
+	}
+	return !adminPath(p)
+}

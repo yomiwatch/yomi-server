@@ -455,8 +455,7 @@ func (c *clock) add(d time.Duration) {
 type env struct {
 	t       *testing.T
 	api     *API
-	tv      http.Handler
-	admin   http.Handler
+	h       http.Handler // the port's handler (Handler)
 	db      *sql.DB
 	auth    *auth.Service
 	player  *fakePlayer
@@ -537,8 +536,7 @@ func newEnv(t *testing.T, opts ...func(*Config)) *env {
 	e.cfg = cfg
 	e.api = New(cfg)
 	t.Cleanup(e.api.Wait) // before the temporary folders are removed
-	e.tv = e.api.TVHandler()
-	e.admin = e.api.AdminHandler()
+	e.h = e.api.Handler()
 	r, err := d.Exec(`INSERT INTO libraries(kind, path) VALUES('movies', ?)`, filepath.Join(e.media, "movies"))
 	if err != nil {
 		t.Fatal(err)
@@ -603,7 +601,7 @@ func (e *env) do(h http.Handler, method, path string, body any, opts ...reqOpt) 
 	}
 	r := httptest.NewRequest(method, path, rd)
 	r.RemoteAddr = "192.168.1.50:40000"
-	// With Connect the Connect name, where the web API answers (tvHosts).
+	// With Connect the Connect name, where the web app is used.
 	r.Host = "192.168.1.10:8096"
 	if e.cfg.Connect != nil {
 		r.Host = "abc.s.yomi.watch:8098"
@@ -626,14 +624,14 @@ func (e *env) adminDo(method, path string, body any, opts ...reqOpt) *httptest.R
 		e.setupAdmin()
 	}
 	opts = append([]reqOpt{withCookie(e.adminCookie), withHeader("Content-Type", "application/json")}, opts...)
-	return e.do(e.admin, method, "/admin/api/v1"+path, body, opts...)
+	return e.do(e.h, method, "/admin/api/v1"+path, body, opts...)
 }
 
 // setupAdmin creates the first administrator "admin" with password
 // "secret-password" and keeps its cookie for adminDo.
 func (e *env) setupAdmin() {
 	e.t.Helper()
-	w := e.do(e.admin, "POST", "/admin/api/v1/setup", setupBody("secret-password"))
+	w := e.do(e.h, "POST", "/admin/api/v1/setup", setupBody("secret-password"))
 	if w.Code != http.StatusCreated {
 		e.t.Fatalf("setup: %d %s", w.Code, w.Body)
 	}
@@ -655,7 +653,7 @@ func (e *env) login(username, password string, stay bool, opts ...reqOpt) *httpt
 	e.loginN++
 	body := map[string]any{"username": username, "password": password, "staySignedIn": stay}
 	opts = append([]reqOpt{withRemote("192.168.2." + strconv.Itoa(e.loginN%250+1) + ":1")}, opts...)
-	return e.do(e.admin, "POST", "/admin/api/v1/login", body, opts...)
+	return e.do(e.h, "POST", "/admin/api/v1/login", body, opts...)
 }
 
 // loginCookie signs in and returns the cookie; the sign-in must succeed.
@@ -670,7 +668,7 @@ func (e *env) loginCookie(username, password string, stay bool, opts ...reqOpt) 
 func (e *env) as(c *http.Cookie, method, path string, body any, opts ...reqOpt) *httptest.ResponseRecorder {
 	e.t.Helper()
 	opts = append([]reqOpt{withCookie(c), withHeader("Content-Type", "application/json")}, opts...)
-	return e.do(e.admin, method, "/admin/api/v1"+path, body, opts...)
+	return e.do(e.h, method, "/admin/api/v1"+path, body, opts...)
 }
 
 func cookieFrom(t *testing.T, w *httptest.ResponseRecorder) *http.Cookie {
@@ -714,11 +712,11 @@ func wantError(t *testing.T, w *httptest.ResponseRecorder, code string) string {
 // pair pairs a TV via a local code and the admin API and returns the device token.
 func (e *env) pair(name string) string {
 	e.t.Helper()
-	w := e.do(e.tv, "POST", "/api/v1/devices/request", map[string]string{"deviceName": name}, withRemote("10.9.9.9:1"))
+	w := e.do(e.h, "POST", "/api/v1/devices/request", map[string]string{"deviceName": name}, withRemote("10.9.9.9:1"))
 	wantStatus(e.t, w, 200)
 	code := decodeBody[map[string]string](e.t, w)["code"]
 	wantStatus(e.t, e.adminDo("POST", "/devices/claim", map[string]string{"code": code}), 200)
-	w = e.do(e.tv, "POST", "/api/v1/devices/exchange", map[string]string{"code": code, "deviceName": name}, withRemote("10.9.9.9:1"))
+	w = e.do(e.h, "POST", "/api/v1/devices/exchange", map[string]string{"code": code, "deviceName": name}, withRemote("10.9.9.9:1"))
 	wantStatus(e.t, w, 200)
 	return decodeBody[map[string]string](e.t, w)["deviceToken"]
 }
@@ -735,7 +733,7 @@ func (e *env) profile(name string) int64 {
 
 func (e *env) selectProfile(deviceTok string, profileID int64) string {
 	e.t.Helper()
-	w := e.do(e.tv, "POST", "/api/v1/profiles/"+itoa(profileID)+"/select", map[string]string{}, withBearer(deviceTok))
+	w := e.do(e.h, "POST", "/api/v1/profiles/"+itoa(profileID)+"/select", map[string]string{}, withBearer(deviceTok))
 	wantStatus(e.t, w, 200)
 	return decodeBody[map[string]string](e.t, w)["sessionToken"]
 }

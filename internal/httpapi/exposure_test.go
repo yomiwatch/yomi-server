@@ -59,15 +59,15 @@ func TestDeviceRequestLimitedPer64(t *testing.T) {
 	e := newEnv(t)
 	e.internetOn(8098) // public clients reach the TV port
 	for i := 1; i <= 5; i++ {
-		wantStatus(t, e.do(e.tv, "POST", "/api/v1/devices/request", map[string]string{},
-			withRemote("[2001:db8::"+itoa(int64(i))+"]:1")), http.StatusOK)
+		wantStatus(t, e.do(e.h, "POST", "/api/v1/devices/request", map[string]string{},
+			withRemote("[2001:db8::"+itoa(int64(i))+"]:1"), withTLS), http.StatusOK)
 	}
-	w := e.do(e.tv, "POST", "/api/v1/devices/request", map[string]string{}, withRemote("[2001:db8::6]:1"))
+	w := e.do(e.h, "POST", "/api/v1/devices/request", map[string]string{}, withRemote("[2001:db8::6]:1"), withTLS)
 	wantStatus(t, w, http.StatusTooManyRequests)
 	wantError(t, w, apierr.CodeRateLimited)
 	// Another /64 is not limited.
-	wantStatus(t, e.do(e.tv, "POST", "/api/v1/devices/request", map[string]string{},
-		withRemote("[2001:db8:0:1::1]:1")), http.StatusOK)
+	wantStatus(t, e.do(e.h, "POST", "/api/v1/devices/request", map[string]string{},
+		withRemote("[2001:db8:0:1::1]:1"), withTLS), http.StatusOK)
 }
 
 func TestExchangeLimitedPer64(t *testing.T) {
@@ -75,10 +75,10 @@ func TestExchangeLimitedPer64(t *testing.T) {
 	e.internetOn(8098) // public clients reach the TV port
 	bad := map[string]string{"code": "AAAAAA"}
 	for i := 1; i <= 10; i++ {
-		wantStatus(t, e.do(e.tv, "POST", "/api/v1/devices/exchange", bad,
-			withRemote("[2001:db8::"+itoa(int64(i))+"]:1")), http.StatusBadRequest)
+		wantStatus(t, e.do(e.h, "POST", "/api/v1/devices/exchange", bad,
+			withRemote("[2001:db8::"+itoa(int64(i))+"]:1"), withTLS), http.StatusBadRequest)
 	}
-	w := e.do(e.tv, "POST", "/api/v1/devices/exchange", bad, withRemote("[2001:db8::11]:1"))
+	w := e.do(e.h, "POST", "/api/v1/devices/exchange", bad, withRemote("[2001:db8::11]:1"), withTLS)
 	wantStatus(t, w, http.StatusTooManyRequests)
 	wantError(t, w, apierr.CodeRateLimited)
 }

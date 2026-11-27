@@ -212,7 +212,7 @@ func run(cfg config.Config, log *slog.Logger) error {
 	// address says otherwise (addr.TLS), so the admin screen works from the
 	// first start. The address is applied before serving, so no admin
 	// request (PUT /settings) can change it and then be overwritten by this.
-	srv := newServer(ctx, cfg.Port, serverHandler(api), nil, log, "server")
+	srv := newServer(ctx, cfg.Port, api.Handler(), nil, log, "server")
 	ln, err := net.Listen("tcp", srv.Addr)
 	if err != nil {
 		stop()
@@ -310,16 +310,4 @@ func envMaxTranscodes(n int) int {
 		return 0
 	}
 	return n
-}
-
-// serverHandler is the temporary single-port handler: the admin screen
-// and API under /admin, everything else (web app, TV API) to the TV
-// handler. It goes when httpapi.API gets one Handler.
-func serverHandler(api *httpapi.API) http.Handler {
-	mux := http.NewServeMux()
-	admin := api.AdminHandler()
-	mux.Handle("/admin/", admin)
-	mux.Handle("/admin", admin)
-	mux.Handle("/", api.TVHandler())
-	return mux
 }

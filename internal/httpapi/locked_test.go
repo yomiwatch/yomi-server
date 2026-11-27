@@ -53,7 +53,7 @@ func TestLockedDeviceCannotSelectOther(t *testing.T) {
 	tok := e.pair("TV")
 	a, b := e.profile("A"), e.profile("B")
 	wantStatus(t, e.lock(e.deviceID(tok), a), 200)
-	w := e.do(e.tv, "POST", "/api/v1/profiles/"+itoa(b)+"/select", map[string]string{}, withBearer(tok))
+	w := e.do(e.h, "POST", "/api/v1/profiles/"+itoa(b)+"/select", map[string]string{}, withBearer(tok))
 	wantStatus(t, w, http.StatusForbidden)
 	wantError(t, w, "profile_locked")
 	e.selectProfile(tok, a)
@@ -64,9 +64,9 @@ func TestLockingRevokesOtherSessions(t *testing.T) {
 	tok := e.pair("TV")
 	a, b := e.profile("A"), e.profile("B")
 	sessB := e.selectProfile(tok, b)
-	wantStatus(t, e.do(e.tv, "GET", "/api/v1/home", nil, withBearer(sessB)), 200)
+	wantStatus(t, e.do(e.h, "GET", "/api/v1/home", nil, withBearer(sessB)), 200)
 	wantStatus(t, e.lock(e.deviceID(tok), a), 200)
-	w := e.do(e.tv, "GET", "/api/v1/home", nil, withBearer(sessB))
+	w := e.do(e.h, "GET", "/api/v1/home", nil, withBearer(sessB))
 	wantStatus(t, w, http.StatusUnauthorized)
 }
 
@@ -76,7 +76,7 @@ func TestLockedProfileStillAsksPIN(t *testing.T) {
 	a := e.profile("A")
 	wantStatus(t, e.adminDo("PUT", "/profiles/"+itoa(a)+"/pin", map[string]string{"pin": "1234"}), 204)
 	wantStatus(t, e.lock(e.deviceID(tok), a), 200)
-	w := e.do(e.tv, "POST", "/api/v1/profiles/"+itoa(a)+"/select", map[string]string{}, withBearer(tok))
+	w := e.do(e.h, "POST", "/api/v1/profiles/"+itoa(a)+"/select", map[string]string{}, withBearer(tok))
 	wantStatus(t, w, http.StatusForbidden)
 	wantError(t, w, "wrong_pin")
 }
@@ -153,7 +153,7 @@ func TestDeleteProfileRemovesLockedDevicesAndUsers(t *testing.T) {
 	if got := e.eventsOf("device_removed"); len(got) != 1 || got[0].Data["name"] != "Kitchen" {
 		t.Fatalf("device_removed events = %+v", got)
 	}
-	wantStatus(t, e.do(e.tv, "GET", "/api/v1/server", nil, withBearer(tok)), http.StatusUnauthorized)
+	wantStatus(t, e.do(e.h, "GET", "/api/v1/server", nil, withBearer(tok)), http.StatusUnauthorized)
 }
 
 func TestDeleteEmptyHouseholdWithUsers(t *testing.T) {

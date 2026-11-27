@@ -18,6 +18,7 @@ export const apiCodes: string[] = [
   "too_many_pin_attempts",
   "profile_locked",
   "internet_off",
+  "https_required",
   "item_not_found",
   "invalid_query",
   "invalid_paging",

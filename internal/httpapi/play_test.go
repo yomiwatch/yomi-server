@@ -47,7 +47,7 @@ func (p playResp) subURL(index int) string {
 
 func (e *env) play(tok string, item int64, startS float64) playResp {
 	e.t.Helper()
-	w := e.do(e.tv, "POST", "/api/v1/play", map[string]any{"itemId": item, "startSeconds": startS}, withBearer(tok))
+	w := e.do(e.h, "POST", "/api/v1/play", map[string]any{"itemId": item, "startSeconds": startS}, withBearer(tok))
 	wantStatus(e.t, w, 200)
 	return decodeBody[playResp](e.t, w)
 }
@@ -77,7 +77,7 @@ func TestPlayReturnsPlaylistAndDecision(t *testing.T) {
 	}
 
 	// Playlist and segment via the URL (no Authorization header).
-	w := e.do(e.tv, "GET", p.PlaylistURL, nil)
+	w := e.do(e.h, "GET", p.PlaylistURL, nil)
 	wantStatus(t, w, 200)
 	if ct := w.Header().Get("Content-Type"); ct != "application/vnd.apple.mpegurl" || !strings.HasPrefix(w.Body.String(), "#EXTM3U") {
 		t.Fatalf("playlist: %s %q", ct, w.Body)
@@ -86,12 +86,12 @@ func TestPlayReturnsPlaylistAndDecision(t *testing.T) {
 		t.Fatal("playlist without Allow-Origin")
 	}
 	seg := strings.TrimSuffix(p.PlaylistURL, "index.m3u8") + "seg0.m4s"
-	w = e.do(e.tv, "GET", seg, nil)
+	w = e.do(e.h, "GET", seg, nil)
 	wantStatus(t, w, 200)
 	if w.Body.String() != "segment" {
 		t.Fatalf("segment = %q", w.Body)
 	}
-	wantStatus(t, e.do(e.tv, "GET", strings.TrimSuffix(p.PlaylistURL, "index.m3u8")+"..%2f..%2fetc", nil), http.StatusNotFound)
+	wantStatus(t, e.do(e.h, "GET", strings.TrimSuffix(p.PlaylistURL, "index.m3u8")+"..%2f..%2fetc", nil), http.StatusNotFound)
 }
 
 func TestPlayRefusesProblemFiles(t *testing.T) {
@@ -100,17 +100,17 @@ func TestPlayRefusesProblemFiles(t *testing.T) {
 	broken, _ := e.movie("Broken", "", "ffprobe failed")
 	audioOnly, _ := e.movie("Sound", probeNoVideo, "")
 	for _, item := range []int64{broken, audioOnly} {
-		w := e.do(e.tv, "POST", "/api/v1/play", map[string]any{"itemId": item}, withBearer(sesTok))
+		w := e.do(e.h, "POST", "/api/v1/play", map[string]any{"itemId": item}, withBearer(sesTok))
 		wantStatus(t, w, http.StatusConflict)
 		wantError(t, w, "file_unreadable")
 	}
 	if len(e.player.calls) != 0 {
 		t.Fatal("player.Start called for a problem file")
 	}
-	w := e.do(e.tv, "POST", "/api/v1/play", map[string]any{"itemId": 999}, withBearer(sesTok))
+	w := e.do(e.h, "POST", "/api/v1/play", map[string]any{"itemId": 999}, withBearer(sesTok))
 	wantStatus(t, w, http.StatusNotFound)
 	wantError(t, w, "item_not_found")
-	w = e.do(e.tv, "POST", "/api/v1/play", map[string]any{"itemId": broken, "startSeconds": -1}, withBearer(sesTok))
+	w = e.do(e.h, "POST", "/api/v1/play", map[string]any{"itemId": broken, "startSeconds": -1}, withBearer(sesTok))
 	wantStatus(t, w, http.StatusBadRequest)
 	wantError(t, w, "invalid_start_position")
 }
@@ -120,13 +120,13 @@ func TestPlayBusyAndNotReady(t *testing.T) {
 	_, sesTok, _ := e.tvSession()
 	item, _ := e.movie("Alpha", probeH264, "")
 	e.player.startErr = play.ErrBusy
-	w := e.do(e.tv, "POST", "/api/v1/play", map[string]any{"itemId": item}, withBearer(sesTok))
+	w := e.do(e.h, "POST", "/api/v1/play", map[string]any{"itemId": item}, withBearer(sesTok))
 	wantStatus(t, w, http.StatusServiceUnavailable)
 	wantError(t, w, "transcoder_busy")
 
 	e.player.startErr = nil
 	e.player.readyErr = errors.New("ffmpeg stopped")
-	w = e.do(e.tv, "POST", "/api/v1/play", map[string]any{"itemId": item}, withBearer(sesTok))
+	w = e.do(e.h, "POST", "/api/v1/play", map[string]any{"itemId": item}, withBearer(sesTok))
 	wantStatus(t, w, http.StatusBadGateway)
 	wantError(t, w, "ffmpeg_failed")
 	// One new attempt with a heavier step; both sessions stopped.
@@ -144,7 +144,7 @@ func TestStreamNeedsSessionKey(t *testing.T) {
 
 	// Tokens are no keys: neither the session nor the device token works.
 	for _, tok := range []string{sesTok, devTok, strings.Repeat("0", 64)} {
-		w := e.do(e.tv, "GET", "/api/v1/stream/"+tok+tail, nil)
+		w := e.do(e.h, "GET", "/api/v1/stream/"+tok+tail, nil)
 		wantStatus(t, w, http.StatusNotFound)
 		wantError(t, w, "session_not_found")
 	}
@@ -153,12 +153,12 @@ func TestStreamNeedsSessionKey(t *testing.T) {
 	ses2 := e.selectProfile(dev2, e.profile("Cas"))
 	p2 := e.play(ses2, item, 0)
 	key2 := strings.Split(p2.PlaylistURL, "/")[4]
-	wantStatus(t, e.do(e.tv, "GET", "/api/v1/stream/"+key2+tail, nil), http.StatusNotFound)
-	wantStatus(t, e.do(e.tv, "DELETE", "/api/v1/play/"+p.SessionID, nil, withBearer(ses2)), http.StatusNotFound)
+	wantStatus(t, e.do(e.h, "GET", "/api/v1/stream/"+key2+tail, nil), http.StatusNotFound)
+	wantStatus(t, e.do(e.h, "DELETE", "/api/v1/play/"+p.SessionID, nil, withBearer(ses2)), http.StatusNotFound)
 	// The session's own URLs work, also after the session token expired or
 	// was revoked (e.g. a PIN change): the key belongs to the session.
-	wantStatus(t, e.do(e.tv, "GET", p.PlaylistURL, nil), 200)
-	wantStatus(t, e.do(e.tv, "GET", p.subURL(2), nil), 200)
+	wantStatus(t, e.do(e.h, "GET", p.PlaylistURL, nil), 200)
+	wantStatus(t, e.do(e.h, "GET", p.subURL(2), nil), 200)
 }
 
 func TestStopPlay(t *testing.T) {
@@ -166,11 +166,11 @@ func TestStopPlay(t *testing.T) {
 	_, sesTok, _ := e.tvSession()
 	item, _ := e.movie("Alpha", probeH264, "")
 	p := e.play(sesTok, item, 0)
-	wantStatus(t, e.do(e.tv, "DELETE", "/api/v1/play/"+p.SessionID, nil, withBearer(sesTok)), http.StatusNoContent)
+	wantStatus(t, e.do(e.h, "DELETE", "/api/v1/play/"+p.SessionID, nil, withBearer(sesTok)), http.StatusNoContent)
 	if len(e.player.stopped) != 1 || e.player.stopped[0] != p.SessionID {
 		t.Fatalf("stopped = %v", e.player.stopped)
 	}
-	wantStatus(t, e.do(e.tv, "GET", p.PlaylistURL, nil), http.StatusNotFound)
+	wantStatus(t, e.do(e.h, "GET", p.PlaylistURL, nil), http.StatusNotFound)
 }
 
 func TestPlayFailedRecordsSignature(t *testing.T) {
@@ -179,7 +179,7 @@ func TestPlayFailedRecordsSignature(t *testing.T) {
 	item, _ := e.movie("Alpha", probeH264, "")
 	fail := func(session string) {
 		t.Helper()
-		wantStatus(t, e.do(e.tv, "POST", "/api/v1/play/"+session+"/failed", map[string]string{"stage": "video"}, withBearer(sesTok)), http.StatusNoContent)
+		wantStatus(t, e.do(e.h, "POST", "/api/v1/play/"+session+"/failed", map[string]string{"stage": "video"}, withBearer(sesTok)), http.StatusNoContent)
 	}
 	count := func() int {
 		t.Helper()
@@ -213,8 +213,8 @@ func TestPlayFailedRecordsSignature(t *testing.T) {
 	if d := e.player.lastCall(t).d; d.Method != "video" {
 		t.Fatalf("after two reports method = %q", d.Method)
 	}
-	wantStatus(t, e.do(e.tv, "POST", "/api/v1/play/"+p.SessionID+"/failed", map[string]string{"stage": "x"}, withBearer(sesTok)), http.StatusBadRequest)
-	wantStatus(t, e.do(e.tv, "POST", "/api/v1/play/unknown/failed", map[string]string{}, withBearer(sesTok)), http.StatusNotFound)
+	wantStatus(t, e.do(e.h, "POST", "/api/v1/play/"+p.SessionID+"/failed", map[string]string{"stage": "x"}, withBearer(sesTok)), http.StatusBadRequest)
+	wantStatus(t, e.do(e.h, "POST", "/api/v1/play/unknown/failed", map[string]string{}, withBearer(sesTok)), http.StatusNotFound)
 }
 
 func TestSubtitlesNeedSessionKey(t *testing.T) {
@@ -223,7 +223,7 @@ func TestSubtitlesNeedSessionKey(t *testing.T) {
 	item, fileID := e.movie("Alpha", probeH264, "")
 	p := e.play(sesTok, item, 0)
 
-	w := e.do(e.tv, "GET", p.Subtitles[0].URL, nil)
+	w := e.do(e.h, "GET", p.Subtitles[0].URL, nil)
 	wantStatus(t, w, 200)
 	if ct := w.Header().Get("Content-Type"); ct != "text/vtt; charset=utf-8" || !strings.HasPrefix(w.Body.String(), "WEBVTT") {
 		t.Fatalf("vtt: %s %q", ct, w.Body)
@@ -232,28 +232,28 @@ func TestSubtitlesNeedSessionKey(t *testing.T) {
 		t.Fatalf("converted track = %v", e.subs)
 	}
 	_, _ = devTok, fileID
-	w = e.do(e.tv, "GET", "/api/v1/stream/"+sesTok+"/"+p.SessionID+"/subtitles/2.vtt", nil)
+	w = e.do(e.h, "GET", "/api/v1/stream/"+sesTok+"/"+p.SessionID+"/subtitles/2.vtt", nil)
 	wantStatus(t, w, http.StatusNotFound)
 	wantError(t, w, "session_not_found")
-	w = e.do(e.tv, "GET", p.subURL(3), nil) // PGS
+	w = e.do(e.h, "GET", p.subURL(3), nil) // PGS
 	wantStatus(t, w, http.StatusNotFound)
 	wantError(t, w, "subtitle_is_image")
-	w = e.do(e.tv, "GET", p.subURL(0), nil) // video
+	w = e.do(e.h, "GET", p.subURL(0), nil) // video
 	wantStatus(t, w, http.StatusNotFound)
 	wantError(t, w, "subtitle_not_found")
-	w = e.do(e.tv, "GET", p.streamBase()+"subtitles/x.vtt", nil)
+	w = e.do(e.h, "GET", p.streamBase()+"subtitles/x.vtt", nil)
 	wantStatus(t, w, http.StatusNotFound)
 	wantError(t, w, "subtitle_not_found")
 	// Once the session stops, its subtitle URLs stop too.
-	wantStatus(t, e.do(e.tv, "DELETE", "/api/v1/play/"+p.SessionID, nil, withBearer(sesTok)), http.StatusNoContent)
-	wantStatus(t, e.do(e.tv, "GET", p.Subtitles[0].URL, nil), http.StatusNotFound)
+	wantStatus(t, e.do(e.h, "DELETE", "/api/v1/play/"+p.SessionID, nil, withBearer(sesTok)), http.StatusNoContent)
+	wantStatus(t, e.do(e.h, "GET", p.Subtitles[0].URL, nil), http.StatusNotFound)
 }
 
 func TestPlayWarningsHaveCodes(t *testing.T) {
 	e := newEnv(t)
 	_, sesTok, _ := e.tvSession()
 	item, _ := e.movie("Alpha", probeH264, "")
-	w := e.do(e.tv, "POST", "/api/v1/play", playBody(item, 9), withBearer(sesTok))
+	w := e.do(e.h, "POST", "/api/v1/play", playBody(item, 9), withBearer(sesTok))
 	wantStatus(t, w, 200)
 	p := decodeBody[struct {
 		Decision struct {
@@ -357,7 +357,7 @@ func TestPlayActualStartSeconds(t *testing.T) {
 
 	// Video transcode (burning in PGS): ffmpeg decodes up to startSeconds.
 	fp.reset()
-	w := e.do(e.tv, "POST", "/api/v1/play", map[string]any{"itemId": item, "startSeconds": 754.5, "subtitleIndex": 3}, withBearer(sesTok))
+	w := e.do(e.h, "POST", "/api/v1/play", map[string]any{"itemId": item, "startSeconds": 754.5, "subtitleIndex": 3}, withBearer(sesTok))
 	wantStatus(t, w, 200)
 	p = decodeBody[playResp](t, w)
 	if p.Decision.Method != "video" || p.ActualStart == nil || *p.ActualStart != 754.5 {
@@ -396,7 +396,7 @@ func TestStreamCacheHeaders(t *testing.T) {
 		t.Fatal(err)
 	}
 	for file, want := range map[string]string{"index.m3u8": "no-cache", "seg0.m4s": "no-store", "init.mp4": "no-store"} {
-		w := e.do(e.tv, "GET", p.streamBase()+file, nil)
+		w := e.do(e.h, "GET", p.streamBase()+file, nil)
 		wantStatus(t, w, 200)
 		if cc := w.Header().Get("Cache-Control"); cc != want {
 			t.Errorf("%s: Cache-Control = %q, want %q", file, cc, want)

@@ -30,15 +30,15 @@ func TestPlayAgeRestricted(t *testing.T) {
 	e.limit(pid, 12)
 
 	for _, item := range []int64{m16, mNull} {
-		w := e.do(e.tv, "POST", "/api/v1/play", map[string]any{"itemId": item, "startSeconds": 0}, withBearer(sesTok))
+		w := e.do(e.h, "POST", "/api/v1/play", map[string]any{"itemId": item, "startSeconds": 0}, withBearer(sesTok))
 		wantStatus(t, w, http.StatusForbidden)
 		wantError(t, w, "age_restricted")
 		// The other TV routes act as if the title does not exist.
-		wantStatus(t, e.do(e.tv, "GET", "/api/v1/items/"+itoa(item), nil, withBearer(sesTok)), http.StatusNotFound)
-		w = e.do(e.tv, "PUT", "/api/v1/favorites/"+itoa(item), map[string]any{}, withBearer(sesTok))
+		wantStatus(t, e.do(e.h, "GET", "/api/v1/items/"+itoa(item), nil, withBearer(sesTok)), http.StatusNotFound)
+		w = e.do(e.h, "PUT", "/api/v1/favorites/"+itoa(item), map[string]any{}, withBearer(sesTok))
 		wantStatus(t, w, http.StatusNotFound)
 		wantError(t, w, "item_not_found")
-		w = e.do(e.tv, "PUT", "/api/v1/progress/"+itoa(item), map[string]any{"positionS": 1, "durationS": 10}, withBearer(sesTok))
+		w = e.do(e.h, "PUT", "/api/v1/progress/"+itoa(item), map[string]any{"positionS": 1, "durationS": 10}, withBearer(sesTok))
 		wantStatus(t, w, http.StatusNotFound)
 		wantError(t, w, "item_not_found")
 	}
@@ -61,12 +61,12 @@ func TestSubtitlesAgeRestricted(t *testing.T) {
 	// served any more (whether the session is still there or not).
 	p16 := e.play(sesTok, m16, 0)
 	e.limit(pid, 12)
-	wantStatus(t, e.do(e.tv, "GET", p16.subURL(2), nil), http.StatusNotFound)
+	wantStatus(t, e.do(e.h, "GET", p16.subURL(2), nil), http.StatusNotFound)
 	if e.subCalls() != 0 {
 		t.Fatal("subtitle of a restricted title was converted")
 	}
 	p12 := e.play(sesTok, m12, 0)
-	wantStatus(t, e.do(e.tv, "GET", p12.subURL(2), nil), http.StatusOK)
+	wantStatus(t, e.do(e.h, "GET", p12.subURL(2), nil), http.StatusOK)
 }
 
 func TestAgeLimitStopsRunningPlayback(t *testing.T) {
@@ -86,10 +86,10 @@ func TestAgeLimitStopsRunningPlayback(t *testing.T) {
 	if len(e.player.stopped) != 1 || e.player.stopped[0] != p16.SessionID {
 		t.Fatalf("stopped = %v, want [%s]", e.player.stopped, p16.SessionID)
 	}
-	w := e.do(e.tv, "POST", "/api/v1/play/"+p16.SessionID+"/keepalive", nil, withBearer(sesTok))
+	w := e.do(e.h, "POST", "/api/v1/play/"+p16.SessionID+"/keepalive", nil, withBearer(sesTok))
 	wantStatus(t, w, http.StatusNotFound)
-	wantStatus(t, e.do(e.tv, "GET", p16.PlaylistURL, nil), http.StatusNotFound)
-	wantStatus(t, e.do(e.tv, "GET", p12.PlaylistURL, nil), http.StatusOK)
+	wantStatus(t, e.do(e.h, "GET", p16.PlaylistURL, nil), http.StatusNotFound)
+	wantStatus(t, e.do(e.h, "GET", p12.PlaylistURL, nil), http.StatusOK)
 
 	// Raising a title's rating above the limit stops it too.
 	wantStatus(t, e.adminDo("PUT", "/items/"+itoa(m12)+"/rating", map[string]any{"rating": 14}), http.StatusOK)
@@ -107,7 +107,7 @@ func TestPlayAgeLimitSetDuringStart(t *testing.T) {
 	e.rate(m16, 16)
 	e.player.startHook = func() { e.limit(pid, 12) }
 
-	w := e.do(e.tv, "POST", "/api/v1/play", map[string]any{"itemId": m16, "startSeconds": 0}, withBearer(sesTok))
+	w := e.do(e.h, "POST", "/api/v1/play", map[string]any{"itemId": m16, "startSeconds": 0}, withBearer(sesTok))
 	wantStatus(t, w, http.StatusForbidden)
 	wantError(t, w, "age_restricted")
 	if e.player.startCount() != 1 || len(e.player.stopped) != 1 {
@@ -127,7 +127,7 @@ func TestServerProfilesCarryMaxAge(t *testing.T) {
 	free := e.profile("Adult")
 	e.limit(limited, 12)
 	devTok := e.pair("TV")
-	w := e.do(e.tv, "GET", "/api/v1/server", nil, withBearer(devTok))
+	w := e.do(e.h, "GET", "/api/v1/server", nil, withBearer(devTok))
 	wantStatus(t, w, 200)
 	body := decodeBody[struct {
 		Profiles []map[string]any `json:"profiles"`

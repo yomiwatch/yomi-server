@@ -3,8 +3,6 @@ package httpapi
 import (
 	"net/http"
 	"net/netip"
-
-	"github.com/yomiwatch/yomi-server/internal/apierr"
 )
 
 // cgnat is 100.64.0.0/10, the carrier-grade NAT range. It counts as local
@@ -30,16 +28,15 @@ func localClient(s string) bool {
 	return err == nil && localAddr(ip)
 }
 
-// lanOnly answers 403 admin_lan_only unless the admin client is local
-// (adminLocal).
-func (a *API) lanOnly(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !a.adminLocal(r) {
-			writeError(w, http.StatusForbidden, apierr.CodeAdminLANOnly, "the admin screen is only available from the home network")
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
+// outside reports whether r comes from outside the home network: the one
+// rule of the https, internet and admin gates (Handler). The client is
+// outside unless adminLocal says it is local; and in custom-URL mode a
+// request on the custom URL's host (customHost) is outside whatever the
+// peer, because the user's proxy is usually on the LAN and its address
+// would otherwise look local and expose the admin screen. The looser
+// tvClientIP is for rate-limit keys and quality only, never for a gate.
+func (a *API) outside(r *http.Request) bool {
+	return !a.adminLocal(r) || a.customHost(r)
 }
 
 // adminLocal reports whether the admin client is local. From a trusted

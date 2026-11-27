@@ -37,7 +37,7 @@ func TestReadsDoNotWaitForWriter(t *testing.T) {
 		done := make(chan int, 1)
 		go func() {
 			if r.tv {
-				done <- e.do(e.tv, "GET", r.path, nil, withBearer(sessionTok)).Code
+				done <- e.do(e.h, "GET", r.path, nil, withBearer(sessionTok)).Code
 			} else {
 				done <- e.adminDo("GET", r.path, nil).Code
 			}

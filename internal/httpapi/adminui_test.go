@@ -8,19 +8,19 @@ import (
 
 func TestUIDoesNotShadowAPI(t *testing.T) {
 	e := newEnv(t)
-	w := e.do(e.admin, "GET", "/admin/api/v1/setup", nil)
+	w := e.do(e.h, "GET", "/admin/api/v1/setup", nil)
 	wantStatus(t, w, http.StatusOK)
 	if ct := w.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
 		t.Fatalf("setup: Content-Type = %q", ct)
 	}
 	// Unknown API paths stay JSON 404s, also outside v1.
 	for _, path := range []string{"/admin/api/v1/nope", "/admin/api/v2/setup", "/admin/api/"} {
-		w = e.do(e.admin, "GET", path, nil)
+		w = e.do(e.h, "GET", path, nil)
 		wantStatus(t, w, http.StatusNotFound)
 		wantError(t, w, "not_found")
 	}
 	// The app itself needs no session and no JSON content type.
-	w = e.do(e.admin, "GET", "/admin/libraries", nil)
+	w = e.do(e.h, "GET", "/admin/libraries", nil)
 	wantStatus(t, w, http.StatusOK)
 	if ct := w.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
 		t.Fatalf("app route: Content-Type = %q", ct)
@@ -33,29 +33,25 @@ func TestUIDoesNotShadowAPI(t *testing.T) {
 func TestUIGetIgnoresJSONRequirement(t *testing.T) {
 	e := newEnv(t)
 	for _, ct := range []string{"", "text/html", "application/x-www-form-urlencoded"} {
-		w := e.do(e.admin, "GET", "/admin/", nil, withHeader("Content-Type", ct))
+		w := e.do(e.h, "GET", "/admin/", nil, withHeader("Content-Type", ct))
 		wantStatus(t, w, http.StatusOK)
 	}
 }
 
-func TestRootRedirects(t *testing.T) {
+func TestAdminRedirects(t *testing.T) {
 	e := newEnv(t)
-	for _, path := range []string{"/", "/admin"} {
-		w := e.do(e.admin, "GET", path, nil)
-		wantStatus(t, w, http.StatusPermanentRedirect)
-		if loc := w.Header().Get("Location"); loc != "/admin/" {
-			t.Fatalf("%s: Location = %q", path, loc)
-		}
+	w := e.do(e.h, "GET", "/admin", nil)
+	wantStatus(t, w, http.StatusPermanentRedirect)
+	if loc := w.Header().Get("Location"); loc != "/admin/" {
+		t.Fatalf("Location = %q", loc)
 	}
-	// Other unknown paths outside /admin/ are not the UI.
-	wantStatus(t, e.do(e.admin, "GET", "/favicon.ico", nil), http.StatusNotFound)
 }
 
 func TestUIBehindHostCheck(t *testing.T) {
 	e := newEnv(t)
 	evil := func(r *http.Request) { r.Host = "evil.example" }
 	for _, path := range []string{"/admin/", "/admin/libraries", "/admin/assets/x.js", "/", "/admin"} {
-		w := e.do(e.admin, "GET", path, nil, evil)
+		w := e.do(e.h, "GET", path, nil, evil)
 		wantStatus(t, w, http.StatusForbidden)
 		wantError(t, w, "host_not_allowed")
 	}
@@ -65,7 +61,7 @@ func TestUIBehindHostCheck(t *testing.T) {
 func TestUIDoesNotServeAPIRoot(t *testing.T) {
 	e := newEnv(t)
 	for _, method := range []string{"GET", "HEAD"} {
-		w := e.do(e.admin, method, "/admin/api", nil)
+		w := e.do(e.h, method, "/admin/api", nil)
 		wantStatus(t, w, http.StatusNotFound)
 		if ct := w.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
 			t.Fatalf("%s /admin/api: Content-Type = %q", method, ct)
@@ -81,14 +77,14 @@ func TestUIDoesNotServeAPIRoot(t *testing.T) {
 func TestUIMissingFilesAreNotFound(t *testing.T) {
 	e := newEnv(t)
 	for _, path := range []string{"/admin/favicon.ico", "/admin/foo.js", "/admin/libraries/x.css", "/admin/robots.txt"} {
-		w := e.do(e.admin, "GET", path, nil)
+		w := e.do(e.h, "GET", path, nil)
 		wantStatus(t, w, http.StatusNotFound)
 		if strings.Contains(strings.ToLower(w.Body.String()), "<!doctype html>") {
 			t.Fatalf("%s: answered with the index page", path)
 		}
 	}
 	for _, path := range []string{"/admin/devices", "/admin/setup/tv", "/admin/index.html"} {
-		w := e.do(e.admin, "GET", path, nil)
+		w := e.do(e.h, "GET", path, nil)
 		wantStatus(t, w, http.StatusOK)
 		if ct := w.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
 			t.Fatalf("%s: Content-Type = %q", path, ct)
@@ -110,7 +106,7 @@ func TestUIEncodedTraversal(t *testing.T) {
 		"/admin/assets/..%5c..%5cgo.mod",
 		"/admin/assets/%252e%252e/index.html",
 	} {
-		w := e.do(e.admin, "GET", path, nil)
+		w := e.do(e.h, "GET", path, nil)
 		switch w.Code {
 		case http.StatusNotFound:
 		case http.StatusMovedPermanently, http.StatusPermanentRedirect:

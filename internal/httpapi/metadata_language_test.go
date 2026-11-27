@@ -98,7 +98,7 @@ func TestSetupMetadataLanguage(t *testing.T) {
 			if c.acceptLanguage != "" {
 				opts = append(opts, withHeader("Accept-Language", c.acceptLanguage))
 			}
-			w := e.do(e.admin, "POST", "/admin/api/v1/setup", body, opts...)
+			w := e.do(e.h, "POST", "/admin/api/v1/setup", body, opts...)
 			wantStatus(t, w, http.StatusCreated)
 			e.adminCookie = cookieFrom(t, w)
 			if got := e.metadataLanguage(); got != c.want {
@@ -222,7 +222,7 @@ func TestSetupLanguageAndRegion(t *testing.T) {
 	e := newEnv(t)
 	body := map[string]string{"serverName": "Yomi", "username": "admin", "password": "secret-password",
 		"language": "nl", "metadataLanguage": "de-DE", "ratingCountry": "be"}
-	w := e.do(e.admin, "POST", "/admin/api/v1/setup", body)
+	w := e.do(e.h, "POST", "/admin/api/v1/setup", body)
 	wantStatus(t, w, http.StatusCreated)
 	e.adminCookie = cookieFrom(t, w)
 	if l, c := e.metadataLanguage(), e.ratingCountry(); l != "de-DE" || c != "BE" {
@@ -261,7 +261,7 @@ func TestSetupRefusesInvalidLanguageAndRegion(t *testing.T) {
 		{"ratingCountry", "SE", "invalid_rating_country"},
 		{"ratingCountry", "", "invalid_rating_country"},
 	} {
-		w := e.do(e.admin, "POST", "/admin/api/v1/setup", with(c.field, c.value))
+		w := e.do(e.h, "POST", "/admin/api/v1/setup", with(c.field, c.value))
 		wantStatus(t, w, http.StatusBadRequest)
 		wantError(t, w, c.code)
 	}
@@ -270,7 +270,7 @@ func TestSetupRefusesInvalidLanguageAndRegion(t *testing.T) {
 	if n != 0 {
 		t.Fatalf("%d administrators after refused setups", n)
 	}
-	w := e.do(e.admin, "POST", "/admin/api/v1/setup", base)
+	w := e.do(e.h, "POST", "/admin/api/v1/setup", base)
 	wantStatus(t, w, http.StatusCreated)
 	e.adminCookie = cookieFrom(t, w)
 	if l, c := e.metadataLanguage(), e.ratingCountry(); l != "en-US" || c != "US" {
@@ -281,7 +281,7 @@ func TestSetupRefusesInvalidLanguageAndRegion(t *testing.T) {
 // The setup page offers the rating countries before anyone is signed in.
 func TestRatingSystemsOpenForSetup(t *testing.T) {
 	e := newEnv(t)
-	w := e.do(e.admin, "GET", "/admin/api/v1/rating-systems", nil)
+	w := e.do(e.h, "GET", "/admin/api/v1/rating-systems", nil)
 	wantStatus(t, w, http.StatusOK)
 	if got := decodeBody[[]ratingSystemResp](t, w); len(got) == 0 || got[0].Country != "NL" {
 		t.Fatalf("rating systems %+v", got)

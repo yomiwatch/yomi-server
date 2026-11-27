@@ -39,11 +39,11 @@ func (e *env) household(name string) int64 {
 // pairIn pairs a TV into the given household and returns the device token.
 func (e *env) pairIn(name string, household int64) string {
 	e.t.Helper()
-	w := e.do(e.tv, "POST", "/api/v1/devices/request", map[string]string{"deviceName": name}, withRemote("10.9.9.9:1"))
+	w := e.do(e.h, "POST", "/api/v1/devices/request", map[string]string{"deviceName": name}, withRemote("10.9.9.9:1"))
 	wantStatus(e.t, w, 200)
 	code := decodeBody[map[string]string](e.t, w)["code"]
 	wantStatus(e.t, e.adminDo("POST", "/devices/claim", map[string]any{"code": code, "householdId": household}), 200)
-	w = e.do(e.tv, "POST", "/api/v1/devices/exchange", map[string]string{"code": code, "deviceName": name}, withRemote("10.9.9.9:1"))
+	w = e.do(e.h, "POST", "/api/v1/devices/exchange", map[string]string{"code": code, "deviceName": name}, withRemote("10.9.9.9:1"))
 	wantStatus(e.t, w, 200)
 	return decodeBody[map[string]string](e.t, w)["deviceToken"]
 }
@@ -85,7 +85,7 @@ func (e *env) deviceHousehold(id int64) int64 {
 
 func serverProfileIDs(t *testing.T, e *env, devTok string) []int64 {
 	t.Helper()
-	w := e.do(e.tv, "GET", "/api/v1/server", nil, withBearer(devTok))
+	w := e.do(e.h, "GET", "/api/v1/server", nil, withBearer(devTok))
 	wantStatus(t, w, 200)
 	body := decodeBody[struct {
 		Profiles []map[string]any `json:"profiles"`
@@ -114,7 +114,7 @@ func TestServerListsOwnHouseholdOnly(t *testing.T) {
 	if got := serverProfileIDs(t, e, devB); len(got) != 1 || got[0] != grandpa {
 		t.Fatalf("household 2 TV sees %v, want [%d]", got, grandpa)
 	}
-	w := e.do(e.tv, "POST", "/api/v1/profiles/"+itoa(grandpa)+"/select", map[string]string{}, withBearer(devA))
+	w := e.do(e.h, "POST", "/api/v1/profiles/"+itoa(grandpa)+"/select", map[string]string{}, withBearer(devA))
 	wantStatus(t, w, http.StatusNotFound)
 	wantError(t, w, "profile_not_found")
 }
@@ -136,7 +136,7 @@ func TestClaimStoresHousehold(t *testing.T) {
 	if len(e.connect.targets) != 1 || e.connect.targets[0].HouseholdID != h2 {
 		t.Fatalf("Connect.Claim targets = %v, want household %d", e.connect.targets, h2)
 	}
-	w = e.do(e.tv, "POST", "/api/v1/devices/exchange", map[string]string{"code": "K7P4QX"}, withRemote("10.9.9.9:1"))
+	w = e.do(e.h, "POST", "/api/v1/devices/exchange", map[string]string{"code": "K7P4QX"}, withRemote("10.9.9.9:1"))
 	wantStatus(t, w, 200)
 	tok := decodeBody[map[string]string](t, w)["deviceToken"]
 	if got := e.deviceHousehold(e.deviceID(tok)); got != h2 {
@@ -168,7 +168,7 @@ func TestClaimDefaultsToOnlyHousehold(t *testing.T) {
 func TestClaimRequiresHouseholdWhenSeveral(t *testing.T) {
 	e := newEnv(t)
 	e.household("Grandparents")
-	w := e.do(e.tv, "POST", "/api/v1/devices/request", map[string]string{"deviceName": "TV"}, withRemote("10.9.9.9:1"))
+	w := e.do(e.h, "POST", "/api/v1/devices/request", map[string]string{"deviceName": "TV"}, withRemote("10.9.9.9:1"))
 	code := decodeBody[map[string]string](t, w)["code"]
 	w = e.adminDo("POST", "/devices/claim", map[string]any{"code": code})
 	wantStatus(t, w, http.StatusBadRequest)
@@ -204,7 +204,7 @@ func TestDeleteHouseholdOnlyWhenEmpty(t *testing.T) {
 
 	// A pending pairing code for the household does not block deleting it;
 	// the code is dropped, so no TV can land in a removed household.
-	w = e.do(e.tv, "POST", "/api/v1/devices/request", map[string]string{"deviceName": "TV"}, withRemote("10.9.9.9:1"))
+	w = e.do(e.h, "POST", "/api/v1/devices/request", map[string]string{"deviceName": "TV"}, withRemote("10.9.9.9:1"))
 	code := decodeBody[map[string]string](t, w)["code"]
 	wantStatus(t, e.adminDo("POST", "/devices/claim", map[string]any{"code": code, "householdId": h2}), 200)
 
@@ -212,7 +212,7 @@ func TestDeleteHouseholdOnlyWhenEmpty(t *testing.T) {
 	w = e.adminDo("DELETE", "/households/"+itoa(h2), nil)
 	wantStatus(t, w, http.StatusNotFound)
 	wantError(t, w, "household_not_found")
-	w = e.do(e.tv, "POST", "/api/v1/devices/exchange", map[string]string{"code": code}, withRemote("10.9.9.9:1"))
+	w = e.do(e.h, "POST", "/api/v1/devices/exchange", map[string]string{"code": code}, withRemote("10.9.9.9:1"))
 	wantStatus(t, w, http.StatusBadRequest)
 
 	// The last household cannot be deleted.
@@ -289,7 +289,7 @@ func TestProfileColourKeys(t *testing.T) {
 	}
 	// The TV sees the colour key.
 	tok := e.pair("TV")
-	if w := e.do(e.tv, "GET", "/api/v1/server", nil, withBearer(tok)); !strings.Contains(w.Body.String(), `"color":"sand"`) {
+	if w := e.do(e.h, "GET", "/api/v1/server", nil, withBearer(tok)); !strings.Contains(w.Body.String(), `"color":"sand"`) {
 		t.Fatalf("server = %s", w.Body)
 	}
 }
@@ -310,14 +310,14 @@ func TestMoveDeviceHouseholdRevokesForeignSessions(t *testing.T) {
 	if d := decodeBody[adminDeviceResp](t, w); d.HouseholdID != h2 || d.Name != "Living room" {
 		t.Fatalf("device = %+v", d)
 	}
-	wantStatus(t, e.do(e.tv, "GET", "/api/v1/home", nil, withBearer(sesTok)), http.StatusUnauthorized)
+	wantStatus(t, e.do(e.h, "GET", "/api/v1/home", nil, withBearer(sesTok)), http.StatusUnauthorized)
 	if len(e.player.stopped) != 1 {
 		t.Fatalf("playback of the old household's profile still running (stopped %v)", e.player.stopped)
 	}
 	if got := serverProfileIDs(t, e, devTok); len(got) != 1 || got[0] != grandpa {
 		t.Fatalf("moved TV sees %v, want [%d]", got, grandpa)
 	}
-	w = e.do(e.tv, "POST", "/api/v1/profiles/"+itoa(anna)+"/select", map[string]string{}, withBearer(devTok))
+	w = e.do(e.h, "POST", "/api/v1/profiles/"+itoa(anna)+"/select", map[string]string{}, withBearer(devTok))
 	wantStatus(t, w, http.StatusNotFound)
 	grandpaTok := e.selectProfile(devTok, grandpa)
 
@@ -327,7 +327,7 @@ func TestMoveDeviceHouseholdRevokesForeignSessions(t *testing.T) {
 	if d := decodeBody[adminDeviceResp](t, w); d.Name != "Den" {
 		t.Fatalf("device = %+v", d)
 	}
-	wantStatus(t, e.do(e.tv, "GET", "/api/v1/home", nil, withBearer(grandpaTok)), http.StatusOK)
+	wantStatus(t, e.do(e.h, "GET", "/api/v1/home", nil, withBearer(grandpaTok)), http.StatusOK)
 
 	for _, c := range []struct {
 		path   string
@@ -358,10 +358,10 @@ func TestMoveProfileHouseholdRevokesForeignSessions(t *testing.T) {
 	w := e.adminDo("PUT", "/profiles/"+itoa(anna), map[string]any{"householdId": 999})
 	wantStatus(t, w, http.StatusNotFound)
 	wantError(t, w, "household_not_found")
-	wantStatus(t, e.do(e.tv, "GET", "/api/v1/home", nil, withBearer(sesTok)), http.StatusOK)
+	wantStatus(t, e.do(e.h, "GET", "/api/v1/home", nil, withBearer(sesTok)), http.StatusOK)
 
 	wantStatus(t, e.adminDo("PUT", "/profiles/"+itoa(anna), map[string]any{"householdId": h2}), http.StatusNoContent)
-	wantStatus(t, e.do(e.tv, "GET", "/api/v1/home", nil, withBearer(sesTok)), http.StatusUnauthorized)
+	wantStatus(t, e.do(e.h, "GET", "/api/v1/home", nil, withBearer(sesTok)), http.StatusUnauthorized)
 	if got := serverProfileIDs(t, e, devA); len(got) != 0 {
 		t.Fatalf("old household's TV sees %v", got)
 	}

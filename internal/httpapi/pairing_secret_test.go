@@ -11,7 +11,7 @@ import (
 func TestPairingCodeBoundToTV(t *testing.T) {
 	e := newEnv(t)
 	e.setupAdmin()
-	w := e.do(e.tv, "POST", "/api/v1/devices/request",
+	w := e.do(e.h, "POST", "/api/v1/devices/request",
 		map[string]string{"deviceName": "Living room", "secretHash": auth.SecretHash("tv-secret")}, withRemote("10.9.9.9:1"))
 	wantStatus(t, w, 200)
 	code := decodeBody[map[string]string](t, w)["code"]
@@ -21,11 +21,11 @@ func TestPairingCodeBoundToTV(t *testing.T) {
 		{"code": code},
 		{"code": code, "secret": "guess"},
 	} {
-		w = e.do(e.tv, "POST", "/api/v1/devices/exchange", body, withRemote("10.9.9.8:1"))
+		w = e.do(e.h, "POST", "/api/v1/devices/exchange", body, withRemote("10.9.9.8:1"))
 		wantStatus(t, w, 400)
 		wantError(t, w, "invalid_pairing_code")
 	}
-	w = e.do(e.tv, "POST", "/api/v1/devices/exchange",
+	w = e.do(e.h, "POST", "/api/v1/devices/exchange",
 		map[string]string{"code": code, "secret": "tv-secret"}, withRemote("10.9.9.9:1"))
 	wantStatus(t, w, 200)
 	if tok := decodeBody[map[string]string](t, w)["deviceToken"]; tok == "" {
@@ -35,7 +35,7 @@ func TestPairingCodeBoundToTV(t *testing.T) {
 
 func TestPairingInvalidSecretHash(t *testing.T) {
 	e := newEnv(t)
-	w := e.do(e.tv, "POST", "/api/v1/devices/request",
+	w := e.do(e.h, "POST", "/api/v1/devices/request",
 		map[string]string{"deviceName": "tv", "secretHash": "nope"}, withRemote("10.9.9.9:1"))
 	wantStatus(t, w, 400)
 	wantError(t, w, "invalid_secret_hash")

@@ -37,7 +37,7 @@ func newPairFixture(t *testing.T) *pairFixture {
 // requestCode has the TV ask for a local pairing code.
 func (e *env) requestCode() string {
 	e.t.Helper()
-	w := e.do(e.tv, "POST", "/api/v1/devices/request", map[string]string{"deviceName": "Living room"}, withRemote("10.9.9.9:1"))
+	w := e.do(e.h, "POST", "/api/v1/devices/request", map[string]string{"deviceName": "Living room"}, withRemote("10.9.9.9:1"))
 	wantStatus(e.t, w, http.StatusOK)
 	return decodeBody[map[string]string](e.t, w)["code"]
 }
@@ -50,7 +50,7 @@ func (e *env) claim(c *http.Cookie, code string) *httptest.ResponseRecorder {
 // exchangeCode exchanges code as the TV; it returns the response.
 func (e *env) exchangeCode(code string) *httptest.ResponseRecorder {
 	e.t.Helper()
-	return e.do(e.tv, "POST", "/api/v1/devices/exchange", map[string]string{"code": code, "deviceName": "Living room"}, withRemote("10.9.9.9:1"))
+	return e.do(e.h, "POST", "/api/v1/devices/exchange", map[string]string{"code": code, "deviceName": "Living room"}, withRemote("10.9.9.9:1"))
 }
 
 type pairedTV struct {
@@ -103,7 +103,7 @@ func TestProfileUserClaimLocksTV(t *testing.T) {
 	if tv.household != f.a || tv.locked.Int64 != f.tom || tv.pairedBy.Int64 != f.p.ID {
 		t.Fatalf("device = %+v, want household %d locked to %d", tv, f.a, f.tom)
 	}
-	w := f.e.do(f.e.tv, "GET", "/api/v1/server", nil, withBearer(tv.token))
+	w := f.e.do(f.e.h, "GET", "/api/v1/server", nil, withBearer(tv.token))
 	wantStatus(t, w, http.StatusOK)
 	got := decodeBody[struct {
 		Profiles []profileJSON `json:"profiles"`

@@ -173,14 +173,27 @@ them. The port is open from the start, also before an address for the TVs is cho
 serves plain http only). If the port is taken, the server stops at startup with a message that
 names the port and the setting (`YOMI_PORT`) to change.
 
-The admin port answers only local addresses: loopback, private ranges, link-local and
-100.64.0.0/10 (Tailscale). Any other client gets `403 admin_lan_only`, also when it is
-forwarded by a trusted proxy (`YOMI_TRUSTED_PROXIES`). The check fails closed behind a
-proxy: a request with `X-Forwarded-For` or `Forwarded` from a peer that is not in
-`YOMI_TRUSTED_PROXIES` comes through an unknown proxy and is refused, and so is a request
-from a trusted proxy without a usable `X-Forwarded-For`. Never put the admin port behind a
-public reverse proxy; to reach the admin screen through a proxy at home, list that proxy in
-`YOMI_TRUSTED_PROXIES` and let it send `X-Forwarded-For`.
+**From outside the home network.** One rule decides whether a request comes from outside.
+A client is local when its address is loopback, private, link-local or 100.64.0.0/10
+(Tailscale); from a proxy in `YOMI_TRUSTED_PROXIES` the client that `X-Forwarded-For` names
+counts. The rule fails closed behind a proxy: a request with `X-Forwarded-For` or
+`Forwarded` from a peer that is not in `YOMI_TRUSTED_PROXIES` comes through an unknown
+proxy and counts as outside, and so does a request from a trusted proxy without a usable
+`X-Forwarded-For`. With an [own address](#custom-url), a request whose `Host` is the custom
+URL's host counts as outside whatever the peer: it came through your proxy, which usually
+sits on the home network itself. A request from outside:
+
+- must use https: plain http gets `403 https_required`, so a router forward straight to the
+  port never takes passwords in the clear. The one exception is the custom URL's host, where
+  your proxy already did the https;
+- gets `403 internet_off` while internet access is off: before an address is chosen, and with
+  Yomi Connect until [Reachable over the internet](#reachable-over-the-internet) is on (an own
+  address leaves this to your proxy);
+- never reaches the admin screen or the admin API: `403 admin_lan_only`.
+
+To reach the admin screen through a proxy at home, list that proxy in
+`YOMI_TRUSTED_PROXIES`, let it send `X-Forwarded-For` and use a name other than the custom
+URL's host (the IP address, or a name in `YOMI_ADMIN_HOSTS`).
 
 - **Bridge network:** change the *host* port in the container settings (the *Yomi* port
   entry); keep the container port as it is. On Linux, Docker normally
@@ -375,24 +388,29 @@ SWAG, Caddy)? Then the pairing service can hand out that address instead of an
   `{"addressMode": "custom", "customUrl": "https://yomi.example.com"}`); it takes effect
   right away. Or set `YOMI_CUSTOM_URL=https://yomi.example.com`: the environment variable
   always wins and makes the address read-only in the admin screen.
-- The TV API then runs on plain **http** on port 8098. Your proxy provides https and
-  forwards to `http://<server-ip>:8098`. Let the proxy send `X-Forwarded-For`: the server
-  trusts its last element only if the request comes from the local network (your proxy).
+- The port then speaks plain **http** to your proxy: no certificate, no https on 8098. Your
+  proxy provides https and forwards to `http://<server-ip>:8098`. Let the proxy send
+  `X-Forwarded-For`: for the limits per address the server trusts its last element only if
+  the request comes from the local network (your proxy).
+- The proxy must pass the original `Host` (the default in Nginx Proxy Manager, SWAG and
+  Caddy; plain nginx needs `proxy_set_header Host $host;`). Requests on the custom URL's host
+  are what the server treats as coming through the proxy, so from outside: they may use plain
+  http, but never reach the admin screen (`403 admin_lan_only`). A proxy that rewrites `Host`
+  to the server's IP address (or another name) is not supported and unsafe: its requests
+  look like requests from the home network.
 - No certificate is requested then. Pairing with a code keeps working.
 - If your proxy runs in a Docker network rather than on the local network, also set
   `YOMI_TRUSTED_PROXIES` (below).
 
-Against DNS rebinding, the admin port and, for browsers, the TV port only answer to
-known names (otherwise `403 host_not_allowed`). On the TV port this covers the web
-version's pages, `/api/v1/web/...` and every request with the user cookie; the TVs'
-bearer-token API answers on any name. Known are IP addresses, names without a dot
-(`tower`), `.local` names, the host of the custom URL, the Yomi Connect names and the names
-in `YOMI_ADMIN_HOSTS` (separated by commas). Put a name there when:
+Against DNS rebinding, browser requests are only answered on known names (otherwise
+`403 host_not_allowed`): the admin screen and its API, the web version's pages,
+`/api/v1/web/...` and every request with the user cookie. The TVs' bearer-token API answers
+on any name. Known are IP addresses, names without a dot (`tower`), `.local` names, the host
+of the custom URL, the Yomi Connect names and the names in `YOMI_ADMIN_HOSTS` (separated by
+commas). The Yomi Connect LAN name (`lan.<id>.s.yomi.watch`) is for the TVs: the web version
+and its API answer `403 wrong_address` there. Put a name in `YOMI_ADMIN_HOSTS` when:
 
-- you reach the admin API under your own name;
-- your proxy rewrites `Host` to an internal name with a dot (such as `yomi.internal`);
-  passing the original `Host` (the default in Nginx Proxy Manager, SWAG and Caddy) or
-  forwarding to the IP address or a container name needs nothing;
+- you reach the admin screen under your own name (through a proxy at home, for example);
 - browsers use a second name for the server, such as a Tailscale address
   (`nas.tailXXXX.ts.net`).
 
@@ -428,7 +446,7 @@ internet address. Some connections have no public IPv4 address of their own (CGN
 DS-Lite); Yomi Connect then reports `no_public_ip` and internet access cannot work.
 
 **Turning it off:** also remove the port forwarding rule from your router. Turning it off
-points `<id>.s.yomi.watch` back at the LAN address, and the TV port then answers only local
+points `<id>.s.yomi.watch` back at the LAN address, and the port then answers only local
 addresses (home network, VPN, Tailscale): any other client gets `403 internet_off` (after
 the TLS handshake, so a TV outside the home shows a clear message). That covers a forgotten
 rule, but the router rule is the real switch: without it nothing from outside reaches the
@@ -444,7 +462,11 @@ then as well.
 While internet access is on, the web address keeps the external port you set, also right
 after a restart and while Yomi Connect is not reachable or refuses an update for a moment;
 Settings shows whether Connect confirmed it. Only when Connect reports `no_public_ip` does
-the address go back to the TV port.
+the address go back to the internal port.
+
+While it is on, the web version and the TV API answer from outside over https only (plain
+http gets `403 https_required`); the admin screen and its API stay on the home network
+(`403 admin_lan_only`, see [Ports](#ports)).
 
 ### Viewers outside the home
 
@@ -474,9 +496,11 @@ types a wrong password ten times would lock you out too. Name your proxy in
 For requests from those addresses the server reads `X-Forwarded-For` (admin API and TV
 API). It reads the list from the right and takes the first address that is not itself a
 trusted proxy; anything left of that can be made up by the client and never counts.
-Without the setting, `X-Forwarded-For` never counts on the admin API (a request that
-carries it is refused with `403 admin_lan_only`, see [Ports](#ports)), and on the TV API
-only as described under [Custom URL](#custom-url). Only name addresses that really are
+Without the setting, a request that carries `X-Forwarded-For` counts as from outside (see
+[Ports](#ports)): the admin screen refuses it with `403 admin_lan_only`, plain http gets
+`403 https_required` and, while internet access is off, everything gets
+`403 internet_off`. For the limits per address on the TV API it then counts only as
+described under [Custom URL](#custom-url). Only name addresses that really are
 your proxy: whoever connects from them can choose the address the server sees.
 
 ## Hardware acceleration
@@ -574,7 +598,7 @@ be checked on the real server:
 | `PUID` / `PGID` | `99` / `100` | user and group the server runs as |
 | `YOMI_ADVERTISE_IP` | automatic | LAN address handed to Yomi Connect (needed with bridge) |
 | `YOMI_CUSTOM_URL` | empty | your own https address behind your own proxy |
-| `YOMI_ADMIN_HOSTS` | empty | extra hostnames for the admin API and for browsers on the TV port (behind a proxy that rewrites `Host` to a dotted internal name, or a second name such as a Tailscale `ts.net` address), separated by commas; see [Custom URL](#custom-url) |
+| `YOMI_ADMIN_HOSTS` | empty | extra hostnames for browsers (the admin screen and the web version), such as your own name for the admin screen behind a proxy at home or a Tailscale `ts.net` address, separated by commas; see [Custom URL](#custom-url) |
 | `YOMI_TRUSTED_PROXIES` | empty | reverse proxies (addresses or networks such as `172.18.0.0/16`, separated by commas) whose `X-Forwarded-For` counts; see [Behind a reverse proxy](#behind-a-reverse-proxy) |
 | `YOMI_PORT` | `8098` | the one port (admin screen, web version, TV API) |
 | `YOMI_MAX_TRANSCODES` | `2` | concurrent video transcodes (a value set in the admin UI wins) |
@@ -689,7 +713,7 @@ TMDB key is set. The round handles one title at a time.
 The log consists of JSON lines (`log/slog`) on stderr: `docker logs yomi-server`. Tokens,
 keys, PINs and passwords are never logged. Paths under `/api/v1/stream/` (playlists,
 segments and subtitles) contain a session key and are redacted. The container has a health check
-(`yomi-server -healthcheck`) on the admin port.
+(`yomi-server -healthcheck`) on the port.
 
 A request (admin or TV API) that takes longer than 500 ms is logged as `"msg":"slow
 request"` with its `route` (e.g. `GET /admin/api/v1/status`), `path`, `status` and `ms`;
@@ -724,15 +748,13 @@ CORS is open (`Access-Control-Allow-Origin: *`), with Private Network Access. Ev
 `OPTIONS` request gets 204.
 
 For browsers (web app pages, `/web/...` and any request with the `__Host-yomi_user`
-cookie) the TV port checks the `Host` like the admin port: an IP address, a name without
+cookie) the `Host` must be known, as for the admin screen: an IP address, a name without
 a dot, a `.local` name, the Yomi Connect name, its LAN name, the custom URL's host or a name
 from `YOMI_ADMIN_HOSTS`; any other name gets `403 host_not_allowed`. Bearer-token requests
-answer on any name. With Yomi Connect the web
-app has one address, `url` of `GET /server` (names are compared without the port): on any
-other name only the TV API answers; a page (`GET`/`HEAD` outside `/api/`) redirects `308`
-to the same path on that address, and `/web/...` answers `403 wrong_address`. With Yomi
-Connect and internet access off, every request from a client that is not local gets
-`403 internet_off`. Every
+answer on any name. On the Yomi Connect LAN name the web app's pages and `/web/...` answer
+`403 wrong_address`: that name is for the TVs. From outside the home network (see
+[Ports](#ports)) a request over plain http gets `403 https_required` (except on the custom
+URL's host), and while internet access is off every request gets `403 internet_off`. Every
 response has `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`, and over
 TLS `Strict-Transport-Security: max-age=31536000` (no `includeSubDomains`, no `preload`);
 the web app's pages also have `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy:
@@ -763,7 +785,7 @@ counts as signed out.
 | `POST /devices/request` `{deviceName, secretHash}` | – | local pairing code `{code, expiresAt}`; at most 5 per address per minute (an IPv6 address counts per /64). `secretHash` (optional, but sent by current TV apps): base64url without padding of SHA-256 over a secret only the TV knows; it binds the code to this TV |
 | `POST /devices/exchange` `{code, deviceName, secret}` | – | approved code → `{deviceToken}` (`yd_…`). For a code with a secret hash (local, or given to Yomi Connect), `secret` must match; otherwise `invalid_pairing_code`, and the code stays usable for the TV. At most 10 attempts per address per minute (an IPv6 address counts per /64) and 60 failed exchanges per minute from all addresses together, then `429 rate_limited` |
 | `GET /connect-proof?nonce=<nonce>` | – | Yomi Connect's check of the public address before it publishes the name there: `{signature}`, Ed25519 with the server's Connect key over `Yomi-Connect-Proof-v1\n<id>\n<nonce>` (nothing else, nothing about users). At most 30 per address per minute; `400 invalid_query` for a nonce that is not 16 to 64 base64url characters, `404 not_found` while not registered with Yomi Connect |
-| `GET /server` | device | `{name, version, profiles, url, lanUrl, lockedProfileId}`: the profiles of the TV's household only (see [Households](#households-and-age-limits)), each `{id, name, color, hasPin, maxAge}`; `maxAge` is the profile's age limit (an age of [Age ratings](#age-ratings), 0–18) or `null` (no limit). `url` is the server's web address (the custom URL, or `https://<id>.s.yomi.watch` with the external port while internet access is on and the TV port otherwise); `lanUrl` is its address on the local network, `https://lan.<id>.s.yomi.watch:<TV port>` (with Yomi Connect, once Connect gave the LAN name). Each is `""` when there is none. `lockedProfileId` is the profile the device is locked to (then the only one in `profiles`), `null` when none; a browser of a user with a profile reports that profile |
+| `GET /server` | device | `{name, version, profiles, url, lanUrl, lockedProfileId}`: the profiles of the TV's household only (see [Households](#households-and-age-limits)), each `{id, name, color, hasPin, maxAge}`; `maxAge` is the profile's age limit (an age of [Age ratings](#age-ratings), 0–18) or `null` (no limit). `url` is the server's web address (the custom URL, or `https://<id>.s.yomi.watch` with the external port while internet access is on and the server's port otherwise); `lanUrl` is its address on the local network, `https://lan.<id>.s.yomi.watch:<port>` (with Yomi Connect, once Connect gave the LAN name). Each is `""` when there is none. `lockedProfileId` is the profile the device is locked to (then the only one in `profiles`), `null` when none; a browser of a user with a profile reports that profile |
 | `POST /profiles/{id}/select` `{pin}` | device | → `{sessionToken}` (`ys_…`); at most 5 PIN attempts per minute; every 5 wrong PINs in a row lock the profile on that TV, for 1 minute, then 2, 4 … at most a day (also after a restart; the right PIN or a new PIN resets this, and every lock is a `pin_locked` event). A browser counts for its user instead of its device: all the user's browsers share these limits, and signing out and in again does not reset them. A device locked to another profile answers `403 profile_locked`. A session token unused for 12 hours expires (`401`): choose the profile again |
 | `PUT /capabilities` | device | what the TV can play |
 | `POST /web/login` `{username, password, staySignedIn}` | – | → `{user}` and the cookie; ends the session the request's cookie had. Sign-in, accepting an invitation and using a password link each allow 5 attempts per address per minute (an IPv6 address counts per /64); a successful sign-in does not count. After 10 failed sign-ins for one username from one address within 15 minutes that address is locked out for that username, and after 50 from all addresses together every sign-in for it is, also with the right password, until the 15 minutes have passed (sessions that are already signed in keep working). Unknown usernames lock and answer the same way. **Errors:** `401 invalid_credentials` (also for an unknown username), `429 rate_limited` |
@@ -901,7 +923,8 @@ the server choose a heavier step. They can be cleared in the admin API
 
 ### Admin API (`/admin/api/v1`)
 
-Only accessible with the session cookie you get after `setup` or `login`. While you
+Only from the home network (from outside `403 admin_lan_only`, see [Ports](#ports)), and
+only with the session cookie you get after `setup` or `login`. While you
 still have to change a temporary password, every request except `GET /me`,
 `PUT /me/password`, `POST /logout` and `GET /setup` answers `403 password_change_required`. **Every** request except
 `GET` (so also `POST /hardware/test`, `POST /logout` and `DELETE`) must have
@@ -910,7 +933,7 @@ still have to change a temporary password, every request except `GET /me`,
 Every route is listed once. Routes need the cookie session, except `GET /session`, `GET /setup`, `POST /setup`, `POST /login` and `GET /rating-systems` (static data the setup page shows before anyone is signed in).
 Routes marked (gated) also work while a temporary password must still be changed. Ids are numbers. Errors are `{error, code}`; the codes, with their status and meaning, are in
 [Error codes](#error-codes). Each row lists the errors specific to that route. These apply
-to every route and are not repeated: `403 host_not_allowed`, `415 json_required` (a
+to every route and are not repeated: `403 host_not_allowed`, `403 admin_lan_only`, `403 https_required`, `403 internet_off`, `415 json_required` (a
 changing request without `Content-Type: application/json`), `401 admin_unauthorized` (no
 session; not for the open routes above), `403
 password_change_required` (except gated routes), `400 invalid_json` (a body that is not
@@ -974,7 +997,7 @@ internal_error`.
 | `DELETE /devices/{id}/failures` | | `204` | clear a device's failures **Errors:** `404 device_not_found` |
 | `GET /settings` | | `200 {serverName, hasOwnTmdbKey, tmdbKeySource, customUrl, customUrlEffective, customUrlSource, customUrlRejected, addressMode, hardwareMode, maxTranscodes, maxTranscodesSource, transcodeDir, onboardingDone, ratingCountry, metadataLanguage}` | settings; `metadataLanguage` is the TMDB language of titles and overviews (stored at setup, default `en-US`, see [Metadata language](#metadata-language)); `ratingCountry` is a country of `GET /rating-systems` (stored at setup, default `US`); `onboardingDone` as in `GET /setup`; `tmdbKeySource` is `own`, `connect`, `builtin` or `""`; `customUrl` is the stored setting, `customUrlEffective` the custom URL in use (`""` if none) and `customUrlSource` where that came from: `env` (`YOMI_CUSTOM_URL`, wins), `setting` or `""`; `customUrlRejected` is `true` when the stored `customUrl` was rejected as invalid at startup and has not been changed since; `addressMode` is how TVs reach the server: `unset` (not set up: no Yomi Connect, no certificate, plain http only), `connect` (Yomi Connect) or `custom` (own address; always with `YOMI_CUSTOM_URL`); `hardwareMode` is `auto` or `cpu`; `maxTranscodesSource` is `setting`, `env` or `default`; `transcodeDir` is read-only |
 | `PUT /settings` | any of `{serverName, tmdbKey, customUrl, addressMode, hardwareMode, maxTranscodes, uploadMbps, onboardingDone, ratingCountry, metadataLanguage}` | `200` (as `GET /settings`) | change settings; absent fields stay; `maxTranscodes` is 1 to 8 (`null` clears it); `uploadMbps` is the home upload speed in Mbit/s, a whole number from 1 to 10000 (`0` or `null` clears it; `GET` returns `0` while it is not set, and then there is no server budget); `onboardingDone` is `true` or `false`; a changed `addressMode` (or `customUrl` while the mode is `custom`) takes effect right away: Yomi Connect starts or stops in the background, see `connect.state` in `GET /status`; `custom` needs a valid `customUrl` (sent along, or stored); with `YOMI_CUSTOM_URL` the change is stored but not applied; a new `ratingCountry` (case-insensitive) looks up all TMDB ratings again in the background (see [Age ratings](#age-ratings)); a new `metadataLanguage` (`xx-YY`, e.g. `de-DE`) fetches all titles and overviews again in the background (see [Metadata language](#metadata-language)) **Errors:** `400 invalid_server_name`, `400 invalid_tmdb_key`, `400 invalid_custom_url`, `400 invalid_address_mode`, `400 invalid_hardware_mode`, `400 invalid_max_transcodes`, `400 invalid_upload_speed`, `400 invalid_rating_country`, `400 invalid_metadata_language` |
-| `GET /internet` | | `200 {available, reason, enabled, port, suggestedPort, internalPort, lanIp, publicIp, hostname, webUrl, active, lastError, publicCheck, openInvitations, openPasswordLinks}` | internet access (see [Reachable over the internet](#reachable-over-the-internet)); `available` is `false` with a `reason`: `custom` (own address), `unset` (no address), `connect_unsupported` (Yomi Connect gave no LAN name: an older Connect) or `connect_not_ready` (no address set at Yomi Connect yet); `port` is the external port (`0`: off), `suggestedPort` and `internalPort` the TV port, `lanIp` the address the router forwards to; `active` is `true` once Yomi Connect points the name at `publicIp`; `lastError` is Yomi Connect's code for the last failed update (e.g. `no_public_ip` or `server_blocked`, `""` after a success); `publicCheck` is Yomi Connect's check that this server answers on the public address (`ok`, or `refused`, `timeout`, `no_tls`, `wrong_certificate`, `no_proof`, `rate_limited`: the name then still points at the LAN address; `""` from an older Yomi Connect or while off); `webUrl` is the address links start with; `openInvitations` and `openPasswordLinks` count the links that still work, which must be shared again when another port changes `webUrl` |
+| `GET /internet` | | `200 {available, reason, enabled, port, suggestedPort, internalPort, lanIp, publicIp, hostname, webUrl, active, lastError, publicCheck, openInvitations, openPasswordLinks}` | internet access (see [Reachable over the internet](#reachable-over-the-internet)); `available` is `false` with a `reason`: `custom` (own address), `unset` (no address), `connect_unsupported` (Yomi Connect gave no LAN name: an older Connect) or `connect_not_ready` (no address set at Yomi Connect yet); `port` is the external port (`0`: off), `suggestedPort` and `internalPort` the server's port (`YOMI_PORT`), `lanIp` the address the router forwards to; `active` is `true` once Yomi Connect points the name at `publicIp`; `lastError` is Yomi Connect's code for the last failed update (e.g. `no_public_ip` or `server_blocked`, `""` after a success); `publicCheck` is Yomi Connect's check that this server answers on the public address (`ok`, or `refused`, `timeout`, `no_tls`, `wrong_certificate`, `no_proof`, `rate_limited`: the name then still points at the LAN address; `""` from an older Yomi Connect or while off); `webUrl` is the address links start with; `openInvitations` and `openPasswordLinks` count the links that still work, which must be shared again when another port changes `webUrl` |
 | `PUT /internet` | `{enabled, port}` | `200` (as `GET /internet`) | turn internet access on with the external `port` (1 to 65535), or off (`enabled: false`); Yomi Connect is updated right away, its failures show in `lastError` and are retried in the background **Errors:** `409 internet_unavailable` (with `reason`, as in `GET /internet`), `400 invalid_internet_port` |
 | `POST /internet/check` | `{port}` | `200 {publicIp, outside, loopback}` | check the router rule for the external `port` before or after turning it on; `outside` (Yomi Connect reached the server from the internet) is `ok`, `port_closed`, `timeout`, `other_device` (another device answers, e.g. the router itself), `no_public_ip`, `connect_unsupported` or `certificate_pending` (no certificate yet; Yomi Connect is not asked); `loopback` (the server reaches itself through its public address, which a TV at home needs) is `ok`, `failed`, `other_device` or `skipped`; Yomi Connect allows 10 checks per hour **Errors:** `409 internet_unavailable`, `400 invalid_internet_port`, `429 rate_limited`, `502 connect_unreachable` |
 | `GET /rating-systems` | | `200 [{country, name, levels: [{label, age}]}]` | open (no session needed); the supported rating countries with their labels, by age ascending (one label per age); see [Age ratings](#age-ratings) |
@@ -1130,6 +1153,8 @@ Both APIs:
 | `username_taken` | 409 | another administrator already has this username (users: another user; the two have separate names) |
 | `password_too_short` | 400 | the password has fewer than 8 (administrators) or 10 (users) characters |
 | `password_too_long` | 400 | the password is longer than 1024 bytes |
+| `internet_off` | 403 | internet access is off (no address chosen yet, or Yomi Connect without *Reachable over the internet*), so the server only answers local addresses (loopback, private, link-local, 100.64.0.0/10); the client is outside the home network (see [Ports](#ports)) |
+| `https_required` | 403 | plain http from outside the home network (see [Ports](#ports)); use https. With an own address, requests on the custom URL's host are exempt (the proxy did the https) |
 
 TV API:
 
@@ -1142,7 +1167,6 @@ TV API:
 | `wrong_pin` | 403 | PIN missing or incorrect |
 | `too_many_pin_attempts` | 429 | 5 wrong PINs on this device (in a browser: by this user) within a minute, or the profile is locked on this device (for this user) after repeated wrong PINs |
 | `profile_locked` | 403 | the device is locked to another profile |
-| `internet_off` | 403 | with Yomi Connect and internet access off, the TV port only answers local addresses (loopback, private, link-local, 100.64.0.0/10); the client's address is public |
 | `item_not_found` | 404 | the item does not exist (for `POST /play`: or has no playable file) |
 | `invalid_query` | 400 | invalid `kind`, `filter` or `sort` |
 | `invalid_paging` | 400 | `offset` or `limit` is not a non-negative number |
@@ -1169,7 +1193,7 @@ TV API:
 | `user_unauthorized` | 401 | `/web/...`: no, or an invalid or expired, user cookie |
 | `invitation_invalid` | 410 | the invitation is unknown, already used, revoked or expired |
 | `password_link_invalid` | 410 | the password link is unknown, already used or expired |
-| `wrong_address` | 403 | `/web/...` on an address other than the server's web address (`url` of `GET /server`), such as the LAN name, which is for the TVs only |
+| `wrong_address` | 403 | a web app page or `/web/...` on the Yomi Connect LAN name (`lanUrl` of `GET /server`), which is for the TVs only |
 
 Web API (`/api/v1/web/...`, besides `user_unauthorized`):
 
@@ -1198,8 +1222,8 @@ Admin API:
 
 | Code | Status | Meaning |
 |------|--------|---------|
-| `admin_lan_only` | 403 | the admin port only answers local addresses (loopback, private, link-local, 100.64.0.0/10 for Tailscale); the client's address is public, or unknown: `X-Forwarded-For`/`Forwarded` from a proxy not in `YOMI_TRUSTED_PROXIES`, or a trusted proxy without a usable `X-Forwarded-For` |
-| `host_not_allowed` | 403 | unknown `Host` on the admin port or the TV port (DNS rebinding protection); use the server's IP address or `YOMI_ADMIN_HOSTS` |
+| `admin_lan_only` | 403 | the admin screen and the admin API only answer local addresses (loopback, private, link-local, 100.64.0.0/10 for Tailscale); the client is outside (see [Ports](#ports)): its address is public, or unknown (`X-Forwarded-For`/`Forwarded` from a proxy not in `YOMI_TRUSTED_PROXIES`, or a trusted proxy without a usable `X-Forwarded-For`), or with an own address the request is on the custom URL's host (through your proxy) |
+| `host_not_allowed` | 403 | unknown `Host` for a browser request: the admin screen, the web app, `/api/v1/web/...` or a request with the user cookie (DNS rebinding protection); use the server's IP address or `YOMI_ADMIN_HOSTS` |
 | `admin_unauthorized` | 401 | not signed in as administrator |
 | `password_unchanged` | 400 | the new password is the same as the current one |
 | `already_set_up` | 409 | the first administrator has already been created |

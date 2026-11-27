@@ -14,7 +14,7 @@ import (
 // webSelect selects profile p with the user cookie c (and pin, if any).
 func (e *env) webSelect(c *http.Cookie, p int64, pin string) *httptest.ResponseRecorder {
 	e.t.Helper()
-	return e.do(e.tv, "POST", "/api/v1/profiles/"+itoa(p)+"/select", map[string]string{"pin": pin},
+	return e.do(e.h, "POST", "/api/v1/profiles/"+itoa(p)+"/select", map[string]string{"pin": pin},
 		withCookie(c), withHeader("Content-Type", "application/json"))
 }
 
@@ -58,11 +58,11 @@ func TestCookieRefusesBrowserDeviceWiderThanUser(t *testing.T) {
 			p := e.profileIn("Anna", hh)
 			u := e.newUser("anna", hh, p, false)
 			c := e.webCookie("anna")
-			wantStatus(t, e.do(e.tv, "GET", "/api/v1/server", nil, withCookie(c)), http.StatusOK)
+			wantStatus(t, e.do(e.h, "GET", "/api/v1/server", nil, withCookie(c)), http.StatusOK)
 			if _, err := e.db.Exec(tc.change, u.ID); err != nil {
 				t.Fatal(err)
 			}
-			wantStatus(t, e.do(e.tv, "GET", "/api/v1/server", nil, withCookie(c)), http.StatusUnauthorized)
+			wantStatus(t, e.do(e.h, "GET", "/api/v1/server", nil, withCookie(c)), http.StatusUnauthorized)
 			if devs := e.browserDevices(u.ID); len(devs) != 0 {
 				t.Fatalf("devices = %+v, want the mismatching one removed", devs)
 			}
@@ -120,7 +120,7 @@ func TestAdminDeviceRoutesSkipBrowsers(t *testing.T) {
 	if devs := e.browserDevices(u.ID); len(devs) != 1 || !devs[0].locked.Valid || devs[0].locked.Int64 != p || devs[0].name == "x" {
 		t.Fatalf("browser device = %+v, want it unchanged", devs)
 	}
-	wantStatus(t, e.do(e.tv, "GET", "/api/v1/server", nil, withCookie(c)), http.StatusOK)
+	wantStatus(t, e.do(e.h, "GET", "/api/v1/server", nil, withCookie(c)), http.StatusOK)
 	// Nor is it a device of the profile's dependents.
 	w := e.adminDo("GET", "/profiles/"+itoa(p)+"/dependents", nil)
 	wantStatus(t, w, http.StatusOK)
@@ -231,7 +231,7 @@ func TestProfileSessionKeepsUserSessionAlive(t *testing.T) {
 	c, ses := e.webProfileSession("anna", p, false)
 	for i := 0; i < 3; i++ {
 		e.clock.add(users.IdleTTL - time.Hour)
-		wantStatus(t, e.do(e.tv, "GET", "/api/v1/home", nil, withBearer(ses)), http.StatusOK)
+		wantStatus(t, e.do(e.h, "GET", "/api/v1/home", nil, withBearer(ses)), http.StatusOK)
 		e.auth.WaitTouches()
 	}
 	wantStatus(t, e.webDo("GET", "/me", nil, withCookie(c)), http.StatusOK)
@@ -263,7 +263,7 @@ func TestProfileSessionEndsWithUserSession(t *testing.T) {
 			if _, err := e.db.Exec(tc.change, u.ID); err != nil {
 				t.Fatal(err)
 			}
-			wantStatus(t, e.do(e.tv, "GET", "/api/v1/home", nil, withBearer(ses)), http.StatusUnauthorized)
+			wantStatus(t, e.do(e.h, "GET", "/api/v1/home", nil, withBearer(ses)), http.StatusUnauthorized)
 			if devs := e.browserDevices(u.ID); len(devs) != 0 {
 				t.Fatalf("devices = %+v, want the browser removed", devs)
 			}
@@ -279,7 +279,7 @@ func TestCookieTouchesBrowserDevice(t *testing.T) {
 	u := e.newUser("anna", e.household("Home"), 0, false)
 	c := e.webCookie("anna")
 	e.clock.add(5 * time.Minute)
-	wantStatus(t, e.do(e.tv, "GET", "/api/v1/server", nil, withCookie(c)), http.StatusOK)
+	wantStatus(t, e.do(e.h, "GET", "/api/v1/server", nil, withCookie(c)), http.StatusOK)
 	e.auth.WaitTouches()
 	var seen int64
 	if err := e.db.QueryRow(`SELECT last_seen FROM devices WHERE user_id = ?`, u.ID).Scan(&seen); err != nil {
@@ -313,7 +313,7 @@ func TestClaimWithProfileLock(t *testing.T) {
 	p := e.profileIn("Anna", hh)
 	foreign := e.profileIn("Grandma", other)
 
-	w := e.do(e.tv, "POST", "/api/v1/devices/request", map[string]string{"deviceName": "TV"}, withRemote("10.9.9.9:1"))
+	w := e.do(e.h, "POST", "/api/v1/devices/request", map[string]string{"deviceName": "TV"}, withRemote("10.9.9.9:1"))
 	wantStatus(t, w, 200)
 	code := decodeBody[map[string]string](t, w)["code"]
 	for _, bad := range []int64{foreign, 9999} {
@@ -322,7 +322,7 @@ func TestClaimWithProfileLock(t *testing.T) {
 		wantError(t, w, apierr.CodeProfileNotFound)
 	}
 	wantStatus(t, e.adminDo("POST", "/devices/claim", map[string]any{"code": code, "householdId": hh, "lockedProfileId": p}), http.StatusOK)
-	w = e.do(e.tv, "POST", "/api/v1/devices/exchange", map[string]string{"code": code}, withRemote("10.9.9.9:1"))
+	w = e.do(e.h, "POST", "/api/v1/devices/exchange", map[string]string{"code": code}, withRemote("10.9.9.9:1"))
 	wantStatus(t, w, http.StatusOK)
 	tok := decodeBody[map[string]string](t, w)["deviceToken"]
 
@@ -332,7 +332,7 @@ func TestClaimWithProfileLock(t *testing.T) {
 	if n := len(e.connect.targets); n != 1 || e.connect.targets[0].ProfileID != p {
 		t.Fatalf("Connect.Claim targets = %+v", e.connect.targets)
 	}
-	wantStatus(t, e.do(e.tv, "POST", "/api/v1/devices/exchange", map[string]string{"code": "K7P4QX"}, withRemote("10.9.9.9:1")), http.StatusOK)
+	wantStatus(t, e.do(e.h, "POST", "/api/v1/devices/exchange", map[string]string{"code": "K7P4QX"}, withRemote("10.9.9.9:1")), http.StatusOK)
 
 	ds := e.pairedDevices()
 	if len(ds) != 2 {
@@ -345,7 +345,7 @@ func TestClaimWithProfileLock(t *testing.T) {
 	}
 	// The TV sees and selects only that profile.
 	e.profileIn("Bram", hh)
-	w = e.do(e.tv, "GET", "/api/v1/server", nil, withBearer(tok))
+	w = e.do(e.h, "GET", "/api/v1/server", nil, withBearer(tok))
 	wantStatus(t, w, http.StatusOK)
 	if got := decodeBody[struct {
 		Profiles []struct{ ID int64 } `json:"profiles"`

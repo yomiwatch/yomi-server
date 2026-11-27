@@ -52,13 +52,13 @@ func TestPlayHiddenLibrary404(t *testing.T) {
 	_, sesTok, _ := e.tvSession()
 	m, _ := e.movie("Hidden", probeH264, "")
 	e.hideLibrary(e.lib)
-	w := e.do(e.tv, "POST", "/api/v1/play", map[string]any{"itemId": m, "startSeconds": 0}, withBearer(sesTok))
+	w := e.do(e.h, "POST", "/api/v1/play", map[string]any{"itemId": m, "startSeconds": 0}, withBearer(sesTok))
 	wantStatus(t, w, http.StatusNotFound)
 	wantError(t, w, "item_not_found")
 	if e.player.startCount() != 0 {
 		t.Fatal("a title of a hidden library was started")
 	}
-	wantStatus(t, e.do(e.tv, "GET", "/api/v1/items/"+itoa(m), nil, withBearer(sesTok)), http.StatusNotFound)
+	wantStatus(t, e.do(e.h, "GET", "/api/v1/items/"+itoa(m), nil, withBearer(sesTok)), http.StatusNotFound)
 }
 
 func TestSubtitlesHiddenLibrary404(t *testing.T) {
@@ -67,7 +67,7 @@ func TestSubtitlesHiddenLibrary404(t *testing.T) {
 	m, _ := e.movie("Hidden", probeH264, "")
 	p := e.play(sesTok, m, 0)
 	e.hideLibrary(e.lib)
-	wantStatus(t, e.do(e.tv, "GET", p.subURL(2), nil), http.StatusNotFound)
+	wantStatus(t, e.do(e.h, "GET", p.subURL(2), nil), http.StatusNotFound)
 	if e.subCalls() != 0 {
 		t.Fatal("subtitle of a hidden library was converted")
 	}
@@ -78,10 +78,10 @@ func TestProgressHiddenLibrary404(t *testing.T) {
 	_, sesTok, _ := e.tvSession()
 	m, _ := e.movie("Hidden", probeH264, "")
 	e.hideLibrary(e.lib)
-	w := e.do(e.tv, "PUT", "/api/v1/progress/"+itoa(m), map[string]any{"positionS": 1, "durationS": 10}, withBearer(sesTok))
+	w := e.do(e.h, "PUT", "/api/v1/progress/"+itoa(m), map[string]any{"positionS": 1, "durationS": 10}, withBearer(sesTok))
 	wantStatus(t, w, http.StatusNotFound)
 	wantError(t, w, "item_not_found")
-	w = e.do(e.tv, "PUT", "/api/v1/favorites/"+itoa(m), map[string]any{}, withBearer(sesTok))
+	w = e.do(e.h, "PUT", "/api/v1/favorites/"+itoa(m), map[string]any{}, withBearer(sesTok))
 	wantStatus(t, w, http.StatusNotFound)
 }
 
@@ -94,7 +94,7 @@ func TestRemovingLibraryStopsPlay(t *testing.T) {
 
 	// Taking away another library leaves the play alone.
 	wantStatus(t, e.adminDo("PUT", "/households/1", map[string]any{"name": "Home", "libraryIds": []int64{e.lib}}), http.StatusOK)
-	wantStatus(t, e.do(e.tv, "GET", p.PlaylistURL, nil), http.StatusOK)
+	wantStatus(t, e.do(e.h, "GET", p.PlaylistURL, nil), http.StatusOK)
 	if len(e.player.stopped) != 0 {
 		t.Fatalf("stopped = %v", e.player.stopped)
 	}
@@ -109,7 +109,7 @@ func TestRemovingLibraryStopsPlay(t *testing.T) {
 	if len(e.player.stopped) != 1 || e.player.stopped[0] != p.SessionID {
 		t.Fatalf("stopped = %v, want [%s]", e.player.stopped, p.SessionID)
 	}
-	wantStatus(t, e.do(e.tv, "GET", p.PlaylistURL, nil), http.StatusNotFound)
+	wantStatus(t, e.do(e.h, "GET", p.PlaylistURL, nil), http.StatusNotFound)
 }
 
 func TestHouseholdLibraryIDsValidated(t *testing.T) {
