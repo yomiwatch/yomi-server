@@ -3,8 +3,10 @@ import { describe, expect, it } from "vitest";
 import App from "./App";
 
 describe("App", () => {
-  it("renders without crashing and shows the app name", () => {
+  it("renders without crashing: a loading status, no card that looks like a sign-in page", () => {
     render(() => <App />);
-    expect(screen.getByRole("img", { name: "Yomi" })).toBeTruthy();
+    expect(screen.getByRole("status")).toBeTruthy();
+    expect(screen.queryByRole("img", { name: "Yomi" })).toBeNull();
+    expect(document.querySelector(".auth-card")).toBeNull();
   });
 });

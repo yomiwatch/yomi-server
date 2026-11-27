@@ -934,6 +934,22 @@
   }
 }
 
+/* --- loading the session (router.tsx): nothing at first, then a spinner --- */
+
+.boot-loading {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  animation: boot-appear 0.2s ease-out 0.5s both;
+}
+
+@keyframes boot-appear {
+  from {
+    opacity: 0;
+  }
+}
+
 /* --- screens before signing in (AuthFrame) --- */
 
 .auth-page {

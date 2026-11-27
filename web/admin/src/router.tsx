@@ -51,25 +51,32 @@ function appPath(pathname: string): string {
   return p === "" ? "/" : p;
 }
 
+/**
+ * While GET /session is on its way: an empty screen whose spinner fades in
+ * only after a moment (components.css), so a quick reload does not flash a
+ * card that looks like a sign-in page. A failure shows the card with a retry.
+ */
 function Loading() {
   return (
-    <AuthFrame>
-      <Switch>
-        <Match when={loadError()}>
-          {(e) => (
+    <Switch>
+      <Match when={loadError()}>
+        {(e) => (
+          <AuthFrame>
             <div class="form">
               <ErrorText>{errorText(e())}</ErrorText>
               <Button variant="primary" onClick={() => void refreshAuth()}>
                 {t("common.retry")}
               </Button>
             </div>
-          )}
-        </Match>
-        <Match when={true}>
-          <Spinner label />
-        </Match>
-      </Switch>
-    </AuthFrame>
+          </AuthFrame>
+        )}
+      </Match>
+      <Match when={true}>
+        <main id="main" class="boot-loading">
+          <Spinner size={28} label />
+        </main>
+      </Match>
+    </Switch>
   );
 }
 
