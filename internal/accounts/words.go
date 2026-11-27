@@ -1,4 +1,4 @@
-package admins
+package accounts
 
 // words is the list temporary passwords are made from: short, common,
 // lowercase English nouns that are easy to read out and type.

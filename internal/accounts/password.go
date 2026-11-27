@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math/big"
 	"regexp"
 	"strconv"
 	"strings"
@@ -136,4 +137,23 @@ func DummyHash() string {
 		dummyHash = h
 	})
 	return dummyHash
+}
+
+// TemporaryPassword returns three random words and two random digits,
+// joined with "-", e.g. "lamp-river-stone-71".
+func TemporaryPassword() (string, error) {
+	parts := make([]string, 0, 4)
+	for range 3 {
+		i, err := rand.Int(rand.Reader, big.NewInt(int64(len(words))))
+		if err != nil {
+			return "", err
+		}
+		parts = append(parts, words[i.Int64()])
+	}
+	n, err := rand.Int(rand.Reader, big.NewInt(100))
+	if err != nil {
+		return "", err
+	}
+	parts = append(parts, fmt.Sprintf("%02d", n.Int64()))
+	return strings.Join(parts, "-"), nil
 }

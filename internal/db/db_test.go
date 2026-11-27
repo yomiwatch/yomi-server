@@ -940,3 +940,28 @@ func TestMigrationV14NotSetUp(t *testing.T) {
 		t.Fatalf("not set up: %s, %s; want nothing stored", lang, country)
 	}
 }
+
+func TestMigrationV15UserColumns(t *testing.T) {
+	d, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	var hh int64
+	if err := d.QueryRow(`SELECT id FROM households LIMIT 1`).Scan(&hh); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`INSERT INTO users(username, password_hash, household_id, created_at) VALUES('a', 'x', ?, 0)`, hh); err != nil {
+		t.Fatal(err)
+	}
+	var admin, must int
+	if err := d.QueryRow(`SELECT is_admin, must_change_password FROM users WHERE username = 'a'`).Scan(&admin, &must); err != nil {
+		t.Fatal(err)
+	}
+	if admin != 0 || must != 0 {
+		t.Fatalf("defaults = %d, %d", admin, must)
+	}
+	if _, err := d.Exec(`UPDATE users SET is_admin = 2`); err == nil {
+		t.Fatal("is_admin = 2 accepted")
+	}
+}

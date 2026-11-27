@@ -1,8 +1,7 @@
 // Package users owns the watcher accounts: users with a username and
 // password who belong to one household, their browser sessions, the
 // invitations that create them and the links that reset their password.
-// Administrators live in package admins; the two have separate username
-// namespaces.
+// A user can also be a server administrator (is_admin).
 package users
 
 import (
@@ -52,6 +51,10 @@ var (
 	ErrInvitationInvalid   = errors.New("users: invitation is invalid, used, revoked or expired")
 	ErrPasswordLinkInvalid = errors.New("users: password link is invalid, used or expired")
 	ErrNoSession           = errors.New("users: no valid session")
+
+	ErrLastAdmin            = errors.New("users: this is the last server administrator")
+	ErrCannotChangeOwnAdmin = errors.New("users: you cannot change your own administrator right")
+	ErrAlreadySetUp         = errors.New("users: the server already has an administrator")
 )
 
 // User is a watcher account.
@@ -63,6 +66,11 @@ type User struct {
 	CanManage   bool
 	CreatedAt   time.Time
 	LastLoginAt *time.Time
+	// IsAdmin: server administrator (only for the whole household).
+	IsAdmin bool
+	// MustChangePassword: the password is a temporary one that must be
+	// replaced before anything else.
+	MustChangePassword bool
 }
 
 // Binding says which household a user belongs to and what they may do in
@@ -154,13 +162,13 @@ func (s *Store) checkSessionPassword(ctx context.Context, id int64, password str
 
 type scanner interface{ Scan(dest ...any) error }
 
-const userColumns = `id, username, household_id, profile_id, can_manage, created_at, last_login_at`
+const userColumns = `id, username, household_id, profile_id, can_manage, created_at, last_login_at, is_admin, must_change_password`
 
 func scanUser(row scanner) (User, error) {
 	var u User
 	var profile, last sql.NullInt64
 	var created int64
-	if err := row.Scan(&u.ID, &u.Username, &u.HouseholdID, &profile, &u.CanManage, &created, &last); err != nil {
+	if err := row.Scan(&u.ID, &u.Username, &u.HouseholdID, &profile, &u.CanManage, &created, &last, &u.IsAdmin, &u.MustChangePassword); err != nil {
 		return User{}, err
 	}
 	u.ProfileID = profile.Int64
@@ -256,8 +264,9 @@ func (s *Store) SetBinding(ctx context.Context, id int64, b Binding) error {
 	defer tx.Rollback()
 	var cur Binding
 	var profile sql.NullInt64
-	err = tx.QueryRowContext(ctx, `SELECT household_id, profile_id, can_manage FROM users WHERE id = ?`, id).
-		Scan(&cur.HouseholdID, &profile, &cur.CanManage)
+	var isAdmin bool
+	err = tx.QueryRowContext(ctx, `SELECT household_id, profile_id, can_manage, is_admin FROM users WHERE id = ?`, id).
+		Scan(&cur.HouseholdID, &profile, &cur.CanManage, &isAdmin)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	}
@@ -265,6 +274,9 @@ func (s *Store) SetBinding(ctx context.Context, id int64, b Binding) error {
 		return err
 	}
 	cur.ProfileID = profile.Int64
+	if isAdmin && b.ProfileID != 0 {
+		return ErrInvalidBinding // a server administrator is for the whole household
+	}
 	if err := checkBinding(ctx, tx, b); err != nil {
 		return err
 	}
@@ -286,18 +298,168 @@ func (s *Store) SetBinding(ctx context.Context, id int64, b Binding) error {
 }
 
 // Delete removes user id; its sessions and browser devices go with it
-// (foreign key cascade).
+// (foreign key cascade). The last server administrator cannot be deleted
+// (ErrLastAdmin).
 func (s *Store) Delete(ctx context.Context, id int64) error {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, id)
+	res, err := s.db.ExecContext(ctx,
+		`DELETE FROM users WHERE id = ?
+		 AND NOT (is_admin = 1 AND (SELECT COUNT(*) FROM users WHERE is_admin = 1) = 1)`, id)
 	if err != nil {
 		return err
 	}
 	if n, err := res.RowsAffected(); err != nil {
 		return err
+	} else if n == 1 {
+		return nil
+	}
+	if _, err := s.Get(ctx, id); err != nil {
+		return err // ErrNotFound
+	}
+	return ErrLastAdmin
+}
+
+// CountAdmins returns the number of server administrators.
+func (s *Store) CountAdmins(ctx context.Context) (int, error) {
+	var n int
+	err := s.rd.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE is_admin = 1`).Scan(&n)
+	return n, err
+}
+
+// CreateFirstAdmin adds the first server administrator, a whole-household
+// user of householdID; ErrAlreadySetUp when an administrator exists. The
+// check and the insert are one statement, so of concurrent calls exactly
+// one succeeds.
+func (s *Store) CreateFirstAdmin(ctx context.Context, username, password string, householdID int64) (User, error) {
+	name, err := accounts.NormalizeUsername(username)
+	if err != nil {
+		return User{}, err
+	}
+	if err := accounts.CheckLen(password, MinPasswordLen); err != nil {
+		return User{}, err
+	}
+	hash, err := accounts.HashPassword(password)
+	if err != nil {
+		return User{}, err
+	}
+	res, err := s.db.ExecContext(ctx,
+		`INSERT INTO users(username, password_hash, household_id, profile_id, can_manage, created_at, is_admin, must_change_password)
+		 SELECT ?, ?, ?, NULL, 0, ?, 1, 0 WHERE NOT EXISTS (SELECT 1 FROM users WHERE is_admin = 1)`,
+		name, hash, householdID, s.now().Unix())
+	if isUniqueViolation(err) {
+		return User{}, ErrUsernameTaken
+	}
+	if err != nil {
+		return User{}, err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return User{}, err
 	} else if n != 1 {
-		return ErrNotFound
+		return User{}, ErrAlreadySetUp
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return User{}, err
+	}
+	return s.Get(ctx, id)
+}
+
+// SetAdmin gives user id the server administrator right, or takes it
+// away, on behalf of actorID. ErrNotFound without the user;
+// ErrCannotChangeOwnAdmin when actorID is id; ErrInvalidBinding when
+// turning it on for a user bound to a profile; ErrLastAdmin when turning
+// it off for the last administrator.
+func (s *Store) SetAdmin(ctx context.Context, actorID, id int64, on bool) error {
+	u, err := s.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+	if actorID == id {
+		return ErrCannotChangeOwnAdmin
+	}
+	if on {
+		if u.ProfileID != 0 {
+			return ErrInvalidBinding
+		}
+		_, err := s.db.ExecContext(ctx, `UPDATE users SET is_admin = 1 WHERE id = ? AND profile_id IS NULL`, id)
+		return err
+	}
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE users SET is_admin = 0 WHERE id = ? AND is_admin = 1
+		 AND (SELECT COUNT(*) FROM users WHERE is_admin = 1) > 1`, id)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 && u.IsAdmin {
+		// Not changed although it was on when read: it was the last one
+		// (or another call just took it away, which is as good).
+		if u2, err := s.Get(ctx, id); err != nil {
+			return err
+		} else if u2.IsAdmin {
+			return ErrLastAdmin
+		}
 	}
 	return nil
+}
+
+// ResetPassword gives user id a temporary password, which must be changed
+// at the next sign-in; all its sessions and browser devices are revoked
+// and its sign-in lockouts lifted.
+func (s *Store) ResetPassword(ctx context.Context, id int64) (string, error) {
+	tmp, err := accounts.TemporaryPassword()
+	if err != nil {
+		return "", err
+	}
+	h, err := accounts.HashPassword(tmp)
+	if err != nil {
+		return "", err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	var username string
+	err = tx.QueryRowContext(ctx,
+		`UPDATE users SET password_hash = ?, must_change_password = 1 WHERE id = ? RETURNING username`, h, id).Scan(&username)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", err
+	}
+	if err := revokeAll(ctx, tx, id); err != nil {
+		return "", err
+	}
+	if err := tx.Commit(); err != nil {
+		return "", err
+	}
+	s.resetLocks(username)
+	return tmp, nil
+}
+
+// ResetPasswordByName is ResetPassword for a username; it returns the user
+// as it is after the reset.
+func (s *Store) ResetPasswordByName(ctx context.Context, username string) (User, string, error) {
+	name, err := accounts.NormalizeUsername(username)
+	if err != nil {
+		return User{}, "", ErrNotFound
+	}
+	var id int64
+	err = s.db.QueryRowContext(ctx, `SELECT id FROM users WHERE username = ?`, name).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return User{}, "", ErrNotFound
+	}
+	if err != nil {
+		return User{}, "", err
+	}
+	tmp, err := s.ResetPassword(ctx, id)
+	if err != nil {
+		return User{}, "", err
+	}
+	u, err := s.Get(ctx, id)
+	return u, tmp, err
 }
 
 // AuthenticateFrom checks a username and password and records the sign-in
@@ -344,7 +506,7 @@ func (s *Store) ChangePassword(ctx context.Context, id int64, current, next stri
 	if err != nil {
 		return err
 	}
-	res, err := s.db.ExecContext(ctx, `UPDATE users SET password_hash = ? WHERE id = ?`, h, id)
+	res, err := s.db.ExecContext(ctx, `UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?`, h, id)
 	if err != nil {
 		return err
 	}

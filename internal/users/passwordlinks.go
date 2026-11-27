@@ -48,7 +48,7 @@ func (s *Store) CreatePasswordLink(ctx context.Context, userID int64) (string, t
 // belongs to; ErrPasswordLinkInvalid otherwise.
 func (s *Store) PasswordLinkUser(ctx context.Context, token string) (User, error) {
 	u, err := scanUser(s.rd.QueryRowContext(ctx,
-		`SELECT u.id, u.username, u.household_id, u.profile_id, u.can_manage, u.created_at, u.last_login_at
+		`SELECT u.id, u.username, u.household_id, u.profile_id, u.can_manage, u.created_at, u.last_login_at, u.is_admin, u.must_change_password
 		 FROM password_links l JOIN users u ON u.id = l.user_id
 		 WHERE l.token_hash = ? AND l.used_at IS NULL AND l.expires_at > ?`,
 		accounts.HashSecret(token), s.now().Unix()))

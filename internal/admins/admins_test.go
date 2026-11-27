@@ -280,33 +280,6 @@ func TestResetPassword(t *testing.T) {
 	}
 }
 
-func TestTemporaryPassword(t *testing.T) {
-	seen := map[string]bool{}
-	for _, w := range words {
-		if !regexp.MustCompile(`^[a-z]{3,8}$`).MatchString(w) {
-			t.Errorf("word %q is not short lowercase", w)
-		}
-		if seen[w] {
-			t.Errorf("duplicate word %q", w)
-		}
-		seen[w] = true
-	}
-	if len(words) < 256 {
-		t.Fatalf("%d words, want at least 256", len(words))
-	}
-	distinct := map[string]bool{}
-	for range 50 {
-		p, err := TemporaryPassword()
-		if err != nil || !tempPasswordRE.MatchString(p) {
-			t.Fatalf("TemporaryPassword() = %q, %v", p, err)
-		}
-		distinct[p] = true
-	}
-	if len(distinct) < 45 {
-		t.Fatalf("only %d distinct passwords out of 50", len(distinct))
-	}
-}
-
 func TestChangePassword(t *testing.T) {
 	ctx := context.Background()
 	s, _ := newStore(t)

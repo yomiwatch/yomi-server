@@ -500,3 +500,227 @@ func TestBindingChangeDeletesPendingClaims(t *testing.T) {
 		}
 	}
 }
+
+func TestCreateFirstAdmin(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	hh := e.household(t, "H")
+	u, err := e.s.CreateFirstAdmin(ctx, "Jesse", goodPW, hh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !u.IsAdmin || u.MustChangePassword || u.Username != "jesse" || u.HouseholdID != hh || u.ProfileID != 0 {
+		t.Fatalf("user = %+v", u)
+	}
+	if _, err := e.s.CreateFirstAdmin(ctx, "other", goodPW, hh); !errors.Is(err, ErrAlreadySetUp) {
+		t.Fatalf("second: %v", err)
+	}
+	if n, _ := e.s.CountAdmins(ctx); n != 1 {
+		t.Fatalf("CountAdmins = %d", n)
+	}
+	if _, err := e.s.AuthenticateFrom(ctx, "1.2.3.4", "jesse", goodPW); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCreateFirstAdminValidation(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	hh := e.household(t, "H")
+	if _, err := e.s.CreateFirstAdmin(ctx, "jesse", "short", hh); !errors.Is(err, accounts.ErrPasswordTooShort) {
+		t.Fatalf("short: %v", err)
+	}
+	if _, err := e.s.CreateFirstAdmin(ctx, "j", goodPW, hh); !errors.Is(err, accounts.ErrInvalidUsername) {
+		t.Fatalf("name: %v", err)
+	}
+	e.newUser(t, "anna", hh, 0, false)
+	if _, err := e.s.CreateFirstAdmin(ctx, "anna", goodPW, hh); !errors.Is(err, ErrUsernameTaken) {
+		t.Fatalf("taken: %v", err)
+	}
+	if n, _ := e.s.CountAdmins(ctx); n != 0 {
+		t.Fatalf("CountAdmins = %d", n)
+	}
+}
+
+func TestCreateFirstAdminConcurrent(t *testing.T) {
+	e := newEnv(t)
+	hh := e.household(t, "H")
+	var wg sync.WaitGroup
+	var ok, already atomic.Int64
+	for i := range 5 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := e.s.CreateFirstAdmin(context.Background(), fmt.Sprint("admin", i), goodPW, hh)
+			switch {
+			case err == nil:
+				ok.Add(1)
+			case errors.Is(err, ErrAlreadySetUp):
+				already.Add(1)
+			default:
+				t.Errorf("err = %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+	if ok.Load() != 1 || already.Load() != 4 {
+		t.Fatalf("ok = %d, already = %d", ok.Load(), already.Load())
+	}
+}
+
+func TestSetAdmin(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	hh := e.household(t, "H")
+	first, err := e.s.CreateFirstAdmin(ctx, "root", goodPW, hh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	anna := e.newUser(t, "anna", hh, 0, false)
+	kid := e.newUser(t, "kid", hh, e.profile(t, hh, "Kid"), false)
+
+	if err := e.s.SetAdmin(ctx, first.ID, 999, true); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown: %v", err)
+	}
+	if err := e.s.SetAdmin(ctx, first.ID, kid.ID, true); !errors.Is(err, ErrInvalidBinding) {
+		t.Fatalf("profile user: %v", err)
+	}
+	if err := e.s.SetAdmin(ctx, first.ID, first.ID, false); !errors.Is(err, ErrCannotChangeOwnAdmin) {
+		t.Fatalf("self: %v", err)
+	}
+	if err := e.s.SetAdmin(ctx, first.ID, anna.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if u, _ := e.s.Get(ctx, anna.ID); !u.IsAdmin {
+		t.Fatal("anna is not admin")
+	}
+	if n, _ := e.s.CountAdmins(ctx); n != 2 {
+		t.Fatalf("CountAdmins = %d", n)
+	}
+	// anna revokes root: allowed, anna remains.
+	if err := e.s.SetAdmin(ctx, anna.ID, first.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	// root (no longer admin) tries to revoke anna, the last one.
+	if err := e.s.SetAdmin(ctx, first.ID, anna.ID, false); !errors.Is(err, ErrLastAdmin) {
+		t.Fatalf("last: %v", err)
+	}
+	if u, _ := e.s.Get(ctx, anna.ID); !u.IsAdmin {
+		t.Fatal("anna lost admin")
+	}
+}
+
+func TestDeleteLastAdmin(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	hh := e.household(t, "H")
+	root, _ := e.s.CreateFirstAdmin(ctx, "root", goodPW, hh)
+	if err := e.s.Delete(ctx, root.ID); !errors.Is(err, ErrLastAdmin) {
+		t.Fatalf("last: %v", err)
+	}
+	anna := e.newUser(t, "anna", hh, 0, false)
+	if err := e.s.SetAdmin(ctx, root.ID, anna.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.s.Delete(ctx, root.ID); err != nil {
+		t.Fatalf("not last: %v", err)
+	}
+	if err := e.s.Delete(ctx, anna.ID); !errors.Is(err, ErrLastAdmin) {
+		t.Fatalf("last again: %v", err)
+	}
+	if err := e.s.Delete(ctx, 999); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown: %v", err)
+	}
+}
+
+func TestBindAdminToProfile(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	hh := e.household(t, "H")
+	root, _ := e.s.CreateFirstAdmin(ctx, "root", goodPW, hh)
+	p := e.profile(t, hh, "Kid")
+	if err := e.s.SetBinding(ctx, root.ID, Binding{HouseholdID: hh, ProfileID: p}); !errors.Is(err, ErrInvalidBinding) {
+		t.Fatalf("admin to profile: %v", err)
+	}
+	// Other binding changes stay possible.
+	if err := e.s.SetBinding(ctx, root.ID, Binding{HouseholdID: hh, CanManage: false}); err != nil {
+		t.Fatal(err)
+	}
+	// The database refuses it too.
+	if _, err := e.d.Exec(`UPDATE users SET profile_id = ? WHERE id = ?`, p, root.ID); err == nil {
+		t.Fatal("trigger did not refuse an admin with a profile")
+	}
+	anna := e.newUser(t, "anna", hh, p, false)
+	if _, err := e.d.Exec(`UPDATE users SET is_admin = 1 WHERE id = ?`, anna.ID); err == nil {
+		t.Fatal("trigger did not refuse making a profile user admin")
+	}
+}
+
+func TestResetPassword(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	hh := e.household(t, "H")
+	anna := e.newUser(t, "anna", hh, 0, false)
+	dev := e.device(t, hh, anna.ID, "browser")
+	if _, err := e.s.NewSession(ctx, anna.ID, dev, "ua", false); err != nil {
+		t.Fatal(err)
+	}
+	tok, _ := e.s.NewSession(ctx, anna.ID, 0, "ua", false)
+	for range lockoutMax {
+		e.s.AuthenticateFrom(ctx, "9.9.9.9", "anna", "wrong-password")
+	}
+	if !e.s.Locked("anna") {
+		t.Fatal("not locked")
+	}
+	tmp, err := e.s.ResetPassword(ctx, anna.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.s.Locked("anna") {
+		t.Fatal("still locked")
+	}
+	if _, err := e.s.AuthenticateFrom(ctx, "1.1.1.1", "anna", goodPW); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("old password: %v", err)
+	}
+	u, err := e.s.AuthenticateFrom(ctx, "1.1.1.1", "anna", tmp)
+	if err != nil || !u.MustChangePassword {
+		t.Fatalf("temporary: %+v, %v", u, err)
+	}
+	if _, _, err := e.s.SessionUser(ctx, tok); !errors.Is(err, ErrNoSession) {
+		t.Fatalf("session survived: %v", err)
+	}
+	var n int
+	e.d.QueryRow(`SELECT COUNT(*) FROM devices WHERE user_id = ? AND kind = 'browser'`, anna.ID).Scan(&n)
+	if n != 0 {
+		t.Fatalf("%d browser devices left", n)
+	}
+	if err := e.s.ChangePassword(ctx, anna.ID, tmp, "brand-new-password"); err != nil {
+		t.Fatal(err)
+	}
+	if u, _ := e.s.Get(ctx, anna.ID); u.MustChangePassword {
+		t.Fatal("must_change_password not cleared")
+	}
+	if _, err := e.s.ResetPassword(ctx, 999); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown id: %v", err)
+	}
+}
+
+func TestResetPasswordByName(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	hh := e.household(t, "H")
+	anna := e.newUser(t, "anna", hh, 0, false)
+	u, tmp, err := e.s.ResetPasswordByName(ctx, " Anna ")
+	if err != nil || u.ID != anna.ID || !u.MustChangePassword {
+		t.Fatalf("%+v, %v", u, err)
+	}
+	if _, err := e.s.AuthenticateFrom(ctx, "x", "anna", tmp); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.s.ResetPasswordByName(ctx, "nobody"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown: %v", err)
+	}
+	if _, _, err := e.s.ResetPasswordByName(ctx, "!"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("invalid: %v", err)
+	}
+}
