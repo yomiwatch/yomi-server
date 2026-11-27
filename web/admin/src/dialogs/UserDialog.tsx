@@ -1,6 +1,8 @@
 // "Change user": the household, whole household or one profile, and the
 // household manage right (only for the whole household) → PUT /users/{id}.
-// A server admin stays on the whole household (the server refuses a profile). Any change
+// A server admin stays on the whole household (the server refuses a profile).
+// Your own access is read-only here: changing it would sign you out (another
+// server admin can change it). Any change
 // signs the user out everywhere (the note says so); "Sign out everywhere"
 // does that without changing anything. Closing it with unsaved input asks
 // first.
@@ -20,6 +22,8 @@ import { errorText, t } from "../i18n";
 
 export interface UserDialogProps {
   user: User;
+  /** The signed-in admin's own user: household, access and manage right are read-only. */
+  self?: boolean;
   households: Household[];
   profiles: Profile[];
   onClose(): void;
@@ -94,6 +98,7 @@ export default function UserDialog(props: UserDialogProps) {
             label={t("userDialog.household")}
             options={props.households.map((h) => ({ value: String(h.id), label: h.name }))}
             value={householdId()}
+            disabled={props.self}
             onChange={(v) => {
               setHouseholdId(v);
               setProfileId("");
@@ -104,7 +109,14 @@ export default function UserDialog(props: UserDialogProps) {
           <legend class="field-label">{t("userDialog.access")}</legend>
           <div class="radio-group">
             <label class="radio-row">
-              <input type="radio" autocomplete="off" name={accessName} checked={!onProfile()} onChange={() => setWantsProfile(false)} />
+              <input
+                type="radio"
+                autocomplete="off"
+                name={accessName}
+                checked={!onProfile()}
+                disabled={props.self}
+                onChange={() => setWantsProfile(false)}
+              />
               <span class="radio-text">
                 <span class="radio-title">{t("users.wholeHousehold")}</span>
                 <span class="radio-hint">{t("userDialog.wholeHouseholdHint")}</span>
@@ -116,7 +128,7 @@ export default function UserDialog(props: UserDialogProps) {
                 autocomplete="off"
                 name={accessName}
                 checked={onProfile()}
-                disabled={householdProfiles().length === 0 || user.isAdmin}
+                disabled={props.self || householdProfiles().length === 0 || user.isAdmin}
                 onChange={() => setWantsProfile(true)}
               />
               <span class="radio-text">
@@ -149,9 +161,9 @@ export default function UserDialog(props: UserDialogProps) {
             </span>
             <span class="field-hint">{t("userDialog.manageHint")}</span>
           </span>
-          <Switch checked={canManage() && !onProfile()} disabled={onProfile()} labelledBy={manageId} onChange={setCanManage} />
+          <Switch checked={canManage() && !onProfile()} disabled={props.self || onProfile()} labelledBy={manageId} onChange={setCanManage} />
         </div>
-        <p class="field-hint">{t("userDialog.changeNote")}</p>
+        <p class="field-hint">{props.self ? t("userDialog.selfNote") : t("userDialog.changeNote")}</p>
         <div class="row-actions">
           <Button
             busy={signOut.pending()}

@@ -623,6 +623,7 @@
   "userDialog.manage": "Dit huishouden beheren",
   "userDialog.manageHint": "Maakt zelf profielen, pincodes en gebruikers voor het eigen huishouden. Bibliotheken blijven bij jou.",
   "userDialog.changeNote": "Als je het huishouden, het profiel of het beheerrecht wijzigt, wordt de gebruiker overal uitgelogd.",
+  "userDialog.selfNote": "Je eigen toegang wijzig je hier niet: dan word je uitgelogd. Een andere serverbeheerder kan dat wel.",
   "userDialog.signOutEverywhere": "Overal uitloggen",
   "userDialog.signedOut": "Overal uitgelogd.",
   "invite.title": "Iemand uitnodigen",

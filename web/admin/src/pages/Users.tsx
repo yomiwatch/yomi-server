@@ -334,7 +334,7 @@ export default function Users() {
 
       <Show when={editing()} keyed>
         {(u) => (
-          <UserDialog user={u} households={households()} profiles={profiles()} onClose={() => setEditing(undefined)} onChanged={() => void load()} />
+          <UserDialog user={u} self={u.id === currentUserId()} households={households()} profiles={profiles()} onClose={() => setEditing(undefined)} onChanged={() => void load()} />
         )}
       </Show>
 

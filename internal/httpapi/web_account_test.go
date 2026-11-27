@@ -2,10 +2,12 @@ package httpapi
 
 import (
 	"context"
-	"github.com/yomiwatch/yomi-server/internal/apierr"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
+
+	"github.com/yomiwatch/yomi-server/internal/apierr"
 )
 
 type testWebDevice struct {
@@ -573,5 +575,42 @@ func TestHouseholdListsIsAdmin(t *testing.T) {
 	}
 	if !got["admin"] || got["mgr"] {
 		t.Fatalf("isAdmin = %v", got)
+	}
+}
+
+// A server admin without the household right manages the household's
+// devices like a manager: every TV is listed, can be locked and removed.
+func TestServerAdminWithoutManageRightManagesDevices(t *testing.T) {
+	e := newEnv(t)
+	e.setupAdmin()
+	boss := e.newUser("boss", 1, 0, false)
+	if _, err := e.db.Exec(`UPDATE users SET is_admin = 1 WHERE id = ?`, boss.ID); err != nil {
+		t.Fatal(err)
+	}
+	tv := e.deviceID(e.pairIn("Living room", 1))
+	c := e.confirmedCookie("boss")
+	w := e.webDo("GET", "/devices", nil, withUserCookie(c))
+	wantStatus(t, w, http.StatusOK)
+	list := decodeBody[struct {
+		Devices []struct {
+			ID      int64 `json:"id"`
+			CanLock bool  `json:"canLock"`
+		} `json:"devices"`
+	}](t, w)
+	found := false
+	for _, d := range list.Devices {
+		if d.ID == tv {
+			found = true
+			if !d.CanLock {
+				t.Fatal("TV listed without canLock")
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("household TV not listed: %+v", list.Devices)
+	}
+	wantStatus(t, e.webDo("DELETE", "/devices/"+strconv.FormatInt(tv, 10), nil, withUserCookie(c)), http.StatusNoContent)
+	if e.deviceExists(tv) {
+		t.Fatal("TV not removed")
 	}
 }

@@ -623,6 +623,7 @@
   "userDialog.manage": "Manage this household",
   "userDialog.manageHint": "Makes profiles, PINs and users for the own household. Libraries stay with you.",
   "userDialog.changeNote": "Changing the household, profile or manage right signs the user out everywhere.",
+  "userDialog.selfNote": "You can't change your own access here: that would sign you out. Another server admin can.",
   "userDialog.signOutEverywhere": "Sign out everywhere",
   "userDialog.signedOut": "Signed out everywhere.",
   "invite.title": "Invite someone",

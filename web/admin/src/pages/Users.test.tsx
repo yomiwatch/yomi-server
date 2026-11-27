@@ -270,6 +270,24 @@ describe("Users", () => {
     expect(within(dialog).getByText("A server admin always has the whole household. Turn Server admin off first.")).toBeTruthy();
   });
 
+  it("doesn't let you change your own access in the dialog", async () => {
+    start();
+    fireEvent.click(within(await row("sanne")).getByRole("button", { name: "Change sanne" }));
+    const dialog = await screen.findByRole("dialog", { name: "Change user" });
+    expect((within(dialog).getByRole("radio", { name: /Whole household/ }) as HTMLInputElement).disabled).toBe(true);
+    expect((within(dialog).getByRole("switch", { name: "Manage this household" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(
+      within(dialog).getByText("You can't change your own access here: that would sign you out. Another server admin can."),
+    ).toBeTruthy();
+  });
+
+  it("still lets you change someone else's access in the dialog", async () => {
+    start();
+    fireEvent.click(within(await row("tom")).getByRole("button", { name: "Change tom" }));
+    const dialog = await screen.findByRole("dialog", { name: "Change user" });
+    expect((within(dialog).getByRole("switch", { name: "Manage this household" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it("shares the link of an open invitation again, and withdraws it", async () => {
     start();
     fireEvent.click(within(await row("Grandma Lotte")).getByRole("button", { name: "Share link again for Grandma Lotte" }));

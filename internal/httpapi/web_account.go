@@ -21,7 +21,7 @@ import (
 // (otherwise 403 not_household_manager).
 func (a *API) requireManager(next http.HandlerFunc) http.Handler {
 	return a.requireUser(func(w http.ResponseWriter, r *http.Request) {
-		if u := currentUser(r).user; !u.CanManage && !u.IsAdmin {
+		if !managesHousehold(currentUser(r).user) {
 			writeError(w, http.StatusForbidden, apierr.CodeNotHouseholdManager, "only a household manager can do this")
 			return
 		}
@@ -199,7 +199,7 @@ func (a *API) webDevices(w http.ResponseWriter, r *http.Request) {
 	      FROM devices d LEFT JOIN users u ON u.id = d.user_id
 	      LEFT JOIN profiles p ON p.id = d.locked_profile_id `
 	var args []any
-	if wu.user.CanManage {
+	if managesHousehold(wu.user) {
 		q += `WHERE d.household_id = ? ORDER BY d.id`
 		args = []any{wu.user.HouseholdID}
 	} else {
@@ -235,7 +235,7 @@ func (a *API) webDevices(w http.ResponseWriter, r *http.Request) {
 		}
 		d.Current = d.ID == wu.session.DeviceID
 		d.CanRemove = true // listed only what the user may remove (or, for a manager, see)
-		d.CanLock = wu.user.CanManage && d.Kind == "tv"
+		d.CanLock = managesHousehold(wu.user) && d.Kind == "tv"
 		out = append(out, d)
 	}
 	if err := rows.Err(); err != nil {
@@ -243,7 +243,7 @@ func (a *API) webDevices(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A manager cannot remove another manager's or administrator's browser.
-	if wu.user.CanManage {
+	if managesHousehold(wu.user) {
 		for i := range out {
 			if out[i].Kind == "browser" && !out[i].Current {
 				if m, err := a.browserOwnerManages(r, out[i].ID); err != nil {
@@ -257,6 +257,10 @@ func (a *API) webDevices(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"devices": out})
 }
+
+// managesHousehold: whether u may manage their household: with the
+// household right, or as a server admin (who has every right).
+func managesHousehold(u users.User) bool { return u.CanManage || u.IsAdmin }
 
 // browserOwnerManages: whether the user of browser device id may manage
 // their household or is a server administrator.
@@ -293,7 +297,7 @@ func (a *API) webRemoveDevice(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, sql.ErrNoRows),
 		err == nil && household != wu.user.HouseholdID,
-		err == nil && !wu.user.CanManage && !(kind == "browser" && own) && !ownTV:
+		err == nil && !managesHousehold(wu.user) && !(kind == "browser" && own) && !ownTV:
 		writeError(w, http.StatusNotFound, apierr.CodeDeviceNotFound, "device not found")
 		return
 	case err != nil:
@@ -301,7 +305,7 @@ func (a *API) webRemoveDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if kind == "browser" && !own && ownerAdmin.Bool {
-		writeError(w, http.StatusForbidden, apierr.CodeUserIsAdmin, "the user is a server administrator; only another server administrator changes them")
+		writeError(w, http.StatusForbidden, apierr.CodeUserIsAdmin, "the user is a server administrator; their browsers cannot be removed here")
 		return
 	}
 	if kind == "browser" && !own && ownerManages.Bool {
@@ -311,7 +315,7 @@ func (a *API) webRemoveDevice(w http.ResponseWriter, r *http.Request) {
 	// Removing a TV or someone else's browser is household management, for
 	// a manager also a TV they paired; a user unpairs the TVs they paired
 	// without a password.
-	if !(kind == "browser" && own) && wu.user.CanManage && !a.sessionConfirmed(r) {
+	if !(kind == "browser" && own) && managesHousehold(wu.user) && !a.sessionConfirmed(r) {
 		writeConfirmationRequired(w)
 		return
 	}
