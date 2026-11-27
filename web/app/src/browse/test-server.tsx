@@ -53,6 +53,10 @@ export interface MountOpts {
   householdName?: string;
   /** Starts signed out; POST /web/login with password "secret12" signs in. */
   signedOut?: boolean;
+  /** Server administrator. */
+  isAdmin?: boolean;
+  /** Starts with a temporary password: only me, PUT me/password and logout work until it is changed. */
+  mustChangePassword?: boolean;
 }
 
 export function mountApp(path: string, handler: Handler, opts: MountOpts = {}) {
@@ -64,6 +68,7 @@ export function mountApp(path: string, handler: Handler, opts: MountOpts = {}) {
   const profiles = opts.profiles ?? [anna];
   const calls: Call[] = [];
   let signedIn = !opts.signedOut;
+  let mustChange = opts.mustChangePassword ?? false;
   vi.stubGlobal("scrollTo", () => {});
   vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
     const url = String(input);
@@ -79,17 +84,22 @@ export function mountApp(path: string, handler: Handler, opts: MountOpts = {}) {
     if (url === "/api/v1/web/login" && opts.signedOut) {
       if ((call.body as { password?: string })?.password !== "secret12") return json(401, { code: "invalid_credentials" });
       signedIn = true;
-      return json(200, { user: { id: 8, username: "family", householdId: 1, profileId: null, canManage: false } });
+      return json(200, { user: { id: 8, username: "family", householdId: 1, profileId: null, canManage: false, isAdmin: opts.isAdmin ?? false, mustChangePassword: false } });
     }
     if (url === "/api/v1/web/server" && opts.signedOut) return json(200, { name: "Home server", rememberUrl: "" });
     if (url === "/api/v1/web/me") {
       if (!signedIn) return json(401, { code: "unauthorized" });
       return json(200, {
-        user: { id: 8, username: "family", householdId: 1, profileId: opts.ownProfile?.id ?? null, canManage: opts.canManage ?? false },
+        user: { id: 8, username: "family", householdId: 1, profileId: opts.ownProfile?.id ?? null, canManage: opts.canManage ?? false, isAdmin: opts.isAdmin ?? false, mustChangePassword: mustChange },
         household: { id: 1, name: opts.householdName ?? "Jansen" },
         profile: opts.ownProfile ?? null,
       });
     }
+    if (mustChange && url === "/api/v1/web/me/password" && call.method === "PUT") {
+      mustChange = false;
+      return json(204, null);
+    }
+    if (mustChange && url !== "/api/v1/web/logout") return json(403, { code: "password_change_required" });
     if (url === "/api/v1/server") return json(200, { name: "Home server", version: "1", profiles });
     if (url === "/api/v1/capabilities") return json(204, null);
     const select = /^\/api\/v1\/profiles\/(\d+)\/select$/.exec(url);

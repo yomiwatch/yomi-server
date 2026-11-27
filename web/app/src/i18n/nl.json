@@ -379,5 +379,9 @@
   "install.addToHome": "Zet op beginscherm",
   "install.install": "Installeren",
   "install.notNow": "Niet nu",
-  "install.gotIt": "Begrepen"
+  "install.gotIt": "Begrepen",
+  "shell.admin": "Beheer",
+  "newpw.title": "Kies een nieuw wachtwoord",
+  "newpw.intro": "Je wachtwoord is opnieuw ingesteld. Kies een eigen wachtwoord om verder te gaan.",
+  "newpw.current": "Tijdelijk wachtwoord"
 }

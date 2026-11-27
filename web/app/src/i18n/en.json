@@ -379,5 +379,9 @@
   "install.addToHome": "Add to Home Screen",
   "install.install": "Install",
   "install.notNow": "Not now",
-  "install.gotIt": "Got it"
+  "install.gotIt": "Got it",
+  "shell.admin": "Admin",
+  "newpw.title": "Choose a new password",
+  "newpw.intro": "Your password was reset. Choose your own to continue.",
+  "newpw.current": "Temporary password"
 }

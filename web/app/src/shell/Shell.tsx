@@ -159,6 +159,11 @@ function ProfileMenu(props: { name: string; color: string }): JSX.Element {
           <li>
             <A href="/account/password">{t("shell.password")}</A>
           </li>
+          <Show when={session.me()?.user.isAdmin}>
+            <li>
+              <a href="/admin/">{t("shell.admin")}</a>
+            </li>
+          </Show>
           <Show when={several()}>
             <li>
               <button type="button" onClick={() => session.switchProfile()}>

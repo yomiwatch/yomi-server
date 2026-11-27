@@ -15,6 +15,7 @@ const ICONS = {
   devices: "M4 4h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM8 21h8M12 17v4",
   household: "M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5M17 12a2.5 2.5 0 1 0 0-5M18 15c1.8.6 3 2.2 3.5 4.5",
   password: "M7 11h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2zM8 11V8a4 4 0 0 1 8 0v3",
+  admin: "M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6l8-3z",
   signOut: "M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 16l4-4-4-4M14 12H4",
 };
 
@@ -56,6 +57,12 @@ function AccountNav(): JSX.Element {
         <Icon path={ICONS.password} />
         {t("shell.password")}
       </NavLink>
+      <Show when={session.me()?.user.isAdmin}>
+        <a href="/admin/">
+          <Icon path={ICONS.admin} />
+          {t("shell.admin")}
+        </a>
+      </Show>
       <button type="button" onClick={() => void session.signOut()}>
         <Icon path={ICONS.signOut} />
         {t("common.signOut")}

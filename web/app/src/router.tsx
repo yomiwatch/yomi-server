@@ -23,10 +23,13 @@ import Profiles from "./pages/Profiles";
 import { BASE, useAppLocation } from "./appPath";
 import Shell from "./shell/Shell";
 import SignIn from "./pages/SignIn";
+import { nav, nextDestination, nextOf } from "./state/next";
+import NewPassword from "./pages/NewPassword";
 import { AFTER_LOGIN_KEY, useSession, type Status } from "./state/session";
 
 const SIGN_IN = "/login";
 const PROFILES = "/profiles";
+const NEW_PASSWORD = "/new-password";
 const PAIR = "/pair";
 
 const tabStore = createStorage(() => sessionStorage);
@@ -51,6 +54,13 @@ export function guardTarget(status: Status, path: string, store: KeyValueStore =
     return SIGN_IN;
   }
   // signed in from here on
+  if (status === "mustChange") return pathname === NEW_PASSWORD ? undefined : NEW_PASSWORD;
+  if (pathname === NEW_PASSWORD || pathname === SIGN_IN) {
+    // A page the visitor was sent here from (?next=): /admin/… is a full page load, /web/… a route.
+    const next = nextOf(path);
+    if (next) return nextDestination(next);
+    if (pathname === NEW_PASSWORD) return status === "ready" ? "/" : PROFILES;
+  }
   if (pathname === SIGN_IN || pathname === PROFILES) {
     if (status !== "ready") {
       if (pathname !== SIGN_IN) return undefined;
@@ -83,7 +93,9 @@ function Guard(props: RouteSectionProps): JSX.Element {
 
   createEffect(() => {
     const to = target();
-    if (to !== undefined) navigate(to, { replace: true });
+    if (to === undefined) return;
+    if (to.startsWith("/admin/")) nav.assign(to);
+    else navigate(to, { replace: true });
   });
 
   return (
@@ -126,6 +138,7 @@ export function AppRouter(): JSX.Element {
   return (
     <Router base={BASE} root={Guard}>
       <Route path="/login" component={SignIn} />
+      <Route path="/new-password" component={NewPassword} />
       <Route path="/invite/:token" component={Invitation} />
       <Route path="/password/:token" component={PasswordLink} />
       <Route path="/profiles" component={Profiles} />

@@ -11,8 +11,9 @@ import type { Me } from "../api/types";
 import type { WebApi } from "../api/web";
 import { rememberTarget } from "../pwa/remember";
 import { noProfilePath } from "../router";
+import { safeNext } from "./next";
 
-export type Status = "loading" | "signedOut" | "chooseProfile" | "pin" | "ready" | "error";
+export type Status = "loading" | "signedOut" | "mustChange" | "chooseProfile" | "pin" | "ready" | "error";
 
 export interface SessionDeps {
   web: WebApi;
@@ -163,6 +164,13 @@ export function createWebSession(deps: SessionDeps): WebSession {
       const m = await web.me();
       if (!current()) return;
       setMe(m);
+      if (m.user.mustChangePassword) {
+        // Every other request is refused (403) until the temporary password is replaced.
+        dropProfile();
+        setServer(null);
+        setStatus("mustChange");
+        return;
+      }
       const info = await tv.server();
       if (!current()) return;
       setServer(info);
@@ -200,7 +208,9 @@ export function createWebSession(deps: SessionDeps): WebSession {
   /** After a fresh sign-in: once through Yomi Connect's /remember, then back to where the user was going. */
   async function rememberAtConnect(afterLogin: string | null): Promise<void> {
     const navigate = deps.navigate;
-    if (!navigate || status() === "signedOut" || status() === "error") return;
+    if (!navigate || status() === "signedOut" || status() === "error" || status() === "mustChange") return;
+    // A ?next= wins: the router sends the user there, not through Yomi Connect.
+    if (safeNext(new URLSearchParams(location.search).get("next"))) return;
     try {
       const { name, rememberUrl } = await web.serverName();
       const back = afterLogin && afterLogin.startsWith("/") && noProfilePath(afterLogin.split(/[?#]/)[0]) ? afterLogin : "/";
