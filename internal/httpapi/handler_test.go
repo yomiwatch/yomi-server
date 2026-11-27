@@ -198,3 +198,31 @@ func TestIPNotRedirected(t *testing.T) {
 	wantStatus(t, e.do(e.h, "GET", "/login", nil, ip...), http.StatusOK)
 	wantStatus(t, e.do(e.h, "GET", "/api/v1/web/server", nil, ip...), http.StatusOK)
 }
+
+// Dot segments and doubled slashes must not get a request past the gates:
+// the checks look at the cleaned path, as the mux does. From outside (TLS,
+// internet on) such a path to the admin screen never answers 200; a 403
+// or the mux's redirect to the clean path is fine.
+func TestDotSegmentsToAdmin(t *testing.T) {
+	e := newGuardEnv(t)
+	e.internetOn(8098)
+	out := []reqOpt{withRemote("203.0.113.9:1"), withHost("abc.s.yomi.watch:8098"), withTLS}
+	for _, path := range []string{"//admin/", "/api/../admin/api/v1/setup", "/api/v1/../../admin/", "/x/..//admin/api/v1/setup"} {
+		w := e.do(e.h, "GET", path, nil, out...)
+		if w.Code == http.StatusOK {
+			t.Errorf("%s from outside: 200 %s", path, w.Body)
+		}
+	}
+	// The Host check uses the cleaned path too: under an unknown name a
+	// path that looks like the TV API but is the admin screen or the web
+	// app is refused outright.
+	for _, path := range []string{"/api/../admin/", "/api/v1/../../login", "/api/../api/v1/web/me"} {
+		w := e.do(e.h, "GET", path, nil, withRemote("192.168.1.5:1"), withHost("evil.example"))
+		wantStatus(t, w, http.StatusForbidden)
+		wantError(t, w, apierr.CodeHostNotAllowed)
+	}
+	// And so does the LAN name check.
+	w := e.do(e.h, "GET", "/api/../admin/api/v1/setup", nil, withHost(guardLAN), withTLS)
+	wantStatus(t, w, http.StatusForbidden)
+	wantError(t, w, apierr.CodeWrongAddress)
+}

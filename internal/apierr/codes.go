@@ -110,7 +110,7 @@ const (
 	CodeInvitationInvalid = "invitation_invalid"
 	// CodePasswordLinkInvalid (410): the password link is unknown, used or expired.
 	CodePasswordLinkInvalid = "password_link_invalid"
-	// CodeWrongAddress (403): the web app or the web API on the Yomi Connect LAN name, which is for the TVs only.
+	// CodeWrongAddress (403): the web app, the web API, the admin screen or the admin API on the Yomi Connect LAN name, which is for the TVs only.
 	CodeWrongAddress = "wrong_address"
 
 	// --- web API: account and household ---

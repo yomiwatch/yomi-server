@@ -34,25 +34,24 @@ func (a *API) Handler() http.Handler {
 	return securityHeaders(a.hostCheck(a.httpsGate(a.internetGate(a.adminGate(root)))))
 }
 
-// hostCheck refuses browser requests (browserRequest: pages, which
-// includes everything under /admin/, the web API and anything with the
-// user cookie) on a name the server does not know (knownHost): 403
-// host_not_allowed. Such a name means a site is sending the user's
-// browser here (DNS rebinding). The bearer-token TV API answers on any
-// name, so a TV paired with a manually entered address works without that
-// name being known.
+// hostCheck refuses browser requests (browserRequest: the admin screen,
+// the web app, the web API and anything with the user cookie) on a name
+// the server does not know (knownHost): 403 host_not_allowed. Such a name
+// means a site is sending the user's browser here (DNS rebinding). The
+// bearer-token TV API answers on any name, so a TV paired with a manually
+// entered address works without that name being known.
 //
-// The Connect LAN name (lan.<id>.s.yomi.watch) is for the TVs only: the
-// web app and the web API answer 403 wrong_address there, so the user
-// cookie and the web app's origin are never those of the LAN name. The
-// admin screen, which has its own cookie, is served on it.
+// The Connect LAN name (lan.<id>.s.yomi.watch) is for the TVs only: every
+// browser path (browserPath: the admin screen, the web app and the web
+// API) answers 403 wrong_address there, so no cookie and no browser
+// origin is ever that of the LAN name.
 func (a *API) hostCheck(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if browserRequest(r) && !a.knownHost(r.Host) {
 			writeError(w, http.StatusForbidden, apierr.CodeHostNotAllowed, "unknown address for this server; use the server's own address")
 			return
 		}
-		if a.lanName(r.Host) && webPath(r.URL.Path) {
+		if a.lanName(r.Host) && browserPath(r.URL.Path) {
 			writeError(w, http.StatusForbidden, apierr.CodeWrongAddress, "this address is for the TVs only; open Yomi on the server's web address")
 			return
 		}
@@ -150,19 +149,19 @@ func (a *API) lanName(hostport string) bool {
 	return lan != "" && hostName(lan) == hostName(hostport)
 }
 
-// adminPath reports whether p is the admin screen or its API. The path is
-// cleaned first, so a path with dot segments that the mux would send to
-// /admin/ is gated as well.
-func adminPath(p string) bool {
-	p = path.Clean(p)
-	return p == "/admin" || strings.HasPrefix(p, "/admin/")
+// adminPath reports whether p is the admin screen or its API.
+func adminPath(p string) bool { return under(p, "/admin") }
+
+// browserPath reports whether p is for browsers: everything outside /api/
+// (the admin screen and the web app) and the web API (/api/v1/web/).
+func browserPath(p string) bool {
+	return !under(p, "/api") || under(p, "/api/v1/web")
 }
 
-// webPath reports whether p is the web app (everything outside /api/ and
-// the admin screen) or the web API (/api/v1/web/).
-func webPath(p string) bool {
-	if strings.HasPrefix(p, "/api/") {
-		return strings.HasPrefix(p, "/api/v1/web/")
-	}
-	return !adminPath(p)
+// under reports whether the cleaned p is dir or inside it. The gates look
+// at the cleaned path, as the mux routes it, so dot segments or doubled
+// slashes never sort a request differently from where it ends up.
+func under(p, dir string) bool {
+	p = path.Clean("/" + p)
+	return p == dir || strings.HasPrefix(p, dir+"/")
 }

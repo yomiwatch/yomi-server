@@ -7,11 +7,11 @@ import (
 )
 
 // browserRequest reports whether r is one the Host check protects
-// against DNS rebinding: a web app page (outside /api/), the web API
-// (/api/v1/web/) or any request with the user cookie. Other requests need
-// a bearer token, which a rebinding site does not have.
+// against DNS rebinding: a browser path (browserPath) or any request with
+// the user cookie. Other requests need a bearer token, which a rebinding
+// site does not have.
 func browserRequest(r *http.Request) bool {
-	if !strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/api/v1/web/") {
+	if browserPath(r.URL.Path) {
 		return true
 	}
 	_, err := r.Cookie(userCookie)

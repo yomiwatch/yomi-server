@@ -407,8 +407,8 @@ Against DNS rebinding, browser requests are only answered on known names (otherw
 `/api/v1/web/...` and every request with the user cookie. The TVs' bearer-token API answers
 on any name. Known are IP addresses, names without a dot (`tower`), `.local` names, the host
 of the custom URL, the Yomi Connect names and the names in `YOMI_ADMIN_HOSTS` (separated by
-commas). The Yomi Connect LAN name (`lan.<id>.s.yomi.watch`) is for the TVs: the web version
-and its API answer `403 wrong_address` there. Put a name in `YOMI_ADMIN_HOSTS` when:
+commas). The Yomi Connect LAN name (`lan.<id>.s.yomi.watch`) is for the TVs only: the admin
+screen, the web version and their APIs answer `403 wrong_address` there. Put a name in `YOMI_ADMIN_HOSTS` when:
 
 - you reach the admin screen under your own name (through a proxy at home, for example);
 - browsers use a second name for the server, such as a Tailscale address
@@ -751,8 +751,8 @@ For browsers (web app pages, `/web/...` and any request with the `__Host-yomi_us
 cookie) the `Host` must be known, as for the admin screen: an IP address, a name without
 a dot, a `.local` name, the Yomi Connect name, its LAN name, the custom URL's host or a name
 from `YOMI_ADMIN_HOSTS`; any other name gets `403 host_not_allowed`. Bearer-token requests
-answer on any name. On the Yomi Connect LAN name the web app's pages and `/web/...` answer
-`403 wrong_address`: that name is for the TVs. From outside the home network (see
+answer on any name. On the Yomi Connect LAN name the web app's pages, `/web/...` and the
+admin screen answer `403 wrong_address`: that name is for the TVs only. From outside the home network (see
 [Ports](#ports)) a request over plain http gets `403 https_required` (except on the custom
 URL's host), and while internet access is off every request gets `403 internet_off`. Every
 response has `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`, and over
@@ -1193,7 +1193,7 @@ TV API:
 | `user_unauthorized` | 401 | `/web/...`: no, or an invalid or expired, user cookie |
 | `invitation_invalid` | 410 | the invitation is unknown, already used, revoked or expired |
 | `password_link_invalid` | 410 | the password link is unknown, already used or expired |
-| `wrong_address` | 403 | a web app page or `/web/...` on the Yomi Connect LAN name (`lanUrl` of `GET /server`), which is for the TVs only |
+| `wrong_address` | 403 | a web app page, `/web/...` or the admin screen and admin API on the Yomi Connect LAN name (`lanUrl` of `GET /server`), which is for the TVs only |
 
 Web API (`/api/v1/web/...`, besides `user_unauthorized`):
 

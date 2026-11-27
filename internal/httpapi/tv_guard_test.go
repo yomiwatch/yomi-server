@@ -159,11 +159,22 @@ func TestServerInfoGivesURLs(t *testing.T) {
 	}
 }
 
-func TestAdminAcceptsLANName(t *testing.T) {
+// The Connect LAN name is for the TVs only: the admin screen and its API
+// answer 403 wrong_address there too, also with a valid admin cookie.
+func TestAdminRefusedOnLANName(t *testing.T) {
 	e := newGuardEnv(t)
 	e.setupAdmin()
-	w := e.do(e.h, "GET", "/admin/api/v1/status", nil, withCookie(e.adminCookie), withHost("lan.abc.s.yomi.watch:8097"))
-	wantStatus(t, w, http.StatusOK)
+	for _, path := range []string{"/admin/", "/admin", "/admin/api/v1/setup", "/admin/api/v1/status"} {
+		for _, tls := range []bool{false, true} {
+			opts := []reqOpt{withCookie(e.adminCookie), withHost(guardLAN)}
+			if tls {
+				opts = append(opts, withTLS)
+			}
+			w := e.do(e.h, "GET", path, nil, opts...)
+			wantStatus(t, w, http.StatusForbidden)
+			wantError(t, w, apierr.CodeWrongAddress)
+		}
+	}
 }
 
 // The Host check is against DNS rebinding of browser sessions: a bearer
