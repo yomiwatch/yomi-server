@@ -14,8 +14,8 @@
 //	hardware_tested     {kind}
 //	certificate_renewed {expiresAt?}
 //	certificate_failed  {code}
-//	admin_added         {username}
-//	admin_removed       {username}
+//	admin_granted       {username, byUser} a user became server administrator
+//	admin_revoked       {username, byUser}
 //	user_added          {username, household} a user accepted an invitation
 //	user_removed        {username}
 //	invitation_created  {label, household} household is the name of the new household when the invitation makes one
@@ -44,8 +44,8 @@ const (
 	KindHardwareTested     = "hardware_tested"
 	KindCertificateRenewed = "certificate_renewed"
 	KindCertificateFailed  = "certificate_failed"
-	KindAdminAdded         = "admin_added"
-	KindAdminRemoved       = "admin_removed"
+	KindAdminGranted       = "admin_granted"
+	KindAdminRevoked       = "admin_revoked"
 	KindPINLocked          = "pin_locked"
 	KindUserAdded          = "user_added"
 	KindUserRemoved        = "user_removed"

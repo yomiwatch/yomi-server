@@ -112,10 +112,10 @@ export function eventText(e: Event, ctx: EventContext): EventText {
     }
     case "certificate_failed":
       return { text: t("events.certificateFailed") };
-    case "admin_added":
-      return { text: t("events.adminAdded", { username: str(d.username) }) };
-    case "admin_removed":
-      return { text: t("events.adminRemoved", { username: str(d.username) }) };
+    case "admin_granted":
+      return { text: t("events.adminGranted", { username: str(d.username), byUser: str(d.byUser) }) };
+    case "admin_revoked":
+      return { text: t("events.adminRevoked", { username: str(d.username), byUser: str(d.byUser) }) };
     case "pin_locked":
       return { text: t("events.pinLocked", { profile: str(d.profile), device: str(d.device) }) };
     case "user_added":

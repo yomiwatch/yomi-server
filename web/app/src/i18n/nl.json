@@ -50,6 +50,7 @@
   "errors.not_household_manager": "Je mag dit huishouden niet beheren",
   "errors.password_confirmation_required": "Bevestig eerst je wachtwoord",
   "errors.user_is_manager": "Deze persoon beheert het huishouden. Alleen de beheerder van de server kan hem of haar wijzigen",
+  "errors.user_is_admin": "Deze persoon is serverbeheerder. Alleen een andere serverbeheerder kan hem of haar wijzigen",
   "errors.device_not_found": "Dit apparaat bestaat niet meer",
   "errors.profile_name_required": "Geef het profiel een naam",
   "errors.invalid_profile_name": "Een profielnaam heeft 1 tot 64 tekens",

@@ -61,7 +61,7 @@ func TestListOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	lib, _ := r.LastInsertId()
-	if err := l.Add(ctx, Event{Kind: "admin_added", Data: map[string]any{"username": "bob"}}); err != nil {
+	if err := l.Add(ctx, Event{Kind: "admin_granted", Data: map[string]any{"username": "bob"}}); err != nil {
 		t.Fatal(err)
 	}
 	*now = now.Add(time.Minute)
@@ -92,7 +92,7 @@ func TestListOrder(t *testing.T) {
 		t.Fatalf("limit 0: %d events, err %v", len(all), err)
 	}
 	all, err = l.List(ctx, 1000)
-	if err != nil || len(all) != 3 || all[2].Kind != "admin_added" || all[2].Data["username"] != "bob" {
+	if err != nil || len(all) != 3 || all[2].Kind != "admin_granted" || all[2].Data["username"] != "bob" {
 		t.Fatalf("all = %+v, err %v", all, err)
 	}
 }

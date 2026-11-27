@@ -123,6 +123,8 @@ const (
 	CodeNotHouseholdManager = "not_household_manager"
 	// CodeUserIsManager (403): the target user may manage the household; only the server admin changes them.
 	CodeUserIsManager = "user_is_manager"
+	// CodeUserIsAdmin (403): the target user is a server administrator; household managers cannot change them.
+	CodeUserIsAdmin = "user_is_admin"
 	// CodePasswordConfirmationRequired (403): confirm the own password first (POST /web/me/confirm-password).
 	CodePasswordConfirmationRequired = "password_confirmation_required"
 	// CodeDeviceNotFound (404): the device does not exist (for a user: or is not one they may handle).
@@ -174,6 +176,8 @@ const (
 
 	// CodeCannotDeleteSelf (409): you cannot delete your own account.
 	CodeCannotDeleteSelf = "cannot_delete_self"
+	// CodeCannotChangeOwnAdmin (409): nobody can grant or revoke their own server administrator right.
+	CodeCannotChangeOwnAdmin = "cannot_change_own_admin"
 	// CodeLastAdmin (409): the last server administrator cannot be deleted or lose the right.
 	CodeLastAdmin = "last_admin"
 

@@ -50,6 +50,7 @@
   "errors.not_household_manager": "You can't manage this household",
   "errors.password_confirmation_required": "Confirm your password first",
   "errors.user_is_manager": "This person manages the household. Only the server's administrator can change them",
+  "errors.user_is_admin": "This person is a server administrator. Only another server administrator can change them",
   "errors.device_not_found": "This device no longer exists",
   "errors.profile_name_required": "Give the profile a name",
   "errors.invalid_profile_name": "A profile name must have 1 to 64 characters",

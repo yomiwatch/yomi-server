@@ -21,6 +21,7 @@ type userResp struct {
 	CreatedAt   time.Time  `json:"createdAt"`
 	LastLoginAt *time.Time `json:"lastLoginAt"`
 	Locked      bool       `json:"locked"`
+	IsAdmin     bool       `json:"isAdmin"`
 }
 
 type invitationResp struct {

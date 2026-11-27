@@ -95,6 +95,8 @@ func (a *API) userError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, apierr.CodeInvalidBinding, "the household, profile and manage setting do not go together")
 	case errors.Is(err, users.ErrUsernameTaken):
 		writeError(w, http.StatusConflict, apierr.CodeUsernameTaken, "this username is already taken")
+	case errors.Is(err, users.ErrCannotChangeOwnAdmin):
+		writeError(w, http.StatusConflict, apierr.CodeCannotChangeOwnAdmin, "you cannot change your own server administrator right")
 	case errors.Is(err, users.ErrLastAdmin):
 		writeError(w, http.StatusConflict, apierr.CodeLastAdmin, "the last server administrator cannot be removed")
 	default:
@@ -194,6 +196,37 @@ func (a *API) updateUser(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, a.toUserJSON(u))
 }
 
+// setUserAdmin: PUT /users/{id}/admin {isAdmin} grants or revokes the server
+// administrator right of a whole-household user. Nobody changes their own.
+func (a *API) setUserAdmin(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	var body struct {
+		IsAdmin bool `json:"isAdmin"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	ctx := r.Context()
+	if err := a.users.SetAdmin(ctx, currentUser(r).user.ID, id, body.IsAdmin); err != nil {
+		a.userError(w, err)
+		return
+	}
+	u, err := a.users.Get(ctx, id)
+	if err != nil {
+		a.userError(w, err)
+		return
+	}
+	kind := events.KindAdminRevoked
+	if body.IsAdmin {
+		kind = events.KindAdminGranted
+	}
+	a.event(ctx, events.Event{Kind: kind, Data: withByUser(ctx, map[string]any{"username": u.Username})})
+	writeJSON(w, http.StatusOK, a.toUserJSON(u))
+}
+
 // checkTargets answers 404 for a household or profile that does not exist
 // (a profile of another household is the store's invalid_binding).
 func (a *API) checkTargets(w http.ResponseWriter, ctx context.Context, household, profile int64) bool {
@@ -222,6 +255,17 @@ func (a *API) checkTargets(w http.ResponseWriter, ctx context.Context, household
 func (a *API) deleteUser(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r, "id")
 	if !ok {
+		return
+	}
+	if id == currentUser(r).user.ID {
+		// The last administrator is the more telling answer.
+		if n, err := a.users.CountAdmins(r.Context()); err != nil {
+			a.internal(w, err)
+		} else if n <= 1 {
+			a.userError(w, users.ErrLastAdmin)
+		} else {
+			writeError(w, http.StatusConflict, apierr.CodeCannotDeleteSelf, "you cannot delete your own account")
+		}
 		return
 	}
 	u, getErr := a.users.Get(r.Context(), id) // for the event; Delete reports a missing user

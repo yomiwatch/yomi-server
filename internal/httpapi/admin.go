@@ -44,6 +44,7 @@ func (a *API) adminHandler() http.Handler {
 
 	mux.Handle("GET "+p+"/users", auth(a.listUsers))
 	mux.Handle("PUT "+p+"/users/{id}", auth(a.updateUser))
+	mux.Handle("PUT "+p+"/users/{id}/admin", auth(a.setUserAdmin))
 	mux.Handle("DELETE "+p+"/users/{id}", auth(a.deleteUser))
 	mux.Handle("POST "+p+"/users/{id}/password-link", auth(a.createPasswordLink))
 	mux.Handle("DELETE "+p+"/users/{id}/sessions", auth(a.revokeUserSessions))

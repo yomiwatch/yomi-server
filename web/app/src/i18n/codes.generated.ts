@@ -50,6 +50,7 @@ export const codes = [
   "password_change_required",
   "not_household_manager",
   "user_is_manager",
+  "user_is_admin",
   "password_confirmation_required",
   "device_not_found",
   "profile_name_required",

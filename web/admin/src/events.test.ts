@@ -56,8 +56,12 @@ describe("eventText", () => {
     expect(eventText(ev("device_paired", { name: "Kitchen", byUser: "piet" }, { deviceId: 5 }), ctx).text).toBe("TV paired by piet: Kitchen");
     expect(eventText(ev("device_removed", { name: "Bedroom" }), ctx).text).toBe("TV removed: Bedroom");
     expect(eventText(ev("hardware_tested", { kind: "qsv" }), ctx).text).toBe("Hardware tested: Intel Quick Sync");
-    expect(eventText(ev("admin_added", { username: "anna" }), ctx).text).toBe("Administrator added: anna");
-    expect(eventText(ev("admin_removed", { username: "anna" }), ctx).text).toBe("Administrator removed: anna");
+    expect(eventText(ev("admin_granted", { username: "anna", byUser: "jan" }), ctx).text).toBe(
+      "anna became a server administrator (by jan)",
+    );
+    expect(eventText(ev("admin_revoked", { username: "anna", byUser: "jan" }), ctx).text).toBe(
+      "anna is no longer a server administrator (by jan)",
+    );
     expect(eventText(ev("pin_locked", { profile: "Kids", device: "Tv" }), ctx).text).toBe(
       "Too many wrong PINs for Kids on Tv: locked for a while",
     );
@@ -133,7 +137,7 @@ describe("relativeTime", () => {
 });
 
 describe("eventsOf", () => {
-  const e = ev("admin_added", { username: "anna" });
+  const e = ev("admin_granted", { username: "anna" });
 
   it("reads a plain list", () => {
     expect(eventsOf([e])).toEqual({ events: [e], now: undefined });

@@ -105,7 +105,8 @@ func (a *API) pathProfile(w http.ResponseWriter, r *http.Request) (int64, bool) 
 
 // pathUser returns the user {id} of the path when it is a user of the
 // caller's household who may not manage it: 404 not_found otherwise, 403
-// user_is_manager for a managing user (the caller too).
+// user_is_admin for a server administrator, 403 user_is_manager for a
+// managing user (the caller too).
 func (a *API) pathUser(w http.ResponseWriter, r *http.Request) (users.User, bool) {
 	id, ok := pathID(w, r, "id")
 	if !ok {
@@ -118,6 +119,9 @@ func (a *API) pathUser(w http.ResponseWriter, r *http.Request) (users.User, bool
 		return users.User{}, false
 	case err != nil:
 		a.internal(w, err)
+		return users.User{}, false
+	case u.IsAdmin:
+		writeError(w, http.StatusForbidden, apierr.CodeUserIsAdmin, "the user is a server administrator; only another server administrator changes them")
 		return users.User{}, false
 	case u.CanManage:
 		writeError(w, http.StatusForbidden, apierr.CodeUserIsManager, "the user may manage the household; only the server admin changes them")
