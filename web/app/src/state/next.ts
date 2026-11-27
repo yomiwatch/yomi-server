@@ -37,11 +37,10 @@ export function nextOf(path: string): string | null {
   return safeNext(new URLSearchParams(path.slice(q).split("#")[0]).get("next"));
 }
 
-/**
- * The router destination for a safe next: a /web/ path with the base taken off,
- * an /admin/ path as it is (the caller opens it with a full page load).
- */
-export function nextDestination(next: string): string {
-  if (next.startsWith(BASE + "/")) return next.slice(BASE.length);
-  return next;
+/** Where a safe next leads: a route of this app (base taken off) or another page that needs a full page load. */
+export type Destination = { app: "web"; to: string } | { app: "admin"; to: string };
+
+export function nextDestination(next: string): Destination {
+  if (next.startsWith(BASE + "/")) return { app: "web", to: next.slice(BASE.length) };
+  return { app: "admin", to: next };
 }

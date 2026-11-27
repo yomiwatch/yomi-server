@@ -45,7 +45,7 @@ export const noProfilePath = (pathname: string): boolean => isAccount(pathname) 
  * The page a visitor could not see yet (signed out, or no profile chosen) is
  * remembered in `store` and returned once when the status is `ready`.
  */
-export function guardTarget(status: Status, path: string, store: KeyValueStore = tabStore): string | undefined {
+export function guardTarget(status: Status, path: string, store: KeyValueStore = tabStore): string | { assign: string } | undefined {
   const pathname = path.split(/[?#]/)[0];
   if (status === "loading" || status === "error") return undefined;
   if (status === "signedOut") {
@@ -54,11 +54,19 @@ export function guardTarget(status: Status, path: string, store: KeyValueStore =
     return SIGN_IN;
   }
   // signed in from here on
-  if (status === "mustChange") return pathname === NEW_PASSWORD ? undefined : NEW_PASSWORD;
+  if (status === "mustChange") {
+    if (pathname === NEW_PASSWORD) return undefined;
+    // Keep the page the user was heading for (an admin sent here from the admin app).
+    const next = nextOf(path);
+    return next ? `${NEW_PASSWORD}?next=${encodeURIComponent(next)}` : NEW_PASSWORD;
+  }
   if (pathname === NEW_PASSWORD || pathname === SIGN_IN) {
     // A page the visitor was sent here from (?next=): /admin/… is a full page load, /web/… a route.
     const next = nextOf(path);
-    if (next) return nextDestination(next);
+    if (next) {
+      const d = nextDestination(next);
+      return d.app === "admin" ? { assign: d.to } : d.to;
+    }
     if (pathname === NEW_PASSWORD) return status === "ready" ? "/" : PROFILES;
   }
   if (pathname === SIGN_IN || pathname === PROFILES) {
@@ -94,7 +102,7 @@ function Guard(props: RouteSectionProps): JSX.Element {
   createEffect(() => {
     const to = target();
     if (to === undefined) return;
-    if (to.startsWith("/admin/")) nav.assign(to);
+    if (typeof to === "object") nav.assign(to.assign);
     else navigate(to, { replace: true });
   });
 

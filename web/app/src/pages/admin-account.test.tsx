@@ -19,6 +19,14 @@ describe("guard", () => {
     expect(guardTarget("mustChange", "/", store)).toBe("/new-password");
     expect(guardTarget("mustChange", "/account/devices", store)).toBe("/new-password");
     expect(guardTarget("mustChange", "/new-password?next=/admin/", store)).toBeUndefined();
+    expect(guardTarget("mustChange", "/login?next=/admin/users", store)).toBe("/new-password?next=%2Fadmin%2Fusers");
+    expect(guardTarget("mustChange", "/login?next=//evil.example/", store)).toBe("/new-password");
+  });
+
+  it("keeps /web/admin/x as a route of this app, not a full page load", () => {
+    const store = { get: () => null, set: () => {}, remove: () => {} };
+    expect(guardTarget("ready", "/login?next=/web/admin/x", store)).toBe("/admin/x");
+    expect(guardTarget("ready", "/login?next=/admin/x", store)).toEqual({ assign: "/admin/x" });
   });
 
   it("renders /new-password for a must-change user without calling the TV server", async () => {
@@ -64,6 +72,19 @@ describe("NewPassword", () => {
 });
 
 describe("sign-in with next", () => {
+  it("carries next through to /new-password for a must-change user", async () => {
+    mountApp("/login?next=/admin/", () => undefined, { ...stored, mustChangePassword: true });
+    await screen.findByRole("heading", { name: "Choose a new password" });
+    expect(window.location.search).toBe("?next=%2Fadmin%2F");
+  });
+
+  it("offers sign-out on the new-password page", async () => {
+    const calls = mountApp("/new-password", () => undefined, { ...stored, mustChangePassword: true });
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Sign out" }));
+    await waitFor(() => expect(calls.some((c) => c.path === "/api/v1/web/logout")).toBe(true));
+    await waitFor(() => expect(window.location.pathname).toBe("/web/login"));
+  });
+
   it("opens an /admin/ next after signing in", async () => {
     const assign = vi.spyOn(next.nav, "assign").mockImplementation(() => {});
     mountApp("/login?next=/admin/users", () => undefined, { signedOut: true, isAdmin: true });

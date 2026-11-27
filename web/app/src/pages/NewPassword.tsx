@@ -86,6 +86,11 @@ export default function NewPassword(): JSX.Element {
             {t("password.save")}
           </Button>
         </form>
+        <div class="aside">
+          <Button variant="outline" onClick={() => void session.signOut()}>
+            {t("common.signOut")}
+          </Button>
+        </div>
       </main>
     </div>
   );
