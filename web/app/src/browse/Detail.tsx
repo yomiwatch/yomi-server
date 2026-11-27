@@ -1,16 +1,18 @@
 // A movie or series. An episode or season id shows its series (as on the TV),
 // with that episode's season open.
 import { A, useNavigate, useParams } from "@solidjs/router";
-import { createMemo, createSignal, For, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, Show, type JSX } from "solid-js";
 import { ApiError } from "@core/api/errors";
 import { backdropPath, displayTitle, minutesLeft, resumeAt } from "@core/api/items";
 import { imageUrl } from "@core/api/images";
 import type { TvApi } from "@core/api/tv";
-import type { Detail, Item } from "@core/api/types";
+import type { Detail, Item, VideoInfo } from "@core/api/types";
+import { chooseTracks, rememberedTracks, rememberTracks } from "@core/player/tracks";
 import { errorText, t } from "../i18n";
 import { useSession } from "../state/session";
 import { ErrorText, failureText } from "../ui/ErrorText";
 import { Spinner } from "../ui/Spinner";
+import { TrackMenu } from "../player/TrackMenu";
 import { createLoad, playHref } from "./load";
 import { LoadError } from "./LoadError";
 
@@ -89,6 +91,18 @@ function durationText(durationS: number): string {
   return h > 0 ? t("detail.hoursMinutes", { h, m: total % 60 }) : t("detail.minutes", { m: total });
 }
 
+/** The quality badges of a file: "4K" or "HD", and the HDR format. */
+export function qualityBadges(video: VideoInfo | undefined): string[] {
+  if (!video) return [];
+  const out: string[] = [];
+  if (video.width >= 3800 || video.height >= 2100) out.push("4K");
+  else if (video.height >= 720) out.push("HD");
+  if (video.hdr === "hdr10") out.push("HDR10");
+  else if (video.hdr === "hlg") out.push("HLG");
+  else if (video.hdr === "dv" || video.hdr === "dv-hdr10") out.push("Dolby Vision");
+  return out;
+}
+
 function PlayIcon(): JSX.Element {
   return (
     <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
@@ -118,6 +132,8 @@ function Title(props: { data: Loaded }): JSX.Element {
   } else if (item.durationS) {
     meta.push(durationText(item.durationS));
   }
+  const badges = qualityBadges(item.video);
+  const ageBadge = item.rating !== undefined ? item.ratingLabel || String(item.rating) : undefined;
 
   const next = item.nextEpisode;
   const [actionError, setActionError] = createSignal<string | null>(null);
@@ -195,9 +211,7 @@ function Title(props: { data: Loaded }): JSX.Element {
   return (
     <article class="detail">
       <section class="banner banner-detail" aria-label={title}>
-        <Show when={backdrop}>
-          {(s) => <img class="banner-bg" src={s()} alt="" fetchpriority="high" decoding="async" />}
-        </Show>
+        <Show when={backdrop}>{(s) => <img class="banner-bg" src={s()} alt="" fetchpriority="high" decoding="async" />}</Show>
         <div class="banner-shade" />
         <div class="banner-body">
           <Show when={logo} fallback={<h1 class="banner-title">{title}</h1>}>
@@ -218,6 +232,14 @@ function Title(props: { data: Loaded }): JSX.Element {
                 </>
               )}
             </For>
+            <For each={badges}>{(b) => <span class="meta-badge">{b}</span>}</For>
+            <Show when={ageBadge}>
+              {(a) => (
+                <span class="meta-badge" aria-label={t("detail.ageBadge", { label: a() })}>
+                  {a()}
+                </span>
+              )}
+            </Show>
           </p>
           <Show when={item.overview}>{(o) => <p class="banner-overview">{o()}</p>}</Show>
           <div class="banner-actions">
@@ -253,6 +275,9 @@ function Title(props: { data: Loaded }): JSX.Element {
                 )}
               </Show>
             </Show>
+            <Show when={isSeries ? next?.id : item.audio?.length || item.subtitles?.length ? item.id : undefined}>
+              {(id) => <TracksButton itemId={id()} detail={isSeries ? undefined : item} />}
+            </Show>
             <button
               type="button"
               class="btn btn-glass btn-icon"
@@ -282,10 +307,7 @@ function Title(props: { data: Loaded }): JSX.Element {
           <Show when={bySeason.length > 0}>
             <SeasonTabs seasons={bySeason} selected={seasonId()} onSelect={setSeasonId} />
           </Show>
-          <Show
-            when={episodes.error() === undefined}
-            fallback={<LoadError error={episodes.error()} retry={episodes.retry} />}
-          >
+          <Show when={episodes.error() === undefined} fallback={<LoadError error={episodes.error()} retry={episodes.retry} />}>
             <Show when={episodes.data()} fallback={<Spinner />}>
               {(list) => (
                 <Show when={list().length > 0} fallback={<p class="empty">{t("detail.noEpisodes")}</p>}>
@@ -293,7 +315,14 @@ function Title(props: { data: Loaded }): JSX.Element {
                     <For each={list()}>
                       {(ep) => (
                         <li>
-                          <A class="episode" href={playHref(ep, resumeAt(ep.progress))}>
+                          <A
+                            class="episode"
+                            classList={{
+                              "episode-watched": !!ep.progress?.watched,
+                              "episode-current": resumeAt(ep.progress) > 0 && !ep.progress?.watched,
+                            }}
+                            href={playHref(ep, resumeAt(ep.progress))}
+                          >
                             <span class="episode-image">
                               <Show when={imageUrl(tv, ep.images.still || ep.images.backdrop, 640)}>
                                 {(s) => <img src={s()} alt="" loading="lazy" decoding="async" />}
@@ -307,24 +336,43 @@ function Title(props: { data: Loaded }): JSX.Element {
                                 />
                               </Show>
                               <Show when={ep.progress?.watched}>
-                                <span class="badge">{t("detail.watched")}</span>
+                                <span class="badge">
+                                  <svg
+                                    width="14"
+                                    height="14"
+                                    viewBox="0 0 24 24"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    stroke-width="2.5"
+                                    aria-hidden="true"
+                                  >
+                                    <path d="M5 12l5 5 9-10" />
+                                  </svg>
+                                  {t("detail.watched")}
+                                </span>
                               </Show>
                             </span>
-                            <span class="episode-title">
-                              {ep.episode !== undefined ? `${ep.episode}. ` : ""}
-                              {epTitle(ep)}
-                            </span>
-                            <span class="episode-info">
-                              <Show
-                                when={resumeAt(ep.progress) > 0}
-                                fallback={
-                                  ep.progress && ep.progress.durationS > 0
-                                    ? t("detail.minutes", { m: Math.round(ep.progress.durationS / 60) })
-                                    : ""
-                                }
-                              >
-                                {t("detail.minLeft", { min: minutesLeft(ep.progress!) })}
-                              </Show>
+                            <span class="episode-text">
+                              <span class="episode-title">
+                                {ep.episode !== undefined ? `${ep.episode}. ` : ""}
+                                {epTitle(ep)}
+                              </span>
+                              <span class="episode-info">
+                                <Show
+                                  when={resumeAt(ep.progress) > 0}
+                                  fallback={
+                                    ep.progress && ep.progress.durationS > 0
+                                      ? t("detail.minutes", {
+                                          m: Math.round(ep.progress.durationS / 60),
+                                        })
+                                      : ""
+                                  }
+                                >
+                                  {t("detail.minLeft", {
+                                    min: minutesLeft(ep.progress!),
+                                  })}
+                                </Show>
+                              </span>
                             </span>
                           </A>
                         </li>
@@ -372,6 +420,105 @@ function SeasonTabs(props: { seasons: Item[]; selected: number | undefined; onSe
           </button>
         )}
       </For>
+    </div>
+  );
+}
+
+/**
+ * "Audio & subtitles" before playing: the tracks of the movie, or of the series' next episode
+ * (loaded on first open). A choice is remembered per profile by language, as in the player, so
+ * the player starts with it.
+ */
+function TracksButton(props: { itemId: number; detail?: Detail }): JSX.Element {
+  const session = useSession();
+  const profileId = session.profile()?.id ?? 0;
+  const [open, setOpen] = createSignal(false);
+  const [detail, setDetail] = createSignal<Detail | undefined>(props.detail);
+  const [remembered, setRemembered] = createSignal(rememberedTracks(profileId));
+  const id = createUniqueId();
+  let root: HTMLDivElement | undefined;
+  let button: HTMLButtonElement | undefined;
+
+  async function toggle() {
+    if (open()) {
+      setOpen(false);
+      return;
+    }
+    if (!detail()) {
+      try {
+        setDetail(await session.tv.item(props.itemId));
+      } catch (e) {
+        session.handleAuthError(e);
+        return;
+      }
+    }
+    setOpen(true);
+  }
+
+  createEffect(() => {
+    if (!open()) return;
+    const outside = (e: Event) => {
+      if (root && !root.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", outside);
+    onCleanup(() => document.removeEventListener("pointerdown", outside));
+  });
+
+  const choice = () => {
+    const d = detail();
+    return d ? chooseTracks(d, remembered()) : { audioIndex: null, subtitleIndex: null };
+  };
+  // Without a remembered audio language the server plays the file's default track.
+  const audioIndex = () =>
+    choice().audioIndex ?? detail()?.audio?.find((a) => a.default)?.index ?? detail()?.audio?.[0]?.index ?? null;
+  const subtitleIndex = () => (remembered().subtitleLang === "off" ? null : choice().subtitleIndex);
+
+  function remember(audio: number | null, sub: number | null) {
+    const d = detail();
+    const next = {
+      audioLang: d?.audio?.find((a) => a.index === audio)?.language,
+      subtitleLang: sub === null ? "off" : d?.subtitles?.find((s) => s.index === sub)?.language,
+    };
+    rememberTracks(profileId, next);
+    setRemembered(rememberedTracks(profileId));
+  }
+
+  return (
+    <div
+      class="detail-tracks"
+      ref={root}
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && open()) {
+          setOpen(false);
+          button?.focus();
+        }
+      }}
+    >
+      <button
+        type="button"
+        class="btn btn-glass"
+        ref={button}
+        aria-expanded={open()}
+        aria-controls={id}
+        onClick={() => void toggle()}
+      >
+        {t("player.audioSubtitles")}
+      </button>
+      <Show when={open() && detail()}>
+        {(d) => (
+          <div id={id}>
+            <TrackMenu
+              audio={d().audio ?? []}
+              subtitles={d().subtitles ?? []}
+              audioIndex={audioIndex()}
+              subtitleIndex={subtitleIndex()}
+              onAudio={(a) => remember(a, subtitleIndex())}
+              onSubtitle={(s) => remember(audioIndex(), s)}
+              quality={null}
+            />
+          </div>
+        )}
+      </Show>
     </div>
   );
 }

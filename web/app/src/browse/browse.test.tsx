@@ -15,7 +15,7 @@ const episode = (id: number, season: number, n: number, over: Partial<Item> = {}
 describe("home", () => {
   it("sends the profile token", async () => {
     const calls = mountApp("/", (c) => (c.path === "/api/v1/home" ? { continueWatching: [], recentlyAdded: [item(1)] } : undefined));
-    await screen.findByRole("link", { name: "Title 1" });
+    await screen.findByRole("link", { name: /^Title 1 / });
     expect(calls.find((c) => c.path === "/api/v1/home")?.authorization).toBe("Bearer ys_1");
   });
 
@@ -45,7 +45,7 @@ describe("home", () => {
 describe("films", () => {
   it("asks for the first 60 recent movies", async () => {
     const calls = mountApp("/movies", (c) => (c.path.startsWith("/api/v1/items?") ? { total: 1, items: [item(3)] } : undefined));
-    await screen.findByRole("link", { name: "Title 3" });
+    await screen.findByRole("link", { name: /^Title 3 / });
     expect(calls.some((c) => c.path === "/api/v1/items?kind=movie&filter=all&sort=recent&offset=0&limit=60")).toBe(true);
   });
 });
@@ -137,5 +137,57 @@ describe("detail", () => {
     const link = await screen.findByRole("link", { name: "Continue watching" });
     expect(link.getAttribute("href")).toBe("/web/watch/4?t=90");
     expect(screen.getByRole("link", { name: "Play from start" }).getAttribute("href")).toBe("/web/watch/4?t=0");
+  });
+
+  it("shows quality and age badges in the meta line", async () => {
+    mountApp("/title/4", (c) =>
+      c.path === "/api/v1/items/4"
+        ? { ...item(4, { year: 2026 }), durationS: 3600, video: { width: 3840, height: 2160, hdr: "hdr10" }, rating: 13, ratingLabel: "PG-13" }
+        : undefined,
+    );
+    await screen.findByRole("link", { name: "Play" });
+    const badges = [...document.querySelectorAll(".meta-badge")].map((b) => b.textContent);
+    expect(badges).toEqual(["4K", "HDR10", "PG-13"]);
+  });
+
+  it("chooses audio and subtitles before playing, remembered for the player", async () => {
+    const user = userEvent.setup();
+    localStorage.clear();
+    const next: Detail = {
+      ...episode(23, 2, 3),
+      audio: [
+        { index: 1, codec: "aac", language: "eng", channels: 2, default: true },
+        { index: 2, codec: "aac", language: "nld", channels: 6, default: false },
+      ],
+      subtitles: [{ index: 3, codec: "subrip", language: "nld", image: false, default: false, forced: false }],
+    };
+    const calls = mountApp("/title/9", server((c) => (c.path === "/api/v1/items/23" ? next : undefined)));
+    const button = await screen.findByRole("button", { name: "Audio & subtitles" });
+    await user.click(button);
+    expect(calls.some((c) => c.path === "/api/v1/items/23")).toBe(true);
+    const menu = await screen.findByRole("group", { name: "Audio & subtitles" });
+    expect(within(menu).getByRole("button", { name: /English/, pressed: true })).toBeTruthy();
+    await user.click(within(menu).getByRole("button", { name: /Dutch 5\.1/ }));
+    await user.click(within(menu).getAllByRole("button", { name: /^Dutch$/ })[0]);
+    expect(within(menu).getByRole("button", { name: /Dutch 5\.1/, pressed: true })).toBeTruthy();
+    expect(JSON.parse(localStorage.getItem(`yomi.tracks.${anna.id}`) ?? "{}")).toEqual({ audioLang: "nld", subtitleLang: "nld" });
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("group", { name: "Audio & subtitles" })).toBeNull();
+  });
+
+  it("marks watched episodes and the one in progress", async () => {
+    mountApp("/title/9", server());
+    const list = await screen.findByRole("list", { name: "Episodes" });
+    const [current, other] = within(list).getAllByRole("link");
+    expect(current.classList.contains("episode-current")).toBe(true);
+    expect(other.classList.contains("episode-current")).toBe(false);
+  });
+});
+
+describe("poster card", () => {
+  it("shows the kind and year under the poster", async () => {
+    mountApp("/", (c) => (c.path === "/api/v1/home" ? { continueWatching: [], recentlyAdded: [item(5, { year: 2026 })] } : undefined));
+    const card = await screen.findByRole("link", { name: "Title 5 Movie · 2026" });
+    expect(card.querySelector(".poster-caption")?.textContent).toBe("Movie · 2026");
   });
 });

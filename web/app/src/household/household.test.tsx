@@ -69,11 +69,15 @@ describe("household", () => {
     expect((await rowOf("Kees")).textContent).toContain("PIN · up to age 12");
     const self = await rowOf("family");
     expect(self.textContent).toContain("Household · you");
-    expect(self.textContent).toContain("Manage household");
+    expect(self.textContent).toContain("May manage");
     expect((await rowOf("mom")).textContent).toContain("Household · manages the household");
     expect((await rowOf("grandpa")).textContent).toContain("Profile Grandma");
     expect((await rowOf("aunt")).textContent).toContain("Household");
-    expect((await rowOf("Cousin Piet")).textContent).toContain("Profile Kees · invitation sent");
+    // Open invitations sit in the users list, marked as sent.
+    const piet = await rowOf("Cousin Piet");
+    expect(piet.closest("ul")).toBe(self.closest("ul"));
+    expect(piet.textContent).toContain("Profile Kees");
+    expect(piet.textContent).toContain("Invitation sent");
   });
 
   it("opens for a server admin without the manage right and offers no actions on a server admin", async () => {
@@ -140,7 +144,7 @@ describe("household", () => {
     await user.click(await screen.findByRole("button", { name: "Edit aunt" }));
     const dialog = await screen.findByRole("dialog");
     await user.click(within(dialog).getByRole("radio", { name: "One profile" }));
-    await user.click(within(dialog).getByRole("radio", { name: "Kees" }));
+    await user.selectOptions(within(dialog).getByRole("combobox", { name: "Profile" }), "Kees");
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(s.calls.find((c) => c.method === "PUT")?.body).toEqual({ profileId: 4 }));
     expect(s.calls.find((c) => c.method === "PUT")?.path).toBe("/api/v1/web/household/users/11");
@@ -181,7 +185,7 @@ describe("household", () => {
     const row = await rowOf("mom");
     expect(within(row).queryAllByRole("button")).toHaveLength(0);
     expect(within(row).queryAllByRole("link")).toHaveLength(0);
-    expect(within(row).getByText("Manage household")).toBeTruthy();
+    expect(within(row).getByText("May manage")).toBeTruthy();
   });
 
   it("self row links to the password page", async () => {
@@ -202,7 +206,7 @@ describe("household", () => {
     expect(within(dialog).getByText(/A new household can only be made by the server's administrator/)).toBeTruthy();
     await user.type(within(dialog).getByLabelText("Who is it for?"), "Grandma");
     await user.click(within(dialog).getByRole("radio", { name: /One profile/ }));
-    await user.click(within(dialog).getByRole("radio", { name: "Kees" }));
+    await user.selectOptions(within(dialog).getByRole("combobox", { name: "Profile" }), "Kees");
     await user.click(within(dialog).getByRole("button", { name: "Create link" }));
     expect(await screen.findByDisplayValue(url)).toBeTruthy();
     expect(s.calls.find((c) => c.method === "POST")?.body).toEqual({ label: "Grandma", profileId: 4 });

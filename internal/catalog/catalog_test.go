@@ -468,3 +468,44 @@ func TestSeriesWithoutPlayableEpisodesHidden(t *testing.T) {
 		}
 	}
 }
+
+func TestDetailVideoAndRating(t *testing.T) {
+	c, s := newSeed(t)
+	ctx := t.Context()
+	pid := s.profile("Anna")
+	m := s.item("movie", 0, "Big", nil, nil)
+	s.file(m, "/media/movies/Big.mkv", probe4K, "")
+	s.rate(m, 12)
+	d, err := c.Detail(ctx, pid, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Video == nil || d.Video.Width != 3840 || d.Video.Height != 2160 {
+		t.Fatalf("video = %+v", d.Video)
+	}
+	if d.Rating == nil || *d.Rating != 12 {
+		t.Fatalf("rating = %v", d.Rating)
+	}
+
+	series, eps := s.series("Show", 2)
+	s.rate(series, 16)
+	d, err = c.Detail(ctx, pid, series)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Video == nil || d.Video.Height != 1080 || d.Rating == nil || *d.Rating != 16 {
+		t.Fatalf("series video %+v, rating %v", d.Video, d.Rating)
+	}
+	ep, err := c.Detail(ctx, pid, eps[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ep.Rating == nil || *ep.Rating != 16 {
+		t.Fatalf("episode rating = %v, want the series'", ep.Rating)
+	}
+
+	plain := s.movie("Plain")
+	if d, _ := c.Detail(ctx, pid, plain); d.Rating != nil {
+		t.Fatalf("unrated movie rating = %v", *d.Rating)
+	}
+}

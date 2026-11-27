@@ -124,10 +124,24 @@ type SubtitleTrack struct {
 	Forced   bool   `json:"forced"`
 }
 
+// VideoInfo is the picture of the file that is played: its size and HDR
+// format ("", "hdr10", "hlg", "dv", "dv-hdr10"), for the quality badges.
+type VideoInfo struct {
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
+	HDR    string `json:"hdr,omitempty"`
+}
+
 // Detail is an item's detail page.
 type Detail struct {
 	Item
-	DurationS   float64         `json:"durationS,omitempty"`
+	DurationS float64 `json:"durationS,omitempty"`
+	// Video: of the played file for a movie or episode, of the next
+	// episode's file for a series; absent without a usable file.
+	Video *VideoInfo `json:"video,omitempty"`
+	// Rating: the effective age rating (manual override, else TMDB) of the
+	// item's root (the series for a season or episode); absent when unknown.
+	Rating      *int            `json:"rating,omitempty"`
 	Audio       []AudioTrack    `json:"audio,omitempty"`
 	Subtitles   []SubtitleTrack `json:"subtitles,omitempty"`
 	Seasons     []Item          `json:"seasons,omitempty"`
@@ -421,6 +435,7 @@ func (c *Catalog) Detail(ctx context.Context, profileID, id int64) (Detail, erro
 		if err == nil && f.Problem == "" {
 			d.DurationS = f.Info.DurationS
 			d.Audio, d.Subtitles = tracks(f.Info)
+			d.Video = videoInfo(f.Info)
 		}
 		if d.Kind == "episode" {
 			eps, err := c.seriesEpisodes(ctx, profileID, d.SeriesID)
@@ -448,13 +463,59 @@ func (c *Catalog) Detail(ctx context.Context, profileID, id int64) (Detail, erro
 		} else {
 			d.NextEpisode = nextEpisode(eps)
 		}
+		if d.NextEpisode != nil {
+			f, err := c.PlayableFile(ctx, d.NextEpisode.ID)
+			if err != nil && !errors.Is(err, ErrNotFound) {
+				return Detail{}, err
+			}
+			if err == nil && f.Problem == "" {
+				d.Video = videoInfo(f.Info)
+			}
+		}
 	case "season":
 		if d.Episodes, err = c.query(ctx, profileID,
 			`WHERE i.parent_id = ? AND i.kind = 'episode' AND `+playableCond+episodeOrder, id); err != nil {
 			return Detail{}, err
 		}
 	}
+	if d.Rating, err = c.rootRating(ctx, d.Item); err != nil {
+		return Detail{}, err
+	}
 	return d, nil
+}
+
+// rootRating returns the effective rating (override, else TMDB) of its
+// root: the item itself for a movie or series, the series for a season or
+// episode. Nil when unknown.
+func (c *Catalog) rootRating(ctx context.Context, it Item) (*int, error) {
+	root := it.ID
+	switch it.Kind {
+	case "season":
+		root = it.ParentID
+	case "episode":
+		root = it.SeriesID
+		if root == 0 {
+			root = it.ParentID
+		}
+	}
+	var r sql.NullInt64
+	err := c.rd.QueryRowContext(ctx, `SELECT COALESCE(rating_override, rating) FROM items WHERE id = ?`, root).Scan(&r)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && !r.Valid) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read rating: %w", err)
+	}
+	n := int(r.Int64)
+	return &n, nil
+}
+
+// videoInfo is the picture of info, or nil when it has no size.
+func videoInfo(info probe.Info) *VideoInfo {
+	if info.Video.Width == 0 || info.Video.Height == 0 {
+		return nil
+	}
+	return &VideoInfo{Width: info.Video.Width, Height: info.Video.Height, HDR: info.Video.HDR}
 }
 
 func (c *Catalog) continueWatching(ctx context.Context, profileID int64) ([]Item, error) {

@@ -112,7 +112,7 @@ export default function Invitation(): JSX.Element {
                   </p>
                 </header>
                 <div class="who">
-                  <Avatar name={inv().profile?.name ?? inv().household?.name ?? inv().newHouseholdName} color={inv().profile?.color ?? "amber"} size="m" />
+                  <Avatar name={inv().profile?.name ?? inv().household?.name ?? inv().newHouseholdName} color={inv().profile?.color ?? "amber"} size="s" />
                   <div class="who-text">
                     <span class="who-name">
                       {inv().profile ? t("invite.profile", { name: inv().profile!.name }) : t("invite.wholeHousehold")}

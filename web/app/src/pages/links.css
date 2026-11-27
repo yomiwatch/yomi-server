@@ -1,3 +1,81 @@
+/* The pages before the shell: sign-in, new password, the invitation and password link
+   pages, and "Who's watching?" with its PIN page (pages/*). They override ui.css here. */
+
+/* Sign-in and link pages: wordmark with the server's name beside it, behind a 1×28 line. */
+.brand-row {
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 16px;
+}
+.brand-divider {
+  width: 1px;
+  height: 28px;
+  background: var(--line);
+  flex: none;
+}
+.brand-row .brand-server {
+  font-size: 16px;
+}
+
+/* The backdrop of the design: a dimmed picture under a radial fade to the background.
+   A signed-out visitor may not see the library's images and we ship no stock photos, so
+   the picture is an abstract warm glow drawn in CSS. Desktop only: on a phone the card
+   has no background of its own. */
+@media (min-width: 768px) {
+  .signin {
+    position: relative;
+    overflow: hidden;
+    isolation: isolate;
+  }
+  .signin::before,
+  .signin::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+  }
+  .signin::before {
+    opacity: 0.35;
+    background:
+      radial-gradient(ellipse 55% 45% at 22% 30%, #f2b544 0%, transparent 70%),
+      radial-gradient(ellipse 50% 55% at 80% 70%, #8fb3f0 0%, transparent 70%),
+      radial-gradient(ellipse 40% 40% at 65% 20%, #c3a8f0 0%, transparent 70%),
+      radial-gradient(ellipse 45% 35% at 30% 85%, #f29b7e 0%, transparent 70%),
+      #15181e;
+  }
+  .link-page::before {
+    opacity: 0.3;
+  }
+  .signin::after {
+    background: radial-gradient(ellipse at center, rgba(11, 13, 16, 0.6) 0%, var(--bg) 75%);
+  }
+}
+
+/* "Who's watching?" and the PIN page: the square mark (36×36) at the top left. */
+.topbar-mark {
+  display: inline-flex;
+  width: 36px;
+  height: 36px;
+}
+.topbar-mark svg {
+  width: 100%;
+  height: 100%;
+}
+@media (min-width: 768px) {
+  .profiles .topbar,
+  .pin .topbar,
+  .profiles .page-foot {
+    padding-left: 40px;
+    padding-right: 40px;
+  }
+  .profiles .profiles-main {
+    gap: 56px;
+    padding: 24px 24px 64px;
+  }
+}
+
 /* Invitation and password link pages */
 .link-card {
   max-width: 460px;
@@ -20,6 +98,11 @@
   border-radius: 12px;
   padding: 14px 16px;
 }
+.who .avatar {
+  width: 44px;
+  height: 44px;
+  font-size: 18px;
+}
 .who-text {
   display: flex;
   flex-direction: column;
@@ -39,6 +122,12 @@
   font-size: 13px;
   line-height: 1.55;
   color: var(--text-secondary);
+}
+.link-foot a {
+  color: var(--accent);
+}
+.link-foot a:hover {
+  color: #ffd27a;
 }
 .link-invalid {
   text-align: left;

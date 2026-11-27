@@ -1,9 +1,10 @@
-// "Whole household" or "One profile" with profile chips: how a user or an
-// invitation is tied to the household. Shared by UserDialog and InviteDialog.
+// "Whole household" or "One profile" as two cards: how a user or an invitation is
+// tied to the household. The chosen card has a yellow border; the profile is
+// picked with a select inside the "One profile" card (choosing a profile there
+// also chooses that card). Shared by UserDialog and InviteDialog.
 import { createUniqueId, For, Show, type JSX } from "solid-js";
 import type { ManagedProfile } from "../api/types";
 import { t } from "../i18n";
-import { Avatar } from "../ui/Avatar";
 
 export interface ProfileChoiceProps {
   householdName: string;
@@ -20,40 +21,58 @@ export interface ProfileChoiceProps {
 
 export function ProfileChoice(props: ProfileChoiceProps): JSX.Element {
   const group = createUniqueId();
+
+  function chooseSingle() {
+    props.onMode(true);
+    // A card with a select always has a profile: the first, until another is picked.
+    if (props.value === null && props.profiles.length > 0) props.onProfile(props.profiles[0].id);
+  }
+
   return (
     <fieldset class="hh-fieldset">
       <legend>{props.legend}</legend>
-      <label class="hh-option">
+      <label class="hh-card" classList={{ selected: !props.single }}>
         <input type="radio" name={`${group}-mode`} checked={!props.single} onChange={() => props.onMode(false)} />
         <span class="hh-option-text">
-          <span>{t("hh.wholeHousehold", { name: props.householdName })}</span>
+          <span class="hh-card-title">{t("hh.wholeHousehold", { name: props.householdName })}</span>
           <Show when={props.hints}>
             <span class="hh-hint">{t("hh.invite.wholeHint")}</span>
           </Show>
         </span>
       </label>
-      <label class="hh-option">
-        <input type="radio" name={`${group}-mode`} checked={props.single} onChange={() => props.onMode(true)} />
-        <span class="hh-option-text">
-          <span>{t("hh.oneProfile")}</span>
-          <Show when={props.hints}>
-            <span class="hh-hint">{t("hh.invite.oneHint")}</span>
+      <div class="hh-card hh-card-profile" classList={{ selected: props.single }}>
+        <label class="hh-card-main">
+          <input type="radio" name={`${group}-mode`} checked={props.single} onChange={chooseSingle} />
+          <span class="hh-option-text">
+            <span class="hh-card-title">{t("hh.oneProfile")}</span>
+            <Show when={props.hints}>
+              <span class="hh-hint">{t("hh.invite.oneHint")}</span>
+            </Show>
+          </span>
+        </label>
+        <select
+          class="input hh-card-select"
+          aria-label={t("hh.profileChoice")}
+          disabled={props.profiles.length === 0}
+          onChange={(e) => {
+            props.onMode(true);
+            props.onProfile(Number(e.currentTarget.value));
+          }}
+        >
+          <Show when={props.value === null}>
+            <option value="" disabled selected>
+              {t("hh.profileChoice")}
+            </option>
           </Show>
-        </span>
-      </label>
-      <Show when={props.single}>
-        <div class="hh-chips" role="radiogroup" aria-label={t("hh.profileChoice")}>
           <For each={props.profiles}>
             {(p) => (
-              <label class="hh-chip" classList={{ selected: props.value === p.id }}>
-                <input type="radio" name={`${group}-profile`} checked={props.value === p.id} onChange={() => props.onProfile(p.id)} />
-                <Avatar name={p.name} color={p.color} size="s" />
-                <span>{p.name}</span>
-              </label>
+              <option value={String(p.id)} selected={props.value === p.id}>
+                {p.name}
+              </option>
             )}
           </For>
-        </div>
-      </Show>
+        </select>
+      </div>
     </fieldset>
   );
 }

@@ -320,3 +320,22 @@ func TestLimitAges(t *testing.T) {
 		t.Fatalf("RatingSystemOf(NL) = %+v, %v", sys, ok)
 	}
 }
+
+func TestRatingLabel(t *testing.T) {
+	for _, c := range []struct {
+		country string
+		age     int
+		want    string
+	}{
+		{"NL", 12, "12"},
+		{"NL", 13, "12"},
+		{"NL", 0, "AL"},
+		{"US", 13, "PG-13"},
+		{"US", 0, "G / TV-Y / TV-G"},
+		{"XX", 12, ""},
+	} {
+		if got := RatingLabel(c.country, c.age); got != c.want {
+			t.Errorf("RatingLabel(%q, %d) = %q, want %q", c.country, c.age, got, c.want)
+		}
+	}
+}

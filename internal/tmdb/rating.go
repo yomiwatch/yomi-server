@@ -135,6 +135,30 @@ func LimitAges(country string) []int {
 	return ages[1 : len(ages)-1]
 }
 
+// RatingLabel returns the label of age in the system of country: the
+// label(s) of that age, else of the nearest lower age that has one (a rating
+// set under another country), joined with " / ". "" for an unsupported
+// country or an age below every level.
+func RatingLabel(country string, age int) string {
+	sys, ok := lookupSystem(country)
+	if !ok {
+		return ""
+	}
+	at := -1
+	for _, l := range sys.Levels {
+		if l.Age <= age && l.Age > at {
+			at = l.Age
+		}
+	}
+	var labels []string
+	for _, l := range sys.Levels {
+		if l.Age == at && !slices.Contains(labels, l.Label) {
+			labels = append(labels, l.Label)
+		}
+	}
+	return strings.Join(labels, " / ")
+}
+
 func lookupSystem(country string) (RatingSystem, bool) {
 	for _, sys := range ratingSystems {
 		if strings.EqualFold(sys.Country, country) {

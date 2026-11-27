@@ -1,5 +1,7 @@
 // The frame around every page of a signed-in profile: desktop top menu, mobile
-// top bar and tab bar, the profile menu.
+// top bar and tab bar, the profile menu. The header lies over the banner of
+// Start and the title page (transparent, with a gradient); ShellHeader is also
+// the header of the account pages.
 import { A, useNavigate } from "@solidjs/router";
 import { createEffect, createSignal, createUniqueId, on, onCleanup, Show, type JSX, type ParentProps } from "solid-js";
 import { t } from "../i18n";
@@ -7,7 +9,7 @@ import { useAppLocation } from "../appPath";
 import { NavLink } from "../ui/NavLink";
 import { useSession } from "../state/session";
 import { Avatar } from "../ui/Avatar";
-import logoUrl from "../brand/yomi-logo.svg";
+import markUrl from "../brand/yomi-mark.svg";
 
 const ICONS = {
   home: "M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z",
@@ -19,13 +21,77 @@ const ICONS = {
 
 const SECTIONS = [
   { href: "/", key: "nav.home", icon: ICONS.home, end: true, desktop: true },
-  { href: "/movies", key: "nav.movies", icon: ICONS.movies, end: false, desktop: true },
-  { href: "/series", key: "nav.series", icon: ICONS.series, end: false, desktop: true },
-  { href: "/search", key: "nav.search", icon: ICONS.search, end: false, desktop: false },
-  { href: "/favorites", key: "nav.favorites", icon: ICONS.favorites, end: false, desktop: true },
+  {
+    href: "/movies",
+    key: "nav.movies",
+    icon: ICONS.movies,
+    end: false,
+    desktop: true,
+  },
+  {
+    href: "/series",
+    key: "nav.series",
+    icon: ICONS.series,
+    end: false,
+    desktop: true,
+  },
+  {
+    href: "/search",
+    key: "nav.search",
+    icon: ICONS.search,
+    end: false,
+    desktop: false,
+  },
+  {
+    href: "/favorites",
+    key: "nav.favorites",
+    icon: ICONS.favorites,
+    end: false,
+    desktop: true,
+  },
 ];
 
 export default function Shell(props: ParentProps): JSX.Element {
+  const session = useSession();
+  const profile = () => session.profile();
+
+  return (
+    <Show when={profile()}>
+      <div class="shell">
+        <ShellHeader />
+        <main class="shell-main" id="main">
+          {props.children}
+        </main>
+        <nav class="shell-tabs" aria-label={t("shell.tabs")}>
+          {SECTIONS.map((s) => (
+            <NavLink href={s.href} end={s.end} class="tab-link">
+              <svg
+                width="24"
+                height="24"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                aria-hidden="true"
+              >
+                <path d={s.icon} />
+              </svg>
+              <span>{t(s.key)}</span>
+            </NavLink>
+          ))}
+        </nav>
+      </div>
+    </Show>
+  );
+}
+
+/**
+ * The top bar: mark, menu, search field and profile menu (desktop), mark and
+ * profile link (phone). Without a chosen profile (an account page before the
+ * profile choice) it shows the mark and the menu only. `inFlow` keeps it in
+ * the page instead of over the banner (the account pages).
+ */
+export function ShellHeader(props: { inFlow?: boolean }): JSX.Element {
   const session = useSession();
   const location = useAppLocation();
   const navigate = useNavigate();
@@ -35,23 +101,33 @@ export default function Shell(props: ParentProps): JSX.Element {
   const onSearchPage = () => location.pathname === "/search";
   const term = () => (onSearchPage() ? (new URLSearchParams(location.search).get("q") ?? "") : "");
   function search(value: string) {
-    navigate(value ? `/search?q=${encodeURIComponent(value)}` : "/search", { replace: onSearchPage() });
+    navigate(value ? `/search?q=${encodeURIComponent(value)}` : "/search", {
+      replace: onSearchPage(),
+    });
   }
 
   return (
-    <Show when={profile()}>
-      {(p) => (
-        <div class="shell">
-          <header class="shell-top">
-            <A class="shell-brand" href="/" aria-label="Yomi">
-              <img class="logo logo-shell" src={logoUrl} alt="" />
-            </A>
-            <nav class="shell-menu" aria-label={t("shell.menu")}>
-              <DesktopLinks />
-            </nav>
+    <header class="shell-top" classList={{ "shell-top-flow": props.inFlow }}>
+      <A class="shell-brand" href="/" aria-label={t("account.brand")}>
+        <img class="shell-mark" src={markUrl} alt="" />
+      </A>
+      <nav class="shell-menu" aria-label={t("shell.menu")}>
+        <DesktopLinks />
+      </nav>
+      <Show when={profile()}>
+        {(p) => (
+          <>
             <div class="shell-tools">
               <label class="shell-search">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <svg
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  aria-hidden="true"
+                >
                   <path d={ICONS.search} />
                 </svg>
                 <input
@@ -68,23 +144,10 @@ export default function Shell(props: ParentProps): JSX.Element {
             <A class="shell-profile-link" href="/account" aria-label={t("shell.profileLink", { name: p().name })}>
               <Avatar name={p().name} color={p().color} size="s" />
             </A>
-          </header>
-          <main class="shell-main" id="main">
-            {props.children}
-          </main>
-          <nav class="shell-tabs" aria-label={t("shell.tabs")}>
-            {SECTIONS.map((s) => (
-              <NavLink href={s.href} end={s.end} class="tab-link">
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                  <path d={s.icon} />
-                </svg>
-                <span>{t(s.key)}</span>
-              </NavLink>
-            ))}
-          </nav>
-        </div>
-      )}
-    </Show>
+          </>
+        )}
+      </Show>
+    </header>
   );
 }
 
@@ -110,7 +173,13 @@ function ProfileMenu(props: { name: string; color: string }): JSX.Element {
   let root: HTMLDivElement | undefined;
   let button: HTMLButtonElement | undefined;
 
-  createEffect(on(() => location.pathname, () => setOpen(false), { defer: true }));
+  createEffect(
+    on(
+      () => location.pathname,
+      () => setOpen(false),
+      { defer: true },
+    ),
+  );
   createEffect(() => {
     if (!open()) return;
     const outside = (e: Event) => {

@@ -49,7 +49,7 @@ export function InviteDialog(props: InviteDialogProps): JSX.Element {
       <Show
         when={made()}
         fallback={
-          <form class="form hh-form" onSubmit={(e) => void make(e)}>
+          <form class="form hh-form hh-invite" onSubmit={(e) => void make(e)}>
             <p class="dialog-message">{t("hh.invite.lead")}</p>
             <Field
               label={t("hh.invite.who")}

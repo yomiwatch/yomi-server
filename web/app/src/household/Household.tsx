@@ -68,7 +68,7 @@ function HouseholdPage(): JSX.Element {
 
   function invitationLine(i: ManagedInvitation, h: ManagedHousehold): string {
     const p = i.profileId === null ? undefined : h.profiles.find((x) => x.id === i.profileId);
-    return t("hh.invitationSent", { binding: p ? t("hh.bindProfile", { name: p.name }) : t("hh.bindHousehold") });
+    return p ? t("hh.bindProfile", { name: p.name }) : t("hh.bindHousehold");
   }
 
   async function reshare(i: ManagedInvitation) {
@@ -113,12 +113,12 @@ function HouseholdPage(): JSX.Element {
                 <For each={h().profiles}>
                   {(p) => (
                     <li class="hh-row">
-                      <Avatar name={p.name} color={p.color} size="m" />
+                      <Avatar name={p.name} color={p.color} size="s" />
                       <div class="hh-text">
                         <span class="hh-name">{p.name}</span>
                         <span class="hh-info">{profileInfo(p)}</span>
                       </div>
-                      <Button variant="outline" aria-label={t("hh.editNamed", { name: p.name })} onClick={() => setDialog({ kind: "profile", profile: p })}>
+                      <Button variant="quiet" class="hh-act" aria-label={t("hh.editNamed", { name: p.name })} onClick={() => setDialog({ kind: "profile", profile: p })}>
                         {t("hh.edit")}
                       </Button>
                     </li>
@@ -130,7 +130,7 @@ function HouseholdPage(): JSX.Element {
             <section class="hh-section" aria-labelledby="hh-users">
               <div class="hh-section-head">
                 <h2 id="hh-users">{t("hh.users")}</h2>
-                <Button variant="outline" onClick={() => setDialog({ kind: "invite" })}>
+                <Button onClick={() => setDialog({ kind: "invite" })}>
                   {t("hh.invite")}
                 </Button>
               </div>
@@ -143,49 +143,45 @@ function HouseholdPage(): JSX.Element {
                         <span class="hh-info">{userLine(u, h())}</span>
                       </div>
                       <Show when={u.canManage}>
-                        <span class="hh-badge">{t("hh.canManage")}</span>
+                        <span class="hh-badge hh-badge-manage">{t("hh.canManage")}</span>
                       </Show>
                       <Show when={u.isAdmin}>
                         <span class="hh-badge">{t("hh.serverAdmin")}</span>
                       </Show>
                       <Show when={u.self}>
-                        <A class="btn btn-outline" href="/account/password">
+                        <A class="btn btn-quiet hh-act" href="/account/password">
                           {t("hh.password")}
                         </A>
                       </Show>
                       <Show when={!u.canManage && !u.isAdmin}>
-                        <Button variant="outline" aria-label={t("hh.editNamed", { name: u.username })} onClick={() => setDialog({ kind: "user", user: u })}>
+                        <Button variant="quiet" class="hh-act" aria-label={t("hh.editNamed", { name: u.username })} onClick={() => setDialog({ kind: "user", user: u })}>
                           {t("hh.edit")}
                         </Button>
                       </Show>
                     </li>
                   )}
                 </For>
+                {/* Open invitations sit among the users, marked as sent. */}
+                <For each={h().invitations}>
+                  {(i) => (
+                    <li class="hh-row">
+                      <div class="hh-text">
+                        <span class="hh-name">{i.label}</span>
+                        <span class="hh-info">{invitationLine(i, h())}</span>
+                      </div>
+                      <span class="hh-badge">{t("hh.invitationSentChip")}</span>
+                      <Button variant="quiet" class="hh-act" aria-label={t("hh.reshareNamed", { name: i.label })} onClick={() => void reshare(i)}>
+                        {t("hh.reshare")}
+                      </Button>
+                      <Button variant="quiet" class="hh-act" aria-label={t("hh.revokeNamed", { name: i.label })} onClick={() => setDialog({ kind: "revoke", invitation: i })}>
+                        {t("hh.revoke")}
+                      </Button>
+                    </li>
+                  )}
+                </For>
               </ul>
-              <Show when={h().invitations.length > 0}>
-                <h3 class="hh-sub">{t("hh.invitations")}</h3>
-                <ul class="hh-list">
-                  <For each={h().invitations}>
-                    {(i) => (
-                      <li class="hh-row">
-                        <div class="hh-text">
-                          <span class="hh-name">{i.label}</span>
-                          <span class="hh-info">{invitationLine(i, h())}</span>
-                        </div>
-                        <Button variant="outline" aria-label={t("hh.reshareNamed", { name: i.label })} onClick={() => void reshare(i)}>
-                          {t("hh.reshare")}
-                        </Button>
-                        <Button variant="outline" aria-label={t("hh.revokeNamed", { name: i.label })} onClick={() => setDialog({ kind: "revoke", invitation: i })}>
-                          {t("hh.revoke")}
-                        </Button>
-                      </li>
-                    )}
-                  </For>
-                </ul>
-              </Show>
+              <p class="hh-footer">{t("hh.footer")}</p>
             </section>
-
-            <p class="hh-footer">{t("hh.footer")}</p>
 
             <Show when={dialog()}>
               {(d) => {

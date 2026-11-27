@@ -144,3 +144,26 @@ func TestServerProfilesCarryMaxAge(t *testing.T) {
 		t.Fatalf("maxAge = %v", got)
 	}
 }
+
+// The title page shows the rating as a badge: its age and the label in the
+// server's rating country.
+func TestItemDetailRatingLabel(t *testing.T) {
+	e := newEnv(t)
+	_, sesTok, _ := e.tvSession()
+	m, _ := e.movie("Twelve", probeH264, "")
+	e.rate(m, 13)
+	e.db.Exec(`INSERT OR REPLACE INTO settings(key, value) VALUES('rating_country', 'US')`)
+	w := e.do(e.h, "GET", "/api/v1/items/"+itoa(m), nil, withBearer(sesTok))
+	wantStatus(t, w, http.StatusOK)
+	got := decodeBody[struct {
+		Rating      *int   `json:"rating"`
+		RatingLabel string `json:"ratingLabel"`
+		Video       *struct {
+			Width  int `json:"width"`
+			Height int `json:"height"`
+		} `json:"video"`
+	}](t, w)
+	if got.Rating == nil || *got.Rating != 13 || got.RatingLabel != "PG-13" || got.Video == nil || got.Video.Height != 1080 {
+		t.Fatalf("detail = %+v (video %+v)", got, got.Video)
+	}
+}

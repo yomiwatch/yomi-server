@@ -896,7 +896,7 @@ the server's IP address for plain http.
 | `DELETE /web/household/invitations/{id}` | cookie, manager | → `204`: withdraws an open invitation of the household, whoever made it. **Errors:** `404 invitation_not_found` |
 | `GET /home` | session | rows `{continueWatching, recentlyAdded}` |
 | `GET /items?kind=movie\|series&filter=all\|unwatched&sort=recent\|title&offset=&limit=` | session | overview `{total, items}` |
-| `GET /items/{id}` | session | detail (movie, series, season, episode) |
+| `GET /items/{id}` | session | detail (movie, series, season, episode); also `video` `{width, height, hdr?}` (`hdr10`, `hlg`, `dv`, `dv-hdr10`) of the played file (for a series: of the next episode's file), and `rating` (the effective age rating of the movie or series, absent when unknown) with `ratingLabel`, its label in the server's rating country (`12`, `PG-13`), for the badges on the title page |
 | `GET /search?q=` | session | search by title `{items}` |
 | `GET /favorites`, `PUT/DELETE /favorites/{id}` | session | favourites (movies and series) |
 | `PUT /progress/{itemId}` `{positionS, durationS, sessionId?}` | session | progress (watched from 90 %); with `sessionId` also a keepalive for that session |

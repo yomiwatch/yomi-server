@@ -4,7 +4,7 @@
 // it sits inline (see household.css). The server shows the link only now, so
 // the caller closes it with `onDone` and never by the backdrop. How long the
 // link is valid comes from the server's expiresAt. The caller wraps this in a Dialog.
-import { createSignal, createUniqueId, Show, type JSX } from "solid-js";
+import { createSignal, Show, type JSX } from "solid-js";
 import { qrMatrix, qrPath } from "@core/qr";
 import { lang, t } from "../i18n";
 import { Button } from "../ui/Button";
@@ -40,7 +40,6 @@ function dateText(iso: string): string {
 export function ShareLink(props: ShareLinkProps): JSX.Element {
   const [copy, setCopy] = createSignal<CopyState>("idle");
   const [showQr, setShowQr] = createSignal(false);
-  const fieldId = createUniqueId();
   let input!: HTMLInputElement;
 
   const canShare = typeof navigator.share === "function";
@@ -82,14 +81,18 @@ export function ShareLink(props: ShareLinkProps): JSX.Element {
 
   return (
     <div class="share">
-      <p class="share-made">{t("share.created", { date: until() })}</p>
-      <div class="field">
-        <label for={fieldId}>{t("share.link")}</label>
+      <div class="share-box">
+        <p class="share-made">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
+            <path d="M5 12l5 5 9-10" />
+          </svg>
+          {t("share.created", { date: until() })}
+        </p>
         <div class="share-link">
           <input
             ref={input}
-            id={fieldId}
             class="input share-input"
+            aria-label={t("share.link")}
             value={props.url}
             readOnly
             autocomplete="off"
@@ -100,20 +103,24 @@ export function ShareLink(props: ShareLinkProps): JSX.Element {
             {t("share.copy")}
           </Button>
         </div>
-      </div>
-      <div class="share-status" role="status">
-        <Show when={copy() === "copied"}>{t("share.copied")}</Show>
-        <Show when={copy() === "manual"}>{t("share.copyManual")}</Show>
-      </div>
-      <div class="share-actions">
-        <Show when={canShare}>
-          <Button variant="outline" onClick={() => void shareLink()}>
-            {t("share.share")}
+        <div class="share-status" role="status">
+          <Show when={copy() === "copied"}>{t("share.copied")}</Show>
+          <Show when={copy() === "manual"}>{t("share.copyManual")}</Show>
+        </div>
+        <div class="share-actions">
+          <Show when={canShare}>
+            <Button variant="outline" onClick={() => void shareLink()}>
+              {t("share.share")}
+            </Button>
+          </Show>
+          <Button variant="outline" class="share-qr-toggle" aria-expanded={showQr()} onClick={() => setShowQr((s) => !s)}>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3" />
+              <rect x="8" y="8" width="8" height="8" rx="1" />
+            </svg>
+            {t(showQr() ? "share.qrHide" : "share.qr")}
           </Button>
-        </Show>
-        <Button variant="outline" class="share-qr-toggle" aria-expanded={showQr()} onClick={() => setShowQr((s) => !s)}>
-          {t(showQr() ? "share.qrHide" : "share.qr")}
-        </Button>
+        </div>
       </div>
       <Show when={qr()}>
         {(code) => (
@@ -134,7 +141,9 @@ export function ShareLink(props: ShareLinkProps): JSX.Element {
       </Show>
       <p class="share-note">{t(props.revocable ? "share.mobileNote" : "share.mobileNoteLink")}</p>
       <div class="dialog-actions">
-        <Button onClick={() => props.onDone()}>{t("share.done")}</Button>
+        <Button class="share-done" onClick={() => props.onDone()}>
+          {t("share.done")}
+        </Button>
       </div>
     </div>
   );

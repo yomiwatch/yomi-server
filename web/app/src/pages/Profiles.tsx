@@ -8,7 +8,7 @@ import { useSession } from "../state/session";
 import { Avatar } from "../ui/Avatar";
 import { ErrorText, failureText } from "../ui/ErrorText";
 import Pin from "./Pin";
-import logoUrl from "../brand/yomi-logo.svg";
+import { Mark } from "../ui/Mark";
 
 export default function Profiles(): JSX.Element {
   const session = useSession();
@@ -29,7 +29,9 @@ export default function Profiles(): JSX.Element {
     <Show when={session.status() !== "pin"} fallback={<Pin />}>
       <div class="page profiles">
         <header class="topbar">
-          <img class="logo logo-topbar" src={logoUrl} alt="Yomi" />
+          <span class="topbar-mark" role="img" aria-label="Yomi">
+            <Mark />
+          </span>
           <button type="button" class="link-button" onClick={() => void session.signOut()}>
             {t("common.signOut")}
           </button>

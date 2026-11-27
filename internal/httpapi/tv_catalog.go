@@ -11,6 +11,7 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/apierr"
 	"github.com/yomiwatch/yomi-server/internal/auth"
 	"github.com/yomiwatch/yomi-server/internal/catalog"
+	"github.com/yomiwatch/yomi-server/internal/tmdb"
 )
 
 func profileID(r *http.Request) int64 {
@@ -83,7 +84,16 @@ func (a *API) itemDetail(w http.ResponseWriter, r *http.Request) {
 		a.catalogError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, d)
+	// The rating's label in the server's rating country ("12", "PG-13"),
+	// for the badge on the title page.
+	label := ""
+	if d.Rating != nil {
+		label = tmdb.RatingLabel(a.ratingCountry(r.Context()), *d.Rating)
+	}
+	writeJSON(w, http.StatusOK, struct {
+		catalog.Detail
+		RatingLabel string `json:"ratingLabel,omitempty"`
+	}{d, label})
 }
 
 func (a *API) search(w http.ResponseWriter, r *http.Request) {

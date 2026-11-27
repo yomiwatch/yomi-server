@@ -2,58 +2,72 @@
    bar), desktop above (top menu). No inline styles (CSP). */
 
 .shell {
+  position: relative;
   min-height: 100vh;
   min-height: 100dvh;
   display: flex;
   flex-direction: column;
 }
 
+/* The header lies over the page (transparent, a gradient from the top), so
+   the banner of Start and the title page runs up behind it. Pages without a
+   banner get room for it (.shell-main below). */
 .shell-top {
-  position: sticky;
+  --shell-top-h: 84px;
+  position: absolute;
   top: 0;
+  left: 0;
+  right: 0;
   z-index: 20;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 32px;
-  min-height: 64px;
-  padding: env(safe-area-inset-top) max(32px, env(safe-area-inset-right)) 0 max(32px, env(safe-area-inset-left));
-  background: rgba(11, 13, 16, 0.92);
-  backdrop-filter: blur(10px);
-  border-bottom: 1px solid var(--line);
+  min-height: var(--shell-top-h);
+  padding: max(20px, env(safe-area-inset-top)) max(56px, env(safe-area-inset-right)) 20px max(56px, env(safe-area-inset-left));
+  background: linear-gradient(180deg, rgba(11, 13, 16, 0.85) 0%, rgba(11, 13, 16, 0) 100%);
 }
-.logo-shell {
-  height: 28px;
+/* The account pages: the same header, in the page. */
+.shell-top.shell-top-flow {
+  position: relative;
+}
+.shell-mark {
+  display: block;
+  width: 36px;
+  height: 36px;
+  object-fit: contain;
 }
 .shell-brand {
   display: flex;
   align-items: center;
-  gap: 10px;
+  justify-content: center;
+  min-width: 44px;
   min-height: 44px;
-  color: var(--text);
+  border-radius: 9px;
   text-decoration: none;
 }
 .shell-menu {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
 }
 .menu-link {
   display: inline-flex;
   align-items: center;
-  min-height: 44px;
+  min-height: 40px;
   padding: 0 14px;
   border-radius: 8px;
-  color: var(--text-secondary);
+  color: var(--text-soft);
   font-size: 15px;
   font-weight: 600;
   text-decoration: none;
 }
-.menu-link:hover,
-.menu-link.active {
-  color: var(--text);
+.menu-link:hover {
+  color: #fff;
 }
 .menu-link.active {
-  box-shadow: inset 0 -3px 0 var(--accent);
-  border-radius: 0;
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
 }
 .shell-tools {
   margin-left: auto;
@@ -64,24 +78,31 @@
 .shell-search {
   display: flex;
   align-items: center;
-  gap: 8px;
-  height: 44px;
+  gap: 10px;
+  width: 240px;
+  height: 40px;
   padding: 0 14px;
-  border: 2px solid var(--line);
-  border-radius: 22px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.1);
   color: var(--text-secondary);
 }
 .shell-search:focus-within {
-  border-color: var(--accent);
+  box-shadow: inset 0 0 0 2px var(--accent);
 }
 .shell-search input {
-  width: 200px;
+  width: 100%;
+  min-width: 0;
   border: 0;
   background: transparent;
   color: var(--text);
   font: inherit;
-  font-size: 15px;
+  font-size: 14px;
   outline: none;
+}
+.shell-top .avatar {
+  width: 40px;
+  height: 40px;
+  font-size: 17px;
 }
 .shell-profile-link {
   display: none;
@@ -150,6 +171,12 @@
 .shell-main {
   flex: 1;
   min-width: 0;
+  padding-top: 84px;
+}
+/* Start and the title page: the banner starts at the top, behind the header. */
+.shell-main:has(> .banner:first-child),
+.shell-main:has(> .detail:first-child) {
+  padding-top: 0;
 }
 .shell-tabs {
   display: none;
@@ -159,9 +186,11 @@
   .shell-top {
     justify-content: space-between;
     gap: 12px;
-    min-height: 56px;
-    padding-left: max(16px, env(safe-area-inset-left));
-    padding-right: max(16px, env(safe-area-inset-right));
+    min-height: 64px;
+    padding: max(10px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 10px max(16px, env(safe-area-inset-left));
+  }
+  .shell-main {
+    padding-top: 64px;
   }
   .shell-menu,
   .shell-tools {

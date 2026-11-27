@@ -12,6 +12,14 @@
   display: none;
 }
 
+/* Text links: yellow, lighter on hover. Links styled as buttons, cards or menu items set their own colour. */
+a {
+  color: var(--accent);
+}
+a:hover {
+  color: #ffd27a;
+}
+
 .page {
   min-height: 100vh;
   min-height: 100dvh;
@@ -27,12 +35,14 @@ h1 {
   font-weight: 700;
 }
 
-/* Buttons and fields */
+/* Buttons and fields. Heights as in the design: 48px on pages and banners,
+   52px in the forms of the sign-in pages, 44px in dialogs (48px for their
+   closing actions). Lists set 44px in their own CSS. */
 .btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 52px;
+  min-height: 48px;
   padding: 0 20px;
   border: 0;
   border-radius: 10px;
@@ -282,6 +292,15 @@ h1 {
 }
 .form .btn {
   margin-top: 6px;
+  min-height: 52px;
+}
+.dialog .btn,
+.dialog .form .btn {
+  min-height: 44px;
+  font-size: 15px;
+}
+.dialog .dialog-actions .btn {
+  min-height: 48px;
 }
 .aside {
   border-top: 1px solid var(--line);
@@ -527,9 +546,9 @@ body.dialog-open {
   display: flex;
   flex-direction: column;
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: 18px;
   background: var(--card);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
 }
 .dialog:focus {
   outline: none;
@@ -538,15 +557,14 @@ body.dialog-open {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 20px 24px;
-  border-bottom: 1px solid var(--line);
+  padding: 28px 28px 0;
 }
 .dialog-title {
   flex: 1;
   min-width: 0;
   margin: 0;
-  font-size: 20px;
-  font-weight: 600;
+  font-size: 22px;
+  font-weight: 700;
 }
 .dialog-close {
   display: inline-flex;
@@ -568,7 +586,7 @@ body.dialog-open {
   display: flex;
   flex-direction: column;
   gap: 20px;
-  padding: 24px;
+  padding: 22px 28px 28px;
 }
 .dialog-message {
   margin: 0;
@@ -619,7 +637,7 @@ body.dialog-open {
     padding: 20px 16px;
   }
   .dialog-header {
-    padding: 16px;
+    padding: 16px 16px 0;
   }
   .dialog-actions .btn {
     flex: 1 1 auto;

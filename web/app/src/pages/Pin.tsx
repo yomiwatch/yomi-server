@@ -3,7 +3,7 @@ import { t } from "../i18n";
 import { useSession } from "../state/session";
 import { Avatar } from "../ui/Avatar";
 import { ErrorText, failureText } from "../ui/ErrorText";
-import logoUrl from "../brand/yomi-logo.svg";
+import { Mark } from "../ui/Mark";
 
 const LENGTH = 4;
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "back"] as const;
@@ -48,7 +48,9 @@ export default function Pin(): JSX.Element {
   return (
     <div class="page pin">
       <header class="topbar">
-        <img class="logo logo-topbar" src={logoUrl} alt="Yomi" />
+        <span class="topbar-mark" role="img" aria-label="Yomi">
+          <Mark />
+        </span>
         <button type="button" class="link-button" onClick={() => void session.signOut()}>
           {t("common.signOut")}
         </button>

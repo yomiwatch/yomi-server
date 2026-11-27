@@ -6,22 +6,6 @@
   display: flex;
   flex-direction: column;
 }
-.account-top {
-  display: flex;
-  align-items: center;
-  padding: 20px 56px;
-  border-bottom: 1px solid var(--line);
-}
-.logo-account {
-  height: 32px;
-}
-.account-brand {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  color: #fff;
-  text-decoration: none;
-}
 .account-body {
   flex: 1;
   display: flex;
@@ -89,8 +73,7 @@
 }
 .account-nav a:focus-visible,
 .account-nav button:focus-visible,
-.account-back:focus-visible,
-.account-brand:focus-visible {
+.account-back:focus-visible {
   outline: 3px solid #fff;
   outline-offset: 2px;
 }
@@ -195,7 +178,7 @@
 }
 
 .account-section-title {
-  margin: 8px 0 -8px;
+  margin: 12px 0 -8px;
   font-size: 20px;
   font-weight: 600;
 }
@@ -270,7 +253,7 @@
   width: 52px;
   height: 64px;
   padding: 0;
-  border: 2px solid #2a2f3a;
+  border: 2px solid var(--accent);
   border-radius: 10px;
   background: var(--bg);
   color: var(--accent);
@@ -280,9 +263,9 @@
   text-align: center;
   text-transform: uppercase;
 }
+/* The boxes always have the yellow border (design); focus adds the white ring. */
 .pair-box:focus {
   outline: none;
-  border-color: var(--accent);
 }
 .pair-box:focus-visible {
   outline: 3px solid #fff;
@@ -347,10 +330,6 @@
 }
 
 @media (max-width: 767px) {
-  .account-top {
-    min-height: 56px;
-    padding: 8px max(16px, env(safe-area-inset-right)) 8px max(16px, env(safe-area-inset-left));
-  }
   .account-body {
     flex-direction: column;
     gap: 24px;

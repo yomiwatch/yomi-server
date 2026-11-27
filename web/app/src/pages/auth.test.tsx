@@ -99,8 +99,12 @@ describe("sign-in, profiles and PIN", () => {
   it("logs in and shows the profiles", async () => {
     const calls = stubServer({ profiles: [anna, bob] });
     mount("/login");
+    // The server's name sits beside the wordmark.
+    expect((await screen.findByText("Home server")).closest(".brand-row")?.querySelector("img[alt=Yomi]")).not.toBeNull();
     await logIn(userEvent.setup());
     expect(await screen.findByRole("heading", { name: "Who's watching?" })).toBeTruthy();
+    // The square mark at the top left, named for screen readers.
+    expect(screen.getByRole("img", { name: "Yomi" }).querySelector("svg")).not.toBeNull();
     expect(screen.getByRole("button", { name: "Anna" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Bob, with PIN" })).toBeTruthy();
     expect(calls.find((c) => c.path === "/api/v1/web/login")?.body).toEqual({
