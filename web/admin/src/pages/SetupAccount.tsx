@@ -15,7 +15,16 @@ import { createAction } from "../forms";
 import { errorText, lang, setLang, t, type Lang } from "../i18n";
 import { browserLanguages, metadataLanguageOptions, suggestMetadataLanguage, suggestRatingCountry, uiLanguages } from "../locale";
 import { countryName } from "../ratings";
-import { checkNewPassword } from "./PasswordChangeForm";
+
+/** Minimum password length (the server's rule for every account; README `password_too_short`). */
+const minPasswordLength = 10;
+
+/** Client-side checks of a new password and its repeat; translated errors. */
+function checkNewPassword(password: string, repeat: string): { password?: string; repeat?: string } {
+  if (password.length < minPasswordLength) return { password: t("errors.password_too_short") };
+  if (password !== repeat) return { repeat: t("password.mismatch") };
+  return {};
+}
 
 // The suggested server name (the product name; not translated).
 const defaultServerName = "Yomi";

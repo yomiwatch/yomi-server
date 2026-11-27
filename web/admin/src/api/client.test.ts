@@ -149,11 +149,20 @@ describe("api", () => {
     expect(hook).toHaveBeenCalledTimes(1);
   });
 
+  it("calls the auth hook for 403 admin_required", async () => {
+    const hook = vi.fn();
+    onAuthError(hook);
+    reply = () => json(403, { error: "no server admin", code: "admin_required" });
+    await expect(api("GET", "/status")).rejects.toBeInstanceOf(ApiError);
+    expect(hook).toHaveBeenCalledTimes(1);
+    expect(hook.mock.calls[0][0]).toMatchObject({ status: 403, code: "admin_required" });
+  });
+
   it("does not call the auth hook for other errors", async () => {
     const hook = vi.fn();
     onAuthError(hook);
     reply = () => json(401, { error: "wrong password", code: "invalid_credentials" });
-    await expect(api("POST", "/login", {})).rejects.toBeInstanceOf(ApiError);
+    await expect(api("POST", "/setup", {})).rejects.toBeInstanceOf(ApiError);
     expect(hook).not.toHaveBeenCalled();
   });
 });

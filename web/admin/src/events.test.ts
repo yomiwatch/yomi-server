@@ -51,16 +51,16 @@ describe("eventText", () => {
     expect(eventText(ev("scan_failed", { code: "something_new" }, { libraryId: 2 }), ctx).text).toBe("Scanning Series failed");
   });
 
-  it("devices, hardware and administrators", () => {
+  it("devices, hardware and server admins", () => {
     expect(eventText(ev("device_paired", { name: "Philips Living room" }, { deviceId: 4 }), ctx).text).toBe("TV paired: Philips Living room");
     expect(eventText(ev("device_paired", { name: "Kitchen", byUser: "piet" }, { deviceId: 5 }), ctx).text).toBe("TV paired by piet: Kitchen");
     expect(eventText(ev("device_removed", { name: "Bedroom" }), ctx).text).toBe("TV removed: Bedroom");
     expect(eventText(ev("hardware_tested", { kind: "qsv" }), ctx).text).toBe("Hardware tested: Intel Quick Sync");
     expect(eventText(ev("admin_granted", { username: "anna", byUser: "jan" }), ctx).text).toBe(
-      "anna became a server administrator (by jan)",
+      "anna became a server admin (by jan)",
     );
     expect(eventText(ev("admin_revoked", { username: "anna", byUser: "jan" }), ctx).text).toBe(
-      "anna is no longer a server administrator (by jan)",
+      "anna is no longer a server admin (by jan)",
     );
     expect(eventText(ev("pin_locked", { profile: "Kids", device: "Tv" }), ctx).text).toBe(
       "Too many wrong PINs for Kids on Tv: locked for a while",

@@ -1182,51 +1182,14 @@
   }
 }
 
-/* --- My account --- */
-
-.account-header {
-  display: flex;
-  align-items: center;
-  gap: 18px;
-}
-
-.avatar-lg {
-  width: 64px;
-  height: 64px;
-  font-size: 26px;
-}
+/* --- cards and text --- */
 
 .text-strong {
   color: var(--text);
 }
 
-.section-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
-}
-
-.section-header h2 {
-  flex: 1 1 200px;
-}
-
 .card h2 {
   font-size: 18px;
-}
-
-.session-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-.session-list .row {
-  padding: 14px 0;
-}
-
-.session-list .badge {
-  margin-left: 6px;
 }
 
 .field-narrow {
@@ -2347,35 +2310,15 @@
   color: var(--muted);
 }
 
-/* --- administrators and devices --- */
+/* --- devices --- */
 
-.admin-list,
 .device-list {
   list-style: none;
   margin: 0;
 }
 
-.admin-row,
 .device-row {
   flex-wrap: nowrap;
-}
-
-.admin-avatar {
-  width: 40px;
-  height: 40px;
-  font-size: 16px;
-}
-
-.admin-row .row-title {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 8px;
-  overflow-wrap: anywhere;
-}
-
-.admin-self {
-  text-align: right;
 }
 
 .device-icon {
@@ -2438,12 +2381,10 @@
 }
 
 @media (max-width: 759.98px) {
-  .admin-row,
   .device-row {
     flex-wrap: wrap;
   }
 
-  .admin-row .row-main,
   .device-row .row-main {
     flex: 1 1 calc(100% - 60px);
   }
@@ -2451,10 +2392,6 @@
   .device-state {
     align-items: flex-start;
     flex-basis: 100%;
-  }
-
-  .admin-self {
-    text-align: left;
   }
 
   .temp-password {
@@ -2678,7 +2615,7 @@
   color: var(--accent);
 }
 
-/* "Can manage" with its switch. */
+/* "Manage household" and "Server admin", each with its switch. */
 .user-manage {
   display: inline-flex;
   align-items: center;

@@ -38,8 +38,8 @@ const answers: Record<string, unknown> = {
   "GET /devices": [
     { id: 7, name: "Living room", householdId: 1, createdAt: "2026-01-02T10:00:00Z", lastSeen: "2026-01-02T10:00:00Z", capabilities: null, activeFailures: 0, lastFailedAt: null },
   ],
-  "GET /admins": [],
-  "GET /me/sessions": [],
+  "GET /users": { users: [] },
+  "GET /invitations": { invitations: [] },
 };
 
 let calls: string[];
@@ -90,10 +90,9 @@ const pages: [string, string, string[]][] = [
   ["Overview", "/", ["GET /events?limit=20", "GET /libraries"]],
   ["Libraries", "/libraries", ["GET /items?unrated=true&offset=0&limit=50", "GET /libraries", "GET /rating-systems", "GET /unmatched"]],
   ["Profiles", "/profiles", ["GET /households", "GET /profiles", "GET /rating-systems"]],
-  ["Administrators", "/administrators", ["GET /admins"]],
   ["Devices", "/devices", ["GET /devices", "GET /households", "GET /profiles"]],
   ["Settings", "/settings", ["GET /internet", "GET /rating-systems"]],
-  ["Account", "/account", ["GET /me/sessions"]],
+  ["Users", "/users", ["GET /households", "GET /invitations", "GET /libraries", "GET /profiles", "GET /users"]],
 ];
 
 describe("requests per page load", () => {

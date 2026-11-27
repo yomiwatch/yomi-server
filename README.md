@@ -120,15 +120,19 @@ to the server on `127.0.0.1:8098`. Checks:
 npm run typecheck   # TypeScript
 npm test            # unit tests (Vitest, jsdom)
 npx playwright install chromium   # once: the browser for the end-to-end tests
-npm run e2e         # builds the UI, then runs the Playwright specs in web/admin/e2e
+npm run e2e         # builds the UI and the web version, then runs the Playwright specs in web/admin/e2e
 ```
 
-`npm run e2e` builds the real server (`go build`) with the UI embedded and starts it with an
+`npm run e2e` builds the real server (`go build`) with the UI and the web version embedded
+(signing in and out happens on the web version's pages) and starts it with an
 empty database in temporary folders, a tiny test video made by ffmpeg and
 `YOMI_CUSTOM_URL=https://example.org` (so nothing is sent to Yomi Connect or Let's Encrypt).
-`smoke.spec.ts` walks through the first start, signing in and out, a profile, pairing a TV
-with a local code and a second administrator; `a11y.spec.ts` checks the main screens with
-axe at 1280 and 390 px wide. Both are skipped when `go`, `ffmpeg` or `ffprobe` is missing.
+`smoke.spec.ts` walks through the first start, signing out and in again through the web
+version's sign-in page, a profile, pairing a TV with a local code, and a second server admin:
+an invitation accepted in the web version (whose new user first sees the admin screen's
+*No access* page), *Server admin* granted on the *Users* page, and signing in as that user
+at `/web/login?next=/admin/` to reach the overview; `a11y.spec.ts` checks the main screens
+and the *No access* page with axe at 1280 and 390 px wide. Both are skipped when `go`, `ffmpeg` or `ffprobe` is missing.
 `npm run e2e -- smoke` runs only the smoke test.
 
 ### Developing the web version
@@ -261,6 +265,18 @@ URL's host (the IP address, or a name in `YOMI_ADMIN_HOSTS`).
    (`/web/login`), and that one session (the user cookie) also opens the admin screen. A
    user without the right gets `403 admin_required` on the admin API, and a profile (who
    watches on the TV) never gives access to it.
+
+   The admin screen has no sign-in page of its own. Opened without a session, it sends the
+   browser to `/web/login?next=/admin/…` and comes back to the same page after signing in;
+   with a temporary password still to change, to `/web/new-password?next=/admin/…`. A user
+   without the right sees a *No access* page with a link to the web version and *Sign out*.
+   *My account* (your name at the bottom of the menu) opens the web version's account page
+   (`/web/account`: password, where you are signed in), and *Sign out* signs out of both.
+   Give the right to another user, or take it away, with the **Server admin** switch
+   (*Serverbeheer*) on the *Users* page: only for a user of a whole household, never for
+   yourself, and the last server admin keeps it (`PUT /users/{id}/admin`). It is a different
+   thing from **Manage household** (*Huishouden beheren*), which lets a user manage their own
+   household in the web version.
 4. The server scans at startup, then every 15 minutes, and whenever you start a scan on
    the *Libraries* page. After every scan new movies and series are looked up at TMDB.
 
@@ -307,7 +323,8 @@ yomi-server reset-password <username>
 
 It prints a new temporary password and the address to sign in with it,
 `http://<server-ip>:8098/web/login` (the IP from `YOMI_ADVERTISE_IP`). Sign in there and
-choose your own password: until you do, that session can only show who you are
+choose your own password (opening the admin screen with the temporary password leads to the
+same page, `/web/new-password`): until you do, that session can only show who you are
 (`GET /web/me`), change the password (`PUT /web/me/password`) and sign out; everything
 else, the admin screen included, answers `403 password_change_required`. It also signs
 that user out everywhere. Before the setup has made an administrator it only says to open
@@ -654,7 +671,7 @@ This product uses the TMDB API but is not endorsed or certified by TMDB.
 The **metadata language** (`metadataLanguage` in the settings, *Settings → General* in the
 admin screen) is the language of the titles, overviews, season and episode names and
 logos from TMDB, and of the manual TMDB search (*Match manually*). It is separate from the
-language of the admin screen, which each browser keeps for itself (*My account*). It is a TMDB language code: an ISO 639-1
+language of the admin screen, which each browser keeps for itself (*Settings → Language*). It is a TMDB language code: an ISO 639-1
 language and an ISO 3166-1 country, such as `nl-NL`, `en-US`, `de-DE`, `fr-FR` or
 `pt-BR`; the admin screen offers a list of common ones. At the first start the setup
 page suggests one from the browser's languages (`metadataLanguage` in `POST /setup`;

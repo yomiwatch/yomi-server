@@ -10,7 +10,13 @@ import type { NavKey } from "../components/Nav";
 /** The signed-in username ("" when not signed in). */
 export function currentUsername(): string {
   const s = auth();
-  return s.status === "signedIn" || s.status === "mustChange" ? s.me.username : "";
+  return s.status === "signedIn" ? s.user.username : "";
+}
+
+/** The signed-in user's id (undefined when not signed in). */
+export function currentUserId(): number | undefined {
+  const s = auth();
+  return s.status === "signedIn" ? s.user.id : undefined;
 }
 
 export interface AppPageProps {

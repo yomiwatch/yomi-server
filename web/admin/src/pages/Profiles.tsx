@@ -113,14 +113,14 @@ export default function Profiles() {
     );
   }
 
-  const adminsLink = () => <A href="/administrators">{t("nav.administrators")}</A>;
+  const usersLink = () => <A href="/users">{t("nav.users")}</A>;
 
   return (
     <AppPage nav="profiles">
       <header class="page-header">
         <div class="page-header-text">
           <h1>{t("nav.profiles")}</h1>
-          <p class="page-intro">{tParts("profiles.intro", { admins: adminsLink() })}</p>
+          <p class="page-intro">{tParts("profiles.intro", { users: usersLink() })}</p>
         </div>
         <div class="row-actions">
           <Button variant="secondary" onClick={() => setHouseholdDialog({})}>

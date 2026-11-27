@@ -244,8 +244,8 @@ describe("Settings", () => {
     await waitFor(() => expect(calls).toContain("POST /hardware/test"));
     expect(signals["POST /hardware/test"]?.aborted).toBe(false);
     const statusPolls = () => calls.filter((c) => c === "GET /status").length;
-    fireEvent.click(screen.getByRole("link", { name: "Administrators" }));
-    await screen.findByRole("heading", { name: "Administrators" });
+    fireEvent.click(screen.getByRole("link", { name: "Devices" }));
+    await screen.findByRole("heading", { level: 1, name: "Devices" });
     expect(signals["POST /hardware/test"]?.aborted).toBe(true);
     const before = statusPolls();
     finish([200, { kind: "qsv", device: "", h264: true, hevc: true, tonemap: true, speed4K: 3 }]);
@@ -538,8 +538,8 @@ describe("Settings save bar", () => {
     await waitFor(() => expect(screen.queryByRole("region", { name: "You have unsaved changes" })).toBeNull());
     expect(calls).not.toContain("PUT /settings");
     // Back as it was: leaving doesn't ask.
-    fireEvent.click(screen.getByRole("link", { name: "Administrators" }));
-    expect(await screen.findByRole("heading", { level: 1, name: "Administrators" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("link", { name: "Devices" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Devices" })).toBeTruthy();
   });
 
   it("disappears when the change is undone by hand", async () => {
@@ -598,6 +598,23 @@ describe("Settings save bar field errors", () => {
     await waitFor(() => expect(name.getAttribute("aria-invalid")).toBe("true"));
     expect(document.activeElement).toBe(name);
     expect(screen.getByText("Check the highlighted fields.")).toBeTruthy();
+  });
+});
+
+describe("Settings language of the admin pages", () => {
+  it("switches the language at once, remembers it and sets it on <html>", async () => {
+    start();
+    await loaded();
+    const select = screen.getByLabelText("Language of the admin pages") as HTMLSelectElement;
+    expect(select.value).toBe("en");
+    expect(screen.getByRole("option", { name: "Nederlands" }).getAttribute("lang")).toBe("nl");
+    fireEvent.change(select, { target: { value: "nl" } });
+    expect(await screen.findByRole("heading", { level: 1, name: "Instellingen" })).toBeTruthy();
+    expect(localStorage.getItem("yomi.lang")).toBe("nl");
+    expect(document.documentElement.lang).toBe("nl");
+    // Not a setting of the server: no save bar.
+    expect(screen.queryByRole("region", { name: "Je hebt niet-opgeslagen wijzigingen" })).toBeNull();
+    expect(calls).not.toContain("PUT /settings");
   });
 });
 
@@ -730,18 +747,18 @@ describe("Settings unsaved changes", () => {
     start();
     const name = await loaded();
     fireEvent.input(name, { target: { value: "Attic" } });
-    fireEvent.click(screen.getByRole("link", { name: "Administrators" }));
+    fireEvent.click(screen.getByRole("link", { name: "Devices" }));
     const ask = await screen.findByRole("dialog", { name: "Discard changes?" });
     fireEvent.click(within(ask).getByRole("button", { name: "Keep editing" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(window.location.pathname).toBe("/admin/settings");
     expect((screen.getByLabelText("Server name") as HTMLInputElement).value).toBe("Attic");
 
-    fireEvent.click(screen.getByRole("link", { name: "Administrators" }));
+    fireEvent.click(screen.getByRole("link", { name: "Devices" }));
     const again = await screen.findByRole("dialog", { name: "Discard changes?" });
     fireEvent.click(within(again).getByRole("button", { name: "Discard" }));
-    expect(await screen.findByRole("heading", { level: 1, name: "Administrators" })).toBeTruthy();
-    expect(window.location.pathname).toBe("/admin/administrators");
+    expect(await screen.findByRole("heading", { level: 1, name: "Devices" })).toBeTruthy();
+    expect(window.location.pathname).toBe("/admin/devices");
   });
 
   it("asks for an unsaved address too", async () => {
@@ -749,15 +766,15 @@ describe("Settings unsaved changes", () => {
     await loaded();
     fireEvent.click(screen.getByRole("radio", { name: /Own address/ }));
     fireEvent.input(screen.getByLabelText("HTTPS address"), { target: { value: "https://yomi.example.org" } });
-    fireEvent.click(screen.getByRole("link", { name: "Administrators" }));
+    fireEvent.click(screen.getByRole("link", { name: "Devices" }));
     expect(await screen.findByRole("dialog", { name: "Discard changes?" })).toBeTruthy();
   });
 
   it("leaves without asking when nothing changed", async () => {
     start();
     await loaded();
-    fireEvent.click(screen.getByRole("link", { name: "Administrators" }));
-    expect(await screen.findByRole("heading", { level: 1, name: "Administrators" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("link", { name: "Devices" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Devices" })).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
@@ -766,8 +783,8 @@ describe("Settings unsaved changes", () => {
     fireEvent.input(await loaded(), { target: { value: "Attic" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText("Settings saved.")).toBeTruthy();
-    fireEvent.click(screen.getByRole("link", { name: "Administrators" }));
-    expect(await screen.findByRole("heading", { level: 1, name: "Administrators" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("link", { name: "Devices" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Devices" })).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 });

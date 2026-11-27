@@ -1,5 +1,6 @@
 // "Change user": the household, whole household or one profile, and the
-// manage right (only for the whole household) → PUT /users/{id}. Any change
+// household manage right (only for the whole household) → PUT /users/{id}.
+// A server admin stays on the whole household (the server refuses a profile). Any change
 // signs the user out everywhere (the note says so); "Sign out everywhere"
 // does that without changing anything. Closing it with unsaved input asks
 // first.
@@ -115,12 +116,18 @@ export default function UserDialog(props: UserDialogProps) {
                 autocomplete="off"
                 name={accessName}
                 checked={onProfile()}
-                disabled={householdProfiles().length === 0}
+                disabled={householdProfiles().length === 0 || user.isAdmin}
                 onChange={() => setWantsProfile(true)}
               />
               <span class="radio-text">
                 <span class="radio-title">{t("userDialog.oneProfile")}</span>
-                <span class="radio-hint">{householdProfiles().length === 0 ? t("userDialog.noProfiles") : t("userDialog.oneProfileHint")}</span>
+                <span class="radio-hint">
+                  {user.isAdmin
+                    ? t("userDialog.adminWholeHousehold")
+                    : householdProfiles().length === 0
+                      ? t("userDialog.noProfiles")
+                      : t("userDialog.oneProfileHint")}
+                </span>
               </span>
             </label>
             <Show when={onProfile()}>

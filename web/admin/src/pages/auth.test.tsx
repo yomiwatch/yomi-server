@@ -2,11 +2,12 @@ import { cleanup, render, screen, waitFor, within } from "@solidjs/testing-libra
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
-import { forgetServerInfo, safeAppPath } from "../auth";
+import { forgetServerInfo } from "../auth";
 import { resetPageFocus } from "../components/page";
 import { setLang } from "../i18n";
 import { refreshStatus } from "../status";
-import type { Admin, Session, SessionState, SessionUser } from "../api/types";
+import type { SessionState, SessionUser } from "../api/types";
+import { nav } from "../webApp";
 
 type Reply = [number, unknown?];
 type Call = { method: string; path: string; body: unknown };
@@ -14,21 +15,8 @@ type Call = { method: string; path: string; body: unknown };
 let routes: Record<string, (body: unknown) => Reply>;
 let calls: Call[];
 
-const me: Admin = {
-  id: 1,
-  username: "jesse",
-  mustChangePassword: false,
-  createdAt: "2026-01-02T10:00:00Z",
-  lastLoginAt: "2026-11-20T10:00:00Z",
-};
-
-/** `me` as GET /session and POST /setup give it. */
+/** The signed-in admin as GET /session and POST /setup give it. */
 const sessionUser: SessionUser = { id: 1, username: "jesse", isAdmin: true, mustChangePassword: false };
-
-const sessions: Session[] = [
-  { id: 7, createdAt: "2026-11-01T10:00:00Z", lastSeenAt: "2026-11-23T10:00:00Z", userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36", staySignedIn: true, current: true },
-  { id: 8, createdAt: "2026-10-01T10:00:00Z", lastSeenAt: "2026-11-02T10:00:00Z", userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1", staySignedIn: false, current: false },
-];
 
 const unauthorized: Reply = [401, { error: "not signed in", code: "admin_unauthorized" }];
 
@@ -47,18 +35,18 @@ function signedInRoutes(): Record<string, (body: unknown) => Reply> {
     "GET /session": () => session(),
     "GET /settings": () => [200, { serverName: "Home server", onboardingDone: true }],
     "GET /status": () => [200, { version: "1.2.3" }],
-    "GET /me/sessions": () => [200, sessions],
-    "POST /logout": () => [204],
+    "POST /api/v1/web/logout": () => [204],
   };
 }
 
-function signedOutRoutes(): Record<string, (body: unknown) => Reply> {
-  return { ...signedInRoutes(), "GET /session": signedOutSession };
-}
+// The full-page navigations to the web app (jsdom cannot navigate).
+let assign: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   calls = [];
   routes = signedInRoutes();
+  assign = vi.fn();
+  vi.spyOn(nav, "assign").mockImplementation(assign);
   // The router scrolls after navigating; jsdom does not implement it.
   vi.stubGlobal("scrollTo", () => {});
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
@@ -76,6 +64,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   forgetServerInfo();
   setLang("en");
   localStorage.clear();
@@ -100,8 +89,8 @@ function called(method: string, path: string): Call[] {
 
 describe("startup", () => {
   it("asks GET /session once, not GET /setup and GET /me one after the other", async () => {
-    start("/admin/account");
-    expect(await screen.findByRole("heading", { name: "My account" })).toBeTruthy();
+    start("/admin/devices");
+    expect(await screen.findByRole("heading", { level: 1, name: "Devices" })).toBeTruthy();
     expect(await screen.findByText("Version 1.2.3")).toBeTruthy();
     expect(called("GET", "/session")).toHaveLength(1);
     expect(called("GET", "/setup")).toHaveLength(0);
@@ -110,11 +99,6 @@ describe("startup", () => {
     expect(called("GET", "/status")).toHaveLength(1);
   });
 
-  it("treats a 401 from GET /session as signed out", async () => {
-    routes["GET /session"] = () => unauthorized;
-    start("/admin/");
-    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
-  });
 });
 
 describe("autocomplete", () => {
@@ -128,22 +112,6 @@ describe("autocomplete", () => {
     expect(ac("Username")).toBe("username");
     expect(ac("Password")).toBe("new-password");
     expect(ac("Repeat password")).toBe("new-password");
-  });
-
-  it("stays on in the sign-in form, for password managers", async () => {
-    routes = signedOutRoutes();
-    start("/admin/signin");
-    await screen.findByRole("heading", { name: "Sign in" });
-    expect(ac("Username")).toBe("username");
-    expect(ac("Password")).toBe("current-password");
-  });
-
-  it("helps password managers when changing the password", async () => {
-    start("/admin/account");
-    await screen.findByRole("heading", { name: "My account" });
-    expect(ac("Current password")).toBe("current-password");
-    expect(ac("New password")).toBe("new-password");
-    expect(ac("Repeat new password")).toBe("new-password");
   });
 });
 
@@ -326,7 +294,7 @@ describe("first start", () => {
     expect(screen.getByText(/digits, dot, underscore or hyphen/)).toBeTruthy();
   });
 
-  it("goes to sign-in with a notice when someone else finished the first start", async () => {
+  it("goes to the web app's sign-in when someone else finished the first start", async () => {
     routes = {
       "GET /session": freshServer,
       "POST /setup": () => {
@@ -340,290 +308,116 @@ describe("first start", () => {
     await user.type(screen.getByLabelText("Password"), "secret1234");
     await user.type(screen.getByLabelText("Repeat password"), "secret1234");
     await user.click(screen.getByRole("button", { name: "Create account and continue" }));
-    await at("/admin/signin");
-    expect(await screen.findByText("This server has already been set up. Sign in instead.")).toBeTruthy();
+    await waitFor(() => expect(assign).toHaveBeenCalledWith("/web/login?next=%2Fadmin%2F"));
   });
 });
 
-describe("sign-in", () => {
-  it("shows the sign-in screen when signed out and returns to the intended page", async () => {
-    routes = signedOutRoutes();
-    routes["POST /login"] = () => [200, { admin: me, mustChangePassword: false }];
-    const user = start("/admin/libraries");
-    const signInHeading = await screen.findByRole("heading", { name: "Sign in" });
-    await at("/admin/signin");
-    // The first page of a load: title set, focus left where the browser has it.
-    expect(document.title).toBe("Sign in – Yomi");
-    expect(document.activeElement).not.toBe(signInHeading);
-    const stay = screen.getByLabelText("Stay signed in on this device") as HTMLInputElement;
-    expect(stay.checked).toBe(true);
-    routes["GET /session"] = () => session();
-    await user.type(screen.getByLabelText("Username"), "jesse");
-    await user.type(screen.getByLabelText("Password"), "secret1234");
-    await user.click(screen.getByRole("button", { name: "Sign in" }));
-    await at("/admin/libraries");
-    expect(called("POST", "/login")[0].body).toEqual({ username: "jesse", password: "secret1234", staySignedIn: true });
-    const heading = await screen.findByRole("heading", { level: 1, name: "Libraries" });
-    // A client-side page change: focus on the new page's heading, title updated.
-    await waitFor(() => expect(document.activeElement).toBe(heading));
-    expect(document.title).toBe("Libraries – Yomi");
-    expect(await screen.findByText("Home server")).toBeTruthy();
-    expect(await screen.findByText("Version 1.2.3")).toBeTruthy();
+describe("signing in through the web app", () => {
+  it("sends a browser without a session to the web app's sign-in, back to this page", async () => {
+    routes["GET /session"] = signedOutSession;
+    start("/admin/users");
+    await waitFor(() => expect(assign).toHaveBeenCalledWith("/web/login?next=%2Fadmin%2Fusers"));
+    expect(assign).toHaveBeenCalledTimes(1);
   });
 
-  it("shows the translated error for a wrong password and keeps the username", async () => {
-    routes = signedOutRoutes();
-    routes["POST /login"] = () => [401, { error: "invalid credentials", code: "invalid_credentials" }];
-    const user = start("/admin/signin");
-    await screen.findByRole("heading", { name: "Sign in" });
-    await user.type(screen.getByLabelText("Username"), "jesse");
-    await user.type(screen.getByLabelText("Password"), "wrongpass");
-    await user.click(screen.getByLabelText("Stay signed in on this device"));
-    await user.click(screen.getByRole("button", { name: "Sign in" }));
-    expect(await screen.findByText("Wrong username or password.")).toBeTruthy();
-    expect((screen.getByLabelText("Username") as HTMLInputElement).value).toBe("jesse");
-    expect(called("POST", "/login")[0].body).toEqual({ username: "jesse", password: "wrongpass", staySignedIn: false });
-    expect(window.location.pathname).toBe("/admin/signin");
+  it("keeps the query of the page to return to", async () => {
+    routes["GET /session"] = signedOutSession;
+    start("/admin/libraries?unrated=1");
+    await waitFor(() => expect(assign).toHaveBeenCalledWith(`/web/login?next=${encodeURIComponent("/admin/libraries?unrated=1")}`));
   });
 
-  it("shows the rate limit message on 429", async () => {
-    routes = signedOutRoutes();
-    routes["POST /login"] = () => [429, { error: "too many", code: "rate_limited" }];
-    const user = start("/admin/signin");
-    await screen.findByRole("heading", { name: "Sign in" });
-    await user.type(screen.getByLabelText("Username"), "jesse");
-    await user.type(screen.getByLabelText("Password"), "secret1234");
-    await user.click(screen.getByRole("button", { name: "Sign in" }));
-    expect(await screen.findByText("Too many attempts. Wait a while and try again.")).toBeTruthy();
+  it("returns to the overview from /admin without a slash", async () => {
+    routes["GET /session"] = signedOutSession;
+    start("/admin");
+    await waitFor(() => expect(assign).toHaveBeenCalledWith("/web/login?next=%2Fadmin%2F"));
   });
 
-  it("explains a forgotten password", async () => {
-    routes = signedOutRoutes();
-    start("/admin/signin");
-    await screen.findByRole("heading", { name: "Sign in" });
-    expect(screen.getByText("Forgot your password?")).toBeTruthy();
-    expect(screen.getByText("yomi-server reset-password <username>")).toBeTruthy();
+  it("treats a 401 from GET /session as signed out", async () => {
+    routes["GET /session"] = () => unauthorized;
+    start("/admin/");
+    await waitFor(() => expect(assign).toHaveBeenCalledWith("/web/login?next=%2Fadmin%2F"));
+  });
+
+  it("sends a user who must change the password to the web app's new-password page", async () => {
+    routes["GET /session"] = () => session({ user: { ...sessionUser, mustChangePassword: true } });
+    start("/admin/devices");
+    await waitFor(() => expect(assign).toHaveBeenCalledWith("/web/new-password?next=%2Fadmin%2Fdevices"));
+    expect(screen.queryByRole("heading", { name: "Devices" })).toBeNull();
+  });
+
+  it("goes to sign-in on a 401 from any call, back to the page", async () => {
+    routes["GET /devices"] = () => unauthorized;
+    start("/admin/devices");
+    await waitFor(() => expect(assign).toHaveBeenCalledWith("/web/login?next=%2Fadmin%2Fdevices"));
+  });
+
+  it("goes to the new-password page on password_change_required from any call", async () => {
+    routes["GET /devices"] = () => [403, { error: "change it", code: "password_change_required" }];
+    start("/admin/devices");
+    await waitFor(() => expect(assign).toHaveBeenCalledWith("/web/new-password?next=%2Fadmin%2Fdevices"));
   });
 
   it("sends a signed-in admin with onboarding pending to the library step", async () => {
     routes["GET /session"] = () => session({ onboardingDone: false });
     start("/admin/");
     await at("/admin/setup/library");
+    expect(assign).not.toHaveBeenCalled();
   });
 });
 
-describe("forced password change", () => {
-  it("goes to /password and back to the previous page after the change", async () => {
-    let changed = false;
-    routes["GET /session"] = () => session({ user: { ...sessionUser, mustChangePassword: !changed } });
-    routes["PUT /me/password"] = () => {
-      changed = true;
-      return [204];
-    };
+describe("no access", () => {
+  const tom: SessionUser = { id: 3, username: "tom", isAdmin: false, mustChangePassword: false };
+
+  it("tells a user without the server admin right who they are, with the web app and sign-out", async () => {
+    routes["GET /session"] = () => session({ user: tom });
+    const user = start("/admin/users");
+    expect(await screen.findByRole("heading", { name: "No access" })).toBeTruthy();
+    expect(screen.getByText(/who has no server admin right\./).textContent).toBe("You're signed in as tom, who has no server admin right.");
+    expect(screen.getByRole("link", { name: "To the web app" }).getAttribute("href")).toBe("/web/");
+    expect(screen.queryByRole("navigation", { name: "Administration" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Users" })).toBeNull();
+    expect(assign).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Sign out" }));
+    await waitFor(() => expect(assign).toHaveBeenCalledWith("/web/login"));
+    expect(called("POST", "/api/v1/web/logout")).toHaveLength(1);
+  });
+
+  it("is in Dutch too", async () => {
+    setLang("nl");
+    routes["GET /session"] = () => session({ user: tom });
+    start("/admin/");
+    expect(await screen.findByRole("heading", { name: "Geen toegang" })).toBeTruthy();
+    expect(screen.getByText(/zonder serverbeheer/).textContent).toBe("Je bent ingelogd als tom, zonder serverbeheer.");
+    expect(screen.getByRole("button", { name: "Uitloggen" })).toBeTruthy();
+  });
+
+  it("shows when a call answers admin_required (the right was taken away)", async () => {
+    routes["GET /devices"] = () => [403, { error: "no", code: "admin_required" }];
+    start("/admin/devices");
+    expect(await screen.findByRole("heading", { name: "No access" })).toBeTruthy();
+    expect(screen.getByText(/who has no server admin right\./).textContent).toBe("You're signed in as jesse, who has no server admin right.");
+  });
+});
+
+describe("signing out", () => {
+  it("signs out through the web app and goes to its sign-in", async () => {
     const user = start("/admin/devices");
-    expect(await screen.findByRole("heading", { name: "Choose a new password" })).toBeTruthy();
-    await at("/admin/password");
-    await user.type(screen.getByLabelText("Temporary password"), "temp-pass");
-    await user.type(screen.getByLabelText("New password"), "secret1234");
-    await user.type(screen.getByLabelText("Repeat new password"), "secret1234");
-    await user.click(screen.getByRole("button", { name: "Change password" }));
-    await at("/admin/devices");
-    expect(called("PUT", "/me/password")[0].body).toEqual({ currentPassword: "temp-pass", newPassword: "secret1234" });
-    expect(await screen.findByRole("heading", { name: "Devices" })).toBeTruthy();
+    await screen.findByRole("heading", { level: 1, name: "Devices" });
+    const nav = screen.getByRole("navigation", { name: "Administration" });
+    await user.click(within(nav).getByRole("button", { name: "Sign out" }));
+    await waitFor(() => expect(assign).toHaveBeenCalledWith("/web/login"));
+    const out = called("POST", "/api/v1/web/logout");
+    expect(out).toHaveLength(1);
+    expect(called("POST", "/logout")).toHaveLength(0);
   });
 
-  it("continues without an error when the refresh after a successful change fails once", async () => {
-    let changed = false;
-    let failSetup = 0;
-    routes["GET /session"] = () =>
-      failSetup-- > 0
-        ? [503, { error: "down", code: "internal_error" }]
-        : session({ user: { ...sessionUser, mustChangePassword: !changed } });
-    routes["PUT /me/password"] = () => {
-      changed = true;
-      failSetup = 1;
-      return [204];
-    };
+  it("still leaves when the sign-out call fails", async () => {
+    routes["POST /api/v1/web/logout"] = () => [500, { error: "boom", code: "internal_error" }];
     const user = start("/admin/devices");
-    await screen.findByRole("heading", { name: "Choose a new password" });
-    await user.type(screen.getByLabelText("Temporary password"), "temp-pass");
-    await user.type(screen.getByLabelText("New password"), "secret1234");
-    await user.type(screen.getByLabelText("Repeat new password"), "secret1234");
-    await user.click(screen.getByRole("button", { name: "Change password" }));
-    await at("/admin/devices");
-    expect(await screen.findByRole("heading", { name: "Devices" })).toBeTruthy();
-    expect(called("PUT", "/me/password")).toHaveLength(1);
-  });
-
-  it("moves to /password when an API call answers password_change_required", async () => {
-    routes["GET /me/sessions"] = () => [403, { error: "change it", code: "password_change_required" }];
-    start("/admin/account");
-    await at("/admin/password");
-    expect(await screen.findByRole("heading", { name: "Choose a new password" })).toBeTruthy();
-  });
-});
-
-describe("session expiry", () => {
-  it("goes to sign-in on a 401 anywhere and comes back after signing in", async () => {
-    routes["GET /me/sessions"] = () => unauthorized;
-    routes["POST /login"] = () => [200, { admin: me, mustChangePassword: false }];
-    const user = start("/admin/account");
-    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
-    await at("/admin/signin");
-    routes["GET /me/sessions"] = () => [200, sessions];
-    await user.type(screen.getByLabelText("Username"), "jesse");
-    await user.type(screen.getByLabelText("Password"), "secret1234");
-    await user.click(screen.getByRole("button", { name: "Sign in" }));
-    await at("/admin/account");
-    expect(await screen.findByRole("heading", { name: "My account" })).toBeTruthy();
-  });
-
-  it("only remembers paths inside the app", () => {
-    expect(safeAppPath("/libraries?x=1")).toBe("/libraries?x=1");
-    expect(safeAppPath("//evil.example/")).toBeUndefined();
-    expect(safeAppPath("https://evil.example/")).toBeUndefined();
-    expect(safeAppPath("/\\evil.example")).toBeUndefined();
-    expect(safeAppPath("libraries")).toBeUndefined();
-    expect(safeAppPath("/signin")).toBeUndefined();
-  });
-});
-
-describe("my account", () => {
-  it("lists sessions, marks this device and signs out everywhere else after confirming", async () => {
-    routes["DELETE /me/sessions?others=true"] = () => [204];
-    const user = start("/admin/account");
-    expect(await screen.findByRole("heading", { name: "My account" })).toBeTruthy();
-    expect(await screen.findByText("Chrome on Mac")).toBeTruthy();
-    expect(screen.getByText("Safari on iPhone")).toBeTruthy();
-    expect(screen.getByText("This device")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Sign out everywhere else" }));
-    const dialog = await screen.findByRole("dialog");
-    expect(called("DELETE", "/me/sessions?others=true")).toHaveLength(0);
-    await user.click(within(dialog).getByRole("button", { name: "Sign out everywhere else" }));
-    await waitFor(() => expect(called("DELETE", "/me/sessions?others=true")).toHaveLength(1));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  });
-
-  it("does not show an earlier error when the confirmation opens again", async () => {
-    routes["DELETE /me/sessions?others=true"] = () => [500, { error: "boom", code: "internal_error" }];
-    const user = start("/admin/account");
-    await screen.findByText("Safari on iPhone");
-    await user.click(screen.getByRole("button", { name: "Sign out everywhere else" }));
-    let dialog = await screen.findByRole("dialog");
-    await user.click(within(dialog).getByRole("button", { name: "Sign out everywhere else" }));
-    expect(await within(dialog).findByRole("alert")).toBeTruthy();
-    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    await user.click(screen.getByRole("button", { name: "Sign out everywhere else" }));
-    dialog = await screen.findByRole("dialog");
-    expect(within(dialog).queryByRole("alert")).toBeNull();
-  });
-
-  it("marks the language options with their language", async () => {
-    start("/admin/account");
-    await screen.findByRole("heading", { name: "My account" });
-    expect(screen.getByRole("option", { name: "English" }).getAttribute("lang")).toBe("en");
-    expect(screen.getByRole("option", { name: "Nederlands" }).getAttribute("lang")).toBe("nl");
-  });
-
-  it("describes the sessions in the language chosen on the page", async () => {
-    const user = start("/admin/account");
-    await screen.findByText("Chrome on Mac");
-    await user.selectOptions(screen.getByLabelText("Language of the admin pages"), "nl");
-    expect(await screen.findByText("Chrome op Mac")).toBeTruthy();
-    expect(screen.queryByText("Chrome on Mac")).toBeNull();
-  });
-
-  it("signs out one other session after confirming", async () => {
-    routes["DELETE /me/sessions/8"] = () => {
-      routes["GET /me/sessions"] = () => [200, [sessions[0]]];
-      return [204];
-    };
-    const user = start("/admin/account");
-    await screen.findByText("Safari on iPhone");
-    await user.click(screen.getByRole("button", { name: "Sign out Safari on iPhone" }));
-    const dialog = await screen.findByRole("dialog", { name: "Sign out Safari on iPhone?" });
-    expect(called("DELETE", "/me/sessions/8")).toHaveLength(0);
-    await user.click(within(dialog).getByRole("button", { name: "Sign out" }));
-    await waitFor(() => expect(called("DELETE", "/me/sessions/8")).toHaveLength(1));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    await waitFor(() => expect(screen.queryByText("Safari on iPhone")).toBeNull());
-  });
-
-  it("keeps the session when signing it out is cancelled", async () => {
-    routes["DELETE /me/sessions/8"] = () => [204];
-    const user = start("/admin/account");
-    await screen.findByText("Safari on iPhone");
-    await user.click(screen.getByRole("button", { name: "Sign out Safari on iPhone" }));
-    const dialog = await screen.findByRole("dialog");
-    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(called("DELETE", "/me/sessions/8")).toHaveLength(0);
-  });
-
-  it("shows a failed sign-out of one session in the confirmation", async () => {
-    routes["DELETE /me/sessions/8"] = () => [500, { error: "boom", code: "internal_error" }];
-    const user = start("/admin/account");
-    await screen.findByText("Safari on iPhone");
-    await user.click(screen.getByRole("button", { name: "Sign out Safari on iPhone" }));
-    const dialog = await screen.findByRole("dialog");
-    await user.click(within(dialog).getByRole("button", { name: "Sign out" }));
-    expect(await within(dialog).findByRole("alert")).toBeTruthy();
-  });
-
-  it("shows a failed session list with a retry", async () => {
-    routes["GET /me/sessions"] = () => [500, { error: "boom", code: "internal_error" }];
-    const user = start("/admin/account");
-    await screen.findByRole("heading", { name: "My account" });
-    expect(await screen.findByRole("alert")).toBeTruthy();
-    expect(screen.queryByText("Chrome on Mac")).toBeNull();
-    routes["GET /me/sessions"] = () => [200, sessions];
-    await user.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByText("Chrome on Mac")).toBeTruthy();
-    expect(screen.queryByRole("alert")).toBeNull();
-  });
-
-  it("sets the page language on <html> when the language is switched", async () => {
-    const user = start("/admin/account");
-    await screen.findByRole("heading", { name: "My account" });
-    expect(document.documentElement.lang).toBe("en");
-    await user.selectOptions(screen.getByLabelText("Language of the admin pages"), "nl");
-    await waitFor(() => expect(document.documentElement.lang).toBe("nl"));
-    await user.selectOptions(screen.getByLabelText("Taal van het beheer"), "en");
-    await waitFor(() => expect(document.documentElement.lang).toBe("en"));
-  });
-
-  it("changes the password with client-side checks first", async () => {
-    routes["PUT /me/password"] = () => [401, { error: "wrong", code: "invalid_credentials" }];
-    const user = start("/admin/account");
-    await screen.findByRole("heading", { name: "My account" });
-    await user.type(screen.getByLabelText("Current password"), "oldpass12");
-    await user.type(screen.getByLabelText("New password"), "secret1234");
-    await user.type(screen.getByLabelText("Repeat new password"), "secret124");
-    await user.click(screen.getByRole("button", { name: "Change password" }));
-    expect(await screen.findByText("The passwords don't match.")).toBeTruthy();
-    expect(called("PUT", "/me/password")).toHaveLength(0);
-    await user.clear(screen.getByLabelText("Repeat new password"));
-    await user.type(screen.getByLabelText("Repeat new password"), "secret1234");
-    await user.click(screen.getByRole("button", { name: "Change password" }));
-    expect(await screen.findByText("The current password is wrong.")).toBeTruthy();
-    expect(window.location.pathname).toBe("/admin/account");
-  });
-
-  it("switches the language and remembers it", async () => {
-    const user = start("/admin/account");
-    await screen.findByRole("heading", { name: "My account" });
-    await user.selectOptions(screen.getByLabelText("Language of the admin pages"), "nl");
-    expect(await screen.findByRole("heading", { name: "Mijn account" })).toBeTruthy();
-    expect(localStorage.getItem("yomi.lang")).toBe("nl");
-  });
-
-  it("signs out", async () => {
-    const user = start("/admin/account");
-    await screen.findByRole("heading", { name: "My account" });
-    const main = screen.getByRole("main");
-    await user.click(within(main).getByRole("button", { name: "Sign out" }));
-    await at("/admin/signin");
-    expect(called("POST", "/logout")).toHaveLength(1);
+    await screen.findByRole("heading", { level: 1, name: "Devices" });
+    const nav = screen.getByRole("navigation", { name: "Administration" });
+    await user.click(within(nav).getByRole("button", { name: "Sign out" }));
+    await waitFor(() => expect(assign).toHaveBeenCalledWith("/web/login"));
   });
 });
 
@@ -632,12 +426,12 @@ describe("server name in the navigation", () => {
 
   it("shows Yomi when the settings can't be loaded and retries on the next page", async () => {
     routes["GET /settings"] = () => [500, { error: "boom", code: "internal_error" }];
-    const user = start("/admin/account");
-    await screen.findByRole("heading", { name: "My account" });
+    const user = start("/admin/devices");
+    await screen.findByRole("heading", { level: 1, name: "Devices" });
     await waitFor(() => expect(called("GET", "/settings")).toHaveLength(1));
     await waitFor(() => expect(navServer()).toBe("Yomi"));
     routes["GET /settings"] = () => [200, { serverName: "Home server", onboardingDone: true }];
-    await user.click(screen.getByRole("link", { name: "Administrators" }));
+    await user.click(screen.getByRole("link", { name: "Profiles" }));
     await waitFor(() => expect(navServer()).toBe("Home server"));
   });
 
@@ -655,10 +449,10 @@ describe("server name in the navigation", () => {
   });
 
   it("does not load the server name again once it is known", async () => {
-    const user = start("/admin/account");
+    const user = start("/admin/devices");
     await waitFor(() => expect(navServer()).toBe("Home server"));
-    await user.click(screen.getByRole("link", { name: "Administrators" }));
-    await screen.findByRole("heading", { name: "Administrators" });
+    await user.click(screen.getByRole("link", { name: "Profiles" }));
+    await screen.findByRole("heading", { level: 1, name: "Profiles" });
     expect(called("GET", "/settings")).toHaveLength(1);
   });
 });

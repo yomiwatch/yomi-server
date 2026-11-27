@@ -393,7 +393,7 @@ describe("Devices unsaved changes", () => {
     start();
     const tv = await row("Living room");
     expect(await within(tv).findByText("Locked to Kids")).toBeTruthy();
-    expect(within(tv).getByText("Paired by an administrator")).toBeTruthy();
+    expect(within(tv).getByText("Paired by a server admin")).toBeTruthy();
     const other = await row("Attic");
     expect(within(other).queryByText(/Locked to/)).toBeNull();
     expect(within(other).getByText("Paired by anna")).toBeTruthy();

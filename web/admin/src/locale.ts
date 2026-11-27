@@ -4,8 +4,8 @@ import { lang, type Lang } from "./i18n";
 
 /** The admin screen's languages, each named in itself. */
 export const uiLanguages: { value: Lang; key: string }[] = [
-  { value: "en", key: "account.languageEnglish" },
-  { value: "nl", key: "account.languageDutch" },
+  { value: "en", key: "language.english" },
+  { value: "nl", key: "language.dutch" },
 ];
 
 /**

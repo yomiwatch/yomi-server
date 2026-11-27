@@ -1,15 +1,17 @@
 // The left navigation from the canvas: brand, the sections, and at the
-// bottom the signed-in user (→ My account), "Sign out", server name and
-// version. Plain <a> links: the router (Task 3) handles them client-side.
+// bottom the signed-in user (→ My account, the web app's account page),
+// "Sign out", server name and version. Plain <a> links: the router handles
+// the sections client-side; My account is a full page load.
 import { For, Show } from "solid-js";
 import { t } from "../i18n";
 import Icon, { type IconName } from "./Icon";
 import Mark from "./Mark";
+import { webAccount } from "../webApp";
 
-export type NavKey = "overview" | "libraries" | "profiles" | "users" | "administrators" | "devices" | "settings" | "account";
+export type NavKey = "overview" | "libraries" | "profiles" | "users" | "devices" | "settings";
 
 export interface NavItem {
-  key: Exclude<NavKey, "account">;
+  key: NavKey;
   href: string;
   icon: IconName;
 }
@@ -20,12 +22,12 @@ export const navItems: NavItem[] = [
   { key: "libraries", href: "/admin/libraries", icon: "folder" },
   { key: "profiles", href: "/admin/profiles", icon: "profiles" },
   { key: "users", href: "/admin/users", icon: "key" },
-  { key: "administrators", href: "/admin/administrators", icon: "shield" },
   { key: "devices", href: "/admin/devices", icon: "tv" },
   { key: "settings", href: "/admin/settings", icon: "sliders" },
 ];
 
-export const accountHref = "/admin/account";
+/** My account: password, sessions and the like live in the web app. */
+export const accountHref = webAccount;
 
 /** The Yomi mark and name (with "Server" below). */
 export function Brand() {
@@ -43,7 +45,7 @@ export function Brand() {
 }
 
 export interface NavProps {
-  /** The section shown now (aria-current); "account" marks the username. */
+  /** The section shown now (aria-current). */
   current: NavKey;
   /** Signed-in username. */
   user: string;
@@ -85,7 +87,7 @@ export default function Nav(props: NavProps) {
           <a
             class="nav-user-name"
             href={accountHref}
-            aria-current={current("account")}
+            rel="external"
             title={t("nav.account")}
             onClick={() => props.onNavigate?.()}
           >

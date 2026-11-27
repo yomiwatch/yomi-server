@@ -34,6 +34,7 @@ const user = (id: number, username: string, over: Partial<User> = {}): User => (
   householdId: 1,
   profileId: null,
   canManage: false,
+  isAdmin: false,
   createdAt: "2026-01-02T10:00:00Z",
   lastLoginAt: null,
   locked: false,
@@ -44,10 +45,11 @@ beforeEach(() => {
   calls = [];
   bodies = {};
   users = [
-    user(1, "sanne", { canManage: true, lastLoginAt: new Date().toISOString() }),
+    user(1, "sanne", { canManage: true, isAdmin: true, lastLoginAt: new Date().toISOString() }),
     user(2, "daan", { profileId: 2 }),
     user(3, "tom"),
     user(4, "mark", { householdId: 2, locked: true }),
+    user(7, "anna"),
   ];
   invitations = [
     {
@@ -64,7 +66,7 @@ beforeEach(() => {
     },
   ];
   routes = {
-    "GET /session": () => [200, { setUp: true, onboardingDone: true, user: { id: 1, username: "jesse", isAdmin: true, mustChangePassword: false } }],
+    "GET /session": () => [200, { setUp: true, onboardingDone: true, user: { id: 1, username: "sanne", isAdmin: true, mustChangePassword: false } }],
     "GET /settings": () => [200, { serverName: "Home server", customUrl: "", onboardingDone: true }],
     "GET /households": () => [200, [home, deVries]],
     "GET /profiles": () => [200, profiles],
@@ -72,6 +74,7 @@ beforeEach(() => {
     "GET /users": () => [200, { users }],
     "GET /invitations": () => [200, { invitations }],
     "PUT /users/3": (b) => [200, { ...users[2], ...(b as object) }],
+    "PUT /users/7/admin": (b) => [200, { ...users[4], ...(b as object) }],
     "POST /users/1/password-link": () => [200, { url: "https://yomi.example/password/abc123", expiresAt: daysFromNow(7) }],
     "DELETE /users/3": () => [204],
     "POST /invitations": () => [
@@ -157,20 +160,71 @@ describe("Users", () => {
     expect((within(invite).getByRole("switch") as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("turns Can manage on with PUT /users/{id}", async () => {
+  it("turns Manage household on with PUT /users/{id}", async () => {
     start();
     const tom = await row("tom");
-    const sw = within(tom).getByRole("switch", { name: "tom can manage" });
+    expect(within(tom).getByText("Manage household")).toBeTruthy();
+    const sw = within(tom).getByRole("switch", { name: "tom can manage the household" });
     expect(sw.getAttribute("aria-checked")).toBe("false");
     fireEvent.click(sw);
     await waitFor(() => expect(bodies["PUT /users/3"]).toEqual({ householdId: 1, profileId: null, canManage: true }));
   });
 
-  it("disables Can manage for a user of one profile", async () => {
+  it("disables Manage household for a user of one profile", async () => {
     start();
     const daan = await row("daan");
-    expect((within(daan).getByRole("switch", { name: "daan can manage" }) as HTMLButtonElement).disabled).toBe(true);
-    expect((within(await row("sanne")).getByRole("switch") as HTMLButtonElement).disabled).toBe(false);
+    expect((within(daan).getByRole("switch", { name: "daan can manage the household" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(await row("sanne")).getByRole("switch", { name: "sanne can manage the household" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("grants Server admin with PUT /users/{id}/admin and shows it", async () => {
+    start();
+    const anna = await row("anna");
+    expect(within(anna).getByText("Server admin")).toBeTruthy();
+    const sw = within(anna).getByRole("switch", { name: "anna is a server admin" });
+    expect(sw.getAttribute("aria-checked")).toBe("false");
+    expect((sw as HTMLButtonElement).disabled).toBe(false);
+    routes["GET /users"] = () => [200, { users: users.map((u) => (u.id === 7 ? { ...u, isAdmin: true } : u)) }];
+    fireEvent.click(sw);
+    await waitFor(() => expect(bodies["PUT /users/7/admin"]).toEqual({ isAdmin: true }));
+    await waitFor(async () =>
+      expect(within(await row("anna")).getByRole("switch", { name: "anna is a server admin" }).getAttribute("aria-checked")).toBe("true"),
+    );
+    expect(calls).not.toContain("PUT /users/7");
+  });
+
+  it("revokes Server admin of another admin", async () => {
+    users[4] = { ...users[4], isAdmin: true };
+    start();
+    const sw = within(await row("anna")).getByRole("switch", { name: "anna is a server admin" });
+    expect(sw.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(sw);
+    await waitFor(() => expect(bodies["PUT /users/7/admin"]).toEqual({ isAdmin: false }));
+  });
+
+  it("disables Server admin for a user of one profile and for yourself", async () => {
+    start();
+    const daan = within(await row("daan")).getByRole("switch", { name: "daan is a server admin" }) as HTMLButtonElement;
+    expect(daan.disabled).toBe(true);
+    const me = within(await row("sanne")).getByRole("switch", { name: "sanne is a server admin" }) as HTMLButtonElement;
+    expect(me.getAttribute("aria-checked")).toBe("true");
+    expect(me.disabled).toBe(true);
+    expect((within(await row("tom")).getByRole("switch", { name: "tom is a server admin" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("shows a refused change of Server admin by its code", async () => {
+    users[4] = { ...users[4], isAdmin: true };
+    routes["PUT /users/7/admin"] = () => [409, { error: "last admin", code: "last_admin" }];
+    start();
+    fireEvent.click(within(await row("anna")).getByRole("switch", { name: "anna is a server admin" }));
+    expect(await screen.findByText("The last server admin can't be removed.")).toBeTruthy();
+  });
+
+  it("doesn't point to an Administrators page", async () => {
+    start();
+    await row("sanne");
+    expect(screen.queryByRole("link", { name: "Administrators" })).toBeNull();
+    expect(document.querySelector(".page-intro")?.textContent).toContain("Server admin lets a user of a whole household use these admin pages too.");
   });
 
   it("shows the password link that was made", async () => {
@@ -199,6 +253,21 @@ describe("Users", () => {
     fireEvent.change(within(dialog).getByRole("combobox", { name: "Profile" }), { target: { value: "1" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(bodies["PUT /users/2"]).toEqual({ householdId: 1, profileId: 1, canManage: false }));
+  });
+
+  it("calls the household right Manage this household in the dialog", async () => {
+    start();
+    fireEvent.click(within(await row("tom")).getByRole("button", { name: "Change tom" }));
+    const dialog = await screen.findByRole("dialog", { name: "Change user" });
+    expect(within(dialog).getByLabelText("Manage this household")).toBeTruthy();
+  });
+
+  it("keeps a server admin on the whole household in the dialog", async () => {
+    start();
+    fireEvent.click(within(await row("sanne")).getByRole("button", { name: "Change sanne" }));
+    const dialog = await screen.findByRole("dialog", { name: "Change user" });
+    expect((within(dialog).getByRole("radio", { name: /One profile/ }) as HTMLInputElement).disabled).toBe(true);
+    expect(within(dialog).getByText("A server admin always has the whole household. Turn Server admin off first.")).toBeTruthy();
   });
 
   it("shares the link of an open invitation again, and withdraws it", async () => {

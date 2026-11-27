@@ -50,8 +50,9 @@ type AuthHandler = (err: ApiError) => void;
 let authHandler: AuthHandler | undefined;
 
 /**
- * Sets the handler for 401 `admin_unauthorized` (go to sign-in) and
- * 403 `password_change_required` (go to the forced password change).
+ * Sets the handler for 401 `admin_unauthorized` (go to the web app's
+ * sign-in), 403 `password_change_required` (go to its new-password page)
+ * and 403 `admin_required` (signed in without the server admin right).
  * The request still rejects with the ApiError after the handler ran.
  * Pass undefined to remove it.
  */
@@ -73,7 +74,7 @@ export function onApiSuccess(listener: SuccessListener): void {
 function isAuthError(err: ApiError): boolean {
   return (
     (err.status === 401 && err.code === "admin_unauthorized") ||
-    (err.status === 403 && err.code === "password_change_required")
+    (err.status === 403 && (err.code === "password_change_required" || err.code === "admin_required"))
   );
 }
 

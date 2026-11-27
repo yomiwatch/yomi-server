@@ -35,7 +35,11 @@ export function skipReason(): string | undefined {
 }
 
 export interface StartOptions {
-  /** Also require the web version's build (web/app's specs); the admin UI's is always required. */
+  /**
+   * Also require the web version's build (web/app's specs, and the admin
+   * specs that sign in: that happens on the web version's page); the admin
+   * UI's is always required.
+   */
   webApp?: boolean;
 }
 

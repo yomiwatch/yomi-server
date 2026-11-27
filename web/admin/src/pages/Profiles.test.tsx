@@ -545,6 +545,7 @@ describe("Household libraries and users", () => {
       householdId,
       profileId: null,
       canManage: false,
+      isAdmin: false,
       createdAt: "2026-01-02T10:00:00Z",
       lastLoginAt: null,
       locked: false,

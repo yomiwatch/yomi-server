@@ -1,5 +1,6 @@
-// Accessibility check with axe against the real server: SignIn, Overview,
-// Profiles (with the "Add profile" dialog open) and Settings, at desktop
+// Accessibility check with axe against the real server: Overview, Profiles
+// (with the "Add profile" dialog open), Users, Settings and the No access
+// page (signing in happens on the web app's page, checked there), at desktop
 // (1280 px) and phone (390 px) width. Serious and critical violations fail,
 // and so do horizontal scrolling at phone width and any console error, page
 // error or CSP violation. All findings of a run are
@@ -15,6 +16,9 @@ test.skip(reason !== undefined, reason ?? "");
 
 const username = "jesse";
 const password = "a-long-password";
+// A user without the server admin right (an accepted invitation).
+const watcher = "anna";
+const watcherPassword = "annas-long-password";
 
 let server: RunningServer;
 
@@ -31,7 +35,7 @@ async function adminCall(cookie: string, method: string, path: string, body?: un
 
 test.beforeAll(async () => {
   test.setTimeout(180_000);
-  server = await startServer();
+  server = await startServer({ webApp: true });
   // A set-up server with a library and a profile, so the pages have content.
   const res = await fetch(`${server.adminAPI}/setup`, {
     method: "POST",
@@ -46,7 +50,34 @@ test.beforeAll(async () => {
   };
   await adminCall(cookie, "POST", `/libraries/${lib.id}/scan`);
   await adminCall(cookie, "POST", "/profiles", { name: "Kids", color: "green", maxAge: 12 });
+  const invited = (await (
+    await adminCall(cookie, "POST", "/invitations", {
+      label: "Anna",
+      householdId: 1,
+      newHouseholdName: "",
+      libraryIds: [],
+      profileId: null,
+      canManage: false,
+    })
+  ).json()) as { url: string };
+  const token = /\/invite\/([^/?#]+)$/.exec(invited.url)?.[1];
+  expect(token, `the invitation link ends with its token: ${invited.url}`).toBeTruthy();
+  const accepted = await fetch(`${server.tvAPI}/web/invitations/${token}/accept`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: originOf(server.tvAPI) },
+    body: JSON.stringify({ username: watcher, password: watcherPassword }),
+  });
+  expect(accepted.status, "accepting the invitation").toBe(201);
 });
+
+/** On the web app's sign-in page the admin screen sent the browser to: signs in and waits for /admin/. */
+async function signIn(page: Page, name: string, pass: string) {
+  await expect(page).toHaveURL(/\/web\/login\?next=%2Fadmin%2F$/);
+  await page.getByLabel("Username").fill(name);
+  await page.getByLabel("Password", { exact: true }).fill(pass);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(/\/admin\/$/);
+}
 
 test.afterAll(async () => {
   await server?.stop();
@@ -84,12 +115,7 @@ for (const width of [1280, 390]) {
     const url = (path: string) => new URL(path, server.adminURL).toString();
 
     await page.goto(server.adminURL);
-    await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
-    await check(page, width, "SignIn");
-
-    await page.getByLabel("Username").fill(username);
-    await page.getByLabel("Password", { exact: true }).fill(password);
-    await page.getByRole("button", { name: "Sign in" }).click();
+    await signIn(page, username, password);
     await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
     await expect(page.getByRole("region", { name: "Library", exact: true })).toContainText("1 movie", { timeout: 30_000 });
     await check(page, width, "Overview");
@@ -125,6 +151,14 @@ for (const width of [1280, 390]) {
     await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
     await expect(page.getByLabel("Server name")).toHaveValue("Home");
     await check(page, width, "Settings");
+
+    // Signed in as a user without the server admin right: the No access page.
+    // (At phone width the navigation is behind the menu; the smoke spec signs out there.)
+    await context.clearCookies();
+    await page.goto(server.adminURL);
+    await signIn(page, watcher, watcherPassword);
+    await expect(page.getByRole("heading", { level: 1, name: "No access" })).toBeVisible();
+    await check(page, width, "No access");
 
     expect.soft(problems(), `console errors, page errors or CSP violations at ${width} px`).toEqual([]);
     await context.close();

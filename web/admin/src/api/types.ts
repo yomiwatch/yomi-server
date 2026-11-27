@@ -5,7 +5,7 @@
 /** RFC 3339 timestamp. */
 export type Time = string;
 
-// --- setup, sign-in, administrators ---
+// --- setup and the session ---
 
 /** GET /setup */
 export interface SetupState {
@@ -32,50 +32,9 @@ export interface SessionUser {
   mustChangePassword: boolean;
 }
 
-/** An administrator; also GET /me. */
-export interface Admin {
-  id: number;
-  username: string;
-  mustChangePassword: boolean;
-  createdAt: Time;
-  lastLoginAt: Time | null;
-}
-
 /** POST /setup (201) */
 export interface SetupResponse {
   user: SessionUser;
-}
-
-/** POST /login */
-export interface LoginResponse {
-  admin: Admin;
-  mustChangePassword: boolean;
-}
-
-/** An entry of GET /admins; `you` marks the caller. */
-export interface AdminListEntry extends Admin {
-  you: boolean;
-}
-
-/** POST /admins (201) */
-export interface AdminCreated {
-  admin: Admin;
-  temporaryPassword: string;
-}
-
-/** POST /admins/{id}/reset-password */
-export interface TemporaryPassword {
-  temporaryPassword: string;
-}
-
-/** An entry of GET /me/sessions. */
-export interface Session {
-  id: number;
-  createdAt: Time;
-  lastSeenAt: Time;
-  userAgent: string;
-  staySignedIn: boolean;
-  current: boolean;
 }
 
 // --- libraries, folders, items ---
@@ -221,6 +180,8 @@ export interface User {
   /** null: the whole household. */
   profileId: number | null;
   canManage: boolean;
+  /** Server admin (Serverbeheer): may use the admin screen. Only a whole-household user. */
+  isAdmin: boolean;
   createdAt: Time;
   lastLoginAt: Time | null;
   /** Sign-ins are blocked for a while after too many wrong passwords. */

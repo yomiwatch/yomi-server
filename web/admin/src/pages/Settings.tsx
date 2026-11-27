@@ -5,7 +5,8 @@
 // at once (no restart); its section shows the Yomi Connect status from GET
 // /status. A custom URL from YOMI_CUSTOM_URL wins over the setting and is
 // shown read-only. Leaving the page with unsaved input asks first
-// (DiscardGuard).
+// (DiscardGuard). Below, outside the Save, the admin screen's language
+// (per browser, applies at once).
 import { createSignal, createUniqueId, onCleanup, onMount, Show } from "solid-js";
 import { api, ApiError, toApiError } from "../api/client";
 import type { AddressMode, HardwareKind, HardwareResult, Settings as SettingsData, StatusConnect } from "../api/types";
@@ -20,9 +21,9 @@ import Select from "../components/Select";
 import Spinner from "../components/Spinner";
 import { hardwareName, longDate } from "../events";
 import { createAction } from "../forms";
-import { errorText, t } from "../i18n";
+import { errorText, lang, setLang, t, type Lang } from "../i18n";
 import { connectErrorText } from "../connectError";
-import { metadataLanguageOptions } from "../locale";
+import { metadataLanguageOptions, uiLanguages } from "../locale";
 import { countryName, useRatingSystems } from "../ratings";
 import { cachedSettings, loadSettings } from "../settings";
 import { refreshStatus, useStatus } from "../status";
@@ -767,6 +768,19 @@ export default function Settings() {
           </>
         )}
       </Show>
+
+      {/* Not a server setting: applies at once, in this browser (no save bar). */}
+      <section class="card" aria-labelledby="settings-ui-language">
+        <h2 id="settings-ui-language">{t("language.title")}</h2>
+        <Select
+          class="field-narrow"
+          label={t("language.label")}
+          hint={t("language.hint")}
+          value={lang()}
+          options={uiLanguages.map((l) => ({ value: l.value, label: t(l.key), lang: l.value }))}
+          onChange={(v) => setLang(v as Lang)}
+        />
+      </section>
 
       <ConfirmDialog
         open={removeOpen()}

@@ -2,12 +2,12 @@
 // accounts, grouped by household with the libraries it sees. A row shows
 // the avatar, the username, whether it is one profile or the whole
 // household, the last activity, a badge when sign-ins are blocked, the
-// "Can manage" switch (only for a whole household), "Change", "Password
-// link" and "Delete". Open invitations sit in their household (a new
+// "Manage household" and "Server admin" switches (only for a whole
+// household; your own server admin right can't be changed here), "Change",
+// "Password link" and "Delete". Open invitations sit in their household (a new
 // household gets a section of its own) with "Open · N days left", "Share
 // link again" and "Withdraw". The links come from the server (address_not_set
 // without an address: a link to Settings).
-import { A } from "@solidjs/router";
 import { createSignal, For, onMount, Show } from "solid-js";
 import { api, toApiError, type ApiError } from "../api/client";
 import type { Household, Invitation, InvitationCreated, Library, Profile, ReissuedLink, ShareLink, User } from "../api/types";
@@ -27,7 +27,7 @@ import { libraryNamer, relativeTime } from "../events";
 import { createAction } from "../forms";
 import { errorText, t, tParts } from "../i18n";
 import { cachedQuery, fetchQuery, registerPrefetch } from "../queries";
-import AppPage from "./AppPage";
+import AppPage, { currentUserId } from "./AppPage";
 
 interface Data {
   users: User[];
@@ -125,6 +125,11 @@ export default function Users() {
         if (ok) void load();
       });
   }
+  function toggleAdmin(u: User, isAdmin: boolean) {
+    void act.run(() => api<User>("PUT", `/users/${u.id}/admin`, { isAdmin })).then((ok) => {
+      if (ok) void load();
+    });
+  }
   function passwordLink(u: User) {
     void act.run(async () => {
       const link = await api<ShareLink>("POST", `/users/${u.id}/password-link`);
@@ -172,6 +177,15 @@ export default function Users() {
             onChange={(on) => toggleManage(u(), on)}
           />
           <span aria-hidden="true">{t("users.manage")}</span>
+        </span>
+        <span class="user-manage">
+          <Switch
+            checked={u().isAdmin}
+            disabled={u().profileId !== null || u().id === currentUserId() || act.pending()}
+            label={t("users.adminNamed", { name: u().username })}
+            onChange={(on) => toggleAdmin(u(), on)}
+          />
+          <span aria-hidden="true">{t("users.admin")}</span>
         </span>
         <span class="row-actions">
           <Button size="sm" aria-label={t("users.changeNamed", { name: u().username })} onClick={() => setEditing(u())}>
@@ -240,14 +254,13 @@ export default function Users() {
   }
 
   const newHouseholdInvitations = () => invitations().filter((i) => i.householdId === null);
-  const adminsLink = () => <A href="/administrators">{t("nav.administrators")}</A>;
 
   return (
     <AppPage nav="users">
       <header class="page-header">
         <div class="page-header-text">
           <h1>{t("nav.users")}</h1>
-          <p class="page-intro">{tParts("users.intro", { admins: adminsLink() })}</p>
+          <p class="page-intro">{tParts("users.intro", { admin: <strong class="text-strong">{t("users.admin")}</strong> })}</p>
         </div>
         <div class="row-actions">
           <Button variant="primary" disabled={!data()} onClick={() => setInviting(true)}>
