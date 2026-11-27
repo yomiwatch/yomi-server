@@ -86,7 +86,7 @@ func (s *Store) UsePasswordLink(ctx context.Context, token, password string) (Us
 		return User{}, err
 	}
 	var username string
-	if err := tx.QueryRowContext(ctx, `UPDATE users SET password_hash = ? WHERE id = ? RETURNING username`, h, id).Scan(&username); err != nil {
+	if err := tx.QueryRowContext(ctx, `UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ? RETURNING username`, h, id).Scan(&username); err != nil {
 		return User{}, err
 	}
 	if err := revokeAll(ctx, tx, id); err != nil {

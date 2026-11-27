@@ -380,8 +380,20 @@ func (s *Store) SetAdmin(ctx context.Context, actorID, id int64, on bool) error 
 		if u.ProfileID != 0 {
 			return ErrInvalidBinding
 		}
-		_, err := s.db.ExecContext(ctx, `UPDATE users SET is_admin = 1 WHERE id = ? AND profile_id IS NULL`, id)
-		return err
+		res, err := s.db.ExecContext(ctx, `UPDATE users SET is_admin = 1 WHERE id = ? AND profile_id IS NULL`, id)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil {
+			return err
+		} else if n == 0 {
+			// Bound to a profile (or deleted) since it was read.
+			if _, err := s.Get(ctx, id); err != nil {
+				return err
+			}
+			return ErrInvalidBinding
+		}
+		return nil
 	}
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE users SET is_admin = 0 WHERE id = ? AND is_admin = 1

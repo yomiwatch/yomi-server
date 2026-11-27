@@ -724,3 +724,33 @@ func TestResetPasswordByName(t *testing.T) {
 		t.Fatalf("invalid: %v", err)
 	}
 }
+
+func TestPasswordLinkClearsMustChangePassword(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	hh := e.household(t, "H")
+	anna := e.newUser(t, "anna", hh, 0, false)
+	if _, err := e.s.ResetPassword(ctx, anna.ID); err != nil {
+		t.Fatal(err)
+	}
+	link, _, err := e.s.CreatePasswordLink(ctx, anna.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := e.s.UsePasswordLink(ctx, link, "brand-new-password")
+	if err != nil || u.MustChangePassword {
+		t.Fatalf("%+v, %v", u, err)
+	}
+}
+
+func TestSetAdminOnUserBoundSinceRead(t *testing.T) {
+	// The guarded UPDATE must not report success when it changes nothing.
+	e := newEnv(t)
+	ctx := context.Background()
+	hh := e.household(t, "H")
+	root, _ := e.s.CreateFirstAdmin(ctx, "root", goodPW, hh)
+	kid := e.newUser(t, "kid", hh, e.profile(t, hh, "Kid"), false)
+	if err := e.s.SetAdmin(ctx, root.ID, kid.ID, true); !errors.Is(err, ErrInvalidBinding) {
+		t.Fatalf("err = %v", err)
+	}
+}
