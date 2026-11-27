@@ -132,17 +132,33 @@ func (s *Service) SetCookieLookup(f func(ctx context.Context, token string) (Dev
 	s.cookieLookup = f
 }
 
-// RequireDevice only lets through requests with a valid device token, or
-// without any bearer token a valid user cookie (see SetCookieLookup), and
-// puts the device in the context. A bearer token always wins over the
-// cookie. Against CSRF, a cookie request with a method other than GET or
-// HEAD must have Content-Type: application/json (415 json_required): a
-// form on another site cannot send that without a preflight.
+// RequireDevice only lets through requests with a valid device token, a
+// valid user session token as bearer (the iOS app; looked up like the
+// cookie, see SetCookieLookup), or without any bearer token a valid user
+// cookie, and puts the device in the context. A bearer token always wins
+// over the cookie. Against CSRF, a cookie request with a method other
+// than GET or HEAD must have Content-Type: application/json (415
+// json_required): a form on another site cannot send that without a
+// preflight. A bearer request needs no such guard: no other site can make
+// a browser send it.
 func (s *Service) RequireDevice(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, ok := bearer(r)
 		if !ok {
 			s.requireCookieDevice(w, r, next)
+			return
+		}
+		if strings.HasPrefix(raw, accounts.UserTokenPrefix) {
+			if s.cookieLookup == nil {
+				unauthorized(w)
+				return
+			}
+			d, err := s.cookieLookup(r.Context(), raw)
+			if err != nil {
+				fail(w, err)
+				return
+			}
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), deviceKey, d)))
 			return
 		}
 		if !strings.HasPrefix(raw, devicePrefix) {

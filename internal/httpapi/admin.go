@@ -327,7 +327,7 @@ func (a *API) setup(w http.ResponseWriter, r *http.Request) {
 		a.internal(w, err)
 		return
 	}
-	if err := a.startUserSession(w, r, u, true); err != nil {
+	if _, err := a.startUserSession(w, r, u, users.WebStaySignedIn, ""); err != nil {
 		a.internal(w, err)
 		return
 	}

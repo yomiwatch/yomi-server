@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/yomiwatch/yomi-server/internal/accounts"
@@ -19,7 +20,14 @@ import (
 // which a browser refuses there); see userCookieName. A request only
 // counts the name of its own origin, and with more than one of them it
 // counts as signed out. Its value is the user session token; it never
-// appears in a response body. Every session
+// appears in a response body of a browser sign-in.
+//
+// The iOS app signs in with "client": "ios" (and a "deviceName"): it gets
+// an app session (users.AppSession, AppIdleTTL from its last use), its
+// token in the body and no cookie, and sends that token as
+// "Authorization: Bearer yu_..." (requestUser, and RequireDevice), which
+// wins over a cookie. The admin API never takes it: requireAdmin only
+// counts the cookie (cookieUser). Every session
 // has its own browser device (kind 'browser', locked to the user's profile
 // when the user has one), which RequireDevice finds through the cookie;
 // with it the browser selects a profile and then uses that session token
@@ -47,8 +55,9 @@ func currentUser(r *http.Request) webUser {
 	return u
 }
 
-// requireUser lets a request through only with a valid user cookie
-// (otherwise 401 user_unauthorized) and puts the user in the context.
+// requireUser lets a request through only with a valid user session
+// token, as bearer or in the cookie (see requestUser; otherwise 401
+// user_unauthorized), and puts the user in the context.
 // While the user must still change a temporary password it answers 403
 // password_change_required (see requireUserDuringChange).
 func (a *API) requireUser(next http.HandlerFunc) http.Handler {
@@ -64,7 +73,7 @@ func (a *API) requireUserDuringChange(next http.HandlerFunc) http.Handler {
 
 func (a *API) userGate(duringChange bool, next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		wu, ok, err := a.cookieUser(r)
+		wu, ok, err := a.requestUser(r)
 		if err != nil {
 			a.internal(w, err)
 			return
@@ -85,14 +94,45 @@ func writePasswordChangeRequired(w http.ResponseWriter) {
 	writeError(w, http.StatusForbidden, apierr.CodePasswordChangeRequired, "change your temporary password first")
 }
 
+// requestUser returns the user of the request: of its bearer token when
+// it has one (only a yu_ token counts, and an invalid one does not fall
+// back to the cookie), otherwise of its cookie; false without a valid one.
+func (a *API) requestUser(r *http.Request) (webUser, bool, error) {
+	if tok, ok := userBearer(r); ok {
+		if !strings.HasPrefix(tok, accounts.UserTokenPrefix) {
+			return webUser{}, false, nil
+		}
+		return a.tokenUser(r.Context(), tok)
+	}
+	return a.cookieUser(r)
+}
+
+// userBearer returns the request's bearer token, if it has an
+// Authorization header of that kind.
+func userBearer(r *http.Request) (string, bool) {
+	h := r.Header.Get("Authorization")
+	const p = "Bearer "
+	if len(h) <= len(p) || !strings.EqualFold(h[:len(p)], p) {
+		return "", false
+	}
+	return strings.TrimSpace(h[len(p):]), true
+}
+
 // cookieUser returns the user of the request's cookie; false without a
-// valid one.
+// valid one. It never looks at a bearer token: the admin API
+// (requireAdmin, session) only takes the cookie.
 func (a *API) cookieUser(r *http.Request) (webUser, bool, error) {
 	tok, ok := auth.UserCookieValue(r, a.userCookieName(r))
 	if !ok {
 		return webUser{}, false, nil
 	}
-	u, se, err := a.users.SessionUser(r.Context(), tok)
+	return a.tokenUser(r.Context(), tok)
+}
+
+// tokenUser returns the user of user session token tok; false for an
+// unknown or expired one.
+func (a *API) tokenUser(ctx context.Context, tok string) (webUser, bool, error) {
+	u, se, err := a.users.SessionUser(ctx, tok)
 	if errors.Is(err, users.ErrNoSession) {
 		return webUser{}, false, nil
 	}
@@ -142,17 +182,22 @@ func (a *API) cookieDevice(ctx context.Context, token string) (auth.Device, erro
 	return d, nil
 }
 
-// startUserSession signs u in: a new browser device and session, and the
-// cookie (with stay for StaySignedInTTL, otherwise a browser-session
-// cookie). A session the request already had is ended first, so a browser
-// never keeps two.
-func (a *API) startUserSession(w http.ResponseWriter, r *http.Request, u users.User, stay bool) error {
+// startUserSession signs u in: a new browser device and session of kind,
+// and returns the session token. For the web kinds it sets the cookie
+// (WebStaySignedIn for StaySignedInTTL, otherwise a browser-session
+// cookie); for AppSession it sets none (the caller answers the token) and
+// names the device deviceName. A session the request already had (bearer
+// or cookie) is ended first, so a browser or app never keeps two.
+func (a *API) startUserSession(w http.ResponseWriter, r *http.Request, u users.User, kind users.SessionKind, deviceName string) (string, error) {
 	ctx := r.Context()
 	if err := a.endUserSession(r); err != nil {
-		return err
+		return "", err
 	}
 	ua := truncateUTF8(r.UserAgent(), maxUserAgentLen)
 	name := ua
+	if kind == users.AppSession {
+		name = deviceName
+	}
 	if name == "" {
 		name = "Browser"
 	}
@@ -160,7 +205,7 @@ func (a *API) startUserSession(w http.ResponseWriter, r *http.Request, u users.U
 	// token_hash unique (a real one is hex, never with this prefix).
 	placeholder, err := accounts.NewToken()
 	if err != nil {
-		return err
+		return "", err
 	}
 	var locked any // NULL: the whole household
 	if u.ProfileID != 0 {
@@ -171,20 +216,16 @@ func (a *API) startUserSession(w http.ResponseWriter, r *http.Request, u users.U
 		 VALUES(?, ?, ?, 'browser', ?, ?, ?, ?)`,
 		name, "browser:"+placeholder, u.HouseholdID, locked, u.ID, a.now().Unix(), a.now().Unix())
 	if err != nil {
-		return err
+		return "", err
 	}
 	dev, err := res.LastInsertId()
 	if err != nil {
-		return err
-	}
-	kind := users.WebSession
-	if stay {
-		kind = users.WebStaySignedIn
+		return "", err
 	}
 	tok, err := a.users.NewSession(ctx, u.ID, dev, ua, kind)
 	if err != nil {
 		a.deleteBrowserDevice(ctx, dev)
-		return err
+		return "", err
 	}
 	// NewSession deleted the expired sessions; their browser devices (and
 	// the profile sessions on them) go too. Only older ones: a device of a
@@ -192,14 +233,17 @@ func (a *API) startUserSession(w http.ResponseWriter, r *http.Request, u users.U
 	if err := a.removeOrphanBrowsers(ctx); err != nil {
 		a.log.Warn("removing browser devices without a session failed", "err", err)
 	}
+	if kind == users.AppSession {
+		return tok, nil
+	}
 	_, secure := a.requestOrigin(r)
 	c := &http.Cookie{Name: a.userCookieName(r), Value: tok, Path: "/", HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode}
-	if stay {
+	if kind == users.WebStaySignedIn {
 		c.MaxAge = int(users.StaySignedInTTL.Seconds())
 		c.Expires = a.now().Add(users.StaySignedInTTL)
 	}
 	http.SetCookie(w, c)
-	return nil
+	return tok, nil
 }
 
 // removeOrphanBrowsers deletes the browser devices (over a minute old)
@@ -233,10 +277,10 @@ func (a *API) removeOrphanBrowsers(ctx context.Context) error {
 	return nil
 }
 
-// endUserSession ends the session of the request's cookie, if valid, with
-// its browser device.
+// endUserSession ends the session of the request (its bearer token or
+// cookie, see requestUser), if valid, with its browser device.
 func (a *API) endUserSession(r *http.Request) error {
-	wu, ok, err := a.cookieUser(r)
+	wu, ok, err := a.requestUser(r)
 	if err != nil || !ok {
 		return err
 	}
@@ -283,6 +327,39 @@ func (a *API) webLimitedN(w http.ResponseWriter, r *http.Request, kind string, n
 	return true
 }
 
+// signInClient is the part of a sign-in body (login, accepting an
+// invitation, a password link) that says who signs in: "client": "ios"
+// is the iOS app (an app session, the token in the answer); anything
+// else is a browser.
+type signInClient struct {
+	Client     string `json:"client"`
+	DeviceName string `json:"deviceName"`
+}
+
+func (c signInClient) app() bool { return c.Client == "ios" }
+
+// signIn starts u's session for the client (a web session of webKind for
+// a browser) and answers code with the user, and for the app the token.
+func (a *API) signIn(w http.ResponseWriter, r *http.Request, code int, u users.User, c signInClient, webKind users.SessionKind) {
+	kind, name := webKind, ""
+	if c.app() {
+		kind, name = users.AppSession, truncateUTF8(strings.TrimSpace(c.DeviceName), maxUserAgentLen)
+		if name == "" {
+			name = "iPhone"
+		}
+	}
+	tok, err := a.startUserSession(w, r, u, kind, name)
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	out := map[string]any{"user": a.toUserJSON(u)}
+	if kind == users.AppSession {
+		out["token"] = tok
+	}
+	writeJSON(w, code, out)
+}
+
 // webAccountError answers the username and password errors of the web
 // routes; anything else is an internal error.
 func (a *API) webAccountError(w http.ResponseWriter, err error) {
@@ -306,8 +383,9 @@ func (a *API) webAccountError(w http.ResponseWriter, err error) {
 	}
 }
 
-// webLogin: POST /web/login {username, password, staySignedIn}. An unknown
-// username and a wrong password give the same answer.
+// webLogin: POST /web/login {username, password, staySignedIn, client,
+// deviceName} (see signInClient). An unknown username and a wrong
+// password give the same answer.
 func (a *API) webLogin(w http.ResponseWriter, r *http.Request) {
 	if a.webLimited(w, r, "login") {
 		return
@@ -316,6 +394,7 @@ func (a *API) webLogin(w http.ResponseWriter, r *http.Request) {
 		Username     string `json:"username"`
 		Password     string `json:"password"`
 		StaySignedIn bool   `json:"staySignedIn"`
+		signInClient
 	}
 	if !decode(w, r, &body) {
 		return
@@ -335,15 +414,16 @@ func (a *API) webLogin(w http.ResponseWriter, r *http.Request) {
 	// A sign-in that worked gives its slot back, so several people behind
 	// one address can sign in; failed ones keep counting.
 	a.webLimit.refund(a.webLimitKey(r, "login"), a.now())
-	if err := a.startUserSession(w, r, u, body.StaySignedIn); err != nil {
-		a.internal(w, err)
-		return
+	kind := users.WebSession
+	if body.StaySignedIn {
+		kind = users.WebStaySignedIn
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"user": a.toUserJSON(u)})
+	a.signIn(w, r, http.StatusOK, u, body.signInClient, kind)
 }
 
-// webLogout: POST /web/logout ends the cookie's session and its browser
-// device; without a valid cookie there is nothing to end (also 204).
+// webLogout: POST /web/logout ends the request's session (bearer or
+// cookie) and its browser device; without a valid one there is nothing to
+// end (also 204).
 func (a *API) webLogout(w http.ResponseWriter, r *http.Request) {
 	if err := a.endUserSession(r); err != nil {
 		a.internal(w, err)
@@ -427,7 +507,8 @@ func (a *API) webInvitation(w http.ResponseWriter, r *http.Request) {
 }
 
 // webAcceptInvitation: POST /web/invitations/{token}/accept {username,
-// password} makes the account and signs it in (browser-session cookie).
+// password, client, deviceName} makes the account and signs it in (a
+// browser-session cookie, or for the app the token).
 func (a *API) webAcceptInvitation(w http.ResponseWriter, r *http.Request) {
 	if a.webLimited(w, r, "accept") {
 		return
@@ -435,6 +516,7 @@ func (a *API) webAcceptInvitation(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
+		signInClient
 	}
 	if !decode(w, r, &body) {
 		return
@@ -445,11 +527,7 @@ func (a *API) webAcceptInvitation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.userAdded(r.Context(), u)
-	if err := a.startUserSession(w, r, u, false); err != nil {
-		a.internal(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, map[string]any{"user": a.toUserJSON(u)})
+	a.signIn(w, r, http.StatusCreated, u, body.signInClient, users.WebSession)
 }
 
 // webPasswordLink: GET /web/password-links/{token} → {username}.
@@ -465,14 +543,16 @@ func (a *API) webPasswordLink(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"username": u.Username})
 }
 
-// webUsePasswordLink: POST /web/password-links/{token} {password} sets the
-// password, ends all the user's sessions and signs in anew.
+// webUsePasswordLink: POST /web/password-links/{token} {password, client,
+// deviceName} sets the password, ends all the user's sessions and signs in
+// anew.
 func (a *API) webUsePasswordLink(w http.ResponseWriter, r *http.Request) {
 	if a.webLimited(w, r, "password") {
 		return
 	}
 	var body struct {
 		Password string `json:"password"`
+		signInClient
 	}
 	if !decode(w, r, &body) {
 		return
@@ -483,9 +563,5 @@ func (a *API) webUsePasswordLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.stopDisallowedPlays(r.Context()) // of the browser devices that ended
-	if err := a.startUserSession(w, r, u, false); err != nil {
-		a.internal(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"user": a.toUserJSON(u)})
+	a.signIn(w, r, http.StatusOK, u, body.signInClient, users.WebSession)
 }

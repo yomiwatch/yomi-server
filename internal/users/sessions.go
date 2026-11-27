@@ -20,8 +20,6 @@ const (
 	// ConfirmTTL is how long a session stays confirmed after the user
 	// entered their password (ConfirmPassword).
 	ConfirmTTL = 10 * time.Minute
-
-	sessionPrefix = "yu_"
 )
 
 // Session is a browser session of a user (the token itself is only stored
@@ -75,15 +73,16 @@ const (
 	AppSession
 )
 
-// NewSession starts a session for userID on browser device deviceID and
-// returns its token ("yu_" and 32 random bytes, base64url). Expired
-// sessions of all users are deleted.
+// NewSession starts a session of kind for userID on device deviceID (the
+// session's own device of kind 'browser', for an app session too) and
+// returns its token (accounts.UserTokenPrefix and 32 random bytes,
+// base64url). Expired sessions of all users are deleted.
 func (s *Store) NewSession(ctx context.Context, userID, deviceID int64, userAgent string, kind SessionKind) (string, error) {
 	raw, err := accounts.NewToken()
 	if err != nil {
 		return "", err
 	}
-	tok := sessionPrefix + raw
+	tok := accounts.UserTokenPrefix + raw
 	now := s.now().Unix()
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM user_sessions WHERE `+accounts.SessionExpiredSQL, now, now, now); err != nil {
 		return "", err

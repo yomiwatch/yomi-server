@@ -18,6 +18,9 @@ const (
 	AppIdleTTL = 90 * 24 * time.Hour
 	// TouchInterval: last_seen_at is written at most this often.
 	TouchInterval = time.Minute
+	// UserTokenPrefix starts every user session token: in the user cookie
+	// of a browser, and as the bearer token of the app.
+	UserTokenPrefix = "yu_"
 )
 
 // ErrInvalidCredentials is returned by Authenticate for an unknown or
