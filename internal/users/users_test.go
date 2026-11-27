@@ -733,6 +733,9 @@ func TestPasswordLinkClearsMustChangePassword(t *testing.T) {
 	if _, err := e.s.ResetPassword(ctx, anna.ID); err != nil {
 		t.Fatal(err)
 	}
+	if u, err := e.s.Get(ctx, anna.ID); err != nil || !u.MustChangePassword {
+		t.Fatalf("before the link: %+v, %v", u, err)
+	}
 	link, _, err := e.s.CreatePasswordLink(ctx, anna.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -744,13 +747,36 @@ func TestPasswordLinkClearsMustChangePassword(t *testing.T) {
 }
 
 func TestSetAdminOnUserBoundSinceRead(t *testing.T) {
-	// The guarded UPDATE must not report success when it changes nothing.
+	// SetAdmin reads the user through the reader. Point the reader at a
+	// second database where the user is still unbound, as it was before a
+	// concurrent SetBinding: the pre-check passes and the guarded UPDATE
+	// matches nothing, which must not be reported as success.
 	e := newEnv(t)
 	ctx := context.Background()
 	hh := e.household(t, "H")
 	root, _ := e.s.CreateFirstAdmin(ctx, "root", goodPW, hh)
 	kid := e.newUser(t, "kid", hh, e.profile(t, hh, "Kid"), false)
+
+	old, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { old.Close() })
+	var oldHH int64
+	if err := old.QueryRow(`SELECT id FROM households LIMIT 1`).Scan(&oldHH); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.Exec(`INSERT INTO users(id, username, password_hash, household_id, created_at) VALUES(?, 'kid', 'x', ?, 0)`,
+		kid.ID, oldHH); err != nil {
+		t.Fatal(err)
+	}
+	e.s.SetReader(old)
+
 	if err := e.s.SetAdmin(ctx, root.ID, kid.ID, true); !errors.Is(err, ErrInvalidBinding) {
 		t.Fatalf("err = %v", err)
+	}
+	var admin bool
+	if err := e.d.QueryRow(`SELECT is_admin FROM users WHERE id = ?`, kid.ID).Scan(&admin); err != nil || admin {
+		t.Fatalf("is_admin = %v, %v", admin, err)
 	}
 }
