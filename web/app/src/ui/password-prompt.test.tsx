@@ -18,7 +18,7 @@ const data: ManagedHousehold = {
   household: { id: 1, name: "Jansen" },
   ages: [6, 12, 16],
   profiles: [kid],
-  users: [{ id: 8, username: "family", profileId: null, canManage: true, lastLoginAt: null, locked: false, self: true }],
+  users: [{ id: 8, username: "family", profileId: null, canManage: true, isAdmin: false, lastLoginAt: null, locked: false, self: true }],
   invitations: [],
 };
 

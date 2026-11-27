@@ -172,7 +172,7 @@ export default function Users() {
         <span class="user-manage">
           <Switch
             checked={u().canManage}
-            disabled={u().profileId !== null || act.pending()}
+            disabled={u().profileId !== null || u().id === currentUserId() || act.pending()}
             label={t("users.manageNamed", { name: u().username })}
             onChange={(on) => toggleManage(u(), on)}
           />

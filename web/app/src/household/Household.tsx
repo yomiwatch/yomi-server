@@ -29,7 +29,7 @@ function profileInfo(p: ManagedProfile): string {
 export default function Household(): JSX.Element {
   const session = useSession();
   return (
-    <Show when={session.me()?.user.canManage} fallback={<Navigate href="/account" />}>
+    <Show when={session.me()?.user.canManage || session.me()?.user.isAdmin} fallback={<Navigate href="/account" />}>
       <HouseholdPage />
     </Show>
   );
@@ -145,12 +145,15 @@ function HouseholdPage(): JSX.Element {
                       <Show when={u.canManage}>
                         <span class="hh-badge">{t("hh.canManage")}</span>
                       </Show>
+                      <Show when={u.isAdmin}>
+                        <span class="hh-badge">{t("hh.serverAdmin")}</span>
+                      </Show>
                       <Show when={u.self}>
                         <A class="btn btn-outline" href="/account/password">
                           {t("hh.password")}
                         </A>
                       </Show>
-                      <Show when={!u.canManage}>
+                      <Show when={!u.canManage && !u.isAdmin}>
                         <Button variant="outline" aria-label={t("hh.editNamed", { name: u.username })} onClick={() => setDialog({ kind: "user", user: u })}>
                           {t("hh.edit")}
                         </Button>

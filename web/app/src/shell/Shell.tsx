@@ -151,7 +151,7 @@ function ProfileMenu(props: { name: string; color: string }): JSX.Element {
           <li>
             <A href="/account/devices">{t("shell.devices")}</A>
           </li>
-          <Show when={session.me()?.user.canManage}>
+          <Show when={session.me()?.user.canManage || session.me()?.user.isAdmin}>
             <li>
               <A href="/account/household">{t("shell.household")}</A>
             </li>

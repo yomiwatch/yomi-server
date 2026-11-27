@@ -234,6 +234,13 @@ describe("account menu", () => {
     expect(window.location.pathname).toBe("/web/account");
   });
 
+  it("on a phone lists 'Manage household' for a server admin without the manage right", async () => {
+    narrow(true);
+    mountApp("/account", server([]).handler, { ...stored, isAdmin: true });
+    const nav = await screen.findByRole("navigation", { name: "Account" });
+    expect(within(nav).getByRole("link", { name: "Manage household" }).getAttribute("href")).toBe("/web/account/household");
+  });
+
   it("on a phone hides 'Manage household' from a non-manager", async () => {
     narrow(true);
     mountApp("/account", server([]).handler, stored);

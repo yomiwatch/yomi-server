@@ -58,6 +58,7 @@ export interface ManagedUser {
   username: string;
   profileId: number | null;
   canManage: boolean;
+  isAdmin: boolean;
   lastLoginAt: string | null;
   locked: boolean;
   self: boolean;

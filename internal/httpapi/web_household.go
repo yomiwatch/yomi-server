@@ -36,6 +36,7 @@ type webHouseholdUserJSON struct {
 	Username    string     `json:"username"`
 	ProfileID   *int64     `json:"profileId"` // null: the whole household
 	CanManage   bool       `json:"canManage"`
+	IsAdmin     bool       `json:"isAdmin"`
 	LastLoginAt *time.Time `json:"lastLoginAt"`
 	Locked      bool       `json:"locked"`
 	Self        bool       `json:"self"`
@@ -51,7 +52,7 @@ type webInvitationJSON struct {
 
 func (a *API) toWebHouseholdUser(u users.User, self int64) webHouseholdUserJSON {
 	j := a.toUserJSON(u)
-	return webHouseholdUserJSON{ID: j.ID, Username: j.Username, ProfileID: j.ProfileID, CanManage: j.CanManage,
+	return webHouseholdUserJSON{ID: j.ID, Username: j.Username, ProfileID: j.ProfileID, CanManage: j.CanManage, IsAdmin: u.IsAdmin,
 		LastLoginAt: j.LastLoginAt, Locked: j.Locked, Self: u.ID == self}
 }
 

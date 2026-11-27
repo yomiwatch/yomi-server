@@ -47,7 +47,7 @@ function AccountNav(): JSX.Element {
         <Icon path={ICONS.devices} />
         {t("shell.devices")}
       </NavLink>
-      <Show when={session.me()?.user.canManage}>
+      <Show when={session.me()?.user.canManage || session.me()?.user.isAdmin}>
         <NavLink href="/account/household">
           <Icon path={ICONS.household} />
           {t("shell.household")}

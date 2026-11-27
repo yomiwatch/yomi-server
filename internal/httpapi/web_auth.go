@@ -289,6 +289,8 @@ func (a *API) webAccountError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, apierr.CodePasswordTooShort, "a password must have at least 10 characters")
 	case errors.Is(err, accounts.ErrPasswordTooLong):
 		writeError(w, http.StatusBadRequest, apierr.CodePasswordTooLong, "a password can have at most 1024 bytes")
+	case errors.Is(err, users.ErrPasswordUnchanged):
+		writeError(w, http.StatusBadRequest, apierr.CodePasswordUnchanged, "choose a password that differs from the current one")
 	case errors.Is(err, users.ErrUsernameTaken):
 		writeError(w, http.StatusConflict, apierr.CodeUsernameTaken, "this username is already taken")
 	case errors.Is(err, users.ErrInvitationInvalid):

@@ -16,7 +16,7 @@ const grandma = { id: 3, name: "Grandma", color: "pink", hasPin: false, maxAge: 
 const kid = { id: 4, name: "Kees", color: "blue", hasPin: true, maxAge: 12 };
 
 function user(id: number, username: string, over: Partial<ManagedUser> = {}): ManagedUser {
-  return { id, username, profileId: null, canManage: false, lastLoginAt: null, locked: false, self: false, ...over };
+  return { id, username, profileId: null, canManage: false, lastLoginAt: null, locked: false, self: false, isAdmin: false, ...over };
 }
 
 const base: ManagedHousehold = {
@@ -72,6 +72,17 @@ describe("household", () => {
     expect((await rowOf("grandpa")).textContent).toContain("Profile Grandma");
     expect((await rowOf("aunt")).textContent).toContain("Household");
     expect((await rowOf("Cousin Piet")).textContent).toContain("Profile Kees · invitation sent");
+  });
+
+  it("opens for a server admin without the manage right and offers no actions on a server admin", async () => {
+    const data: ManagedHousehold = { ...base, users: [user(8, "family", { self: true, isAdmin: true }), user(12, "root", { isAdmin: true }), user(11, "aunt")] };
+    const s = server(undefined, data);
+    mountApp("/account/household", s.handler, { ...stored, isAdmin: true });
+    const root = await rowOf("root");
+    expect(root.textContent).toContain("Server admin");
+    expect(within(root).queryByRole("button", { name: "Edit root" })).toBeNull();
+    expect(within(await rowOf("family")).queryByRole("button", { name: "Edit family" })).toBeNull();
+    expect(within(await rowOf("aunt")).getByRole("button", { name: "Edit aunt" })).toBeTruthy();
   });
 
   it("adds a profile with a PIN and an age limit", async () => {

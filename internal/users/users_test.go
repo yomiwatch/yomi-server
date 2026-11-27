@@ -275,11 +275,30 @@ func TestChangePassword(t *testing.T) {
 	if err := e.s.ChangePassword(ctx, u.ID, goodPW, "short"); !errors.Is(err, accounts.ErrPasswordTooShort) {
 		t.Fatalf("got %v", err)
 	}
+	if err := e.s.ChangePassword(ctx, u.ID, goodPW, goodPW); !errors.Is(err, ErrPasswordUnchanged) {
+		t.Fatalf("same password: %v", err)
+	}
 	if err := e.s.ChangePassword(ctx, u.ID, goodPW, "another-password"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.s.AuthenticateFrom(ctx, "", "anna", "another-password"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestChangePasswordRefusesTemporaryPassword(t *testing.T) {
+	e := newEnv(t)
+	u := e.newUser(t, "anna", e.household(t, "H"), 0, false)
+	ctx := context.Background()
+	tmp, err := e.s.ResetPassword(ctx, u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.s.ChangePassword(ctx, u.ID, tmp, tmp); !errors.Is(err, ErrPasswordUnchanged) {
+		t.Fatalf("got %v", err)
+	}
+	if got, _ := e.s.Get(ctx, u.ID); !got.MustChangePassword {
+		t.Fatal("must-change was cleared")
 	}
 }
 
@@ -497,6 +516,9 @@ func TestCreateFirstAdmin(t *testing.T) {
 	u, err := e.s.CreateFirstAdmin(ctx, "Jesse", goodPW, hh)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !u.CanManage {
+		t.Fatal("the first admin manages their household")
 	}
 	if !u.IsAdmin || u.MustChangePassword || u.Username != "jesse" || u.HouseholdID != hh || u.ProfileID != 0 {
 		t.Fatalf("user = %+v", u)

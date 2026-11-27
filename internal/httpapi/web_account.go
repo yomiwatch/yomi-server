@@ -17,10 +17,11 @@ import (
 )
 
 // requireManager is requireUser for users who may manage their household
+// (a server administrator may too: that right implies every other)
 // (otherwise 403 not_household_manager).
 func (a *API) requireManager(next http.HandlerFunc) http.Handler {
 	return a.requireUser(func(w http.ResponseWriter, r *http.Request) {
-		if !currentUser(r).user.CanManage {
+		if u := currentUser(r).user; !u.CanManage && !u.IsAdmin {
 			writeError(w, http.StatusForbidden, apierr.CodeNotHouseholdManager, "only a household manager can do this")
 			return
 		}
@@ -241,7 +242,7 @@ func (a *API) webDevices(w http.ResponseWriter, r *http.Request) {
 		a.internal(w, err)
 		return
 	}
-	// A manager cannot remove another manager's browser.
+	// A manager cannot remove another manager's or administrator's browser.
 	if wu.user.CanManage {
 		for i := range out {
 			if out[i].Kind == "browser" && !out[i].Current {
@@ -258,11 +259,11 @@ func (a *API) webDevices(w http.ResponseWriter, r *http.Request) {
 }
 
 // browserOwnerManages: whether the user of browser device id may manage
-// their household.
+// their household or is a server administrator.
 func (a *API) browserOwnerManages(r *http.Request, id int64) (bool, error) {
 	var m bool
 	err := a.rd.QueryRowContext(r.Context(),
-		`SELECT u.can_manage FROM devices d JOIN users u ON u.id = d.user_id WHERE d.id = ?`, id).Scan(&m)
+		`SELECT u.can_manage OR u.is_admin FROM devices d JOIN users u ON u.id = d.user_id WHERE d.id = ?`, id).Scan(&m)
 	return m, err
 }
 

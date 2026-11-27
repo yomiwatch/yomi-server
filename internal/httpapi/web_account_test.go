@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"context"
+	"github.com/yomiwatch/yomi-server/internal/apierr"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -483,5 +485,93 @@ func TestWebServerRememberURLOnlyOnConnectName(t *testing.T) {
 	}
 	if got := get(withHost("abc.s.yomi.watch:8098"), withTLS); got != "https://connect.yomi.watch/remember" {
 		t.Errorf("TLS on the Connect name: rememberUrl %q", got)
+	}
+}
+
+func TestChangePasswordMustDiffer(t *testing.T) {
+	e := newEnv(t)
+	e.setupAdmin()
+	var id int64
+	e.db.QueryRow(`SELECT id FROM users WHERE username = 'admin'`).Scan(&id)
+	temp, err := e.api.users.ResetPassword(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := userCookieFrom(t, e.webLogin("admin", temp, false))
+	w := e.changePassword(c, temp, temp)
+	wantStatus(t, w, http.StatusBadRequest)
+	wantError(t, w, apierr.CodePasswordUnchanged)
+	// Still forced to change.
+	w = e.webDo("GET", "/household", nil, withCookie(c))
+	wantStatus(t, w, http.StatusForbidden)
+	wantError(t, w, apierr.CodePasswordChangeRequired)
+	wantStatus(t, e.changePassword(c, temp, "my-own-password"), http.StatusNoContent)
+}
+
+func TestUserRemovesOwnBrowserDevice(t *testing.T) {
+	e := newEnv(t)
+	hh := e.household("Home")
+	e.newUser("anna", hh, 0, false)
+	c := e.webCookie("anna")
+	ds := e.listWebDevices(c)
+	if len(ds) != 1 {
+		t.Fatalf("devices = %+v", ds)
+	}
+	wantStatus(t, e.webDo("DELETE", "/devices/"+itoa(ds[0].ID), nil, withCookie(c)), http.StatusNoContent)
+	if e.deviceExists(ds[0].ID) {
+		t.Fatal("device still there")
+	}
+}
+
+func TestAdminBrowserCannotBeRemovedInList(t *testing.T) {
+	e := newEnv(t)
+	e.setupAdmin()
+	e.newUser("mgr", 1, 0, true)
+	ck := e.webCookie("mgr")
+	seen := false
+	for _, d := range e.listWebDevices(ck) {
+		if d.Username != nil && *d.Username == "admin" {
+			seen = true
+			if d.CanRemove {
+				t.Fatalf("admin browser removable: %+v", d)
+			}
+		}
+	}
+	if !seen {
+		t.Fatal("admin browser not listed")
+	}
+}
+
+func TestServerAdminWithoutManageRightUsesHousehold(t *testing.T) {
+	e := newEnv(t)
+	e.setupAdmin()
+	if _, err := e.db.Exec(`UPDATE users SET can_manage = 0 WHERE username = 'admin'`); err != nil {
+		t.Fatal(err)
+	}
+	w := e.webLogin("admin", "secret-password", false)
+	wantStatus(t, w, http.StatusOK)
+	c := userCookieFrom(t, w)
+	wantStatus(t, e.webDo("GET", "/household", nil, withCookie(c)), http.StatusOK)
+}
+
+func TestHouseholdListsIsAdmin(t *testing.T) {
+	e := newEnv(t)
+	e.setupAdmin()
+	e.newUser("mgr", 1, 0, true)
+	c := e.webCookie("mgr")
+	w := e.webDo("GET", "/household", nil, withCookie(c))
+	wantStatus(t, w, http.StatusOK)
+	h := decodeBody[struct {
+		Users []struct {
+			Username string `json:"username"`
+			IsAdmin  bool   `json:"isAdmin"`
+		} `json:"users"`
+	}](t, w)
+	got := map[string]bool{}
+	for _, u := range h.Users {
+		got[u.Username] = u.IsAdmin
+	}
+	if !got["admin"] || got["mgr"] {
+		t.Fatalf("isAdmin = %v", got)
 	}
 }

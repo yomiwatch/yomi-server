@@ -183,6 +183,7 @@
   "errors.admin_unauthorized": "You're not signed in (anymore). Sign in again.",
   "errors.password_too_short": "A password needs at least 10 characters.",
   "errors.password_too_long": "That password is too long.",
+  "errors.password_unchanged": "Choose a password that differs from the current one.",
   "errors.already_set_up": "This server has already been set up.",
   "errors.invalid_credentials": "Wrong username or password.",
   "errors.password_change_required": "Change your temporary password first.",

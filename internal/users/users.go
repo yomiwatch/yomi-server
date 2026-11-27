@@ -51,6 +51,7 @@ var (
 	ErrInvitationInvalid   = errors.New("users: invitation is invalid, used, revoked or expired")
 	ErrPasswordLinkInvalid = errors.New("users: password link is invalid, used or expired")
 	ErrNoSession           = errors.New("users: no valid session")
+	ErrPasswordUnchanged   = errors.New("users: the new password equals the current one")
 
 	ErrLastAdmin            = errors.New("users: this is the last server administrator")
 	ErrCannotChangeOwnAdmin = errors.New("users: you cannot change your own administrator right")
@@ -326,7 +327,8 @@ func (s *Store) CountAdmins(ctx context.Context) (int, error) {
 }
 
 // CreateFirstAdmin adds the first server administrator, a whole-household
-// user of householdID; ErrAlreadySetUp when an administrator exists. The
+// user of householdID who also manages it (can_manage), so they use the
+// household page of the web app; ErrAlreadySetUp when an administrator exists. The
 // check and the insert are one statement, so of concurrent calls exactly
 // one succeeds.
 func (s *Store) CreateFirstAdmin(ctx context.Context, username, password string, householdID int64) (User, error) {
@@ -343,7 +345,7 @@ func (s *Store) CreateFirstAdmin(ctx context.Context, username, password string,
 	}
 	res, err := s.db.ExecContext(ctx,
 		`INSERT INTO users(username, password_hash, household_id, profile_id, can_manage, created_at, is_admin, must_change_password)
-		 SELECT ?, ?, ?, NULL, 0, ?, 1, 0 WHERE NOT EXISTS (SELECT 1 FROM users WHERE is_admin = 1)`,
+		 SELECT ?, ?, ?, NULL, 1, ?, 1, 0 WHERE NOT EXISTS (SELECT 1 FROM users WHERE is_admin = 1)`,
 		name, hash, householdID, s.now().Unix())
 	if isUniqueViolation(err) {
 		return User{}, ErrUsernameTaken
@@ -417,7 +419,8 @@ func (s *Store) SetAdmin(ctx context.Context, actorID, id int64, on bool) error 
 
 // ResetPassword gives user id a temporary password, which must be changed
 // at the next sign-in; all its sessions and browser devices are revoked
-// and its sign-in lockouts lifted.
+// and the store's sign-in lockouts for it are cleared (in this process: a
+// separate CLI process cannot clear a running server's in-memory lockout).
 func (s *Store) ResetPassword(ctx context.Context, id int64) (string, error) {
 	tmp, err := accounts.TemporaryPassword()
 	if err != nil {
@@ -505,7 +508,8 @@ func (s *Store) AuthenticateFrom(ctx context.Context, source, username, password
 
 // ChangePassword sets a new password after checking the current one. A
 // wrong current password counts in the same lockout as ConfirmPassword
-// (ErrTooManyAttempts when refused). Ending the user's other sessions is up
+// (ErrTooManyAttempts when refused). A new password equal to the current one
+// is ErrPasswordUnchanged. Ending the user's other sessions is up
 // to the caller (RevokeOthers).
 func (s *Store) ChangePassword(ctx context.Context, id int64, current, next string) error {
 	if err := s.checkSessionPassword(ctx, id, current); err != nil {
@@ -513,6 +517,9 @@ func (s *Store) ChangePassword(ctx context.Context, id int64, current, next stri
 	}
 	if err := accounts.CheckLen(next, MinPasswordLen); err != nil {
 		return err
+	}
+	if next == current { // so a forced change cannot keep the temporary password
+		return ErrPasswordUnchanged
 	}
 	h, err := accounts.HashPassword(next)
 	if err != nil {

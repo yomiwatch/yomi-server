@@ -125,6 +125,8 @@ const (
 	CodeUserIsManager = "user_is_manager"
 	// CodeUserIsAdmin (403): the target user is a server administrator; household managers cannot change them.
 	CodeUserIsAdmin = "user_is_admin"
+	// CodePasswordUnchanged (400): the new password equals the current one (so a forced change cannot keep a temporary password).
+	CodePasswordUnchanged = "password_unchanged"
 	// CodePasswordConfirmationRequired (403): confirm the own password first (POST /web/me/confirm-password).
 	CodePasswordConfirmationRequired = "password_confirmation_required"
 	// CodeDeviceNotFound (404): the device does not exist (for a user: or is not one they may handle).

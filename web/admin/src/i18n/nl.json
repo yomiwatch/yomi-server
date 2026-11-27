@@ -183,6 +183,7 @@
   "errors.admin_unauthorized": "Je bent niet (meer) ingelogd. Log opnieuw in.",
   "errors.password_too_short": "Een wachtwoord heeft minimaal 10 tekens.",
   "errors.password_too_long": "Dit wachtwoord is te lang.",
+  "errors.password_unchanged": "Kies een ander wachtwoord dan het huidige.",
   "errors.already_set_up": "Deze server is al ingesteld.",
   "errors.invalid_credentials": "Gebruikersnaam of wachtwoord klopt niet.",
   "errors.password_change_required": "Wijzig eerst je tijdelijke wachtwoord.",

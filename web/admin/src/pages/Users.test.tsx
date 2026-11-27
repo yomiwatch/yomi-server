@@ -174,7 +174,7 @@ describe("Users", () => {
     start();
     const daan = await row("daan");
     expect((within(daan).getByRole("switch", { name: "daan can manage the household" }) as HTMLButtonElement).disabled).toBe(true);
-    expect((within(await row("sanne")).getByRole("switch", { name: "sanne can manage the household" }) as HTMLButtonElement).disabled).toBe(false);
+    expect((within(await row("sanne")).getByRole("switch", { name: "sanne can manage the household" }) as HTMLButtonElement).disabled).toBe(true); // your own row, like Server admin
   });
 
   it("grants Server admin with PUT /users/{id}/admin and shows it", async () => {
@@ -220,7 +220,7 @@ describe("Users", () => {
     expect(await screen.findByText("The last server admin must stay a server admin and can't be removed.")).toBeTruthy();
   });
 
-  it("doesn't point to an Administrators page", async () => {
+  it("has no Administrators link and explains Server admin in the intro", async () => {
     start();
     await row("sanne");
     expect(screen.queryByRole("link", { name: "Administrators" })).toBeNull();
