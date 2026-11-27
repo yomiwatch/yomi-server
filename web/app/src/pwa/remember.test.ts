@@ -23,5 +23,6 @@ describe("rememberTarget", () => {
     expect(rememberTarget({ ...env, rememberUrl: "" })).toBeNull();
     expect(rememberTarget({ ...env, standalone: true })).toBeNull();
     expect(rememberTarget({ ...env, dev: true })).toBeNull();
+    expect(rememberTarget({ ...env, origin: "http://192.168.1.10:8098" })).toBeNull();
   });
 });

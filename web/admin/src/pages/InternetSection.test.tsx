@@ -29,6 +29,7 @@ const baseInternet: Internet = {
   openPasswordLinks: 0,
   adminAvailable: false,
   adminEnabled: false,
+  adminChangeable: true,
 };
 
 const settings: Settings = {
@@ -130,6 +131,14 @@ describe("InternetSection", () => {
     fireEvent.click(adminSwitch());
     await waitFor(() => expect(bodies["PUT /internet/admin"]).toEqual({ enabled: true }));
     await waitFor(() => expect(adminSwitch().getAttribute("aria-checked")).toBe("true"));
+  });
+
+  it("disables the admin switch when viewed from outside", async () => {
+    internet = { ...internet, enabled: true, port: 8098, adminAvailable: true, adminEnabled: true, adminChangeable: false };
+    await start();
+    await screen.findByText(/Lets anyone who knows the address/);
+    expect((adminSwitch() as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("Only from the home network.")).toBeTruthy();
   });
 
   it("shows the admin switch with an own address too", async () => {

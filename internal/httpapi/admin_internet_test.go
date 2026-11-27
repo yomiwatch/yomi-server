@@ -298,8 +298,9 @@ func TestInternetGetPublicCheck(t *testing.T) {
 }
 
 type adminInternetResp struct {
-	AdminAvailable bool `json:"adminAvailable"`
-	AdminEnabled   bool `json:"adminEnabled"`
+	AdminAvailable  bool `json:"adminAvailable"`
+	AdminEnabled    bool `json:"adminEnabled"`
+	AdminChangeable bool `json:"adminChangeable"`
 }
 
 func (e *env) putInternetAdmin(enabled bool, opts ...reqOpt) *httptest.ResponseRecorder {
@@ -403,4 +404,47 @@ func TestInternetAdminUnsetMode(t *testing.T) {
 	w := e.putInternetAdmin(true)
 	wantStatus(t, w, http.StatusConflict)
 	wantError(t, w, apierr.CodeInternetAdminUnavailable)
+}
+
+// Decision 19: the admin switch changes from the home network only.
+func TestInternetAdminSwitchLANOnly(t *testing.T) {
+	e := internetEnv(t)
+	wantStatus(t, e.adminDo("PUT", "/internet", map[string]any{"enabled": true, "port": 8098}), http.StatusOK)
+	wantStatus(t, e.putInternetAdmin(true), http.StatusOK)
+	out := []reqOpt{withRemote("203.0.113.9:1"), withHost("abc.s.yomi.watch:8098"), withTLS}
+	w := e.putInternetAdmin(false, out...)
+	wantStatus(t, w, http.StatusForbidden)
+	wantError(t, w, apierr.CodeAdminLANOnly)
+	got := decodeBody[adminInternetResp](t, e.adminDo("GET", "/internet", nil))
+	if !got.AdminEnabled || !got.AdminChangeable {
+		t.Fatalf("at home %+v, want enabled and changeable", got)
+	}
+	w = e.adminDo("GET", "/internet", nil, out...)
+	wantStatus(t, w, http.StatusOK)
+	if got := decodeBody[adminInternetResp](t, w); !got.AdminEnabled || got.AdminChangeable {
+		t.Fatalf("outside %+v, want enabled and not changeable", got)
+	}
+}
+
+// The stored switch is read at startup.
+func TestInternetAdminLoadedAtStartup(t *testing.T) {
+	for _, internetOn := range []bool{false, true} {
+		e := internetEnv(t)
+		if internetOn {
+			e.internetOn(8098)
+		}
+		if _, err := e.db.Exec(`INSERT INTO settings(key, value) VALUES('internet_admin', '1')`); err != nil {
+			t.Fatal(err)
+		}
+		cfg := e.cfg
+		a := New(cfg)
+		out := []reqOpt{withRemote("203.0.113.9:1"), withHost("abc.s.yomi.watch:8098"), withTLS}
+		w := e.do(a.Handler(), "GET", "/admin/api/v1/setup", nil, out...)
+		if internetOn {
+			wantStatus(t, w, http.StatusOK)
+		} else {
+			wantStatus(t, w, http.StatusForbidden)
+			wantError(t, w, apierr.CodeInternetOff)
+		}
+	}
 }

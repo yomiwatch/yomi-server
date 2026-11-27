@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@core/api/errors";
 import type { TokenSource, TvApi } from "@core/api/tv";
 import type { Capabilities, Profile, ServerInfo } from "@core/api/types";
@@ -339,6 +339,14 @@ describe("createWebSession", () => {
 });
 
 describe("remembering the server at Yomi Connect", () => {
+  // Connect only takes https origins; jsdom's is http.
+  beforeEach(() => {
+    vi.stubGlobal("location", { origin: "https://abc.s.yomi.watch:8098" });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   it("passes through Connect once after signing in", async () => {
     const { s, navigate, tabStore } = setup({ navigate: true, profiles: [anna] });
     await s.signIn("a", "b", false);

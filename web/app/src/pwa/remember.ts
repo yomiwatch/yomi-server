@@ -18,7 +18,8 @@ export interface RememberEnv {
 
 /** The /remember URL, or null when rememberUrl is empty, the app runs standalone, or dev. */
 export function rememberTarget(env: RememberEnv): string | null {
-  if (!env.rememberUrl || env.standalone || env.dev) return null;
+  // Connect only accepts https server and back URLs.
+  if (!env.rememberUrl || env.standalone || env.dev || !env.origin.startsWith("https:")) return null;
   const enc = encodeURIComponent;
   return `${env.rememberUrl}?server=${enc(env.origin)}&back=${enc(env.origin + BASE + env.back)}#name=${enc(env.serverName)}`;
 }

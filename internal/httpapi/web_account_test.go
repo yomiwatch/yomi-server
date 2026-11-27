@@ -281,7 +281,7 @@ func TestWebServerRememberURL(t *testing.T) {
 				cfg.Connect = nil
 			}
 		})
-		var opts []reqOpt
+		opts := []reqOpt{withTLS}
 		if c.custom != "" {
 			opts = append(opts, withHost("yomi.example.com"))
 		}
@@ -460,5 +460,28 @@ func TestProfileUserOwnTVOnlyWhileLockedToTheirProfile(t *testing.T) {
 	wantStatus(t, f.e.webDo("DELETE", "/devices/"+itoa(kept), nil, withCookie(c)), http.StatusNoContent)
 	if f.e.deviceExists(kept) {
 		t.Fatal("the TV locked to Tom was not removed")
+	}
+}
+
+// Connect only takes https server and back URLs on the Connect name, so
+// the remember pass is offered only on a secure request to that name.
+func TestWebServerRememberURLOnlyOnConnectName(t *testing.T) {
+	e := newEnv(t, func(cfg *Config) { cfg.ConnectURL = "https://connect.yomi.watch/" })
+	get := func(opts ...reqOpt) string {
+		w := e.webDo("GET", "/server", nil, opts...)
+		wantStatus(t, w, http.StatusOK)
+		return decodeBody[map[string]string](t, w)["rememberUrl"]
+	}
+	if got := get(withHost("192.168.1.10:8098")); got != "" {
+		t.Errorf("plain http on the IP: rememberUrl %q, want empty", got)
+	}
+	if got := get(withHost("abc.s.yomi.watch:8098")); got != "" {
+		t.Errorf("plain http on the Connect name: rememberUrl %q, want empty", got)
+	}
+	if got := get(withHost("192.168.1.10:8098"), withTLS); got != "" {
+		t.Errorf("TLS on the IP: rememberUrl %q, want empty", got)
+	}
+	if got := get(withHost("abc.s.yomi.watch:8098"), withTLS); got != "https://connect.yomi.watch/remember" {
+		t.Errorf("TLS on the Connect name: rememberUrl %q", got)
 	}
 }

@@ -142,7 +142,7 @@ export default function InternetSection() {
           labelledBy={`${adminSwitchId}-text`}
           describedBy={`${adminSwitchId}-hint`}
           checked={i.adminEnabled}
-          disabled={!i.adminAvailable || setAdmin.pending()}
+          disabled={!i.adminAvailable || !i.adminChangeable || setAdmin.pending()}
           onChange={(on) => {
             setAdmin.reset();
             void setAdmin.run(on);
@@ -155,6 +155,9 @@ export default function InternetSection() {
       </p>
       <Show when={!i.adminAvailable}>
         <p class="settings-note">{t("internet.admin.needsInternet")}</p>
+      </Show>
+      <Show when={i.adminAvailable && !i.adminChangeable}>
+        <p class="settings-note">{t("internet.admin.lanOnly")}</p>
       </Show>
       <ErrorText>{setAdmin.error() && errorText(setAdmin.error()!)}</ErrorText>
     </>

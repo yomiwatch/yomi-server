@@ -238,3 +238,35 @@ func TestInternetOffGateOnlyInConnectMode(t *testing.T) {
 	w := e.do(e.h, "GET", "/api/v1/server", nil, withBearer(tok), withRemote("203.0.113.9:4000"), withHost("tv.example.org"))
 	wantStatus(t, w, http.StatusOK)
 }
+
+// Refusals of the gates on /api/ carry CORS headers, so the TV app sees
+// the code; the admin screen and the web app get none.
+func TestGateErrorsOnAPICarryCORS(t *testing.T) {
+	e := newGuardEnv(t)
+	out := []reqOpt{withRemote("203.0.113.9:1"), withHost("abc.s.yomi.watch:8098"), withHeader("Origin", "https://tv-app.yomi.watch")}
+	w := e.do(e.h, "GET", "/api/v1/server", nil, out...)
+	wantStatus(t, w, http.StatusForbidden)
+	wantError(t, w, apierr.CodeHTTPSRequired)
+	if got := w.Header().Get("Access-Control-Allow-Origin"); got != "*" {
+		t.Errorf("ACAO = %q, want *", got)
+	}
+	w = e.do(e.h, "GET", "/api/v1/server", nil, append(out, withTLS)...)
+	wantStatus(t, w, http.StatusForbidden)
+	wantError(t, w, apierr.CodeInternetOff)
+	if got := w.Header().Get("Access-Control-Allow-Origin"); got != "*" {
+		t.Errorf("internet_off: ACAO = %q, want *", got)
+	}
+	for _, p := range []string{"/admin/api/v1/setup", "/web/"} {
+		w = e.do(e.h, "GET", p, nil, out...)
+		wantStatus(t, w, http.StatusForbidden)
+		if got := w.Header().Get("Access-Control-Allow-Origin"); got != "" {
+			t.Errorf("%s: ACAO = %q, want none", p, got)
+		}
+	}
+	// A preflight from the home network still answers 204 with PNA.
+	w = e.do(e.h, "OPTIONS", "/api/v1/server", nil, withHost("abc.s.yomi.watch:8098"), withHeader("Origin", "https://tv-app.yomi.watch"))
+	wantStatus(t, w, http.StatusNoContent)
+	if w.Header().Get("Access-Control-Allow-Private-Network") != "true" {
+		t.Errorf("preflight lost PNA header: %v", w.Header())
+	}
+}

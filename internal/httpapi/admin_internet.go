@@ -51,6 +51,9 @@ type internetJSON struct {
 	// own address and with Yomi Connect while internet access is on.
 	AdminAvailable bool `json:"adminAvailable"`
 	AdminEnabled   bool `json:"adminEnabled"`
+	// AdminChangeable: the switch can be changed from this client (the
+	// home network only).
+	AdminChangeable bool `json:"adminChangeable"`
 }
 
 // internetReason is why internet access is not available, "" when it is.
@@ -70,7 +73,7 @@ func (a *API) internetReason() string {
 	return ""
 }
 
-func (a *API) internetState(ctx context.Context) (internetJSON, error) {
+func (a *API) internetState(ctx context.Context, r *http.Request) (internetJSON, error) {
 	s := internetJSON{SuggestedPort: a.cfg.Port, InternalPort: a.cfg.Port}
 	s.Reason = a.internetReason()
 	s.Available = s.Reason == ""
@@ -88,6 +91,7 @@ func (a *API) internetState(ctx context.Context) (internetJSON, error) {
 	}
 	s.AdminAvailable = a.adminAvailable()
 	s.AdminEnabled = a.internetAdmin.Load()
+	s.AdminChangeable = !a.outside(r)
 	var err error
 	s.OpenInvitations, s.OpenPasswordLinks, err = a.users.OpenLinks(ctx)
 	return s, err
@@ -108,7 +112,7 @@ func (a *API) validInternetPort(port int) bool {
 
 // getInternet: GET /admin/api/v1/internet.
 func (a *API) getInternet(w http.ResponseWriter, r *http.Request) {
-	s, err := a.internetState(r.Context())
+	s, err := a.internetState(r.Context(), r)
 	if err != nil {
 		a.internal(w, err)
 		return
@@ -207,9 +211,14 @@ func (a *API) clearInternetAdmin(ctx context.Context) error {
 	return nil
 }
 
-// putInternetAdmin: PUT /admin/api/v1/internet/admin {enabled}. Answers
+// putInternetAdmin: PUT /admin/api/v1/internet/admin {enabled}. Only from
+// the home network (403 admin_lan_only). Answers
 // as GET /internet.
 func (a *API) putInternetAdmin(w http.ResponseWriter, r *http.Request) {
+	if a.outside(r) {
+		writeError(w, http.StatusForbidden, apierr.CodeAdminLANOnly, "the admin screen switch can only be changed from the home network")
+		return
+	}
 	var b struct {
 		Enabled bool `json:"enabled"`
 	}

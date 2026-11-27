@@ -531,6 +531,8 @@ export interface Internet {
   adminAvailable: boolean;
   /** The admin screen answers from outside (PUT /internet/admin). */
   adminEnabled: boolean;
+  /** The switch can be changed from here: only from the home network. */
+  adminChangeable: boolean;
 }
 
 /** POST /internet/check. */

@@ -136,3 +136,26 @@ func TestAdminCookieSecurePerScheme(t *testing.T) {
 		t.Fatalf("https admin cookie = %+v, want Secure, HttpOnly, SameSite=Strict, Path=/admin", c)
 	}
 }
+
+func TestNormalOrigin(t *testing.T) {
+	for in, want := range map[string]string{
+		"http://[::1]:8098":        "http://[::1]:8098",
+		"http://[::1]":             "http://[::1]",
+		"http://[::1]:80":          "http://[::1]",
+		"HTTPS://Example.ORG":      "https://example.org",
+		"http://host:80":           "http://host",
+		"https://host:443":         "https://host",
+		"https://host:80":          "https://host:80",
+		"http://host:443":          "http://host:443",
+		"http://192.168.1.10:8098": "http://192.168.1.10:8098",
+	} {
+		if got, ok := normalOrigin(in); !ok || got != want {
+			t.Errorf("normalOrigin(%q) = %q, %v; want %q", in, got, ok, want)
+		}
+	}
+	for _, in := range []string{"http://host/", "http://user@host", "http://user:pw@host:8098", "ftp://host", "null", "", "http://", "http://host/path", "http://host?x=1"} {
+		if got, ok := normalOrigin(in); ok {
+			t.Errorf("normalOrigin(%q) = %q, want refused", in, got)
+		}
+	}
+}

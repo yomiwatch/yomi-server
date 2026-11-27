@@ -189,7 +189,8 @@ sits on the home network itself. A request from outside:
 - gets `403 internet_off` while internet access is off: before an address is chosen, and with
   Yomi Connect until [Reachable over the internet](#reachable-over-the-internet) is on (an own
   address leaves this to your proxy);
-- never reaches the admin screen or the admin API: `403 admin_lan_only`.
+- never reaches the admin screen or the admin API: `403 admin_lan_only`, unless *Admin screen
+  from outside* (*Beheer van buitenaf*) is on (only changeable from the home network).
 
 To reach the admin screen through a proxy at home, list that proxy in
 `YOMI_TRUSTED_PROXIES`, let it send `X-Forwarded-For` and use a name other than the custom
@@ -400,6 +401,9 @@ SWAG, Caddy)? Then the pairing service can hand out that address instead of an
   again when you change the address mode). A proxy that rewrites `Host`
   to the server's IP address (or another name) is not supported and unsafe: its requests
   look like requests from the home network.
+- In this mode reach the app through the custom URL or the server's IP address, not through the
+  custom host name on another port (split DNS pointing `http://yomi.example.org:8098` at the
+  server): that counts as proxied, and changes fail with `origin_mismatch`.
 - No certificate is requested then. Pairing with a code keeps working.
 - If your proxy runs in a Docker network rather than on the local network, also set
   `YOMI_TRUSTED_PROXIES` (below).
@@ -802,7 +806,13 @@ cookie; changing cookie requests must be JSON; the `__Host-` prefix stops anothe
 host from planting the cookie; and the Origin check (see [Origin check](#origin-check))
 stops pages of other services on the same name (another port, such as Unraid on 443 of
 the Connect name), which browsers send the cookie to and count as the same site. A request
-with more than one user cookie of its name counts as signed out.
+with more than one user cookie of its name counts as signed out. On plain http the cookie has
+no `__Host-` prefix, so another service on the same IP could plant it; that is an accepted
+tradeoff on the home network.
+
+HSTS on the Connect name covers every port of that name: after visiting
+`https://<id>.s.yomi.watch` the browser no longer uses plain http on that name, so at home use
+the server's IP address for plain http.
 
 | Request | Token | Purpose |
 |---------|-------|---------|

@@ -34,7 +34,20 @@ func (a *API) Handler() http.Handler {
 	root.Handle("/api/", a.apiHandler())
 	root.Handle("/web/", webapp.Handler())
 	root.Handle("GET /{$}", http.RedirectHandler("/web/", http.StatusPermanentRedirect))
-	return securityHeaders(a.hostCheck(a.httpsGate(a.internetGate(a.adminGate(a.originCheck(root))))))
+	return securityHeaders(a.apiCORS(a.hostCheck(a.httpsGate(a.internetGate(a.adminGate(a.originCheck(root)))))))
+}
+
+// apiCORS gives the gates' refusals on /api/ the CORS headers of the TV
+// API (cors), so the TV app, a page on another origin, reads the code
+// instead of seeing a network error. The admin screen and the web app get
+// none. cors itself stays on the API routes (it also answers preflights).
+func (a *API) apiCORS(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if under(r.URL.Path, "/api") {
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // hostCheck refuses browser requests (browserRequest: the admin screen,
