@@ -1,6 +1,7 @@
 package listen
 
 import (
+	"errors"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -127,7 +128,9 @@ func TestSniffIdleDoesNotBlock(t *testing.T) {
 	if got := plainGet(t, addr); got != "plain" {
 		t.Fatalf("body = %q", got)
 	}
-	if d := time.Since(start); d > 100*time.Millisecond {
+	// Had the idle conn blocked the accept loop, the request could only have
+	// finished after its peek deadline passed.
+	if d := time.Since(start); d >= 200*time.Millisecond {
 		t.Fatalf("plain request took %v behind an idle conn", d)
 	}
 	time.Sleep(300 * time.Millisecond)
@@ -169,5 +172,58 @@ func TestSniffClose(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("Accept did not return after Close")
+	}
+}
+
+// flakyListener fails its first Accept with a transient error, then serves conns.
+type flakyListener struct {
+	net.Listener
+	failed bool
+}
+
+func (f *flakyListener) Accept() (net.Conn, error) {
+	if !f.failed {
+		f.failed = true
+		return nil, errors.New("accept: too many open files")
+	}
+	return f.Listener.Accept()
+}
+
+func TestSniffAcceptErrorIsTransient(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sl := Sniff(&flakyListener{Listener: ln}, func() *tls.Config { return nil }, time.Second)
+	defer sl.Close()
+	if _, err := sl.Accept(); err == nil || errors.Is(err, net.ErrClosed) {
+		t.Fatalf("first Accept = %v, want the transient error", err)
+	}
+	go func() {
+		c, err := net.Dial("tcp", ln.Addr().String())
+		if err == nil {
+			c.Write([]byte("GET"))
+			time.Sleep(200 * time.Millisecond)
+			c.Close()
+		}
+	}()
+	c, err := sl.Accept()
+	if err != nil {
+		t.Fatalf("second Accept = %v, want a conn", err)
+	}
+	c.Close()
+}
+
+func TestSniffInnerCloseIsSticky(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sl := Sniff(ln, func() *tls.Config { return nil }, time.Second)
+	ln.Close()
+	for i := 0; i < 2; i++ {
+		if _, err := sl.Accept(); !errors.Is(err, net.ErrClosed) {
+			t.Fatalf("Accept %d = %v, want net.ErrClosed", i, err)
+		}
 	}
 }

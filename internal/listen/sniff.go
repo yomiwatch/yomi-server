@@ -55,14 +55,17 @@ func (s *sniffer) loop() {
 				return
 			default:
 			}
+			if errors.Is(err, net.ErrClosed) {
+				// The inner listener is gone, so Accept must say so for good.
+				s.closeOnce.Do(func() { close(s.done) })
+				return
+			}
+			// Anything else may be transient (EMFILE, say): pass it on so
+			// http.Server can back off, and keep accepting.
 			if !s.send(result{err: err}) {
 				return
 			}
-			var ne net.Error
-			if errors.As(err, &ne) && ne.Timeout() {
-				continue
-			}
-			return
+			continue
 		}
 		go s.classify(c)
 	}
