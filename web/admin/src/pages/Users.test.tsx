@@ -217,7 +217,7 @@ describe("Users", () => {
     routes["PUT /users/7/admin"] = () => [409, { error: "last admin", code: "last_admin" }];
     start();
     fireEvent.click(within(await row("anna")).getByRole("switch", { name: "anna is a server admin" }));
-    expect(await screen.findByText("The last server admin can't be removed.")).toBeTruthy();
+    expect(await screen.findByText("The last server admin must stay a server admin and can't be removed.")).toBeTruthy();
   });
 
   it("doesn't point to an Administrators page", async () => {

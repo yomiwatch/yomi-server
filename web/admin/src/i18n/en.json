@@ -191,7 +191,7 @@
   "errors.cannot_delete_self": "You can't delete yourself.",
   "errors.cannot_change_own_admin": "You can't change your own server admin right.",
   "errors.user_is_admin": "This user is a server admin; only another server admin can change them.",
-  "errors.last_admin": "The last server admin can't be removed.",
+  "errors.last_admin": "The last server admin must stay a server admin and can't be removed.",
   "errors.invalid_library_kind": "Choose movies or series.",
   "errors.path_not_absolute": "Choose a folder.",
   "errors.path_outside_media": "The folder must be inside the media folder.",

@@ -67,8 +67,8 @@ describe("household", () => {
     expect((await rowOf("Kees")).textContent).toContain("PIN · up to age 12");
     const self = await rowOf("family");
     expect(self.textContent).toContain("Household · you");
-    expect(self.textContent).toContain("Can manage");
-    expect((await rowOf("mom")).textContent).toContain("Household · can manage");
+    expect(self.textContent).toContain("Manage household");
+    expect((await rowOf("mom")).textContent).toContain("Household · manages the household");
     expect((await rowOf("grandpa")).textContent).toContain("Profile Grandma");
     expect((await rowOf("aunt")).textContent).toContain("Household");
     expect((await rowOf("Cousin Piet")).textContent).toContain("Profile Kees · invitation sent");
@@ -165,7 +165,7 @@ describe("household", () => {
     const row = await rowOf("mom");
     expect(within(row).queryAllByRole("button")).toHaveLength(0);
     expect(within(row).queryAllByRole("link")).toHaveLength(0);
-    expect(within(row).getByText("Can manage")).toBeTruthy();
+    expect(within(row).getByText("Manage household")).toBeTruthy();
   });
 
   it("self row links to the password page", async () => {
@@ -217,7 +217,7 @@ describe("household", () => {
     open();
     await user.click(await screen.findByRole("button", { name: "Invite someone" }));
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).queryByText(/Can manage/i)).toBeNull();
+    expect(within(dialog).queryByText(/Manage household/i)).toBeNull();
     expect(dialog.querySelectorAll("input[type=checkbox]")).toHaveLength(0);
   });
 

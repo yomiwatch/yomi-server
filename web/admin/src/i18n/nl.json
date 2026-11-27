@@ -191,7 +191,7 @@
   "errors.cannot_delete_self": "Jezelf verwijderen kan niet.",
   "errors.cannot_change_own_admin": "Je eigen serverbeheer wijzigen kan niet.",
   "errors.user_is_admin": "Deze gebruiker heeft serverbeheer; alleen een andere serverbeheerder kan die aanpassen.",
-  "errors.last_admin": "De laatste serverbeheerder kan niet worden verwijderd.",
+  "errors.last_admin": "De laatste serverbeheerder moet serverbeheerder blijven en kan niet worden verwijderd.",
   "errors.invalid_library_kind": "Kies films of series.",
   "errors.path_not_absolute": "Kies een map.",
   "errors.path_outside_media": "De map moet in de mediamap staan.",

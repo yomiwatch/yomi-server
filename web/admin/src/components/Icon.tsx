@@ -7,7 +7,6 @@ export type IconName =
   | "overview"
   | "folder"
   | "profiles"
-  | "shield"
   | "tv"
   | "sliders"
   | "check"
@@ -40,12 +39,6 @@ const paths: Record<IconName, () => JSX.Element> = {
       <path d="M2.5 20a6.5 6.5 0 0 1 13 0" />
       <circle cx="17.5" cy="9" r="2.5" />
       <path d="M16 14.5a5 5 0 0 1 6 5" />
-    </>
-  ),
-  shield: () => (
-    <>
-      <path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z" />
-      <path d="M9 12l2 2 4-4" />
     </>
   ),
   tv: () => (
