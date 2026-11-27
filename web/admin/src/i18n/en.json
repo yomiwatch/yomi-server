@@ -282,7 +282,7 @@
   "errors.invalid_custom_url": "This address isn't valid.",
   "errors.invalid_address_mode": "Choose how TVs reach the server.",
   "errors.internet_unavailable": "Internet access isn’t possible with this address setting.",
-  "errors.invalid_internet_port": "The external port must be a number from 1 to 65535 and can’t be the admin port.",
+  "errors.invalid_internet_port": "The external port must be a number from 1 to 65535.",
   "errors.invalid_hardware_mode": "Choose automatic or CPU.",
   "errors.invalid_max_transcodes": "Choose a number from 1 to 8.",
   "errors.invalid_upload_speed": "Fill in a whole number of Mbit/s, from 1 to 10000.",

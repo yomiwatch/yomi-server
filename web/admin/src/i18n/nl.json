@@ -282,7 +282,7 @@
   "errors.invalid_custom_url": "Dit adres klopt niet.",
   "errors.invalid_address_mode": "Kies hoe tv's de server bereiken.",
   "errors.internet_unavailable": "Internettoegang kan niet met deze adresinstelling.",
-  "errors.invalid_internet_port": "De externe poort moet een getal van 1 tot 65535 zijn en mag niet de beheerpoort zijn.",
+  "errors.invalid_internet_port": "De externe poort moet een getal van 1 tot 65535 zijn.",
   "errors.invalid_hardware_mode": "Kies automatisch of alleen processor.",
   "errors.invalid_max_transcodes": "Kies een aantal van 1 tot 8.",
   "errors.invalid_upload_speed": "Vul een heel aantal Mbit/s in, van 1 tot 10000.",

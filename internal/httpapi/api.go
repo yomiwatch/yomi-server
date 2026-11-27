@@ -83,7 +83,7 @@ type Connect interface {
 	CheckReachability(ctx context.Context, port int) (connect.Reachability, error)
 }
 
-// AddressApplier starts or stops Yomi Connect and the TV listener for an
+// AddressApplier starts or stops Yomi Connect for an
 // address mode ("unset", "connect" or "custom" with customURL).
 type AddressApplier interface {
 	ApplyAddress(mode, customURL string) error
@@ -193,11 +193,11 @@ type Config struct {
 	// WebURL gives the https base address of the TV API, which the links
 	// to users (invitations, password links) start with: the custom URL,
 	// or https://<Connect hostname>:<port>, where port is the external
-	// port while internet access is active and the HTTPS port otherwise
+	// port while internet access is active and the port otherwise
 	// (left out when 443). "" while no address is chosen. nil: always "". It is a func so an address change is seen.
 	WebURL func() string
 	// LANURL gives the address of the TV API on the local network:
-	// https://lan.<Connect hostname>:<HTTPS port>, "" when Connect gave no
+	// https://lan.<Connect hostname>:<port>, "" when Connect gave no
 	// LAN name (or with a custom URL). nil: always "".
 	LANURL func() string
 	// ConnectURL is Yomi Connect's base address (YOMI_CONNECT_URL), for
