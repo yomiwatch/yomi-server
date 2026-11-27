@@ -7,7 +7,7 @@ import { useSession } from "../state/session";
 import { Button } from "../ui/Button";
 import { ErrorText, failureText } from "../ui/ErrorText";
 import { Field } from "../ui/Field";
-import { Mark } from "../ui/Mark";
+import logoUrl from "../brand/yomi-logo.svg";
 
 export default function NewPassword(): JSX.Element {
   const session = useSession();
@@ -42,10 +42,7 @@ export default function NewPassword(): JSX.Element {
   return (
     <div class="page signin">
       <div class="brand">
-        <Mark class="brand-mark" />
-        <div class="brand-text">
-          <span class="brand-name">Yomi</span>
-        </div>
+        <img class="logo logo-brand" src={logoUrl} alt="Yomi" />
       </div>
       <main class="card">
         <header class="card-head">

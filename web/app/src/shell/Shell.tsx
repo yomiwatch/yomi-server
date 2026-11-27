@@ -7,7 +7,7 @@ import { useAppLocation } from "../appPath";
 import { NavLink } from "../ui/NavLink";
 import { useSession } from "../state/session";
 import { Avatar } from "../ui/Avatar";
-import { Mark } from "../ui/Mark";
+import logoUrl from "../brand/yomi-logo.svg";
 
 const ICONS = {
   home: "M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z",
@@ -44,8 +44,7 @@ export default function Shell(props: ParentProps): JSX.Element {
         <div class="shell">
           <header class="shell-top">
             <A class="shell-brand" href="/" aria-label="Yomi">
-              <Mark class="shell-mark" />
-              <span class="shell-name">Yomi</span>
+              <img class="logo logo-shell" src={logoUrl} alt="" />
             </A>
             <nav class="shell-menu" aria-label={t("shell.menu")}>
               <DesktopLinks />

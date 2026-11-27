@@ -7,7 +7,7 @@ import { t } from "../i18n";
 import { useAppLocation } from "../appPath";
 import { NavLink } from "../ui/NavLink";
 import { useSession } from "../state/session";
-import { Mark } from "../ui/Mark";
+import logoUrl from "../brand/yomi-logo.svg";
 
 const NARROW = "(max-width: 767px)";
 
@@ -87,8 +87,7 @@ export default function AccountLayout(props: ParentProps): JSX.Element {
     <div class="account">
       <header class="account-top">
         <A class="account-brand" href="/" aria-label={t("account.brand")}>
-          <Mark class="account-mark" />
-          <span class="account-name">Yomi</span>
+          <img class="logo logo-account" src={logoUrl} alt="" />
         </A>
       </header>
       <div class="account-body">

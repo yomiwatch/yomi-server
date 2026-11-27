@@ -7,8 +7,8 @@
 import { children, For, Show, type JSX } from "solid-js";
 import { t } from "../i18n";
 import Icon from "./Icon";
-import Mark from "./Mark";
 import { usePage } from "./page";
+import logoUrl from "../brand/yomi-logo.svg";
 
 /** The first-start steps, in order (1-based `step`); the TV one is last. */
 const setupSteps = ["setup.steps.account", "setup.steps.library", "setup.steps.address", "setup.steps.tv"];
@@ -45,11 +45,8 @@ export default function AuthFrame(props: AuthFrameProps) {
   return (
     <div class="auth-page">
       <div class="brand auth-brand">
-        <span class="brand-mark">
-          <Mark size={32} />
-        </span>
         <span class="brand-text">
-          <span class="brand-name">Yomi</span>
+          <img class="logo logo-auth" src={logoUrl} alt="Yomi" />
           <span class="brand-sub">{t("nav.server")}</span>
         </span>
       </div>

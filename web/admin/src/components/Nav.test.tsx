@@ -23,6 +23,7 @@ describe("Layout and Nav", () => {
     expect(account.getAttribute("href")).toBe("/web/account");
     expect(account.getAttribute("title")).toBe("My account");
     expect(account.getAttribute("rel")).toBe("external");
+    expect(screen.getByRole("img", { name: "Yomi" }).getAttribute("src")).toContain("yomi-logo");
     expect(screen.getByText("Home server")).toBeTruthy();
     expect(screen.getByText("Version 1.2.3")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));

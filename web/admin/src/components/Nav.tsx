@@ -5,8 +5,8 @@
 import { For, Show } from "solid-js";
 import { t } from "../i18n";
 import Icon, { type IconName } from "./Icon";
-import Mark from "./Mark";
 import { webAccount } from "../webApp";
+import logoUrl from "../brand/yomi-logo.svg";
 
 export type NavKey = "overview" | "libraries" | "profiles" | "users" | "devices" | "settings";
 
@@ -33,11 +33,8 @@ export const accountHref = webAccount;
 export function Brand() {
   return (
     <div class="brand">
-      <span class="brand-mark">
-        <Mark size={26} />
-      </span>
       <span class="brand-text">
-        <span class="brand-name">Yomi</span>
+        <img class="logo logo-nav" src={logoUrl} alt="Yomi" />
         <span class="brand-sub">{t("nav.server")}</span>
       </span>
     </div>

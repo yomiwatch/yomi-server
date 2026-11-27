@@ -116,6 +116,13 @@ describe("invitation page", () => {
     expect(screen.queryByText(/with PIN/)).toBeNull();
   });
 
+  it("shows the wordmark, not a typed name", async () => {
+    stubServer({});
+    mount("/invite/tok");
+    expect(await screen.findByRole("img", { name: "Yomi" })).toBeTruthy();
+    expect(screen.queryByText("Yomi", { selector: "span" })).toBeNull();
+  });
+
   it("days left uses the plural form", async () => {
     stubServer({});
     mount("/invite/tok");

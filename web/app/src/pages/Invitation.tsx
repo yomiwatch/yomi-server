@@ -11,7 +11,7 @@ import { Avatar } from "../ui/Avatar";
 import { Button } from "../ui/Button";
 import { ErrorText, failureText } from "../ui/ErrorText";
 import { Field } from "../ui/Field";
-import { Mark } from "../ui/Mark";
+import logoUrl from "../brand/yomi-logo.svg";
 
 export const MIN_PASSWORD = 10;
 const DAY_MS = 24 * 3600 * 1000;
@@ -30,8 +30,7 @@ export function LinkShell(props: { children: JSX.Element }): JSX.Element {
   return (
     <div class="page signin link-page">
       <div class="brand">
-        <Mark class="brand-mark" />
-        <span class="brand-name">Yomi</span>
+        <img class="logo logo-brand" src={logoUrl} alt="Yomi" />
       </div>
       <main class="card link-card">{props.children}</main>
     </div>

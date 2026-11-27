@@ -52,11 +52,6 @@
   line-height: 1.3;
 }
 
-.brand-name {
-  font-size: 16px;
-  font-weight: 700;
-}
-
 .brand-sub {
   font-size: 13px;
   color: var(--muted);
@@ -951,13 +946,17 @@
   padding: 48px 16px;
 }
 
-.auth-brand .brand-mark {
-  width: 44px;
-  height: 44px;
+.logo {
+  display: block;
+  width: auto;
 }
 
-.auth-brand .brand-name {
-  font-size: 20px;
+.logo-nav {
+  height: 28px;
+}
+
+.logo-auth {
+  height: 40px;
 }
 
 .auth-brand .brand-sub {

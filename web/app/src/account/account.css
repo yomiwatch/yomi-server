@@ -12,21 +12,15 @@
   padding: 20px 56px;
   border-bottom: 1px solid var(--line);
 }
+.logo-account {
+  height: 32px;
+}
 .account-brand {
   display: flex;
   align-items: center;
   gap: 10px;
   color: #fff;
   text-decoration: none;
-}
-.account-mark {
-  width: 36px;
-  height: 36px;
-}
-.account-name {
-  font-size: 18px;
-  font-weight: 700;
-  letter-spacing: 0.02em;
 }
 .account-body {
   flex: 1;

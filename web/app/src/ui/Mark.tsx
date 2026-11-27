@@ -14,7 +14,7 @@ export function Mark(props: { class?: string }): JSX.Element {
       </defs>
       <g fill="none" stroke-width="21" stroke-linecap="round" stroke-linejoin="round">
         <path d="M74 18 L50 50" stroke="url(#yomi-fold)" />
-        <path d="M26 18 L50 50 V71" stroke="#F2B544" stroke-linejoin="miter" />
+        <path d="M26 18 L48 47.33 A10 10 0 0 1 50 53.33 V71" stroke="#F2B544" />
       </g>
     </svg>
   );
