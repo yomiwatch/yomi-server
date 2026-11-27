@@ -270,7 +270,7 @@ func (a *API) browserOwnerManages(r *http.Request, id int64) (bool, error) {
 // current one signs out) and the TVs the user paired (pairedTVWhere); for a
 // manager also every TV of the household and the browser devices of its
 // non-managing users. Anything else is 404, another manager's browser 403
-// user_is_manager.
+// user_is_manager, a server administrator's browser 403 user_is_admin.
 func (a *API) webRemoveDevice(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r, "id")
 	if !ok {
@@ -281,13 +281,13 @@ func (a *API) webRemoveDevice(w http.ResponseWriter, r *http.Request) {
 	var name, kind string
 	var household int64
 	var owner sql.NullInt64
-	var ownerManages sql.NullBool
+	var ownerManages, ownerAdmin sql.NullBool
 	var ownTV bool // a TV the user paired (pairedTVWhere)
 	tv, tvArgs := pairedTVWhere(wu.user)
 	err := a.rd.QueryRowContext(ctx,
-		`SELECT d.name, d.kind, d.household_id, d.user_id, u.can_manage, `+tv+` FROM devices d
+		`SELECT d.name, d.kind, d.household_id, d.user_id, u.can_manage, u.is_admin, `+tv+` FROM devices d
 		 LEFT JOIN users u ON u.id = d.user_id WHERE d.id = ?`, append(tvArgs, id)...).
-		Scan(&name, &kind, &household, &owner, &ownerManages, &ownTV)
+		Scan(&name, &kind, &household, &owner, &ownerManages, &ownerAdmin, &ownTV)
 	own := owner.Valid && owner.Int64 == wu.user.ID
 	switch {
 	case errors.Is(err, sql.ErrNoRows),
@@ -297,6 +297,10 @@ func (a *API) webRemoveDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	case err != nil:
 		a.internal(w, err)
+		return
+	}
+	if kind == "browser" && !own && ownerAdmin.Bool {
+		writeError(w, http.StatusForbidden, apierr.CodeUserIsAdmin, "the user is a server administrator; only another server administrator changes them")
 		return
 	}
 	if kind == "browser" && !own && ownerManages.Bool {

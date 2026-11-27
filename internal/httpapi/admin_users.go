@@ -210,6 +210,11 @@ func (a *API) setUserAdmin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	before, err := a.users.Get(ctx, id)
+	if err != nil {
+		a.userError(w, err)
+		return
+	}
 	if err := a.users.SetAdmin(ctx, currentUser(r).user.ID, id, body.IsAdmin); err != nil {
 		a.userError(w, err)
 		return
@@ -219,11 +224,13 @@ func (a *API) setUserAdmin(w http.ResponseWriter, r *http.Request) {
 		a.userError(w, err)
 		return
 	}
-	kind := events.KindAdminRevoked
-	if body.IsAdmin {
-		kind = events.KindAdminGranted
+	if before.IsAdmin != body.IsAdmin { // only a real change is an event
+		kind := events.KindAdminRevoked
+		if body.IsAdmin {
+			kind = events.KindAdminGranted
+		}
+		a.event(ctx, events.Event{Kind: kind, Data: withByUser(ctx, map[string]any{"username": u.Username})})
 	}
-	a.event(ctx, events.Event{Kind: kind, Data: withByUser(ctx, map[string]any{"username": u.Username})})
 	writeJSON(w, http.StatusOK, a.toUserJSON(u))
 }
 

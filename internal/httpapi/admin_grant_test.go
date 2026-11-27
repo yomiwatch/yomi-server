@@ -113,3 +113,36 @@ func TestManagerCannotTouchAdmin(t *testing.T) {
 		wantError(t, w, apierr.CodeUserIsAdmin)
 	}
 }
+
+func TestManagerCannotRemoveAdminBrowser(t *testing.T) {
+	e := newEnv(t)
+	e.setupAdmin()
+	e.newUser("mgr", 1, 0, true)
+	ck := e.confirmedCookie("mgr")
+	var dev int64
+	if err := e.db.QueryRow(`SELECT d.id FROM devices d JOIN users u ON u.id = d.user_id WHERE u.username = 'admin' AND d.kind = 'browser'`).Scan(&dev); err != nil {
+		t.Fatal(err)
+	}
+	w := e.webDo("DELETE", "/devices/"+strconv.FormatInt(dev, 10), nil, withUserCookie(ck))
+	wantStatus(t, w, http.StatusForbidden)
+	wantError(t, w, apierr.CodeUserIsAdmin)
+	if !e.deviceExists(dev) {
+		t.Fatal("device was removed")
+	}
+}
+
+func TestSetAdminNoChangeNoEvent(t *testing.T) {
+	e := newEnv(t)
+	e.setupAdmin()
+	anna := e.newUser("anna", 1, 0, false)
+	path := "/users/" + strconv.FormatInt(anna.ID, 10) + "/admin"
+	wantStatus(t, e.adminDo("PUT", path, map[string]any{"isAdmin": false}), http.StatusOK)
+	wantStatus(t, e.adminDo("PUT", path, map[string]any{"isAdmin": true}), http.StatusOK)
+	wantStatus(t, e.adminDo("PUT", path, map[string]any{"isAdmin": true}), http.StatusOK)
+	if n := len(e.eventsOf("admin_granted")); n != 1 {
+		t.Fatalf("granted events = %d", n)
+	}
+	if n := len(e.eventsOf("admin_revoked")); n != 0 {
+		t.Fatalf("revoked events = %d", n)
+	}
+}
