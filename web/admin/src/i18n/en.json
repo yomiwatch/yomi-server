@@ -281,7 +281,6 @@
   "errors.invalid_tmdb_key": "This TMDB key isn't valid.",
   "errors.invalid_custom_url": "This address isn't valid.",
   "errors.invalid_address_mode": "Choose how TVs reach the server.",
-  "errors.tv_port_in_use": "The TV port is already used by another program. Free it or set YOMI_HTTPS_PORT to another port, then try again.",
   "errors.internet_unavailable": "Internet access isn’t possible with this address setting.",
   "errors.invalid_internet_port": "The external port must be a number from 1 to 65535 and can’t be the admin port.",
   "errors.invalid_hardware_mode": "Choose automatic or CPU.",

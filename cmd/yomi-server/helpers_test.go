@@ -430,21 +430,17 @@ func TestServeErrorPortInUse(t *testing.T) {
 	port := ln.Addr().(*net.TCPAddr).Port
 	listenErr := (&http.Server{Addr: ":" + strconv.Itoa(port)}).ListenAndServe()
 
-	for _, tc := range []struct{ name, env, want string }{
-		{"admin", "YOMI_HTTP_PORT", "admin screen port " + strconv.Itoa(port) + " is already in use by another program (Jellyfin or Emby use 8096; another Yomi?) — set YOMI_HTTP_PORT to a free port"},
-		{"tv", "YOMI_HTTPS_PORT", "TV API port " + strconv.Itoa(port) + " is already in use by another program (another Yomi?) — set YOMI_HTTPS_PORT to a free port"},
-	} {
-		got := serveError(tc.name, port, listenErr)
-		if got.Error() != tc.want {
-			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
-		}
-		var pe *portInUseError
-		if !errors.As(got, &pe) || pe.Port != port || pe.Env != tc.env {
-			t.Errorf("%s: want portInUseError with port and env %s, got %#v", tc.name, tc.env, pe)
-		}
+	want := "port " + strconv.Itoa(port) + " is already in use by another program (Jellyfin or Emby use 8096; another Yomi?) — set YOMI_PORT to a free port"
+	got := serveError(port, listenErr)
+	if got.Error() != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	var pe *portInUseError
+	if !errors.As(got, &pe) || pe.Port != port {
+		t.Errorf("want portInUseError with port %d, got %#v", port, pe)
 	}
 	other := errors.New("boom")
-	if got := serveError("tv", 1, other); !errors.Is(got, other) || strings.Contains(got.Error(), "in use") {
+	if got := serveError(1, other); !errors.Is(got, other) || strings.Contains(got.Error(), "in use") {
 		t.Errorf("other errors stay as they are, got %v", got)
 	}
 }

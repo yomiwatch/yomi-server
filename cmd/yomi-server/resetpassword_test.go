@@ -100,13 +100,13 @@ func TestResetPasswordNoAdmins(t *testing.T) {
 	seedAdmins(t, dir)
 	var out, errOut bytes.Buffer
 	code := runResetPassword(context.Background(), []string{"jesse"}, resetEnv(dir, nil), &out, &errOut)
-	want := "No administrator exists yet. Open http://<server-ip>:8097/admin to set up the server."
+	want := "No administrator exists yet. Open http://<server-ip>:8098/admin/ to set up the server."
 	if code != 1 || strings.TrimSpace(errOut.String()) != want {
 		t.Errorf("code %d, stderr %q", code, errOut.String())
 	}
 	errOut.Reset()
 	code = runResetPassword(context.Background(), []string{"jesse"}, resetEnv(dir, map[string]string{"YOMI_ADVERTISE_IP": "192.168.1.5"}), &out, &errOut)
-	if code != 1 || !strings.Contains(errOut.String(), "http://192.168.1.5:8097/admin") {
+	if code != 1 || !strings.Contains(errOut.String(), "http://192.168.1.5:8098/admin/") {
 		t.Errorf("code %d, stderr %q", code, errOut.String())
 	}
 }

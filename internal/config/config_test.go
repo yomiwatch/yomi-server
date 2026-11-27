@@ -17,7 +17,7 @@ func TestDefaults(t *testing.T) {
 	}
 	want := Config{
 		ConfigDir: "/config", MediaDir: "/media", TranscodeDir: "/transcode",
-		HTTPSPort: 8098, HTTPPort: 8097, ConnectURL: "https://connect.yomi.watch",
+		Port: 8098, ConnectURL: "https://connect.yomi.watch",
 		FFmpeg: "ffmpeg", FFprobe: "ffprobe", MaxTranscodes: 2,
 	}
 	if !reflect.DeepEqual(c, want) {
@@ -27,23 +27,20 @@ func TestDefaults(t *testing.T) {
 
 func TestCustomValues(t *testing.T) {
 	c, err := Load(env(map[string]string{
-		"YOMI_CONFIG_DIR": "/c", "YOMI_HTTPS_PORT": "9443", "YOMI_ADVERTISE_IP": "192.168.1.5",
+		"YOMI_CONFIG_DIR": "/c", "YOMI_PORT": "9443", "YOMI_ADVERTISE_IP": "192.168.1.5",
 		"YOMI_MAX_TRANSCODES": "4", "YOMI_TMDB_KEY": "abc", "YOMI_CUSTOM_URL": "https://tv.example.com", "YOMI_ACME_STAGING": "1",
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.ConfigDir != "/c" || c.HTTPSPort != 9443 || c.AdvertiseIP != "192.168.1.5" || c.MaxTranscodes != 4 || c.BuiltinTMDBKey != "abc" || !c.ACMEStaging {
+	if c.ConfigDir != "/c" || c.Port != 9443 || c.AdvertiseIP != "192.168.1.5" || c.MaxTranscodes != 4 || c.BuiltinTMDBKey != "abc" || !c.ACMEStaging {
 		t.Fatalf("%+v", c)
 	}
 }
 
 func TestErrors(t *testing.T) {
 	cases := map[string]map[string]string{
-		"YOMI_HTTPS_PORT":     {"YOMI_HTTPS_PORT": "0"},
-		"YOMI_HTTP_PORT":      {"YOMI_HTTP_PORT": "abc"},
-		"YOMI_HTTPS_PORT ":    {"YOMI_HTTPS_PORT": "70000"},
-		"different":           {"YOMI_HTTPS_PORT": "8097"},
+		"YOMI_PORT":           {"YOMI_PORT": "abc"},
 		"YOMI_ADVERTISE_IP":   {"YOMI_ADVERTISE_IP": "8.8.8.8"},
 		"YOMI_CUSTOM_URL":     {"YOMI_CUSTOM_URL": "http://tv.example.com"},
 		"YOMI_MAX_TRANSCODES": {"YOMI_MAX_TRANSCODES": "0"},
@@ -113,5 +110,26 @@ func TestConnectURL(t *testing.T) {
 		if _, err := Load(env(map[string]string{"YOMI_CONNECT_URL": bad})); err == nil || !strings.Contains(err.Error(), "YOMI_CONNECT_URL") {
 			t.Errorf("YOMI_CONNECT_URL=%q: err = %v, want an error about YOMI_CONNECT_URL", bad, err)
 		}
+	}
+}
+
+func TestPort(t *testing.T) {
+	c, err := Load(env(nil))
+	if err != nil || c.Port != 8098 {
+		t.Fatalf("default: %d, %v", c.Port, err)
+	}
+	c, err = Load(env(map[string]string{"YOMI_PORT": "9000"}))
+	if err != nil || c.Port != 9000 {
+		t.Fatalf("YOMI_PORT=9000: %d, %v", c.Port, err)
+	}
+	for _, v := range []string{"0", "70000"} {
+		if _, err := Load(env(map[string]string{"YOMI_PORT": v})); err == nil || !strings.Contains(err.Error(), "YOMI_PORT") {
+			t.Errorf("YOMI_PORT=%s: want an error naming YOMI_PORT, got %v", v, err)
+		}
+	}
+	// The two old variables are gone: they no longer do anything.
+	c, err = Load(env(map[string]string{"YOMI_HTTPS_PORT": "9443", "YOMI_HTTP_PORT": "9097"}))
+	if err != nil || c.Port != 8098 {
+		t.Fatalf("old variables: %d, %v", c.Port, err)
 	}
 }

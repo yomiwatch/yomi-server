@@ -64,7 +64,7 @@ func (a *API) internetReason() string {
 }
 
 func (a *API) internetState(ctx context.Context) (internetJSON, error) {
-	s := internetJSON{SuggestedPort: a.cfg.HTTPSPort, InternalPort: a.cfg.HTTPSPort}
+	s := internetJSON{SuggestedPort: a.cfg.Port, InternalPort: a.cfg.Port}
 	s.Reason = a.internetReason()
 	s.Available = s.Reason == ""
 	if c := a.cfg.Connect; c != nil {
@@ -92,10 +92,9 @@ func writeInternetUnavailable(w http.ResponseWriter, reason string) {
 	}{apierr.Body{Message: "internet access is not available (" + reason + ")", Code: apierr.CodeInternetUnavailable}, reason})
 }
 
-// validInternetPort: 1–65535 and not the admin port, which must never be
-// reachable from the internet.
+// validInternetPort: 1–65535.
 func (a *API) validInternetPort(port int) bool {
-	return port >= 1 && port <= 65535 && port != a.cfg.HTTPPort
+	return port >= 1 && port <= 65535
 }
 
 // getInternet: GET /admin/api/v1/internet.
@@ -129,7 +128,7 @@ func (a *API) putInternet(w http.ResponseWriter, r *http.Request) {
 	port := 0
 	if b.Enabled {
 		if !a.validInternetPort(b.Port) {
-			writeError(w, http.StatusBadRequest, apierr.CodeInvalidInternetPort, "port must be 1 to 65535 and not the admin port")
+			writeError(w, http.StatusBadRequest, apierr.CodeInvalidInternetPort, "port must be 1 to 65535")
 			return
 		}
 		port = b.Port
@@ -160,7 +159,7 @@ func (a *API) checkInternet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !a.validInternetPort(b.Port) {
-		writeError(w, http.StatusBadRequest, apierr.CodeInvalidInternetPort, "port must be 1 to 65535 and not the admin port")
+		writeError(w, http.StatusBadRequest, apierr.CodeInvalidInternetPort, "port must be 1 to 65535")
 		return
 	}
 	res, err := a.cfg.Connect.CheckReachability(r.Context(), b.Port)

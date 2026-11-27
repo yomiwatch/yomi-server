@@ -16,7 +16,7 @@ const customURLZone = "s.yomi.watch"
 // Config holds all settings from the environment.
 type Config struct {
 	ConfigDir, MediaDir, TranscodeDir string
-	HTTPSPort, HTTPPort               int
+	Port                              int // YOMI_PORT: admin screen, web app and TV API
 	AdvertiseIP                       string
 	CustomURL                         string
 	ConnectURL                        string
@@ -67,14 +67,8 @@ func Load(getenv func(string) string) (Config, error) {
 		return n, nil
 	}
 	var err error
-	if c.HTTPSPort, err = num("YOMI_HTTPS_PORT", 8098, 1, 65535); err != nil {
+	if c.Port, err = num("YOMI_PORT", 8098, 1, 65535); err != nil {
 		return Config{}, err
-	}
-	if c.HTTPPort, err = num("YOMI_HTTP_PORT", 8097, 1, 65535); err != nil {
-		return Config{}, err
-	}
-	if c.HTTPSPort == c.HTTPPort {
-		return Config{}, fmt.Errorf("YOMI_HTTPS_PORT and YOMI_HTTP_PORT must not be the same port (%d)", c.HTTPPort)
 	}
 	if c.MaxTranscodes, err = num("YOMI_MAX_TRANSCODES", 2, 1, 1<<20); err != nil {
 		return Config{}, err

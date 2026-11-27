@@ -987,11 +987,7 @@ func (a *API) applyAddress(w http.ResponseWriter, r *http.Request, mode, customU
 		}
 	}
 	if err := a.setAddress(next); err != nil {
-		if errors.Is(err, ErrTVPortInUse) {
-			writeError(w, http.StatusConflict, apierr.CodeTVPortInUse, err.Error())
-		} else {
-			a.internal(w, err)
-		}
+		a.internal(w, err)
 		return nil, false
 	}
 	undo = func() {

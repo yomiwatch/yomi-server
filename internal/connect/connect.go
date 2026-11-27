@@ -612,8 +612,8 @@ func (s *Service) updateAddress(ctx context.Context) error {
 		s.mu.RLock()
 		public := s.internetPort
 		s.mu.RUnlock()
-		req = protocol.AddressRequest{LANIP: ip, Port: s.cfg.HTTPSPort, PublicPort: public}
-		addr = fmt.Sprintf("%s:%d", ip, s.cfg.HTTPSPort)
+		req = protocol.AddressRequest{LANIP: ip, Port: s.cfg.Port, PublicPort: public}
+		addr = fmt.Sprintf("%s:%d", ip, s.cfg.Port)
 		key = addr
 		if public > 0 {
 			key += fmt.Sprintf("+public:%d", public)

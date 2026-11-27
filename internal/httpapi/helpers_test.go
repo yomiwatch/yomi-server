@@ -529,7 +529,7 @@ func newEnv(t *testing.T, opts ...func(*Config)) *env {
 		},
 		SubtitleDir: filepath.Join(t.TempDir(), "subs"),
 		MediaDir:    e.media, Version: "1.2.3", BuiltinTMDBKey: "builtin", Now: c.now,
-		HTTPSPort: 8098, HTTPPort: 8097,
+		Port: 8098,
 	}
 	for _, o := range opts {
 		o(&cfg)

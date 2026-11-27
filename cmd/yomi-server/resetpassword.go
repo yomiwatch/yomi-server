@@ -56,7 +56,7 @@ func runResetPassword(ctx context.Context, args []string, getenv func(string) st
 		if host == "" {
 			host = "<server-ip>"
 		}
-		fmt.Fprintf(stderr, "No administrator exists yet. Open http://%s:%d/admin to set up the server.\n", host, cfg.HTTPPort)
+		fmt.Fprintf(stderr, "No administrator exists yet. Open http://%s:%d/admin/ to set up the server.\n", host, cfg.Port)
 		return 1
 	}
 

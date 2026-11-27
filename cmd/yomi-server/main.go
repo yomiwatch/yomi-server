@@ -26,6 +26,7 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/httpapi"
 	"github.com/yomiwatch/yomi-server/internal/hw"
 	"github.com/yomiwatch/yomi-server/internal/images"
+	"github.com/yomiwatch/yomi-server/internal/listen"
 	"github.com/yomiwatch/yomi-server/internal/play"
 	"github.com/yomiwatch/yomi-server/internal/probe"
 	"github.com/yomiwatch/yomi-server/internal/scan"
@@ -61,7 +62,7 @@ func main() {
 		os.Exit(1)
 	}
 	if *check {
-		if err := healthcheck("http://127.0.0.1:" + strconv.Itoa(cfg.HTTPPort)); err != nil {
+		if err := healthcheck("http://127.0.0.1:" + strconv.Itoa(cfg.Port)); err != nil {
 			fmt.Fprintln(os.Stderr, "unhealthy:", err)
 			os.Exit(1)
 		}
@@ -70,7 +71,7 @@ func main() {
 	if err := run(cfg, log); err != nil {
 		var pe *portInUseError
 		if errors.As(err, &pe) {
-			log.Error(pe.Error(), "server", pe.Server, "port", pe.Port, "env", pe.Env)
+			log.Error(pe.Error(), "port", pe.Port, "env", "YOMI_PORT")
 		} else {
 			log.Error("server stopped with an error", "err", err)
 		}
@@ -120,7 +121,7 @@ func run(cfg config.Config, log *slog.Logger) error {
 		cfg.CustomURL, customURLSource = "", ""
 	}
 	log.Info("Yomi Server starting", "version", version, "configDir", cfg.ConfigDir, "mediaDir", cfg.MediaDir,
-		"transcodeDir", cfg.TranscodeDir, "httpsPort", cfg.HTTPSPort, "httpPort", cfg.HTTPPort,
+		"transcodeDir", cfg.TranscodeDir, "port", cfg.Port,
 		"addressMode", addressMode, "customURL", cfg.CustomURL, "customURLFromEnv", envURL != "",
 		"advertiseIP", cfg.AdvertiseIP, "builtinTMDBKey", cfg.BuiltinTMDBKey != "")
 
@@ -143,8 +144,8 @@ func run(cfg config.Config, log *slog.Logger) error {
 	authSvc.SetReader(readDB)
 	eventLog := events.New(database, time.Now)
 	eventLog.SetReader(readDB)
-	// Yomi Connect and the TV port run only once an address is set up, and
-	// switch live when the admin changes it.
+	// Yomi Connect runs only once an address is set up, and switches live
+	// when the admin changes it.
 	addr := newAddressController(ctx, cfg, log, func(c config.Config) connectService {
 		return connect.NewService(c, database, authSvc, connect.Options{Logger: log, Events: eventLog})
 	})
@@ -193,53 +194,52 @@ func run(cfg config.Config, log *slog.Logger) error {
 		TrustedProxies: cfg.TrustedProxies,
 		MediaDir:       cfg.MediaDir, CustomURL: cfg.CustomURL, CustomURLSource: customURLSource, CustomURLRejected: customURLRejected, BuiltinTMDBKey: cfg.BuiltinTMDBKey,
 		AddressMode: addressMode, Address: addr,
-		WebURL: func() string { return webURL(api.CustomURL(), addr.Hostname(), cfg.HTTPSPort, addr.Internet()) },
+		WebURL: func() string { return webURL(api.CustomURL(), addr.Hostname(), cfg.Port, addr.Internet()) },
 		LANURL: func() string {
 			if api.CustomURL() != "" {
 				return ""
 			}
-			return lanURL(addr.LANHostname(), cfg.HTTPSPort)
+			return lanURL(addr.LANHostname(), cfg.Port)
 		},
-		HTTPSPort: cfg.HTTPSPort, HTTPPort: cfg.HTTPPort,
+		Port:   cfg.Port,
 		FFmpeg: cfg.FFmpeg, Version: version, Logger: log, Context: ctx,
 	})
-	addr.handler = api.TVHandler()
 	matcher.SetRatingCountry(api.RatingCountry)
 	tmdbClient.SetLanguage(api.MetadataLanguage)
 
-	// The address is applied before the admin listener opens, so no admin
+	// The port opens before the address is applied, so a taken port is
+	// reported before Connect starts; it serves plain http until the
+	// address says otherwise (addr.TLS), so the admin screen works from the
+	// first start. The address is applied before serving, so no admin
 	// request (PUT /settings) can change it and then be overwritten by this.
-	if err := addr.ApplyAddress(addressMode, cfg.CustomURL); err != nil {
-		stop()
-		addr.Stop(context.Background())
-		mgr.Close()
-		bg.Wait()
-		if errors.Is(err, httpapi.ErrTVPortInUse) {
-			return serveError("tv", cfg.HTTPSPort, err)
-		}
-		return err
-	}
-	// The admin screen opens next; the hardware test runs in the background.
-	adminSrv := newServer(ctx, cfg.HTTPPort, api.AdminHandler(), nil, log, "admin")
-	adminLn, err := net.Listen("tcp", adminSrv.Addr)
+	srv := newServer(ctx, cfg.Port, serverHandler(api), nil, log, "server")
+	ln, err := net.Listen("tcp", srv.Addr)
 	if err != nil {
 		stop()
-		addr.Stop(context.Background())
 		mgr.Close()
 		bg.Wait()
-		return serveError("admin", cfg.HTTPPort, err)
+		return serveError(cfg.Port, err)
 	}
+	if err := addr.ApplyAddress(addressMode, cfg.CustomURL); err != nil {
+		stop()
+		ln.Close()
+		addr.Stop()
+		mgr.Close()
+		bg.Wait()
+		return err
+	}
+	// The hardware test runs in the background.
 	errc := make(chan error, 1)
 	go func() {
-		if err := adminSrv.Serve(adminLn); !errors.Is(err, http.ErrServerClosed) {
-			errc <- serveError("admin", cfg.HTTPPort, err)
+		if err := srv.Serve(listen.Sniff(ln, addr.TLS, 5*time.Second)); !errors.Is(err, http.ErrServerClosed) {
+			errc <- serveError(cfg.Port, err)
 		}
 	}()
-	log.Info("admin API on http", "port", cfg.HTTPPort)
-	api.ResumeRefetches() // after both listeners are up: an unfinished re-fetch of age ratings (or the one after the upgrade) or texts
+	log.Info("serving the admin screen, the web app and the TV API", "port", cfg.Port)
+	api.ResumeRefetches() // after the listener is up: an unfinished re-fetch of age ratings (or the one after the upgrade) or texts
 
 	if addressMode == httpapi.AddressUnset {
-		log.Info("no address for the TVs set up yet: Yomi Connect and the TV API stay off until you choose one in the admin screen")
+		log.Info("no address for the TVs set up yet: Yomi Connect stays off and the port serves plain http until you choose one in the admin screen")
 	}
 
 	bg.Go(func() {
@@ -276,11 +276,12 @@ func run(cfg config.Config, log *slog.Logger) error {
 
 	shutCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	// The admin server first, so no address change starts during shutdown.
-	if err := adminSrv.Shutdown(shutCtx); err != nil {
-		log.Warn("stopping server", "address", adminSrv.Addr, "err", err)
+	// The server first, so no address change starts during shutdown.
+	if err := srv.Shutdown(shutCtx); err != nil {
+		log.Warn("stopping server", "address", srv.Addr, "err", err)
+		srv.Close() // streams that do not end by themselves
 	}
-	addr.Stop(shutCtx)
+	addr.Stop()
 	mgr.Close() // stops all ffmpeg processes
 	api.Wait()
 	bg.Wait()
@@ -309,4 +310,16 @@ func envMaxTranscodes(n int) int {
 		return 0
 	}
 	return n
+}
+
+// serverHandler is the temporary single-port handler: the admin screen
+// and API under /admin, everything else (web app, TV API) to the TV
+// handler. It goes when httpapi.API gets one Handler.
+func serverHandler(api *httpapi.API) http.Handler {
+	mux := http.NewServeMux()
+	admin := api.AdminHandler()
+	mux.Handle("/admin/", admin)
+	mux.Handle("/admin", admin)
+	mux.Handle("/", api.TVHandler())
+	return mux
 }

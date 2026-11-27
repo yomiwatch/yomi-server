@@ -101,7 +101,7 @@ func TestInternetPutTurnsOnAndOff(t *testing.T) {
 
 func TestInternetPutInvalidPort(t *testing.T) {
 	e := internetEnv(t)
-	for _, port := range []int{0, 65536, 8097, -1} {
+	for _, port := range []int{0, 65536, -1} {
 		w := e.adminDo("PUT", "/internet", map[string]any{"enabled": true, "port": port})
 		wantStatus(t, w, http.StatusBadRequest)
 		wantError(t, w, "invalid_internet_port")
@@ -184,7 +184,7 @@ func TestInternetCheck(t *testing.T) {
 		wantError(t, w, c.code)
 	}
 	e.connect.reachErr = nil
-	for _, port := range []int{0, 70000, 8097} {
+	for _, port := range []int{0, 70000} {
 		w := e.adminDo("POST", "/internet/check", map[string]any{"port": port})
 		wantStatus(t, w, http.StatusBadRequest)
 		wantError(t, w, "invalid_internet_port")

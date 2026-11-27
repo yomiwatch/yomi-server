@@ -220,7 +220,7 @@ func newEnv(t *testing.T) *testEnv {
 	t.Cleanup(func() { d.Close() })
 	return &testEnv{
 		fake: f, srv: srv, db: d, auth: auth.New(d, nil),
-		cfg: config.Config{ConfigDir: t.TempDir(), HTTPSPort: 8443, HTTPPort: 8096, ConnectURL: srv.URL},
+		cfg: config.Config{ConfigDir: t.TempDir(), Port: 8443, ConnectURL: srv.URL},
 	}
 }
 

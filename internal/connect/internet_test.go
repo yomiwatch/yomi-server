@@ -166,7 +166,7 @@ func TestNoPublicIPTracked(t *testing.T) {
 func TestSetInternetPortRejectsInvalidPort(t *testing.T) {
 	e := newEnv(t)
 	s := startInternet(t, e, Options{})
-	for _, p := range []int{-1, 65536, e.cfg.HTTPPort} {
+	for _, p := range []int{-1, 65536} {
 		if err := s.SetInternetPort(t.Context(), p); err == nil {
 			t.Errorf("port %d accepted", p)
 		}
@@ -195,9 +195,9 @@ func TestCertificateCoversLANName(t *testing.T) {
 	}
 }
 
-func TestAddressNeverCarriesAdminPort(t *testing.T) {
+func TestAddressCarriesThePort(t *testing.T) {
 	e := newEnv(t)
-	e.cfg.HTTPPort, e.cfg.HTTPSPort = 8096, 8443
+	e.cfg.Port = 8443
 	s := startInternet(t, e, Options{AddressInterval: 10 * time.Millisecond})
 	if err := s.SetInternetPort(t.Context(), 9443); err != nil {
 		t.Fatal(err)

@@ -84,14 +84,10 @@ type Connect interface {
 }
 
 // AddressApplier starts or stops Yomi Connect and the TV listener for an
-// address mode ("unset", "connect" or "custom" with customURL). An error
-// wrapping ErrTVPortInUse means the TV port is taken.
+// address mode ("unset", "connect" or "custom" with customURL).
 type AddressApplier interface {
 	ApplyAddress(mode, customURL string) error
 }
-
-// ErrTVPortInUse: the TV API's port is used by another program.
-var ErrTVPortInUse = errors.New("the TV API port is already in use")
 
 // Address modes (setting address_mode).
 const (
@@ -207,8 +203,8 @@ type Config struct {
 	// ConnectURL is Yomi Connect's base address (YOMI_CONNECT_URL), for
 	// the page that remembers the server (rememberUrl of GET /web/server).
 	ConnectURL string
-	// HTTPSPort and HTTPPort are the TV API's and the admin API's ports.
-	HTTPSPort, HTTPPort int
+	// Port is the one port of the admin screen, the web app and the TV API.
+	Port int
 
 	Hardware       hw.Hardware
 	RetestHardware func(ctx context.Context) hw.Hardware // "Test hardware again"

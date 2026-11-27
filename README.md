@@ -107,14 +107,14 @@ secret.
 ### Developing the admin web UI
 
 The admin web UI lives in `web/admin` (Solid + TypeScript + Vite, Node 24). Start a server on
-port 8097 (for example `go run ./cmd/yomi-server` with the environment variables below), then:
+port 8098 (for example `go run ./cmd/yomi-server` with the environment variables below), then:
 
 ```sh
 cd web/admin && npm ci && npm run dev
 ```
 
 Vite serves the UI at `http://localhost:5173/admin/` with hot reload and proxies `/admin/api`
-to the server on `127.0.0.1:8097`. Checks:
+to the server on `127.0.0.1:8098`. Checks:
 
 ```sh
 npm run typecheck   # TypeScript
@@ -149,7 +149,7 @@ change: `git checkout internal/webapp/dist/index.html` restores the placeholder)
 
 `npm run e2e` builds the web version and the admin UI and runs the Playwright specs in
 `web/app/e2e` against the real server, started the same way as for the admin UI (see above;
-the web version is opened at `http://localhost:<TV port>/`, a secure context, so the browser
+the web version is opened at `http://localhost:<port>/`, a secure context, so the browser
 keeps the `Secure` session cookie). `smoke.spec.ts` accepts an invitation into a new household,
 adds profiles, chooses one with a PIN, plays the test video, checks that a reload keeps the
 profile and a new browser asks for the PIN again, and signs out, with any console error or CSP
@@ -158,20 +158,20 @@ violation failing it, and then pairs a TV as a profile-only user (see
 pages with axe at 1280 and 390 px wide. Both are skipped when `go`, `ffmpeg` or `ffprobe` is
 missing. `qr.spec.ts` and `connect.spec.ts` are described there too.
 
-For now the web version lives at the server's own address (the TV port, `/`), so it only works
+For now the web version lives at the server's own address (the one port, `/`), so it only works
 inside the home network: phones and laptops on the same network open it there (the address is
 in the admin screen's Settings). To reach it from outside the home, see
 [Reachable over the internet](#reachable-over-the-internet).
 
 ### Ports
 
-Yomi uses port **8097** for the admin screen (http) and **8098** for the TV API (https), which also serves the web version at `/`.
-These are not 8096 and 8443 on purpose: Jellyfin and Emby use 8096, and 8443 is used by
-many other programs (UniFi, for example), and Yomi is meant to run next to them. If a port
-is still taken, the server stops at startup with a message that names the port and the
-setting to change. The TV port only opens once an address is chosen: if it is taken at
-that moment, choosing the address in the admin screen fails live with `409 tv_port_in_use`
-and nothing changes; once an address is set, a taken TV port is fatal at startup.
+Yomi uses one port, **8098**, for the admin screen (`/admin/`), the web version (`/`) and the
+TV API. It speaks plain http on the home network and https for the TVs: the server tells the
+two apart per connection. 8098 is not 8096 or 8443 on purpose: Jellyfin and Emby use 8096, and
+8443 is used by many other programs (UniFi, for example), and Yomi is meant to run next to
+them. The port is open from the start, also before an address for the TVs is chosen (then it
+serves plain http only). If the port is taken, the server stops at startup with a message that
+names the port and the setting (`YOMI_PORT`) to change.
 
 The admin port answers only local addresses: loopback, private ranges, link-local and
 100.64.0.0/10 (Tailscale). Any other client gets `403 admin_lan_only`, also when it is
@@ -182,22 +182,21 @@ from a trusted proxy without a usable `X-Forwarded-For`. Never put the admin por
 public reverse proxy; to reach the admin screen through a proxy at home, list that proxy in
 `YOMI_TRUSTED_PROXIES` and let it send `X-Forwarded-For`.
 
-- **Bridge network:** change the *host* port in the container settings (the *TV API* and
-  *Admin* port entries); keep the container ports as they are. On Linux, Docker normally
+- **Bridge network:** change the *host* port in the container settings (the *Yomi* port
+  entry); keep the container port as it is. On Linux, Docker normally
   keeps the client's own address (iptables), but connections passed on by Docker's
   userland proxy, and traffic that loops back through the router, arrive from the bridge
-  gateway, a local address. The admin port (and the TV port while internet access is off)
-  then counts them as local, so never forward the admin port in the router.
-- **Host network (the default):** set the `YOMI_HTTP_PORT` (admin screen) and
-  `YOMI_HTTPS_PORT` (TV API) variables. The WebUI link in the template always points to
-  8097, so open the admin screen on your own port by hand.
+  gateway, a local address. The admin screen (and the rest while internet access is off)
+  then counts them as local, so forward only the one port, and only with internet access on.
+- **Host network (the default):** set the `YOMI_PORT` variable. The WebUI link in the template
+  always points to 8098, so open the admin screen on your own port by hand.
 
 ## First start
 
 1. The server empties `/transcode` and opens the admin screen right away; the hardware test
    (a few seconds) runs in the background. Until you choose an address for the TVs (the
    *Address* step below, or *Settings*), the server contacts nobody: no Yomi Connect, no
-   certificate request, and the TV port (8098) stays closed.
+   certificate request, and the port (8098) serves plain http only.
 2. **Certificate:** once you choose *Automatic via Yomi Connect*, the server registers with
    Yomi Connect and requests a certificate for `<id>.s.yomi.watch` through it, without a
    restart. The log then says *"requesting a certificate…"*. The TV can only connect once
@@ -215,9 +214,8 @@ public reverse proxy; to reach the admin screen through a proxy at home, list th
    server registers again by itself. A registration that ever had an address is never
    dropped this way, because the same error can also mean that the clock is wrong. Check
    the server's clock if the status keeps showing `invalid_signature`.
-3. Open the admin screen in a browser on your home network: `http://<server-ip>:8097/admin/`
-   (for example `http://192.168.1.10:8097/admin/`; `http://<server-ip>:8097/` leads there
-   too). On the first start it walks you through these steps:
+3. Open the admin screen in a browser on your home network: `http://<server-ip>:8098/admin/`
+   (for example `http://192.168.1.10:8098/admin/`). On the first start it walks you through these steps:
    1. **Account:** give the server a name (the TV shows it) and create the first
       administrator with a username and a password of at least 8 characters. Below that,
       *Language and region* holds the language of the admin screen (it switches right
@@ -406,8 +404,8 @@ on in *Settings* (`PUT /admin/api/v1/internet`).
 
 1. Make one rule in your router (port forwarding, often under *NAT* or *Virtual servers*):
    **TCP, external port 8098 → the server's LAN address (shown in Settings, e.g.
-   `192.168.1.10`), port 8098**. Only forward the TV port: never forward the admin port 8097.
-   With `YOMI_HTTPS_PORT` set, forward to that port instead.
+   `192.168.1.10`), port 8098**. Forward only this one port.
+   With `YOMI_PORT` set, forward to that port instead.
 2. Check it in *Settings* (`POST /admin/api/v1/internet/check`): Yomi Connect tries to reach
    the server from the internet, and the server tries to reach itself through its public
    address.
@@ -561,8 +559,7 @@ be checked on the real server:
 
 | Port | Protocol | Use |
 |------|----------|-----|
-| 8098 | https (http with a custom URL) | TV API `/api/v1/...` and the web version `/`; only open once an address for the TVs is set up |
-| 8097 | http | admin web UI `/admin/` and admin API `/admin/api/v1/...` (only use it on your home network) |
+| 8098 | http, and https for the TVs (per connection) | admin web UI `/admin/` and admin API `/admin/api/v1/...` (only on your home network), TV API `/api/v1/...` and the web version `/`; open from the start |
 
 | Path in the container | Content |
 |-----------------------|---------|
@@ -579,7 +576,7 @@ be checked on the real server:
 | `YOMI_CUSTOM_URL` | empty | your own https address behind your own proxy |
 | `YOMI_ADMIN_HOSTS` | empty | extra hostnames for the admin API and for browsers on the TV port (behind a proxy that rewrites `Host` to a dotted internal name, or a second name such as a Tailscale `ts.net` address), separated by commas; see [Custom URL](#custom-url) |
 | `YOMI_TRUSTED_PROXIES` | empty | reverse proxies (addresses or networks such as `172.18.0.0/16`, separated by commas) whose `X-Forwarded-For` counts; see [Behind a reverse proxy](#behind-a-reverse-proxy) |
-| `YOMI_HTTPS_PORT` / `YOMI_HTTP_PORT` | `8098` / `8097` | ports |
+| `YOMI_PORT` | `8098` | the one port (admin screen, web version, TV API) |
 | `YOMI_MAX_TRANSCODES` | `2` | concurrent video transcodes (a value set in the admin UI wins) |
 | `YOMI_TMDB_KEY` | empty | fallback TMDB key (normally built in at build time) |
 | `YOMI_CONFIG_DIR` / `YOMI_MEDIA_DIR` / `YOMI_TRANSCODE_DIR` | `/config` / `/media` / `/transcode` | paths |
@@ -902,7 +899,7 @@ Reports via `/failed` count per device and per signature (e.g. `hevc-main10-hdr1
 the server choose a heavier step. They can be cleared in the admin API
 (`DELETE /devices/{id}/failures`).
 
-### Admin API (`/admin/api/v1`, port 8097)
+### Admin API (`/admin/api/v1`)
 
 Only accessible with the session cookie you get after `setup` or `login`. While you
 still have to change a temporary password, every request except `GET /me`,
@@ -975,10 +972,10 @@ internal_error`.
 | `DELETE /devices/{id}` | | `204` | remove a TV (an unknown id, or a browser, is left alone) |
 | `GET /devices/{id}/failures` | | `200 [{signature, count, lastFailedAt, active}]` | playback failures **Errors:** `404 device_not_found` |
 | `DELETE /devices/{id}/failures` | | `204` | clear a device's failures **Errors:** `404 device_not_found` |
-| `GET /settings` | | `200 {serverName, hasOwnTmdbKey, tmdbKeySource, customUrl, customUrlEffective, customUrlSource, customUrlRejected, addressMode, hardwareMode, maxTranscodes, maxTranscodesSource, transcodeDir, onboardingDone, ratingCountry, metadataLanguage}` | settings; `metadataLanguage` is the TMDB language of titles and overviews (stored at setup, default `en-US`, see [Metadata language](#metadata-language)); `ratingCountry` is a country of `GET /rating-systems` (stored at setup, default `US`); `onboardingDone` as in `GET /setup`; `tmdbKeySource` is `own`, `connect`, `builtin` or `""`; `customUrl` is the stored setting, `customUrlEffective` the custom URL in use (`""` if none) and `customUrlSource` where that came from: `env` (`YOMI_CUSTOM_URL`, wins), `setting` or `""`; `customUrlRejected` is `true` when the stored `customUrl` was rejected as invalid at startup and has not been changed since; `addressMode` is how TVs reach the server: `unset` (not set up: no Yomi Connect, no certificate, TV port closed), `connect` (Yomi Connect) or `custom` (own address; always with `YOMI_CUSTOM_URL`); `hardwareMode` is `auto` or `cpu`; `maxTranscodesSource` is `setting`, `env` or `default`; `transcodeDir` is read-only |
-| `PUT /settings` | any of `{serverName, tmdbKey, customUrl, addressMode, hardwareMode, maxTranscodes, uploadMbps, onboardingDone, ratingCountry, metadataLanguage}` | `200` (as `GET /settings`) | change settings; absent fields stay; `maxTranscodes` is 1 to 8 (`null` clears it); `uploadMbps` is the home upload speed in Mbit/s, a whole number from 1 to 10000 (`0` or `null` clears it; `GET` returns `0` while it is not set, and then there is no server budget); `onboardingDone` is `true` or `false`; a changed `addressMode` (or `customUrl` while the mode is `custom`) takes effect right away: Yomi Connect and the TV port start or stop in the background, see `connect.state` in `GET /status`; `custom` needs a valid `customUrl` (sent along, or stored); with `YOMI_CUSTOM_URL` the change is stored but not applied; a new `ratingCountry` (case-insensitive) looks up all TMDB ratings again in the background (see [Age ratings](#age-ratings)); a new `metadataLanguage` (`xx-YY`, e.g. `de-DE`) fetches all titles and overviews again in the background (see [Metadata language](#metadata-language)) **Errors:** `400 invalid_server_name`, `400 invalid_tmdb_key`, `400 invalid_custom_url`, `400 invalid_address_mode`, `409 tv_port_in_use`, `400 invalid_hardware_mode`, `400 invalid_max_transcodes`, `400 invalid_upload_speed`, `400 invalid_rating_country`, `400 invalid_metadata_language` |
+| `GET /settings` | | `200 {serverName, hasOwnTmdbKey, tmdbKeySource, customUrl, customUrlEffective, customUrlSource, customUrlRejected, addressMode, hardwareMode, maxTranscodes, maxTranscodesSource, transcodeDir, onboardingDone, ratingCountry, metadataLanguage}` | settings; `metadataLanguage` is the TMDB language of titles and overviews (stored at setup, default `en-US`, see [Metadata language](#metadata-language)); `ratingCountry` is a country of `GET /rating-systems` (stored at setup, default `US`); `onboardingDone` as in `GET /setup`; `tmdbKeySource` is `own`, `connect`, `builtin` or `""`; `customUrl` is the stored setting, `customUrlEffective` the custom URL in use (`""` if none) and `customUrlSource` where that came from: `env` (`YOMI_CUSTOM_URL`, wins), `setting` or `""`; `customUrlRejected` is `true` when the stored `customUrl` was rejected as invalid at startup and has not been changed since; `addressMode` is how TVs reach the server: `unset` (not set up: no Yomi Connect, no certificate, plain http only), `connect` (Yomi Connect) or `custom` (own address; always with `YOMI_CUSTOM_URL`); `hardwareMode` is `auto` or `cpu`; `maxTranscodesSource` is `setting`, `env` or `default`; `transcodeDir` is read-only |
+| `PUT /settings` | any of `{serverName, tmdbKey, customUrl, addressMode, hardwareMode, maxTranscodes, uploadMbps, onboardingDone, ratingCountry, metadataLanguage}` | `200` (as `GET /settings`) | change settings; absent fields stay; `maxTranscodes` is 1 to 8 (`null` clears it); `uploadMbps` is the home upload speed in Mbit/s, a whole number from 1 to 10000 (`0` or `null` clears it; `GET` returns `0` while it is not set, and then there is no server budget); `onboardingDone` is `true` or `false`; a changed `addressMode` (or `customUrl` while the mode is `custom`) takes effect right away: Yomi Connect starts or stops in the background, see `connect.state` in `GET /status`; `custom` needs a valid `customUrl` (sent along, or stored); with `YOMI_CUSTOM_URL` the change is stored but not applied; a new `ratingCountry` (case-insensitive) looks up all TMDB ratings again in the background (see [Age ratings](#age-ratings)); a new `metadataLanguage` (`xx-YY`, e.g. `de-DE`) fetches all titles and overviews again in the background (see [Metadata language](#metadata-language)) **Errors:** `400 invalid_server_name`, `400 invalid_tmdb_key`, `400 invalid_custom_url`, `400 invalid_address_mode`, `400 invalid_hardware_mode`, `400 invalid_max_transcodes`, `400 invalid_upload_speed`, `400 invalid_rating_country`, `400 invalid_metadata_language` |
 | `GET /internet` | | `200 {available, reason, enabled, port, suggestedPort, internalPort, lanIp, publicIp, hostname, webUrl, active, lastError, publicCheck, openInvitations, openPasswordLinks}` | internet access (see [Reachable over the internet](#reachable-over-the-internet)); `available` is `false` with a `reason`: `custom` (own address), `unset` (no address), `connect_unsupported` (Yomi Connect gave no LAN name: an older Connect) or `connect_not_ready` (no address set at Yomi Connect yet); `port` is the external port (`0`: off), `suggestedPort` and `internalPort` the TV port, `lanIp` the address the router forwards to; `active` is `true` once Yomi Connect points the name at `publicIp`; `lastError` is Yomi Connect's code for the last failed update (e.g. `no_public_ip` or `server_blocked`, `""` after a success); `publicCheck` is Yomi Connect's check that this server answers on the public address (`ok`, or `refused`, `timeout`, `no_tls`, `wrong_certificate`, `no_proof`, `rate_limited`: the name then still points at the LAN address; `""` from an older Yomi Connect or while off); `webUrl` is the address links start with; `openInvitations` and `openPasswordLinks` count the links that still work, which must be shared again when another port changes `webUrl` |
-| `PUT /internet` | `{enabled, port}` | `200` (as `GET /internet`) | turn internet access on with the external `port` (1 to 65535, not the admin port), or off (`enabled: false`); Yomi Connect is updated right away, its failures show in `lastError` and are retried in the background **Errors:** `409 internet_unavailable` (with `reason`, as in `GET /internet`), `400 invalid_internet_port` |
+| `PUT /internet` | `{enabled, port}` | `200` (as `GET /internet`) | turn internet access on with the external `port` (1 to 65535), or off (`enabled: false`); Yomi Connect is updated right away, its failures show in `lastError` and are retried in the background **Errors:** `409 internet_unavailable` (with `reason`, as in `GET /internet`), `400 invalid_internet_port` |
 | `POST /internet/check` | `{port}` | `200 {publicIp, outside, loopback}` | check the router rule for the external `port` before or after turning it on; `outside` (Yomi Connect reached the server from the internet) is `ok`, `port_closed`, `timeout`, `other_device` (another device answers, e.g. the router itself), `no_public_ip`, `connect_unsupported` or `certificate_pending` (no certificate yet; Yomi Connect is not asked); `loopback` (the server reaches itself through its public address, which a TV at home needs) is `ok`, `failed`, `other_device` or `skipped`; Yomi Connect allows 10 checks per hour **Errors:** `409 internet_unavailable`, `400 invalid_internet_port`, `429 rate_limited`, `502 connect_unreachable` |
 | `GET /rating-systems` | | `200 [{country, name, levels: [{label, age}]}]` | open (no session needed); the supported rating countries with their labels, by age ascending (one label per age); see [Age ratings](#age-ratings) |
 | `POST /hardware/test` | | `200` (the hardware result) | test the hardware again (max. 2 min; on timeout the previous result stays) **Errors:** `503 hardware_test_unavailable`, `504 hardware_test_timeout` |
@@ -1250,9 +1247,8 @@ Admin API:
 | `invalid_tmdb_key` | 400 | the TMDB key is too long or contains whitespace |
 | `invalid_custom_url` | 400 | the custom URL is not acceptable (the message says why); also when `addressMode` `custom` has no custom URL |
 | `invalid_address_mode` | 400 | `addressMode` must be `unset`, `connect` or `custom` |
-| `tv_port_in_use` | 409 | the TV API's port is used by another program, so the address cannot be set up (set `YOMI_HTTPS_PORT` to a free port) |
 | `internet_unavailable` | 409 | internet access cannot be set up: not with an own address or without an address, or Yomi Connect gave no LAN name (yet); the body also has a `reason` (see `GET /internet`) |
-| `invalid_internet_port` | 400 | the external port must be 1 to 65535 and not the admin port |
+| `invalid_internet_port` | 400 | the external port must be 1 to 65535 |
 | `invalid_hardware_mode` | 400 | `hardwareMode` must be `auto` or `cpu` |
 | `invalid_max_transcodes` | 400 | `maxTranscodes` must be a whole number from 1 to 8, or `null` |
 | `invalid_upload_speed` | 400 | `uploadMbps` must be a whole number from 1 to 10000 (or `0`/`null` to clear) |

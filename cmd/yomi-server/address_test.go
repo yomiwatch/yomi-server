@@ -4,18 +4,14 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sync"
-	"syscall"
 	"testing"
-	"time"
 
 	"github.com/yomiwatch/yomi-server/internal/auth"
 	"github.com/yomiwatch/yomi-server/internal/config"
@@ -87,13 +83,11 @@ func (f *fakeService) Status() connect.ConnectStatus {
 }
 
 type controllerEnv struct {
-	c         *addressController
-	mu        sync.Mutex
-	services  []*fakeService
-	addr      string // address the TV listener got last
-	listenErr error
-	tlsSrv    *httptest.Server
-	failURL   string // StartBackground fails for a service with this custom URL
+	c        *addressController
+	mu       sync.Mutex
+	services []*fakeService
+	tlsSrv   *httptest.Server
+	failURL  string // StartBackground fails for a service with this custom URL
 }
 
 func newControllerEnv(t *testing.T) *controllerEnv {
@@ -104,7 +98,7 @@ func newControllerEnv(t *testing.T) *controllerEnv {
 	e := &controllerEnv{tlsSrv: ts}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	e.c = newAddressController(ctx, config.Config{HTTPSPort: 8098}, slog.New(slog.NewTextHandler(io.Discard, nil)),
+	e.c = newAddressController(ctx, config.Config{Port: 8098}, slog.New(slog.NewTextHandler(io.Discard, nil)),
 		func(cfg config.Config) connectService {
 			s := &fakeService{cfg: cfg, tlsCfg: ts.TLS.Clone()}
 			e.mu.Lock()
@@ -115,22 +109,7 @@ func newControllerEnv(t *testing.T) *controllerEnv {
 			e.mu.Unlock()
 			return s
 		})
-	e.c.listen = func() (net.Listener, error) {
-		e.mu.Lock()
-		defer e.mu.Unlock()
-		if e.listenErr != nil {
-			return nil, e.listenErr
-		}
-		l, err := net.Listen("tcp", "127.0.0.1:0")
-		if err == nil {
-			e.addr = l.Addr().String()
-		}
-		return l, err
-	}
-	e.c.handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, "tv")
-	})
-	t.Cleanup(func() { e.c.Stop(context.Background()) })
+	t.Cleanup(func() { e.c.Stop() })
 	return e
 }
 
@@ -144,27 +123,6 @@ func (e *controllerEnv) count() int {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return len(e.services)
-}
-
-func (e *controllerEnv) get(t *testing.T, https bool) (string, error) {
-	t.Helper()
-	e.mu.Lock()
-	addr := e.addr
-	e.mu.Unlock()
-	cl := &http.Client{Timeout: 3 * time.Second}
-	url := "http://" + addr + "/"
-	if https {
-		cl = e.tlsSrv.Client()
-		cl.Timeout = 3 * time.Second
-		url = "https://" + addr + "/"
-	}
-	resp, err := cl.Get(url)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	b, err := io.ReadAll(resp.Body)
-	return string(b), err
 }
 
 func TestAddressControllerUnset(t *testing.T) {
@@ -196,9 +154,6 @@ func TestAddressControllerLiveSwitch(t *testing.T) {
 	if !s0.started || !s0.tlsAsk || s0.cfg.CustomURL != "" {
 		t.Fatalf("connect service = %+v", s0)
 	}
-	if body, err := e.get(t, true); err != nil || body != "tv" {
-		t.Fatalf("https TV API: %q, %v", body, err)
-	}
 	if !e.c.Status().Registered || e.c.Hostname() != "srv.s.yomi.watch" {
 		t.Fatal("status not from the running service")
 	}
@@ -207,9 +162,7 @@ func TestAddressControllerLiveSwitch(t *testing.T) {
 		t.Fatalf("again: %v, %d services", err, e.count())
 	}
 
-	// To custom: a new service with the URL, the TV API on plain http on
-	// the same listener.
-	addr := e.addr
+	// To custom: a new service with the URL.
 	if err := e.c.ApplyAddress(httpapi.AddressCustom, "https://tv.example.com"); err != nil {
 		t.Fatal(err)
 	}
@@ -222,22 +175,13 @@ func TestAddressControllerLiveSwitch(t *testing.T) {
 	if !waited {
 		t.Fatal("old service not stopped")
 	}
-	if e.addr != addr {
-		t.Fatal("listener reopened")
-	}
-	if body, err := e.get(t, false); err != nil || body != "tv" {
-		t.Fatalf("http TV API: %q, %v", body, err)
-	}
 	if k := e.c.TMDBKey(); k != "key-https://tv.example.com" {
 		t.Fatalf("TMDB key %q", k)
 	}
 
-	// Back to unset: listener closed, service stopped, last key kept.
+	// Back to unset: service stopped, last key kept.
 	if err := e.c.ApplyAddress(httpapi.AddressUnset, ""); err != nil {
 		t.Fatal(err)
-	}
-	if _, err := e.get(t, false); err == nil {
-		t.Fatal("TV API still answers after unset")
 	}
 	if e.c.Status().Registered {
 		t.Fatal("status after unset")
@@ -245,32 +189,45 @@ func TestAddressControllerLiveSwitch(t *testing.T) {
 	if k := e.c.TMDBKey(); k != "key-https://tv.example.com" {
 		t.Fatalf("TMDB key after unset %q", k)
 	}
-	// And on again: a new listener.
+	// And on again.
 	if err := e.c.ApplyAddress(httpapi.AddressConnect, ""); err != nil {
 		t.Fatal(err)
 	}
-	if body, err := e.get(t, true); err != nil || body != "tv" {
-		t.Fatalf("https TV API again: %q, %v", body, err)
+	if !e.c.Running() {
+		t.Fatal("not running again")
 	}
 }
 
-func TestAddressControllerPortInUse(t *testing.T) {
+// The controller owns no listener: it only hands out the TLS config that
+// the sniffing listener of main uses for each new connection.
+func TestApplyAddressSetsTLS(t *testing.T) {
 	e := newControllerEnv(t)
-	e.listenErr = &net.OpError{Op: "listen", Err: os.NewSyscallError("bind", syscall.EADDRINUSE)}
-	err := e.c.ApplyAddress(httpapi.AddressConnect, "")
-	if !errors.Is(err, httpapi.ErrTVPortInUse) || !errors.Is(err, syscall.EADDRINUSE) {
-		t.Fatalf("err = %v", err)
+	if e.c.TLS() != nil {
+		t.Fatal("TLS config before any address")
 	}
-	if e.count() != 0 {
-		t.Fatal("Connect started although the port is taken")
+	if err := e.c.ApplyAddress(httpapi.AddressUnset, ""); err != nil || e.c.TLS() != nil {
+		t.Fatalf("unset: %v, TLS %v", err, e.c.TLS())
 	}
-	var pe *portInUseError
-	if !errors.As(serveError("tv", 8098, err), &pe) || pe.Env != "YOMI_HTTPS_PORT" {
-		t.Fatalf("serveError = %v", serveError("tv", 8098, err))
+	if err := e.c.ApplyAddress(httpapi.AddressConnect, ""); err != nil {
+		t.Fatal(err)
 	}
-	e.listenErr = fmt.Errorf("other")
-	if err := e.c.ApplyAddress(httpapi.AddressConnect, ""); err == nil || errors.Is(err, httpapi.ErrTVPortInUse) {
-		t.Fatalf("other error = %v", err)
+	if e.c.TLS() == nil {
+		t.Fatal("no TLS config in connect mode")
+	}
+	if err := e.c.ApplyAddress(httpapi.AddressCustom, "https://tv.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if e.c.TLS() != nil {
+		t.Fatal("TLS config in custom mode: the proxy provides https")
+	}
+	if err := e.c.ApplyAddress(httpapi.AddressConnect, ""); err != nil || e.c.TLS() == nil {
+		t.Fatalf("connect again: %v, TLS %v", err, e.c.TLS())
+	}
+	if err := e.c.ApplyAddress(httpapi.AddressUnset, ""); err != nil {
+		t.Fatal(err)
+	}
+	if e.c.TLS() != nil {
+		t.Fatal("TLS config after unset")
 	}
 }
 
@@ -343,7 +300,7 @@ func TestResolveAddressMode(t *testing.T) {
 // After Stop (shutdown) nothing starts again.
 func TestAddressControllerAfterStop(t *testing.T) {
 	e := newControllerEnv(t)
-	e.c.Stop(context.Background())
+	e.c.Stop()
 	if err := e.c.ApplyAddress(httpapi.AddressConnect, ""); err == nil {
 		t.Fatal("apply after Stop succeeded")
 	}
@@ -367,8 +324,8 @@ func TestAddressControllerFailedSwitchRestores(t *testing.T) {
 	if !e.c.Running() || e.count() != 3 || e.service(2).cfg.CustomURL != "" {
 		t.Fatalf("previous mode not restored: running %v, %d services", e.c.Running(), e.count())
 	}
-	if body, err := e.get(t, true); err != nil || body != "tv" {
-		t.Fatalf("https TV API after restore: %q, %v", body, err)
+	if e.c.TLS() == nil {
+		t.Fatal("TLS config lost after the restore")
 	}
 	// When the previous mode cannot start again either, nothing runs.
 	e.mu.Lock()
@@ -389,8 +346,8 @@ func TestAddressControllerFailedSwitchRestores(t *testing.T) {
 	if e.c.Running() {
 		t.Fatal("still running after a failed restore")
 	}
-	if _, err := e.get(t, false); err == nil {
-		t.Fatal("TV API still open")
+	if e.c.TLS() != nil {
+		t.Fatal("TLS config still set")
 	}
 }
 

@@ -55,9 +55,9 @@ func (s *Service) LANHostname() string {
 	return ""
 }
 
-// validInternetPort: 0 (off) or 1–65535 and not the admin port.
+// validInternetPort: 0 (off) or 1–65535.
 func (s *Service) validInternetPort(port int) bool {
-	return port == 0 || (port >= 1 && port <= 65535 && port != s.cfg.HTTPPort)
+	return port == 0 || (port >= 1 && port <= 65535)
 }
 
 // SetInternetPort stores the setting (0 deletes it) and updates the address at

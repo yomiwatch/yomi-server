@@ -281,7 +281,6 @@
   "errors.invalid_tmdb_key": "Deze TMDB-sleutel klopt niet.",
   "errors.invalid_custom_url": "Dit adres klopt niet.",
   "errors.invalid_address_mode": "Kies hoe tv's de server bereiken.",
-  "errors.tv_port_in_use": "De tv-poort wordt al door een ander programma gebruikt. Maak hem vrij of stel YOMI_HTTPS_PORT in op een andere poort en probeer het opnieuw.",
   "errors.internet_unavailable": "Internettoegang kan niet met deze adresinstelling.",
   "errors.invalid_internet_port": "De externe poort moet een getal van 1 tot 65535 zijn en mag niet de beheerpoort zijn.",
   "errors.invalid_hardware_mode": "Kies automatisch of alleen processor.",

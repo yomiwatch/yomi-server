@@ -3,7 +3,7 @@
 // `npm run build` embedded), creates temp
 // config/media/transcode folders with one tiny MKV made by ffmpeg, and runs
 // it with a custom URL (so the TV API is plain http and no certificate is
-// requested) on two free ports. Yomi Connect points at a closed local port,
+// requested) on a free port. Yomi Connect points at a closed local port,
 // so nothing goes out to the network.
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync } from "node:fs";
@@ -92,10 +92,10 @@ function makeVideo(path: string, cwd: string): void {
   );
 }
 
-/** The server could not bind one of its ports (taken since freePort checked it). */
+/** The server could not bind its port (taken since freePort checked it). */
 class PortInUseError extends Error {}
 
-const bindFailed = /address already in use/i;
+const bindFailed = /already in use/i;
 
 function readLog(logPath: string): string {
   return existsSync(logPath) ? readFileSync(logPath, "utf8") : "";
@@ -109,7 +109,7 @@ async function waitForSetup(adminAPI: string, child: ChildProcess, logPath: stri
       // A timeout: something else on the port may accept and never answer.
       const res = await fetch(`${adminAPI}/setup`, { signal: AbortSignal.timeout(2_000) });
       if (res.ok) {
-        // An answer is only ours if this server bound its ports and still
+        // An answer is only ours if this server bound its port and still
         // runs: otherwise another process answered on a port it failed to
         // bind.
         if (bindFailed.test(readLog(logPath))) break;
@@ -164,13 +164,12 @@ async function kill(child: ChildProcess): Promise<void> {
 
 interface Launched {
   child: ChildProcess;
-  httpPort: number;
-  tvPort: number;
+  port: number;
 }
 
-/** Starts bin on fresh ports and waits until it answers. */
+/** Starts bin on fresh port and waits until it answers. */
 async function launch(bin: string, tmp: string, configDir: string, mediaDir: string, transcodeDir: string): Promise<Launched> {
-  const [httpPort, tvPort, deadPort] = await Promise.all([freePort(), freePort(), freePort()]);
+  const [port, deadPort] = await Promise.all([freePort(), freePort()]);
   const logPath = join(tmp, "server.log");
   const logFd = openSync(logPath, "w");
   const child = spawn(bin, [], {
@@ -182,8 +181,7 @@ async function launch(bin: string, tmp: string, configDir: string, mediaDir: str
       YOMI_CONFIG_DIR: configDir,
       YOMI_MEDIA_DIR: mediaDir,
       YOMI_TRANSCODE_DIR: transcodeDir,
-      YOMI_HTTP_PORT: String(httpPort),
-      YOMI_HTTPS_PORT: String(tvPort),
+      YOMI_PORT: String(port),
       YOMI_CUSTOM_URL: "https://example.org",
       YOMI_CONNECT_URL: `http://127.0.0.1:${deadPort}`,
     },
@@ -191,12 +189,12 @@ async function launch(bin: string, tmp: string, configDir: string, mediaDir: str
   closeSync(logFd);
   running.add(child);
   try {
-    await waitForSetup(`http://127.0.0.1:${httpPort}/admin/api/v1`, child, logPath);
+    await waitForSetup(`http://127.0.0.1:${port}/admin/api/v1`, child, logPath);
   } catch (e) {
     await kill(child);
     throw e;
   }
-  return { child, httpPort, tvPort };
+  return { child, port };
 }
 
 /**
@@ -241,12 +239,12 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     removeTmp();
     throw e;
   }
-  const { child, httpPort, tvPort } = launched;
+  const { child, port } = launched;
   return {
-    adminURL: `http://127.0.0.1:${httpPort}/admin/`,
-    adminAPI: `http://127.0.0.1:${httpPort}/admin/api/v1`,
-    tvAPI: `http://127.0.0.1:${tvPort}/api/v1`,
-    webURL: `http://localhost:${tvPort}/`,
+    adminURL: `http://127.0.0.1:${port}/admin/`,
+    adminAPI: `http://127.0.0.1:${port}/admin/api/v1`,
+    tvAPI: `http://127.0.0.1:${port}/api/v1`,
+    webURL: `http://localhost:${port}/`,
     mediaDir,
     stop: async () => {
       await kill(child);

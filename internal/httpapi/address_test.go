@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"errors"
-	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -234,11 +233,9 @@ func TestSettingsAddressModeErrors(t *testing.T) {
 		t.Fatalf("%d applies after errors", n)
 	}
 
-	// A taken TV port: nothing is stored, the mode stays.
-	f.err = fmt.Errorf("listen: %w", ErrTVPortInUse)
-	w := e.adminDo("PUT", "/settings", map[string]any{"addressMode": "connect"})
-	wantStatus(t, w, http.StatusConflict)
-	wantError(t, w, "tv_port_in_use")
+	// A failed apply: nothing is stored, the mode stays.
+	f.err = errors.New("boom")
+	wantStatus(t, e.adminDo("PUT", "/settings", map[string]any{"addressMode": "connect"}), http.StatusInternalServerError)
 	if s := decodeBody[addressSettingsResp](t, e.adminDo("GET", "/settings", nil)); s.AddressMode != "unset" {
 		t.Fatalf("mode after failure = %s", s.AddressMode)
 	}
@@ -247,8 +244,6 @@ func TestSettingsAddressModeErrors(t *testing.T) {
 	if n != 0 {
 		t.Fatal("mode stored despite the failure")
 	}
-	f.err = errors.New("boom")
-	wantStatus(t, e.adminDo("PUT", "/settings", map[string]any{"addressMode": "connect"}), http.StatusInternalServerError)
 }
 
 // YOMI_CUSTOM_URL forces custom: a changed mode is stored but not applied.
