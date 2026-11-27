@@ -378,6 +378,7 @@ func New(cfg Config) *API {
 	a.catalog.SetReader(cfg.ReadDB)
 	if cfg.Auth != nil {
 		cfg.Auth.SetCookieLookup(a.cookieDevice)
+		cfg.Auth.SetCookieName(a.userCookieName)
 		cfg.Auth.SetBrowserEnd(a.deleteBrowserDevice)
 	}
 	a.hardwarePending, a.addr = cfg.HardwarePending, ad

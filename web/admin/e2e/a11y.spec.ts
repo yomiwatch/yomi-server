@@ -7,7 +7,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { watchPage } from "./console";
-import { skipReason, startServer, type RunningServer } from "./server";
+import { originOf, skipReason, startServer, type RunningServer } from "./server";
 
 const reason = skipReason();
 test.skip(reason !== undefined, reason ?? "");
@@ -22,7 +22,7 @@ let server: RunningServer;
 async function adminCall(cookie: string, method: string, path: string, body?: unknown): Promise<Response> {
   const res = await fetch(`${server.adminAPI}${path}`, {
     method,
-    headers: { "Content-Type": "application/json", Cookie: cookie },
+    headers: { "Content-Type": "application/json", Cookie: cookie, Origin: originOf(server.adminAPI) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   expect(res.ok, `${method} ${path}: ${res.status}`).toBe(true);
@@ -35,7 +35,7 @@ test.beforeAll(async () => {
   // A set-up server with a library and a profile, so the pages have content.
   const res = await fetch(`${server.adminAPI}/setup`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", Origin: originOf(server.adminAPI) },
     body: JSON.stringify({ serverName: "Home", username, password }),
   });
   expect(res.ok, `POST /setup: ${res.status}`).toBe(true);

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/yomiwatch/yomi-server/internal/apierr"
+	"github.com/yomiwatch/yomi-server/internal/auth"
 	"github.com/yomiwatch/yomi-server/internal/users"
 )
 
@@ -42,7 +43,7 @@ func (e *env) webCookie(username string) *http.Cookie {
 func userCookieFrom(t *testing.T, w *httptest.ResponseRecorder) *http.Cookie {
 	t.Helper()
 	for _, c := range w.Result().Cookies() {
-		if c.Name == userCookie {
+		if c.Name == auth.SecureUserCookie || c.Name == auth.PlainUserCookie {
 			return c
 		}
 	}
@@ -78,7 +79,8 @@ func TestWebLoginSetsStrictCookie(t *testing.T) {
 	e := newEnv(t)
 	hh := e.household("Home")
 	u := e.newUser("anna", hh, 0, false)
-	w := e.webLogin("Anna", userPassword, false, withHeader("User-Agent", "Firefox "+strings.Repeat("x", 300)))
+	// Over TLS: the __Host- cookie (TestUserCookiePerScheme has plain http).
+	w := e.webLogin("Anna", userPassword, false, withTLS, withHeader("User-Agent", "Firefox "+strings.Repeat("x", 300)))
 	wantStatus(t, w, http.StatusOK)
 	c := userCookieFrom(t, w)
 	if c.Name != "__Host-yomi_user" || !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteStrictMode || c.Path != "/" || c.Domain != "" {
@@ -107,7 +109,7 @@ func TestWebLoginSetsStrictCookie(t *testing.T) {
 		t.Fatalf("device = %+v", d)
 	}
 
-	w = e.webLogin("anna", userPassword, true)
+	w = e.webLogin("anna", userPassword, true, withTLS)
 	wantStatus(t, w, http.StatusOK)
 	c = userCookieFrom(t, w)
 	if c.MaxAge != int(users.StaySignedInTTL.Seconds()) || !c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode {
@@ -196,7 +198,7 @@ func TestCookieWorksOnServerInfo(t *testing.T) {
 		t.Fatalf("profiles = %+v, want the two of the household", ps)
 	}
 	// No cookie, or a made-up one: the TV's 401.
-	for _, opt := range []reqOpt{func(*http.Request) {}, withCookie(&http.Cookie{Name: userCookie, Value: "yu_made-up"})} {
+	for _, opt := range []reqOpt{func(*http.Request) {}, withCookie(&http.Cookie{Name: auth.PlainUserCookie, Value: "yu_made-up"})} {
 		w := e.do(e.h, "GET", "/api/v1/server", nil, opt)
 		wantStatus(t, w, http.StatusUnauthorized)
 		wantError(t, w, apierr.CodeUnauthorized)
@@ -264,7 +266,7 @@ func TestAdminCookieRejectedOnWeb(t *testing.T) {
 	e := newEnv(t)
 	e.setupAdmin()
 	admin := e.adminCookie
-	asUser := &http.Cookie{Name: userCookie, Value: admin.Value}
+	asUser := &http.Cookie{Name: auth.PlainUserCookie, Value: admin.Value}
 	for _, c := range []*http.Cookie{admin, asUser} {
 		w := e.webDo("GET", "/me", nil, withCookie(c))
 		wantStatus(t, w, http.StatusUnauthorized)
@@ -392,7 +394,7 @@ func TestAcceptInvitationLogsIn(t *testing.T) {
 	}
 
 	w = e.webDo("POST", "/invitations/"+tok+"/accept", map[string]string{"username": "Bram", "password": userPassword},
-		withHeader("User-Agent", "Safari"))
+		withHeader("User-Agent", "Safari"), withTLS)
 	wantStatus(t, w, http.StatusCreated)
 	c := userCookieFrom(t, w)
 	if !c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode || strings.Contains(w.Body.String(), c.Value) {
@@ -405,7 +407,7 @@ func TestAcceptInvitationLogsIn(t *testing.T) {
 	if devs := e.browserDevices(u.ID); len(devs) != 1 || devs[0].locked.Int64 != p || devs[0].name != "Safari" {
 		t.Fatalf("devices = %+v", devs)
 	}
-	wantStatus(t, e.webDo("GET", "/me", nil, withCookie(c)), http.StatusOK)
+	wantStatus(t, e.webDo("GET", "/me", nil, withTLS, withCookie(c)), http.StatusOK)
 	if evs := e.eventsOf("user_added"); len(evs) != 1 || evs[0].Data["username"] != "bram" || evs[0].Data["household"] != "Home" {
 		t.Fatalf("user_added events = %+v", evs)
 	}
@@ -537,7 +539,7 @@ func TestTwoUserCookiesRejected(t *testing.T) {
 	e := newEnv(t)
 	e.newUser("anna", e.household("Home"), 0, false)
 	c := e.webCookie("anna")
-	tossed := &http.Cookie{Name: userCookie, Value: "yu_tossed"}
+	tossed := &http.Cookie{Name: c.Name, Value: "yu_tossed"}
 	for _, pair := range [][2]*http.Cookie{{tossed, c}, {c, c}} {
 		opts := []reqOpt{withCookie(pair[0]), withCookie(pair[1])}
 		w := e.webDo("GET", "/me", nil, opts...)
@@ -545,7 +547,7 @@ func TestTwoUserCookiesRejected(t *testing.T) {
 		wantError(t, w, apierr.CodeUserUnauthorized)
 		wantStatus(t, e.do(e.h, "GET", "/api/v1/server", nil, opts...), http.StatusUnauthorized)
 	}
-	// The old name means nothing.
-	wantStatus(t, e.webDo("GET", "/me", nil, withCookie(&http.Cookie{Name: "yomi_user", Value: c.Value})), http.StatusUnauthorized)
+	// The other scheme's name means nothing here.
+	wantStatus(t, e.webDo("GET", "/me", nil, withCookie(&http.Cookie{Name: auth.SecureUserCookie, Value: c.Value})), http.StatusUnauthorized)
 	wantStatus(t, e.webDo("GET", "/me", nil, withCookie(c)), http.StatusOK)
 }

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/yomiwatch/yomi-server/internal/apierr"
+	"github.com/yomiwatch/yomi-server/internal/auth"
 )
 
 // The port's handler from a LAN browser on the server's IP over plain
@@ -161,13 +162,15 @@ func TestUnknownHost(t *testing.T) {
 		wantStatus(t, w, http.StatusForbidden)
 		wantError(t, w, apierr.CodeHostNotAllowed)
 	}
-	// The user cookie makes any request a browser request, also on the
-	// TV API.
-	w := e.do(e.h, "GET", "/api/v1/server", nil, append(evil, withCookie(&http.Cookie{Name: userCookie, Value: "x"}))...)
-	wantError(t, w, apierr.CodeHostNotAllowed)
+	// A user cookie (either name) makes any request a browser request,
+	// also on the TV API.
+	for _, name := range []string{auth.SecureUserCookie, auth.PlainUserCookie} {
+		w := e.do(e.h, "GET", "/api/v1/server", nil, append(evil, withCookie(&http.Cookie{Name: name, Value: "x"}))...)
+		wantError(t, w, apierr.CodeHostNotAllowed)
+	}
 
 	tok := e.pair("Living room")
-	w = e.do(e.h, "GET", "/api/v1/server", nil, append(evil, withBearer(tok))...)
+	w := e.do(e.h, "GET", "/api/v1/server", nil, append(evil, withBearer(tok))...)
 	wantStatus(t, w, http.StatusOK)
 }
 

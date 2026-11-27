@@ -612,6 +612,12 @@ func (e *env) do(h http.Handler, method, path string, body any, opts ...reqOpt) 
 	for _, o := range opts {
 		o(r)
 	}
+	// A browser sends its origin with every change: the request's own,
+	// unless a test sets another one (withOrigin, withoutOrigin).
+	if _, set := r.Header["Origin"]; !set && r.Method != http.MethodGet && r.Method != http.MethodHead {
+		o, _ := e.api.requestOrigin(r)
+		r.Header.Set("Origin", o)
+	}
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	return w

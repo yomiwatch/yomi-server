@@ -12,7 +12,7 @@
 // and unpairing it ends the TV's device token.
 import { expect, test, type Page } from "@playwright/test";
 import { watchPage } from "../../admin/e2e/console";
-import { skipReason } from "../../admin/e2e/server";
+import { originOf, skipReason } from "../../admin/e2e/server";
 import { acceptInvitation, addProfile, enterPin, startWebServer, type WebServer } from "./setup";
 
 const json = { "Content-Type": "application/json" };
@@ -168,7 +168,7 @@ test("a profile-only user pairs a TV from its QR link, locked to their profile, 
   const password = "toms-own-password";
   const accepted = await fetch(`${web.server.tvAPI}/web/invitations/${token}/accept`, {
     method: "POST",
-    headers: json,
+    headers: { ...json, Origin: originOf(web.server.tvAPI) },
     body: JSON.stringify({ username: "tom", password }),
   });
   expect(accepted.ok, `accepting the invitation: ${accepted.status}`).toBe(true);

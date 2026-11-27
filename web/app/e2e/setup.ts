@@ -2,7 +2,7 @@
 // a set-up server with the tiny test movie scanned into a library, and
 // invitations into a new household made through the admin API.
 import { expect, type Page } from "@playwright/test";
-import { startServer, type RunningServer } from "../../admin/e2e/server";
+import { originOf, startServer, type RunningServer } from "../../admin/e2e/server";
 
 export interface WebServer {
   server: RunningServer;
@@ -18,10 +18,11 @@ export interface WebServer {
 /** Starts a server with the web version embedded, sets it up and scans Movies/Tiny (2020).mkv. */
 export async function startWebServer(): Promise<WebServer> {
   const server = await startServer({ webApp: true });
+  const origin = originOf(server.adminAPI);
   try {
     const res = await fetch(`${server.adminAPI}/setup`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", Origin: origin },
       body: JSON.stringify({ serverName: "Home", username: "jesse", password: "a-long-password", language: "en" }),
     });
     expect(res.status, "POST /setup").toBe(201);
@@ -29,7 +30,7 @@ export async function startWebServer(): Promise<WebServer> {
     const admin = async (method: string, path: string, body?: unknown) => {
       const r = await fetch(`${server.adminAPI}${path}`, {
         method,
-        headers: { "Content-Type": "application/json", Cookie: cookie },
+        headers: { "Content-Type": "application/json", Cookie: cookie, Origin: origin },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
       expect(r.ok, `${method} ${path}: ${r.status}`).toBe(true);

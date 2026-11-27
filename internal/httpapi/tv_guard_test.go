@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/yomiwatch/yomi-server/internal/apierr"
+	"github.com/yomiwatch/yomi-server/internal/auth"
 )
 
 const (
@@ -191,9 +192,11 @@ func TestTVHostCheckOnlyForBrowsers(t *testing.T) {
 		wantStatus(t, w, http.StatusForbidden)
 		wantError(t, w, apierr.CodeHostNotAllowed)
 	}
-	w := e.do(e.h, "GET", "/api/v1/server", nil, host, withCookie(&http.Cookie{Name: userCookie, Value: "x"}))
-	wantStatus(t, w, http.StatusForbidden)
-	wantError(t, w, apierr.CodeHostNotAllowed)
+	for _, name := range []string{auth.SecureUserCookie, auth.PlainUserCookie} {
+		w := e.do(e.h, "GET", "/api/v1/server", nil, host, withCookie(&http.Cookie{Name: name, Value: "x"}))
+		wantStatus(t, w, http.StatusForbidden)
+		wantError(t, w, apierr.CodeHostNotAllowed)
+	}
 }
 
 // In Connect mode a TV paired by IP keeps working; so does a browser on

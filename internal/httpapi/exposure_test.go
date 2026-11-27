@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/yomiwatch/yomi-server/internal/apierr"
+	"github.com/yomiwatch/yomi-server/internal/auth"
 )
 
 func TestConfirmPasswordLockoutEndsSession(t *testing.T) {
@@ -26,7 +27,7 @@ func TestConfirmPasswordLockoutEndsSession(t *testing.T) {
 	wantError(t, w, apierr.CodeRateLimited)
 	cleared := false
 	for _, k := range w.Result().Cookies() {
-		if k.Name == userCookie && k.Value == "" && k.MaxAge < 0 {
+		if k.Name == c.Name && k.Value == "" && k.MaxAge < 0 {
 			cleared = true
 		}
 	}
@@ -115,12 +116,15 @@ func TestLoginSameAnswerForUnknownUser(t *testing.T) {
 	}
 }
 
-func TestOnlyHostPrefixedCookieCounts(t *testing.T) {
+// Over TLS only the __Host- cookie counts.
+func TestOnlyHostPrefixedCookieCountsOverTLS(t *testing.T) {
 	e := newEnv(t)
 	e.newUser("anna", e.household("Home"), 0, false)
-	c := e.webCookie("anna")
-	w := e.webDo("GET", "/me", nil, withCookie(&http.Cookie{Name: "yomi_user", Value: c.Value}))
+	w := e.webLogin("anna", userPassword, false, withTLS)
+	wantStatus(t, w, http.StatusOK)
+	c := userCookieFrom(t, w)
+	w = e.webDo("GET", "/me", nil, withTLS, withCookie(&http.Cookie{Name: auth.PlainUserCookie, Value: c.Value}))
 	wantStatus(t, w, http.StatusUnauthorized)
 	wantError(t, w, apierr.CodeUserUnauthorized)
-	wantStatus(t, e.webDo("GET", "/me", nil, withCookie(c)), http.StatusOK)
+	wantStatus(t, e.webDo("GET", "/me", nil, withTLS, withCookie(c)), http.StatusOK)
 }

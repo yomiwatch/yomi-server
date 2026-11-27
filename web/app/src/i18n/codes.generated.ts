@@ -19,6 +19,7 @@ export const codes = [
   "profile_locked",
   "internet_off",
   "https_required",
+  "origin_mismatch",
   "item_not_found",
   "invalid_query",
   "invalid_paging",

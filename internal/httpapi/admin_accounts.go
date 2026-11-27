@@ -195,7 +195,7 @@ func (a *API) revokeMySession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if id == sessionFromContext(r).ID {
-		clearAdminCookie(w)
+		a.clearAdminCookie(w, r)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

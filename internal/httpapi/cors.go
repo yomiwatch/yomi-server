@@ -8,9 +8,10 @@ import "net/http"
 // response (errors, playlists, segments, subtitles and images too) gets
 // Access-Control-Allow-Origin: *.
 //
-// The user cookie (__Host-yomi_user, see web_auth.go) stays safe under *.
-// SameSite=Strict is not counted on: other Yomi servers under *.yomi.watch
-// can be the same site. The defences are:
+// The user cookie (__Host-yomi_user or yomi_user, see web_auth.go) stays
+// safe under *. SameSite=Strict is not counted on: other Yomi servers
+// under *.yomi.watch, and other services on another port of the same
+// name, can be the same site. The defences are:
 //   - CORS with credentials needs the exact origin and
 //     Access-Control-Allow-Credentials: true; with * (and no
 //     Allow-Credentials) a credentialed preflight fails, so a non-simple
@@ -21,7 +22,9 @@ import "net/http"
 //     a preflight;
 //   - the __Host- prefix: browsers refuse that cookie with a Domain or a
 //     Path other than /, so a sibling host cannot plant one for this
-//     server; and a request with two of them counts as signed out.
+//     server; and a request with two of them counts as signed out;
+//   - a changing cookie request must carry the request's own Origin
+//     (originCheck, origin.go).
 //
 // The headers are never changed to echo the Origin or to allow
 // credentials; the TVs (on another origin) only use bearer tokens.

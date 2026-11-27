@@ -4,7 +4,7 @@
 // link. Any console error, page error or CSP violation fails it.
 import { expect, test, type Page } from "@playwright/test";
 import { watchPage } from "./console";
-import { skipReason, startServer, type RunningServer } from "./server";
+import { originOf, skipReason, startServer, type RunningServer } from "./server";
 
 const reason = skipReason();
 test.skip(reason !== undefined, reason ?? "");
@@ -140,7 +140,7 @@ test("first start, profiles, pairing and a second administrator", async ({ page 
   await expect(open).toContainText("Invitation open · 7 days left");
   const accepted = await fetch(`${server.tvAPI}/web/invitations/${token}/accept`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", Origin: originOf(server.tvAPI) },
     body: JSON.stringify({ username: "bakker", password: "bakkers-own-password" }),
   });
   expect(accepted.status, "accepting the invitation").toBe(201);

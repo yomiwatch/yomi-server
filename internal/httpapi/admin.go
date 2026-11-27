@@ -217,9 +217,12 @@ func (a *API) startAdminSession(w http.ResponseWriter, r *http.Request, ad admin
 	if err != nil {
 		return err
 	}
+	// Secure on a secure origin; on plain http (http://<ip>) a browser
+	// refuses a Secure cookie.
+	_, secure := a.requestOrigin(r)
 	c := &http.Cookie{
 		Name: adminCookie, Value: tok, Path: adminCookiePath,
-		HttpOnly: true, SameSite: http.SameSiteStrictMode,
+		HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode,
 	}
 	if stay {
 		c.MaxAge = int(admins.StaySignedInTTL.Seconds())
@@ -229,9 +232,10 @@ func (a *API) startAdminSession(w http.ResponseWriter, r *http.Request, ad admin
 	return nil
 }
 
-func clearAdminCookie(w http.ResponseWriter) {
+func (a *API) clearAdminCookie(w http.ResponseWriter, r *http.Request) {
+	_, secure := a.requestOrigin(r)
 	http.SetCookie(w, &http.Cookie{Name: adminCookie, Value: "", Path: adminCookiePath, MaxAge: -1,
-		HttpOnly: true, SameSite: http.SameSiteStrictMode})
+		HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode})
 }
 
 // truncateUTF8 cuts s to at most n bytes without splitting a character.
@@ -400,7 +404,7 @@ func (a *API) logout(w http.ResponseWriter, r *http.Request) {
 		a.internal(w, err)
 		return
 	}
-	clearAdminCookie(w)
+	a.clearAdminCookie(w, r)
 	w.WriteHeader(http.StatusNoContent)
 }
 

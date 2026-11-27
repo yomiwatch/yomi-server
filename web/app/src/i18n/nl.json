@@ -19,6 +19,7 @@
   "errors.profile_locked": "Deze tv staat vast op een ander profiel.",
   "errors.internet_off": "Je server is niet bereikbaar via internet. Thuis werkt het gewoon",
   "errors.https_required": "Gebruik https om deze server van buiten je thuisnetwerk te bereiken.",
+  "errors.origin_mismatch": "Dit verzoek kwam van een andere site of ander adres en is geweigerd.",
   "errors.item_not_found": "Deze titel is niet beschikbaar",
   "errors.invalid_query": "Die zoekopdracht klopt niet",
   "errors.invalid_paging": "Dat deel van de lijst kon niet worden geladen",

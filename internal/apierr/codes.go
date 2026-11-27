@@ -49,6 +49,8 @@ const (
 	CodeInternetOff = "internet_off"
 	// CodeHTTPSRequired (403): a plain-http request from outside the home network (a router forward straight to the port); only https is served there, so passwords never cross the internet in the clear. In custom-URL mode a request on the custom URL's host is exempt: the user's proxy terminated TLS.
 	CodeHTTPSRequired = "https_required"
+	// CodeOriginMismatch (403): a change (a method other than GET, HEAD or OPTIONS) on the admin API or the web API, or with the admin or a user cookie, whose Origin header is missing or is not the request's own origin: a page of another site, or of another port or service on the same name, sent it.
+	CodeOriginMismatch = "origin_mismatch"
 
 	// --- TV API: catalogue ---
 

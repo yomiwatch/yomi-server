@@ -267,6 +267,7 @@
   "errors.profile_locked": "Deze tv is vergrendeld op een ander profiel.",
   "errors.internet_off": "Bereikbaar via internet staat uit: de server antwoordt alleen in het thuisnetwerk.",
   "errors.https_required": "Gebruik https om deze server van buiten je thuisnetwerk te bereiken.",
+  "errors.origin_mismatch": "Dit verzoek kwam van een andere site of ander adres en is geweigerd.",
   "errors.profile_has_dependents": "Een tv is op dit profiel vergrendeld of een gebruiker hoort erbij, dus het kan niet naar een ander huishouden.",
   "errors.device_locked_to_profile": "Deze tv is op een profiel vergrendeld en kan niet naar een ander huishouden. Ontgrendel hem eerst.",
   "errors.invalid_binding": "Die combinatie van huishouden, profiel en beheren kan niet. Wie beheert, kan niet aan één profiel hangen.",

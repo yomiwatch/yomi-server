@@ -47,15 +47,23 @@ export interface RunningServer {
   /** Base of the TV API, e.g. http://127.0.0.1:12346/api/v1. */
   tvAPI: string;
   /**
-   * The web version on the TV port, e.g. http://localhost:12346/. On host
-   * localhost: the session cookie is Secure, and a browser keeps that only
-   * in a secure context, which http://localhost is (http://127.0.0.1 is too
-   * in Chromium, but not in every browser).
+   * The web version on the port, e.g. http://localhost:12346/. Over plain
+   * http the user cookie is the plain yomi_user (no Secure).
    */
   webURL: string;
   /** The media folder (the container's /media). */
   mediaDir: string;
   stop(): Promise<void>;
+}
+
+/**
+ * The origin of url, for the Origin header of a change sent from Node: a
+ * browser sends it itself, Node does not, and the server refuses changes
+ * on the admin and web API (or with a session cookie) without the
+ * request's own origin (403 origin_mismatch).
+ */
+export function originOf(url: string): string {
+  return new URL(url).origin;
 }
 
 function freePort(): Promise<number> {

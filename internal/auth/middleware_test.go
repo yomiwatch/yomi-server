@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -184,7 +185,7 @@ func TestRequireDeviceCookie(t *testing.T) {
 			r.Header.Set("Authorization", "Bearer "+bearer)
 		}
 		if cookie != "" {
-			r.AddCookie(&http.Cookie{Name: UserCookie, Value: cookie})
+			r.AddCookie(&http.Cookie{Name: SecureUserCookie, Value: cookie})
 		}
 		if contentType != "" {
 			r.Header.Set("Content-Type", contentType)
@@ -225,6 +226,57 @@ func TestRequireDeviceCookie(t *testing.T) {
 	}
 	if w := req("POST", tok, "", ""); w.Code != 200 {
 		t.Fatalf("bearer POST without a type: %d", w.Code)
+	}
+}
+
+// SetCookieName picks the user cookie per request: only that name counts.
+func TestSetCookieName(t *testing.T) {
+	s, _, _ := newTest(t)
+	s.SetCookieLookup(func(ctx context.Context, token string) (Device, error) {
+		return Device{ID: 7, Kind: "browser"}, nil
+	})
+	s.SetCookieName(func(r *http.Request) string {
+		if r.TLS != nil {
+			return SecureUserCookie
+		}
+		return PlainUserCookie
+	})
+	h := s.RequireDevice(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	for _, tc := range []struct {
+		name string
+		tls  bool
+		want int
+	}{
+		{PlainUserCookie, false, 200},
+		{SecureUserCookie, false, 401},
+		{SecureUserCookie, true, 200},
+		{PlainUserCookie, true, 401},
+	} {
+		r := httptest.NewRequest("GET", "/x", nil)
+		if tc.tls {
+			r.TLS = &tls.ConnectionState{}
+		}
+		r.AddCookie(&http.Cookie{Name: tc.name, Value: "yu_x"})
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != tc.want {
+			t.Fatalf("%s (tls %v): %d, want %d", tc.name, tc.tls, w.Code, tc.want)
+		}
+	}
+}
+
+func TestUserCookieValue(t *testing.T) {
+	r := httptest.NewRequest("GET", "/x", nil)
+	r.AddCookie(&http.Cookie{Name: PlainUserCookie, Value: "yu_a"})
+	if v, ok := UserCookieValue(r, PlainUserCookie); !ok || v != "yu_a" {
+		t.Fatalf("plain: %q %v", v, ok)
+	}
+	if _, ok := UserCookieValue(r, SecureUserCookie); ok {
+		t.Fatal("the other name counted")
+	}
+	r.AddCookie(&http.Cookie{Name: PlainUserCookie, Value: "yu_b"})
+	if _, ok := UserCookieValue(r, PlainUserCookie); ok {
+		t.Fatal("two cookies of one name counted")
 	}
 }
 

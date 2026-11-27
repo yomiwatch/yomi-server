@@ -115,7 +115,7 @@ func (a *API) lockedOut(w http.ResponseWriter, r *http.Request, wu webUser) {
 		a.internal(w, err)
 		return
 	}
-	clearUserCookie(w)
+	a.clearUserCookie(w, r)
 	writeError(w, http.StatusTooManyRequests, apierr.CodeRateLimited, "too many wrong passwords, sign in again later")
 }
 
@@ -312,7 +312,7 @@ func (a *API) webRemoveDevice(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if id == wu.session.DeviceID {
-			clearUserCookie(w)
+			a.clearUserCookie(w, r)
 		}
 		w.WriteHeader(http.StatusNoContent)
 		return

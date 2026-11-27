@@ -4,18 +4,24 @@ import (
 	"net"
 	"net/http"
 	"strings"
+
+	"github.com/yomiwatch/yomi-server/internal/auth"
 )
 
 // browserRequest reports whether r is one the Host check protects
 // against DNS rebinding: a browser path (browserPath) or any request with
-// the user cookie. Other requests need a bearer token, which a rebinding
-// site does not have.
+// a user cookie (either name). Other requests need a bearer token, which a
+// rebinding site does not have.
 func browserRequest(r *http.Request) bool {
 	if browserPath(r.URL.Path) {
 		return true
 	}
-	_, err := r.Cookie(userCookie)
-	return err == nil
+	for _, c := range r.Cookies() {
+		if c.Name == auth.SecureUserCookie || c.Name == auth.PlainUserCookie {
+			return true
+		}
+	}
+	return false
 }
 
 // securityHeaders sets the headers every response of the port gets:

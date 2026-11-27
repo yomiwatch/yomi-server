@@ -81,26 +81,41 @@ func (s *Service) AuthenticateToken(ctx context.Context, raw string) (Identity, 
 	return Identity{}, ErrInvalidToken
 }
 
-// UserCookie is the name of the cookie that holds a user's browser
-// session token (yu_...) on the TV origin. The __Host- prefix makes
-// browsers refuse it with a Domain or a Path other than /, so another host
-// of the same site (a sibling *.yomi.watch server) cannot plant one that
-// shadows it.
-const UserCookie = "__Host-yomi_user"
+// The user cookie holds a user's browser session token (yu_...). Its
+// name depends on the request's origin: SecureUserCookie on a secure
+// (https) origin, PlainUserCookie on plain http (the home network on
+// http://<ip>), where a browser refuses a Secure cookie. A request only
+// counts the name of its own origin.
+const (
+	// SecureUserCookie (HttpOnly; Secure; SameSite=Strict; Path=/): the
+	// __Host- prefix makes browsers refuse it with a Domain or a Path other
+	// than /, so another host of the same site (a sibling *.yomi.watch
+	// server) cannot plant one that shadows it.
+	SecureUserCookie = "__Host-yomi_user"
+	// PlainUserCookie (HttpOnly; SameSite=Strict; Path=/, no Secure).
+	PlainUserCookie = "yomi_user"
+)
 
-// UserCookieValue returns the value of the request's user cookie; false
-// when there is none, it is empty, or there is more than one (a planted
-// cookie next to the real one: neither is trusted).
-func UserCookieValue(r *http.Request) (string, bool) {
+// UserCookieValue returns the value of the request's user cookie called
+// name; false when there is none, it is empty, or there is more than one
+// (a planted cookie next to the real one: neither is trusted).
+func UserCookieValue(r *http.Request, name string) (string, bool) {
 	var v string
 	n := 0
 	for _, c := range r.Cookies() {
-		if c.Name == UserCookie {
+		if c.Name == name {
 			v = c.Value
 			n++
 		}
 	}
 	return v, n == 1 && v != ""
+}
+
+// SetCookieName makes RequireDevice read the user cookie with the name f
+// gives for the request (SecureUserCookie or PlainUserCookie). Without it
+// the name is SecureUserCookie. Call it before serving.
+func (s *Service) SetCookieName(f func(*http.Request) string) {
+	s.cookieName = f
 }
 
 // IsJSON reports whether the request has Content-Type: application/json.
@@ -144,7 +159,11 @@ func (s *Service) RequireDevice(next http.Handler) http.Handler {
 }
 
 func (s *Service) requireCookieDevice(w http.ResponseWriter, r *http.Request, next http.Handler) {
-	tok, ok := UserCookieValue(r)
+	name := SecureUserCookie
+	if s.cookieName != nil {
+		name = s.cookieName(r)
+	}
+	tok, ok := UserCookieValue(r, name)
 	if !ok || s.cookieLookup == nil {
 		unauthorized(w)
 		return

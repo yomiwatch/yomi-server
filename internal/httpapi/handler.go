@@ -22,6 +22,8 @@ import (
 //  3. Plain http only from the home network (httpsGate).
 //  4. Nothing from outside while internet access is off (internetGate).
 //  5. The admin screen only from the home network (adminGate).
+//  6. A change from a browser must come from the request's own origin
+//     (originCheck).
 //
 // "From outside" is one rule for 3 to 5: outside.
 func (a *API) Handler() http.Handler {
@@ -31,7 +33,7 @@ func (a *API) Handler() http.Handler {
 	root.Handle("/admin", admin)
 	root.Handle("/api/", a.apiHandler())
 	root.Handle("/", webapp.Handler())
-	return securityHeaders(a.hostCheck(a.httpsGate(a.internetGate(a.adminGate(root)))))
+	return securityHeaders(a.hostCheck(a.httpsGate(a.internetGate(a.adminGate(a.originCheck(root))))))
 }
 
 // hostCheck refuses browser requests (browserRequest: the admin screen,

@@ -149,8 +149,8 @@ change: `git checkout internal/webapp/dist/index.html` restores the placeholder)
 
 `npm run e2e` builds the web version and the admin UI and runs the Playwright specs in
 `web/app/e2e` against the real server, started the same way as for the admin UI (see above;
-the web version is opened at `http://localhost:<port>/`, a secure context, so the browser
-keeps the `Secure` session cookie). `smoke.spec.ts` accepts an invitation into a new household,
+the web version is opened at `http://localhost:<port>/` over plain http, so it gets the plain
+`yomi_user` cookie). `smoke.spec.ts` accepts an invitation into a new household,
 adds profiles, chooses one with a PIN, plays the test video, checks that a reload keeps the
 profile and a new browser asks for the PIN again, and signs out, with any console error or CSP
 violation failing it, and then pairs a TV as a profile-only user (see
@@ -742,13 +742,25 @@ All JSON is camelCase. Every error has the same shape:
 `error` is an English message for logs and developers; the TV app and the admin UI
 translate `code`. The codes are stable (see [Error codes](#error-codes)).
 
+### Origin check
+
+On the one port, a changing request (any method but `GET`, `HEAD` and `OPTIONS`) to the
+admin API (`/admin/api/...`) or the web API (`/api/v1/web/...`), and anywhere else one that
+carries the admin cookie `yomi_admin` or a user cookie, must have an `Origin` header equal to
+the request's own origin; a missing or other `Origin` gets `403 origin_mismatch`. The own
+origin is `https://<Host>` over TLS, the custom URL's origin on its host in custom-URL mode,
+and `http://<Host>` otherwise (`X-Forwarded-Proto` is never read). Scheme and host are
+compared without case, and `:80` (http) and `:443` (https) count as no port. Browsers send
+`Origin` with every such request; bearer-token requests without cookies (the TVs) are
+exempt. The admin cookie is `Secure` on a secure origin too.
+
 ### TV API (`/api/v1`, port 8098)
 
 CORS is open (`Access-Control-Allow-Origin: *`), with Private Network Access. Every
 `OPTIONS` request gets 204.
 
-For browsers (web app pages, `/web/...` and any request with the `__Host-yomi_user`
-cookie) the `Host` must be known, as for the admin screen: an IP address, a name without
+For browsers (web app pages, `/web/...` and any request with a user cookie,
+`__Host-yomi_user` or `yomi_user`) the `Host` must be known, as for the admin screen: an IP address, a name without
 a dot, a `.local` name, the Yomi Connect name, its LAN name, the custom URL's host or a name
 from `YOMI_ADMIN_HOSTS`; any other name gets `403 host_not_allowed`. Bearer-token requests
 answer on any name. On the Yomi Connect LAN name the web app's pages, `/web/...` and the
@@ -760,7 +772,11 @@ TLS `Strict-Transport-Security: max-age=31536000` (no `includeSubDomains`, no `p
 the web app's pages also have `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy:
 same-origin` and `Permissions-Policy: camera=(self), microphone=(), geolocation=()`. TVs authenticate with `Authorization: Bearer <token>`. A
 user in a browser on the server's own address signs in with `/web/login` and gets the
-cookie `__Host-yomi_user` (`HttpOnly; Secure; SameSite=Strict; Path=/`, no `Domain`; with `staySignedIn` it
+user cookie: over https (or on the custom URL's host when that URL is https) `__Host-yomi_user`
+(`HttpOnly; Secure; SameSite=Strict; Path=/`, no `Domain`), over plain http (`http://<ip>:8098`
+on the home network, where a browser refuses a `Secure` cookie) `yomi_user` (`HttpOnly;
+SameSite=Strict; Path=/`, no `Secure`). A request only counts the name of its own scheme; the
+other one means signed out. With `staySignedIn` it
 lasts 30 days, otherwise it is a browser-session cookie that the server forgets after
 12 h without use); the session token is never in a response body. Each sign-in makes a
 browser device in the user's household, locked to the user's profile when the user has
@@ -776,9 +792,11 @@ its playback stops. Against
 other sites (including other Yomi servers under `yomi.watch`, which can count as the
 same site, so `SameSite` alone is not relied on): CORS never allows credentials, so a
 cross-site request that needs a preflight (every JSON request) is never sent with the
-cookie; changing cookie requests must be JSON; and the `__Host-` prefix stops another
-host from planting the cookie. A request with more than one `__Host-yomi_user` cookie
-counts as signed out.
+cookie; changing cookie requests must be JSON; the `__Host-` prefix stops another
+host from planting the cookie; and the Origin check (see [Origin check](#origin-check))
+stops pages of other services on the same name (another port, such as Unraid on 443 of
+the Connect name), which browsers send the cookie to and count as the same site. A request
+with more than one user cookie of its name counts as signed out.
 
 | Request | Token | Purpose |
 |---------|-------|---------|
@@ -933,7 +951,7 @@ still have to change a temporary password, every request except `GET /me`,
 Every route is listed once. Routes need the cookie session, except `GET /session`, `GET /setup`, `POST /setup`, `POST /login` and `GET /rating-systems` (static data the setup page shows before anyone is signed in).
 Routes marked (gated) also work while a temporary password must still be changed. Ids are numbers. Errors are `{error, code}`; the codes, with their status and meaning, are in
 [Error codes](#error-codes). Each row lists the errors specific to that route. These apply
-to every route and are not repeated: `403 host_not_allowed`, `403 admin_lan_only`, `403 https_required`, `403 internet_off`, `415 json_required` (a
+to every route and are not repeated: `403 host_not_allowed`, `403 admin_lan_only`, `403 https_required`, `403 internet_off`, `403 origin_mismatch` (see [Origin check](#origin-check)), `415 json_required` (a
 changing request without `Content-Type: application/json`), `401 admin_unauthorized` (no
 session; not for the open routes above), `403
 password_change_required` (except gated routes), `400 invalid_json` (a body that is not
@@ -1155,6 +1173,7 @@ Both APIs:
 | `password_too_long` | 400 | the password is longer than 1024 bytes |
 | `internet_off` | 403 | internet access is off (no address chosen yet, or Yomi Connect without *Reachable over the internet*), so the server only answers local addresses (loopback, private, link-local, 100.64.0.0/10); the client is outside the home network (see [Ports](#ports)) |
 | `https_required` | 403 | plain http from outside the home network (see [Ports](#ports)); use https. With an own address, requests on the custom URL's host are exempt (the proxy did the https) |
+| `origin_mismatch` | 403 | a changing request on the admin API or the web API, or with the admin or a user cookie, without an `Origin` header equal to the request's own origin (see [Origin check](#origin-check)): a page of another site, or of another port or service on the same name, sent it |
 
 TV API:
 
@@ -1223,7 +1242,7 @@ Admin API:
 | Code | Status | Meaning |
 |------|--------|---------|
 | `admin_lan_only` | 403 | the admin screen and the admin API only answer local addresses (loopback, private, link-local, 100.64.0.0/10 for Tailscale); the client is outside (see [Ports](#ports)): its address is public, or unknown (`X-Forwarded-For`/`Forwarded` from a proxy not in `YOMI_TRUSTED_PROXIES`, or a trusted proxy without a usable `X-Forwarded-For`), or with an own address the request is on the custom URL's host (through your proxy) |
-| `host_not_allowed` | 403 | unknown `Host` for a browser request: the admin screen, the web app, `/api/v1/web/...` or a request with the user cookie (DNS rebinding protection); use the server's IP address or `YOMI_ADMIN_HOSTS` |
+| `host_not_allowed` | 403 | unknown `Host` for a browser request: the admin screen, the web app, `/api/v1/web/...` or a request with a user cookie (DNS rebinding protection); use the server's IP address or `YOMI_ADMIN_HOSTS` |
 | `admin_unauthorized` | 401 | not signed in as administrator |
 | `password_unchanged` | 400 | the new password is the same as the current one |
 | `already_set_up` | 409 | the first administrator has already been created |

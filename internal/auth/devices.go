@@ -13,6 +13,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -92,6 +93,9 @@ type Service struct {
 	// cookieLookup turns a user cookie into its browser device (see
 	// SetCookieLookup); nil: the cookie is not accepted.
 	cookieLookup func(ctx context.Context, token string) (Device, error)
+	// cookieName gives the user cookie's name for a request (see
+	// SetCookieName); nil: SecureUserCookie.
+	cookieName func(r *http.Request) string
 	// browserEnd removes a browser device (see SetBrowserEnd); nil: only
 	// the row.
 	browserEnd func(ctx context.Context, deviceID int64) error

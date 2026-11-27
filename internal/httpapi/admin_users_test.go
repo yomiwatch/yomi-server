@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/yomiwatch/yomi-server/internal/apierr"
+	"github.com/yomiwatch/yomi-server/internal/auth"
 	"github.com/yomiwatch/yomi-server/internal/users"
 )
 
@@ -343,8 +344,10 @@ func TestUserAddedEventOnAccept(t *testing.T) {
 func TestUserCookieRejectedOnAdminAPI(t *testing.T) {
 	e := newEnv(t, withWebURL)
 	for _, path := range []string{"/users", "/invitations"} {
-		w := e.do(e.h, "GET", "/admin/api/v1"+path, nil, withCookie(&http.Cookie{Name: userCookie, Value: "whatever"}))
-		wantStatus(t, w, 401)
-		wantError(t, w, apierr.CodeAdminUnauthorized)
+		for _, name := range []string{auth.SecureUserCookie, auth.PlainUserCookie} {
+			w := e.do(e.h, "GET", "/admin/api/v1"+path, nil, withCookie(&http.Cookie{Name: name, Value: "whatever"}))
+			wantStatus(t, w, 401)
+			wantError(t, w, apierr.CodeAdminUnauthorized)
+		}
 	}
 }

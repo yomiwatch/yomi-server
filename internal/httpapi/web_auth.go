@@ -13,18 +13,20 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/users"
 )
 
-// Users sign in on the TV origin (/api/v1/web/...) with the cookie
-// __Host-yomi_user: HttpOnly, Secure, SameSite=Strict, Path=/, no Domain;
-// a request with more than one of them counts as signed out. Its value is the
-// user session token; it never appears in a response body. Every session
+// Users sign in on the TV origin (/api/v1/web/...) with the user cookie:
+// on a secure origin __Host-yomi_user (HttpOnly, Secure, SameSite=Strict,
+// Path=/, no Domain), on plain http yomi_user (the same without Secure,
+// which a browser refuses there); see userCookieName. A request only
+// counts the name of its own origin, and with more than one of them it
+// counts as signed out. Its value is the user session token; it never
+// appears in a response body. Every session
 // has its own browser device (kind 'browser', locked to the user's profile
 // when the user has one), which RequireDevice finds through the cookie;
 // with it the browser selects a profile and then uses that session token
 // like a TV. Signing out deletes the session and the device.
 
 const (
-	userCookie = auth.UserCookie
-	webLimit   = 5 // login, accept and password-link attempts per IP per minute
+	webLimit = 5 // login, accept and password-link attempts per IP per minute
 	// tokenLookupLimit: GET of an invitation or password link per IP per
 	// minute (kinds "invitation-view" and "password-view").
 	tokenLookupLimit = 30
@@ -65,7 +67,7 @@ func (a *API) requireUser(next http.HandlerFunc) http.Handler {
 // cookieUser returns the user of the request's cookie; false without a
 // valid one.
 func (a *API) cookieUser(r *http.Request) (webUser, bool, error) {
-	tok, ok := auth.UserCookieValue(r)
+	tok, ok := auth.UserCookieValue(r, a.userCookieName(r))
 	if !ok {
 		return webUser{}, false, nil
 	}
@@ -160,7 +162,8 @@ func (a *API) startUserSession(w http.ResponseWriter, r *http.Request, u users.U
 	if err := a.removeOrphanBrowsers(ctx); err != nil {
 		a.log.Warn("removing browser devices without a session failed", "err", err)
 	}
-	c := &http.Cookie{Name: userCookie, Value: tok, Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode}
+	_, secure := a.requestOrigin(r)
+	c := &http.Cookie{Name: a.userCookieName(r), Value: tok, Path: "/", HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode}
 	if stay {
 		c.MaxAge = int(users.StaySignedInTTL.Seconds())
 		c.Expires = a.now().Add(users.StaySignedInTTL)
@@ -223,9 +226,11 @@ func (a *API) deleteBrowserDevice(ctx context.Context, id int64) error {
 	return nil
 }
 
-func clearUserCookie(w http.ResponseWriter) {
-	http.SetCookie(w, &http.Cookie{Name: userCookie, Value: "", Path: "/", MaxAge: -1,
-		HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})
+// clearUserCookie removes the user cookie of r's origin.
+func (a *API) clearUserCookie(w http.ResponseWriter, r *http.Request) {
+	_, secure := a.requestOrigin(r)
+	http.SetCookie(w, &http.Cookie{Name: a.userCookieName(r), Value: "", Path: "/", MaxAge: -1,
+		HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode})
 }
 
 // webLimitKey is the key of the client's attempts of kind in webLimit.
@@ -312,7 +317,7 @@ func (a *API) webLogout(w http.ResponseWriter, r *http.Request) {
 		a.internal(w, err)
 		return
 	}
-	clearUserCookie(w)
+	a.clearUserCookie(w, r)
 	w.WriteHeader(http.StatusNoContent)
 }
 
