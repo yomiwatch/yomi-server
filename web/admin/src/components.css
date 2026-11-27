@@ -2374,6 +2374,11 @@
   min-width: 0;
 }
 
+/* As tall as the field (48px), so the two line up. */
+.temp-password-copy {
+  min-height: 48px;
+}
+
 .temp-password-field .input {
   font-size: 16px;
   letter-spacing: 0.02em;

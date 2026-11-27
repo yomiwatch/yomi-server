@@ -173,10 +173,6 @@ test("a profile-only user pairs a TV from its QR link, locked to their profile, 
   });
   expect(accepted.ok, `accepting the invitation: ${accepted.status}`).toBe(true);
 
-  // The test server is not registered at Connect: no remember pass after signing in.
-  const info = (await (await fetch(`${web.server.tvAPI}/web/server`)).json()) as { rememberUrl: string };
-  expect(info.rememberUrl, "rememberUrl without Connect").toBe("");
-
   // The TV (a plain fetch client) asks for a local code.
   const requested = await fetch(`${web.server.tvAPI}/devices/request`, {
     method: "POST",
@@ -246,7 +242,7 @@ test("a profile-only user pairs a TV from its QR link, locked to their profile, 
   expect((await serverInfo()).status, "GET /server after unpairing").toBe(401);
 
   expect(page.url().startsWith(origin), `still on the server: ${page.url()}`).toBe(true);
-  expect(elsewhere, "navigations away from the server (remember pass)").toEqual([]);
+  expect(elsewhere, "navigations away from the server").toEqual([]);
   expect(problems(), "console errors, page errors or CSP violations").toEqual([]);
   await context.close();
 });

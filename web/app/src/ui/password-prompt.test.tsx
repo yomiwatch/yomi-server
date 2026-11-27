@@ -17,6 +17,7 @@ const kid = { id: 4, name: "Kees", color: "blue", hasPin: true, maxAge: 12 };
 const data: ManagedHousehold = {
   household: { id: 1, name: "Jansen" },
   ages: [6, 12, 16],
+  ratingSystem: { country: "NL", name: "Kijkwijzer", levels: [{ label: "AL", age: 0 }, { label: "6", age: 6 }, { label: "12", age: 12 }, { label: "16", age: 16 }, { label: "18", age: 18 }] },
   profiles: [kid],
   users: [{ id: 8, username: "family", profileId: null, canManage: true, isAdmin: false, lastLoginAt: null, locked: false, self: true }],
   invitations: [],

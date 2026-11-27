@@ -260,44 +260,6 @@ func TestLockDeviceProfileOtherHousehold404(t *testing.T) {
 	wantError(t, w, "profile_not_found")
 }
 
-// TestWebServerRememberURL: only Connect mode gets a remember URL. Connect
-// accepts a custom URL only after its proof and never knows IP or .local
-// origins, so custom and unset mode get "" (no 400 page after sign-in).
-func TestWebServerRememberURL(t *testing.T) {
-	for _, c := range []struct {
-		name      string
-		mode      string
-		custom    string
-		noConnect bool
-		want      string
-	}{
-		{name: "connect", mode: AddressConnect, want: "https://connect.yomi.watch/remember"},
-		{name: "custom", mode: AddressCustom, custom: "https://yomi.example.com", want: ""},
-		{name: "unset", mode: AddressUnset, want: ""},
-		{name: "no connect", noConnect: true, want: ""},
-	} {
-		e := newEnv(t, func(cfg *Config) {
-			cfg.ConnectURL = "https://connect.yomi.watch/"
-			if c.mode != "" {
-				cfg.AddressMode, cfg.CustomURL = c.mode, c.custom
-			}
-			if c.noConnect {
-				cfg.Connect = nil
-			}
-		})
-		opts := []reqOpt{withTLS}
-		if c.custom != "" {
-			opts = append(opts, withHost("yomi.example.com"))
-		}
-		w := e.webDo("GET", "/server", nil, opts...)
-		wantStatus(t, w, http.StatusOK)
-		got := decodeBody[map[string]string](t, w)
-		if got["rememberUrl"] != c.want || got["name"] == "" {
-			t.Fatalf("%s: server = %v, want rememberUrl %q", c.name, got, c.want)
-		}
-	}
-}
-
 // tvPairedBy pairs a TV into household as if user paired it (paired_by_user_id).
 func (e *env) tvPairedBy(name string, household, user int64) int64 {
 	e.t.Helper()
@@ -464,29 +426,6 @@ func TestProfileUserOwnTVOnlyWhileLockedToTheirProfile(t *testing.T) {
 	wantStatus(t, f.e.webDo("DELETE", "/devices/"+itoa(kept), nil, withCookie(c)), http.StatusNoContent)
 	if f.e.deviceExists(kept) {
 		t.Fatal("the TV locked to Tom was not removed")
-	}
-}
-
-// Connect only takes https server and back URLs on the Connect name, so
-// the remember pass is offered only on a secure request to that name.
-func TestWebServerRememberURLOnlyOnConnectName(t *testing.T) {
-	e := newEnv(t, func(cfg *Config) { cfg.ConnectURL = "https://connect.yomi.watch/" })
-	get := func(opts ...reqOpt) string {
-		w := e.webDo("GET", "/server", nil, opts...)
-		wantStatus(t, w, http.StatusOK)
-		return decodeBody[map[string]string](t, w)["rememberUrl"]
-	}
-	if got := get(withHost("192.168.1.10:8098")); got != "" {
-		t.Errorf("plain http on the IP: rememberUrl %q, want empty", got)
-	}
-	if got := get(withHost("abc.yomi.direct:8098")); got != "" {
-		t.Errorf("plain http on the Connect name: rememberUrl %q, want empty", got)
-	}
-	if got := get(withHost("192.168.1.10:8098"), withTLS); got != "" {
-		t.Errorf("TLS on the IP: rememberUrl %q, want empty", got)
-	}
-	if got := get(withHost("abc.yomi.direct:8098"), withTLS); got != "https://connect.yomi.watch/remember" {
-		t.Errorf("TLS on the Connect name: rememberUrl %q", got)
 	}
 }
 

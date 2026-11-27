@@ -1,14 +1,13 @@
-// The link of an invitation or a password link, to pass on (invite): read-only field with "Copy" (navigator.clipboard; when
-// that fails the text is selected with a hint to press Ctrl+C / Cmd+C),
-// "Share" (navigator.share, only where the browser has it), "Show QR code"
-// (drawn here, see qr.ts) and "Email" (a mailto: link). The server shows the
+// The link of an invitation or a password link, to pass on (invite): read-only field with "Copy" next to it
+// (navigator.clipboard; over plain http, where that is missing, the copy command on the selected field; when both fail
+// the text stays selected with a hint to press Ctrl+C / Cmd+C), "Share" (navigator.share, only where the browser has
+// it) and "Show QR code" (drawn here, see qr.ts). The server shows the
 // link only now (or after a reissue), so the dialog closes with "Done",
 // Escape or its close button, never by the backdrop. How long the link is
 // valid comes from the server (expiresAt): a reissued invitation keeps its
 // original expiry.
 // Mount it while it should be open.
 import { createSignal, createUniqueId, Show } from "solid-js";
-import { serverInfo } from "../auth";
 import Button from "../components/Button";
 import Dialog from "../components/Dialog";
 import Field from "../components/Field";
@@ -51,16 +50,19 @@ export default function ShareLinkDialog(props: ShareLinkDialogProps) {
   const qr = () => (showQr() ? qrOf(props.url) : undefined);
   const until = () => longDate(props.expiresAt);
 
-  const mailHref = () => {
-    const server = serverInfo().serverName || "Yomi";
-    const subject = t(invite() ? "share.mailInviteSubject" : "share.mailPasswordSubject", { server });
-    const body = t(invite() ? "share.mailInviteBody" : "share.mailPasswordBody", { server, url: props.url, until: until() });
-    return `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
-  };
-
   function selectAll() {
     input.focus();
     input.setSelectionRange(0, input.value.length);
+  }
+
+  /** The older copy command on the selected field: it also works over plain http, where navigator.clipboard is missing. */
+  function copySelected(): boolean {
+    selectAll();
+    try {
+      return document.execCommand("copy");
+    } catch {
+      return false;
+    }
   }
 
   async function copyLink() {
@@ -69,8 +71,7 @@ export default function ShareLinkDialog(props: ShareLinkDialogProps) {
       await navigator.clipboard.writeText(props.url);
       setCopy("copied");
     } catch {
-      selectAll();
-      setCopy("manual");
+      setCopy(copySelected() ? "copied" : "manual");
     }
   }
 
@@ -134,9 +135,6 @@ export default function ShareLinkDialog(props: ShareLinkDialogProps) {
             <Icon name="qr" size={16} />
             {t(showQr() ? "share.hideQr" : "share.showQr")}
           </Button>
-          <a class="btn btn-secondary" href={mailHref()}>
-            {t("share.mail")}
-          </a>
         </div>
         <Show when={showQr()}>
           <Show when={qr()} fallback={<p class="field-hint">{t("share.qrTooLong")}</p>}>

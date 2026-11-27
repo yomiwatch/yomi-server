@@ -9,9 +9,6 @@ import type { Capabilities, Profile, ServerInfo } from "@core/api/types";
 import type { KeyValueStore } from "@core/storage";
 import type { Me } from "../api/types";
 import type { WebApi } from "../api/web";
-import { rememberTarget } from "../pwa/remember";
-import { noProfilePath } from "../router";
-import { safeNext } from "./next";
 
 export type Status = "loading" | "signedOut" | "mustChange" | "chooseProfile" | "pin" | "ready" | "error";
 
@@ -20,9 +17,6 @@ export interface SessionDeps {
   makeTv: typeof createTvApi;
   tabStore: KeyValueStore;
   detectCaps: () => Promise<Capabilities>;
-  /** Opens a URL in this tab (location.assign). Absent (tests, dev): no pass through Yomi Connect. */
-  navigate?: (url: string) => void;
-  standalone?: () => boolean;
 }
 
 export interface WebSession {
@@ -64,8 +58,6 @@ export interface WebSession {
 export const PROFILE_SESSION_KEY = "profileSession";
 /** The page to return to after sign-in (see router.tsx). */
 export const AFTER_LOGIN_KEY = "afterLogin";
-/** Set while the page is away at Yomi Connect after a fresh sign-in; start() turns it back into freshLogin. */
-export const FRESH_LOGIN_PENDING_KEY = "freshLoginPending";
 
 interface StoredSession {
   userId: number;
@@ -156,10 +148,6 @@ export function createWebSession(deps: SessionDeps): WebSession {
     const current = () => mine === run;
     setStatus("loading");
     setError(null);
-    if (tabStore.get(FRESH_LOGIN_PENDING_KEY) !== null) {
-      tabStore.remove(FRESH_LOGIN_PENDING_KEY);
-      setFreshLogin(true);
-    }
     try {
       const m = await web.me();
       if (!current()) return;
@@ -202,31 +190,6 @@ export function createWebSession(deps: SessionDeps): WebSession {
       // Every request here is a cookie request: unauthorized means signed out.
       if (hasCode(e, "unauthorized")) signedOut();
       else if (!handleAuthError(e)) fail(e);
-    }
-  }
-
-  /** After a fresh sign-in: once through Yomi Connect's /remember, then back to where the user was going. */
-  async function rememberAtConnect(afterLogin: string | null): Promise<void> {
-    const navigate = deps.navigate;
-    if (!navigate || status() === "signedOut" || status() === "error" || status() === "mustChange") return;
-    // A ?next= wins: the router sends the user there, not through Yomi Connect.
-    if (safeNext(new URLSearchParams(location.search).get("next"))) return;
-    try {
-      const { name, rememberUrl } = await web.serverName();
-      const back = afterLogin && afterLogin.startsWith("/") && noProfilePath(afterLogin.split(/[?#]/)[0]) ? afterLogin : "/";
-      const target = rememberTarget({
-        rememberUrl,
-        origin: location.origin,
-        serverName: name,
-        back,
-        standalone: deps.standalone?.() ?? false,
-        dev: false, // dev builds get no navigate (main.tsx)
-      });
-      if (!target) return;
-      tabStore.set(FRESH_LOGIN_PENDING_KEY, "1");
-      navigate(target);
-    } catch {
-      /* Connect is a nicety: never block the sign-in */
     }
   }
 
@@ -295,15 +258,11 @@ export function createWebSession(deps: SessionDeps): WebSession {
     async signIn(username, password, stay) {
       await web.login(username, password, stay);
       setFreshLogin(true);
-      const afterLogin = tabStore.get(AFTER_LOGIN_KEY);
       await start();
-      await rememberAtConnect(afterLogin);
     },
     async afterAccountCreated() {
       setFreshLogin(true);
-      const afterLogin = tabStore.get(AFTER_LOGIN_KEY);
       await start();
-      await rememberAtConnect(afterLogin);
     },
     async signOut() {
       try {

@@ -30,10 +30,9 @@ export interface InvitationInfo {
   expiresAt: string;
 }
 
-/** GET /web/server: rememberUrl is "" while the server is not registered at Yomi Connect. */
+/** GET /web/server: the server's name, for the sign-in page. */
 export interface WebServer {
   name: string;
-  rememberUrl: string;
 }
 
 export interface WebDevice {
@@ -72,9 +71,18 @@ export interface ManagedInvitation {
   expiresAt: string;
 }
 
+/** An age rating system: its labels with the age each stands for (GET /web/household). */
+export interface RatingSystem {
+  country: string;
+  name: string;
+  levels: { label: string; age: number }[];
+}
+
 export interface ManagedHousehold {
   household: { id: number; name: string };
+  /** The age limits a profile can get: those of the server's rating system (as in the admin screen). */
   ages: number[];
+  ratingSystem: RatingSystem;
   profiles: ManagedProfile[];
   users: ManagedUser[];
   invitations: ManagedInvitation[];

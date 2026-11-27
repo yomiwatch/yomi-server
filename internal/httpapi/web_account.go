@@ -5,9 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/url"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/yomiwatch/yomi-server/internal/apierr"
@@ -90,21 +88,9 @@ func (a *API) webConfirmPassword(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// webServer: GET /web/server → {name, rememberUrl}, for the sign-in page.
-// rememberUrl is Yomi Connect's page that remembers this server in the
-// browser: only in Connect mode with a hostname there, and only for a
-// request that came in over https on the Connect name itself (Connect
-// accepts no http server or back URL, so http://<ip> would end on its
-// refusal page). Not in custom-URL
-// mode (Connect accepts a custom URL only after its proof, so the pass
-// would end on Connect's 400 page) nor unset mode (Connect never knows IP
-// or .local origins).
+// webServer: GET /web/server → {name}, for the sign-in page.
 func (a *API) webServer(w http.ResponseWriter, r *http.Request) {
-	remember := ""
-	if a.address().mode == AddressConnect && a.cfg.Connect != nil && a.cfg.Connect.Hostname() != "" && a.onConnectName(r) {
-		remember = strings.TrimRight(a.cfg.ConnectURL, "/") + "/remember"
-	}
-	writeJSON(w, http.StatusOK, map[string]string{"name": a.serverName(r.Context()), "rememberUrl": remember})
+	writeJSON(w, http.StatusOK, map[string]string{"name": a.serverName(r.Context())})
 }
 
 // lockedOut answers a password check the user's lockout refused (10 wrong
@@ -389,12 +375,4 @@ func (a *API) webLockDevice(w http.ResponseWriter, r *http.Request) {
 		a.stopDevicePlays(id, lock)
 	}
 	w.WriteHeader(http.StatusNoContent)
-}
-
-// onConnectName reports whether r is a secure request (requestOrigin) on
-// the Connect hostname.
-func (a *API) onConnectName(r *http.Request) bool {
-	origin, secure := a.requestOrigin(r)
-	u, err := url.Parse(origin)
-	return secure && err == nil && hostName(u.Host) == hostName(a.cfg.Connect.Hostname())
 }

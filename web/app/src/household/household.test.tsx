@@ -1,7 +1,8 @@
 import { cleanup, screen, waitFor, within } from "@solidjs/testing-library";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ManagedHousehold, ManagedUser } from "../api/types";
+import type { ManagedHousehold, ManagedUser, RatingSystem } from "../api/types";
+import { ageLabel } from "./ProfileDialog";
 import { anna, json, mountApp, type Call, type Handler } from "../browse/test-server";
 
 afterEach(() => {
@@ -22,6 +23,7 @@ function user(id: number, username: string, over: Partial<ManagedUser> = {}): Ma
 const base: ManagedHousehold = {
   household: { id: 1, name: "Jansen" },
   ages: [6, 12, 16],
+  ratingSystem: { country: "NL", name: "Kijkwijzer", levels: [{ label: "AL", age: 0 }, { label: "6", age: 6 }, { label: "12", age: 12 }, { label: "16", age: 16 }, { label: "18", age: 18 }] },
   profiles: [grandma, kid],
   users: [
     user(8, "family", { canManage: true, self: true }),
@@ -92,7 +94,10 @@ describe("household", () => {
     const dialog = await screen.findByRole("dialog");
     await user.type(within(dialog).getByLabelText("Name"), "Nina");
     await user.click(within(dialog).getByRole("radio", { name: "Blue" }));
-    await user.selectOptions(within(dialog).getByLabelText("Age limit"), "12");
+    const age = within(dialog).getByLabelText("Age limit") as HTMLSelectElement;
+    expect([...age.options].map((o) => o.textContent)).toEqual(["No limit", "Up to 6 years", "Up to 12 years", "Up to 16 years"]);
+    expect(within(dialog).getByText(/Uses the Kijkwijzer age ratings/)).toBeTruthy();
+    await user.selectOptions(age, "12");
     await user.type(within(dialog).getByLabelText("PIN (4 digits)"), "1234");
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(s.calls.find((c) => c.method === "POST")?.body).toEqual({ name: "Nina", color: "blue", pin: "1234", maxAge: 12 }));
@@ -203,7 +208,12 @@ describe("household", () => {
     expect(s.calls.find((c) => c.method === "POST")?.body).toEqual({ label: "Grandma", profileId: 4 });
     const shared = screen.getByRole("dialog");
     expect(within(shared).queryByRole("button", { name: "Share" })).toBeNull();
-    expect(within(shared).getByRole("link", { name: "Email" }).getAttribute("href")?.startsWith("mailto:")).toBe(true);
+    expect(within(shared).queryByRole("link", { name: "Email" })).toBeNull();
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    await user.click(within(shared).getByRole("button", { name: "Copy" }));
+    expect(writeText).toHaveBeenCalledWith(url);
+    expect(await within(shared).findByText("Copied")).toBeTruthy();
     expect(within(shared).getByText(/valid until/)).toBeTruthy();
     expect(within(shared).queryByText(/7 days/)).toBeNull();
     await user.click(within(shared).getByRole("button", { name: "Show QR code" }));
@@ -261,3 +271,23 @@ describe("household", () => {
 function user_(id: number, profileId: number | null): ManagedUser {
   return user(id, "aunt", { profileId });
 }
+
+describe("ageLabel", () => {
+  const us: RatingSystem = {
+    country: "US",
+    name: "MPA / TV Parental Guidelines",
+    levels: [
+      { label: "G / TV-Y / TV-G", age: 0 },
+      { label: "TV-Y7", age: 7 },
+      { label: "PG-13", age: 13 },
+      { label: "NC-17", age: 18 },
+    ],
+  };
+
+  it("names the level as the admin screen does", () => {
+    expect(ageLabel(us, 13)).toBe("Up to PG-13 (13 years)");
+    // An age without a level of its own takes the nearest lower one.
+    expect(ageLabel(us, 9)).toBe("Up to TV-Y7 (9 years)");
+    expect(ageLabel(base.ratingSystem, 12)).toBe("Up to 12 years");
+  });
+});

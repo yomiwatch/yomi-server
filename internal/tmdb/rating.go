@@ -102,6 +102,39 @@ func ProfileAges() []int {
 	return slices.DeleteFunc(RatingAges(), func(a int) bool { return a == 0 || a == 18 })
 }
 
+// RatingSystemOf returns the rating system of country (a copy); ok is false
+// for an unsupported country.
+func RatingSystemOf(country string) (RatingSystem, bool) {
+	sys, ok := lookupSystem(country)
+	if !ok {
+		return RatingSystem{}, false
+	}
+	sys.Levels = slices.Clone(sys.Levels)
+	return sys, true
+}
+
+// LimitAges returns the age limits a profile can get under the system of
+// country, as the admin UI offers them: the ages of its levels between the
+// lowest (only titles for all ages) and the highest (no limit at all).
+// Ascending; nil for an unsupported country.
+func LimitAges(country string) []int {
+	sys, ok := lookupSystem(country)
+	if !ok {
+		return nil
+	}
+	var ages []int
+	for _, l := range sys.Levels {
+		if !slices.Contains(ages, l.Age) {
+			ages = append(ages, l.Age)
+		}
+	}
+	slices.Sort(ages)
+	if len(ages) < 3 {
+		return []int{}
+	}
+	return ages[1 : len(ages)-1]
+}
+
 func lookupSystem(country string) (RatingSystem, bool) {
 	for _, sys := range ratingSystems {
 		if strings.EqualFold(sys.Country, country) {

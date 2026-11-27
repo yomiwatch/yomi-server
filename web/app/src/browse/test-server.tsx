@@ -86,7 +86,7 @@ export function mountApp(path: string, handler: Handler, opts: MountOpts = {}) {
       signedIn = true;
       return json(200, { user: { id: 8, username: "family", householdId: 1, profileId: null, canManage: false, isAdmin: opts.isAdmin ?? false, mustChangePassword: false } });
     }
-    if (url === "/api/v1/web/server" && opts.signedOut) return json(200, { name: "Home server", rememberUrl: "" });
+    if (url === "/api/v1/web/server" && opts.signedOut) return json(200, { name: "Home server" });
     if (url === "/api/v1/web/me") {
       if (!signedIn) return json(401, { code: "unauthorized" });
       return json(200, {

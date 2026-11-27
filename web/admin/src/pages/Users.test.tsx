@@ -391,7 +391,6 @@ describe("Share link", () => {
     const dialog = await shareDialog();
     const until = longDate((routes["POST /users/1/password-link"]({}) as [number, { expiresAt: string }])[1].expiresAt);
     expect(within(dialog).getByText(`Link made · single use · valid until ${until}`)).toBeTruthy();
-    expect(decodeURIComponent(within(dialog).getByRole("link", { name: "Email" }).getAttribute("href") ?? "")).toContain(`valid until ${until}`);
   });
 
   it("copies the link", async () => {
@@ -412,12 +411,20 @@ describe("Share link", () => {
     expect(within(dialog).queryByRole("img", { name: "QR code of the link" })).toBeNull();
   });
 
-  it("mails the link", async () => {
+  it("offers no Email link", async () => {
     const dialog = await shareDialog();
-    const mail = within(dialog).getByRole("link", { name: "Email" });
-    const href = mail.getAttribute("href") ?? "";
-    expect(href.startsWith("mailto:?subject=")).toBe(true);
-    expect(decodeURIComponent(href)).toContain("https://yomi.example/password/abc123");
+    expect(within(dialog).queryByRole("link", { name: "Email" })).toBeNull();
+  });
+
+  it("copies over plain http too, where navigator.clipboard is missing", async () => {
+    stubNavigator("clipboard", undefined);
+    const exec = vi.fn(() => true);
+    Object.defineProperty(document, "execCommand", { value: exec, configurable: true });
+    const dialog = await shareDialog();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Copy" }));
+    expect(exec).toHaveBeenCalledWith("copy");
+    expect(await within(dialog).findByText("Copied.")).toBeTruthy();
+    Reflect.deleteProperty(document, "execCommand");
   });
 
   it("hides Share without navigator.share and uses it when present", async () => {

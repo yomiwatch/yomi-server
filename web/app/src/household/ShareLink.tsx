@@ -1,5 +1,5 @@
-// The link of an invitation or a password link, to pass on (web and mobile invite): a read-only field with Copy, Share (only where the
-// browser has navigator.share), Show QR code and Email (mailto:). The QR
+// The link of an invitation or a password link, to pass on (web and mobile invite): a read-only field with Copy next to it, Share
+// (only where the browser has navigator.share) and Show QR code. The QR
 // code is always drawn but shown only when asked for, except on a phone, where
 // it sits inline (see household.css). The server shows the link only now, so
 // the caller closes it with `onDone` and never by the backdrop. How long the
@@ -46,12 +46,20 @@ export function ShareLink(props: ShareLinkProps): JSX.Element {
   const canShare = typeof navigator.share === "function";
   const until = () => dateText(props.expiresAt);
   const qr = () => qrOf(props.url);
-  const mailHref = () =>
-    `mailto:?subject=${encodeURIComponent(t("share.mailSubject"))}&body=${encodeURIComponent(t("share.mailBody", { url: props.url, date: until() }))}`;
 
   function selectAll() {
     input.focus();
     input.setSelectionRange(0, input.value.length);
+  }
+
+  /** The older copy command on the selected field: it also works over plain http, where navigator.clipboard is missing. */
+  function copySelected(): boolean {
+    selectAll();
+    try {
+      return document.execCommand("copy");
+    } catch {
+      return false;
+    }
   }
 
   async function copyLink() {
@@ -60,14 +68,13 @@ export function ShareLink(props: ShareLinkProps): JSX.Element {
       await navigator.clipboard.writeText(props.url);
       setCopy("copied");
     } catch {
-      selectAll();
-      setCopy("manual");
+      setCopy(copySelected() ? "copied" : "manual");
     }
   }
 
   async function shareLink() {
     try {
-      await navigator.share({ title: t("share.mailSubject"), url: props.url });
+      await navigator.share({ title: t("share.title"), url: props.url });
     } catch {
       // Cancelled or refused: the link is still here.
     }
@@ -76,9 +83,9 @@ export function ShareLink(props: ShareLinkProps): JSX.Element {
   return (
     <div class="share">
       <p class="share-made">{t("share.created", { date: until() })}</p>
-      <div class="share-link">
-        <div class="field">
-          <label for={fieldId}>{t("share.link")}</label>
+      <div class="field">
+        <label for={fieldId}>{t("share.link")}</label>
+        <div class="share-link">
           <input
             ref={input}
             id={fieldId}
@@ -89,6 +96,9 @@ export function ShareLink(props: ShareLinkProps): JSX.Element {
             spellcheck={false}
             onFocus={() => selectAll()}
           />
+          <Button class="share-copy" data-autofocus onClick={() => void copyLink()}>
+            {t("share.copy")}
+          </Button>
         </div>
       </div>
       <div class="share-status" role="status">
@@ -96,9 +106,6 @@ export function ShareLink(props: ShareLinkProps): JSX.Element {
         <Show when={copy() === "manual"}>{t("share.copyManual")}</Show>
       </div>
       <div class="share-actions">
-        <Button variant="outline" data-autofocus onClick={() => void copyLink()}>
-          {t("share.copy")}
-        </Button>
         <Show when={canShare}>
           <Button variant="outline" onClick={() => void shareLink()}>
             {t("share.share")}
@@ -107,9 +114,6 @@ export function ShareLink(props: ShareLinkProps): JSX.Element {
         <Button variant="outline" class="share-qr-toggle" aria-expanded={showQr()} onClick={() => setShowQr((s) => !s)}>
           {t(showQr() ? "share.qrHide" : "share.qr")}
         </Button>
-        <a class="btn btn-outline" href={mailHref()}>
-          {t("share.mail")}
-        </a>
       </div>
       <Show when={qr()}>
         {(code) => (

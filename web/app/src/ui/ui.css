@@ -63,7 +63,6 @@ h1 {
   color: var(--text-soft);
 }
 .btn:focus-visible,
-.input:focus-visible,
 .link-button:focus-visible,
 .profile:focus-visible,
 .key:focus-visible,
@@ -92,8 +91,10 @@ h1 {
   font-size: 16px;
   padding: 0 14px;
 }
+/* A field shows focus with its yellow border only, without the white focus ring. */
 .input:focus {
   border-color: var(--accent);
+  outline: none;
 }
 
 .check {

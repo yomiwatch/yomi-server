@@ -210,12 +210,17 @@ func (a *API) webHousehold(w http.ResponseWriter, r *http.Request) {
 		}
 		invs = append(invs, toWebInvitation(inv, by))
 	}
+	// The age limits and labels of the server's rating country, the same the
+	// admin UI's profile dialog offers.
+	country := a.ratingCountry(ctx)
+	system, _ := tmdb.RatingSystemOf(country)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"household":   map[string]any{"id": hh, "name": a.householdNameOf(ctx, hh)},
-		"ages":        tmdb.ProfileAges(),
-		"profiles":    profiles,
-		"users":       us,
-		"invitations": invs,
+		"household":    map[string]any{"id": hh, "name": a.householdNameOf(ctx, hh)},
+		"ages":         tmdb.LimitAges(country),
+		"ratingSystem": system,
+		"profiles":     profiles,
+		"users":        us,
+		"invitations":  invs,
 	})
 }
 

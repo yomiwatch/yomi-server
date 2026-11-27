@@ -299,3 +299,24 @@ func TestDatabaseAcceptsRatingAges(t *testing.T) {
 		t.Fatalf("ProfileAges() = %v", ProfileAges())
 	}
 }
+
+func TestLimitAges(t *testing.T) {
+	for country, want := range map[string][]int{
+		"NL": {6, 9, 12, 14, 16},
+		"US": {7, 10, 13, 14, 17},
+		"GB": {8, 12, 15},
+		"XX": nil,
+	} {
+		if got := LimitAges(country); !slices.Equal(got, want) {
+			t.Errorf("LimitAges(%q) = %v, want %v", country, got, want)
+		}
+		for _, a := range LimitAges(country) {
+			if !slices.Contains(ProfileAges(), a) {
+				t.Errorf("LimitAges(%q) has %d, not a valid profile age", country, a)
+			}
+		}
+	}
+	if sys, ok := RatingSystemOf("NL"); !ok || sys.Name != "Kijkwijzer" || len(sys.Levels) != 7 {
+		t.Fatalf("RatingSystemOf(NL) = %+v, %v", sys, ok)
+	}
+}

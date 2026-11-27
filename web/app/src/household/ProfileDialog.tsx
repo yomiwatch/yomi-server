@@ -1,8 +1,8 @@
 // Add or edit a profile: name, colour, age limit and PIN; an existing profile
 // can also be deleted, after a question that lists what goes with it.
 import { createResource, createSignal, For, Show, type JSX } from "solid-js";
-import type { ManagedProfile } from "../api/types";
-import { t } from "../i18n";
+import type { ManagedProfile, RatingSystem } from "../api/types";
+import { lang, t } from "../i18n";
 import { useSession } from "../state/session";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
@@ -14,12 +14,33 @@ export interface ProfileDialogProps {
   /** The profile to edit; none adds a new one. */
   profile?: ManagedProfile;
   ages: number[];
+  ratingSystem: RatingSystem;
   /** Something changed on the server: reload. */
   onChanged: () => void;
   onClose: () => void;
 }
 
 const PIN = /^\d{4}$/;
+
+/**
+ * "Up to PG-13 (13 years)", or "Up to 12 years" when the label is the age itself, as in the
+ * admin screen. An age without a label of its own (set under another rating country) takes
+ * the label of the nearest lower age.
+ */
+export function ageLabel(system: RatingSystem, age: number): string {
+  const lower = system.levels.filter((l) => l.age <= age).map((l) => l.age);
+  const at = lower.length ? Math.max(...lower) : undefined;
+  const label = at === undefined ? "" : [...new Set(system.levels.filter((l) => l.age === at).map((l) => l.label))].join(" / ");
+  return !label || label === String(age) ? t("hh.ageOption", { age }) : t("hh.ageOptionLevel", { label, age });
+}
+
+function countryName(code: string): string {
+  try {
+    return new Intl.DisplayNames([lang()], { type: "region" }).of(code.toUpperCase()) ?? code;
+  } catch {
+    return code;
+  }
+}
 
 export function ProfileDialog(props: ProfileDialogProps): JSX.Element {
   const session = useSession();
@@ -32,6 +53,11 @@ export function ProfileDialog(props: ProfileDialogProps): JSX.Element {
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
   const [deleting, setDeleting] = createSignal(false);
+  // The system's limits, plus the stored one when it is not among them.
+  const ages = () => {
+    const current = maxAge();
+    return current !== null && !props.ages.includes(current) ? [...props.ages, current].sort((a, b) => a - b) : props.ages;
+  };
 
   async function save(e: SubmitEvent) {
     e.preventDefault();
@@ -86,7 +112,7 @@ export function ProfileDialog(props: ProfileDialogProps): JSX.Element {
                 {(key) => (
                   <label class="hh-color">
                     <input type="radio" name="color" value={key} checked={color() === key} onChange={() => setColor(key)} />
-                    <span class={`avatar avatar-m avatar-${key} hh-swatch`} aria-hidden="true" />
+                    <span class={`avatar avatar-${key} hh-swatch`} aria-hidden="true" />
                     <span class="sr-only">{t(`hh.color.${key}`)}</span>
                   </label>
                 )}
@@ -98,19 +124,23 @@ export function ProfileDialog(props: ProfileDialogProps): JSX.Element {
             <select
               id="hh-age"
               class="input"
+              aria-describedby="hh-age-hint"
               onChange={(e) => setMaxAge(e.currentTarget.value === "" ? null : Number(e.currentTarget.value))}
             >
               <option value="" selected={maxAge() === null}>
                 {t("hh.noAgeLimit")}
               </option>
-              <For each={props.ages}>
+              <For each={ages()}>
                 {(a) => (
                   <option value={String(a)} selected={maxAge() === a}>
-                    {t("hh.ageOption", { age: a })}
+                    {ageLabel(props.ratingSystem, a)}
                   </option>
                 )}
               </For>
             </select>
+            <span id="hh-age-hint" class="hh-hint">
+              {t("hh.ageHint", { system: props.ratingSystem.name, country: countryName(props.ratingSystem.country) })}
+            </span>
           </div>
           <Field
             label={profile?.hasPin ? t("hh.pinChange") : t("hh.pinField")}

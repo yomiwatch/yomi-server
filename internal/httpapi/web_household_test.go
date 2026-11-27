@@ -3,6 +3,7 @@ package httpapi
 import (
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -46,7 +47,11 @@ type webHouseholdResp struct {
 		ID   int64  `json:"id"`
 		Name string `json:"name"`
 	} `json:"household"`
-	Ages     []int `json:"ages"`
+	Ages         []int `json:"ages"`
+	RatingSystem struct {
+		Country string `json:"country"`
+		Name    string `json:"name"`
+	} `json:"ratingSystem"`
 	Profiles []struct {
 		ID     int64  `json:"id"`
 		Name   string `json:"name"`
@@ -117,6 +122,15 @@ func TestHouseholdNonManager403(t *testing.T) {
 	}
 	if n := len(f.e.eventsOf("user_removed")); n != 0 {
 		t.Fatalf("user_removed events = %d", n)
+	}
+}
+
+func TestHouseholdAgesFollowRatingCountry(t *testing.T) {
+	f := newHouseholdFixture(t, withWebURL)
+	f.e.db.Exec(`INSERT OR REPLACE INTO settings(key, value) VALUES('rating_country', 'NL')`)
+	got := decodeBody[webHouseholdResp](t, f.do("GET", "", nil))
+	if !slices.Equal(got.Ages, []int{6, 9, 12, 14, 16}) || got.RatingSystem.Country != "NL" || got.RatingSystem.Name != "Kijkwijzer" {
+		t.Fatalf("ages %v, system %+v", got.Ages, got.RatingSystem)
 	}
 }
 
