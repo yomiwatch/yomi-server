@@ -56,19 +56,15 @@ FROM debian:bookworm-slim
 # ffmpeg: jellyfin-ffmpeg 7 from the official Jellyfin repository (amd64
 # and arm64). Debian bookworm has ffmpeg 5.1; Yomi needs >= 6.1
 # (-readrate_initial_burst, tonemap in vpp_qsv, FLAC/DTS in fMP4).
-# jellyfin-ffmpeg7 has zscale, VAAPI, QSV (oneVPL), NVENC and its own
-# Intel media driver. mesa-va-drivers (AMD) and, on amd64,
-# intel-media-va-driver-non-free stay because it is not certain that
-# jellyfin-ffmpeg7's dependencies cover them (to be checked on the Unraid
-# server, see README). The key is stored as .asc, so gnupg is not needed.
-# setpriv (util-linux) is already in the base image.
+# jellyfin-ffmpeg7 has zscale, VAAPI, QSV (oneVPL), NVENC and brings its own
+# libva with the VA drivers in /usr/lib/jellyfin-ffmpeg/lib/dri: iHD and
+# i965 (Intel) and radeonsi (AMD). Debian's mesa-va-drivers and
+# intel-media-va-driver-non-free are therefore not installed: they were
+# duplicates and pulled in LLVM, z3 and ICU (about 220 MB).
+# The key is stored as .asc, so gnupg is not needed. setpriv (util-linux)
+# is already in the base image.
 RUN set -eu; \
     arch="$(dpkg --print-architecture)"; \
-    extra=""; \
-    if [ "$arch" = amd64 ]; then \
-      sed -i 's/^Components: main$/Components: main non-free non-free-firmware/' /etc/apt/sources.list.d/debian.sources; \
-      extra="intel-media-va-driver-non-free"; \
-    fi; \
     apt-get update; \
     apt-get install -y --no-install-recommends ca-certificates curl; \
     install -d -m 0755 /etc/apt/keyrings; \
@@ -76,9 +72,10 @@ RUN set -eu; \
     printf 'Types: deb\nURIs: https://repo.jellyfin.org/debian\nSuites: bookworm\nComponents: main\nArchitectures: %s\nSigned-By: /etc/apt/keyrings/jellyfin.asc\n' "$arch" \
       > /etc/apt/sources.list.d/jellyfin.sources; \
     apt-get update; \
-    apt-get install -y --no-install-recommends jellyfin-ffmpeg7 mesa-va-drivers $extra; \
+    apt-get install -y --no-install-recommends jellyfin-ffmpeg7; \
     apt-get purge -y --auto-remove curl; \
-    rm -rf /var/lib/apt/lists/*; \
+    rm -rf /var/lib/apt/lists/* /var/cache/apt/* /var/log/apt/* /var/log/dpkg.log \
+      /usr/share/doc/* /usr/share/man/* /usr/share/info/*; \
     ln -s /usr/lib/jellyfin-ffmpeg/ffmpeg /usr/local/bin/ffmpeg; \
     ln -s /usr/lib/jellyfin-ffmpeg/ffprobe /usr/local/bin/ffprobe; \
     /usr/lib/jellyfin-ffmpeg/ffmpeg -hide_banner -version | head -n 1; \

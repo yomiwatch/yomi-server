@@ -1,0 +1,40 @@
+# Runs Yomi on a development machine (for example a Mac with Docker Desktop),
+# built from the local checkouts. From this folder:
+#
+#   YOMI_ADVERTISE_IP=$(ipconfig getifaddr en0) docker compose up --build
+#
+# The image is built for the machine's own platform (arm64 on Apple silicon).
+# Docker Desktop has no GPU passthrough: everything is transcoded on the CPU.
+#
+# Paths and settings, all optional:
+#   YOMI_MEDIA_DIR     media folder on this machine (default ~/Movies), read-only
+#   YOMI_ADVERTISE_IP  this machine's LAN address, needed for pairing a TV:
+#                      in a bridge network the server only sees 172.x
+#   YOMI_TMDB_KEY      built-in TMDB key for the build
+#
+# Config and transcode files live in Docker volumes (yomi-config,
+# yomi-transcode); "docker compose down -v" starts over with an empty server.
+name: yomi-dev
+
+services:
+  yomi-server:
+    build:
+      context: ..
+      dockerfile: yomi-server/Dockerfile
+      args:
+        VERSION: dev
+        YOMI_TMDB_KEY: ${YOMI_TMDB_KEY:-}
+    image: yomi-server:dev
+    ports:
+      - "8098:8098"
+    environment:
+      YOMI_ADVERTISE_IP: ${YOMI_ADVERTISE_IP:-}
+    volumes:
+      - yomi-config:/config
+      - yomi-transcode:/transcode
+      - ${YOMI_MEDIA_DIR:-~/Movies}:/media:ro
+    restart: unless-stopped
+
+volumes:
+  yomi-config:
+  yomi-transcode:

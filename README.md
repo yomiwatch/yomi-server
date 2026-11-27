@@ -58,6 +58,22 @@ reads that file next to the Dockerfile).
 
 The Docker build also builds the admin web UI (a Node stage); nothing else is needed.
 
+### Running it on a development machine
+
+`compose.yaml` builds the image from the local checkouts for the machine's own platform
+(arm64 on a Mac with Apple silicon) and starts it on port 8098:
+
+```sh
+YOMI_ADVERTISE_IP=$(ipconfig getifaddr en0) docker compose up --build
+```
+
+Open `http://localhost:8098/admin/`. Media comes from `~/Movies` (read-only); set
+`YOMI_MEDIA_DIR` for another folder. `YOMI_ADVERTISE_IP` is the Mac's address on the home
+network: Docker Desktop has no host network, so without it the server only sees its 172.x
+bridge address and a TV cannot pair. Config and transcode files live in the Docker volumes
+`yomi-config` and `yomi-transcode`; `docker compose down -v` starts over with an empty
+server. Docker Desktop passes no GPU through, so everything is transcoded on the CPU.
+
 Without Docker: build the admin web UI first (Node 24), then the server:
 
 ```sh
@@ -553,8 +569,9 @@ curl -b jar -H 'Content-Type: application/json' -X POST $S/hardware/test
 ```
 
 - **Intel / AMD:** pass `/dev/dri` (the *GPU (/dev/dri)* device in the template, or
-  `--device=/dev/dri`). The image contains `mesa-va-drivers` (AMD) and, on amd64,
-  `intel-media-va-driver-non-free` (Intel, newer chips). The startup script adds the
+  `--device=/dev/dri`). The VA drivers come with jellyfin-ffmpeg: iHD and i965 (Intel) and
+  radeonsi (AMD) in `/usr/lib/jellyfin-ffmpeg/lib/dri`, where its libva looks first; Debian's
+  driver packages are not installed. The startup script adds the
   groups of `/dev/dri/renderD*` and `/dev/dri/card*` to the server automatically. If such
   a device belongs to group `root`, that group is deliberately not added; then loosen the
   device's permissions on Unraid (e.g. with the *Intel GPU TOP* plugin).
@@ -565,7 +582,7 @@ curl -b jar -H 'Content-Type: application/json' -X POST $S/hardware/test
   (`/usr/lib/jellyfin-ffmpeg/ffmpeg`, also as `ffmpeg` in the `PATH`; `YOMI_FFMPEG` and
   `YOMI_FFPROBE` point to it). Debian bookworm's ffmpeg (5.1) is too old: Yomi uses
   `-readrate_initial_burst` (≥ 6.1), tone mapping in `vpp_qsv` (≥ 6) and FLAC/DTS in fMP4.
-  jellyfin-ffmpeg has zscale, VAAPI, QSV (oneVPL), NVENC and its own Intel media driver.
+  jellyfin-ffmpeg has zscale, VAAPI, QSV (oneVPL), NVENC and its own VA drivers.
 - HDR to SDR (tone mapping): on the CPU with `zscale` + `tonemap`, on VAAPI with
   `tonemap_vaapi`, on QSV with `vpp_qsv`. To check:
 
@@ -605,9 +622,8 @@ be checked on the real server:
 - [ ] The image builds; `ffmpeg -version` in the container shows jellyfin-ffmpeg 7.
 - [ ] The hardware test (`"msg":"hardware"` in the log) finds VAAPI or QSV with
       `h264: true`, and `hevc`/`tonemap` match the GPU.
-- [ ] AMD: VAAPI works with the drivers in the image (mesa or jellyfin-ffmpeg's bundled
-      drivers). Intel: QSV and VAAPI work; `intel-media-va-driver-non-free` may be
-      redundant next to the bundled iHD driver.
+- [ ] AMD: VAAPI works with jellyfin-ffmpeg's bundled radeonsi driver. Intel: QSV and
+      VAAPI work with the bundled iHD driver (i965 for older chips).
 - [ ] 4K HEVC Main10 HDR10 → H.264 and → HEVC on the hardware reaches at least realtime
       (`speed=` ≥ 1x). Note: decoding happens in software for now; only encoding and tone
       mapping run on the GPU.
