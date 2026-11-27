@@ -471,7 +471,7 @@ http gets `403 https_required`); the admin screen and its API stay on the home n
 (`403 admin_lan_only`, see [Ports](#ports)) unless you turn on *Admin screen from outside*
 in *Settings* (`PUT /admin/api/v1/internet/admin {"enabled": true}`). That switch lets anyone
 who knows the address try to sign in to the admin screen, so use a strong password. It is
-off by itself, only available while internet access is on, and goes off again when you turn
+off by itself, available with an own address and with Yomi Connect while internet access is on, and goes off again when you turn
 internet access off or change the address mode (Yomi Connect, own address, not set up).
 
 ### Viewers outside the home

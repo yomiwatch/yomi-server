@@ -142,6 +142,13 @@ func (a *API) putInternet(w http.ResponseWriter, r *http.Request) {
 		}
 		port = b.Port
 	}
+	// Before internet access goes off: a failed clear then leaves it on.
+	if !b.Enabled {
+		if err := a.clearInternetAdmin(r.Context()); err != nil {
+			a.internal(w, err)
+			return
+		}
+	}
 	if err := a.cfg.Connect.SetInternetPort(r.Context(), port); err != nil {
 		if errors.Is(err, connect.ErrNotRegistered) {
 			writeInternetUnavailable(w, internetConnectNotReady)
@@ -149,12 +156,6 @@ func (a *API) putInternet(w http.ResponseWriter, r *http.Request) {
 			a.internal(w, err)
 		}
 		return
-	}
-	if !b.Enabled {
-		if err := a.clearInternetAdmin(r.Context()); err != nil {
-			a.internal(w, err)
-			return
-		}
 	}
 	a.getInternet(w, r)
 }

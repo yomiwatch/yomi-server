@@ -368,3 +368,39 @@ func TestAddressModeResetsAdminSwitch(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+func TestInternetAdminNotRevivedByTurningInternetBackOn(t *testing.T) {
+	e := internetEnv(t)
+	wantStatus(t, e.adminDo("PUT", "/internet", map[string]any{"enabled": true, "port": 8098}), http.StatusOK)
+	wantStatus(t, e.putInternetAdmin(true), http.StatusOK)
+	wantStatus(t, e.adminDo("PUT", "/internet", map[string]any{"enabled": false}), http.StatusOK)
+	wantStatus(t, e.adminDo("PUT", "/internet", map[string]any{"enabled": true, "port": 8098}), http.StatusOK)
+	out := []reqOpt{withRemote("203.0.113.9:1"), withHost("abc.s.yomi.watch:8098"), withTLS}
+	w := e.do(e.h, "GET", "/admin/api/v1/setup", nil, out...)
+	wantStatus(t, w, http.StatusForbidden)
+	wantError(t, w, apierr.CodeAdminLANOnly)
+}
+
+// A stored flag is not enough when the mode makes the switch unavailable.
+func TestInternetAdminStoredFlagNeedsAvailability(t *testing.T) {
+	for name, opt := range map[string]func(*Config){
+		"connect, internet off": func(c *Config) {},
+		"unset":                 func(c *Config) { c.Connect = nil },
+	} {
+		e := internetEnv(t, opt)
+		if _, err := e.db.Exec(`INSERT INTO settings(key, value) VALUES('internet_admin', '1')`); err != nil {
+			t.Fatal(err)
+		}
+		e.api.internetAdmin.Store(true)
+		if e.api.adminFromOutsideAllowed() {
+			t.Errorf("%s: allowed", name)
+		}
+	}
+}
+
+func TestInternetAdminUnsetMode(t *testing.T) {
+	e := newEnv(t, func(c *Config) { c.Connect = nil })
+	w := e.putInternetAdmin(true)
+	wantStatus(t, w, http.StatusConflict)
+	wantError(t, w, apierr.CodeInternetAdminUnavailable)
+}
