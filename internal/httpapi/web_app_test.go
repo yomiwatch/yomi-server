@@ -303,3 +303,19 @@ func TestAppBearerPasswordChangeRequired(t *testing.T) {
 	wantError(t, w, apierr.CodePasswordChangeRequired)
 	wantStatus(t, e.webDo("GET", "/me", nil, withBearer(tok)), http.StatusOK)
 }
+
+// A manager removing another user's app device ends that app's bearer.
+func TestManagerRemovingAppDeviceEndsBearer(t *testing.T) {
+	f := newHouseholdFixture(t)
+	e := f.e
+	tok := e.appToken("uma", userPassword)
+	devs := e.browserDevices(f.uma.ID)
+	if len(devs) != 1 {
+		t.Fatalf("devices = %+v, want the app device", devs)
+	}
+	wantStatus(t, e.webDo("GET", "/me", nil, withBearer(tok)), http.StatusOK)
+	wantStatus(t, e.webDo("DELETE", "/devices/"+itoa(devs[0].id), nil, withCookie(f.cm)), http.StatusNoContent)
+	w := e.webDo("GET", "/me", nil, withBearer(tok))
+	wantStatus(t, w, http.StatusUnauthorized)
+	wantError(t, w, apierr.CodeUserUnauthorized)
+}

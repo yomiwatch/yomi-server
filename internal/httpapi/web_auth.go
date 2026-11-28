@@ -200,6 +200,9 @@ func (a *API) userDevice(ctx context.Context, token string, app bool) (auth.Devi
 // or cookie) is ended first, so a browser or app never keeps two.
 func (a *API) startUserSession(w http.ResponseWriter, r *http.Request, u users.User, kind users.SessionKind, deviceName string) (string, error) {
 	ctx := r.Context()
+	// An app sign-in from a request that carries a browser cookie also ends
+	// that browser session: acceptable, as the cookie only comes with a
+	// browser, and a browser or app never keeps two sessions anyway.
 	if err := a.endUserSession(r); err != nil {
 		return "", err
 	}

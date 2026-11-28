@@ -1089,3 +1089,37 @@ func TestMigrationV16DropsAdmins(t *testing.T) {
 		t.Errorf("created_by_user = %v after its creator was deleted", by)
 	}
 }
+
+func TestMigrationV17AppSessions(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "yomi.db")
+	old := openAt(t, path, 16)
+	for _, s := range []string{
+		`INSERT INTO users(id,username,password_hash,household_id,can_manage,created_at) VALUES(3,'anna','h1',1,0,10)`,
+		`INSERT INTO devices(id,name,token_hash,kind,household_id,user_id) VALUES(11,'Browser','b1','browser',1,3)`,
+		`INSERT INTO devices(id,name,token_hash,kind,household_id,user_id) VALUES(12,'Browser','b2','browser',1,3)`,
+		`INSERT INTO user_sessions(token_hash,user_id,device_id,created_at,last_seen_at,stay_signed_in) VALUES('s1',3,11,5,6,1)`,
+		`INSERT INTO user_sessions(token_hash,user_id,device_id,created_at,last_seen_at,stay_signed_in) VALUES('s2',3,12,7,8,0)`,
+	} {
+		if _, err := old.Exec(s); err != nil {
+			t.Fatalf("%s: %v", s, err)
+		}
+	}
+	old.Close()
+	d, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	var rows string
+	d.QueryRow(`SELECT group_concat(token_hash||':'||app||':'||stay_signed_in||':'||created_at||':'||last_seen_at, ' ')
+		FROM (SELECT * FROM user_sessions ORDER BY id)`).Scan(&rows)
+	if want := "s1:0:1:5:6 s2:0:0:7:8"; rows != want {
+		t.Errorf("sessions = %q, want %q", rows, want)
+	}
+	if _, err := d.Exec(`UPDATE user_sessions SET app = 1 WHERE token_hash = 's2'`); err != nil {
+		t.Errorf("app = 1 refused: %v", err)
+	}
+	if _, err := d.Exec(`UPDATE user_sessions SET app = 2 WHERE token_hash = 's1'`); err == nil {
+		t.Error("app = 2 accepted")
+	}
+}

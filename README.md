@@ -801,7 +801,9 @@ origin is `https://<Host>` over TLS, the custom URL's origin on its host in cust
 and `http://<Host>` otherwise (`X-Forwarded-Proto` is never read). Scheme and host are
 compared without case, and `:80` (http) and `:443` (https) count as no port. Browsers send
 `Origin` with every such request; bearer-token requests without cookies (the TVs) are
-exempt. The user cookie is the only session cookie; the admin API uses it too.
+exempt everywhere else, but not under `/api/v1/web` and `/admin/api`: the iOS app sends
+`Origin: <server origin>` there too. The user cookie is the only session cookie; the admin
+API uses it too.
 
 ### TV API (`/api/v1`, port 8098)
 
@@ -827,7 +829,7 @@ on the home network, where a browser refuses a `Secure` cookie) `yomi_user` (`Ht
 SameSite=Strict; Path=/`, no `Secure`). A request only counts the name of its own scheme; the
 other one means signed out. With `staySignedIn` it
 lasts 30 days, otherwise it is a browser-session cookie that the server forgets after
-12 h without use); the session token is never in a response body. A server administrator
+12 h without use); the session token of a web sign-in is never in a response body. A server administrator
 signs in here too; the same cookie opens the admin API. While a user must still change a
 temporary password (after `yomi-server reset-password`, see
 [Forgot your password?](#forgot-your-password)), the cookie only works for `GET /web/me`,
@@ -855,9 +857,25 @@ with more than one user cookie of its name counts as signed out. On plain http t
 no `__Host-` prefix, so another service on the same IP could plant it; that is an accepted
 tradeoff on the home network.
 
+The iOS app signs in on the same three routes (below) with `"client": "ios"` and
+`"deviceName"`, and gets an app session instead: the answer is `{user, token}` with a
+`yu_…` user token and no cookie. The app sends it as `Authorization: Bearer yu_…` on the web
+API (`/api/v1/web/...`) and on the device routes (`GET /server`, `POST /profiles/{id}/select`,
+`PUT /capabilities`), and then uses the `ys_…` session token like a browser does. An app
+session ends 90 days after its last use (a web session: 30 days with `staySignedIn`, 12 h
+otherwise); it is otherwise like a web session (same `403 password_change_required` rule,
+ended by logout, a password change, `DELETE /web/devices/{id}`, and so on). Each token only
+works through its own transport: an app token never works as a cookie and a web token never
+as a bearer (both count as signed out), and an app token never opens the admin API
+(`401 admin_unauthorized`). The app's device is a browser device named after `deviceName`
+(`iPhone` when empty) and shows in `GET /web/devices`. An app sign-in from a request that
+already has a session (cookie or bearer) ends that session first.
+
 HSTS on the Connect name covers every port of that name: after visiting
 `https://<id>.yomi.direct` the browser no longer uses plain http on that name, so at home use
 the server's IP address for plain http.
+
+In the Token column, `cookie` means the user session: the cookie of a browser, or on `/web/...` routes also the app's `yu_…` bearer token (never on the admin API).
 
 | Request | Token | Purpose |
 |---------|-------|---------|
@@ -867,13 +885,13 @@ the server's IP address for plain http.
 | `GET /server` | device | `{name, version, profiles, url, lanUrl, lockedProfileId}`: the profiles of the TV's household only (see [Households](#households-and-age-limits)), each `{id, name, color, hasPin, maxAge}`; `maxAge` is the profile's age limit (an age of [Age ratings](#age-ratings), 0–18) or `null` (no limit). `url` is the server's web address (the custom URL, or `https://<id>.yomi.direct` with the external port while internet access is on and the server's port otherwise); `lanUrl` is its address on the local network, `https://lan.<id>.yomi.direct:<port>` (with Yomi Connect, once Connect gave the LAN name). Each is `""` when there is none. `lockedProfileId` is the profile the device is locked to (then the only one in `profiles`), `null` when none; a browser of a user with a profile reports that profile |
 | `POST /profiles/{id}/select` `{pin}` | device | → `{sessionToken}` (`ys_…`); at most 5 PIN attempts per minute; every 5 wrong PINs in a row lock the profile on that TV, for 1 minute, then 2, 4 … at most a day (also after a restart; the right PIN or a new PIN resets this, and every lock is a `pin_locked` event). A browser counts for its user instead of its device: all the user's browsers share these limits, and signing out and in again does not reset them. A device locked to another profile answers `403 profile_locked`. A session token unused for 12 hours expires (`401`): choose the profile again |
 | `PUT /capabilities` | device | what the TV can play |
-| `POST /web/login` `{username, password, staySignedIn}` | – | → `{user}` and the cookie; ends the session the request's cookie had. Sign-in, accepting an invitation and using a password link each allow 5 attempts per address per minute (an IPv6 address counts per /64); a successful sign-in does not count. After 10 failed sign-ins for one username from one address within 15 minutes that address is locked out for that username, and after 50 from all addresses together every sign-in for it is, also with the right password, until the 15 minutes have passed (sessions that are already signed in keep working). Unknown usernames lock and answer the same way. **Errors:** `401 invalid_credentials` (also for an unknown username), `429 rate_limited` |
-| `POST /web/logout` | cookie | → `204`; deletes the session and its browser device (also `204` without a valid cookie) |
+| `POST /web/login` `{username, password, staySignedIn, client?, deviceName?}` | – | → `{user}` and the cookie; with `client: "ios"` → `{user, token}` (`yu_…`, no cookie, an app session named after `deviceName`); ends the session the request's cookie had. Sign-in, accepting an invitation and using a password link each allow 5 attempts per address per minute (an IPv6 address counts per /64); a successful sign-in does not count. After 10 failed sign-ins for one username from one address within 15 minutes that address is locked out for that username, and after 50 from all addresses together every sign-in for it is, also with the right password, until the 15 minutes have passed (sessions that are already signed in keep working). Unknown usernames lock and answer the same way. **Errors:** `401 invalid_credentials` (also for an unknown username), `429 rate_limited` |
+| `POST /web/logout` | cookie or app bearer | → `204`; deletes the session and its browser device (also `204` without a valid cookie) |
 | `GET /web/me` | cookie | → `{user, household: {id, name}, profile}`; `user` is `{id, username, householdId, profileId, canManage, createdAt, lastLoginAt, locked, isAdmin, mustChangePassword}` (`isAdmin`: server administrator; `mustChangePassword`: a temporary password must be changed first); `profile` is the user's profile (as in `GET /server`) or `null` for the whole household. **Errors:** `401 user_unauthorized` |
 | `GET /web/invitations/{token}` | – | → `{label, serverName, household, newHouseholdName, profile, invitedBy, expiresAt}`; `household` is `{name}` of an existing household or `null` when `newHouseholdName` is made on acceptance; `profile` `null` for the whole household; `invitedBy` the user who made it (`null` when gone or unknown). At most 30 per address per minute. **Errors:** `410 invitation_invalid`, `429 rate_limited` |
-| `POST /web/invitations/{token}/accept` `{username, password}` | – | → `201 {user}` and the cookie (browser session): makes the account (and the household) and signs in; a refusal leaves the invitation open. **Errors:** `410 invitation_invalid`, `400 invalid_username`, `400 password_too_short` (at least 10), `400 password_too_long`, `409 username_taken`, `429 rate_limited` |
+| `POST /web/invitations/{token}/accept` `{username, password, client?, deviceName?}` | – | → `201 {user}` and the cookie (browser session), or with `client: "ios"` `201 {user, token}` and no cookie (app session): makes the account (and the household) and signs in; a refusal leaves the invitation open. **Errors:** `410 invitation_invalid`, `400 invalid_username`, `400 password_too_short` (at least 10), `400 password_too_long`, `409 username_taken`, `429 rate_limited` |
 | `GET /web/password-links/{token}` | – | → `{username}`. At most 30 per address per minute. **Errors:** `410 password_link_invalid`, `429 rate_limited` |
-| `POST /web/password-links/{token}` `{password}` | – | → `{user}` and the cookie: sets the password, ends all the user's sessions and browser devices (their playback stops), and signs in anew. **Errors:** `410 password_link_invalid`, `400 password_too_short`, `400 password_too_long`, `429 rate_limited` |
+| `POST /web/password-links/{token}` `{password, client?, deviceName?}` | – | → `{user}` and the cookie, or with `client: "ios"` `{user, token}` and no cookie: sets the password, ends all the user's sessions and browser devices (their playback stops), and signs in anew. **Errors:** `410 password_link_invalid`, `400 password_too_short`, `400 password_too_long`, `429 rate_limited` |
 | `GET /web/server` | – | → `{name}`: the server name, for the sign-in page |
 | `PUT /web/me/password` `{currentPassword, newPassword}` | cookie | → `204`; ends the user's other sessions and their browser devices. At most 5 wrong current passwords per user per minute; wrong passwords here and at `POST /web/me/confirm-password` also count in the user's sign-in lockout, all their sessions together: after 10 within 15 minutes the check is refused (also with the right password) and the session that tried is signed out (`429 rate_limited`, the cookie is cleared). **Errors:** `401 invalid_credentials`, `429 rate_limited`, `400 password_too_short` / `password_too_long`, `400 password_unchanged` (the new password equals the current one, so a forced change cannot keep a temporary password) |
 | `POST /web/me/confirm-password` `{password}` | cookie | → `204`: confirms the current browser session with the user's own password for 10 minutes; changes to the household and to TV locks need it. Wrong passwords count toward the same limits as `PUT /web/me/password` (5 per user per minute, and 10 within 15 minutes for all sessions together, after which the session is signed out). **Errors:** `401 invalid_credentials`, `429 rate_limited` |
