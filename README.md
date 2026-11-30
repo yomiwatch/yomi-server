@@ -157,8 +157,9 @@ VAAPI/QSV, [Docker Compose](#installing-with-docker-compose) is the tested route
    sudo install -D -m 0640 -g yomi yomi.env.example /etc/yomi/yomi.env
    ```
 
-5. Edit `/etc/yomi/yomi.env`. Set `YOMI_MEDIA_DIR` to your media folder (default `/srv/media`);
-   the `yomi` user must be able to read it. Libraries must be inside this folder, also after
+5. Edit `/etc/yomi/yomi.env`. Set `YOMI_MEDIA_DIR` to your media folder (default `/srv/media`;
+   make it with `sudo mkdir -p /srv/media` if it does not exist yet); the `yomi` user must be
+   able to read it (`sudo -u yomi ls /srv/media` shows whether it can). Libraries must be inside this folder, also after
    symlinks are followed, so a symlink to another disk does not work. Attach other disks
    there as a bind mount in `/etc/fstab` instead:
 
