@@ -347,3 +347,53 @@ func TestProofSignsWithRegisteredKey(t *testing.T) {
 		t.Fatalf("bad nonce: %v", err)
 	}
 }
+
+func startVPS(t *testing.T, e *testEnv) *Service {
+	t.Helper()
+	s := e.service(Options{VPS: true, DetectLANIP: func() (string, error) {
+		t.Error("DetectLANIP called in VPS mode")
+		return "", errors.New("must not be called")
+	}})
+	if err := s.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestVPSAddressIsPublicOnly(t *testing.T) {
+	e := newEnv(t)
+	s := startVPS(t, e)
+	if got := lastAddress(t, e); got != (protocol.AddressRequest{LANIP: "", Port: 8443, PublicPort: 8443}) {
+		t.Fatalf("last address %+v", got)
+	}
+	if st := s.Status(); st.Address != "public:8443" || st.LastError != "" {
+		t.Fatalf("status %+v", st)
+	}
+}
+
+func TestVPSInternetAlwaysOn(t *testing.T) {
+	e := newEnv(t)
+	s := startVPS(t, e)
+	in := s.Internet()
+	if in.Port != 8443 || !in.LANSupported || !in.Active || in.PublicIP != "203.0.113.7" {
+		t.Fatalf("Internet() = %+v", in)
+	}
+	if err := s.SetInternetPort(t.Context(), 9443); !errors.Is(err, ErrVPSFixed) {
+		t.Fatalf("SetInternetPort: %v", err)
+	}
+	if _, ok := storedInternetPort(t, e); ok {
+		t.Fatal("a setting was stored")
+	}
+}
+
+func TestVPSOldConnect(t *testing.T) {
+	e := newEnv(t)
+	e.fake.mu.Lock()
+	e.fake.addrFail, e.fake.addrCode = 400, protocol.CodeInvalidAddressRequest
+	e.fake.mu.Unlock()
+	s := startVPS(t, e)
+	waitFor(t, "vps_unsupported", func() bool { return s.Status().LastError == ErrCodeVPSUnsupported })
+	if ErrCodeVPSUnsupported != "vps_unsupported" {
+		t.Fatal(ErrCodeVPSUnsupported)
+	}
+}

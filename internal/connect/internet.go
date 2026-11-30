@@ -15,6 +15,10 @@ import (
 // string; missing or "0" means off. The Service owns it.
 const internetSetting = "internet_port"
 
+// ErrVPSFixed: the internet port cannot be changed in VPS mode; the server's
+// own port is the public port.
+var ErrVPSFixed = errors.New("the internet port is fixed on a VPS")
+
 // ErrCodeNoPublicIP is InternetStatus.LastError when Connect saw no public
 // IPv4 address on the request (CGNAT, DS-Lite, …).
 const ErrCodeNoPublicIP = protocol.CodeNoPublicIP
@@ -37,10 +41,15 @@ type InternetStatus struct {
 func (s *Service) Internet() InternetStatus {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return InternetStatus{
+	st := InternetStatus{
 		Port: s.internetPort, Active: s.active, PublicIP: s.publicIP,
 		LANSupported: s.lanSupported, LastError: s.internetErr, PublicCheck: s.publicCheck,
 	}
+	if s.opt.VPS {
+		// Always on, on the server's own port; there is no LAN name.
+		st.Port, st.LANSupported = s.cfg.Port, true
+	}
+	return st
 }
 
 // LANHostname returns lan.<id>.yomi.direct once Connect gave the LAN name
@@ -64,6 +73,9 @@ func (s *Service) validInternetPort(port int) bool {
 // Connect right away. Connect failures are tracked (Internet().LastError /
 // Status()) and retried in the background; only local errors are returned.
 func (s *Service) SetInternetPort(ctx context.Context, port int) error {
+	if s.opt.VPS {
+		return ErrVPSFixed
+	}
 	if !s.validInternetPort(port) {
 		return fmt.Errorf("invalid internet port %d", port)
 	}

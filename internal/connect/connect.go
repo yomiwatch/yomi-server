@@ -51,6 +51,10 @@ type Options struct {
 	RetryMin        time.Duration          // default 5 s
 	RetryMax        time.Duration          // default 10 min
 	Logger          *slog.Logger           // default slog.Default()
+	// VPS: the server has a public address (see DetectHosting). It hands
+	// Connect a public-only address (no LAN address) on its own port, and
+	// internet access is always on.
+	VPS bool
 	// Dial opens the connection of the NAT-loopback check (default: a
 	// net.Dialer with a 5 s timeout).
 	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
@@ -272,6 +276,9 @@ const (
 	ErrCodeAddress    = "address_failed"     // setting the address at Yomi Connect failed
 	ErrCodeLANAddress = "lan_address_failed" // no LAN address could be found to hand over
 	ErrCodeConfig     = "config_failed"      // fetching the configuration (TMDB key) failed
+	// ErrCodeVPSUnsupported: VPS mode, and Yomi Connect (still) refuses a
+	// public-only address; it is too old.
+	ErrCodeVPSUnsupported = "vps_unsupported"
 	// ErrCodeClock: Yomi Connect refused a signed call because this
 	// server's clock is too far off (see ConnectStatus.ClockOffset).
 	ErrCodeClock = "clock_wrong"
@@ -360,6 +367,9 @@ func (s *Service) track(kind, code string, err error) error {
 		var ce *client.Error
 		if errors.As(err, &ce) {
 			e.detail = ce.Code
+		}
+		if kind == kindAddress && s.opt.VPS && ce != nil && ce.Code == protocol.CodeInvalidAddressRequest {
+			e.code = ErrCodeVPSUnsupported
 		}
 		if off, ok := wrongClock(err); ok {
 			e.code, e.clock = ErrCodeClock, off
@@ -598,6 +608,11 @@ func (s *Service) updateAddress(ctx context.Context) error {
 	var req protocol.AddressRequest
 	var addr, key string
 	switch {
+	case s.opt.VPS:
+		// Public address only: Connect reads the IP from the request.
+		req = protocol.AddressRequest{Port: s.cfg.Port, PublicPort: s.cfg.Port}
+		addr = fmt.Sprintf("public:%d", s.cfg.Port)
+		key = addr
 	case s.cfg.CustomURL != "":
 		req = protocol.AddressRequest{CustomURL: s.cfg.CustomURL}
 		addr, key = s.cfg.CustomURL, s.cfg.CustomURL
