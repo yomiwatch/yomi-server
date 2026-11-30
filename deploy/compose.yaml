@@ -32,8 +32,10 @@ services:
       # YOMI_PORT: "8098"
       # Concurrent video transcodes; default 2, use 1 on a Raspberry Pi:
       # YOMI_MAX_TRANSCODES: "1"
-      # NVIDIA only (see runtime below):
+      # NVIDIA only (see runtime below); without CAPABILITIES all there is no
+      # video encoder (NVENC) in the container:
       # NVIDIA_VISIBLE_DEVICES: all
+      # NVIDIA_DRIVER_CAPABILITIES: all
     volumes:
       # Database, keys, certificates and images: back this folder up.
       - ./config:/config
@@ -49,5 +51,5 @@ services:
     # devices:
     #   - /dev/dri:/dev/dri
     # NVIDIA (with the NVIDIA Container Toolkit installed): instead of the
-    # devices above, remove the # here and on NVIDIA_VISIBLE_DEVICES above.
+    # devices above, remove the # here and on the two NVIDIA_ lines above.
     # runtime: nvidia

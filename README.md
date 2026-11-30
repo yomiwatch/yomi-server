@@ -71,7 +71,9 @@ see [Raspberry Pi](#raspberry-pi)). The image `ghcr.io/yomiwatch/yomi-server` is
      more folders go under `/media`, see the commented example);
    - set `PUID` and `PGID` to the numbers `id` prints for a user that can read your media;
    - for an Intel or AMD GPU, enable the `devices` lines (`/dev/dri`); for NVIDIA, the
-     `runtime` and `NVIDIA_VISIBLE_DEVICES` lines.
+     `runtime`, `NVIDIA_VISIBLE_DEVICES` and `NVIDIA_DRIVER_CAPABILITIES` lines (without
+     `NVIDIA_DRIVER_CAPABILITIES: all` the container gets no video encoder and everything is
+     transcoded on the CPU).
 3. Start it: `docker compose up -d`. `config/` and `transcode/` are created next to the file;
    `transcode/` is emptied at every start, so keep it only for Yomi.
 4. Open `http://<ip-of-the-server>:8098/admin/` and continue with [First start](#first-start).
@@ -118,7 +120,7 @@ VAAPI/QSV, [Docker Compose](#installing-with-docker-compose) is the tested route
    the Docker image. Debian and Raspberry Pi OS ship an older ffmpeg.
 
    ```sh
-   sudo apt-get install -y curl
+   sudo apt-get update && sudo apt-get install -y curl ca-certificates
    . /etc/os-release   # ID (debian or ubuntu) and VERSION_CODENAME (bookworm, noble, ...)
    sudo install -d -m 0755 /etc/apt/keyrings
    sudo curl -fsSL https://repo.jellyfin.org/jellyfin_team.gpg.key -o /etc/apt/keyrings/jellyfin.asc
@@ -867,8 +869,11 @@ Publishing a GitHub release builds and pushes the image `ghcr.io/yomiwatch/yomi-
    `:latest` is only moved for releases that are not marked as prerelease. A provenance
    attestation is attached to the image.
 3. When only arm64 fails, the tags still get the amd64 image (Unraid keeps working) and the run
-   ends red with "arm64 image missing". Use *Re-run failed jobs*: arm64 is built again and the
-   tags then point at both architectures.
+   ends red with "arm64 image missing". Use *Re-run failed jobs*: arm64 is built again, from the
+   same yomi-connect and yomi-tv commits as the first attempt, and the tags then point at both
+   architectures. Until then arm64 users (Raspberry Pi, ARM Synology) cannot pull the new
+   version. `:latest` only moves when the release is still GitHub's latest release, so re-running
+   an older release never moves it back. A cancelled run tags nothing.
 4. Separately from the image, the workflow builds `yomi-server_<version>_linux_amd64.tar.gz` and
    `..._linux_arm64.tar.gz` (`deploy/package.sh`, see
    [Installing the Linux binary](#installing-the-linux-binary)) and attaches them and

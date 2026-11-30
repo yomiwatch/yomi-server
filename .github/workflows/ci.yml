@@ -42,6 +42,8 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - run: go test ./...
         working-directory: yomi-server
+      - run: sh .github/release/tag-image_test.sh
+        working-directory: yomi-server
       - run: npm ci && npm test
         working-directory: yomi-server/web/app
       - run: npm ci && npm test
