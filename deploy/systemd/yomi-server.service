@@ -1,0 +1,40 @@
+# Yomi Server as a systemd service. See the README, "Installing the Linux
+# binary". Install as /etc/systemd/system/yomi-server.service, with the
+# settings in /etc/yomi/yomi.env (from yomi.env.example).
+#
+# The hardening below deliberately leaves out device restrictions
+# (PrivateDevices, DevicePolicy, DeviceAllow) and SystemCallFilter, so ffmpeg
+# keeps access to the GPU in /dev/dri for hardware acceleration.
+
+[Unit]
+Description=Yomi media server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=yomi
+Group=yomi
+# Access to /dev/dri (Intel/AMD hardware acceleration) comes from the yomi
+# user's own groups: usermod -aG render,video yomi. Not SupplementaryGroups=,
+# which stops the service on systems without a render group.
+EnvironmentFile=/etc/yomi/yomi.env
+ExecStart=/usr/local/bin/yomi-server
+Restart=on-failure
+RestartSec=5
+
+# /var/lib/yomi: config (database, keys, certificates) and transcode.
+StateDirectory=yomi
+StateDirectoryMode=0700
+# The database holds password hashes and session tokens: owner only.
+UMask=0077
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/yomi
+# Media may live under /home; it is only read.
+ProtectHome=read-only
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
