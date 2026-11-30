@@ -6,7 +6,7 @@
 import { useNavigate } from "@solidjs/router";
 import { createSignal, onMount, Show } from "solid-js";
 import { api, ApiError, toApiError } from "../api/client";
-import type { AddressMode, Settings } from "../api/types";
+import type { AddressMode, Internet, Settings } from "../api/types";
 import { setOnboardingDone } from "../auth";
 import AuthFrame from "../components/AuthFrame";
 import Button from "../components/Button";
@@ -33,6 +33,8 @@ export default function SetupAddress() {
   const [loadError, setLoadError] = createSignal<ApiError>();
   // A choice made before the settings arrived is kept.
   let touched = false;
+  // On a VPS the address is fixed (automatic via Yomi Connect): no choice.
+  const [vps, setVps] = createSignal(false);
 
   const fromEnv = () => settings()?.customUrlSource === "env";
 
@@ -55,7 +57,13 @@ export default function SetupAddress() {
       setLoadError(toApiError(e));
     }
   }
-  onMount(() => void load());
+  onMount(() => {
+    void load();
+    // Best effort: without an answer the usual choices stay.
+    api<Internet>("GET", "/internet")
+      .then((i) => setVps(i.vps === true))
+      .catch(() => {});
+  });
 
   function choose(m: AddressMode) {
     touched = true;
@@ -67,6 +75,10 @@ export default function SetupAddress() {
   const save = createAction((c: AddressChanges) => api<Settings>("PUT", "/settings", c));
 
   async function next() {
+    if (vps()) {
+      navigate("/setup/tv");
+      return;
+    }
     const s = settings();
     const m = mode();
     if (m === "unset") {
@@ -117,14 +129,14 @@ export default function SetupAddress() {
   return (
     <AuthFrame
       step={3}
-      tvStep={mode() !== "unset"}
+      tvStep={vps() || mode() !== "unset"}
       xwide
       title={t("setupAddress.title")}
       intro={t("setupAddress.intro")}
       footer={
         <>
           <Button variant="primary" class="btn-lg auth-footer-end" busy={save.pending()} onClick={() => void next()}>
-            {mode() === "unset" ? t("setupAddress.finish") : t("setupAddress.next")}
+            {!vps() && mode() === "unset" ? t("setupAddress.finish") : t("setupAddress.next")}
           </Button>
           <ErrorText class="auth-footer-error">{otherError()}</ErrorText>
         </>
@@ -148,6 +160,10 @@ export default function SetupAddress() {
             </div>
           )}
         </Show>
+        <Show
+          when={!vps()}
+          fallback={<p class="settings-note">{t("onboarding.address.vps")}</p>}
+        >
         <div class="radio-group" role="radiogroup" aria-label={t("setupAddress.title")}>
           <RadioCard
             name="address"
@@ -197,6 +213,7 @@ export default function SetupAddress() {
             onSelect={() => choose("unset")}
           />
         </div>
+        </Show>
       </form>
     </AuthFrame>
   );

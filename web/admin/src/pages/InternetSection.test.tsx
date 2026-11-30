@@ -30,6 +30,7 @@ const baseInternet: Internet = {
   adminAvailable: false,
   adminEnabled: false,
   adminChangeable: true,
+  vps: false,
 };
 
 const settings: Settings = {
@@ -345,5 +346,14 @@ describe("InternetSection", () => {
     render(() => <App />);
     expect(await screen.findByRole("heading", { name: "Bereikbaar via internet" })).toBeTruthy();
     expect(await screen.findByText(/Stuur in je router externe poort 8098 \(TCP\) door naar 192\.168\.1\.10:8098/)).toBeTruthy();
+  });
+
+  it("shows only the VPS text in VPS mode, without switches", async () => {
+    internet = { ...internet, vps: true, enabled: true, port: 443, adminAvailable: true, adminEnabled: true, adminChangeable: false };
+    await start();
+    expect(await screen.findByText(/This server runs on a VPS: it is always reachable over the internet, and the admin screen is available from outside\. Both are fixed\./)).toBeTruthy();
+    expect(screen.queryByRole("switch")).toBeNull();
+    expect(screen.queryByText("Admin screen from outside")).toBeNull();
+    expect(screen.queryByText("Only from the home network.")).toBeNull();
   });
 });

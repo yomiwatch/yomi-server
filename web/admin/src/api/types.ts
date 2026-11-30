@@ -502,6 +502,8 @@ export interface Internet {
   adminEnabled: boolean;
   /** The switch can be changed from here: only from the home network. */
   adminChangeable: boolean;
+  /** The server runs on a VPS: internet access and the admin screen from outside are fixed on. */
+  vps: boolean;
 }
 
 /** POST /internet/check. */

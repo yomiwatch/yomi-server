@@ -733,6 +733,8 @@
   "internet.unavailable.connect_not_ready": "Yomi Connect isn't ready yet. Try again in a moment.",
   "internet.admin.label": "Admin screen from outside",
   "internet.admin.hint": "Lets anyone who knows the address try to sign in to the admin screen. Use a strong password.",
+  "internet.vps": "This server runs on a VPS: it is always reachable over the internet, and the admin screen is available from outside. Both are fixed.",
+  "onboarding.address.vps": "VPS: automatic via Yomi Connect",
   "internet.admin.lanOnly": "Only from the home network.",
   "internet.admin.needsInternet": "Turn on internet access first to use this.",
   "internet.outside.ok": "Reachable from outside on {publicIp}:{port}.",

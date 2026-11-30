@@ -733,6 +733,8 @@
   "internet.unavailable.connect_not_ready": "Yomi Connect is nog niet klaar. Probeer het zo opnieuw.",
   "internet.admin.label": "Beheer van buitenaf",
   "internet.admin.hint": "Iedereen die het adres kent, kan dan proberen in te loggen op het admin-scherm. Gebruik een sterk wachtwoord.",
+  "internet.vps": "Deze server draait op een VPS: hij is altijd bereikbaar via internet en het beheerscherm is van buitenaf beschikbaar. Beide staan vast.",
+  "onboarding.address.vps": "VPS: automatisch via Yomi Connect",
   "internet.admin.lanOnly": "Alleen vanaf je thuisnetwerk.",
   "internet.admin.needsInternet": "Zet eerst Bereikbaar via internet aan om dit te gebruiken.",
   "internet.outside.ok": "Van buitenaf bereikbaar op {publicIp}:{port}.",

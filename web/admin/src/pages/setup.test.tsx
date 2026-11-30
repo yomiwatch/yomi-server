@@ -253,6 +253,17 @@ function stepTexts(): string[] {
 }
 
 describe("first start: address", () => {
+  it("shows the VPS text instead of the choices and goes on without saving", async () => {
+    persistSettings({ ...freshSettings, addressMode: "connect" });
+    routes["GET /internet"] = () => [200, { vps: true, available: true, enabled: true }];
+    const user = start("/admin/setup/address");
+    expect(await screen.findByText("VPS: automatic via Yomi Connect")).toBeTruthy();
+    expect(screen.queryByRole("radio")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Next: pair a TV" }));
+    await at("/admin/setup/tv");
+    expect(called("PUT", "/settings")).toHaveLength(0);
+  });
+
   it("pre-selects Automatic and goes on to the TV step after saving it", async () => {
     persistSettings();
     const user = start("/admin/setup/address");

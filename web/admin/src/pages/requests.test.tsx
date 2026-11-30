@@ -106,7 +106,7 @@ describe("requests per page load", () => {
 
   for (const [name, path, own] of [
     ["first start, libraries", "/setup/library", ["GET /libraries", "GET /status"]],
-    ["first start, address", "/setup/address", ["GET /settings"]],
+    ["first start, address", "/setup/address", ["GET /internet", "GET /settings"]],
     ["first start, TV", "/setup/tv", ["GET /households", "GET /settings"]],
   ] as [string, string, string[]][]) {
     it(`${name}: every GET once`, async () => {

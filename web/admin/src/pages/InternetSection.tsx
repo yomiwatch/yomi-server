@@ -7,7 +7,8 @@
 // public address yet (publicCheck: it could not confirm this server answers
 // there). Below it, in Connect mode and with an own address, the switch "Admin
 // screen from outside" (PUT /internet/admin): off by itself, and not
-// available while internet access is off.
+// available while internet access is off. On a VPS (vps) both are fixed on:
+// only a line says so, with no switches.
 import { createSignal, For, onMount, Show } from "solid-js";
 import { api, toApiError } from "../api/client";
 import type { Internet, InternetCheck } from "../api/types";
@@ -172,6 +173,10 @@ export default function InternetSection() {
       <Show when={info()} fallback={<Show when={!loadError()}><Spinner size={20} /></Show>}>
         {(i) => (
           <Show
+            when={!i().vps}
+            fallback={<p class="settings-note">{t("internet.vps")}</p>}
+          >
+          <Show
             when={i().available}
             fallback={
               <>
@@ -230,6 +235,7 @@ export default function InternetSection() {
               )}
             </Show>
             {adminSwitch(i())}
+          </Show>
           </Show>
         )}
       </Show>
