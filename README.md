@@ -14,6 +14,7 @@ its own https address with a certificate and pairs TV and server with a code.
 - [Synology](#installing-on-synology): Container Manager on DSM 7.2 or later.
 - [Linux binary](#installing-the-linux-binary): without Docker, as a systemd service on Debian,
   Ubuntu or Raspberry Pi OS.
+- [VPS or seedbox](#hosting-on-a-vps): a rented server in a data center instead of one at home.
 
 On a [Raspberry Pi](#raspberry-pi), Docker Compose and the binary both work (64-bit OS). Whatever
 you choose, give the server a [fixed IP address](#why-a-fixed-ip).
@@ -184,6 +185,74 @@ Logs: `journalctl -u yomi-server -f`. Updating: download the new tarball (step 3
 copy `yomi-server.service` again when the release notes say it changed. Give the server a fixed
 IP address; see [Why a fixed IP](#why-a-fixed-ip).
 
+## Hosting on a VPS
+
+For when you have no server at home: a rented VPS, or a seedbox in a data center with your
+media on it, such as a server set up with [swizzin](https://swizzin.ltd/). You need **root**
+on the machine. Shared seedboxes without root (several customers on one machine) are not
+supported.
+
+Requirements:
+
+- a public IPv4 address (an IPv6-only VPS does not work);
+- the Yomi port (8098, or your `YOMI_PORT`) open for TCP in the provider's firewall (often a
+  separate setting in the provider's control panel, apart from `ufw` on the machine);
+- with Docker, `network_mode: host`, as in the [compose file](#installing-with-docker-compose).
+
+Install Yomi as described in [Installing the Linux binary](#installing-the-linux-binary) or
+[Installing with Docker Compose](#installing-with-docker-compose), but do not open the admin
+screen on `http://<ip>:8098`: from outside, plain http is refused (`403 https_required`), so
+no password crosses the internet in the clear. Yomi notices that the machine has only a
+public address and starts in VPS mode (the log line `hosting` says `mode=vps` and why). Then:
+
+1. The server registers with Yomi Connect by itself and requests a certificate for
+   `<id>.yomi.direct`. This takes a few minutes; the log says *"waiting for the certificate
+   before showing the setup link"*.
+2. Then the log shows the setup link. Find it with:
+
+   ```sh
+   journalctl -u yomi-server | grep "setup link"     # binary
+   docker compose logs | grep "setup link"           # Docker
+   ```
+
+   It looks like `https://<id>.yomi.direct:8098/admin/?setup=<token>`.
+3. Open it in your browser and create the first administrator
+   ([First start](#first-start)). The link works only until that administrator exists; it is
+   secret, never stored, and new at every start of the server. Do not share it.
+
+**What is fixed in VPS mode.** Everyone is outside here, including you, so:
+
+- the address is *Automatic via Yomi Connect* from the first start (you can switch to an
+  [own address](#custom-url) later), and *Reachable over the internet* is on, with the
+  public port equal to `YOMI_PORT`: there is no router and no port forwarding;
+- *Admin screen from outside* is on, because otherwise you would lock yourself out. The
+  protection stays: https only, and sign-in rate limits and lockouts, so use a strong
+  password. Changing either setting gives `409 vps_fixed`;
+- only loopback counts as local. Private, Docker and Tailscale addresses count as outside,
+  because on a VPS they are other containers or machines, and none of them may create the
+  first administrator without the setup link.
+
+**Clouds with NAT** (AWS, GCP, Azure, Oracle) give the machine a private address with the
+public IP in front of it, so Yomi sees a home network. Set `YOMI_HOSTING=public` (in
+`/etc/yomi/yomi.env`, or as an `environment` line in the compose file). The opposite,
+`YOMI_HOSTING=home`, switches VPS mode off, for example for a home machine that is directly
+on the internet. `public` cannot be combined with `YOMI_ADVERTISE_IP`: the server refuses
+to start. With Docker's bridge network Yomi sees a 172.x address and detects nothing, so use
+host networking.
+
+**Does it not work?** Check that the port is open in the
+provider's firewall: Yomi Connect checks from the internet that your server answers, and
+Settings shows why when that fails. If your Yomi Connect is older than this version, the
+status says "Yomi Connect does not support VPS hosting yet" (`vps_unsupported`); wait for an
+update of the pairing service. As a way in without the setup link you can use an SSH tunnel:
+`ssh -L 8098:127.0.0.1:8098 user@vps`, then open `http://127.0.0.1:8098/admin/`. Loopback
+counts as local, so this works without a token.
+
+**Your own domain** instead of `yomi.direct`: put a reverse proxy in front of Yomi and use
+[Custom URL](#custom-url). The server then makes no contact with Yomi Connect, but the
+other VPS rules above hold, and the setup link uses your URL. Serving Yomi under a subpath
+(`https://domain/yomi`) is not supported.
+
 ## Raspberry Pi
 
 A Raspberry Pi 4 or 5 runs Yomi with [Docker Compose](#installing-with-docker-compose) or as
@@ -197,6 +266,8 @@ the default since the Pi 4); a 32-bit OS and the Pi 3 or older are not supported
 - Leave out the `/dev/dri` lines in the compose file: the Pi has no GPU that Yomi uses.
 
 ## Why a fixed IP
+
+On a [VPS](#hosting-on-a-vps) this does not apply: it has a fixed public IP address by itself.
 
 Give the server a fixed IP address, or a DHCP reservation in your router, so its address on
 the home network never changes. With the automatic address (Yomi Connect) the server notices a
@@ -277,7 +348,9 @@ URL's host (the IP address, or a name in `YOMI_ADMIN_HOSTS`).
    dropped this way, because the same error can also mean that the clock is wrong. Check
    the server's clock if the status keeps showing `invalid_signature`.
 3. Open the admin screen in a browser on your home network: `http://<server-ip>:8098/admin/`
-   (for example `http://192.168.1.10:8098/admin/`). On the first start it walks you through these steps:
+   (for example `http://192.168.1.10:8098/admin/`). On a [VPS](#hosting-on-a-vps) open the
+   setup link from the log instead (`journalctl -u yomi-server | grep "setup link"`): the
+   admin screen only answers with it, over https. On the first start it walks you through these steps:
    1. **Account:** give the server a name (the TV shows it) and create the first
       server administrator with a username and a password of at least 10 characters. Below that,
       *Language and region* holds the language of the admin screen (it switches right
@@ -291,7 +364,8 @@ URL's host (the IP address, or a name in `YOMI_ADMIN_HOSTS`).
       inside `/media` to the folder with your files, then *Add and scan*. Add as many
       libraries as you like; the scan continues in the background. *Do this later* skips
       this step.
-   3. **Address:** how TVs reach the server: *Automatic via Yomi Connect* (pre-selected),
+   3. **Address:** (on a VPS this step only shows *VPS: automatic via Yomi Connect*; it is not a
+      choice) how TVs reach the server: *Automatic via Yomi Connect* (pre-selected),
       *Own address* (an https URL behind your own proxy, see [Custom URL](#custom-url)) or
       *Set up later* (then nothing is contacted and TVs cannot pair yet; set it up later
       in *Settings*).
@@ -674,6 +748,7 @@ be checked on the real server:
 |----------|---------|---------|
 | `PUID` / `PGID` | `99` / `100` | Docker only: user and group the server runs as (the binary runs as the systemd `User=`) |
 | `YOMI_ADVERTISE_IP` | automatic | LAN address handed to Yomi Connect (needed with bridge) |
+| `YOMI_HOSTING` | `auto` | `auto`: VPS mode when the machine has only a public IPv4 address, otherwise home; `home`: never VPS mode; `public`: always VPS mode (for NAT clouds); cannot be combined with `YOMI_ADVERTISE_IP`; see [Hosting on a VPS](#hosting-on-a-vps) |
 | `YOMI_CUSTOM_URL` | empty | your own https address behind your own proxy |
 | `YOMI_ADMIN_HOSTS` | empty | extra hostnames for browsers (the admin screen and the web version), such as your own name for the admin screen behind a proxy at home or a Tailscale `ts.net` address, separated by commas; see [Custom URL](#custom-url) |
 | `YOMI_TRUSTED_PROXIES` | empty | reverse proxies (addresses or networks such as `172.18.0.0/16`, separated by commas) whose `X-Forwarded-For` counts; see [Behind a reverse proxy](#behind-a-reverse-proxy) |
@@ -1501,6 +1576,7 @@ Admin API:
 
 | Code | Status | Meaning |
 |------|--------|---------|
+| `vps_fixed` | 409 | the setting cannot be changed in VPS mode: internet access and *Admin screen from outside* are always on (see [Hosting on a VPS](#hosting-on-a-vps)) |
 | `admin_lan_only` | 403 | the admin screen and the admin API only answer local addresses (loopback, private, link-local, 100.64.0.0/10 for Tailscale); the client is outside (see [Ports](#ports)): its address is public, or unknown (`X-Forwarded-For`/`Forwarded` from a proxy not in `YOMI_TRUSTED_PROXIES`, or a trusted proxy without a usable `X-Forwarded-For`), or with an own address the request is on the custom URL's host (through your proxy) |
 | `host_not_allowed` | 403 | unknown `Host` for a browser request: the admin screen, the web app, `/api/v1/web/...` or a request with a user cookie (DNS rebinding protection); use the server's IP address or `YOMI_ADMIN_HOSTS` |
 | `admin_unauthorized` | 401 | not signed in (no valid user cookie) |
