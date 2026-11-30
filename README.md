@@ -198,7 +198,10 @@ Requirements:
 - a public IPv4 address (an IPv6-only VPS does not work);
 - the Yomi port (8098, or your `YOMI_PORT`) open for TCP in the provider's firewall (often a
   separate setting in the provider's control panel, apart from `ufw` on the machine);
-- with Docker, `network_mode: host`, as in the [compose file](#installing-with-docker-compose).
+- with Docker, `network_mode: host`, as in the [compose file](#installing-with-docker-compose);
+- at least 2 GB of memory if films have to be converted from 4K. Converting 4K needs about
+  700 MB for ffmpeg alone; on a 1 GB VPS the kernel stops it, and the admin screen then
+  shows the 4K speed as unknown. Copying films and converting up to 1080p works with 1 GB.
 
 Install Yomi as described in [Installing the Linux binary](#installing-the-linux-binary) or
 [Installing with Docker Compose](#installing-with-docker-compose), but do not open the admin
