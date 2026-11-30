@@ -12,6 +12,7 @@ import AuthFrame from "../components/AuthFrame";
 import Button from "../components/Button";
 import ErrorText from "../components/ErrorText";
 import Field from "../components/Field";
+import Spinner from "../components/Spinner";
 import RadioCard from "../components/RadioCard";
 import { loadSettings } from "../settings";
 import { createAction } from "../forms";
@@ -35,6 +36,8 @@ export default function SetupAddress() {
   let touched = false;
   // On a VPS the address is fixed (automatic via Yomi Connect): no choice.
   const [vps, setVps] = createSignal(false);
+  // Whether /internet has answered (or failed): until then the choices wait.
+  const [vpsKnown, setVpsKnown] = createSignal(false);
 
   const fromEnv = () => settings()?.customUrlSource === "env";
 
@@ -62,7 +65,8 @@ export default function SetupAddress() {
     // Best effort: without an answer the usual choices stay.
     api<Internet>("GET", "/internet")
       .then((i) => setVps(i.vps === true))
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setVpsKnown(true));
   });
 
   function choose(m: AddressMode) {
@@ -75,6 +79,7 @@ export default function SetupAddress() {
   const save = createAction((c: AddressChanges) => api<Settings>("PUT", "/settings", c));
 
   async function next() {
+    if (!vpsKnown()) return;
     if (vps()) {
       navigate("/setup/tv");
       return;
@@ -126,7 +131,10 @@ export default function SetupAddress() {
     return e && e.code !== "invalid_custom_url" ? errorText(e) : undefined;
   };
 
+  // The step waits for /internet (a VPS has no choice to show); a failure
+  // there shows the usual choices.
   return (
+    <Show when={vpsKnown()} fallback={<Spinner size={20} />}>
     <AuthFrame
       step={3}
       tvStep={vps() || mode() !== "unset"}
@@ -216,5 +224,6 @@ export default function SetupAddress() {
         </Show>
       </form>
     </AuthFrame>
+    </Show>
   );
 }

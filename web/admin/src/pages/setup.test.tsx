@@ -253,6 +253,34 @@ function stepTexts(): string[] {
 }
 
 describe("first start: address", () => {
+  it("hides the choices and Next until /internet has answered", async () => {
+    persistSettings({ ...freshSettings, addressMode: "connect" });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    routes["GET /internet"] = async () => {
+      await gate;
+      return [200, { vps: true }];
+    };
+    start("/admin/setup/address");
+    await waitFor(() => expect(called("GET", "/settings").length).toBeGreaterThan(0));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByRole("radio")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Next: pair a TV" })).toBeNull();
+    release();
+    expect(await screen.findByText("VPS: automatic via Yomi Connect")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Next: pair a TV" })).toBeTruthy();
+  });
+
+  it("keeps the choices usable when /internet fails", async () => {
+    persistSettings();
+    routes["GET /internet"] = () => [500, { error: "boom", code: "internal" }];
+    const user = start("/admin/setup/address");
+    expect(await screen.findByRole("radio", { name: /Automatic via Yomi Connect/ })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Next: pair a TV" }));
+    await at("/admin/setup/tv");
+    expect(called("PUT", "/settings")[0].body).toEqual({ addressMode: "connect" });
+  });
+
   it("shows the VPS text instead of the choices and goes on without saving", async () => {
     persistSettings({ ...freshSettings, addressMode: "connect" });
     routes["GET /internet"] = () => [200, { vps: true, available: true, enabled: true }];
