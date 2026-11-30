@@ -11,7 +11,7 @@
   <Project>https://github.com/yomiwatch/yomi-server</Project>
   <Overview>Yomi Server is a media server for the Yomi TV app (Titan OS). Movies and series from your own folders, with metadata from TMDB, pairing via Yomi Connect and hardware acceleration via Intel/AMD (/dev/dri) or NVIDIA.&#xD;
 &#xD;
-Network type: choose Host (the default). In a bridge network the server hands out an internal Docker address (172.x) that the TV cannot reach; then set YOMI_ADVERTISE_IP to the IP address of your Unraid server.&#xD;
+Network type: choose Host (the default). In a bridge network the server hands out an internal Docker address (172.x) that the TV cannot reach; then set YOMI_ADVERTISE_IP to the IP address of your Unraid server. Give your Unraid server a fixed IP address or a DHCP reservation in your router.&#xD;
 &#xD;
 Hardware acceleration (Intel/AMD): keep the /dev/dri device; the container gives the server access to the render group automatically. Without a GPU you can remove the device.&#xD;
 &#xD;

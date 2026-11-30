@@ -1,11 +1,22 @@
 # yomi-server
 
-Yomi's media server (Go, runs as a Docker container, for example on Unraid).
+Yomi's media server (Go).
 The TV app ([yomi-tv](https://github.com/yomiwatch/yomi-tv)) plays movies and series from it;
 the pairing service ([yomi-connect](https://github.com/yomiwatch/yomi-connect)) gives the server
 its own https address with a certificate and pairs TV and server with a code.
 
 - Design: [docs/superpowers/specs/2026-11-21-yomi-design.md](docs/superpowers/specs/2026-11-21-yomi-design.md)
+
+**Choose how to install:**
+
+- [Unraid](#installing-on-unraid): the Docker template, the main platform.
+- [Docker Compose](#installing-with-docker-compose): any Linux server with Docker, amd64 or arm64.
+- [Synology](#installing-on-synology): Container Manager on DSM 7.2 or later.
+- [Linux binary](#installing-the-linux-binary): without Docker, as a systemd service on Debian,
+  Ubuntu or Raspberry Pi OS.
+
+On a [Raspberry Pi](#raspberry-pi), Docker Compose and the binary both work (64-bit OS). Whatever
+you choose, give the server a [fixed IP address](#why-a-fixed-ip).
 
 ## Installing on Unraid
 
@@ -170,161 +181,34 @@ Logs: `journalctl -u yomi-server -f`. Updating: download the new tarball (step 3
 copy `yomi-server.service` again when the release notes say it changed. Give the server a fixed
 IP address; see [Why a fixed IP](#why-a-fixed-ip).
 
-## Development
+## Raspberry Pi
 
-### Building it yourself
+A Raspberry Pi 4 or 5 runs Yomi with [Docker Compose](#installing-with-docker-compose) or as
+[Linux binary](#installing-the-linux-binary). It needs a **64-bit** OS (Raspberry Pi OS 64-bit,
+the default since the Pi 4); a 32-bit OS and the Pi 3 or older are not supported.
 
-`go.mod` uses `replace github.com/yomiwatch/yomi-connect => ../yomi-connect`. So build from the
-folder in which `yomi-server`, `yomi-connect` and `yomi-tv` sit side by side:
+- Playing a file as it is (remux), or converting only its audio, works fine.
+- Converting the video runs on the processor: the Pi 5 has no hardware video encoder and Yomi
+  does not use the Pi 4's. A Pi 5 may just manage one 1080p stream; 4K does not work. Set
+  `YOMI_MAX_TRANSCODES=1`.
+- Leave out the `/dev/dri` lines in the compose file: the Pi has no GPU that Yomi uses.
 
-```sh
-cd ..   # the folder with yomi-server/, yomi-connect/ and yomi-tv/
-docker build -f yomi-server/Dockerfile -t yomi-server \
-  --build-arg VERSION=0.1.0 --build-arg YOMI_TMDB_KEY=<built-in key> .
-```
+## Why a fixed IP
 
-`YOMI_TMDB_KEY` is optional: it is the built-in fallback key (see [TMDB](#tmdb)).
-`Dockerfile.dockerignore` lists the files that stay out of the build context (BuildKit
-reads that file next to the Dockerfile).
+Give the server a fixed IP address, or a DHCP reservation in your router, so its address on
+the home network never changes. With the automatic address (Yomi Connect) the server notices a
+new IP within 5 minutes and passes it on, and TVs follow after that. These do **not** follow a
+new IP:
 
-The Docker build also builds the admin web UI (a Node stage); nothing else is needed.
+- `YOMI_ADVERTISE_IP`, which is fixed by design (in a bridge network you need it);
+- a port forward in your router for [Reachable over the internet](#reachable-over-the-internet):
+  it points at the old address until you change it (the admin screen shows that the server
+  is no longer reachable from outside);
+- bookmarks with the IP address: use the name instead, such as
+  `http://tower.local:8098/admin/` (names without a dot and `.local` always work for the
+  admin screen).
 
-### Running it on a development machine
-
-`compose.yaml` builds the image from the local checkouts for the machine's own platform
-(arm64 on a Mac with Apple silicon) and starts it on port 8098:
-
-```sh
-YOMI_ADVERTISE_IP=$(ipconfig getifaddr en0) docker compose up --build
-```
-
-Open `http://localhost:8098/admin/`. Media comes from `~/Movies` (read-only); set
-`YOMI_MEDIA_DIR` for another folder. `YOMI_ADVERTISE_IP` is the Mac's address on the home
-network: Docker Desktop has no host network, so without it the server only sees its 172.x
-bridge address and a TV cannot pair. Config and transcode files live in the Docker volumes
-`yomi-config` and `yomi-transcode`; `docker compose down -v` starts over with an empty
-server. Docker Desktop passes no GPU through, so everything is transcoded on the CPU.
-
-Without Docker: build the admin web UI first (Node 24), then the server:
-
-```sh
-cd web/admin && npm ci && npm run build && cd ../..   # writes internal/adminui/dist
-go build ./cmd/yomi-server
-```
-
-`go build` also works without Node: the server then embeds a placeholder page that says the UI
-has not been built, and the admin API works as usual. The build overwrites the committed
-placeholder `internal/adminui/dist/index.html`; do not commit that change (`git checkout
-internal/adminui/dist/index.html` restores it). Run the server with the environment variables
-below. ffmpeg and ffprobe (version ≥ 6.1) must then be in the `PATH` or be pointed to with
-`YOMI_FFMPEG` and `YOMI_FFPROBE`.
-
-### Releasing
-
-Publishing a GitHub release builds and pushes the image `ghcr.io/yomiwatch/yomi-server`
-(`.github/workflows/release.yml`):
-
-1. Create a release on GitHub with a tag `vMAJOR.MINOR.PATCH` or `vMAJOR.MINOR.PATCH-suffix`
-   (for example `v0.1.0`, `v0.2.0-rc.1`). Any other tag format fails the run.
-2. The workflow runs `go vet` and `go test ./...`, then builds the image for `linux/amd64` and
-   `linux/arm64`, each natively on its own runner (GitHub's ARM runner for arm64, no
-   emulation), and merges both into one image with the tag `:<version>` (tag without the `v`).
-   `:latest` is only moved for releases that are not marked as prerelease. A provenance
-   attestation is attached to the image.
-3. When only arm64 fails, the tags still get the amd64 image (Unraid keeps working) and the run
-   ends red with "arm64 image missing". Use *Re-run failed jobs*: arm64 is built again and the
-   tags then point at both architectures.
-4. Separately from the image, the workflow builds `yomi-server_<version>_linux_amd64.tar.gz` and
-   `..._linux_arm64.tar.gz` (`deploy/package.sh`, see
-   [Installing the Linux binary](#installing-the-linux-binary)) and attaches them and
-   `SHA256SUMS` to the release. That only works on a published release when GitHub's
-   *immutable releases* setting is **off** for this repository (Settings, General): keep it off.
-
-The build checks out `yomi-server` at the release commit and `yomi-connect` and `yomi-tv` side by
-side with it, at their `main` branch (set the repository variables `CONNECT_REF` and `TV_REF` to
-build against another branch or tag). So a release always builds against the current Connect and
-TV `main`, not against a pinned version.
-
-Settings in the repository (Settings, Secrets and variables, Actions):
-
-- Secret `CONNECT_REPO_TOKEN` (required): a fine-grained personal access token with read-only
-  `Contents` access to `yomiwatch/yomi-connect` and `yomiwatch/yomi-tv` (both are private).
-- Secret `YOMI_TMDB_KEY` (optional): the built-in TMDB key (see [TMDB](#tmdb)).
-
-The first push creates the package as private. Open the package settings on GitHub (the
-`yomi-server` package of the `yomiwatch` account, Package settings, Danger Zone) and change its
-visibility to public. Otherwise Unraid cannot pull it without a `docker login ghcr.io`.
-
-Unraid pulls `:latest` (see `unraid/yomi-server.xml`): after a release, use "Check for updates" and
-"Apply update" on the Docker tab. Prereleases are only available by their own tag.
-
-`.github/workflows/ci.yml` runs the Go and web tests on every push to `main`, with the same
-secret.
-
-### Developing the admin web UI
-
-The admin web UI lives in `web/admin` (Solid + TypeScript + Vite, Node 24). Start a server on
-port 8098 (for example `go run ./cmd/yomi-server` with the environment variables below), then:
-
-```sh
-cd web/admin && npm ci && npm run dev
-```
-
-Vite serves the UI at `http://localhost:5173/admin/` with hot reload and proxies `/admin/api`
-to the server on `127.0.0.1:8098`. Checks:
-
-```sh
-npm run typecheck   # TypeScript
-npm test            # unit tests (Vitest, jsdom)
-npx playwright install chromium   # once: the browser for the end-to-end tests
-npm run e2e         # builds the UI and the web version, then runs the Playwright specs in web/admin/e2e
-```
-
-`npm run e2e` builds the real server (`go build`) with the UI and the web version embedded
-(signing in and out happens on the web version's pages) and starts it with an
-empty database in temporary folders, a tiny test video made by ffmpeg and
-`YOMI_CUSTOM_URL=https://example.org` (so nothing is sent to Yomi Connect or Let's Encrypt).
-`smoke.spec.ts` walks through the first start, signing out and in again through the web
-version's sign-in page, a profile, pairing a TV with a local code, and a second server admin:
-an invitation accepted in the web version (whose new user first sees the admin screen's
-*No access* page), *Server admin* granted on the *Users* page, and signing in as that user
-at `/web/login?next=/admin/` to reach the overview; `a11y.spec.ts` checks the main screens
-and the *No access* page with axe at 1280 and 390 px wide. Both are skipped when `go`, `ffmpeg` or `ffprobe` is missing.
-`npm run e2e -- smoke` runs only the smoke test.
-
-### Developing the web version
-
-The web version lives in `web/app` (Solid + TypeScript + Vite, Node 24) and shares its core
-(API client, translations, playback) with the TV app: it imports `yomi-tv/src/core` through the
-alias `@core`. `yomi-tv` must be a sibling folder of this repository, or set `YOMI_TV_DIR` to
-its location. Start a server on port 8098, then:
-
-```sh
-cd web/app && npm ci && npm run dev
-```
-
-Vite serves the app with hot reload and proxies `/api` to `YOMI_DEV_API` (default
-`http://localhost:8098`). `npm run build` writes to `internal/webapp/dist` (do not commit that
-change: `git checkout internal/webapp/dist/index.html` restores the placeholder); `npm test` and
-`npm run typecheck` check the code.
-
-`npm run e2e` builds the web version and the admin UI and runs the Playwright specs in
-`web/app/e2e` against the real server, started the same way as for the admin UI (see above;
-the web version is opened at `http://localhost:<port>/web/` over plain http, so it gets the plain
-`yomi_user` cookie). `smoke.spec.ts` accepts an invitation into a new household,
-adds profiles, chooses one with a PIN, plays the test video, checks that a reload keeps the
-profile and a new browser asks for the PIN again, and signs out, with any console error or CSP
-violation failing it, and then pairs a TV as a profile-only user (see
-[Pairing from the web version](#pairing-from-the-web-version)); `a11y.spec.ts` checks the main
-pages with axe at 1280 and 390 px wide. Both are skipped when `go`, `ffmpeg` or `ffprobe` is
-missing. `qr.spec.ts` and `connect.spec.ts` are described there too.
-
-For now the web version lives at the server's own address (the one port, under `/web/`; the root `/` redirects there), so it only works
-inside the home network: phones and laptops on the same network open it there (the address is
-in the admin screen's Settings). To reach it from outside the home, see
-[Reachable over the internet](#reachable-over-the-internet).
-
-### Ports
+## Ports
 
 Yomi uses one port, **8098**, for the admin screen (`/admin/`), the web version (`/web/`) and the
 TV API. It speaks plain http on the home network and https for the TVs: the server tells the
@@ -775,17 +659,17 @@ be checked on the real server:
 |------|----------|-----|
 | 8098 | http, and https for the TVs (per connection) | admin web UI `/admin/` and admin API `/admin/api/v1/...` (only on your home network), TV API `/api/v1/...` and the web version `/web/` (`/` redirects there); open from the start |
 
-| Path in the container | Content |
-|-----------------------|---------|
-| `/config`    | database `yomi.db`, server key, certificates, images (with their resized WebP versions) |
-| `/media`     | libraries (read-only); library folders must be inside it |
-| `/transcode` | temporary HLS sessions and subtitles; emptied at every start |
+| Path in the container | Linux binary (`yomi.env.example`) | Content |
+|-----------------------|-----------------------------------|---------|
+| `/config`    | `/var/lib/yomi/config`    | database `yomi.db`, server key, certificates, images (with their resized WebP versions) |
+| `/media`     | `/srv/media`              | libraries (read-only); library folders must be inside it |
+| `/transcode` | `/var/lib/yomi/transcode` | temporary HLS sessions and subtitles; emptied at every start |
 
 ### Environment variables
 
 | Variable | Default | Meaning |
 |----------|---------|---------|
-| `PUID` / `PGID` | `99` / `100` | user and group the server runs as |
+| `PUID` / `PGID` | `99` / `100` | Docker only: user and group the server runs as (the binary runs as the systemd `User=`) |
 | `YOMI_ADVERTISE_IP` | automatic | LAN address handed to Yomi Connect (needed with bridge) |
 | `YOMI_CUSTOM_URL` | empty | your own https address behind your own proxy |
 | `YOMI_ADMIN_HOSTS` | empty | extra hostnames for browsers (the admin screen and the web version), such as your own name for the admin screen behind a proxy at home or a Tailscale `ts.net` address, separated by commas; see [Custom URL](#custom-url) |
@@ -920,6 +804,160 @@ out an expired session and every change still go through the writer). It uses
 `synchronous=NORMAL`: a commit does not wait for the disk, which matters on Unraid's array;
 the trade-off is that a power cut can lose the last few seconds of changes, never the
 database itself.
+
+## Development
+
+### Building it yourself
+
+`go.mod` uses `replace github.com/yomiwatch/yomi-connect => ../yomi-connect`. So build from the
+folder in which `yomi-server`, `yomi-connect` and `yomi-tv` sit side by side:
+
+```sh
+cd ..   # the folder with yomi-server/, yomi-connect/ and yomi-tv/
+docker build -f yomi-server/Dockerfile -t yomi-server \
+  --build-arg VERSION=0.1.0 --build-arg YOMI_TMDB_KEY=<built-in key> .
+```
+
+`YOMI_TMDB_KEY` is optional: it is the built-in fallback key (see [TMDB](#tmdb)).
+`Dockerfile.dockerignore` lists the files that stay out of the build context (BuildKit
+reads that file next to the Dockerfile).
+
+The Docker build also builds the admin web UI (a Node stage); nothing else is needed.
+
+### Running it on a development machine
+
+`compose.yaml` builds the image from the local checkouts for the machine's own platform
+(arm64 on a Mac with Apple silicon) and starts it on port 8098:
+
+```sh
+YOMI_ADVERTISE_IP=$(ipconfig getifaddr en0) docker compose up --build
+```
+
+Open `http://localhost:8098/admin/`. Media comes from `~/Movies` (read-only); set
+`YOMI_MEDIA_DIR` for another folder. `YOMI_ADVERTISE_IP` is the Mac's address on the home
+network: Docker Desktop has no host network, so without it the server only sees its 172.x
+bridge address and a TV cannot pair. Config and transcode files live in the Docker volumes
+`yomi-config` and `yomi-transcode`; `docker compose down -v` starts over with an empty
+server. Docker Desktop passes no GPU through, so everything is transcoded on the CPU.
+
+Without Docker: build the admin web UI first (Node 24), then the server:
+
+```sh
+cd web/admin && npm ci && npm run build && cd ../..   # writes internal/adminui/dist
+go build ./cmd/yomi-server
+```
+
+`go build` also works without Node: the server then embeds a placeholder page that says the UI
+has not been built, and the admin API works as usual. The build overwrites the committed
+placeholder `internal/adminui/dist/index.html`; do not commit that change (`git checkout
+internal/adminui/dist/index.html` restores it). Run the server with the environment variables
+below. ffmpeg and ffprobe (version ≥ 6.1) must then be in the `PATH` or be pointed to with
+`YOMI_FFMPEG` and `YOMI_FFPROBE`.
+
+### Releasing
+
+Publishing a GitHub release builds and pushes the image `ghcr.io/yomiwatch/yomi-server`
+(`.github/workflows/release.yml`):
+
+1. Create a release on GitHub with a tag `vMAJOR.MINOR.PATCH` or `vMAJOR.MINOR.PATCH-suffix`
+   (for example `v0.1.0`, `v0.2.0-rc.1`). Any other tag format fails the run.
+2. The workflow runs `go vet` and `go test ./...`, then builds the image for `linux/amd64` and
+   `linux/arm64`, each natively on its own runner (GitHub's ARM runner for arm64, no
+   emulation), and merges both into one image with the tag `:<version>` (tag without the `v`).
+   `:latest` is only moved for releases that are not marked as prerelease. A provenance
+   attestation is attached to the image.
+3. When only arm64 fails, the tags still get the amd64 image (Unraid keeps working) and the run
+   ends red with "arm64 image missing". Use *Re-run failed jobs*: arm64 is built again and the
+   tags then point at both architectures.
+4. Separately from the image, the workflow builds `yomi-server_<version>_linux_amd64.tar.gz` and
+   `..._linux_arm64.tar.gz` (`deploy/package.sh`, see
+   [Installing the Linux binary](#installing-the-linux-binary)) and attaches them and
+   `SHA256SUMS` to the release. That only works on a published release when GitHub's
+   *immutable releases* setting is **off** for this repository (Settings, General): keep it off.
+
+The build checks out `yomi-server` at the release commit and `yomi-connect` and `yomi-tv` side by
+side with it, at their `main` branch (set the repository variables `CONNECT_REF` and `TV_REF` to
+build against another branch or tag). So a release always builds against the current Connect and
+TV `main`, not against a pinned version.
+
+Settings in the repository (Settings, Secrets and variables, Actions):
+
+- Secret `CONNECT_REPO_TOKEN` (required): a fine-grained personal access token with read-only
+  `Contents` access to `yomiwatch/yomi-connect` and `yomiwatch/yomi-tv` (both are private).
+- Secret `YOMI_TMDB_KEY` (optional): the built-in TMDB key (see [TMDB](#tmdb)).
+
+The first push creates the package as private. Open the package settings on GitHub (the
+`yomi-server` package of the `yomiwatch` account, Package settings, Danger Zone) and change its
+visibility to public. Otherwise Unraid cannot pull it without a `docker login ghcr.io`.
+
+Unraid pulls `:latest` (see `unraid/yomi-server.xml`): after a release, use "Check for updates" and
+"Apply update" on the Docker tab. Prereleases are only available by their own tag.
+
+`.github/workflows/ci.yml` runs the Go and web tests on every push to `main`, with the same
+secret.
+
+### Developing the admin web UI
+
+The admin web UI lives in `web/admin` (Solid + TypeScript + Vite, Node 24). Start a server on
+port 8098 (for example `go run ./cmd/yomi-server` with the environment variables below), then:
+
+```sh
+cd web/admin && npm ci && npm run dev
+```
+
+Vite serves the UI at `http://localhost:5173/admin/` with hot reload and proxies `/admin/api`
+to the server on `127.0.0.1:8098`. Checks:
+
+```sh
+npm run typecheck   # TypeScript
+npm test            # unit tests (Vitest, jsdom)
+npx playwright install chromium   # once: the browser for the end-to-end tests
+npm run e2e         # builds the UI and the web version, then runs the Playwright specs in web/admin/e2e
+```
+
+`npm run e2e` builds the real server (`go build`) with the UI and the web version embedded
+(signing in and out happens on the web version's pages) and starts it with an
+empty database in temporary folders, a tiny test video made by ffmpeg and
+`YOMI_CUSTOM_URL=https://example.org` (so nothing is sent to Yomi Connect or Let's Encrypt).
+`smoke.spec.ts` walks through the first start, signing out and in again through the web
+version's sign-in page, a profile, pairing a TV with a local code, and a second server admin:
+an invitation accepted in the web version (whose new user first sees the admin screen's
+*No access* page), *Server admin* granted on the *Users* page, and signing in as that user
+at `/web/login?next=/admin/` to reach the overview; `a11y.spec.ts` checks the main screens
+and the *No access* page with axe at 1280 and 390 px wide. Both are skipped when `go`, `ffmpeg` or `ffprobe` is missing.
+`npm run e2e -- smoke` runs only the smoke test.
+
+### Developing the web version
+
+The web version lives in `web/app` (Solid + TypeScript + Vite, Node 24) and shares its core
+(API client, translations, playback) with the TV app: it imports `yomi-tv/src/core` through the
+alias `@core`. `yomi-tv` must be a sibling folder of this repository, or set `YOMI_TV_DIR` to
+its location. Start a server on port 8098, then:
+
+```sh
+cd web/app && npm ci && npm run dev
+```
+
+Vite serves the app with hot reload and proxies `/api` to `YOMI_DEV_API` (default
+`http://localhost:8098`). `npm run build` writes to `internal/webapp/dist` (do not commit that
+change: `git checkout internal/webapp/dist/index.html` restores the placeholder); `npm test` and
+`npm run typecheck` check the code.
+
+`npm run e2e` builds the web version and the admin UI and runs the Playwright specs in
+`web/app/e2e` against the real server, started the same way as for the admin UI (see above;
+the web version is opened at `http://localhost:<port>/web/` over plain http, so it gets the plain
+`yomi_user` cookie). `smoke.spec.ts` accepts an invitation into a new household,
+adds profiles, chooses one with a PIN, plays the test video, checks that a reload keeps the
+profile and a new browser asks for the PIN again, and signs out, with any console error or CSP
+violation failing it, and then pairs a TV as a profile-only user (see
+[Pairing from the web version](#pairing-from-the-web-version)); `a11y.spec.ts` checks the main
+pages with axe at 1280 and 390 px wide. Both are skipped when `go`, `ffmpeg` or `ffprobe` is
+missing. `qr.spec.ts` and `connect.spec.ts` are described there too.
+
+For now the web version lives at the server's own address (the one port, under `/web/`; the root `/` redirects there), so it only works
+inside the home network: phones and laptops on the same network open it there (the address is
+in the admin screen's Settings). To reach it from outside the home, see
+[Reachable over the internet](#reachable-over-the-internet).
 
 ## API overview
 
