@@ -368,7 +368,7 @@ func (s *Service) track(kind, code string, err error) error {
 		if errors.As(err, &ce) {
 			e.detail = ce.Code
 		}
-		if kind == kindAddress && s.opt.VPS && ce != nil && ce.Code == protocol.CodeInvalidAddressRequest {
+		if kind == kindAddress && s.opt.VPS && s.cfg.CustomURL == "" && ce != nil && ce.Code == protocol.CodeInvalidAddressRequest {
 			e.code = ErrCodeVPSUnsupported
 		}
 		if off, ok := wrongClock(err); ok {

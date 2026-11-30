@@ -424,3 +424,16 @@ func TestHomeInvalidAddressRequestIsAddressFailed(t *testing.T) {
 		t.Fatalf("LastError %q", got)
 	}
 }
+
+func TestVPSWithCustomURLInvalidAddressIsAddressFailed(t *testing.T) {
+	e := newEnv(t)
+	e.cfg.CustomURL = "https://tv.example.com"
+	e.fake.mu.Lock()
+	e.fake.addrFail, e.fake.addrCode = 400, protocol.CodeInvalidAddressRequest
+	e.fake.mu.Unlock()
+	s := startVPS(t, e)
+	waitFor(t, "an address error", func() bool { return s.Status().LastError != "" })
+	if got := s.Status().LastError; got != ErrCodeAddress {
+		t.Fatalf("LastError %q", got)
+	}
+}
