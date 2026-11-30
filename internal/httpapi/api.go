@@ -284,6 +284,9 @@ type API struct {
 	// internetAdmin is the admin switch (setting internet_admin): the admin
 	// screen may be used from outside. Written under addrMu.
 	internetAdmin atomic.Bool
+	// setupToken is the one-time setup token of VPS mode (setup_token.go):
+	// set while no administrator exists, nil otherwise.
+	setupToken atomic.Pointer[string]
 	// scans holds the stop function of every library being scanned now
 	// (admin scans and loop scans); see claimScan.
 	scans map[int64]context.CancelCauseFunc
@@ -378,6 +381,7 @@ func New(cfg Config) *API {
 	}
 	a.hardwarePending, a.addr = cfg.HardwarePending, ad
 	a.internetAdmin.Store(a.setting(context.Background(), internetAdminKey) == "1")
+	a.initSetupToken(context.Background())
 	a.ratingRefetch = newRatingRefetch(a)
 	a.metadataRefetch = newMetadataRefetch(a)
 	return a

@@ -293,6 +293,7 @@ func (a *API) setup(w http.ResponseWriter, r *http.Request) {
 		a.internal(w, err)
 		return
 	} else if n > 0 {
+		a.endSetupToken(w)
 		writeAlreadySetUp(w)
 		return
 	}
@@ -311,6 +312,7 @@ func (a *API) setup(w http.ResponseWriter, r *http.Request) {
 	}
 	u, err := a.users.CreateFirstAdmin(r.Context(), body.Username, body.Password, household)
 	if errors.Is(err, users.ErrAlreadySetUp) {
+		a.endSetupToken(w)
 		writeAlreadySetUp(w)
 		return
 	}
@@ -318,6 +320,8 @@ func (a *API) setup(w http.ResponseWriter, r *http.Request) {
 		a.webAccountError(w, err)
 		return
 	}
+	// The administrator exists: the setup token has done its work.
+	a.endSetupToken(w)
 	// Only the setup that created the administrator sets the name.
 	if err := a.setSetting(r.Context(), "server_name", name); err != nil {
 		a.internal(w, err)

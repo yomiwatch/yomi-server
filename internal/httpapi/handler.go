@@ -131,12 +131,27 @@ func (a *API) internetOn() bool {
 
 // adminGate answers 403 admin_lan_only to the admin screen and its API
 // (adminPath) from outside (outside), unless the admin switch allows it
-// (adminFromOutsideAllowed).
+// (adminFromOutsideAllowed) or, in VPS mode before setup, the setup token
+// opens the setup page (setupTokenOpens). The setup link itself
+// (?setup=<token>, setupLink) is answered here in VPS mode.
 func (a *API) adminGate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if adminPath(r.URL.Path) && a.outside(r) && !a.adminFromOutsideAllowed() {
-			writeError(w, http.StatusForbidden, apierr.CodeAdminLANOnly, "the admin screen is only available from the home network")
+		if !adminPath(r.URL.Path) {
+			next.ServeHTTP(w, r)
 			return
+		}
+		if a.setupLink(w, r) {
+			return
+		}
+		if a.outside(r) && !a.adminFromOutsideAllowed() {
+			pass, handled := a.setupTokenOpens(w, r)
+			if handled {
+				return
+			}
+			if !pass {
+				writeAdminLANOnly(w)
+				return
+			}
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -147,9 +162,14 @@ func (a *API) adminGate(next http.Handler) http.Handler {
 // it is available (the stored flag alone is not trusted: the mode may
 // have changed while the server was down). In VPS mode always: the only
 // way in is from outside, so the owner would otherwise lock themselves
-// out; https, the sign-in rate limits and lockouts still apply.
+// out; https, the sign-in rate limits and lockouts still apply. Except
+// before setup: then only the setup token opens the setup page
+// (setupTokenOpens), so nobody else creates the first administrator.
 func (a *API) adminFromOutsideAllowed() bool {
-	return a.cfg.VPS || (a.internetAdmin.Load() && a.adminAvailable())
+	if a.cfg.VPS {
+		return !a.setupPending()
+	}
+	return a.internetAdmin.Load() && a.adminAvailable()
 }
 
 // customHost reports whether r is on the custom URL's host while the
