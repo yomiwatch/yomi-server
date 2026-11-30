@@ -203,8 +203,11 @@ func browserPath(p string) bool {
 }
 
 // under reports whether the cleaned p is dir or inside it. The gates look
-// at the cleaned path, as the mux routes it, so dot segments or doubled
-// slashes never sort a request differently from where it ends up.
+// at the cleaned, decoded path, so dot segments or doubled slashes never
+// sort a request differently from where it ends up. That holds only
+// without encoded slashes: the mux does not split a segment at %2F, so a
+// path with escapes (RawPath set) can clean to another place than the
+// one it is routed to (setupAllowedPath refuses those).
 func under(p, dir string) bool {
 	p = path.Clean("/" + p)
 	return p == dir || strings.HasPrefix(p, dir+"/")

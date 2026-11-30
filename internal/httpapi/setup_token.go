@@ -20,8 +20,9 @@ import (
 // over https, the token opens the setup page and nothing else
 // (setupAllowedPath). It travels as the header X-Yomi-Setup or the cookie
 // yomi_setup, which the link sets. A wrong token answers like a missing
-// one (403 admin_lan_only) and costs a hit of setupLimit, the limit of
-// POST /setup, so it cannot be guessed. A successful setup ends it.
+// one (403 admin_lan_only). A wrong header or link costs a hit of
+// setupLimit, the limit of POST /setup; a wrong cookie (from an earlier
+// start) is deleted instead. A successful setup ends the token.
 
 const (
 	setupTokenHeader = "X-Yomi-Setup"
@@ -88,22 +89,17 @@ func (a *API) validSetupToken(tok string) bool {
 	return cur != nil && tok != "" && subtle.ConstantTimeCompare([]byte(tok), []byte(*cur)) == 1
 }
 
-// presentedSetupToken is the token r carries: the header, else the cookie.
-func presentedSetupToken(r *http.Request) string {
-	if t := r.Header.Get(setupTokenHeader); t != "" {
-		return t
-	}
-	if c, err := r.Cookie(setupTokenCookie); err == nil {
-		return c.Value
-	}
-	return ""
-}
-
 // setupAllowedPath reports whether the setup token may open r: the admin
 // screen's files (GET or HEAD under /admin, not under /admin/api) and
 // GET /session, GET /setup, POST /setup and GET /rating-systems of the
-// admin API. The cleaned path is used, as the mux routes it.
+// admin API. A path with escapes that decoding changes (RawPath set, such
+// as %2F) is never allowed: the mux does not split segments at an
+// encoded slash, so x%2F..%2F..%2Fsetup would clean to an allowed path
+// here but be routed to another handler.
 func setupAllowedPath(r *http.Request) bool {
+	if r.URL.RawPath != "" {
+		return false
+	}
 	p := path.Clean("/" + r.URL.Path)
 	get := r.Method == http.MethodGet || r.Method == http.MethodHead
 	const api = "/admin/api/v1"
@@ -120,18 +116,30 @@ func setupAllowedPath(r *http.Request) bool {
 
 // setupTokenOpens reports whether r may pass the admin gate from outside
 // on its setup token (VPS mode before setup, over https or through the
-// custom URL's proxy, on a setupAllowedPath). A request with a wrong
-// token costs a setupLimit hit; once over the limit even the right token
-// answers 429 rate_limited, written here (handled true).
+// custom URL's proxy, on a setupAllowedPath). The header is checked
+// first: a wrong one costs a setupLimit hit, and once over the limit even
+// the right one answers 429 rate_limited, written here (handled true).
+// Without the header the cookie counts; a wrong cookie is deleted.
 func (a *API) setupTokenOpens(w http.ResponseWriter, r *http.Request) (pass, handled bool) {
 	if !a.cfg.VPS || !a.setupPending() || (r.TLS == nil && !a.customHost(r)) || !setupAllowedPath(r) {
 		return false, false
 	}
-	tok := presentedSetupToken(r)
-	if tok == "" {
+	if tok := r.Header.Get(setupTokenHeader); tok != "" {
+		return a.checkSetupToken(w, r, tok)
+	}
+	c, err := r.Cookie(setupTokenCookie)
+	if err != nil || c.Value == "" {
 		return false, false
 	}
-	return a.checkSetupToken(w, r, tok)
+	if a.validSetupToken(c.Value) {
+		return true, false
+	}
+	// A wrong cookie is almost always that of an earlier start (the token
+	// is new at every start): it is deleted and costs no setupLimit hit,
+	// or the page and its files would use up the limit and lock the owner
+	// out of the new link. Guessing through it is no use: 32 random bytes.
+	http.SetCookie(w, setupCookie("", -1))
+	return false, false
 }
 
 // checkSetupToken counts tok against setupLimit (a right one is refunded)

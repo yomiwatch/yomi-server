@@ -114,14 +114,15 @@ func TestSetupTokenWrongCostsLimit(t *testing.T) {
 		withSetupHeader(e.api.SetupToken())).Result(), 200, "")
 }
 
-// A wrong link and a wrong cookie cost a hit as well.
+// A wrong link and a wrong header cost a hit as well (a wrong cookie is
+// cleared instead: TestSetupTokenStaleCookieAfterRestart).
 func TestSetupTokenWrongLinkAndCookieCostLimit(t *testing.T) {
 	e := newEnv(t, withVPS)
 	for i := 0; i < setupLimit; i++ {
 		if i%2 == 0 {
 			wantCode(t, e.outside("GET", "/admin/?setup=wrong", nil), 403, "admin_lan_only")
 		} else {
-			wantCode(t, e.outside("GET", "/admin/", nil, withCookie(&http.Cookie{Name: "yomi_setup", Value: "wrong"})), 403, "admin_lan_only")
+			wantCode(t, e.outside("GET", "/admin/", nil, withSetupHeader("wrong")), 403, "admin_lan_only")
 		}
 	}
 	wantCode(t, e.outside("GET", "/admin/?setup="+url.QueryEscape(e.api.SetupToken()), nil), 429, "rate_limited")
@@ -211,4 +212,47 @@ func TestSetupTokenThroughCustomURLProxy(t *testing.T) {
 	wantError(t, w, "admin_lan_only")
 	w = e.do(e.h, "GET", "/admin/api/v1/setup", nil, append(proxy, withSetupHeader(e.api.SetupToken()))...)
 	wantStatus(t, w, http.StatusOK)
+}
+
+// An encoded slash is not a separator for the mux: a path that only
+// cleans to an allowed one after decoding is routed elsewhere, so the
+// token never opens it.
+func TestSetupTokenNotForEncodedPaths(t *testing.T) {
+	e := newEnv(t, withVPS)
+	tok := withSetupHeader(e.api.SetupToken())
+	for _, p := range []string{
+		"/admin/api/v1/items/x%2F..%2F..%2Fsetup",
+		"/admin/api/v1/items/x%2F..%2F..%2Fsession",
+		"/admin/x%2F..%2Fapi/v1/libraries",
+	} {
+		wantCode(t, e.outside("GET", p, nil, tok), 403, "admin_lan_only")
+	}
+}
+
+// After a restart before setup the browser still has the cookie of the
+// old token. It must not use up the limit: the owner opens the admin
+// screen (the page and its files), then the new link, and gets in.
+func TestSetupTokenStaleCookieAfterRestart(t *testing.T) {
+	e := newEnv(t, withVPS)
+	stale := &http.Cookie{Name: "yomi_setup", Value: e.api.SetupToken()}
+	// The restart: a new API on the same database, with a new token.
+	e.api = New(e.cfg)
+	e.h = e.api.Handler()
+	if e.api.SetupToken() == stale.Value {
+		t.Fatal("the token did not change at the restart")
+	}
+	for i := 0; i < 3*setupLimit; i++ {
+		res := e.outside("GET", "/admin/", nil, withCookie(stale))
+		wantCode(t, res, 403, "admin_lan_only")
+		if c := setupCookieOf(res); c == nil || c.MaxAge >= 0 {
+			t.Fatalf("a stale cookie is not cleared: %q", res.Header.Values("Set-Cookie"))
+		}
+	}
+	res := e.outside("GET", "/admin/?setup="+url.QueryEscape(e.api.SetupToken()), nil, withCookie(stale))
+	if res.StatusCode != http.StatusSeeOther {
+		t.Fatalf("new link: status = %d, want 303", res.StatusCode)
+	}
+	c := setupCookieOf(res)
+	wantCode(t, e.outside("GET", "/admin/api/v1/setup", nil, withCookie(c)), 200, "")
+	wantCode(t, e.outside("POST", "/admin/api/v1/setup", setupBody("secret-password"), withCookie(c)), 201, "")
 }
