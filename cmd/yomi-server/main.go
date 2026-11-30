@@ -87,7 +87,7 @@ func run(cfg config.Config, log *slog.Logger) error {
 	defer stop()
 
 	// Home (behind a router) or VPS (a public address), decided once.
-	hosting := connect.DetectHosting(cfg.Hosting)
+	hosting := connect.DetectHosting(cfg.Hosting, cfg.AdvertiseIP)
 	hostingMode := "home"
 	if hosting.VPS {
 		hostingMode = "vps"

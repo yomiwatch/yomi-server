@@ -237,7 +237,8 @@ public IP in front of it, so Yomi sees a home network. Set `YOMI_HOSTING=public`
 `/etc/yomi/yomi.env`, or as an `environment` line in the compose file). The opposite,
 `YOMI_HOSTING=home`, switches VPS mode off, for example for a home machine that is directly
 on the internet. `public` cannot be combined with `YOMI_ADVERTISE_IP`: the server refuses
-to start. With Docker's bridge network Yomi sees a 172.x address and detects nothing, so use
+to start. With `auto`, a set `YOMI_ADVERTISE_IP` keeps home mode (a server that reaches its
+TVs over WireGuard, a provider's private network or a second network card stays as it was). With Docker's bridge network Yomi sees a 172.x address and detects nothing, so use
 host networking.
 
 **Does it not work?** Check that the port is open in the
@@ -748,7 +749,7 @@ be checked on the real server:
 |----------|---------|---------|
 | `PUID` / `PGID` | `99` / `100` | Docker only: user and group the server runs as (the binary runs as the systemd `User=`) |
 | `YOMI_ADVERTISE_IP` | automatic | LAN address handed to Yomi Connect (needed with bridge) |
-| `YOMI_HOSTING` | `auto` | `auto`: VPS mode when the machine has only a public IPv4 address, otherwise home; `home`: never VPS mode; `public`: always VPS mode (for NAT clouds); cannot be combined with `YOMI_ADVERTISE_IP`; see [Hosting on a VPS](#hosting-on-a-vps) |
+| `YOMI_HOSTING` | `auto` | `auto`: VPS mode when the machine has only a public IPv4 address and `YOMI_ADVERTISE_IP` is not set, otherwise home; `home`: never VPS mode; `public`: always VPS mode (for NAT clouds); cannot be combined with `YOMI_ADVERTISE_IP`; see [Hosting on a VPS](#hosting-on-a-vps) |
 | `YOMI_CUSTOM_URL` | empty | your own https address behind your own proxy |
 | `YOMI_ADMIN_HOSTS` | empty | extra hostnames for browsers (the admin screen and the web version), such as your own name for the admin screen behind a proxy at home or a Tailscale `ts.net` address, separated by commas; see [Custom URL](#custom-url) |
 | `YOMI_TRUSTED_PROXIES` | empty | reverse proxies (addresses or networks such as `172.18.0.0/16`, separated by commas) whose `X-Forwarded-For` counts; see [Behind a reverse proxy](#behind-a-reverse-proxy) |

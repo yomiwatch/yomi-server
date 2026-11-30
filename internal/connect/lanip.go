@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/yomiwatch/yomi-connect/protocol"
+	"github.com/yomiwatch/yomi-server/internal/config"
 )
 
 var dockerBridge = netip.MustParsePrefix("172.17.0.0/16")
@@ -118,10 +119,14 @@ type Hosting struct {
 
 // DetectHosting decides from the setting (config.Hosting: auto, home or
 // public) and, for auto, from the interface with the default route: a
-// public IPv4 address and no private one means a VPS.
-func DetectHosting(setting string) Hosting { return detectHosting(systemLAN, setting) }
+// public IPv4 address and no private one means a VPS. In auto mode an
+// explicit YOMI_ADVERTISE_IP (a WireGuard, provider-private or second-NIC
+// address) keeps home mode, so an existing server never flips to VPS mode.
+func DetectHosting(setting, advertiseIP string) Hosting {
+	return detectHosting(systemLAN, setting, advertiseIP)
+}
 
-func detectHosting(env lanEnv, setting string) Hosting {
+func detectHosting(env lanEnv, setting, advertiseIP string) Hosting {
 	publicIP := func(candidates []string) string {
 		for _, ip := range candidates {
 			if a, err := netip.ParseAddr(ip); err == nil && protocol.PublicIPv4(a) {
@@ -132,10 +137,13 @@ func detectHosting(env lanEnv, setting string) Hosting {
 	}
 	candidates, candErr := defaultCandidates(env)
 	switch setting {
-	case "public":
+	case config.HostingPublic:
 		return Hosting{VPS: true, PublicIP: publicIP(candidates), Reason: "YOMI_HOSTING=public"}
-	case "home":
+	case config.HostingHome:
 		return Hosting{Reason: "YOMI_HOSTING=home"}
+	}
+	if advertiseIP != "" {
+		return Hosting{Reason: "YOMI_ADVERTISE_IP set"}
 	}
 	if candErr != nil {
 		return Hosting{Reason: "detected: no address found"}

@@ -93,6 +93,7 @@ func TestDetectHosting(t *testing.T) {
 	noRoute := errors.New("no default route")
 	cases := []struct {
 		name, def, setting, udp string
+		advertise               string
 		defErr                  error
 		vps                     bool
 		publicIP, reason        string
@@ -105,9 +106,11 @@ func TestDetectHosting(t *testing.T) {
 		{name: "forced home", def: "wan0", setting: "home", reason: "YOMI_HOSTING=home"},
 		{name: "forced public on NAT", def: "nat", setting: "public", vps: true, reason: "YOMI_HOSTING=public"},
 		{name: "no route, udp public", defErr: noRoute, udp: "203.0.113.9", setting: "auto", vps: true, publicIP: "203.0.113.9"},
+		{name: "public only but advertise ip set", def: "wan0", setting: "auto", advertise: "10.8.0.2", reason: "YOMI_ADVERTISE_IP set"},
+		{name: "forced home with advertise ip", def: "wan0", setting: "home", advertise: "10.8.0.2", reason: "YOMI_HOSTING=home"},
 	}
 	for _, c := range cases {
-		got := detectHosting(env(c.def, c.defErr, c.udp), c.setting)
+		got := detectHosting(env(c.def, c.defErr, c.udp), c.setting, c.advertise)
 		if got.VPS != c.vps || got.PublicIP != c.publicIP || (c.reason != "" && got.Reason != c.reason) || got.Reason == "" {
 			t.Errorf("%s: %+v", c.name, got)
 		}
