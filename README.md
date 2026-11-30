@@ -41,6 +41,62 @@ its own https address with a certificate and pairs TV and server with a code.
    host folder as root. `/config` is only re-owned recursively the first time (or after a
    different `PUID`); `/transcode` only at its top level.
 
+Give the Unraid server a fixed IP address; see [Why a fixed IP](#why-a-fixed-ip).
+
+## Installing with Docker Compose
+
+For a Linux server with Docker (amd64, or arm64 such as a Raspberry Pi 4/5 with a 64-bit OS;
+see [Raspberry Pi](#raspberry-pi)). The image `ghcr.io/yomiwatch/yomi-server` is built for both.
+
+1. Make a folder for Yomi and download the compose file into it:
+
+   ```sh
+   mkdir -p ~/yomi && cd ~/yomi
+   curl -fsSLO https://raw.githubusercontent.com/yomiwatch/yomi-server/main/deploy/compose.yaml
+   ```
+
+2. Edit `compose.yaml`:
+   - replace `/path/to/media` with your media folder (it is mounted read-only as `/media`;
+     more folders go under `/media`, see the commented example);
+   - set `PUID` and `PGID` to the numbers `id` prints for a user that can read your media;
+   - for an Intel or AMD GPU, enable the `devices` lines (`/dev/dri`); for NVIDIA, the
+     `runtime` and `NVIDIA_VISIBLE_DEVICES` lines.
+3. Start it: `docker compose up -d`. `config/` and `transcode/` are created next to the file;
+   `transcode/` is emptied at every start, so keep it only for Yomi.
+4. Open `http://<ip-of-the-server>:8098/admin/` and continue with [First start](#first-start).
+
+The network is `host` on purpose: in a bridge network the server only sees an internal
+Docker address (172.x) and the TV cannot pair. If you want bridge anyway, set
+`YOMI_ADVERTISE_IP` to the server's LAN address and publish port 8098. Give the server a
+fixed IP address; see [Why a fixed IP](#why-a-fixed-ip).
+
+Updating: `docker compose pull && docker compose up -d`. Logs: `docker compose logs -f`.
+
+## Installing on Synology
+
+With *Container Manager* (DSM 7.2 or later) and the same compose file.
+
+1. Find your user's numbers: in an SSH session run `id`. The output reads like
+   `uid=1026(jan) gid=100(users)`. Use these as `PUID` and `PGID`, so the server can read
+   your media (often uid 1026 and gid 100).
+2. In *File Station*, make the folder `/docker/yomi` (on `volume1` that is
+   `/volume1/docker/yomi`).
+3. *Container Manager → Project → Create*: name `yomi`, path `/volume1/docker/yomi`, source
+   *Create docker-compose.yml*, and paste [`deploy/compose.yaml`](deploy/compose.yaml). Then:
+   - set the media folder, for example `/volume1/video:/media:ro`;
+   - set `PUID` and `PGID` from step 1;
+   - keep `network_mode: host`;
+   - only on models with an Intel processor (most *Plus* models), enable the `devices` lines
+     for `/dev/dri`. Models with an ARM or Realtek processor have no usable GPU: leave them
+     off.
+4. Finish the wizard; the project starts. Open `http://<ip-of-the-nas>:8098/admin/` and
+   continue with [First start](#first-start).
+
+Give the NAS a fixed IP address; see [Why a fixed IP](#why-a-fixed-ip). Updating: stop the
+project, *Action → Build* (pulls the new image), start it again.
+
+## Development
+
 ### Building it yourself
 
 `go.mod` uses `replace github.com/yomiwatch/yomi-connect => ../yomi-connect`. So build from the

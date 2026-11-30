@@ -1,0 +1,53 @@
+# Yomi Server with Docker Compose (Linux, Synology Container Manager,
+# Raspberry Pi 4/5 with a 64-bit OS). See the README, "Installing with Docker
+# Compose" and "Installing on Synology".
+#
+# This is the file for users: it pulls the published image. The compose.yaml
+# in the root of the repository is for development (it builds from source).
+#
+#   1. Fill in your media folder and PUID/PGID below.
+#   2. docker compose up -d
+#   3. Open http://<ip-of-this-server>:8098/admin/
+#
+# Updating: docker compose pull && docker compose up -d
+name: yomi
+
+services:
+  yomi-server:
+    image: ghcr.io/yomiwatch/yomi-server:latest
+    # Host network: the server must see its own LAN address to hand it to the
+    # TVs. In a bridge network it only sees 172.x; then set YOMI_ADVERTISE_IP.
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      # The user and group the server runs as. It must be able to read your
+      # media: use the numbers that `id` prints for your own user (on
+      # Synology often uid 1026 and gid 100 = users).
+      PUID: "1000"
+      PGID: "100"
+      # LAN address of this server, only needed in a bridge network
+      # (a private IPv4 address such as 192.168.1.10):
+      # YOMI_ADVERTISE_IP: "192.168.1.10"
+      # The one port (admin screen, web version, TV app); default 8098:
+      # YOMI_PORT: "8098"
+      # Concurrent video transcodes; default 2, use 1 on a Raspberry Pi:
+      # YOMI_MAX_TRANSCODES: "1"
+      # NVIDIA only (see runtime below):
+      # NVIDIA_VISIBLE_DEVICES: all
+    volumes:
+      # Database, keys, certificates and images: back this folder up.
+      - ./config:/config
+      # Temporary HLS files; emptied at every start, so only for Yomi.
+      - ./transcode:/transcode
+      # Your movies and series, read-only. Libraries are chosen later in the
+      # admin screen, inside /media.
+      - /path/to/media:/media:ro
+      # More folders go under /media as well:
+      # - /path/to/series:/media/series:ro
+    # Intel or AMD GPU for hardware acceleration. Remove the # on the two lines
+    # below; leave them off on a Raspberry Pi or without a GPU.
+    # devices:
+    #   - /dev/dri:/dev/dri
+    # NVIDIA (with the NVIDIA Container Toolkit installed): instead of the
+    # devices above, remove the # here and on NVIDIA_VISIBLE_DEVICES above.
+    # runtime: nvidia
