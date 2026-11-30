@@ -1,6 +1,7 @@
 package play
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -49,6 +50,10 @@ const (
 	reapInterval = 10 * time.Second
 	readyPoll    = 100 * time.Millisecond
 )
+
+// secondSegmentWait bounds how long WaitReady waits for a second segment
+// once the playlist exists (a var for tests).
+var secondSegmentWait = 3 * time.Second
 
 // ManagerConfig configures a Manager. Zero values get defaults.
 type ManagerConfig struct {
@@ -418,12 +423,18 @@ func (s *Session) Path(name string) (string, bool) {
 // stops before the playlist is there. If ctx ends first it returns
 // ctx.Err() (for example context.DeadlineExceeded): ffmpeg may still be
 // working, so that is not a definite failure.
+//
+// Once the playlist exists it waits up to secondSegmentWait more for a
+// second segment (or the end of the playlist): hls.js reloads a live
+// playlist after its last segment's duration, which with a single segment
+// is exactly when the buffer runs out, so playback would stall there.
 func (s *Session) WaitReady(ctx context.Context) error {
 	playlist := filepath.Join(s.Dir, "index.m3u8")
 	t := time.NewTicker(readyPoll)
 	defer t.Stop()
 	for {
 		if _, err := os.Stat(playlist); err == nil {
+			s.waitSecondSegment(ctx, playlist, t.C)
 			return nil
 		}
 		select {
@@ -438,6 +449,28 @@ func (s *Session) WaitReady(ctx context.Context) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-t.C:
+		}
+	}
+}
+
+// waitSecondSegment returns once playlist lists two segments or has ended,
+// ffmpeg has stopped, ctx is done, or secondSegmentWait has passed.
+func (s *Session) waitSecondSegment(ctx context.Context, playlist string, tick <-chan time.Time) {
+	deadline := time.NewTimer(secondSegmentWait)
+	defer deadline.Stop()
+	for {
+		if b, err := os.ReadFile(playlist); err == nil &&
+			(bytes.Count(b, []byte("#EXTINF")) >= 2 || bytes.Contains(b, []byte("#EXT-X-ENDLIST"))) {
+			return
+		}
+		select {
+		case <-s.done:
+			return
+		case <-ctx.Done():
+			return
+		case <-deadline.C:
+			return
+		case <-tick:
 		}
 	}
 }

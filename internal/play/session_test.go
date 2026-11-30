@@ -22,7 +22,11 @@ func TestMain(m *testing.M) {
 	switch os.Getenv("YOMI_FAKE_FFMPEG") {
 	case "1", "exit":
 		if len(os.Args) > 1 {
-			_ = os.WriteFile(os.Args[len(os.Args)-1], []byte("#EXTM3U\n"), 0o644)
+			playlist := "#EXTM3U\n#EXT-X-ENDLIST\n"
+			if v, ok := os.LookupEnv("YOMI_FAKE_PLAYLIST"); ok {
+				playlist = v
+			}
+			_ = os.WriteFile(os.Args[len(os.Args)-1], []byte(playlist), 0o644)
 		}
 		if os.Getenv("YOMI_FAKE_FFMPEG") == "1" {
 			time.Sleep(time.Hour)
@@ -211,6 +215,81 @@ func TestSessionPath(t *testing.T) {
 			t.Errorf("Path(%q) allowed", name)
 		}
 	}
+}
+
+const oneSegment = "#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:10.417,\nseg0.m4s\n"
+
+// startWithPlaylist starts a fake session whose ffmpeg writes playlist and
+// keeps running, and returns the session and the playlist's path.
+func startWithPlaylist(t *testing.T, playlist string) (*Session, string) {
+	t.Helper()
+	m := fakeManager(t, nil)
+	t.Setenv("YOMI_FAKE_PLAYLIST", playlist)
+	s, err := m.Start(context.Background(), "/m/a.mkv", remuxDecision, 0, hw.Hardware{Kind: "cpu"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s, filepath.Join(s.Dir, "index.m3u8")
+}
+
+// hls.js reloads a live playlist after its last segment's duration; with
+// only one segment that is when the buffer runs out, so playback stalls
+// (a remux of a source with 10 s between keyframes). WaitReady waits for a
+// second segment.
+func TestWaitReadyWaitsForASecondSegment(t *testing.T) {
+	defer setSecondSegmentWait(t, 10*time.Second)()
+	s, path := startWithPlaylist(t, oneSegment)
+	go func() {
+		time.Sleep(400 * time.Millisecond)
+		_ = os.WriteFile(path, []byte(oneSegment+"#EXTINF:10.417,\nseg1.m4s\n"), 0o644)
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	start := time.Now()
+	if err := s.WaitReady(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(start); d < 300*time.Millisecond || d > 5*time.Second {
+		t.Fatalf("WaitReady returned after %v, want right after the second segment (~400 ms)", d)
+	}
+}
+
+// A slow transcode does not hold the start for long: after
+// secondSegmentWait the first segment is enough.
+func TestWaitReadyStopsWaitingForASecondSegment(t *testing.T) {
+	defer setSecondSegmentWait(t, 300*time.Millisecond)()
+	s, _ := startWithPlaylist(t, oneSegment)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	start := time.Now()
+	if err := s.WaitReady(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(start); d < 250*time.Millisecond || d > 5*time.Second {
+		t.Fatalf("WaitReady returned after %v, want after secondSegmentWait (300 ms)", d)
+	}
+}
+
+// A finished playlist (ENDLIST) is ready, also with one segment.
+func TestWaitReadyFinishedPlaylistWithOneSegment(t *testing.T) {
+	defer setSecondSegmentWait(t, 10*time.Second)()
+	s, _ := startWithPlaylist(t, oneSegment+"#EXT-X-ENDLIST\n")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	start := time.Now()
+	if err := s.WaitReady(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Fatalf("WaitReady waited %v for a finished playlist", d)
+	}
+}
+
+func setSecondSegmentWait(t *testing.T, d time.Duration) func() {
+	t.Helper()
+	old := secondSegmentWait
+	secondSegmentWait = d
+	return func() { secondSegmentWait = old }
 }
 
 func TestWaitReadyReportsFailure(t *testing.T) {
