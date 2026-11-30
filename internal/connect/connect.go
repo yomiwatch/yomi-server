@@ -50,7 +50,10 @@ type Options struct {
 	ConfigInterval  time.Duration          // default 24 h
 	RetryMin        time.Duration          // default 5 s
 	RetryMax        time.Duration          // default 10 min
-	Logger          *slog.Logger           // default slog.Default()
+	// CertPollInterval: in VPS mode, how often to look whether the
+	// certificate arrived while the address waits for it (default 2 s).
+	CertPollInterval time.Duration
+	Logger           *slog.Logger // default slog.Default()
 	// VPS: the server has a public address (see DetectHosting). It hands
 	// Connect a public-only address (no LAN address) on its own port, and
 	// internet access is always on.
@@ -94,6 +97,9 @@ type Service struct {
 	cfgOK   bool // TMDB key fetched at least once
 	// addressSet: an address was set at Connect for id (see identityJSON).
 	addressSet bool
+	// certWait: in VPS mode the address is held back until the certificate
+	// is cached (see updateAddress); run sends it as soon as it is.
+	certWait bool
 	// rejected counts signed calls in a row that Connect refused with
 	// invalid_signature; see noteSigned.
 	rejected int
@@ -140,6 +146,9 @@ func NewService(cfg config.Config, db *sql.DB, a *auth.Service, opt Options) *Se
 	}
 	if opt.RetryMax <= 0 {
 		opt.RetryMax = 10 * time.Minute
+	}
+	if opt.CertPollInterval <= 0 {
+		opt.CertPollInterval = 2 * time.Second
 	}
 	if opt.RetryMax < opt.RetryMin {
 		opt.RetryMax = opt.RetryMin
@@ -617,6 +626,18 @@ func (s *Service) updateAddress(ctx context.Context) error {
 		addr, key = s.cfg.CustomURL, s.cfg.CustomURL
 	case s.opt.VPS:
 		// (A custom URL wins above: then Connect is not involved in the address.)
+		// Not before the certificate is cached: Connect checks the name
+		// over TLS right away and caches a failure for minutes. run sends
+		// the address as soon as the certificate is there.
+		if s.ownCertificate(s.Hostname()) == nil {
+			s.mu.Lock()
+			s.certWait = true
+			s.mu.Unlock()
+			return nil
+		}
+		s.mu.Lock()
+		s.certWait = false
+		s.mu.Unlock()
 		// Public address only: Connect reads the IP from the request.
 		req = protocol.AddressRequest{Port: s.cfg.Port, PublicPort: s.cfg.Port}
 		addr = fmt.Sprintf("public:%d", s.cfg.Port)
@@ -669,6 +690,14 @@ func (s *Service) updateAddress(ctx context.Context) error {
 	return nil
 }
 
+// waitingForCertificate reports whether the address is held back until
+// the certificate is cached (VPS mode).
+func (s *Service) waitingForCertificate() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.certWait
+}
+
 func (s *Service) refreshConfig(ctx context.Context) error {
 	cl := s.current()
 	if cl == nil {
@@ -705,6 +734,15 @@ func (s *Service) run(ctx context.Context, synced bool) {
 	cfgT := time.NewTicker(s.opt.ConfigInterval)
 	defer cfgT.Stop()
 
+	// In VPS mode (with Connect's name) the address waits for the
+	// certificate: look for it often, so it goes out right after.
+	var certC <-chan time.Time
+	if s.opt.VPS && s.cfg.CustomURL == "" {
+		certT := time.NewTicker(s.opt.CertPollInterval)
+		defer certT.Stop()
+		certC = certT.C
+	}
+
 	backoff := s.opt.RetryMin
 	retry := time.NewTimer(backoff)
 	defer retry.Stop()
@@ -733,6 +771,13 @@ func (s *Service) run(ctx context.Context, synced bool) {
 				update = s.sync
 			}
 			if err := update(ctx); err != nil && ctx.Err() == nil {
+				s.log.Warn("updating address failed", "err", err)
+			}
+		case <-certC:
+			if !synced || !s.waitingForCertificate() || s.ownCertificate(s.Hostname()) == nil {
+				continue
+			}
+			if err := s.updateAddress(ctx); err != nil && ctx.Err() == nil {
 				s.log.Warn("updating address failed", "err", err)
 			}
 		case <-cfgT.C:

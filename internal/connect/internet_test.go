@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -375,11 +376,57 @@ func startVPS(t *testing.T, e *testEnv) *Service {
 	s := e.service(Options{VPS: true, DetectLANIP: func() (string, error) {
 		t.Error("DetectLANIP called in VPS mode")
 		return "", errors.New("must not be called")
-	}})
+	}, OwnCertificate: haveCertificate})
 	if err := s.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	return s
+}
+
+// haveCertificate: a certificate for the server's name is cached.
+func haveCertificate(string) []byte { return []byte{1} }
+
+// In VPS mode the address goes to Connect only once the certificate is
+// there: Connect checks the name over TLS and caches a failure for minutes.
+// It goes right after the certificate arrives, not at the next 5-minute tick.
+func TestVPSAddressWaitsForCertificate(t *testing.T) {
+	e := newEnv(t)
+	var cert atomic.Bool
+	s := e.service(Options{VPS: true, CertPollInterval: 5 * time.Millisecond, OwnCertificate: func(string) []byte {
+		if cert.Load() {
+			return []byte{1}
+		}
+		return nil
+	}})
+	if err := s.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if got := e.fake.snapshot().addresses; len(got) != 0 {
+		t.Fatalf("address sent before the certificate: %+v", got)
+	}
+	if st := s.Status(); st.LastError != "" || st.Address != "" {
+		t.Fatalf("status while waiting %+v", st)
+	}
+	cert.Store(true)
+	waitFor(t, "address after the certificate", func() bool { return len(e.fake.snapshot().addresses) == 1 })
+	if got := lastAddress(t, e); got != (protocol.AddressRequest{Port: 8443, PublicPort: 8443}) {
+		t.Fatalf("last address %+v", got)
+	}
+	waitFor(t, "active", func() bool { return s.Internet().Active })
+}
+
+// With a custom URL in VPS mode there is no certificate to wait for.
+func TestVPSCustomURLDoesNotWaitForCertificate(t *testing.T) {
+	e := newEnv(t)
+	e.cfg.CustomURL = "https://tv.example.com"
+	s := e.service(Options{VPS: true, OwnCertificate: func(string) []byte { return nil }})
+	if err := s.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := lastAddress(t, e); got != (protocol.AddressRequest{CustomURL: "https://tv.example.com"}) {
+		t.Fatalf("last address %+v", got)
+	}
 }
 
 func TestVPSAddressIsPublicOnly(t *testing.T) {
@@ -427,7 +474,7 @@ func TestVPSOldConnectWarnsOnce(t *testing.T) {
 	e.fake.addrFail, e.fake.addrCode = 400, protocol.CodeInvalidAddressRequest
 	e.fake.mu.Unlock()
 	var logs lockedBuffer
-	s := e.service(Options{VPS: true, Logger: slog.New(slog.NewTextHandler(&logs, nil))})
+	s := e.service(Options{VPS: true, OwnCertificate: haveCertificate, Logger: slog.New(slog.NewTextHandler(&logs, nil))})
 	if err := s.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}

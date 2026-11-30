@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"strings"
 	"time"
@@ -33,40 +34,72 @@ func setupLink(base, token string) string {
 	return base + "/admin/?setup=" + token
 }
 
-// vpsSetupBase is the base address for the setup link and whether it
+// What the setup link waits for (setupState.Wait).
+const (
+	waitCertificate = "certificate" // the certificate for the Yomi Connect name
+	waitReachable   = "reachable"   // Yomi Connect's check that this server answers from the internet
+	waitUnsupported = "unsupported" // Yomi Connect is too old for VPS hosting (vps_unsupported)
+)
+
+// setupState is the base address for the setup link once it works
+// (Ready), or what it still waits for: Wait, with the port and Connect's
+// last check of the public address (PublicCheck; "" when not known) while
+// it waits for that check.
+type setupState struct {
+	Base        string
+	Ready       bool
+	Wait        string
+	Port        int
+	PublicCheck string
+}
+
+// vpsSetupState is the base address for the setup link and whether it
 // works yet: the custom URL (your own proxy provides https), otherwise
 // the Yomi Connect name once the certificate is there and Connect
 // confirmed the name points at this server.
-func vpsSetupBase(customURL, hostname string, port int, st connect.ConnectStatus, in connect.InternetStatus) (string, bool) {
+func vpsSetupState(customURL, hostname string, port int, st connect.ConnectStatus, in connect.InternetStatus) setupState {
 	if customURL != "" {
-		return strings.TrimSuffix(customURL, "/"), true
+		return setupState{Base: strings.TrimSuffix(customURL, "/"), Ready: true}
 	}
-	if hostname == "" || st.CertificateExpiresAt == nil || !in.Active {
-		return "", false
+	switch {
+	case st.LastError == connect.ErrCodeVPSUnsupported:
+		return setupState{Wait: waitUnsupported}
+	case hostname == "" || st.CertificateExpiresAt == nil:
+		return setupState{Wait: waitCertificate}
+	case !in.Active:
+		check := in.PublicCheck
+		if check == "ok" {
+			check = ""
+		}
+		return setupState{Wait: waitReachable, Port: port, PublicCheck: check}
 	}
-	return httpsURL(hostname, port), true
+	return setupState{Base: httpsURL(hostname, port), Ready: true}
 }
 
-// watchSetupLink logs the one-time setup link once the https name works
-// (ready), checking every interval: first, once, that it waits for the
-// certificate, then the link. It stops after logging the link, as soon
-// as there is no token (an administrator exists, or not in VPS mode),
-// or when ctx is cancelled. The token appears in no other log line.
-func watchSetupLink(ctx context.Context, log *slog.Logger, ready func() (base string, ok bool), token func() string, interval time.Duration) {
+// watchSetupLink logs the one-time setup link once the https name works,
+// checking state every interval. Until then it logs what it waits for,
+// once per change: the certificate; Yomi Connect's check that this server
+// answers from the internet (with the port, and the result of that check
+// once known); or an older Yomi Connect that does not support VPS
+// hosting. It stops after logging the link, as soon as there is no token
+// (an administrator exists, or not in VPS mode), or when ctx is
+// cancelled. The token appears in no other log line.
+func watchSetupLink(ctx context.Context, log *slog.Logger, state func() setupState, token func() string, interval time.Duration) {
 	var t *time.Ticker
-	waiting := false
+	var last setupState
 	for {
 		tok := token()
 		if tok == "" {
 			return
 		}
-		if base, ok := ready(); ok {
-			log.Info("setup link (valid until the first administrator exists)", "url", setupLink(base, tok))
+		st := state()
+		if st.Ready {
+			log.Info("setup link (valid until the first administrator exists)", "url", setupLink(st.Base, tok))
 			return
 		}
-		if !waiting {
-			log.Info("waiting for the certificate before showing the setup link")
-			waiting = true
+		if st != last {
+			last = st
+			logSetupWait(log, st)
 		}
 		if t == nil {
 			t = time.NewTicker(interval)
@@ -77,5 +110,23 @@ func watchSetupLink(ctx context.Context, log *slog.Logger, ready func() (base st
 			return
 		case <-t.C:
 		}
+	}
+}
+
+// logSetupWait logs what the setup link waits for.
+func logSetupWait(log *slog.Logger, st setupState) {
+	switch st.Wait {
+	case waitCertificate:
+		log.Info("waiting for the certificate before showing the setup link")
+	case waitReachable:
+		attrs := []any{"port", st.Port}
+		if st.PublicCheck != "" {
+			attrs = append(attrs, "publicCheck", st.PublicCheck,
+				"hint", fmt.Sprintf("open port %d (TCP) in the provider's firewall", st.Port))
+		}
+		log.Info("certificate obtained; waiting for Yomi Connect to reach this server from the internet before showing the setup link", attrs...)
+	case waitUnsupported:
+		log.Warn("Yomi Connect does not support VPS hosting yet; the setup link cannot be shown until it does (or use an SSH tunnel)",
+			"code", connect.ErrCodeVPSUnsupported)
 	}
 }

@@ -266,8 +266,8 @@ func run(cfg config.Config, log *slog.Logger) error {
 
 	if hosting.VPS {
 		bg.Go(func() {
-			watchSetupLink(ctx, log, func() (string, bool) {
-				return vpsSetupBase(api.CustomURL(), addr.Hostname(), cfg.Port, addr.Status(), addr.Internet())
+			watchSetupLink(ctx, log, func() setupState {
+				return vpsSetupState(api.CustomURL(), addr.Hostname(), cfg.Port, addr.Status(), addr.Internet())
 			}, api.SetupToken, setupLinkInterval)
 		})
 	} else if addressMode == httpapi.AddressUnset {

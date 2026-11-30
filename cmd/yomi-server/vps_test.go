@@ -54,19 +54,21 @@ func (b *syncBuffer) String() string {
 }
 
 const (
-	waitingLine = "waiting for the certificate before showing the setup link"
-	linkLine    = "setup link (valid until the first administrator exists)"
+	waitingLine     = "waiting for the certificate before showing the setup link"
+	linkLine        = "setup link (valid until the first administrator exists)"
+	reachLine       = "certificate obtained; waiting for Yomi Connect to reach this server from the internet"
+	unsupportedLine = "Yomi Connect does not support VPS hosting yet"
 )
 
 func TestWatchSetupLinkWaitsForReady(t *testing.T) {
 	var logs syncBuffer
 	log := slog.New(slog.NewJSONHandler(&logs, nil))
 	var calls atomic.Int32
-	ready := func() (string, bool) {
+	ready := func() setupState {
 		if calls.Add(1) < 2 {
-			return "", false
+			return setupState{Wait: waitCertificate}
 		}
-		return "https://abc.yomi.direct:8098", true
+		return setupState{Base: "https://abc.yomi.direct:8098", Ready: true}
 	}
 	done := make(chan struct{})
 	go func() {
@@ -93,7 +95,7 @@ func TestWatchSetupLinkWaitsForReady(t *testing.T) {
 func TestWatchSetupLinkReadyAtOnce(t *testing.T) {
 	var logs syncBuffer
 	log := slog.New(slog.NewJSONHandler(&logs, nil))
-	watchSetupLink(context.Background(), log, func() (string, bool) { return "https://x.example", true },
+	watchSetupLink(context.Background(), log, func() setupState { return setupState{Base: "https://x.example", Ready: true} },
 		func() string { return "T" }, time.Hour)
 	out := logs.String()
 	if strings.Contains(out, waitingLine) {
@@ -110,11 +112,11 @@ func TestWatchSetupLinkStopsWithoutToken(t *testing.T) {
 	var tok atomic.Value
 	tok.Store("T")
 	var calls atomic.Int32
-	ready := func() (string, bool) {
+	ready := func() setupState {
 		if calls.Add(1) == 3 {
 			tok.Store("") // the first administrator was created meanwhile
 		}
-		return "", false
+		return setupState{Wait: waitCertificate}
 	}
 	done := make(chan struct{})
 	go func() {
@@ -138,7 +140,7 @@ func TestWatchSetupLinkStopsWithoutToken(t *testing.T) {
 func TestWatchSetupLinkNoTokenLogsNothing(t *testing.T) {
 	var logs syncBuffer
 	log := slog.New(slog.NewJSONHandler(&logs, nil))
-	watchSetupLink(context.Background(), log, func() (string, bool) { return "https://x.example", true },
+	watchSetupLink(context.Background(), log, func() setupState { return setupState{Base: "https://x.example", Ready: true} },
 		func() string { return "" }, time.Hour)
 	if out := logs.String(); out != "" {
 		t.Errorf("logged without a token:\n%s", out)
@@ -151,7 +153,7 @@ func TestWatchSetupLinkStopsWithContext(t *testing.T) {
 	log := slog.New(slog.NewJSONHandler(&logs, nil))
 	done := make(chan struct{})
 	go func() {
-		watchSetupLink(ctx, log, func() (string, bool) { return "", false }, func() string { return "T" }, time.Hour)
+		watchSetupLink(ctx, log, func() setupState { return setupState{Wait: waitCertificate} }, func() string { return "T" }, time.Hour)
 		close(done)
 	}()
 	cancel()
@@ -165,7 +167,7 @@ func TestWatchSetupLinkStopsWithContext(t *testing.T) {
 	}
 }
 
-func TestVPSSetupBase(t *testing.T) {
+func TestVPSSetupState(t *testing.T) {
 	exp := time.Now().Add(time.Hour)
 	cert := connect.ConnectStatus{CertificateExpiresAt: &exp}
 	active := connect.InternetStatus{Active: true}
@@ -175,19 +177,58 @@ func TestVPSSetupBase(t *testing.T) {
 		hostname  string
 		st        connect.ConnectStatus
 		in        connect.InternetStatus
-		want      string
-		ok        bool
+		want      setupState
 	}{
-		{"custom URL", "https://yomi.example.com/", "", connect.ConnectStatus{}, connect.InternetStatus{}, "https://yomi.example.com", true},
-		{"no certificate", "", "abc.yomi.direct", connect.ConnectStatus{}, active, "", false},
-		{"name not active", "", "abc.yomi.direct", cert, connect.InternetStatus{}, "", false},
-		{"no name", "", "", cert, active, "", false},
-		{"ready", "", "abc.yomi.direct", cert, active, "https://abc.yomi.direct:8098", true},
+		{"custom URL", "https://yomi.example.com/", "", connect.ConnectStatus{}, connect.InternetStatus{}, setupState{Base: "https://yomi.example.com", Ready: true}},
+		{"no certificate", "", "abc.yomi.direct", connect.ConnectStatus{}, active, setupState{Wait: waitCertificate}},
+		{"name not active", "", "abc.yomi.direct", cert, connect.InternetStatus{}, setupState{Wait: waitReachable, Port: 8098}},
+		{"name not active, check failed", "", "abc.yomi.direct", cert, connect.InternetStatus{PublicCheck: "timeout"}, setupState{Wait: waitReachable, Port: 8098, PublicCheck: "timeout"}},
+		{"no name", "", "", cert, active, setupState{Wait: waitCertificate}},
+		{"old Connect", "", "abc.yomi.direct", connect.ConnectStatus{LastError: connect.ErrCodeVPSUnsupported}, connect.InternetStatus{}, setupState{Wait: waitUnsupported}},
+		{"ready", "", "abc.yomi.direct", cert, active, setupState{Base: "https://abc.yomi.direct:8098", Ready: true}},
 	}
 	for _, c := range cases {
-		got, ok := vpsSetupBase(c.customURL, c.hostname, 8098, c.st, c.in)
-		if got != c.want || ok != c.ok {
-			t.Errorf("%s: got %q, %v; want %q, %v", c.name, got, ok, c.want, c.ok)
+		if got := vpsSetupState(c.customURL, c.hostname, 8098, c.st, c.in); got != c.want {
+			t.Errorf("%s: got %+v; want %+v", c.name, got, c.want)
 		}
+	}
+}
+
+// Each waiting state is logged once, when it starts; a new result of
+// Connect's check is logged again, with the hint about the firewall.
+func TestWatchSetupLinkLogsEachStateOnce(t *testing.T) {
+	var logs syncBuffer
+	log := slog.New(slog.NewJSONHandler(&logs, nil))
+	states := []setupState{
+		{Wait: waitCertificate},
+		{Wait: waitCertificate},
+		{Wait: waitReachable, Port: 8098},
+		{Wait: waitReachable, Port: 8098, PublicCheck: "timeout"},
+		{Wait: waitReachable, Port: 8098, PublicCheck: "timeout"},
+		{Wait: waitUnsupported},
+		{Wait: waitUnsupported},
+		{Base: "https://abc.yomi.direct:8098", Ready: true},
+	}
+	var calls atomic.Int32
+	ready := func() setupState { return states[min(int(calls.Add(1))-1, len(states)-1)] }
+	watchSetupLink(context.Background(), log, ready, func() string { return "T" }, time.Millisecond)
+	out := logs.String()
+	for _, c := range []struct {
+		line string
+		n    int
+	}{
+		{waitingLine, 1},
+		{reachLine, 2},
+		{`"publicCheck":"timeout"`, 1},
+		{"firewall", 1},
+		{unsupportedLine, 1},
+		{linkLine, 1},
+	} {
+		if got := strings.Count(out, c.line); got != c.n {
+			t.Errorf("%q %d times, want %d:\n%s", c.line, got, c.n, out)
+		}
+	}
+	if !strings.Contains(out, `"port":8098`) {
+		t.Errorf("no port in the reachability line:\n%s", out)
 	}
 }

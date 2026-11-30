@@ -206,8 +206,12 @@ no password crosses the internet in the clear. Yomi notices that the machine has
 public address and starts in VPS mode (the log line `hosting` says `mode=vps` and why). Then:
 
 1. The server registers with Yomi Connect by itself and requests a certificate for
-   `<id>.yomi.direct`. This takes a few minutes; the log says *"waiting for the certificate
-   before showing the setup link"*.
+   `<id>.yomi.direct`. That usually takes a minute or two; the log says *"waiting for the
+   certificate before showing the setup link"*. Right after the certificate arrives, the
+   server hands Yomi Connect its address, and Connect checks from the internet that the
+   server answers on its port; meanwhile the log says *"certificate obtained; waiting for
+   Yomi Connect to reach this server from the internet"*, with the port and, once known, the
+   result of that check (`publicCheck`, such as `timeout` or `refused`).
 2. Then the log shows the setup link. Find it with:
 
    ```sh
@@ -245,11 +249,13 @@ to start. With `auto`, a set `YOMI_ADVERTISE_IP` keeps home mode (a server that 
 TVs over WireGuard, a provider's private network or a second network card stays as it was). With Docker's bridge network Yomi sees a 172.x address and detects nothing, so use
 host networking.
 
-**Does it not work?** Check that the port is open in the
-provider's firewall: Yomi Connect checks from the internet that your server answers, and
-Settings shows why when that fails. If your Yomi Connect is older than this version, the
-status says "Yomi Connect does not support VPS hosting yet" (`vps_unsupported`); wait for an
-update of the pairing service. As a way in without the setup link you can use an SSH tunnel:
+**Does it not work?** Look at the log lines above: the admin screen cannot be opened before
+the setup link appears. When the log keeps saying *"waiting for Yomi Connect to reach this
+server from the internet"* with `publicCheck` `timeout` or `refused`, the port is closed:
+open it in the provider's firewall (Yomi Connect then checks again within about ten
+minutes). If your Yomi Connect is older than this version, the log says "Yomi Connect does
+not support VPS hosting yet" (`vps_unsupported`), and so does the admin screen later; wait
+for an update of the pairing service. As a way in without the setup link you can use an SSH tunnel:
 `ssh -L 8098:127.0.0.1:8098 user@vps`, then open `http://127.0.0.1:8098/admin/`. Loopback
 counts as local, so this works without a token.
 
