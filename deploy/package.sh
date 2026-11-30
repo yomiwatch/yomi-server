@@ -1,0 +1,59 @@
+#!/bin/sh
+# Builds the release tarball for the Linux binary:
+#
+#   deploy/package.sh <version> <amd64|arm64> <outdir>
+#
+# Run from the yomi-server folder, with yomi-connect and yomi-tv next to it
+# (as for the Docker build). Needs Go and Node 24. Writes
+# <outdir>/yomi-server_<version>_linux_<arch>.tar.gz with one folder holding
+# yomi-server (admin UI and web version embedded), yomi-server.service,
+# yomi.env.example and README.txt. The built UIs are removed again
+# afterwards, so the working tree keeps its placeholders.
+# YOMI_TMDB_KEY, when set, becomes the built-in TMDB key (as in the Dockerfile).
+set -eu
+
+if [ "$#" -ne 3 ]; then
+	echo "usage: deploy/package.sh <version> <amd64|arm64> <outdir>" >&2
+	exit 2
+fi
+version="$1" arch="$2" outdir="$3"
+case "$arch" in
+	amd64 | arm64) ;;
+	*)
+		echo "arch must be amd64 or arm64 (got $arch)" >&2
+		exit 2
+		;;
+esac
+if [ ! -f go.mod ] || [ ! -f deploy/systemd/yomi-server.service ]; then
+	echo "run from the yomi-server folder" >&2
+	exit 2
+fi
+
+name="yomi-server_${version}_linux_${arch}"
+work="$(mktemp -d)"
+restore() {
+	# Back to the committed placeholders; the built files are git-ignored.
+	git checkout -- internal/adminui/dist/index.html internal/webapp/dist/index.html
+	git clean -fdqX -- internal/adminui/dist internal/webapp/dist
+	rm -rf "$work"
+}
+trap restore EXIT
+
+(cd web/admin && npm ci && npm run build)
+(cd web/app && npm ci && npm run build)
+
+mkdir -p "$work/$name"
+CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath \
+	-ldflags "-s -w -X main.version=${version} -X main.builtinTMDBKey=${YOMI_TMDB_KEY:-}" \
+	-o "$work/$name/yomi-server" ./cmd/yomi-server
+cp deploy/systemd/yomi-server.service deploy/systemd/yomi.env.example "$work/$name/"
+cat >"$work/$name/README.txt" <<EOF
+Yomi Server ${version} for Linux (${arch}).
+Installation, updating and settings:
+https://github.com/yomiwatch/yomi-server#installing-the-linux-binary
+EOF
+
+mkdir -p "$outdir"
+outdir="$(cd "$outdir" && pwd)"
+tar -C "$work" -czf "$outdir/$name.tar.gz" "$name"
+echo "$outdir/$name.tar.gz"

@@ -197,3 +197,69 @@ jobs:
             echo "::error::arm64 image missing (amd64 is tagged); re-run failed jobs"
             exit 1
           fi
+
+  # The Linux binary (deploy/package.sh), independent of the image: a failure
+  # here never holds back the image tags. Cross-compiled, so one runner type.
+  tarball:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # attach the tarball to the release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: yomi-server
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: yomiwatch/yomi-connect
+          ref: ${{ vars.CONNECT_REF || 'main' }}
+          path: yomi-connect
+          token: ${{ secrets.CONNECT_REPO_TOKEN }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: yomiwatch/yomi-tv
+          ref: ${{ vars.TV_REF || 'main' }}
+          path: yomi-tv
+          token: ${{ secrets.CONNECT_REPO_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: yomi-server/go.mod
+          cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: Build the tarball
+        working-directory: yomi-server
+        env:
+          YOMI_TMDB_KEY: ${{ secrets.YOMI_TMDB_KEY }}
+          ARCH: ${{ matrix.arch }}
+        run: deploy/package.sh "${TAG#v}" "$ARCH" dist
+      - name: Attach it to the release
+        working-directory: yomi-server
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" dist/*.tar.gz --clobber --repo "$GITHUB_REPOSITORY"
+
+  checksums:
+    needs: tarball
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # attach SHA256SUMS to the release
+    steps:
+      - name: Write and attach SHA256SUMS
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir dist && cd dist
+          gh release download "$TAG" --pattern '*.tar.gz' --repo "$GITHUB_REPOSITORY"
+          sha256sum -- *.tar.gz > SHA256SUMS
+          cat SHA256SUMS
+          gh release upload "$TAG" SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
