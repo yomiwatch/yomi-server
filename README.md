@@ -95,9 +95,19 @@ Publishing a GitHub release builds and pushes the image `ghcr.io/yomiwatch/yomi-
 
 1. Create a release on GitHub with a tag `vMAJOR.MINOR.PATCH` or `vMAJOR.MINOR.PATCH-suffix`
    (for example `v0.1.0`, `v0.2.0-rc.1`). Any other tag format fails the run.
-2. The workflow runs `go vet` and `go test ./...`, builds the image for `linux/amd64` and pushes
-   `:<version>` (tag without the `v`). `:latest` is only moved for releases that are not marked
-   as prerelease. A provenance attestation is attached to the image.
+2. The workflow runs `go vet` and `go test ./...`, then builds the image for `linux/amd64` and
+   `linux/arm64`, each natively on its own runner (GitHub's ARM runner for arm64, no
+   emulation), and merges both into one image with the tag `:<version>` (tag without the `v`).
+   `:latest` is only moved for releases that are not marked as prerelease. A provenance
+   attestation is attached to the image.
+3. When only arm64 fails, the tags still get the amd64 image (Unraid keeps working) and the run
+   ends red with "arm64 image missing". Use *Re-run failed jobs*: arm64 is built again and the
+   tags then point at both architectures.
+4. Separately from the image, the workflow builds `yomi-server_<version>_linux_amd64.tar.gz` and
+   `..._linux_arm64.tar.gz` (`deploy/package.sh`, see
+   [Installing the Linux binary](#installing-the-linux-binary)) and attaches them and
+   `SHA256SUMS` to the release. That only works on a published release when GitHub's
+   *immutable releases* setting is **off** for this repository (Settings, General): keep it off.
 
 The build checks out `yomi-server` at the release commit and `yomi-connect` and `yomi-tv` side by
 side with it, at their `main` branch (set the repository variables `CONNECT_REF` and `TV_REF` to

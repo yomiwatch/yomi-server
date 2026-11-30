@@ -4,10 +4,15 @@ name: Release
 # ghcr.io/yomiwatch/yomi-server (the image the Unraid template pulls):
 #   :<version>  for every release (tag v1.2.3 -> 1.2.3)
 #   :latest     only for releases that are not marked as prerelease
-# The image is built for linux/amd64 only (Unraid). The Dockerfile cross-
-# compiles the UI and Go stages, but the last stage installs jellyfin-ffmpeg
-# with apt, which would run under QEMU emulation on arm64 (slow); add
-# linux/arm64 to "platforms" with docker/setup-qemu-action if it is needed.
+# The image is built for linux/amd64 and linux/arm64, each natively on its
+# own runner (no QEMU), pushed by digest and merged into one manifest list
+# by the merge job. amd64 is what Unraid needs: when only arm64 fails, the
+# tags still get amd64 and the run ends red; "Re-run failed jobs" then
+# builds arm64 again and the merge sets the tags for both architectures.
+#
+# The tarball jobs build yomi-server_<version>_linux_<arch>.tar.gz
+# (deploy/package.sh) and attach them and SHA256SUMS to the release. That
+# needs GitHub's "immutable releases" to stay off for this repository.
 #
 # Settings (see README, "Releasing"):
 #   secret CONNECT_REPO_TOKEN  fine-grained PAT, read-only "Contents" on
@@ -66,12 +71,18 @@ jobs:
 
   image:
     needs: test
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
       packages: write # push to ghcr.io
-      id-token: write # build provenance attestation
-      attestations: write
     steps:
       # The Docker build context is the folder above yomi-server: the three
       # repositories side by side (go.mod: replace => ../yomi-connect; the web
@@ -101,38 +112,88 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-      - name: Image tags
-        id: tags
-        env:
-          PRERELEASE: ${{ github.event.release.prerelease }}
-        run: |
-          version="${TAG#v}"
-          {
-            echo "version=$version"
-            echo "tags<<EOF"
-            echo "$IMAGE:$version"
-            [ "$PRERELEASE" = "true" ] || echo "$IMAGE:latest"
-            echo "EOF"
-          } >> "$GITHUB_OUTPUT"
+      - name: Version
+        id: version
+        run: echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+      # Pushed by digest only; the merge job puts the tags on the manifest list.
       - name: Build and push
         id: push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: yomi-server/Dockerfile
-          platforms: linux/amd64
-          push: true
-          tags: ${{ steps.tags.outputs.tags }}
+          platforms: linux/${{ matrix.arch }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           build-args: |
-            VERSION=${{ steps.tags.outputs.version }}
+            VERSION=${{ steps.version.outputs.version }}
             YOMI_TMDB_KEY=${{ secrets.YOMI_TMDB_KEY }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            org.opencontainers.image.version=${{ steps.tags.outputs.version }}
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
             org.opencontainers.image.revision=${{ github.sha }}
+      - name: Store the digest
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          mkdir -p digests
+          printf '%s\n' "$DIGEST" > "digests/${{ matrix.arch }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digest-${{ matrix.arch }}
+          path: digests/${{ matrix.arch }}
+          if-no-files-found: error
+          retention-days: 7
+
+  # Runs when the tests passed, also when one architecture failed: amd64 is
+  # required (Unraid), arm64 is added when it is there.
+  merge:
+    needs: [test, image]
+    if: always() && needs.test.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # tag the manifest list
+      id-token: write # build provenance attestation
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: digest-*
+          path: digests
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Tag the manifest list
+        id: merge
+        env:
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          if [ ! -s digests/amd64 ]; then
+            echo "::error::amd64 image missing; nothing is tagged"
+            exit 1
+          fi
+          version="${TAG#v}"
+          set -- --tag "$IMAGE:$version"
+          [ "$PRERELEASE" = "true" ] || set -- "$@" --tag "$IMAGE:latest"
+          for arch in amd64 arm64; do
+            [ -s "digests/$arch" ] && set -- "$@" "$IMAGE@$(cat "digests/$arch")"
+          done
+          docker buildx imagetools create "$@"
+          digest="$(docker buildx imagetools inspect "$IMAGE:$version" --format '{{json .Manifest}}' | jq -r .digest)"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
       - name: Attest build provenance
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         with:
           subject-name: ${{ env.IMAGE }}
-          subject-digest: ${{ steps.push.outputs.digest }}
+          subject-digest: ${{ steps.merge.outputs.digest }}
           push-to-registry: true
+      - name: Require arm64
+        run: |
+          if [ ! -s digests/arm64 ]; then
+            echo "::error::arm64 image missing (amd64 is tagged); re-run failed jobs"
+            exit 1
+          fi
