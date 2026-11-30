@@ -690,14 +690,20 @@ func (a *API) stream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", ct)
+	modTime := fi.ModTime()
 	if ct == streamTypes[".m3u8"] {
 		w.Header().Set("Cache-Control", "no-cache")
+		// No Last-Modified, so never a 304: ffmpeg often adds segments
+		// within the second of the first fetch, and Last-Modified has
+		// one-second precision, so the player would keep a stale playlist
+		// and stall at its end.
+		modTime = time.Time{}
 	} else {
 		// Segments and init: never from a cache, or the client measures a
 		// cache hit as throughput (part 5). Back-seeks download again.
 		w.Header().Set("Cache-Control", "no-store")
 	}
-	http.ServeContent(w, r, "", fi.ModTime(), f)
+	http.ServeContent(w, r, "", modTime, f)
 }
 
 // keyedLock is a mutex per key (a device), whose waiters can give up.

@@ -135,6 +135,35 @@ func TestPlayBusyAndNotReady(t *testing.T) {
 	}
 }
 
+// ffmpeg often adds segments within the same second as the client's first
+// playlist fetch (a fast remux). Last-Modified has one-second precision, so
+// a revalidation would get 304 and the player would keep the stale
+// playlist and stall at its end. The playlist never answers 304.
+func TestStreamPlaylistNeverNotModified(t *testing.T) {
+	e := newEnv(t)
+	_, sesTok, _ := e.tvSession()
+	item, _ := e.movie("Alpha", probeH264, "")
+	p := e.play(sesTok, item, 0)
+	playlist := filepath.Join(e.player.dir, p.SessionID, "index.m3u8")
+	if err := os.WriteFile(playlist, []byte("#EXTM3U\nseg0.m4s\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	first := e.do(e.h, "GET", p.PlaylistURL, nil)
+	wantStatus(t, first, 200)
+	if lm := first.Header().Get("Last-Modified"); lm != "" {
+		t.Errorf("playlist has Last-Modified %q; a revalidation within the same second would get 304", lm)
+	}
+	updated := "#EXTM3U\nseg0.m4s\nseg1.m4s\n"
+	if err := os.WriteFile(playlist, []byte(updated), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w := e.do(e.h, "GET", p.PlaylistURL, nil, withHeader("If-Modified-Since", time.Now().Add(time.Minute).UTC().Format(http.TimeFormat)))
+	wantStatus(t, w, 200)
+	if w.Body.String() != updated {
+		t.Errorf("body = %q, want the updated playlist", w.Body.String())
+	}
+}
+
 func TestStreamNeedsSessionKey(t *testing.T) {
 	e := newEnv(t)
 	devTok, sesTok, _ := e.tvSession()
