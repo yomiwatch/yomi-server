@@ -397,3 +397,30 @@ func TestVPSOldConnect(t *testing.T) {
 		t.Fatal(ErrCodeVPSUnsupported)
 	}
 }
+
+func TestVPSWithCustomURLKeepsCustomURL(t *testing.T) {
+	e := newEnv(t)
+	e.cfg.CustomURL = "https://tv.example.com"
+	s := startVPS(t, e)
+	if got := lastAddress(t, e); got != (protocol.AddressRequest{CustomURL: "https://tv.example.com"}) {
+		t.Fatalf("last address %+v", got)
+	}
+	if st := s.Status(); st.Address != "https://tv.example.com" {
+		t.Fatalf("status %+v", st)
+	}
+}
+
+func TestHomeInvalidAddressRequestIsAddressFailed(t *testing.T) {
+	e := newEnv(t)
+	e.fake.mu.Lock()
+	e.fake.addrFail, e.fake.addrCode = 400, protocol.CodeInvalidAddressRequest
+	e.fake.mu.Unlock()
+	s := e.service(Options{DetectLANIP: lanDetect})
+	if err := s.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "address_failed", func() bool { return s.Status().LastError != "" })
+	if got := s.Status().LastError; got != ErrCodeAddress {
+		t.Fatalf("LastError %q", got)
+	}
+}

@@ -608,14 +608,15 @@ func (s *Service) updateAddress(ctx context.Context) error {
 	var req protocol.AddressRequest
 	var addr, key string
 	switch {
+	case s.cfg.CustomURL != "":
+		req = protocol.AddressRequest{CustomURL: s.cfg.CustomURL}
+		addr, key = s.cfg.CustomURL, s.cfg.CustomURL
 	case s.opt.VPS:
+		// (A custom URL wins above: then Connect is not involved in the address.)
 		// Public address only: Connect reads the IP from the request.
 		req = protocol.AddressRequest{Port: s.cfg.Port, PublicPort: s.cfg.Port}
 		addr = fmt.Sprintf("public:%d", s.cfg.Port)
 		key = addr
-	case s.cfg.CustomURL != "":
-		req = protocol.AddressRequest{CustomURL: s.cfg.CustomURL}
-		addr, key = s.cfg.CustomURL, s.cfg.CustomURL
 	default:
 		ip := s.cfg.AdvertiseIP
 		if ip == "" {
