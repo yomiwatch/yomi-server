@@ -306,7 +306,7 @@ names the port and the setting (`YOMI_PORT`) to change.
 
 **From outside the home network.** One rule decides whether a request comes from outside.
 A client is local when its address is loopback, private, link-local or 100.64.0.0/10
-(Tailscale); from a proxy in `YOMI_TRUSTED_PROXIES` the client that `X-Forwarded-For` names
+(Tailscale) (not in [VPS mode](#hosting-on-a-vps): there only loopback is local); from a proxy in `YOMI_TRUSTED_PROXIES` the client that `X-Forwarded-For` names
 counts. The rule fails closed behind a proxy: a request with `X-Forwarded-For` or
 `Forwarded` from a peer that is not in `YOMI_TRUSTED_PROXIES` comes through an unknown
 proxy and counts as outside, and so does a request from a trusted proxy without a usable
@@ -1516,7 +1516,7 @@ Both APIs:
 | `password_too_short` | 400 | the password has fewer than 10 characters |
 | `password_too_long` | 400 | the password is longer than 1024 bytes |
 | `password_unchanged` | 400 | the new password equals the current one (a forced change cannot keep a temporary password) |
-| `internet_off` | 403 | internet access is off (no address chosen yet, or Yomi Connect without *Reachable over the internet*), so the server only answers local addresses (loopback, private, link-local, 100.64.0.0/10); the client is outside the home network (see [Ports](#ports)) |
+| `internet_off` | 403 | internet access is off (no address chosen yet, or Yomi Connect without *Reachable over the internet*), so the server only answers local addresses (loopback, private, link-local, 100.64.0.0/10; not in VPS mode: there only loopback is local); the client is outside the home network (see [Ports](#ports)) |
 | `https_required` | 403 | plain http from outside the home network (see [Ports](#ports)); use https. With an own address, requests on the custom URL's host are exempt (the proxy did the https) |
 | `origin_mismatch` | 403 | a changing request on the admin API or the web API, or with a user cookie, without an `Origin` header equal to the request's own origin (see [Origin check](#origin-check)): a page of another site, or of another port or service on the same name, sent it |
 
@@ -1589,7 +1589,7 @@ Admin API:
 | Code | Status | Meaning |
 |------|--------|---------|
 | `vps_fixed` | 409 | the setting cannot be changed in VPS mode: internet access and *Admin screen from outside* are always on, and the address cannot be *Not set up* (see [Hosting on a VPS](#hosting-on-a-vps)) |
-| `admin_lan_only` | 403 | the admin screen and the admin API only answer local addresses (loopback, private, link-local, 100.64.0.0/10 for Tailscale); the client is outside (see [Ports](#ports)): its address is public, or unknown (`X-Forwarded-For`/`Forwarded` from a proxy not in `YOMI_TRUSTED_PROXIES`, or a trusted proxy without a usable `X-Forwarded-For`), or with an own address the request is on the custom URL's host (through your proxy) |
+| `admin_lan_only` | 403 | the admin screen and the admin API only answer local addresses (loopback, private, link-local, 100.64.0.0/10 for Tailscale; not in VPS mode: there only loopback is local); the client is outside (see [Ports](#ports)): its address is public, or unknown (`X-Forwarded-For`/`Forwarded` from a proxy not in `YOMI_TRUSTED_PROXIES`, or a trusted proxy without a usable `X-Forwarded-For`), or with an own address the request is on the custom URL's host (through your proxy) |
 | `host_not_allowed` | 403 | unknown `Host` for a browser request: the admin screen, the web app, `/api/v1/web/...` or a request with a user cookie (DNS rebinding protection); use the server's IP address or `YOMI_ADMIN_HOSTS` |
 | `admin_unauthorized` | 401 | not signed in (no valid user cookie) |
 | `admin_required` | 403 | signed in, but the user does not have the server administrator right |
