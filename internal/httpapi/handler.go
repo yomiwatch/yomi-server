@@ -113,13 +113,16 @@ func (a *API) internetGate(next http.Handler) http.Handler {
 
 // internetOn reports whether requests from outside may reach the server
 // at all: in custom-URL mode always (the proxy decides), with Yomi
-// Connect only while an internet port is set, before an address is
-// chosen never.
+// Connect only while an internet port is set (in VPS mode always: the
+// server is on the internet anyway), before an address is chosen never.
 func (a *API) internetOn() bool {
 	switch a.address().mode {
 	case AddressCustom:
 		return true
 	case AddressConnect:
+		if a.cfg.VPS {
+			return true
+		}
 		return a.cfg.Connect != nil && a.cfg.Connect.Internet().Port != 0
 	default:
 		return false
@@ -142,8 +145,12 @@ func (a *API) adminGate(next http.Handler) http.Handler {
 // adminFromOutsideAllowed reports whether the admin screen may be used
 // from outside the home network: the admin switch (internet_admin) while
 // it is available (the stored flag alone is not trusted: the mode may
-// have changed while the server was down).
-func (a *API) adminFromOutsideAllowed() bool { return a.internetAdmin.Load() && a.adminAvailable() }
+// have changed while the server was down). In VPS mode always: the only
+// way in is from outside, so the owner would otherwise lock themselves
+// out; https, the sign-in rate limits and lockouts still apply.
+func (a *API) adminFromOutsideAllowed() bool {
+	return a.cfg.VPS || (a.internetAdmin.Load() && a.adminAvailable())
+}
 
 // customHost reports whether r is on the custom URL's host while the
 // address mode is custom: a request that came through the user's proxy

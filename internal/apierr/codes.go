@@ -267,6 +267,8 @@ const (
 	CodeInternetUnavailable = "internet_unavailable"
 	// CodeInternetAdminUnavailable (409): the admin screen cannot be opened to the internet: no address is set up, or with Yomi Connect internet access is off.
 	CodeInternetAdminUnavailable = "internet_admin_unavailable"
+	// CodeVPSFixed (409): the setting is fixed in VPS mode: internet access and the admin screen from outside are always on there.
+	CodeVPSFixed = "vps_fixed"
 	// CodeInvalidInternetPort (400): the external port must be 1 to 65535.
 	CodeInvalidInternetPort = "invalid_internet_port"
 	// CodeInvalidHardwareMode (400): hardwareMode must be auto or cpu.

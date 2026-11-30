@@ -250,6 +250,8 @@
   "errors.invalid_address_mode": "Choose how TVs reach the server.",
   "errors.internet_unavailable": "Internet access isn’t possible with this address setting.",
   "errors.internet_admin_unavailable": "Turn on internet access first.",
+  "errors.vps_fixed": "This is fixed on a VPS: internet access and the admin screen from outside are always on.",
+  "errors.vps_unsupported": "Yomi Connect does not support VPS hosting yet.",
   "errors.invalid_internet_port": "The external port must be a number from 1 to 65535.",
   "errors.invalid_hardware_mode": "Choose automatic or CPU.",
   "errors.invalid_max_transcodes": "Choose a number from 1 to 8.",

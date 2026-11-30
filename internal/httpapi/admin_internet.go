@@ -52,8 +52,11 @@ type internetJSON struct {
 	AdminAvailable bool `json:"adminAvailable"`
 	AdminEnabled   bool `json:"adminEnabled"`
 	// AdminChangeable: the switch can be changed from this client (the
-	// home network only).
+	// home network only; never in VPS mode).
 	AdminChangeable bool `json:"adminChangeable"`
+	// VPS: VPS mode, where internet access and the admin screen from
+	// outside are fixed on.
+	VPS bool `json:"vps"`
 }
 
 // internetReason is why internet access is not available, "" when it is.
@@ -67,7 +70,9 @@ func (a *API) internetReason() string {
 	if a.cfg.Connect == nil || a.cfg.Connect.Status().Address == "" {
 		return internetConnectNotReady
 	}
-	if !a.cfg.Connect.Internet().LANSupported {
+	// In VPS mode there is no LAN name (a public-only address), so its
+	// absence says nothing about Connect.
+	if !a.cfg.VPS && !a.cfg.Connect.Internet().LANSupported {
 		return internetConnectUnsupported
 	}
 	return ""
@@ -90,8 +95,9 @@ func (a *API) internetState(ctx context.Context, r *http.Request) (internetJSON,
 		s.WebURL = a.cfg.WebURL()
 	}
 	s.AdminAvailable = a.adminAvailable()
-	s.AdminEnabled = a.internetAdmin.Load()
-	s.AdminChangeable = !a.outside(r)
+	s.AdminEnabled = a.internetAdmin.Load() || a.cfg.VPS
+	s.AdminChangeable = !a.cfg.VPS && !a.outside(r)
+	s.VPS = a.cfg.VPS
 	var err error
 	s.OpenInvitations, s.OpenPasswordLinks, err = a.users.OpenLinks(ctx)
 	return s, err
@@ -103,6 +109,12 @@ func writeInternetUnavailable(w http.ResponseWriter, reason string) {
 		apierr.Body
 		Reason string `json:"reason"`
 	}{apierr.Body{Message: "internet access is not available (" + reason + ")", Code: apierr.CodeInternetUnavailable}, reason})
+}
+
+// writeVPSFixed writes 409 vps_fixed: internet access and the admin
+// screen from outside cannot be changed in VPS mode.
+func writeVPSFixed(w http.ResponseWriter) {
+	writeError(w, http.StatusConflict, apierr.CodeVPSFixed, "this setting is fixed on a VPS: internet access and the admin screen from outside are always on")
 }
 
 // validInternetPort: 1–65535.
@@ -121,8 +133,12 @@ func (a *API) getInternet(w http.ResponseWriter, r *http.Request) {
 }
 
 // putInternet: PUT /admin/api/v1/internet {enabled, port}. Only in Connect
-// mode once Connect gave a LAN name.
+// mode once Connect gave a LAN name; never in VPS mode (409 vps_fixed).
 func (a *API) putInternet(w http.ResponseWriter, r *http.Request) {
+	if a.cfg.VPS {
+		writeVPSFixed(w)
+		return
+	}
 	var b struct {
 		Enabled bool `json:"enabled"`
 		Port    int  `json:"port"`
@@ -212,9 +228,13 @@ func (a *API) clearInternetAdmin(ctx context.Context) error {
 }
 
 // putInternetAdmin: PUT /admin/api/v1/internet/admin {enabled}. Only from
-// the home network (403 admin_lan_only). Answers
-// as GET /internet.
+// the home network (403 admin_lan_only); never in VPS mode (409
+// vps_fixed). Answers as GET /internet.
 func (a *API) putInternetAdmin(w http.ResponseWriter, r *http.Request) {
+	if a.cfg.VPS {
+		writeVPSFixed(w)
+		return
+	}
 	if a.outside(r) {
 		writeError(w, http.StatusForbidden, apierr.CodeAdminLANOnly, "the admin screen switch can only be changed from the home network")
 		return

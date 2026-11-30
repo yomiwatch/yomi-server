@@ -229,12 +229,16 @@ type Config struct {
 	// CustomURLRejected is the custom_url setting that was rejected as
 	// invalid at startup ("" if none was rejected).
 	CustomURLRejected string
-	BuiltinTMDBKey    string
-	FFmpeg            string
-	Version           string
-	Now               func() time.Time
-	Logger            *slog.Logger
-	Context           context.Context // for background tasks (scans); default Background
+	// VPS is VPS mode (YOMI_HOSTING, or detected: a server on a public
+	// address): "local" is loopback only, and internet access and the
+	// admin screen from outside are fixed on.
+	VPS            bool
+	BuiltinTMDBKey string
+	FFmpeg         string
+	Version        string
+	Now            func() time.Time
+	Logger         *slog.Logger
+	Context        context.Context // for background tasks (scans); default Background
 }
 
 // API serves the TV and admin APIs.

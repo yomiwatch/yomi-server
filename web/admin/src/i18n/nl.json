@@ -250,6 +250,8 @@
   "errors.invalid_address_mode": "Kies hoe tv's de server bereiken.",
   "errors.internet_unavailable": "Internettoegang kan niet met deze adresinstelling.",
   "errors.internet_admin_unavailable": "Zet eerst Bereikbaar via internet aan.",
+  "errors.vps_fixed": "Dit staat vast op een VPS: bereikbaar via internet en het beheerscherm van buitenaf staan altijd aan.",
+  "errors.vps_unsupported": "Yomi Connect ondersteunt VPS-hosting nog niet.",
   "errors.invalid_internet_port": "De externe poort moet een getal van 1 tot 65535 zijn.",
   "errors.invalid_hardware_mode": "Kies automatisch of alleen processor.",
   "errors.invalid_max_transcodes": "Kies een aantal van 1 tot 8.",

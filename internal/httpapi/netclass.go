@@ -28,6 +28,25 @@ func localClient(s string) bool {
 	return err == nil && localAddr(ip)
 }
 
+// localAddr is the gates' rule for a local address: in VPS mode loopback
+// only (private, Docker bridge, link-local and CGNAT addresses are other
+// containers, other machines in the cloud's network or VPN peers there),
+// otherwise the package rule (localAddr). Loopback stays local, so an SSH
+// tunnel keeps working as a way in.
+func (a *API) localAddr(ip netip.Addr) bool {
+	if a.cfg.VPS {
+		ip = ip.Unmap()
+		return ip.IsValid() && ip.IsLoopback()
+	}
+	return localAddr(ip)
+}
+
+// localClient is localClient with the gates' rule (a.localAddr).
+func (a *API) localClient(s string) bool {
+	ip, err := netip.ParseAddr(s)
+	return err == nil && a.localAddr(ip)
+}
+
 // outside reports whether r comes from outside the home network: the one
 // rule of the https, internet and admin gates (Handler). The client is
 // outside unless adminLocal says it is local; and in custom-URL mode a
@@ -35,6 +54,7 @@ func localClient(s string) bool {
 // peer, because the user's proxy is usually on the LAN and its address
 // would otherwise look local and expose the admin screen. The looser
 // tvClientIP is for rate-limit keys and quality only, never for a gate.
+// In VPS mode only loopback is local (a.localAddr).
 func (a *API) outside(r *http.Request) bool {
 	return !a.adminLocal(r) || a.customHost(r)
 }
@@ -54,12 +74,12 @@ func (a *API) adminLocal(r *http.Request) bool {
 	}
 	if a.trustedProxy(p) {
 		ip, ok := a.forwardedFor(r, peer)
-		return ok && localClient(ip)
+		return ok && a.localClient(ip)
 	}
 	if len(r.Header.Values("X-Forwarded-For")) > 0 || len(r.Header.Values("Forwarded")) > 0 {
 		return false
 	}
-	return localAddr(p)
+	return a.localAddr(p)
 }
 
 // isRemote reports a viewer outside the home (part 5: quality by upload
