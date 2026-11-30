@@ -253,8 +253,8 @@ host networking.
 **Does it not work?** Look at the log lines above: the admin screen cannot be opened before
 the setup link appears. When the log keeps saying *"waiting for Yomi Connect to reach this
 server from the internet"* with `publicCheck` `timeout` or `refused`, the port is closed:
-open it in the provider's firewall (Yomi Connect then checks again within about ten
-minutes). If your Yomi Connect is older than this version, the log says "Yomi Connect does
+open it in the provider's firewall (Yomi Connect then checks again within a quarter of an
+hour). If your Yomi Connect is older than this version, the log says "Yomi Connect does
 not support VPS hosting yet" (`vps_unsupported`), and so does the admin screen later; wait
 for an update of the pairing service. As a way in without the setup link you can use an SSH tunnel:
 `ssh -L 8098:127.0.0.1:8098 user@vps`, then open `http://127.0.0.1:8098/admin/`. Loopback
@@ -770,7 +770,7 @@ be checked on the real server:
 | `YOMI_CONFIG_DIR` / `YOMI_MEDIA_DIR` / `YOMI_TRANSCODE_DIR` | `/config` / `/media` / `/transcode` | paths |
 | `YOMI_FFMPEG` / `YOMI_FFPROBE` | `ffmpeg` / `ffprobe` | programs |
 | `YOMI_CONNECT_URL` | `https://connect.yomi.watch` | address of the pairing service; must be https (http only for `localhost`) |
-| `YOMI_ACME_STAGING` | empty | `1` = test certificates from Let's Encrypt (staging) |
+| `YOMI_ACME_STAGING` | empty | `1` = test certificates from Let's Encrypt (staging). Not in VPS mode: Yomi Connect only accepts a real certificate, so the setup link never appears |
 
 ### TMDB
 
