@@ -51,11 +51,19 @@ func resolveAddressMode(ctx context.Context, d *sql.DB, configDir, env string) (
 	} else if id != "" {
 		mode = httpapi.AddressConnect
 	}
-	if _, err := d.ExecContext(ctx, `INSERT INTO settings(key, value) VALUES('address_mode', ?)
-		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, mode); err != nil {
-		return "", fmt.Errorf("store setting address_mode: %w", err)
+	if err := storeAddressMode(ctx, d, mode); err != nil {
+		return "", err
 	}
 	return mode, nil
+}
+
+// storeAddressMode stores mode as the address_mode setting.
+func storeAddressMode(ctx context.Context, d *sql.DB, mode string) error {
+	if _, err := d.ExecContext(ctx, `INSERT INTO settings(key, value) VALUES('address_mode', ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, mode); err != nil {
+		return fmt.Errorf("store setting address_mode: %w", err)
+	}
+	return nil
 }
 
 // connectService is the part of connect.Service the address controller

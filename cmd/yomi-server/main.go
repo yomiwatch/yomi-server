@@ -86,6 +86,14 @@ func run(cfg config.Config, log *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	// Home (behind a router) or VPS (a public address), decided once.
+	hosting := connect.DetectHosting(cfg.Hosting)
+	hostingMode := "home"
+	if hosting.VPS {
+		hostingMode = "vps"
+	}
+	log.Info("hosting", "mode", hostingMode, "reason", hosting.Reason)
+
 	if err := os.MkdirAll(cfg.ConfigDir, 0o700); err != nil {
 		return fmt.Errorf("create config folder: %w", err)
 	}
@@ -117,6 +125,20 @@ func run(cfg config.Config, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	if hosting.VPS {
+		// Set up from the first start, stored as if the owner had chosen it.
+		if m := vpsAddressMode(addressMode, cfg.CustomURL); m != addressMode {
+			if err := storeAddressMode(ctx, database, m); err != nil {
+				return err
+			}
+			addressMode = m
+		}
+		if addressMode == httpapi.AddressCustom {
+			log.Info("VPS mode: the setup link uses the custom URL")
+		} else {
+			log.Info("VPS mode: registering with Yomi Connect for a certificate and the setup link")
+		}
+	}
 	if addressMode != httpapi.AddressCustom { // a stored custom URL only counts in custom mode
 		cfg.CustomURL, customURLSource = "", ""
 	}
@@ -147,12 +169,15 @@ func run(cfg config.Config, log *slog.Logger) error {
 	// Yomi Connect runs only once an address is set up, and switches live
 	// when the admin changes it.
 	addr := newAddressController(ctx, cfg, log, func(c config.Config) connectService {
-		return connect.NewService(c, database, authSvc, connect.Options{Logger: log, Events: eventLog})
+		return connect.NewService(c, database, authSvc, connect.Options{Logger: log, Events: eventLog, VPS: hosting.VPS})
 	})
 	var storedKey string
 	_ = database.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = 'connect_tmdb_key'`).Scan(&storedKey)
 	addr.SetStoredKey(storedKey)
 	addr.onConnect = func() {
+		if hosting.VPS { // no LAN address by design: nothing to warn about
+			return
+		}
 		_, statErr := os.Stat("/.dockerenv")
 		if ip, err := connect.DetectLANIP(); dockerBridgeWarning(statErr == nil, cfg.AdvertiseIP, "", ip, err) {
 			log.Warn("the server probably runs in a Docker bridge network and finds no address the TV can reach; "+
@@ -202,6 +227,7 @@ func run(cfg config.Config, log *slog.Logger) error {
 			return lanURL(addr.LANHostname(), cfg.Port)
 		},
 		Port:   cfg.Port,
+		VPS:    hosting.VPS,
 		FFmpeg: cfg.FFmpeg, Version: version, Logger: log, Context: ctx,
 	})
 	matcher.SetRatingCountry(api.RatingCountry)
@@ -238,7 +264,13 @@ func run(cfg config.Config, log *slog.Logger) error {
 	log.Info("serving the admin screen, the web app and the TV API", "port", cfg.Port)
 	api.ResumeRefetches() // after the listener is up: an unfinished re-fetch of age ratings (or the one after the upgrade) or texts
 
-	if addressMode == httpapi.AddressUnset {
+	if hosting.VPS {
+		bg.Go(func() {
+			watchSetupLink(ctx, log, func() (string, bool) {
+				return vpsSetupBase(api.CustomURL(), addr.Hostname(), cfg.Port, addr.Status(), addr.Internet())
+			}, api.SetupToken, setupLinkInterval)
+		})
+	} else if addressMode == httpapi.AddressUnset {
 		log.Info("no address for the TVs set up yet: Yomi Connect stays off and the port serves plain http until you choose one in the admin screen")
 	}
 
