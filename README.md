@@ -221,8 +221,9 @@ public address and starts in VPS mode (the log line `hosting` says `mode=vps` an
 
    It looks like `https://<id>.yomi.direct:8098/admin/?setup=<token>`.
 3. Open it in your browser and create the first administrator
-   ([First start](#first-start)). The link works only until that administrator exists; it is
-   secret, never stored, and new at every start of the server. Do not share it.
+   ([First start](#first-start)). The link works only until that administrator exists (after that it
+   just opens the admin screen, where you sign in); it is secret, never stored, and new at
+   every start of the server. Do not share it.
 
 **What is fixed in VPS mode.** Everyone is outside here, including you, so:
 

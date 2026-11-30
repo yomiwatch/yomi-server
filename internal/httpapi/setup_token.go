@@ -159,24 +159,58 @@ func (a *API) checkSetupToken(w http.ResponseWriter, r *http.Request, tok string
 }
 
 // setupLink answers the setup link (?setup=<token> on the admin screen in
-// VPS mode, not on its API): with the right token it sets the cookie and
-// redirects to the admin screen without the token in the address; with a
-// wrong one, or once the token is gone, 403 admin_lan_only (and a
-// setupLimit hit). It reports whether r was such a link.
+// VPS mode, not on its API). With the right token it sets the cookie and
+// answers a small page that moves on to the admin screen without the token
+// in the address (setupLinkPage); with a wrong one, 403 admin_lan_only (and
+// a setupLimit hit). Once the token is gone (setup is done) the link only
+// redirects to the admin screen: it is the one address the owner ever saw,
+// and it grants nothing. It reports whether r was such a link.
 func (a *API) setupLink(w http.ResponseWriter, r *http.Request) bool {
 	if !a.cfg.VPS || under(r.URL.Path, "/admin/api") || !r.URL.Query().Has(setupTokenParam) {
 		return false
+	}
+	if !a.setupPending() {
+		http.Redirect(w, r, adminui.Prefix, http.StatusSeeOther)
+		return true
 	}
 	ok, handled := a.checkSetupToken(w, r, r.URL.Query().Get(setupTokenParam))
 	switch {
 	case handled:
 	case ok:
 		http.SetCookie(w, setupCookie(r.URL.Query().Get(setupTokenParam), 0))
-		http.Redirect(w, r, adminui.Prefix, http.StatusSeeOther)
+		writeSetupLinkPage(w)
 	default:
 		writeAdminLANOnly(w)
 	}
 	return true
+}
+
+// setupLinkPage moves on to the admin screen. It is a page, not a
+// redirect: after a click on the link in another site (a provider's web
+// console, webmail, chat) a redirect is still part of that cross-site
+// navigation, so the browser would not send the SameSite=Strict cookie
+// with it. A navigation that this same-origin page starts is same-site.
+// A meta refresh needs no script (the CSP allows none); the link is for
+// a browser that does not follow it.
+const setupLinkPage = `<!doctype html>
+<html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="refresh" content="0;url=/admin/">
+<title>Yomi</title></head>
+<body><p><a href="/admin/">Continue to the admin screen</a></p></body></html>
+`
+
+// writeSetupLinkPage writes setupLinkPage: never cached, and without a
+// Referer (the address it came from holds the token).
+func writeSetupLinkPage(w http.ResponseWriter) {
+	h := w.Header()
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	h.Set("Cache-Control", "no-store")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Content-Security-Policy", "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+	h.Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(setupLinkPage))
 }
 
 // writeAdminLANOnly writes 403 admin_lan_only (adminGate).

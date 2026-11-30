@@ -84,12 +84,33 @@ func TestSetupTokenLinkSetsCookie(t *testing.T) {
 	e := newEnv(t, withVPS)
 	tok := e.api.SetupToken()
 	res := e.outside("GET", "/admin/?setup="+url.QueryEscape(tok), nil)
-	if res.StatusCode != http.StatusSeeOther || res.Header.Get("Location") != "/admin/" {
-		t.Fatalf("status = %d, Location = %q, want 303 to /admin/", res.StatusCode, res.Header.Get("Location"))
+	// 200 with a page that moves on to /admin/ by itself, not a redirect:
+	// after a click from another site a redirect stays cross-site, so the
+	// browser would not send the SameSite=Strict cookie on /admin/. A
+	// navigation started by this same-origin page is same-site.
+	if res.StatusCode != http.StatusOK || res.Header.Get("Location") != "" {
+		t.Fatalf("status = %d, Location = %q, want 200 without a redirect", res.StatusCode, res.Header.Get("Location"))
 	}
 	want := "yomi_setup=" + tok + "; Path=/admin; HttpOnly; Secure; SameSite=Strict"
 	if got := res.Header.Get("Set-Cookie"); got != want {
 		t.Fatalf("Set-Cookie = %q, want %q", got, want)
+	}
+	if got := res.Header.Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", got)
+	}
+	if got := res.Header.Get("Referrer-Policy"); got != "no-referrer" {
+		t.Errorf("Referrer-Policy = %q, want no-referrer", got)
+	}
+	if ct := res.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
+		t.Errorf("Content-Type = %q, want text/html", ct)
+	}
+	body, _ := io.ReadAll(res.Body)
+	if !strings.Contains(string(body), `<meta http-equiv="refresh" content="0;url=/admin/">`) ||
+		!strings.Contains(string(body), `href="/admin/"`) {
+		t.Errorf("body does not move on to /admin/:\n%s", body)
+	}
+	if strings.Contains(string(body), tok) || strings.Contains(string(body), "<script") {
+		t.Errorf("body has the token or a script:\n%s", body)
 	}
 	c := setupCookieOf(res)
 	wantCode(t, e.outside("GET", "/admin/", nil, withCookie(c)), 200, "")
@@ -155,7 +176,20 @@ func TestSetupTokenGoneAfterSetup(t *testing.T) {
 	if !cleared {
 		t.Fatalf("setup did not clear the cookie: %q", res.Header.Values("Set-Cookie"))
 	}
-	wantCode(t, e.outside("GET", "/admin/?setup="+url.QueryEscape(tok), nil), 403, "admin_lan_only")
+	// The old link (the only address the owner ever saw) goes to the admin
+	// screen, sets nothing, grants nothing and costs no setupLimit hit.
+	for i := 0; i < setupLimit+1; i++ {
+		res = e.outside("GET", "/admin/?setup="+url.QueryEscape(tok), nil)
+		if res.StatusCode != http.StatusSeeOther || res.Header.Get("Location") != "/admin/" {
+			t.Fatalf("old link: status = %d, Location = %q, want 303 to /admin/", res.StatusCode, res.Header.Get("Location"))
+		}
+		if setupCookieOf(res) != nil {
+			t.Fatal("the old link set a cookie")
+		}
+	}
+	// The old header or cookie still grants nothing.
+	wantCode(t, e.outside("GET", "/admin/api/v1/settings", nil, withSetupHeader(tok)), 401, "")
+	wantCode(t, e.outside("GET", "/admin/api/v1/settings", nil, withCookie(&http.Cookie{Name: "yomi_setup", Value: tok})), 401, "")
 	// A second setup is refused whatever the token.
 	wantCode(t, e.outside("POST", "/admin/api/v1/setup", setupBody("secret-password"), withSetupHeader(tok)), 409, "already_set_up")
 }
@@ -249,8 +283,8 @@ func TestSetupTokenStaleCookieAfterRestart(t *testing.T) {
 		}
 	}
 	res := e.outside("GET", "/admin/?setup="+url.QueryEscape(e.api.SetupToken()), nil, withCookie(stale))
-	if res.StatusCode != http.StatusSeeOther {
-		t.Fatalf("new link: status = %d, want 303", res.StatusCode)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("new link: status = %d, want 200", res.StatusCode)
 	}
 	c := setupCookieOf(res)
 	wantCode(t, e.outside("GET", "/admin/api/v1/setup", nil, withCookie(c)), 200, "")
