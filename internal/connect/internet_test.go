@@ -1,10 +1,14 @@
 package connect
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
+	"log/slog"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,6 +17,24 @@ import (
 )
 
 func lanDetect() (string, error) { return "192.168.1.10", nil }
+
+// lockedBuffer is a bytes.Buffer safe for the service's goroutines and the test.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
 
 // startInternet starts a service with the LAN IP 192.168.1.10.
 func startInternet(t *testing.T, e *testEnv, opts Options) *Service {
@@ -395,6 +417,23 @@ func TestVPSOldConnect(t *testing.T) {
 	waitFor(t, "vps_unsupported", func() bool { return s.Status().LastError == ErrCodeVPSUnsupported })
 	if ErrCodeVPSUnsupported != "vps_unsupported" {
 		t.Fatal(ErrCodeVPSUnsupported)
+	}
+}
+
+// An older Connect is reported in the log once, not on every retry.
+func TestVPSOldConnectWarnsOnce(t *testing.T) {
+	e := newEnv(t)
+	e.fake.mu.Lock()
+	e.fake.addrFail, e.fake.addrCode = 400, protocol.CodeInvalidAddressRequest
+	e.fake.mu.Unlock()
+	var logs lockedBuffer
+	s := e.service(Options{VPS: true, Logger: slog.New(slog.NewTextHandler(&logs, nil))})
+	if err := s.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "three address attempts", func() bool { return len(e.fake.snapshot().addresses) >= 3 })
+	if n := strings.Count(logs.String(), "Yomi Connect does not support VPS hosting yet"); n != 1 {
+		t.Fatalf("warning logged %d times, want 1:\n%s", n, logs.String())
 	}
 }
 

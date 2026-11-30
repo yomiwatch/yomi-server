@@ -13,6 +13,16 @@ describe("connectErrorText", () => {
     expect(connectErrorText("settings", { ...base, lastError: "something_new" })).toBe("Yomi Connect can’t be reached.");
   });
 
+  it("says an older Yomi Connect does not support VPS hosting", () => {
+    setLang("en");
+    const c = { ...base, lastError: "vps_unsupported" };
+    expect(connectErrorText("overview", c)).toBe("Yomi Connect does not support VPS hosting yet");
+    expect(connectErrorText("settings", c)).toBe("Yomi Connect does not support VPS hosting yet.");
+    setLang("nl");
+    expect(connectErrorText("overview", c)).toBe("Yomi Connect ondersteunt VPS-hosting nog niet");
+    expect(connectErrorText("settings", c)).toBe("Yomi Connect ondersteunt VPS-hosting nog niet.");
+  });
+
   it("says how far the clock is off, and which way", () => {
     setLang("en");
     const clock = (s: number) => connectErrorText("overview", { lastError: "clock_wrong", clockOffsetSeconds: s });

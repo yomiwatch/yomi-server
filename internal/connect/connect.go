@@ -370,6 +370,10 @@ func (s *Service) track(kind, code string, err error) error {
 		}
 		if kind == kindAddress && s.opt.VPS && s.cfg.CustomURL == "" && ce != nil && ce.Code == protocol.CodeInvalidAddressRequest {
 			e.code = ErrCodeVPSUnsupported
+			if s.lastErr == nil || s.lastErr.code != ErrCodeVPSUnsupported {
+				s.log.Warn("Yomi Connect does not support VPS hosting yet; wait for an update of the pairing service",
+					"code", ErrCodeVPSUnsupported)
+			}
 		}
 		if off, ok := wrongClock(err); ok {
 			e.code, e.clock = ErrCodeClock, off
