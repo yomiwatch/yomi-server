@@ -61,25 +61,9 @@ var systemLAN = lanEnv{
 func DetectLANIP() (string, error) { return detectLANIP(systemLAN) }
 
 func detectLANIP(env lanEnv) (string, error) {
-	var candidates []string
-	if name, err := env.defaultIface(); err == nil {
-		addrs, err := env.ifaceAddrs(name)
-		if err != nil {
-			return "", fmt.Errorf("read addresses of %s: %w; set YOMI_ADVERTISE_IP", name, err)
-		}
-		for _, a := range addrs {
-			if n, ok := a.(*net.IPNet); ok {
-				if ip4 := n.IP.To4(); ip4 != nil {
-					candidates = append(candidates, ip4.String())
-				}
-			}
-		}
-	} else {
-		ip, err := env.udpLocal()
-		if err != nil {
-			return "", fmt.Errorf("determine LAN address: %w; set YOMI_ADVERTISE_IP", err)
-		}
-		candidates = append(candidates, ip)
+	candidates, err := defaultCandidates(env)
+	if err != nil {
+		return "", err
 	}
 	docker := false
 	for _, ip := range candidates {
@@ -95,7 +79,76 @@ func detectLANIP(env lanEnv) (string, error) {
 	if docker {
 		return "", errors.New("only a Docker bridge address (172.17.0.0/16) found; use host networking or set YOMI_ADVERTISE_IP")
 	}
-	return "", errors.New("no private IPv4 address found; set YOMI_ADVERTISE_IP")
+	return "", errors.New("no private IPv4 address found; set YOMI_ADVERTISE_IP, or YOMI_HOSTING=public on a server with a public address")
+}
+
+// defaultCandidates lists the IPv4 addresses of the interface with the
+// default route (or, without a default route, the UDP source address).
+func defaultCandidates(env lanEnv) ([]string, error) {
+	var candidates []string
+	if name, err := env.defaultIface(); err == nil {
+		addrs, err := env.ifaceAddrs(name)
+		if err != nil {
+			return nil, fmt.Errorf("read addresses of %s: %w; set YOMI_ADVERTISE_IP", name, err)
+		}
+		for _, a := range addrs {
+			if n, ok := a.(*net.IPNet); ok {
+				if ip4 := n.IP.To4(); ip4 != nil {
+					candidates = append(candidates, ip4.String())
+				}
+			}
+		}
+	} else {
+		ip, err := env.udpLocal()
+		if err != nil {
+			return nil, fmt.Errorf("determine LAN address: %w; set YOMI_ADVERTISE_IP", err)
+		}
+		candidates = append(candidates, ip)
+	}
+	return candidates, nil
+}
+
+// Hosting is where this server runs: behind a router (home) or on a server
+// with a public address (VPS).
+type Hosting struct {
+	VPS      bool
+	PublicIP string // the public address of the default interface; may be empty
+	Reason   string // for the log
+}
+
+// DetectHosting decides from the setting (config.Hosting: auto, home or
+// public) and, for auto, from the interface with the default route: a
+// public IPv4 address and no private one means a VPS.
+func DetectHosting(setting string) Hosting { return detectHosting(systemLAN, setting) }
+
+func detectHosting(env lanEnv, setting string) Hosting {
+	publicIP := func(candidates []string) string {
+		for _, ip := range candidates {
+			if a, err := netip.ParseAddr(ip); err == nil && protocol.PublicIPv4(a) {
+				return ip
+			}
+		}
+		return ""
+	}
+	candidates, candErr := defaultCandidates(env)
+	switch setting {
+	case "public":
+		return Hosting{VPS: true, PublicIP: publicIP(candidates), Reason: "YOMI_HOSTING=public"}
+	case "home":
+		return Hosting{Reason: "YOMI_HOSTING=home"}
+	}
+	if candErr != nil {
+		return Hosting{Reason: "detected: no address found"}
+	}
+	for _, ip := range candidates {
+		if protocol.ValidPrivateIPv4(ip) && !dockerBridge.Contains(netip.MustParseAddr(ip)) {
+			return Hosting{Reason: "detected: LAN address " + ip}
+		}
+	}
+	if ip := publicIP(candidates); ip != "" {
+		return Hosting{VPS: true, PublicIP: ip, Reason: "detected: only the public address " + ip}
+	}
+	return Hosting{Reason: "detected: no public address"}
 }
 
 // parseDefaultRoute finds in /proc/net/route the active interface (flag

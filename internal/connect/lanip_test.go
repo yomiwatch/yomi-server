@@ -44,6 +44,7 @@ func TestDetectLANIP(t *testing.T) {
 		{name: "default route", def: "eth0", want: "192.168.1.20"},
 		{name: "docker-bridge", def: "docker0", errPart: "YOMI_ADVERTISE_IP"},
 		{name: "public", def: "wan0", errPart: "YOMI_ADVERTISE_IP"},
+		{name: "public hint", def: "wan0", errPart: "YOMI_HOSTING=public"},
 		{name: "fallback udp", defErr: errors.New("no /proc"), udp: "10.0.0.7", want: "10.0.0.7"},
 		{name: "fallback udp docker", defErr: errors.New("no /proc"), udp: "172.17.0.3", errPart: "YOMI_ADVERTISE_IP"},
 	}
@@ -71,5 +72,44 @@ func TestParseDefaultRoute(t *testing.T) {
 	}
 	if _, err := parseDefaultRoute(strings.NewReader(tab[:strings.Index(tab, "eth0")])); err == nil {
 		t.Fatal("expected an error without a default route")
+	}
+}
+
+func TestDetectHosting(t *testing.T) {
+	ifaces := map[string][]net.Addr{
+		"eth0":    cidr(t, "192.168.1.10/24"),
+		"wan0":    cidr(t, "5.222.19.202/32"),
+		"docker0": cidr(t, "172.17.0.1/16"),
+		"bridge":  cidr(t, "172.17.0.2/16"),
+		"nat":     cidr(t, "10.0.0.5/24"),
+	}
+	env := func(def string, defErr error, udp string) lanEnv {
+		return lanEnv{
+			defaultIface: func() (string, error) { return def, defErr },
+			ifaceAddrs:   func(n string) ([]net.Addr, error) { return ifaces[n], nil },
+			udpLocal:     func() (string, error) { return udp, nil },
+		}
+	}
+	noRoute := errors.New("no default route")
+	cases := []struct {
+		name, def, setting, udp string
+		defErr                  error
+		vps                     bool
+		publicIP, reason        string
+	}{
+		{name: "home lan", def: "eth0", setting: "auto", reason: "detected: LAN address 192.168.1.10"},
+		{name: "vps", def: "wan0", setting: "auto", vps: true, publicIP: "5.222.19.202", reason: "detected: only the public address 5.222.19.202"},
+		{name: "vps with docker0 aside", def: "wan0", setting: "auto", vps: true, publicIP: "5.222.19.202"},
+		{name: "docker bridge", def: "bridge", setting: "auto"},
+		{name: "nothing, udp private", defErr: noRoute, udp: "10.0.0.5", setting: "auto"},
+		{name: "forced home", def: "wan0", setting: "home", reason: "YOMI_HOSTING=home"},
+		{name: "forced public on NAT", def: "nat", setting: "public", vps: true, reason: "YOMI_HOSTING=public"},
+		{name: "no route, udp public", defErr: noRoute, udp: "203.0.113.9", setting: "auto", vps: true, publicIP: "203.0.113.9"},
+	}
+	for _, c := range cases {
+		got := detectHosting(env(c.def, c.defErr, c.udp), c.setting)
+		if got.VPS != c.vps || got.PublicIP != c.publicIP || (c.reason != "" && got.Reason != c.reason) || got.Reason == "" {
+			t.Errorf("%s: %+v", c.name, got)
+		}
 	}
 }
