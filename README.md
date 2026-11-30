@@ -78,6 +78,7 @@ see [Raspberry Pi](#raspberry-pi)). The image `ghcr.io/yomiwatch/yomi-server` is
 3. Start it: `docker compose up -d`. `config/` and `transcode/` are created next to the file;
    `transcode/` is emptied at every start, so keep it only for Yomi.
 4. Open `http://<ip-of-the-server>:8098/admin/` and continue with [First start](#first-start).
+   On a VPS or seedbox, follow [Hosting on a VPS](#hosting-on-a-vps) instead.
 
 The network is `host` on purpose: in a bridge network the server only sees an internal
 Docker address (172.x) and the TV cannot pair. If you want bridge anyway, set
