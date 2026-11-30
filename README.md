@@ -228,6 +228,10 @@ public address and starts in VPS mode (the log line `hosting` says `mode=vps` an
 - *Admin screen from outside* is on, because otherwise you would lock yourself out. The
   protection stays: https only, and sign-in rate limits and lockouts, so use a strong
   password. Changing either setting gives `409 vps_fixed`;
+- *Not set up* is not offered for the address: it would switch internet access off and
+  lock everyone out (`PUT /settings {"addressMode":"unset"}` gives `409 vps_fixed`). Before
+  switching to an own address Settings asks first: a wrong URL makes the admin screen
+  unreachable from outside;
 - only loopback counts as local. Private, Docker and Tailscale addresses count as outside,
   because on a VPS they are other containers or machines, and none of them may create the
   first administrator without the setup link.
@@ -1577,7 +1581,7 @@ Admin API:
 
 | Code | Status | Meaning |
 |------|--------|---------|
-| `vps_fixed` | 409 | the setting cannot be changed in VPS mode: internet access and *Admin screen from outside* are always on (see [Hosting on a VPS](#hosting-on-a-vps)) |
+| `vps_fixed` | 409 | the setting cannot be changed in VPS mode: internet access and *Admin screen from outside* are always on, and the address cannot be *Not set up* (see [Hosting on a VPS](#hosting-on-a-vps)) |
 | `admin_lan_only` | 403 | the admin screen and the admin API only answer local addresses (loopback, private, link-local, 100.64.0.0/10 for Tailscale); the client is outside (see [Ports](#ports)): its address is public, or unknown (`X-Forwarded-For`/`Forwarded` from a proxy not in `YOMI_TRUSTED_PROXIES`, or a trusted proxy without a usable `X-Forwarded-For`), or with an own address the request is on the custom URL's host (through your proxy) |
 | `host_not_allowed` | 403 | unknown `Host` for a browser request: the admin screen, the web app, `/api/v1/web/...` or a request with a user cookie (DNS rebinding protection); use the server's IP address or `YOMI_ADMIN_HOSTS` |
 | `admin_unauthorized` | 401 | not signed in (no valid user cookie) |

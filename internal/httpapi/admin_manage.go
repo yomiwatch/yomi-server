@@ -837,6 +837,12 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 		set["custom_url"] = u
 	}
 	if b.AddressMode != nil {
+		// "Set up later" would switch internet access off in VPS mode,
+		// where everyone (the owner too) is outside: a lock-out.
+		if a.cfg.VPS && *b.AddressMode == AddressUnset {
+			writeError(w, http.StatusConflict, apierr.CodeVPSFixed, "this setting is fixed on a VPS: an address (Yomi Connect or a custom URL) is required")
+			return
+		}
 		switch *b.AddressMode {
 		case AddressUnset, AddressConnect, AddressCustom:
 			set[settingAddressMode] = *b.AddressMode

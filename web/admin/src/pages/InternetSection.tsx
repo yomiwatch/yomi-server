@@ -30,7 +30,7 @@ function addressFor(info: Internet, port: number): string {
   return `https://${info.hostname}${port === 443 ? "" : `:${port}`}`;
 }
 
-export default function InternetSection() {
+export default function InternetSection(props: { onInfo?: (i: Internet) => void } = {}) {
   const [info, setInfo] = createSignal<Internet>();
   const [loadError, setLoadError] = createSignal<string>();
   const [port, setPort] = createSignal("");
@@ -40,6 +40,7 @@ export default function InternetSection() {
 
   function show(i: Internet) {
     setInfo(i);
+    props.onInfo?.(i);
     setPort(String(i.enabled ? i.port : i.suggestedPort));
   }
 

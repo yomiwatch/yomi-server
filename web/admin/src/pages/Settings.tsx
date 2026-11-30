@@ -84,6 +84,11 @@ export default function Settings() {
   const [addressEmpty, setAddressEmpty] = createSignal(false);
   // Switching to "Not set up": the choice to go back to on Cancel.
   const [unsetFrom, setUnsetFrom] = createSignal<AddressMode>();
+  // On a VPS (from GET /internet, via InternetSection) "Not set up" would
+  // lock everyone out, and a wrong own address makes the admin screen
+  // unreachable: Save asks first (the changes waiting for that answer).
+  const [vps, setVps] = createSignal(false);
+  const [vpsAddress, setVpsAddress] = createSignal<SettingsChanges>();
 
   let heading: HTMLHeadingElement | undefined;
   let form: HTMLFormElement | undefined;
@@ -244,6 +249,22 @@ export default function Settings() {
       showSaved();
       return;
     }
+    if (vps() && c.addressMode === "custom") {
+      save.reset();
+      setVpsAddress(c);
+      return;
+    }
+    await saveChanges(c);
+  }
+
+  /** Confirms the own address on a VPS and saves. */
+  async function confirmVpsAddress() {
+    const c = vpsAddress();
+    setVpsAddress(undefined);
+    if (c) await saveChanges(c);
+  }
+
+  async function saveChanges(c: SettingsChanges) {
     // Save disappears with the bar: the focus goes on to "Settings saved.".
     const focusInBar = !!bar && bar.contains(document.activeElement);
     await save.run(c);
@@ -674,14 +695,16 @@ export default function Settings() {
                       </Show>
                     </div>
                   </Show>
-                  <RadioCard
-                    name="address"
-                    checked={addressMode() === "unset"}
-                    title={t("settings.addressUnset")}
-                    hint={t("settings.addressUnsetHint")}
-                    disabled={addressFromEnv()}
-                    onSelect={() => chooseAddress("unset")}
-                  />
+                  <Show when={!vps()}>
+                    <RadioCard
+                      name="address"
+                      checked={addressMode() === "unset"}
+                      title={t("settings.addressUnset")}
+                      hint={t("settings.addressUnsetHint")}
+                      disabled={addressFromEnv()}
+                      onSelect={() => chooseAddress("unset")}
+                    />
+                  </Show>
                 </div>
   
                 <Show when={status()}>
@@ -737,7 +760,7 @@ export default function Settings() {
                 </Show>
               </section>
 
-              <InternetSection />
+              <InternetSection onInfo={(i) => setVps(i.vps === true)} />
 
               <Show when={dirty() || save.pending() || saved()}>
                 <div class="save-bar" ref={bar} role="region" aria-labelledby={barTextId}>
@@ -801,6 +824,15 @@ export default function Settings() {
         danger
         onConfirm={() => setUnsetFrom(undefined)}
         onClose={cancelUnset}
+      />
+      <ConfirmDialog
+        open={vpsAddress() !== undefined}
+        title={t("settings.customUrlVpsTitle")}
+        message={t("settings.customUrlVpsMessage")}
+        confirmLabel={t("settings.customUrlVpsConfirm")}
+        danger
+        onConfirm={() => void confirmVpsAddress()}
+        onClose={() => setVpsAddress(undefined)}
       />
       {guard.confirm}
     </AppPage>

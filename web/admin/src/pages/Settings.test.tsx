@@ -322,6 +322,35 @@ describe("Settings", () => {
     await waitFor(() => expect(bodies["PUT /settings"]).toEqual({ addressMode: "unset" }));
   });
 
+  it("hides Not set up on a VPS", async () => {
+    routes["GET /internet"] = () => [200, { vps: true, available: true, reason: "", enabled: true, adminEnabled: true }];
+    start();
+    await loaded();
+    await waitFor(() => expect(screen.queryByRole("radio", { name: /Not set up/ })).toBeNull());
+    expect(screen.getByRole("radio", { name: /Automatic via Yomi Connect/ })).toBeTruthy();
+  });
+
+  it("warns on a VPS that a wrong own address makes the admin screen unreachable", async () => {
+    routes["GET /internet"] = () => [200, { vps: true, available: true, reason: "", enabled: true, adminEnabled: true }];
+    start();
+    await loaded();
+    await waitFor(() => expect(screen.queryByRole("radio", { name: /Not set up/ })).toBeNull());
+    fireEvent.click(screen.getByRole("radio", { name: /Own address/ }));
+    fireEvent.input(screen.getByLabelText("HTTPS address"), { target: { value: "https://media.example.com" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    let dialog = await screen.findByRole("dialog", { name: "Use this address?" });
+    expect(within(dialog).getByText(/admin screen can no longer be reached/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(calls).not.toContain("PUT /settings");
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    dialog = await screen.findByRole("dialog", { name: "Use this address?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Use this address" }));
+    await waitFor(() => expect(bodies["PUT /settings"]).toEqual({ addressMode: "custom", customUrl: "https://media.example.com" }));
+    expect(await screen.findByText("Settings saved.")).toBeTruthy();
+  });
+
   it("shows Not set up and sets up an address without asking", async () => {
     settings = { ...baseSettings, addressMode: "unset" };
     routes["GET /status"] = () => [

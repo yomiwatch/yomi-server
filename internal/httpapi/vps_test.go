@@ -84,3 +84,17 @@ func TestHomeUnchanged(t *testing.T) {
 		t.Fatal("VPS mode without being asked")
 	}
 }
+
+// "Set up later" turns internet access off in VPS mode and locks the owner
+// out, so it is refused there.
+func TestVPSAddressUnsetRefused(t *testing.T) {
+	e := vpsEnv(t)
+	w := e.adminDo("PUT", "/settings", map[string]any{"addressMode": "unset"}, loopback)
+	wantStatus(t, w, http.StatusConflict)
+	wantError(t, w, "vps_fixed")
+	w = e.adminDo("GET", "/settings", nil, loopback)
+	wantStatus(t, w, http.StatusOK)
+	if got := decodeBody[map[string]any](t, w)["addressMode"]; got != "connect" {
+		t.Fatalf("addressMode = %v, want connect", got)
+	}
+}
