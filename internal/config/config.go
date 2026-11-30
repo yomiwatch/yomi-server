@@ -2,6 +2,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"net/netip"
 	"strconv"
@@ -13,11 +14,19 @@ import (
 
 const customURLZone = "yomi.direct"
 
+// Values of YOMI_HOSTING.
+const (
+	HostingAuto   = "auto"   // detect from the default-route interface
+	HostingHome   = "home"   // behind a router with a LAN address
+	HostingPublic = "public" // on a server with a public address (VPS)
+)
+
 // Config holds all settings from the environment.
 type Config struct {
 	ConfigDir, MediaDir, TranscodeDir string
 	Port                              int // YOMI_PORT: admin screen, web app and TV API
 	AdvertiseIP                       string
+	Hosting                           string // YOMI_HOSTING: auto, home or public
 	CustomURL                         string
 	ConnectURL                        string
 	FFmpeg, FFprobe                   string
@@ -78,6 +87,15 @@ func Load(getenv func(string) string) (Config, error) {
 			return Config{}, fmt.Errorf("YOMI_ADVERTISE_IP must be a private IPv4 address (got %q)", ip)
 		}
 		c.AdvertiseIP = ip
+	}
+	c.Hosting = strings.ToLower(str("YOMI_HOSTING", HostingAuto))
+	switch c.Hosting {
+	case HostingAuto, HostingHome, HostingPublic:
+	default:
+		return Config{}, fmt.Errorf("YOMI_HOSTING must be auto, home or public (got %q)", str("YOMI_HOSTING", ""))
+	}
+	if c.Hosting == HostingPublic && c.AdvertiseIP != "" {
+		return Config{}, errors.New("YOMI_ADVERTISE_IP cannot be combined with YOMI_HOSTING=public")
 	}
 	if u := str("YOMI_CUSTOM_URL", ""); u != "" {
 		if err := protocol.ValidCustomURL(u, customURLZone); err != nil {

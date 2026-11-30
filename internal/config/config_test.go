@@ -19,6 +19,7 @@ func TestDefaults(t *testing.T) {
 		ConfigDir: "/config", MediaDir: "/media", TranscodeDir: "/transcode",
 		Port: 8098, ConnectURL: "https://connect.yomi.watch",
 		FFmpeg: "ffmpeg", FFprobe: "ffprobe", MaxTranscodes: 2,
+		Hosting: HostingAuto,
 	}
 	if !reflect.DeepEqual(c, want) {
 		t.Fatalf("got %+v want %+v", c, want)
@@ -33,6 +34,12 @@ func TestCustomValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if c.Hosting != HostingAuto {
+		t.Fatalf("hosting %q", c.Hosting)
+	}
+	if p, err := Load(env(map[string]string{"YOMI_HOSTING": "public"})); err != nil || p.Hosting != HostingPublic {
+		t.Fatalf("public: %+v, %v", p.Hosting, err)
+	}
 	if c.ConfigDir != "/c" || c.Port != 9443 || c.AdvertiseIP != "192.168.1.5" || c.MaxTranscodes != 4 || c.BuiltinTMDBKey != "abc" || !c.ACMEStaging {
 		t.Fatalf("%+v", c)
 	}
@@ -40,10 +47,12 @@ func TestCustomValues(t *testing.T) {
 
 func TestErrors(t *testing.T) {
 	cases := map[string]map[string]string{
-		"YOMI_PORT":           {"YOMI_PORT": "abc"},
-		"YOMI_ADVERTISE_IP":   {"YOMI_ADVERTISE_IP": "8.8.8.8"},
-		"YOMI_CUSTOM_URL":     {"YOMI_CUSTOM_URL": "http://tv.example.com"},
-		"YOMI_MAX_TRANSCODES": {"YOMI_MAX_TRANSCODES": "0"},
+		"YOMI_HOSTING":                        {"YOMI_HOSTING": "vps"},
+		"YOMI_HOSTING with YOMI_ADVERTISE_IP": {"YOMI_HOSTING": "public", "YOMI_ADVERTISE_IP": "192.168.1.10"},
+		"YOMI_PORT":                           {"YOMI_PORT": "abc"},
+		"YOMI_ADVERTISE_IP":                   {"YOMI_ADVERTISE_IP": "8.8.8.8"},
+		"YOMI_CUSTOM_URL":                     {"YOMI_CUSTOM_URL": "http://tv.example.com"},
+		"YOMI_MAX_TRANSCODES":                 {"YOMI_MAX_TRANSCODES": "0"},
 	}
 	for name, m := range cases {
 		_, err := Load(env(m))
@@ -51,8 +60,11 @@ func TestErrors(t *testing.T) {
 			t.Errorf("%s: expected an error", name)
 			continue
 		}
-		if k := strings.TrimSpace(name); strings.HasPrefix(k, "YOMI_") && !strings.Contains(err.Error(), k) {
+		if k := strings.Fields(name)[0]; strings.HasPrefix(k, "YOMI_") && !strings.Contains(err.Error(), k) {
 			t.Errorf("%s: error does not name the variable: %v", name, err)
+		}
+		if name == "YOMI_HOSTING with YOMI_ADVERTISE_IP" && !(strings.Contains(err.Error(), "YOMI_HOSTING") && strings.Contains(err.Error(), "YOMI_ADVERTISE_IP")) {
+			t.Errorf("%s: error must name both variables: %v", name, err)
 		}
 	}
 }
