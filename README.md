@@ -5,7 +5,7 @@ The TV app ([yomi-tv](https://github.com/yomiwatch/yomi-tv)) plays movies and se
 the pairing service ([yomi-connect](https://github.com/yomiwatch/yomi-connect)) gives the server
 its own https address with a certificate and pairs TV and server with a code.
 
-- Design: [docs/superpowers/specs/2026-11-21-yomi-design.md](docs/superpowers/specs/2026-11-21-yomi-design.md)
+- Design decisions and why: [docs/design.md](docs/design.md)
 
 **Choose how to install:**
 
