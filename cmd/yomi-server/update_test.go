@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/yomiwatch/yomi-server/internal/selfupdate"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -230,6 +231,7 @@ func newUpdateTest(t *testing.T, current string) *updateTest {
 		isRoot:      func() bool { return true },
 		executable:  func() (string, error) { return ut.bin, nil },
 		unitPath:    ut.unit,
+		lockPath:    filepath.Join(root, "update.lock"),
 		client:      srv.Client(),
 		releaseBase: srv.URL + "/download/",
 		keys:        []string{base64.StdEncoding.EncodeToString(pub)},
@@ -1042,6 +1044,38 @@ func TestUpdateStableIgnoresPrerelease(t *testing.T) {
 	ut.addRelease("1.2.0-rc.2", map[string][]byte{"yomi-server": newBinary})
 	if code := ut.run(); code != 0 || !strings.Contains(ut.output(), "up to date") {
 		t.Fatalf("exit %d, output %q: want 0 and up to date", code, ut.output())
+	}
+	ut.assertUnchanged()
+}
+
+func TestUpdateRefusesWhileAnotherRuns(t *testing.T) {
+	ut := newUpdateTest(t, "1.0.0")
+	ut.versions = stable110
+	ut.addRelease("1.1.0", map[string][]byte{"yomi-server": newBinary})
+	held, err := selfupdate.Lock(ut.u.lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code := ut.run(); code != 2 || !strings.Contains(ut.output(), "Another yomi-server update is running.") {
+		t.Fatalf("exit %d, output %q: want 2 and the refusal", code, ut.output())
+	}
+	ut.assertUnchanged()
+	// --check does not take the lock.
+	if code := ut.run("--check"); code != 0 {
+		t.Errorf("--check while locked: exit %d, want 0", code)
+	}
+	held.Unlock()
+	if code := ut.run(); code != 0 {
+		t.Errorf("after the lock is released: exit %d, want 0", code)
+	}
+}
+
+func TestUpdateRestoreBackupNeedsVersion(t *testing.T) {
+	ut := newUpdateTest(t, "1.0.0")
+	ut.versions = stable110
+	ut.addRelease("1.1.0", map[string][]byte{"yomi-server": newBinary})
+	if code := ut.run("--restore-backup"); code != 2 || !strings.Contains(ut.output(), "--restore-backup needs --version <older version>") {
+		t.Fatalf("exit %d, output %q: want 2 and the usage error", code, ut.output())
 	}
 	ut.assertUnchanged()
 }

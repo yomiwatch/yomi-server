@@ -218,7 +218,8 @@ is kept as `.previous`), and restarts the service. It waits up to 10 minutes for
 answer (a database upgrade can take a while). When the new version fails to start, it puts the old
 binary (and unit) back, restores the database backup that the new version made before upgrading
 the database, and starts the old version again. Still starting after 10 minutes: it says so and
-leaves it running.
+leaves it running. Only one update runs at a time (lock file `/run/yomi-server-update.lock`): a
+second one says "Another yomi-server update is running." and exits with 2.
 
 - `yomi-server update --check`: only says whether a newer version exists (exit code 0: yes,
   1: no, 2: error), for scripts and cron; it needs no root (a user who cannot read
@@ -226,7 +227,8 @@ leaves it running.
 - `sudo yomi-server update --version 0.3.1`: installs that version, also an older one to go back.
   When the older version cannot open the database (a newer Yomi upgraded it), it stops and names
   the backup from `<YOMI_CONFIG_DIR>/backups/` that the older version can open;
-  `--restore-backup` restores it after you type `yes` (`--yes` skips the question). Everything
+  `--restore-backup` (only together with `--version`) restores it after you type `yes` (`--yes`
+  skips the question). Everything
   changed since that backup is lost; the replaced database is kept as
   `yomi-before-restore-<time>.db` in the config folder.
 

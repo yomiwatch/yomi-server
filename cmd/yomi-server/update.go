@@ -32,6 +32,7 @@ type updater struct {
 	isRoot      func() bool
 	executable  func() (string, error) // path of the installed binary
 	unitPath    string                 // /etc/systemd/system/yomi-server.service
+	lockPath    string                 // held by a running update
 	client      *http.Client
 	releaseBase string // .../releases/download/; v<version>/<file> is appended
 	keys        []string
@@ -61,6 +62,7 @@ func newUpdater(version string) *updater {
 			return filepath.EvalSymlinks(p)
 		},
 		unitPath:    "/etc/systemd/system/yomi-server.service",
+		lockPath:    "/run/yomi-server-update.lock",
 		client:      &http.Client{Timeout: 15 * time.Minute},
 		releaseBase: "https://github.com/yomiwatch/yomi-server/releases/download/",
 		keys:        selfupdate.PublicKeys,
@@ -157,6 +159,9 @@ func (u *updater) run(ctx context.Context, args []string) int {
 		fmt.Fprintf(u.stderr, format+"\n", a...)
 		return exitRefused
 	}
+	if *restore && strings.TrimSpace(*want) == "" {
+		return fail("--restore-backup needs --version <older version>")
+	}
 
 	// The service's settings: yomi.env, as systemd gives it to the server.
 	// --check needs no root, and a normal user cannot read the 0640 file:
@@ -236,6 +241,17 @@ func (u *updater) run(ctx context.Context, args []string) int {
 	if len(u.keys) == 0 {
 		return fail("%v. Install the new version by hand (see the README, \"Installing the Linux binary\").", selfupdate.ErrNoKeys)
 	}
+
+	// One update at a time: two would share the temporary names, and the
+	// second one's .previous could be the first one's new binary.
+	lock, err := selfupdate.Lock(u.lockPath)
+	if errors.Is(err, selfupdate.ErrLocked) {
+		return fail("Another yomi-server update is running.")
+	}
+	if err != nil {
+		return fail("Cannot lock %s: %v", u.lockPath, err)
+	}
+	defer lock.Unlock()
 
 	// 3. Download and check (in memory; the new binary is written next to
 	// the old one only when it is installed).
