@@ -975,3 +975,73 @@ func TestUpdateCheckWithoutRoot(t *testing.T) {
 	}
 	ut.assertUnchanged()
 }
+
+// A normal user cannot read the 0640 yomi.env; --check still works with
+// the process environment and the defaults.
+func TestUpdateCheckUnreadableEnvFile(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads any file")
+	}
+	ut := newUpdateTest(t, "1.0.0")
+	ut.versions = stable110
+	ut.u.isRoot = func() bool { return false }
+	if err := os.Chmod(ut.u.envFile, 0); err != nil {
+		t.Fatal(err)
+	}
+	if code := ut.run("--check"); code != 0 || !strings.Contains(ut.output(), "1.1.0") {
+		t.Fatalf("--check with an unreadable yomi.env: exit %d, output %q; want 0 and 1.1.0", code, ut.output())
+	}
+	// A real update still needs the file.
+	if code := ut.run(); code != 2 || !strings.Contains(ut.output(), "Cannot read") {
+		t.Fatalf("update with an unreadable yomi.env: exit %d, output %q; want 2 and Cannot read", code, ut.output())
+	}
+	ut.assertUnchanged()
+}
+
+const withPrerelease = `{"stable": {"version": "1.1.0", "date": "2026-11-30"}, "prerelease": {"version": "1.2.0-rc.2", "date": "2026-12-01"}}`
+
+// A prerelease server is offered the newer prerelease; a stable one only stable.
+func TestUpdateCheckFollowsChannel(t *testing.T) {
+	cases := []struct {
+		current, want string
+		code          int
+	}{
+		{"1.0.0", "1.1.0", 0},
+		{"1.2.0-rc.1", "1.2.0-rc.2", 0},
+		{"1.1.0", "", 1},
+		{"1.2.0-rc.2", "", 1},
+	}
+	for _, c := range cases {
+		ut := newUpdateTest(t, c.current)
+		ut.versions = withPrerelease
+		code := ut.run("--check")
+		if code != c.code {
+			t.Errorf("--check on %s: exit %d, want %d", c.current, code, c.code)
+		}
+		if c.want != "" && !strings.Contains(ut.output(), "Yomi "+c.want+" is available") {
+			t.Errorf("--check on %s: output %q does not offer %s", c.current, ut.output(), c.want)
+		}
+	}
+}
+
+func TestUpdatePrereleaseGetsNewerPrerelease(t *testing.T) {
+	ut := newUpdateTest(t, "1.2.0-rc.1")
+	ut.versions = withPrerelease
+	ut.addRelease("1.2.0-rc.2", map[string][]byte{"yomi-server": newBinary})
+	if code := ut.run(); code != 0 {
+		t.Fatalf("exit %d, want 0", code)
+	}
+	if !bytes.Equal(mustRead(t, ut.bin), newBinary) {
+		t.Fatal("the prerelease was not installed")
+	}
+}
+
+func TestUpdateStableIgnoresPrerelease(t *testing.T) {
+	ut := newUpdateTest(t, "1.1.0")
+	ut.versions = withPrerelease
+	ut.addRelease("1.2.0-rc.2", map[string][]byte{"yomi-server": newBinary})
+	if code := ut.run(); code != 0 || !strings.Contains(ut.output(), "up to date") {
+		t.Fatalf("exit %d, output %q: want 0 and up to date", code, ut.output())
+	}
+	ut.assertUnchanged()
+}

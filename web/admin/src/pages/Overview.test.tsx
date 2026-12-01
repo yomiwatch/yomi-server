@@ -588,6 +588,50 @@ describe("Overview pairing card", () => {
       expect(within(notice).getByRole("link", { name: "How to update" }).getAttribute("href")).toBe("https://yomi.watch/docs/main/updating");
     });
 
+    it("shows connect_server_too_old once: in the notice, not again in the pill", async () => {
+      status = {
+        ...idle,
+        ok: false,
+        problems: ["connect_server_too_old"],
+        install: "linux",
+        connect: { ...idle.connect!, lastError: "server_too_old", lastErrorDetail: "server_too_old" },
+      } as Status;
+      start();
+      await screen.findByRole("region", { name: "Yomi Connect needs a newer Yomi. Update Yomi to keep pairing and your address working." });
+      const pill = screen.getAllByRole("status").find((e) => e.classList.contains("ov-pill-live"))!;
+      expect(pill.textContent).not.toContain("Yomi Connect needs a newer Yomi");
+      expect(pill.textContent).not.toContain("Everything works");
+      expect(pill.querySelector(".dot-problem")).toBeTruthy();
+    });
+
+    it("leaves connect_server_too_old out of the pill's first problem and count", async () => {
+      status = { ...idle, ok: false, problems: ["connect_server_too_old", "no_tmdb_key"], install: "linux" } as Status;
+      start();
+      expect(await screen.findByText("No TMDB key: titles aren't recognised")).toBeTruthy();
+      expect(screen.queryByText("+1 more")).toBeNull();
+    });
+
+    it.each([
+      ["docker", "docker compose pull && docker compose up -d"],
+      ["unraid", "Check for updates"],
+      ["synology", "Container Manager"],
+    ])("a test version on %s: set the image tag instead of the normal step", async (install, normal) => {
+      status = { ...idle, install, update: { ...update, version: "1.3.0-rc.1" } } as Status;
+      start();
+      const banner = await screen.findByRole("region", { name: "Yomi 1.3.0-rc.1 is available" });
+      expect(banner.textContent).toContain("This is a test version. Set the image tag to 1.3.0-rc.1 (instead of latest) and update.");
+      expect(within(banner).getByText("1.3.0-rc.1", { selector: "code" })).toBeTruthy();
+      expect(banner.textContent).not.toContain(normal);
+    });
+
+    it("a test version on linux keeps the update command", async () => {
+      status = { ...idle, install: "linux", update: { ...update, version: "1.3.0-rc.1" } } as Status;
+      start();
+      const banner = await screen.findByRole("region", { name: "Yomi 1.3.0-rc.1 is available" });
+      expect(within(banner).getByText("sudo yomi-server update")).toBeTruthy();
+      expect(banner.textContent).not.toContain("test version");
+    });
+
     it("no banner without an update", async () => {
       status = { ...idle, install: "docker", update: null } as Status;
       start();

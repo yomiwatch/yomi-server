@@ -20,8 +20,25 @@ const commands: Partial<Record<InstallKind, string>> = {
 
 const em = (key: string) => <em>{t(key)}</em>;
 
-/** The step for an install kind; the screen names in it are emphasised. */
-export function Step(props: { install: InstallKind }): JSX.Element {
+/** A prerelease ("test version"): its version has a "-", as in 1.3.0-rc.1. */
+export const isPrerelease = (version: string) => version.includes("-");
+
+/**
+ * The step for an install kind; the screen names in it are emphasised. A
+ * container install of a test version gets the image tag to set instead
+ * (its "latest" tag only follows stable releases); Linux keeps the command,
+ * which installs a newer test version on a test version.
+ */
+export function Step(props: { install: InstallKind; version?: string }): JSX.Element {
+  const containerTest = () => props.install !== "linux" && props.version !== undefined && isPrerelease(props.version);
+  return (
+    <Show when={containerTest()} fallback={<NormalStep install={props.install} />}>
+      <p>{tParts("update.step.prerelease", { version: <code>{props.version}</code>, latest: <code>latest</code> })}</p>
+    </Show>
+  );
+}
+
+function NormalStep(props: { install: InstallKind }): JSX.Element {
   const [copied, setCopied] = createSignal(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
   onCleanup(() => clearTimeout(timer));
@@ -77,7 +94,7 @@ export default function UpdateBanner(props: { update: UpdateInfo; install: Insta
             <For each={props.update.highlights.slice(0, maxHighlights)}>{(h) => <li>{h}</li>}</For>
           </ul>
         </Show>
-        <Step install={props.install} />
+        <Step install={props.install} version={props.update.version} />
         <p class="update-links">
           <Show when={/^https:\/\//i.test(props.update.notes)}>
             <a href={props.update.notes} target="_blank" rel="noopener noreferrer">

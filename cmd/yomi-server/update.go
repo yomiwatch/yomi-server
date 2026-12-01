@@ -159,7 +159,12 @@ func (u *updater) run(ctx context.Context, args []string) int {
 	}
 
 	// The service's settings: yomi.env, as systemd gives it to the server.
+	// --check needs no root, and a normal user cannot read the 0640 file:
+	// it then goes on with the process environment and the defaults.
 	fileEnv, err := readEnvFile(u.envFile)
+	if err != nil && *check && errors.Is(err, fs.ErrPermission) {
+		fileEnv, err = map[string]string{}, nil
+	}
 	if err != nil {
 		return fail("Cannot read %s: %v", u.envFile, err)
 	}
@@ -197,14 +202,17 @@ func (u *updater) run(ctx context.Context, args []string) int {
 		if err != nil {
 			return fail("Cannot read the published versions: %v", err)
 		}
-		if v.Stable == nil {
-			fmt.Fprintf(u.stdout, "No stable release is published; Yomi %s is up to date.\n", u.version)
+		// The newest release on this server's channel: a prerelease is
+		// offered newer prereleases too, a stable release only stable ones.
+		r := v.Newer(u.version)
+		if r == nil {
+			fmt.Fprintf(u.stdout, "Yomi %s is up to date.\n", u.version)
 			if *check {
 				return exitFailed
 			}
 			return exitOK
 		}
-		target = v.Stable.Version
+		target = r.Version
 	}
 	cmp, err := updates.Compare(target, u.version)
 	if err != nil {
@@ -220,10 +228,6 @@ func (u *updater) run(ctx context.Context, args []string) int {
 	}
 	if cmp == 0 {
 		fmt.Fprintf(u.stdout, "Yomi %s is up to date.\n", u.version)
-		return exitOK
-	}
-	if cmp < 0 && *want == "" {
-		fmt.Fprintf(u.stdout, "Yomi %s is up to date (newer than the published %s).\n", u.version, target)
 		return exitOK
 	}
 	if !u.isRoot() {

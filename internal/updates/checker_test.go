@@ -155,3 +155,52 @@ func TestCheckerLogsRepeatedFailureOnce(t *testing.T) {
 		t.Fatalf("logged %d times:\n%s", n, buf.String())
 	}
 }
+
+// After a failed fetch the next try is in an hour; while the check is off
+// the setting is looked at every few minutes, so turning it back on fetches
+// soon; after a success the next fetch is a day later.
+func TestCheckerRunRetriesAndReenable(t *testing.T) {
+	var fail atomic.Bool
+	fail.Store(true)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if fail.Load() {
+			http.Error(w, "boom", 500)
+			return
+		}
+		w.Write([]byte(sample))
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	enabled := true
+	var waits []time.Duration
+	c := &Checker{URL: srv.URL, Version: "0.1.0", Log: quiet(),
+		Enabled: func(context.Context) bool { return enabled },
+		Jitter:  func() time.Duration { return 0 },
+		Sleep: func(ctx context.Context, d time.Duration) bool {
+			waits = append(waits, d)
+			switch len(waits) {
+			case 2: // after the first (failed) fetch: turn the check off
+				enabled = false
+			case 3: // off: turn it on again, the server works now
+				enabled = true
+				fail.Store(false)
+			case 4:
+				cancel()
+				return false
+			}
+			return true
+		}}
+	c.Run(ctx)
+	want := []time.Duration{time.Minute, time.Hour, 5 * time.Minute, 24 * time.Hour}
+	if len(waits) != len(want) {
+		t.Fatalf("waits = %v, want %v", waits, want)
+	}
+	for i := range want {
+		if waits[i] != want[i] {
+			t.Errorf("waits[%d] = %v, want %v", i, waits[i], want[i])
+		}
+	}
+	if _, ok := c.Latest(); !ok {
+		t.Fatal("expected a result after turning the check back on")
+	}
+}

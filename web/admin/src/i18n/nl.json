@@ -748,6 +748,7 @@
   "update.howTo": "Hoe werk ik bij",
   "update.step.unraid": "Open het tabblad {docker} in Unraid, klik op {check} en daarna op {apply} bij Yomi.",
   "update.step.synology": "Stop het project in {manager} ({project}, kies Yomi), kies {action} (hiermee wordt de nieuwe versie gedownload) en start het opnieuw.",
+  "update.step.prerelease": "Dit is een testversie. Zet de image-tag op {version} (in plaats van {latest}) en werk bij.",
   "update.ui.docker": "Docker",
   "update.ui.checkForUpdates": "Check for updates",
   "update.ui.applyUpdate": "Apply update",

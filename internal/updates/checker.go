@@ -14,11 +14,16 @@ import (
 const (
 	firstDelay = time.Minute
 	interval   = 24 * time.Hour
+	retryDelay = time.Hour       // after a failed fetch
+	offPoll    = 5 * time.Minute // while the check is off: look at the setting again
 	maxBody    = 64 << 10
 	timeout    = 15 * time.Second
 )
 
-// Checker fetches versions.json about a minute after start and then daily.
+// Checker fetches versions.json about a minute after start and then daily;
+// a failed fetch is tried again after an hour. While the check is turned
+// off it fetches nothing and looks at the setting every few minutes, so
+// turning it back on fetches soon.
 type Checker struct {
 	URL, Version string
 	HTTP         *http.Client
@@ -81,14 +86,28 @@ func (c *Checker) Run(ctx context.Context) {
 	}
 	d := firstDelay
 	for sleep(ctx, d) {
-		c.check(ctx)
-		d = interval + jitter()
+		switch c.check(ctx) {
+		case checkOff:
+			d = offPoll
+		case checkFailed:
+			d = retryDelay
+		default:
+			d = interval + jitter()
+		}
 	}
 }
 
-func (c *Checker) check(ctx context.Context) {
+type checkResult int
+
+const (
+	checkOK checkResult = iota
+	checkFailed
+	checkOff
+)
+
+func (c *Checker) check(ctx context.Context) checkResult {
 	if !c.enabled(ctx) {
-		return
+		return checkOff
 	}
 	v, err := c.fetch(ctx)
 	c.mu.Lock()
@@ -98,10 +117,11 @@ func (c *Checker) check(ctx context.Context) {
 			c.log().Info("update check failed", "err", err)
 		}
 		c.failing = true
-		return
+		return checkFailed
 	}
 	c.failing = false
 	c.latest, c.have = v, true
+	return checkOK
 }
 
 func (c *Checker) fetch(ctx context.Context) (Versions, error) {

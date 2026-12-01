@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -46,6 +47,30 @@ const scanInterval = 15 * time.Minute
 // readConns is the number of read-only database connections.
 const readConns = 4
 
+// parseServerArgs parses the flags of the server itself (no subcommand).
+// Anything else, such as a mistyped subcommand, prints the usage and gives
+// ok false: the caller exits 2 instead of starting a server.
+func parseServerArgs(args []string, stderr io.Writer) (check, ok bool) {
+	fset := flag.NewFlagSet("yomi-server", flag.ContinueOnError)
+	fset.SetOutput(stderr)
+	hc := fset.Bool("healthcheck", false, "check whether the admin API responds (for Docker HEALTHCHECK)")
+	fset.Usage = func() {
+		fmt.Fprintln(stderr, "Usage: yomi-server [--healthcheck]")
+		fmt.Fprintln(stderr, "       yomi-server update [--check] [--version V] [--restore-backup] [--yes]")
+		fmt.Fprintln(stderr, "       yomi-server reset-password <username>")
+		fset.PrintDefaults()
+	}
+	if err := fset.Parse(args); err != nil {
+		return false, false
+	}
+	if fset.NArg() != 0 {
+		fmt.Fprintf(stderr, "Unknown command %q.\n", fset.Arg(0))
+		fset.Usage()
+		return false, false
+	}
+	return *hc, true
+}
+
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "reset-password" {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -59,8 +84,10 @@ func main() {
 		stop()
 		os.Exit(code)
 	}
-	check := flag.Bool("healthcheck", false, "check whether the admin API responds (for Docker HEALTHCHECK)")
-	flag.Parse()
+	check, ok := parseServerArgs(os.Args[1:], os.Stderr)
+	if !ok {
+		os.Exit(2)
+	}
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	slog.SetDefault(log)
 
@@ -72,7 +99,7 @@ func main() {
 	for _, old := range cfg.Deprecated {
 		log.Warn("environment variable renamed", "old", old, "new", config.Renamed(old))
 	}
-	if *check {
+	if check {
 		if err := healthcheck("http://127.0.0.1:" + strconv.Itoa(cfg.Port)); err != nil {
 			fmt.Fprintln(os.Stderr, "unhealthy:", err)
 			os.Exit(1)

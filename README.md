@@ -208,8 +208,9 @@ VAAPI/QSV, [Docker Compose](#installing-with-docker-compose) is the tested route
 Logs: `journalctl -u yomi-server -f`. Give the server a fixed IP address; see
 [Why a fixed IP](#why-a-fixed-ip).
 
-Updating: `sudo yomi-server update`. It reads `/etc/yomi/yomi.env`, downloads the newest stable
-release for this architecture with `SHA256SUMS` and `SHA256SUMS.sig`, checks the signature against
+Updating: `sudo yomi-server update`. It reads `/etc/yomi/yomi.env`, downloads the newest release
+for this architecture (a stable Yomi gets the newest stable release; a prerelease also gets a
+newer prerelease) with `SHA256SUMS` and `SHA256SUMS.sig`, checks the signature against
 the keys built into your Yomi and then the checksum (any failure stops with nothing changed),
 keeps the current binary as `yomi-server.previous` next to it, puts the new one in place, replaces
 `/etc/systemd/system/yomi-server.service` only when the release has a different one (the old one
@@ -220,7 +221,8 @@ the database, and starts the old version again. Still starting after 10 minutes:
 leaves it running.
 
 - `yomi-server update --check`: only says whether a newer version exists (exit code 0: yes,
-  1: no, 2: error), for scripts and cron; it needs no root.
+  1: no, 2: error), for scripts and cron; it needs no root (a user who cannot read
+  `/etc/yomi/yomi.env` gets the check with the environment and the defaults).
 - `sudo yomi-server update --version 0.3.1`: installs that version, also an older one to go back.
   When the older version cannot open the database (a newer Yomi upgraded it), it stops and names
   the backup from `<YOMI_CONFIG_DIR>/backups/` that the older version can open;
@@ -1498,7 +1500,10 @@ previous result stays). `lastScanResult` is `{added, updated, removed, problems}
   (`YOMI_INSTALL`).
 - `update` is `null` or `{version, date, notes, highlights}` of the newer release on the
   server's own channel (stable, or prerelease for a prerelease server), from the daily
-  check of `versions.json`; `null` without a result and while `updateCheck` is off.
+  check of `versions.json` (a failed check is tried again after an hour; turning `updateCheck`
+  back on checks within a few minutes); `null` without a result and while `updateCheck` is off.
+  For a prerelease on a container install, the admin banner says to set the image tag to that
+  version instead of the normal step (`latest` only follows stable releases).
 - `compatNotice` is `null` or `{component: "tv" | "connect", date}` when that component
   plans a minimum server API level above this server's from `date`.
 - `deprecatedEnv` lists environment variables in use under an old name,

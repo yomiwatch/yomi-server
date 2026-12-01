@@ -204,8 +204,15 @@ export default function Overview() {
 
   // --- the pill ---
   const problems = (s: Status) => s.problems ?? [];
+  /**
+   * The problems the pill names. connect_server_too_old has its own notice
+   * with the step right below, so the pill does not repeat it; as the only
+   * problem the pill just says an update is needed.
+   */
+  const pillProblems = (s: Status) => problems(s).filter((p) => p !== "connect_server_too_old");
   const problemText = (s: Status) => {
-    const first = problems(s)[0];
+    const first = pillProblems(s)[0];
+    if (first === undefined) return t("overview.connectError.server_too_old");
     return hasKey(`status.problems.${first}`) ? t(`status.problems.${first}`) : first;
   };
 
@@ -317,8 +324,8 @@ export default function Overview() {
                 <Show when={problems(s()).length === 0} fallback={<span>{problemText(s())}</span>}>
                   <span>{t("overview.allGood")}</span>
                 </Show>
-                <Show when={problems(s()).length > 1}>
-                  <span class="ov-pill-more">{t("overview.moreProblems", { count: problems(s()).length - 1 })}</span>
+                <Show when={pillProblems(s()).length > 1}>
+                  <span class="ov-pill-more">{t("overview.moreProblems", { count: pillProblems(s()).length - 1 })}</span>
                 </Show>
               </span>
             )}

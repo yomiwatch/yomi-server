@@ -5,9 +5,12 @@ package compat
 // Yomi Connect. It starts at 1 and only goes up when an app would break
 // without the new behaviour; a missing level (older servers) counts as 1.
 //
-// The 12-month rule: a server API level is supported by the TV app and
-// Yomi Connect for at least 12 months after the release that raised it.
-// A minimum is only raised after being announced (planned) in versions.json
-// at least 12 months ahead, so a server that is kept reasonably up to date
-// never stops working with the apps.
+// The compatibility rule for the minimum server API level that the TV app
+// (MIN_SERVER_API_LEVEL) and Yomi Connect (minServerAPILevel) accept: the
+// minimum server API level may only be raised to level L when the newest
+// server release below L is at least 12 months old. Announce the raise
+// first in versions.json (tv.planned / connect.planned with from) at least
+// 3 months ahead; ship the raised constant only on or after from. A change
+// that breaks servers below some level is only allowed together with
+// raising the minimum above that level.
 const APILevel = 1
