@@ -1051,6 +1051,10 @@ Publishing a GitHub release builds and pushes the image `ghcr.io/yomiwatch/yomi-
    `SHA256SUMS`. Each tarball holds `SCHEMA_VERSION`, the database schema version the release
    migrates to, so `yomi-server update --version` can refuse an older release that cannot open the
    database.
+6. The last job, `announce`, runs when the image tags and the signature are both done. It sends a
+   `server-released` event with the tag to `yomiwatch/website`, whose workflow then updates
+   `versions.json` (the update check). A failed or skipped `announce` does not affect the
+   release; use *Re-run failed jobs* once the cause is fixed.
 
 The build checks out `yomi-server` at the release commit and `yomi-connect` and `yomi-tv` side by
 side with it, at their `main` branch (set the repository variables `CONNECT_REF` and `TV_REF` to
@@ -1061,6 +1065,9 @@ Settings in the repository (Settings, Secrets and variables, Actions):
 
 - Secret `CONNECT_REPO_TOKEN` (required): a fine-grained personal access token with read-only
   `Contents` access to `yomiwatch/yomi-connect` and `yomiwatch/yomi-tv` (both are private).
+- Secret `WEBSITE_DISPATCH_TOKEN` (required for `announce`): a fine-grained personal access token
+  with `Contents: read and write` on `yomiwatch/website` (sending a repository dispatch needs
+  write access to Contents).
 - Secret `YOMI_TMDB_KEY` (optional): the built-in TMDB key (see [TMDB](#tmdb)).
 
 The first push creates the package as private. Open the package settings on GitHub (the

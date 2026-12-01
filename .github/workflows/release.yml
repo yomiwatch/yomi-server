@@ -15,6 +15,8 @@ name: Release
 # needs GitHub's "immutable releases" to stay off for this repository.
 # The sign job then signs SHA256SUMS (SHA256SUMS.sig, for "yomi-server
 # update") in the protected environment release-signing.
+# The announce job then sends a server-released event to yomiwatch/website
+# (it updates versions.json) when the image tags and the signature are done.
 #
 # Settings (see README, "Releasing"):
 #   secret CONNECT_REPO_TOKEN  fine-grained PAT, read-only "Contents" on
@@ -24,6 +26,8 @@ name: Release
 #                              ed25519 key that signs SHA256SUMS
 #   variables CONNECT_REF, TV_REF  optional, branch/tag of yomi-connect and
 #                              yomi-tv to build against (default main)
+#   secret WEBSITE_DISPATCH_TOKEN  fine-grained PAT, "Contents" read and write
+#                              on yomiwatch/website (for the announce job)
 
 on:
   release:
@@ -324,3 +328,17 @@ jobs:
           cd ..
           go run ./tools/releasesign -sign dist/SHA256SUMS
           gh release upload "$TAG" dist/SHA256SUMS.sig --clobber --repo "$GITHUB_REPOSITORY"
+
+  # Tells the website a new version is out (its server-released workflow
+  # writes versions.json). Only when the image tags and the signature both
+  # succeeded. The token is a PAT, so the job itself needs no permissions.
+  announce:
+    needs: [merge, sign]
+    if: ${{ !cancelled() && needs.merge.result == 'success' && needs.sign.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Dispatch server-released
+        env:
+          GH_TOKEN: ${{ secrets.WEBSITE_DISPATCH_TOKEN }}
+        run: gh api repos/yomiwatch/website/dispatches -f event_type=server-released -f "client_payload[tag]=$TAG"
