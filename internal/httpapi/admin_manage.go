@@ -17,10 +17,12 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/apierr"
 	"github.com/yomiwatch/yomi-server/internal/auth"
 	"github.com/yomiwatch/yomi-server/internal/catalog"
+	"github.com/yomiwatch/yomi-server/internal/compat"
 	"github.com/yomiwatch/yomi-server/internal/connect"
 	"github.com/yomiwatch/yomi-server/internal/events"
 	"github.com/yomiwatch/yomi-server/internal/hw"
 	"github.com/yomiwatch/yomi-server/internal/tmdb"
+	"github.com/yomiwatch/yomi-server/internal/updates"
 )
 
 const (
@@ -694,6 +696,8 @@ type settingsJSON struct {
 	// (TMDB format, e.g. "nl-NL"). The admin screen's language is the
 	// browser's own choice, not a server setting.
 	MetadataLanguage string `json:"metadataLanguage"`
+	// UpdateCheck: the server may look up the latest version (default on).
+	UpdateCheck bool `json:"updateCheck"`
 }
 
 const (
@@ -708,7 +712,10 @@ const (
 	// settingOnboardingDone is "true" once the web UI's onboarding is
 	// finished; migration v5 sets it for installs from before accounts.
 	settingOnboardingDone = "onboarding_done"
-	defaultMaxTranscodes  = 2
+	// settingUpdateCheck is "off" when the update check is disabled;
+	// unset or anything else: on.
+	settingUpdateCheck   = "update_check"
+	defaultMaxTranscodes = 2
 )
 
 // onboardingDone reports whether the web UI's onboarding is finished.
@@ -761,6 +768,7 @@ func (a *API) currentSettings(r *http.Request) settingsJSON {
 	s.OnboardingDone = a.onboardingDone(ctx)
 	s.RatingCountry = a.ratingCountry(ctx)
 	s.MetadataLanguage = a.metadataLanguage(ctx)
+	s.UpdateCheck = a.setting(ctx, settingUpdateCheck) != "off"
 	switch {
 	case a.setting(ctx, "tmdb_key") != "":
 		s.HasOwnTMDBKey, s.TMDBKeySource = true, "own"
@@ -798,6 +806,7 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 		RatingCountry  *string `json:"ratingCountry"`
 
 		MetadataLanguage *string `json:"metadataLanguage"`
+		UpdateCheck      *bool   `json:"updateCheck"`
 	}
 	if !decode(w, r, &b) {
 		return
@@ -878,6 +887,13 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 		set[settingOnboardingDone] = strconv.FormatBool(*b.OnboardingDone)
 	}
 	var clearKeys []string
+	if b.UpdateCheck != nil {
+		if *b.UpdateCheck {
+			clearKeys = append(clearKeys, settingUpdateCheck)
+		} else {
+			set[settingUpdateCheck] = "off"
+		}
+	}
 	if b.UploadMbps != nil {
 		var n int
 		if string(b.UploadMbps) == "null" {
@@ -1234,6 +1250,11 @@ type statusEnrichmentJSON struct {
 	Total   int  `json:"total"`
 }
 
+type compatNoticeJSON struct {
+	Component string `json:"component"` // "tv" or "connect"
+	Date      string `json:"date"`
+}
+
 type statusJSON struct {
 	OK         bool                 `json:"ok"`
 	Problems   []string             `json:"problems"`
@@ -1250,6 +1271,16 @@ type statusJSON struct {
 	// MetadataRefetch: fetching titles, overviews and logos again after
 	// the metadata language changed.
 	MetadataRefetch statusEnrichmentJSON `json:"metadataRefetch"`
+
+	// Install is the install kind: unraid, docker, synology or linux.
+	Install string `json:"install"`
+	// Update is the newer release for this server, null when none.
+	Update *updates.Release `json:"update"`
+	// CompatNotice: a planned minimum API level above this server's, null
+	// when none.
+	CompatNotice *compatNoticeJSON `json:"compatNotice"`
+	// DeprecatedEnv: environment variables in use under their old names.
+	DeprecatedEnv []DeprecatedEnv `json:"deprecatedEnv"`
 
 	Now             time.Time `json:"now"` // server time, so the UI can show relative times
 	HardwareTesting bool      `json:"hardwareTesting"`
@@ -1339,7 +1370,14 @@ func (a *API) watching(ctx context.Context) ([]watchingJSON, error) {
 // status: GET /status is everything the admin overview shows in one call.
 func (a *API) status(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	out := statusJSON{Problems: []string{}, Version: a.cfg.Version, Now: a.now().UTC(), Watching: []watchingJSON{}, Scans: []statusScanJSON{}}
+	out := statusJSON{Problems: []string{}, Version: a.cfg.Version, Now: a.now().UTC(), Watching: []watchingJSON{}, Scans: []statusScanJSON{},
+		Install: a.cfg.Install, DeprecatedEnv: append([]DeprecatedEnv{}, a.cfg.Deprecated...)}
+	if a.cfg.Updates != nil {
+		if v, ok := a.cfg.Updates.Latest(); ok {
+			out.Update = v.Newer(a.cfg.Version)
+			out.CompatNotice = compatNotice(v)
+		}
+	}
 
 	var libraries int
 	if err := a.rd.QueryRowContext(ctx, `SELECT COUNT(*) FROM libraries`).Scan(&libraries); err != nil {
@@ -1443,4 +1481,25 @@ func (a *API) status(w http.ResponseWriter, r *http.Request) {
 func validServerName(raw string) (string, bool) {
 	n := strings.TrimSpace(raw)
 	return n, n != "" && utf8.RuneCountInString(n) <= maxNameRunes
+}
+
+// plannedNotice returns the planned minimum that this server's API level
+// falls below, or nil.
+func plannedNotice(m updates.Minimum) *updates.Planned {
+	if m.Planned != nil && m.Planned.MinServerAPILevel > compat.APILevel {
+		return m.Planned
+	}
+	return nil
+}
+
+// compatNotice is the first component (TV app, then Connect) that plans to
+// drop this server's API level, or nil.
+func compatNotice(v updates.Versions) *compatNoticeJSON {
+	if p := plannedNotice(v.TV); p != nil {
+		return &compatNoticeJSON{Component: "tv", Date: p.From}
+	}
+	if p := plannedNotice(v.Connect); p != nil {
+		return &compatNoticeJSON{Component: "connect", Date: p.From}
+	}
+	return nil
 }

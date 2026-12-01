@@ -31,6 +31,7 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/play"
 	"github.com/yomiwatch/yomi-server/internal/scan"
 	"github.com/yomiwatch/yomi-server/internal/tmdb"
+	"github.com/yomiwatch/yomi-server/internal/updates"
 	"github.com/yomiwatch/yomi-server/internal/users"
 )
 
@@ -236,9 +237,24 @@ type Config struct {
 	BuiltinTMDBKey string
 	FFmpeg         string
 	Version        string
-	Now            func() time.Time
-	Logger         *slog.Logger
-	Context        context.Context // for background tasks (scans); default Background
+	// Updates gives the last versions.json (nil: none, so no update banner
+	// and no compatibility notice).
+	Updates interface {
+		Latest() (updates.Versions, bool)
+	}
+	Install string // YOMI_INSTALL: unraid, docker, synology or linux; shown in the status
+	// Deprecated lists renamed environment variables in use; the status
+	// shows them as a warning.
+	Deprecated []DeprecatedEnv
+	Now        func() time.Time
+	Logger     *slog.Logger
+	Context    context.Context // for background tasks (scans); default Background
+}
+
+// DeprecatedEnv is an environment variable in use under its old name.
+type DeprecatedEnv struct {
+	Old string `json:"old"`
+	New string `json:"new"`
 }
 
 // API serves the TV and admin APIs.
@@ -261,6 +277,10 @@ type API struct {
 	users             *users.Store
 	events            *events.Log
 	subs              *subtitleCache
+
+	// clientSeen (under clientMu) holds the client versions already logged.
+	clientMu   sync.Mutex
+	clientSeen map[string]bool
 
 	mu       sync.Mutex
 	hardware hw.Hardware

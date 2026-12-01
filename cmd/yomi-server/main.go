@@ -31,6 +31,7 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/probe"
 	"github.com/yomiwatch/yomi-server/internal/scan"
 	"github.com/yomiwatch/yomi-server/internal/tmdb"
+	"github.com/yomiwatch/yomi-server/internal/updates"
 	"github.com/yomiwatch/yomi-server/internal/upgrade"
 )
 
@@ -218,7 +219,19 @@ func run(cfg config.Config, log *slog.Logger) error {
 	}, time.Now)
 	scanner.SetMediaDir(cfg.MediaDir)
 
+	checker := &updates.Checker{URL: cfg.UpdateURL, Version: version, Log: log,
+		Enabled: func(ctx context.Context) bool { // setting update_check: "off" disables
+			var v string
+			err := readDB.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = 'update_check'`).Scan(&v)
+			return err != nil || v != "off"
+		}}
+	var deprecated []httpapi.DeprecatedEnv
+	for _, old := range cfg.Deprecated {
+		deprecated = append(deprecated, httpapi.DeprecatedEnv{Old: old, New: config.Renamed(old)})
+	}
+
 	api = httpapi.New(httpapi.Config{
+		Updates: checker, Install: cfg.Install, Deprecated: deprecated,
 		DB: database, ReadDB: readDB, Auth: authSvc, Player: httpapi.NewManagerPlayer(mgr), Connect: addr,
 		Scanner: scanner, Matcher: matcher, Search: tmdbClient, Images: imgStore, Events: eventLog,
 		StartProbe: probe.Starts{FFprobe: cfg.FFprobe}, Hardware: storedHW, HardwarePending: true, TranscodeDir: cfg.TranscodeDir,
@@ -324,6 +337,8 @@ func run(cfg config.Config, log *slog.Logger) error {
 
 	// Through api, so loop scans can be stopped and their outcome is stored.
 	bg.Go(func() { scanLoop(ctx, database, api, matcher, eventLog, scanInterval, log) })
+
+	bg.Go(func() { checker.Run(ctx) })
 
 	var runErr error
 	select {

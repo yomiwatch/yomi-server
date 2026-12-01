@@ -15,7 +15,7 @@ import (
 func TestSetupWorksOnlyOnce(t *testing.T) {
 	e := newEnv(t)
 	w := e.do(e.h, "GET", "/admin/api/v1/setup", nil)
-	if decodeBody[map[string]bool](t, w)["setUp"] != false {
+	if decodeBody[map[string]any](t, w)["setUp"] != false {
 		t.Fatal("must not be set up yet")
 	}
 	w = e.do(e.h, "POST", "/admin/api/v1/setup", setupBody("short"))

@@ -13,6 +13,7 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/adminui"
 	"github.com/yomiwatch/yomi-server/internal/apierr"
 	"github.com/yomiwatch/yomi-server/internal/auth"
+	"github.com/yomiwatch/yomi-server/internal/compat"
 	"github.com/yomiwatch/yomi-server/internal/tmdb"
 	"github.com/yomiwatch/yomi-server/internal/users"
 )
@@ -207,7 +208,7 @@ func (a *API) setupStatus(w http.ResponseWriter, r *http.Request) {
 		a.internal(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"setUp": n > 0, "onboardingDone": a.onboardingDone(r.Context())})
+	writeJSON(w, http.StatusOK, map[string]any{"setUp": n > 0, "onboardingDone": a.onboardingDone(r.Context()), "apiLevel": compat.APILevel})
 }
 
 // sessionUserJSON is the signed-in user of GET /session and POST /setup.

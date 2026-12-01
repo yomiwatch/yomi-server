@@ -13,6 +13,7 @@ import (
 	"github.com/yomiwatch/yomi-connect/protocol"
 	"github.com/yomiwatch/yomi-server/internal/apierr"
 	"github.com/yomiwatch/yomi-server/internal/auth"
+	"github.com/yomiwatch/yomi-server/internal/compat"
 	"github.com/yomiwatch/yomi-server/internal/events"
 	"github.com/yomiwatch/yomi-server/internal/play"
 )
@@ -221,6 +222,7 @@ func (a *API) serverName(ctx context.Context) string {
 // device is locked to (lockedProfileId, null when none).
 func (a *API) serverInfo(w http.ResponseWriter, r *http.Request) {
 	d, _ := auth.DeviceFromContext(r.Context())
+	a.logClientVersion(r.URL.Query().Get("client"))
 	ps, err := a.profiles(r.Context(), d.HouseholdID, d.LockedProfileID)
 	if err != nil {
 		a.internal(w, err)
@@ -237,7 +239,47 @@ func (a *API) serverInfo(w http.ResponseWriter, r *http.Request) {
 		"url":             callURL(a.cfg.WebURL),
 		"lanUrl":          callURL(a.cfg.LANURL),
 		"lockedProfileId": locked,
+		"apiLevel":        compat.APILevel,
+		"notice":          a.serverNotice(),
 	})
+}
+
+// maxClientVersions caps the set of client versions already logged.
+const maxClientVersions = 100
+
+// logClientVersion logs a client version (the TV app sends tv/<version> as
+// ?client=) once per distinct value per process. Empty values are ignored.
+func (a *API) logClientVersion(v string) {
+	if v == "" {
+		return
+	}
+	if len(v) > 64 {
+		v = v[:64]
+	}
+	a.clientMu.Lock()
+	if a.clientSeen[v] || len(a.clientSeen) >= maxClientVersions {
+		a.clientMu.Unlock()
+		return
+	}
+	if a.clientSeen == nil {
+		a.clientSeen = map[string]bool{}
+	}
+	a.clientSeen[v] = true
+	a.clientMu.Unlock()
+	a.log.Info("client version", "client", v)
+}
+
+// serverNotice is the notice of GET /server: null, or a planned TV
+// minimum above this server's API level.
+func (a *API) serverNotice() any {
+	if a.cfg.Updates != nil {
+		if v, ok := a.cfg.Updates.Latest(); ok {
+			if p := plannedNotice(v.TV); p != nil {
+				return map[string]string{"kind": "server_too_old_soon", "date": p.From}
+			}
+		}
+	}
+	return nil
 }
 
 // callURL returns f(), or "" when f is nil.
