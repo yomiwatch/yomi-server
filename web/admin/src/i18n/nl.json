@@ -513,7 +513,7 @@
   "settings.hardwareAuto": "Automatisch (gevonden: {kind})",
   "settings.hardwareAutoUnknown": "Automatisch",
   "settings.hardwareCpu": "Alleen processor",
-  "settings.hardwareOff": "Uit: video alleen kopiëren",
+  "settings.hardwareOff": "Uit",
   "settings.maxTranscodes": "Tegelijk omzetten (max.)",
   "settings.maxFromDocker": "Uit de Docker-instelling",
   "settings.maxTranscodesRemote": "Kijkers buiten huis gebruiken er hooguit één minder, zodat er één vrij blijft voor thuis (bij 1 mogen ze die gebruiken).",

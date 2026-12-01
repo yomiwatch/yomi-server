@@ -513,7 +513,7 @@
   "settings.hardwareAuto": "Automatic (found: {kind})",
   "settings.hardwareAutoUnknown": "Automatic",
   "settings.hardwareCpu": "CPU only",
-  "settings.hardwareOff": "Off: copy video only",
+  "settings.hardwareOff": "Off",
   "settings.maxTranscodes": "Transcodes at the same time (max.)",
   "settings.maxFromDocker": "From the Docker setting",
   "settings.maxTranscodesRemote": "Viewers outside your home use at most one fewer, so one stays free for home (with 1 they may use it).",

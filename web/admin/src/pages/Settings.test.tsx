@@ -714,7 +714,7 @@ describe("Settings video conversion", () => {
     start();
     await screen.findByLabelText("Servernaam");
     const select = screen.getByLabelText("Omzetten") as HTMLSelectElement;
-    expect([...select.options].map((o) => o.textContent)).toContain("Uit: video alleen kopiëren");
+    expect([...select.options].map((o) => o.textContent)).toContain("Uit");
   });
 });
 
