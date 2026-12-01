@@ -5,7 +5,7 @@ import { useSearchParams } from "@solidjs/router";
 import { createEffect, createSignal, For, on, onCleanup, Show, type JSX } from "solid-js";
 import { t } from "../i18n";
 import { useSession } from "../state/session";
-import { Spinner } from "../ui/Spinner";
+import { PageLoading } from "../ui/PageLoading";
 import { createLoad } from "./load";
 import { LoadError } from "./LoadError";
 import { PosterCard } from "./PosterCard";
@@ -49,7 +49,7 @@ export default function Search(): JSX.Element {
       />
       <Show when={term() !== ""} fallback={<p class="empty">{t("search.prompt")}</p>}>
         <Show when={load.error() === undefined} fallback={<LoadError error={load.error()} retry={load.retry} />}>
-          <Show when={load.data() && settled() === term()} fallback={<Spinner />}>
+          <Show when={load.data() && settled() === term()} fallback={<PageLoading />}>
             <p class="search-count" role="status">
               {load.data()!.items.length === 0
                 ? t("search.none", { q: term() })

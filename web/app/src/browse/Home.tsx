@@ -1,7 +1,7 @@
 import { For, Show, type JSX } from "solid-js";
 import { t } from "../i18n";
 import { useSession } from "../state/session";
-import { Spinner } from "../ui/Spinner";
+import { PageLoading } from "../ui/PageLoading";
 import { Banner } from "./Banner";
 import { createLoad } from "./load";
 import { LoadError } from "./LoadError";
@@ -17,7 +17,7 @@ export default function Home(): JSX.Element {
       when={load.error() === undefined}
       fallback={<LoadError error={load.error()} retry={load.retry} />}
     >
-      <Show when={load.data()} fallback={<Spinner />}>
+      <Show when={load.data()} fallback={<PageLoading />}>
         {(home) => (
           <Show
             when={home().continueWatching.length > 0 || home().recentlyAdded.length > 0}

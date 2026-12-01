@@ -109,6 +109,21 @@ function HouseholdPage(): JSX.Element {
                   {t("hh.addProfile")}
                 </Button>
               </div>
+              <Show
+                when={h().profiles.length > 0}
+                fallback={
+                  <div class="hh-list hh-empty">
+                    <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <circle cx="9" cy="8" r="3.5" />
+                      <path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6" />
+                      <path d="M16 4.7a3.5 3.5 0 0 1 0 6.6M18 14.4c2.2.7 3.5 2.6 3.5 5.6" />
+                    </svg>
+                    <p class="hh-empty-title">{t("hh.noProfiles")}</p>
+                    <p class="hh-empty-text">{t("hh.noProfilesText")}</p>
+                    <Button onClick={() => setDialog({ kind: "profile" })}>{t("hh.addProfile")}</Button>
+                  </div>
+                }
+              >
               <ul class="hh-list">
                 <For each={h().profiles}>
                   {(p) => (
@@ -125,6 +140,7 @@ function HouseholdPage(): JSX.Element {
                   )}
                 </For>
               </ul>
+              </Show>
             </section>
 
             <section class="hh-section" aria-labelledby="hh-users">

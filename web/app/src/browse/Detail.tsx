@@ -11,6 +11,7 @@ import { chooseTracks, rememberedTracks, rememberTracks } from "@core/player/tra
 import { errorText, t } from "../i18n";
 import { useSession } from "../state/session";
 import { ErrorText, failureText } from "../ui/ErrorText";
+import { PageLoading } from "../ui/PageLoading";
 import { Spinner } from "../ui/Spinner";
 import { TrackMenu } from "../player/TrackMenu";
 import { createLoad, playHref } from "./load";
@@ -75,7 +76,7 @@ export default function DetailPage(): JSX.Element {
         </Show>
       }
     >
-      <Show when={load.data()} fallback={<Spinner />}>
+      <Show when={load.data()} fallback={<PageLoading />}>
         {(d) => <Title data={d()} />}
       </Show>
     </Show>

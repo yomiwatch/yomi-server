@@ -61,6 +61,17 @@ const rowOf = (text: string) =>
   });
 
 describe("household", () => {
+  it("shows an empty state, with a button, when there are no profiles", async () => {
+    const { calls } = open(undefined, { ...base, profiles: [] });
+    expect(await screen.findByText("No profiles yet")).toBeTruthy();
+    expect(screen.getByText(/Add the first one/)).toBeTruthy();
+    expect(calls.length).toBeGreaterThan(0);
+    const user = userEvent.setup();
+    const empty = screen.getByText("No profiles yet").closest(".hh-empty") as HTMLElement;
+    await user.click(within(empty).getByRole("button", { name: "Add profile" }));
+    expect(await screen.findByRole("dialog")).toBeTruthy();
+  });
+
   it("lists profiles and users with their lines", async () => {
     open();
     expect(await screen.findByRole("heading", { name: "Jansen" })).toBeTruthy();
@@ -217,7 +228,9 @@ describe("household", () => {
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     await user.click(within(shared).getByRole("button", { name: "Copy" }));
     expect(writeText).toHaveBeenCalledWith(url);
-    expect(await within(shared).findByText("Copied")).toBeTruthy();
+    await waitFor(() => expect(within(shared).getByRole("status").textContent).toBe("Copied"));
+    // The button says "Copy" again after a moment.
+    await waitFor(() => expect(within(shared).getByRole("status").textContent).toBe(""), { timeout: 3500 });
     expect(within(shared).getByText(/valid until/)).toBeTruthy();
     expect(within(shared).queryByText(/7 days/)).toBeNull();
     await user.click(within(shared).getByRole("button", { name: "Show QR code" }));

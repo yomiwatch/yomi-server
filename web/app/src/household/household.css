@@ -21,6 +21,34 @@
   flex-direction: column;
   gap: 12px;
 }
+/* The sections of the page sit further apart than the parts within one. */
+.hh-section + .hh-section {
+  margin-top: 24px;
+}
+.hh-list.hh-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 32px 24px;
+  text-align: center;
+}
+.hh-empty svg {
+  color: var(--text-secondary);
+}
+.hh-empty-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+}
+.hh-empty-text {
+  max-width: 420px;
+  margin: 0 0 8px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
 .hh-section-head {
   display: flex;
   flex-wrap: wrap;
@@ -235,7 +263,7 @@
 }
 .input.hh-card-select {
   height: 44px;
-  padding: 0 10px;
+  padding: 0 40px 0 10px;
   font-size: 15px;
 }
 .hh-tools {
@@ -289,11 +317,13 @@
 }
 .share-link {
   display: flex;
+  align-items: stretch;
   gap: 8px;
 }
 .input.share-input {
   flex: 1;
   min-width: 0;
+  box-sizing: border-box;
   height: 44px;
   padding: 0 12px;
   background: var(--card);
@@ -303,14 +333,30 @@
 }
 .btn.share-copy {
   flex: none;
+  box-sizing: border-box;
   height: 44px;
   min-height: 0;
+  margin: 0;
   padding: 0 16px;
   font-size: 14px;
+  /* Both labels share one cell, so the button keeps the width of the wider one. */
+  display: inline-grid;
+  place-items: center;
 }
-/* Stays in the page (a live region must exist before its message); empty, it takes no room. */
-.share-status:empty {
-  margin-top: -12px;
+.share-copy-label {
+  grid-area: 1 / 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: opacity 0.15s ease-out;
+}
+.share-copy-label.gone {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .share-copy-label {
+    transition: none;
+  }
 }
 .share-status {
   margin-top: -4px;

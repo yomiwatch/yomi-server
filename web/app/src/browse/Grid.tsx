@@ -4,6 +4,7 @@ import type { Item, ListQuery } from "@core/api/types";
 import { t } from "../i18n";
 import { useSession } from "../state/session";
 import { Button } from "../ui/Button";
+import { PageLoading } from "../ui/PageLoading";
 import { Spinner } from "../ui/Spinner";
 import { createLoad } from "./load";
 import { LoadError } from "./LoadError";
@@ -93,7 +94,7 @@ export default function Grid(props: { kind: "movie" | "series" }): JSX.Element {
         </div>
       </div>
       <Show when={first.error() === undefined} fallback={<LoadError error={first.error()} retry={first.retry} />}>
-        <Show when={first.data()} fallback={<Spinner />}>
+        <Show when={first.data()} fallback={<PageLoading />}>
           <Show when={items().length > 0} fallback={<p class="empty">{emptyText()}</p>}>
             <ul class="grid">
               <For each={items()}>
