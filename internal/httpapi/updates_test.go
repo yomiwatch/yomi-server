@@ -37,6 +37,9 @@ func TestStatusUpdateBanner(t *testing.T) {
 	if u["version"] != "9.9.9" || u["date"] != "2026-12-01" || u["notes"] != "n" {
 		t.Fatalf("update = %v", u)
 	}
+	if h, _ := u["highlights"].([]any); len(h) != 1 || h[0] != "a" {
+		t.Fatalf("highlights = %v", u["highlights"])
+	}
 	same := &updates.Release{Version: "1.2.3"}
 	e = newEnv(t, withUpdates(updates.Versions{Stable: same}))
 	if v, ok := statusMap(t, e)["update"]; !ok || v != nil {
@@ -109,7 +112,9 @@ func TestSettingsUpdateCheckRoundTrip(t *testing.T) {
 		t.Fatal("want on")
 	}
 	var n int
-	e.db.QueryRow(`SELECT COUNT(*) FROM settings WHERE key='update_check'`).Scan(&n)
+	if err := e.db.QueryRow(`SELECT COUNT(*) FROM settings WHERE key='update_check'`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
 	if n != 0 {
 		t.Fatal("row must be deleted when on")
 	}

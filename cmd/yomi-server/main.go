@@ -220,11 +220,7 @@ func run(cfg config.Config, log *slog.Logger) error {
 	scanner.SetMediaDir(cfg.MediaDir)
 
 	checker := &updates.Checker{URL: cfg.UpdateURL, Version: version, Log: log,
-		Enabled: func(ctx context.Context) bool { // setting update_check: "off" disables
-			var v string
-			err := readDB.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = 'update_check'`).Scan(&v)
-			return err != nil || v != "off"
-		}}
+		Enabled: func(ctx context.Context) bool { return updateCheckEnabled(ctx, readDB) }}
 	var deprecated []httpapi.DeprecatedEnv
 	for _, old := range cfg.Deprecated {
 		deprecated = append(deprecated, httpapi.DeprecatedEnv{Old: old, New: config.Renamed(old)})

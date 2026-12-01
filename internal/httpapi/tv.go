@@ -253,9 +253,7 @@ func (a *API) logClientVersion(v string) {
 	if v == "" {
 		return
 	}
-	if len(v) > 64 {
-		v = v[:64]
-	}
+	v = truncateUTF8(v, 64)
 	a.clientMu.Lock()
 	if a.clientSeen[v] || len(a.clientSeen) >= maxClientVersions {
 		a.clientMu.Unlock()
