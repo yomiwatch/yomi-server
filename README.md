@@ -722,7 +722,9 @@ take effect immediately, without a restart:
   files are only remuxed, or get only their audio transcoded. A file that can only be played
   by transcoding the video (a codec the TV cannot play, burned-in image subtitles, a viewer
   outside the home whose connection needs a lower quality, or a copy that failed before) gets
-  `409 transcoding_off`. The hardware test and the speed test still work.
+  `409 transcoding_off`. The hardware test and the speed test still work. In the admin UI this
+  is the choice *Off: copy video only* in the same select as `hardwareMode` (*Convert video*);
+  `hardwareMode` keeps its value while it is off.
 
 The transcode folder is shown read-only; change it in the Unraid container settings
 (`YOMI_TRANSCODE_DIR` and the path mapping), then restart the container.

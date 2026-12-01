@@ -19,7 +19,6 @@ import Field from "../components/Field";
 import RadioCard from "../components/RadioCard";
 import Select from "../components/Select";
 import PageLoading from "../components/PageLoading";
-import Switch from "../components/Switch";
 import { hardwareName, longDate } from "../events";
 import { createAction } from "../forms";
 import { errorText, lang, setLang, t, type Lang } from "../i18n";
@@ -386,6 +385,7 @@ export default function Settings() {
     return [
       { value: "auto", label: kind ? t("settings.hardwareAuto", { kind: hardwareName(kind) }) : t("settings.hardwareAutoUnknown") },
       { value: "cpu", label: t("settings.hardwareCpu") },
+      { value: "off", label: t("settings.hardwareOff") },
     ];
   };
 
@@ -596,32 +596,21 @@ export default function Settings() {
 
               <section class="card" aria-labelledby="settings-transcoding">
                 <h2 id="settings-transcoding">{t("settings.transcodingTitle")}</h2>
-                <div class="switch-row">
-                  <span class="switch-row-text">
-                    <span class="switch-row-title" id={`${transcodeId}-label`}>
-                      {t("settings.transcodeVideo")}
-                    </span>
-                    <span class="field-hint" id={`${transcodeId}-hint`}>
-                      {t("settings.transcodeVideoHint")}
-                    </span>
-                  </span>
-                  <Switch
-                    checked={transcodeVideo()}
-                    labelledBy={`${transcodeId}-label`}
-                    describedBy={`${transcodeId}-hint`}
-                    onChange={(on) => {
-                      setTranscodeVideo(on);
-                      lastEdited = document.getElementById(transcodeId) ?? undefined;
-                    }}
-                    id={transcodeId}
-                  />
-                </div>
+                {/* "off" is not a hardware mode: it switches video conversion off (transcodeVideo) and keeps the mode. */}
                 <Select
-                  label={t("settings.hardwareMode")}
-                  value={hardwareMode()}
+                  id={transcodeId}
+                  label={t("settings.transcodeVideo")}
+                  hint={transcodeVideo() ? undefined : t("settings.transcodeVideoHint")}
+                  value={transcodeVideo() ? hardwareMode() : "off"}
                   options={hardwareOptions()}
-                  disabled={!transcodeVideo()}
-                  onChange={setHardwareMode}
+                  onChange={(v) => {
+                    if (v === "off") {
+                      setTranscodeVideo(false);
+                    } else {
+                      setTranscodeVideo(true);
+                      setHardwareMode(v);
+                    }
+                  }}
                 />
                 <div class="form-row settings-row">
                   <div class="settings-max">

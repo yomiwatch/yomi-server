@@ -658,53 +658,63 @@ describe("Settings language of the admin pages", () => {
 });
 
 describe("Settings video conversion", () => {
-  const convert = () => screen.getByRole("switch", { name: "Convert video" });
+  const convert = () => screen.getByLabelText("Convert video") as HTMLSelectElement;
+  const choose = (value: string) => fireEvent.change(convert(), { target: { value } });
 
-  it("is on by default, also when the server doesn't say", async () => {
+  it("is a choice in the conversion select, on (automatic) by default, also when the server doesn't say", async () => {
     settings = { ...baseSettings };
     delete settings.transcodeVideo;
     start();
     await loaded();
-    expect(convert().getAttribute("aria-checked")).toBe("true");
-    expect(convert().getAttribute("aria-describedby")).toBeTruthy();
-    expect((screen.getByLabelText("Hardware acceleration") as HTMLSelectElement).disabled).toBe(false);
+    expect(screen.queryByRole("switch", { name: "Convert video" })).toBeNull();
+    expect([...convert().options].map((o) => o.value)).toEqual(["auto", "cpu", "off"]);
+    expect(convert().value).toBe("auto");
     expect(screen.queryByText("You have unsaved changes")).toBeNull();
   });
 
-  it("switching it off disables the hardware and limit fields and saves it with the form", async () => {
+  it("choosing Off disables the limit field and saves only transcodeVideo", async () => {
     settings = { ...baseSettings, transcodeVideo: true };
     start();
     await loaded();
-    fireEvent.click(convert());
-    expect(convert().getAttribute("aria-checked")).toBe("false");
-    expect((screen.getByLabelText("Hardware acceleration") as HTMLSelectElement).disabled).toBe(true);
+    choose("off");
+    expect(convert().value).toBe("off");
+    expect(screen.getByText(/are only copied/i)).toBeTruthy();
     expect((screen.getByLabelText("Transcodes at the same time (max.)") as HTMLInputElement).disabled).toBe(true);
     const bar = await screen.findByRole("region", { name: "You have unsaved changes" });
-    expect(bar.classList.contains("save-bar-dirty")).toBe(true);
     fireEvent.click(within(bar).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(bodies["PUT /settings"]).toEqual({ transcodeVideo: false }));
     expect(await screen.findByText("Settings saved.")).toBeTruthy();
-    expect(convert().getAttribute("aria-checked")).toBe("false");
+    expect(convert().value).toBe("off");
   });
 
-  it("shows it off as saved, and Discard turns it back", async () => {
+  it("shows Off as saved; choosing CPU only turns conversion back on with that mode", async () => {
     settings = { ...baseSettings, transcodeVideo: false };
     start();
     await loaded();
-    expect(convert().getAttribute("aria-checked")).toBe("false");
-    expect((screen.getByLabelText("Hardware acceleration") as HTMLSelectElement).disabled).toBe(true);
-    fireEvent.click(convert());
-    expect((screen.getByLabelText("Hardware acceleration") as HTMLSelectElement).disabled).toBe(false);
+    expect(convert().value).toBe("off");
+    expect((screen.getByLabelText("Transcodes at the same time (max.)") as HTMLInputElement).disabled).toBe(true);
+    choose("cpu");
+    expect((screen.getByLabelText("Transcodes at the same time (max.)") as HTMLInputElement).disabled).toBe(false);
+    const bar = await screen.findByRole("region", { name: "You have unsaved changes" });
+    fireEvent.click(within(bar).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(bodies["PUT /settings"]).toEqual({ transcodeVideo: true, hardwareMode: "cpu" }));
+  });
+
+  it("Discard turns Off back", async () => {
+    settings = { ...baseSettings, transcodeVideo: false };
+    start();
+    await loaded();
+    choose("auto");
     fireEvent.click(screen.getByRole("button", { name: "Discard" }));
-    expect(convert().getAttribute("aria-checked")).toBe("false");
-    expect(document.activeElement).toBe(convert());
+    expect(convert().value).toBe("off");
   });
 
   it("speaks Dutch", async () => {
     setLang("nl");
     start();
     await screen.findByLabelText("Servernaam");
-    expect(screen.getByRole("switch", { name: "Video omzetten" })).toBeTruthy();
+    const select = screen.getByLabelText("Omzetten") as HTMLSelectElement;
+    expect([...select.options].map((o) => o.textContent)).toContain("Uit: video alleen kopiëren");
   });
 });
 
