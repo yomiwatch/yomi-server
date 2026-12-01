@@ -41,6 +41,14 @@ trap restore EXIT
 
 (cd web/admin && npm ci && npm run build)
 (cd web/app && npm ci && npm run build)
+# The committed placeholders are plain HTML without scripts: a built index.html
+# loads its bundle from assets/. Stop rather than ship a server without UI.
+for dist in internal/adminui/dist internal/webapp/dist; do
+	if ! grep -q 'src="[^"]*assets/' "$dist/index.html" || [ -z "$(ls -A "$dist/assets" 2>/dev/null)" ]; then
+		echo "UI build missing in $dist" >&2
+		exit 1
+	fi
+done
 
 mkdir -p "$work/$name"
 CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath \

@@ -28,8 +28,11 @@ on:
 permissions:
   contents: read
 
+# One group per tag: a quick series of releases all run (a shared group keeps only
+# the newest pending run). Parallel runs cannot move :latest back, because
+# tag-image.sh only tags :latest for GitHub's latest release.
 concurrency:
-  group: release-image
+  group: release-image-${{ github.event.release.tag_name }}
   cancel-in-progress: false
 
 env:

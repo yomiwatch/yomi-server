@@ -91,7 +91,9 @@ Updating: `docker compose pull && docker compose up -d`. Logs: `docker compose l
 
 With *Container Manager* (DSM 7.2 or later) and the same compose file.
 
-1. Find your user's numbers: in an SSH session run `id`. The output reads like
+1. Find your user's numbers. SSH is off on a new NAS: turn it on in *Control Panel → Terminal &
+   SNMP → Enable SSH service* (you can turn it off again after this step). Log in with
+   `ssh <your-user>@<ip-of-the-nas>` and run `id`. The output reads like
    `uid=1026(jan) gid=100(users)`. Use these as `PUID` and `PGID`, so the server can read
    your media (often uid 1026 and gid 100).
 2. In *File Station*, make the folder `/docker/yomi` (on `volume1` that is
@@ -123,7 +125,13 @@ VAAPI/QSV, [Docker Compose](#installing-with-docker-compose) is the tested route
 
    ```sh
    sudo apt-get update && sudo apt-get install -y curl ca-certificates
-   . /etc/os-release   # ID (debian or ubuntu) and VERSION_CODENAME (bookworm, noble, ...)
+   . /etc/os-release
+   # Jellyfin has a debian and an ubuntu repository. Derivatives (Linux Mint, Pop!_OS, ...)
+   # report their own ID and codename, so use the base they name in ID_LIKE.
+   case " $ID ${ID_LIKE:-} " in
+     *" ubuntu "*) ID=ubuntu VERSION_CODENAME="${UBUNTU_CODENAME:-$VERSION_CODENAME}" ;;
+     *" debian "*) ID=debian VERSION_CODENAME="${DEBIAN_CODENAME:-$VERSION_CODENAME}" ;;
+   esac
    sudo install -d -m 0755 /etc/apt/keyrings
    sudo curl -fsSL https://repo.jellyfin.org/jellyfin_team.gpg.key -o /etc/apt/keyrings/jellyfin.asc
    printf 'Types: deb\nURIs: https://repo.jellyfin.org/%s\nSuites: %s\nComponents: main\nArchitectures: %s\nSigned-By: /etc/apt/keyrings/jellyfin.asc\n' \
@@ -131,7 +139,9 @@ VAAPI/QSV, [Docker Compose](#installing-with-docker-compose) is the tested route
    sudo apt-get update && sudo apt-get install -y jellyfin-ffmpeg7
    ```
 
-   Raspberry Pi OS reports `ID=debian`, so it uses the Debian repository.
+   Raspberry Pi OS reports `ID=debian`, so it uses the Debian repository. Check that
+   `echo $ID $VERSION_CODENAME` prints `debian` or `ubuntu` and a codename such as
+   `bookworm` or `noble`; otherwise your distribution is not supported by this route.
 2. Create the user the server runs as. The groups `render` and `video` (where they exist) give
    access to the GPU:
 
@@ -172,7 +182,21 @@ VAAPI/QSV, [Docker Compose](#installing-with-docker-compose) is the tested route
    Do not use `/` or `/mnt` as the media folder: the admin screen can browse everything under
    it. Config and transcode files go to `/var/lib/yomi` (systemd creates it); the transcode
    folder is emptied at every start, so never point `YOMI_TRANSCODE_DIR` at a folder with
-   anything else in it.
+   anything else in it. The service may only write in `/var/lib/yomi`. For a transcode
+   folder elsewhere (a faster disk, say `/mnt/fast/yomi-transcode`), make it, give it to the
+   `yomi` user and allow it with a drop-in:
+
+   ```sh
+   sudo install -d -m 0700 -o yomi -g yomi /mnt/fast/yomi-transcode
+   sudo systemctl edit yomi-server   # add the two lines below, save
+   ```
+
+   ```
+   [Service]
+   ReadWritePaths=/mnt/fast/yomi-transcode
+   ```
+
+   Under `/home` this does not work (the service sees `/home` read-only).
 6. Start the service and open `http://<ip-of-the-server>:8098/admin/` (then
    [First start](#first-start)):
 
