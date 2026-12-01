@@ -190,4 +190,15 @@ describe("poster card", () => {
     const card = await screen.findByRole("link", { name: "Title 5 Movie · 2026" });
     expect(card.querySelector(".poster-caption")?.textContent).toBe("Movie · 2026");
   });
+
+  // Most posters have the title printed on them: a logo on top doubled it. The title is text under the poster.
+  it("shows the title under the poster, not a logo over it", async () => {
+    const withLogo = item(5, { year: 2026 });
+    withLogo.images.logo = "/img/5/logo";
+    mountApp("/", (c) => (c.path === "/api/v1/home" ? { continueWatching: [], recentlyAdded: [withLogo] } : undefined));
+    const card = await screen.findByRole("link", { name: "Title 5 Movie · 2026" });
+    expect(card.querySelector(".poster-title")?.textContent).toBe("Title 5");
+    expect(card.querySelector(".poster-logo")).toBeNull();
+    expect(card.querySelectorAll("img")).toHaveLength(1);
+  });
 });

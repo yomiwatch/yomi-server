@@ -199,22 +199,17 @@
   object-fit: cover;
   display: block;
 }
-.poster-image.has-logo::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(0deg, rgba(11, 13, 16, 0.85) 0%, rgba(11, 13, 16, 0) 45%);
+.poster-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
 }
-.poster-image .poster-logo {
-  position: absolute;
-  z-index: 1;
-  left: 12px;
-  bottom: 16px;
-  width: calc(100% - 24px);
-  height: auto;
-  max-height: 48px;
-  object-fit: contain;
-  object-position: left bottom;
+.poster-title {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .poster-caption {
   font-size: 14px;

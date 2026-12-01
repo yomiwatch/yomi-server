@@ -13,24 +13,26 @@ export function posterCaption(item: Item): string {
 }
 
 /**
- * A poster (2:3) with the title's logo over a shade, and the kind and year under it; links to the
- * title's page. Its name comes from its content: the poster's alt (or the fallback title) and the caption.
+ * A poster (2:3) with the title and the kind and year under it; links to the title's page. No logo
+ * over the poster: most posters have the title printed on them already. The poster's alt is empty
+ * because the title is text right under it; the card's name is the title and the caption.
  */
 export function PosterCard(props: { item: Item }): JSX.Element {
   const session = useSession();
   const src = () => imageUrl(session.tv, props.item.images.poster, 300);
-  const logo = () => imageUrl(session.tv, props.item.images.logo, 300);
   return (
     <A class="poster" href={`/title/${props.item.id}`}>
-      <span class="poster-image" classList={{ "has-logo": !!(src() && logo()) }}>
+      <span class="poster-image">
         <Show when={src()} fallback={<span class="poster-fallback">{displayTitle(props.item)}</span>}>
-          {(s) => <img src={s()} alt={displayTitle(props.item)} loading="lazy" decoding="async" />}
-        </Show>
-        <Show when={src() && logo()}>
-          <img class="poster-logo" src={logo()!} alt="" loading="lazy" decoding="async" />
+          {(s) => <img src={s()} alt="" loading="lazy" decoding="async" />}
         </Show>
       </span>
-      <span class="poster-caption">{posterCaption(props.item)}</span>
+      <span class="poster-text">
+        <Show when={src()}>
+          <span class="poster-title">{displayTitle(props.item)}</span>
+        </Show>
+        <span class="poster-caption">{posterCaption(props.item)}</span>
+      </span>
     </A>
   );
 }
