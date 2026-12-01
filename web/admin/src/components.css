@@ -2818,3 +2818,44 @@
   border-radius: var(--radius-sm);
   background: #fff;
 }
+
+/* The update banner on Overview (UpdateBanner). */
+.ov-notices {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.update-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.update-body h2,
+.update-body p,
+.update-highlights {
+  margin: 0;
+}
+
+.update-highlights {
+  padding-left: 18px;
+}
+
+.update-command {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.update-command .code-box-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.update-links {
+  display: flex;
+  gap: 16px;
+}

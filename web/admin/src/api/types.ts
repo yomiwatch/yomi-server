@@ -279,6 +279,8 @@ export type AddressMode = "unset" | "connect" | "custom";
 /** GET /settings; PUT /settings. */
 export interface Settings {
   serverName: string;
+  /** Whether the server looks up the newest version once a day. Optional only for older servers (on). */
+  updateCheck?: boolean;
   hasOwnTmdbKey: boolean;
   tmdbKeySource: "own" | "connect" | "builtin" | "";
   /** The stored setting; with addressMode "custom" it is applied right away. */
@@ -440,6 +442,23 @@ export interface Status {
    * series. Optional only for older servers.
    */
   metadataRefetch?: { running: boolean; done: number; total: number };
+  /** How this server was installed. Optional only for older servers. */
+  install?: InstallKind;
+  /** A newer release than this server; null or absent when none. */
+  update?: UpdateInfo | null;
+  /** A planned minimum that this server falls under; null or absent when none. */
+  compatNotice?: { component: "tv" | "connect"; date: string } | null;
+  /** Environment variables in use under their old names. */
+  deprecatedEnv?: { old: string; new: string }[];
+}
+
+export type InstallKind = "unraid" | "docker" | "synology" | "linux";
+
+export interface UpdateInfo {
+  version: string;
+  date: string;
+  notes: string;
+  highlights: string[];
 }
 
 export type EventKind =

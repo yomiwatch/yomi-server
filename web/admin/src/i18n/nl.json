@@ -740,5 +740,21 @@
   "internet.outside.certificate_pending": "Het certificaat wordt nog aangevraagd; probeer het over een paar minuten opnieuw.",
   "internet.loopback.ok": "In huis werkt hetzelfde adres ook (NAT-loopback).",
   "internet.loopback.failed": "Je router stuurt verkeer naar je eigen openbare adres niet terug naar binnen (NAT-loopback). Zet NAT-loopback/hairpin aan in je router, of gebruik je eigen adres. Tv's blijven werken.",
-  "internet.loopback.other_device": "Binnen je huis antwoordt een ander apparaat op dit adres."
+  "internet.loopback.other_device": "Binnen je huis antwoordt een ander apparaat op dit adres.",
+  "update.title": "Yomi {version} is beschikbaar",
+  "update.whatsNew": "Wat is nieuw",
+  "update.howTo": "Hoe werk ik bij",
+  "update.step.unraid": "Open het tabblad {docker} in Unraid, klik op {check} en daarna op {apply} bij Yomi.",
+  "update.step.synology": "Stop het project in {manager} ({project}, kies Yomi), kies {action} (hiermee wordt de nieuwe versie gedownload) en start het opnieuw.",
+  "update.ui.docker": "Docker",
+  "update.ui.checkForUpdates": "Check for updates",
+  "update.ui.applyUpdate": "Apply update",
+  "update.ui.containerManager": "Container Manager",
+  "update.ui.project": "Project",
+  "update.ui.actionBuild": "Action → Build",
+  "update.compat.tv": "Vanaf {date} heeft de tv-app een nieuwere Yomi nodig. Werk daarvoor bij.",
+  "update.compat.connect": "Vanaf {date} heeft Yomi Connect een nieuwere Yomi nodig. Werk daarvoor bij.",
+  "update.deprecatedEnv": "De instelling {old} heeft een nieuwe naam: {new}. Hernoem die in de instellingen van je container of service.",
+  "settings.updateCheck": "Op updates controleren",
+  "settings.updateCheckHint": "Eén keer per dag vraagt Yomi aan yomi.watch wat de nieuwste versie is. Er wordt niets over jou of je bibliotheek verstuurd."
 }

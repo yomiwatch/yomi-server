@@ -13,9 +13,11 @@ import type { AddressMode, Event, EventsResponse, Library, Status } from "../api
 import { noteServerTime, toServerTime } from "../clock";
 import Button from "../components/Button";
 import ErrorText from "../components/ErrorText";
+import Icon from "../components/Icon";
 import Meta from "../components/Meta";
 import { ProgressBar, scanFraction, scanParts } from "../components/ScanProgress";
 import PageLoading from "../components/PageLoading";
+import UpdateBanner from "../components/UpdateBanner";
 import { eventsOf, eventText, hardwareName, libraryNamer, longDate, relativeTime } from "../events";
 import { errorText, hasKey, lang, t, tParts } from "../i18n";
 import { connectErrorText } from "../connectError";
@@ -50,6 +52,11 @@ function signature(s: Status): string {
     s.connect?.state,
     s.connect?.certificateExpiresAt,
   ]);
+}
+
+/** A plain date ("2027-01-15") as a long date, whatever the browser's time zone. */
+function noticeDate(d: string): string {
+  return longDate(/^\d{4}-\d{2}-\d{2}$/.test(d) ? `${d}T12:00:00` : d);
 }
 
 function Card(props: { id: string; title: string; value: string; children?: JSX.Element }) {
@@ -336,6 +343,25 @@ export default function Overview() {
       >
         {(s) => (
           <>
+            <div class="ov-notices">
+            <Show when={s().update}>{(u) => <UpdateBanner update={u()} install={s().install ?? "docker"} />}</Show>
+            <Show when={s().compatNotice}>
+              {(c) => (
+                <p class="notice">
+                  <Icon name="alert" size={18} />
+                  {t(`update.compat.${c().component}`, { date: noticeDate(c().date) })}
+                </p>
+              )}
+            </Show>
+            <For each={s().deprecatedEnv ?? []}>
+              {(d) => (
+                <p class="notice">
+                  <Icon name="alert" size={18} />
+                  {t("update.deprecatedEnv", { old: d.old, new: d.new })}
+                </p>
+              )}
+            </For>
+            </div>
             <div class="ov-cards">
               <Card id="ov-library" title={t("overview.library")} value={t("overview.movies", { count: s().counts?.movies ?? 0 })}>
                 <div class="ov-card-sub">

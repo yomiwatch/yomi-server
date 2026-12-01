@@ -18,6 +18,7 @@ import ErrorText from "../components/ErrorText";
 import Field from "../components/Field";
 import RadioCard from "../components/RadioCard";
 import Select from "../components/Select";
+import Switch from "../components/Switch";
 import PageLoading from "../components/PageLoading";
 import { hardwareName, longDate } from "../events";
 import { createAction } from "../forms";
@@ -39,6 +40,7 @@ export interface SettingsChanges {
   addressMode?: AddressMode;
   customUrl?: string;
   transcodeVideo?: boolean;
+  updateCheck?: boolean;
   hardwareMode?: string;
   maxTranscodes?: number | null;
   uploadMbps?: number | null;
@@ -65,6 +67,7 @@ export default function Settings() {
   const [tmdbChoice, setTmdbChoice] = createSignal<"default" | "own">("default");
   const [tmdbKey, setTmdbKey] = createSignal("");
   const [transcodeVideo, setTranscodeVideo] = createSignal(true);
+  const [updateCheck, setUpdateCheck] = createSignal(true);
   const [hardwareMode, setHardwareMode] = createSignal("auto");
   const [uploadText, setUploadText] = createSignal("");
   const [maxText, setMaxText] = createSignal("");
@@ -100,6 +103,7 @@ export default function Settings() {
   let bar: HTMLDivElement | undefined;
   const barTextId = createUniqueId();
   const transcodeId = createUniqueId();
+  const updateCheckId = createUniqueId();
   let savedTimer: ReturnType<typeof setTimeout> | undefined;
   onCleanup(() => clearTimeout(savedTimer));
 
@@ -113,6 +117,7 @@ export default function Settings() {
     setTmdbKey("");
     setTmdbKeyEmpty(false);
     setTranscodeVideo(savedTranscodeVideo(s));
+    setUpdateCheck(s.updateCheck !== false);
     setHardwareMode(s.hardwareMode);
     setMaxText(String(s.maxTranscodes));
     setUploadText(s.uploadMbps > 0 ? String(s.uploadMbps) : "");
@@ -187,6 +192,7 @@ export default function Settings() {
     const key = tmdbKey().trim();
     if (tmdbChoice() === "own" && key !== "") c.tmdbKey = key;
     if (transcodeVideo() !== savedTranscodeVideo(s)) c.transcodeVideo = transcodeVideo();
+    if (updateCheck() !== (s.updateCheck !== false)) c.updateCheck = updateCheck();
     if (hardwareMode() !== s.hardwareMode) c.hardwareMode = hardwareMode();
     if (useDocker()) {
       c.maxTranscodes = null;
@@ -537,6 +543,19 @@ export default function Settings() {
                     onChange={setRatingCountry}
                   />
                 </Show>
+                <div class="settings-row">
+                  <Switch
+                    id={updateCheckId}
+                    labelledBy={`${updateCheckId}-text`}
+                    describedBy={`${updateCheckId}-hint`}
+                    checked={updateCheck()}
+                    onChange={setUpdateCheck}
+                  />
+                  <span id={`${updateCheckId}-text`}>{t("settings.updateCheck")}</span>
+                </div>
+                <p class="settings-note" id={`${updateCheckId}-hint`}>
+                  {t("settings.updateCheckHint")}
+                </p>
                 <Show when={ratings.failed()}>
                   <div class="form-actions">
                     <span class="field-hint">{t("settings.ratingSystemsFailed")}</span>

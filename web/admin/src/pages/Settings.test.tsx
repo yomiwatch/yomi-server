@@ -887,4 +887,22 @@ describe("Settings unsaved changes", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Devices" })).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
   });
+
+  it("settings toggles update check", async () => {
+    settings = { ...baseSettings, updateCheck: true };
+    start();
+    await loaded();
+    const sw = screen.getByRole("switch", { name: "Check for updates" });
+    expect(sw.getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByText("Once a day Yomi asks yomi.watch for the newest version. Nothing about you or your library is sent.")).toBeTruthy();
+    fireEvent.click(sw);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(bodies["PUT /settings"]).toEqual({ updateCheck: false }));
+  });
+
+  it("treats a missing updateCheck as on", async () => {
+    start();
+    await loaded();
+    expect(screen.getByRole("switch", { name: "Check for updates" }).getAttribute("aria-checked")).toBe("true");
+  });
 });

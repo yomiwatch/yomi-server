@@ -740,5 +740,21 @@
   "internet.outside.certificate_pending": "The certificate is still being requested; try again in a few minutes.",
   "internet.loopback.ok": "At home the same address works too (NAT loopback).",
   "internet.loopback.failed": "Your router doesn't send traffic for your own public address back inside (NAT loopback). Turn on NAT loopback/hairpin in your router, or use your own address. TVs keep working.",
-  "internet.loopback.other_device": "At home, another device answers on this address."
+  "internet.loopback.other_device": "At home, another device answers on this address.",
+  "update.title": "Yomi {version} is available",
+  "update.whatsNew": "What's new",
+  "update.howTo": "How to update",
+  "update.step.unraid": "Open the {docker} tab in Unraid, click {check}, then {apply} for Yomi.",
+  "update.step.synology": "Stop the project in {manager} ({project}, select Yomi), choose {action} (this downloads the new version) and start it again.",
+  "update.ui.docker": "Docker",
+  "update.ui.checkForUpdates": "Check for updates",
+  "update.ui.applyUpdate": "Apply update",
+  "update.ui.containerManager": "Container Manager",
+  "update.ui.project": "Project",
+  "update.ui.actionBuild": "Action → Build",
+  "update.compat.tv": "From {date} the TV app needs a newer Yomi. Update before then.",
+  "update.compat.connect": "From {date} Yomi Connect needs a newer Yomi. Update before then.",
+  "update.deprecatedEnv": "The setting {old} has a new name: {new}. Rename it in your container or service settings.",
+  "settings.updateCheck": "Check for updates",
+  "settings.updateCheckHint": "Once a day Yomi asks yomi.watch for the newest version. Nothing about you or your library is sent."
 }

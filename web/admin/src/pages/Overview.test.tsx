@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from "@solidjs/testing-library";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
 import type { Event, Library, Status } from "../api/types";
@@ -527,5 +527,68 @@ describe("Overview pairing card", () => {
     start();
     const connect = await screen.findByRole("region", { name: "Pairing service" });
     expect(await within(connect).findByText("Connected")).toBeTruthy();
+  });
+
+  describe("update banner", () => {
+    const update = { version: "1.3.0", date: "2026-12-01", notes: "https://yomi.watch/notes/1.3.0", highlights: ["Faster scans", "New TV app"] };
+
+    it.each([
+      ["unraid", "Open the Docker tab in Unraid, click Check for updates, then Apply update for Yomi."],
+      ["synology", "Stop the project in Container Manager (Project, select Yomi), choose Action → Build (this downloads the new version) and start it again."],
+    ])("shows the update banner with the step for this install: %s", async (install, step) => {
+      status = { ...idle, install, update } as Status;
+      start();
+      const banner = await screen.findByRole("region", { name: "Yomi 1.3.0 is available" });
+      expect(banner.textContent).toContain(step);
+      expect(within(banner).getByText("Faster scans")).toBeTruthy();
+      expect(within(banner).getByRole("link", { name: "What's new" }).getAttribute("href")).toBe(update.notes);
+      expect(within(banner).getByRole("link", { name: "How to update" }).getAttribute("href")).toBe("https://yomi.watch/docs/main/updating");
+    });
+
+    it.each([
+      ["docker", "docker compose pull && docker compose up -d"],
+      ["linux", "sudo yomi-server update"],
+    ])("shows the command for %s and the copy button copies it", async (install, cmd) => {
+      const writeText = vi.fn(async () => {});
+      vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+      status = { ...idle, install, update } as Status;
+      start();
+      const banner = await screen.findByRole("region", { name: "Yomi 1.3.0 is available" });
+      expect(within(banner).getByText(cmd)).toBeTruthy();
+      fireEvent.click(within(banner).getByRole("button", { name: "Copy" }));
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith(cmd));
+    });
+
+    it("shows at most five highlights", async () => {
+      status = { ...idle, install: "linux", update: { ...update, highlights: ["a1", "a2", "a3", "a4", "a5", "a6"] } } as Status;
+      start();
+      const banner = await screen.findByRole("region", { name: "Yomi 1.3.0 is available" });
+      expect(within(banner).getAllByRole("listitem")).toHaveLength(5);
+    });
+
+    it("no banner without an update", async () => {
+      status = { ...idle, install: "docker", update: null } as Status;
+      start();
+      await screen.findByText("Everything works");
+      expect(screen.queryByText(/is available/)).toBeNull();
+    });
+
+    it("shows the compatibility notice", async () => {
+      status = { ...idle, compatNotice: { component: "tv", date: "2027-01-15" } } as Status;
+      start();
+      expect(await screen.findByText("From January 15, 2027 the TV app needs a newer Yomi. Update before then.")).toBeTruthy();
+    });
+
+    it("names Yomi Connect in the compatibility notice", async () => {
+      status = { ...idle, compatNotice: { component: "connect", date: "2027-01-15" } } as Status;
+      start();
+      expect(await screen.findByText("From January 15, 2027 Yomi Connect needs a newer Yomi. Update before then.")).toBeTruthy();
+    });
+
+    it("shows a renamed setting", async () => {
+      status = { ...idle, deprecatedEnv: [{ old: "YOMI_OLD", new: "YOMI_NEW" }] } as Status;
+      start();
+      expect(await screen.findByText("The setting YOMI_OLD has a new name: YOMI_NEW. Rename it in your container or service settings.")).toBeTruthy();
+    });
   });
 });
