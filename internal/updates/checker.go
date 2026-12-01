@@ -51,7 +51,9 @@ func (c *Checker) log() *slog.Logger {
 // Latest returns the last good result; false before the first success or
 // while checking is disabled.
 func (c *Checker) Latest() (Versions, bool) {
-	if !c.enabled(context.Background()) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if !c.enabled(ctx) {
 		return Versions{}, false
 	}
 	c.mu.Lock()

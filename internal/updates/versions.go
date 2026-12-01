@@ -3,7 +3,6 @@ package updates
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 )
 
@@ -31,15 +30,12 @@ type Versions struct {
 	Connect    Minimum  `json:"connect"`
 }
 
-// Parse decodes versions.json. A missing stable release or any unparsable
-// release version is an error.
+// Parse decodes versions.json. Either release may be null (no release yet);
+// an unparsable release version is an error.
 func Parse(b []byte) (Versions, error) {
 	var v Versions
 	if err := json.Unmarshal(b, &v); err != nil {
 		return Versions{}, err
-	}
-	if v.Stable == nil {
-		return Versions{}, errors.New("versions.json: no stable release")
 	}
 	for name, r := range map[string]*Release{"stable": v.Stable, "prerelease": v.Prerelease} {
 		if r == nil {

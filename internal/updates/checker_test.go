@@ -1,8 +1,10 @@
 package updates
 
 import (
+	"bytes"
 	"context"
 	"io"
+	"strings"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -38,7 +40,7 @@ func TestCheckerUserAgentOnly(t *testing.T) {
 	if !ok || v.Stable.Version != "0.2.0" {
 		t.Fatalf("Latest = %+v, %v", v, ok)
 	}
-	if hits != 1 {
+	if atomic.LoadInt32(&hits) != 1 {
 		t.Fatalf("hits = %d", hits)
 	}
 }
@@ -60,9 +62,9 @@ func TestCheckerDisabledFetchesNothing(t *testing.T) {
 	if _, ok := c.Latest(); ok {
 		t.Fatal("Latest must be false when disabled")
 	}
-	before := hits
+	before := atomic.LoadInt32(&hits)
 	c.check(context.Background())
-	if hits != before {
+	if atomic.LoadInt32(&hits) != before {
 		t.Fatal("fetched while disabled")
 	}
 }
@@ -140,5 +142,16 @@ func TestCheckerRunSchedule(t *testing.T) {
 	}
 	if _, ok := c.Latest(); !ok {
 		t.Fatal("expected a result after Run")
+	}
+}
+
+func TestCheckerLogsRepeatedFailureOnce(t *testing.T) {
+	var buf bytes.Buffer
+	c := &Checker{URL: "http://127.0.0.1:1/", Version: "0.1.0", Log: slog.New(slog.NewTextHandler(&buf, nil))}
+	for i := 0; i < 3; i++ {
+		c.check(context.Background())
+	}
+	if n := strings.Count(buf.String(), "update check failed"); n != 1 {
+		t.Fatalf("logged %d times:\n%s", n, buf.String())
 	}
 }

@@ -40,10 +40,9 @@ func TestParse(t *testing.T) {
 
 func TestParseRejectsGarbage(t *testing.T) {
 	for _, s := range []string{
-		``, `not json`, `[]`, `{}`,
+		``, `not json`, `[]`,
 		`{"stable":{"version":"banana"}}`,
 		`{"stable":{"version":"1.0.0"},"prerelease":{"version":"x"}}`,
-		`{"stable":null}`,
 	} {
 		if _, err := Parse([]byte(s)); err == nil {
 			t.Errorf("Parse(%q) should fail", s)
@@ -92,5 +91,29 @@ func TestNewerDevBuild(t *testing.T) {
 		if r := v.Newer(cur); r != nil {
 			t.Errorf("Newer(%q) = %+v", cur, r)
 		}
+	}
+}
+
+func TestParseNoStableYet(t *testing.T) {
+	v := mustParse(t, `{"stable":null,"prerelease":{"version":"0.1.0-rc.1"},"tv":{"minServerApiLevel":1},"connect":{"minServerApiLevel":1}}`)
+	if v.Stable != nil || v.Prerelease == nil || v.Prerelease.Version != "0.1.0-rc.1" {
+		t.Fatalf("got %+v", v)
+	}
+	v = mustParse(t, `{}`)
+	if v.Stable != nil || v.Prerelease != nil {
+		t.Fatalf("got %+v", v)
+	}
+	if r := v.Newer("0.1.0"); r != nil {
+		t.Fatalf("got %+v", r)
+	}
+}
+
+func TestNewerPrereleaseOnly(t *testing.T) {
+	v := mustParse(t, `{"stable":null,"prerelease":{"version":"0.1.0-rc.2"}}`)
+	if r := v.Newer("0.1.0-rc.1"); r == nil || r.Version != "0.1.0-rc.2" {
+		t.Fatalf("got %+v", r)
+	}
+	if r := v.Newer("0.0.9"); r != nil {
+		t.Fatalf("stable current must get nil, got %+v", r)
 	}
 }
