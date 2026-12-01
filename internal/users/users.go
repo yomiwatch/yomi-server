@@ -326,12 +326,20 @@ func (s *Store) CountAdmins(ctx context.Context) (int, error) {
 	return n, err
 }
 
+// FirstProfile is the profile CreateFirstAdmin adds to the household
+// with the administrator: no age limit and no PIN. An empty Name adds none.
+type FirstProfile struct {
+	Name, Color string
+}
+
 // CreateFirstAdmin adds the first server administrator, a whole-household
 // user of householdID who also manages it (can_manage), so they use the
-// household page of the web app; ErrAlreadySetUp when an administrator exists. The
-// check and the insert are one statement, so of concurrent calls exactly
-// one succeeds.
-func (s *Store) CreateFirstAdmin(ctx context.Context, username, password string, householdID int64) (User, error) {
+// household page of the web app, together with profile in that household
+// (one transaction: both or neither); ErrAlreadySetUp when an
+// administrator exists. The check and the insert are one statement, so of
+// concurrent calls exactly one succeeds. The profile is not bound to the
+// user: an administrator is for the whole household.
+func (s *Store) CreateFirstAdmin(ctx context.Context, username, password string, householdID int64, profile FirstProfile) (User, error) {
 	name, err := accounts.NormalizeUsername(username)
 	if err != nil {
 		return User{}, err
@@ -343,7 +351,12 @@ func (s *Store) CreateFirstAdmin(ctx context.Context, username, password string,
 	if err != nil {
 		return User{}, err
 	}
-	res, err := s.db.ExecContext(ctx,
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return User{}, err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx,
 		`INSERT INTO users(username, password_hash, household_id, profile_id, can_manage, created_at, is_admin, must_change_password)
 		 SELECT ?, ?, ?, NULL, 1, ?, 1, 0 WHERE NOT EXISTS (SELECT 1 FROM users WHERE is_admin = 1)`,
 		name, hash, householdID, s.now().Unix())
@@ -360,6 +373,15 @@ func (s *Store) CreateFirstAdmin(ctx context.Context, username, password string,
 	}
 	id, err := res.LastInsertId()
 	if err != nil {
+		return User{}, err
+	}
+	if profile.Name != "" {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO profiles(name, color, household_id, max_age) VALUES(?, ?, ?, NULL)`,
+			profile.Name, profile.Color, householdID); err != nil {
+			return User{}, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
 		return User{}, err
 	}
 	return s.Get(ctx, id)

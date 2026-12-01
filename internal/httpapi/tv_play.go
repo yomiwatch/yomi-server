@@ -236,6 +236,11 @@ func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	defer release() // every error path; on success right after the record is stored
+	transcodeVideo := a.transcodeVideo(ctx)
+	if d.Method == "video" && !transcodeVideo {
+		writeTranscodingOff(w)
+		return
+	}
 
 	// Where the source keyframe is, looked up while ffmpeg starts.
 	// Only needed when the video is copied (a retry only gets heavier).
@@ -255,7 +260,9 @@ func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 		if sig := serverFailureSignature(d, file.Info); sig != "" {
 			d2 := play.Decide(file.Info, caps, req, append(slices.Clone(failures), sig))
 			if d2.Method != d.Method || d2.VideoCodec != d.VideoCodec || d2.AudioCodec != d.AudioCodec {
-				if remote && !a.rereserveRemote(ctx, dev.ID, d, d2, file.Info) {
+				if d2.Method == "video" && !transcodeVideo {
+					err = errTranscodingOff
+				} else if remote && !a.rereserveRemote(ctx, dev.ID, d, d2, file.Info) {
 					err = play.ErrBusy
 				} else {
 					s, err = a.startReady(ctx, file.Path, d2, body.StartSeconds, hwInfo)
@@ -272,6 +279,9 @@ func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	switch {
+	case errors.Is(err, errTranscodingOff):
+		writeTranscodingOff(w)
+		return
 	case errors.Is(err, play.ErrBusy), errors.Is(err, play.ErrTooManySessions):
 		writeError(w, http.StatusServiceUnavailable, apierr.CodeTranscoderBusy, err.Error())
 		return
@@ -520,6 +530,17 @@ func serverFailureSignature(d play.Decision, info probe.Info) string {
 		return s[0]
 	}
 	return ""
+}
+
+// errTranscodingOff: the heavier step after a failed start would convert
+// the video, and video transcoding is switched off.
+var errTranscodingOff = errors.New("video transcoding is switched off")
+
+// writeTranscodingOff refuses a play request that needs a video transcode
+// while that is switched off (setting transcodeVideo).
+func writeTranscodingOff(w http.ResponseWriter) {
+	writeError(w, http.StatusConflict, apierr.CodeTranscodingOff,
+		"this file can only be played by converting the video, and video transcoding is switched off")
 }
 
 // recordFailure counts a failure for a device. A report from the app adds

@@ -33,6 +33,7 @@ export const apiCodes: string[] = [
   "transcoder_busy",
   "transcode_dir_full",
   "ffmpeg_failed",
+  "transcoding_off",
   "stream_not_ready",
   "session_not_found",
   "session_stopped",

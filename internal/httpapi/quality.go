@@ -145,7 +145,9 @@ func (a *API) reserveRemote(deviceID int64, kbps int, video bool) (release func(
 // under one a.remoteMu, so two remote starts at the same moment cannot
 // both take the same remainder (C8). req.MaxKbps is set, so a heavier-step
 // retry is decided with the same limit. busy: the decision needs a video
-// transcode and the remote slots are taken (release is nil then).
+// transcode and the remote slots are taken (release is nil then). A video
+// transcode while that is switched off reserves nothing: the caller
+// refuses it.
 func (a *API) decideRemote(ctx context.Context, deviceID int64, info probe.Info, caps play.Capabilities,
 	req *play.Request, failures []string, clientKbps int) (d play.Decision, release func(), busy bool) {
 	a.remoteMu.Lock()
@@ -153,6 +155,9 @@ func (a *API) decideRemote(ctx context.Context, deviceID int64, info probe.Info,
 	req.MaxKbps = a.remoteLimit(ctx, deviceID, clientKbps)
 	d = play.Decide(info, caps, *req, failures)
 	video := d.Method == "video"
+	if video && !a.transcodeVideo(ctx) {
+		return d, func() {}, false
+	}
 	if video && a.remoteVideoSlotsFull(ctx, deviceID) {
 		return d, nil, true
 	}

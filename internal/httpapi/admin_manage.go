@@ -684,6 +684,9 @@ type settingsJSON struct {
 	TranscodeDir        string `json:"transcodeDir"`        // read-only
 	// UploadMbps is the home upload speed in Mbit/s (1 to 10000); 0 = not set.
 	UploadMbps int `json:"uploadMbps"`
+	// TranscodeVideo: video may be converted (default); false = only
+	// copied, with at most the audio converted.
+	TranscodeVideo bool `json:"transcodeVideo"`
 
 	OnboardingDone bool   `json:"onboardingDone"` // the web UI's first-run onboarding is finished
 	RatingCountry  string `json:"ratingCountry"`  // ISO 3166-1, see GET /rating-systems
@@ -699,6 +702,9 @@ const (
 	settingMaxTranscodes = "max_transcodes"
 	// settingUploadMbps is the home upload speed in Mbit/s; no default.
 	settingUploadMbps = "upload_mbps"
+	// settingTranscodeVideo is "false" when video is never converted;
+	// unset or anything else: on.
+	settingTranscodeVideo = "transcode_video"
 	// settingOnboardingDone is "true" once the web UI's onboarding is
 	// finished; migration v5 sets it for installs from before accounts.
 	settingOnboardingDone = "onboarding_done"
@@ -719,6 +725,11 @@ func (a *API) effectiveMaxTranscodes(ctx context.Context) (int, string) {
 		return a.cfg.MaxTranscodesEnv, "env"
 	}
 	return defaultMaxTranscodes, "default"
+}
+
+// transcodeVideo reports whether video may be transcoded (default true).
+func (a *API) transcodeVideo(ctx context.Context) bool {
+	return a.setting(ctx, settingTranscodeVideo) != "false"
 }
 
 // uploadMbps is the upload speed setting (1 to 10000), 0 when not set (or
@@ -746,6 +757,7 @@ func (a *API) currentSettings(r *http.Request) settingsJSON {
 	s.MaxTranscodes, s.MaxTranscodesSource = a.effectiveMaxTranscodes(ctx)
 	s.TranscodeDir = a.cfg.TranscodeDir
 	s.UploadMbps = a.uploadMbps(ctx)
+	s.TranscodeVideo = a.transcodeVideo(ctx)
 	s.OnboardingDone = a.onboardingDone(ctx)
 	s.RatingCountry = a.ratingCountry(ctx)
 	s.MetadataLanguage = a.metadataLanguage(ctx)
@@ -777,9 +789,10 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 		// AddressMode: "unset", "connect" or "custom" (needs a custom URL).
 		AddressMode *string `json:"addressMode"`
 
-		HardwareMode  *string         `json:"hardwareMode"`
-		MaxTranscodes json.RawMessage `json:"maxTranscodes"` // absent: unchanged; null: clear
-		UploadMbps    json.RawMessage `json:"uploadMbps"`    // absent: unchanged; null or 0: clear
+		HardwareMode   *string         `json:"hardwareMode"`
+		MaxTranscodes  json.RawMessage `json:"maxTranscodes"` // absent: unchanged; null: clear
+		UploadMbps     json.RawMessage `json:"uploadMbps"`    // absent: unchanged; null or 0: clear
+		TranscodeVideo *bool           `json:"transcodeVideo"`
 
 		OnboardingDone *bool   `json:"onboardingDone"`
 		RatingCountry  *string `json:"ratingCountry"`
@@ -857,6 +870,9 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		set[settingHardwareMode] = *b.HardwareMode
+	}
+	if b.TranscodeVideo != nil {
+		set[settingTranscodeVideo] = strconv.FormatBool(*b.TranscodeVideo)
 	}
 	if b.OnboardingDone != nil {
 		set[settingOnboardingDone] = strconv.FormatBool(*b.OnboardingDone)

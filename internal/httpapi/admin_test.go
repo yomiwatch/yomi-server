@@ -404,3 +404,25 @@ func TestUnmatchedSkipsItemsWithTMDBID(t *testing.T) {
 		t.Fatalf("unmatched = %+v, want only item %d", list, open)
 	}
 }
+
+// The first setup also creates a profile for the administrator, named as
+// they typed their username, in household 1: no age limit, no PIN.
+func TestSetupCreatesProfile(t *testing.T) {
+	e := newEnv(t)
+	w := e.do(e.h, "POST", "/admin/api/v1/setup",
+		map[string]string{"serverName": "Yomi", "username": " Jesse ", "password": "secret-password"})
+	wantStatus(t, w, http.StatusCreated)
+	e.adminCookie = cookieFrom(t, w)
+	ps := decodeBody[[]adminProfileJSON](t, e.adminDo("GET", "/profiles", nil))
+	if len(ps) != 1 {
+		t.Fatalf("profiles = %+v", ps)
+	}
+	if p := ps[0]; p.Name != "Jesse" || p.Color != defaultColor || p.HasPin || p.HouseholdID != 1 || p.MaxAge != nil {
+		t.Fatalf("profile = %+v", p)
+	}
+	// A refused second setup adds none.
+	wantStatus(t, e.do(e.h, "POST", "/admin/api/v1/setup", setupBody("another-password")), http.StatusConflict)
+	if ps := decodeBody[[]adminProfileJSON](t, e.adminDo("GET", "/profiles", nil)); len(ps) != 1 {
+		t.Fatalf("profiles after a second setup = %+v", ps)
+	}
+}

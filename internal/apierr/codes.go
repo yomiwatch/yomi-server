@@ -83,6 +83,9 @@ const (
 	CodeTranscodeDirFull = "transcode_dir_full"
 	// CodeFFmpegFailed (502): ffmpeg exited with an error for this file.
 	CodeFFmpegFailed = "ffmpeg_failed"
+	// CodeTranscodingOff (409): the file can only be played by converting the
+	// video, and video transcoding is switched off in the settings.
+	CodeTranscodingOff = "transcoding_off"
 	// CodeStreamNotReady (502): ffmpeg did not produce a playlist in time.
 	CodeStreamNotReady = "stream_not_ready"
 	// CodeSessionNotFound (404): unknown playback session (or not yours).

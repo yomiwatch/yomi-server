@@ -647,11 +647,16 @@ func withUserCookie(c *http.Cookie) reqOpt {
 
 // setupAdmin creates the first server administrator, the user "admin"
 // with password "secret-password", and keeps its user cookie for adminDo.
+// The profile the setup creates is removed again, so tests start without
+// profiles (TestSetupCreatesProfile covers it).
 func (e *env) setupAdmin() {
 	e.t.Helper()
 	w := e.do(e.h, "POST", "/admin/api/v1/setup", setupBody("secret-password"))
 	if w.Code != http.StatusCreated {
 		e.t.Fatalf("setup: %d %s", w.Code, w.Body)
+	}
+	if _, err := e.db.Exec(`DELETE FROM profiles WHERE name = 'admin'`); err != nil {
+		e.t.Fatal(err)
 	}
 	e.adminCookie = cookieFrom(e.t, w)
 }

@@ -38,7 +38,7 @@ func seedUsers(t *testing.T, dir string, admin bool, names ...string) {
 	s := users.New(d, nil)
 	for i, n := range names {
 		if i == 0 && admin {
-			if _, err := s.CreateFirstAdmin(ctx, n, "old-password-1", 1); err != nil {
+			if _, err := s.CreateFirstAdmin(ctx, n, "old-password-1", 1, users.FirstProfile{}); err != nil {
 				t.Fatal(err)
 			}
 			continue

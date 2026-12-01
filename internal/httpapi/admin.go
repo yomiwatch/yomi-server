@@ -252,7 +252,7 @@ func (a *API) session(w http.ResponseWriter, r *http.Request) {
 }
 
 // setup creates the first server administrator (a whole-household user of
-// household 1) and the server name, once; after that 409 already_set_up.
+// household 1) with a profile of the same name, and the server name, once; after that 409 already_set_up.
 // The new user is signed in (stay signed in), with a browser device in
 // that household.
 func (a *API) setup(w http.ResponseWriter, r *http.Request) {
@@ -310,7 +310,11 @@ func (a *API) setup(w http.ResponseWriter, r *http.Request) {
 		a.internal(w, err)
 		return
 	}
-	u, err := a.users.CreateFirstAdmin(r.Context(), body.Username, body.Password, household)
+	// With a profile named as the administrator typed their username (users
+	// have no display name); a valid username has at most 32 characters,
+	// within the profile name limit.
+	profile := users.FirstProfile{Name: strings.TrimSpace(body.Username), Color: defaultColor}
+	u, err := a.users.CreateFirstAdmin(r.Context(), body.Username, body.Password, household, profile)
 	if errors.Is(err, users.ErrAlreadySetUp) {
 		a.endSetupToken(w)
 		writeAlreadySetUp(w)

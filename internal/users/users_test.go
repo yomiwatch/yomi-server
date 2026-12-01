@@ -513,7 +513,7 @@ func TestCreateFirstAdmin(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	hh := e.household(t, "H")
-	u, err := e.s.CreateFirstAdmin(ctx, "Jesse", goodPW, hh)
+	u, err := e.s.CreateFirstAdmin(ctx, "Jesse", goodPW, hh, FirstProfile{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -523,7 +523,7 @@ func TestCreateFirstAdmin(t *testing.T) {
 	if !u.IsAdmin || u.MustChangePassword || u.Username != "jesse" || u.HouseholdID != hh || u.ProfileID != 0 {
 		t.Fatalf("user = %+v", u)
 	}
-	if _, err := e.s.CreateFirstAdmin(ctx, "other", goodPW, hh); !errors.Is(err, ErrAlreadySetUp) {
+	if _, err := e.s.CreateFirstAdmin(ctx, "other", goodPW, hh, FirstProfile{}); !errors.Is(err, ErrAlreadySetUp) {
 		t.Fatalf("second: %v", err)
 	}
 	if n, _ := e.s.CountAdmins(ctx); n != 1 {
@@ -534,18 +534,59 @@ func TestCreateFirstAdmin(t *testing.T) {
 	}
 }
 
+// The first admin's profile is created with the admin, in their household.
+func TestCreateFirstAdminProfile(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	hh := e.household(t, "H")
+	e.newUser(t, "anna", hh, 0, false)
+	if _, err := e.s.CreateFirstAdmin(ctx, "anna", goodPW, hh, FirstProfile{Name: "Anna", Color: "amber"}); !errors.Is(err, ErrUsernameTaken) {
+		t.Fatalf("taken: %v", err)
+	}
+	if n := profileCount(t, e); n != 0 {
+		t.Fatalf("profiles after a refused admin = %d", n)
+	}
+	if _, err := e.s.CreateFirstAdmin(ctx, "Jesse", goodPW, hh, FirstProfile{Name: "Jesse", Color: "amber"}); err != nil {
+		t.Fatal(err)
+	}
+	var name, color string
+	var household int64
+	var pin, age any
+	if err := e.d.QueryRow(`SELECT name, color, household_id, pin_hash, max_age FROM profiles`).Scan(&name, &color, &household, &pin, &age); err != nil {
+		t.Fatal(err)
+	}
+	if name != "Jesse" || color != "amber" || household != hh || pin != nil || age != nil {
+		t.Fatalf("profile = %q %q %d pin %v age %v", name, color, household, pin, age)
+	}
+	if _, err := e.s.CreateFirstAdmin(ctx, "other", goodPW, hh, FirstProfile{Name: "Other", Color: "amber"}); !errors.Is(err, ErrAlreadySetUp) {
+		t.Fatalf("second: %v", err)
+	}
+	if n := profileCount(t, e); n != 1 {
+		t.Fatalf("profiles = %d, want 1", n)
+	}
+}
+
+func profileCount(t *testing.T, e *env) int {
+	t.Helper()
+	var n int
+	if err := e.d.QueryRow(`SELECT COUNT(*) FROM profiles`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
 func TestCreateFirstAdminValidation(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	hh := e.household(t, "H")
-	if _, err := e.s.CreateFirstAdmin(ctx, "jesse", "short", hh); !errors.Is(err, accounts.ErrPasswordTooShort) {
+	if _, err := e.s.CreateFirstAdmin(ctx, "jesse", "short", hh, FirstProfile{}); !errors.Is(err, accounts.ErrPasswordTooShort) {
 		t.Fatalf("short: %v", err)
 	}
-	if _, err := e.s.CreateFirstAdmin(ctx, "j", goodPW, hh); !errors.Is(err, accounts.ErrInvalidUsername) {
+	if _, err := e.s.CreateFirstAdmin(ctx, "j", goodPW, hh, FirstProfile{}); !errors.Is(err, accounts.ErrInvalidUsername) {
 		t.Fatalf("name: %v", err)
 	}
 	e.newUser(t, "anna", hh, 0, false)
-	if _, err := e.s.CreateFirstAdmin(ctx, "anna", goodPW, hh); !errors.Is(err, ErrUsernameTaken) {
+	if _, err := e.s.CreateFirstAdmin(ctx, "anna", goodPW, hh, FirstProfile{}); !errors.Is(err, ErrUsernameTaken) {
 		t.Fatalf("taken: %v", err)
 	}
 	if n, _ := e.s.CountAdmins(ctx); n != 0 {
@@ -562,7 +603,7 @@ func TestCreateFirstAdminConcurrent(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, err := e.s.CreateFirstAdmin(context.Background(), fmt.Sprint("admin", i), goodPW, hh)
+			_, err := e.s.CreateFirstAdmin(context.Background(), fmt.Sprint("admin", i), goodPW, hh, FirstProfile{Name: fmt.Sprint("admin", i), Color: "amber"})
 			switch {
 			case err == nil:
 				ok.Add(1)
@@ -577,13 +618,16 @@ func TestCreateFirstAdminConcurrent(t *testing.T) {
 	if ok.Load() != 1 || already.Load() != 4 {
 		t.Fatalf("ok = %d, already = %d", ok.Load(), already.Load())
 	}
+	if n := profileCount(t, e); n != 1 {
+		t.Fatalf("profiles = %d, want 1", n)
+	}
 }
 
 func TestSetAdmin(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	hh := e.household(t, "H")
-	first, err := e.s.CreateFirstAdmin(ctx, "root", goodPW, hh)
+	first, err := e.s.CreateFirstAdmin(ctx, "root", goodPW, hh, FirstProfile{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -625,7 +669,7 @@ func TestDeleteLastAdmin(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	hh := e.household(t, "H")
-	root, _ := e.s.CreateFirstAdmin(ctx, "root", goodPW, hh)
+	root, _ := e.s.CreateFirstAdmin(ctx, "root", goodPW, hh, FirstProfile{})
 	if err := e.s.Delete(ctx, root.ID); !errors.Is(err, ErrLastAdmin) {
 		t.Fatalf("last: %v", err)
 	}
@@ -648,7 +692,7 @@ func TestBindAdminToProfile(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	hh := e.household(t, "H")
-	root, _ := e.s.CreateFirstAdmin(ctx, "root", goodPW, hh)
+	root, _ := e.s.CreateFirstAdmin(ctx, "root", goodPW, hh, FirstProfile{})
 	p := e.profile(t, hh, "Kid")
 	if err := e.s.SetBinding(ctx, root.ID, Binding{HouseholdID: hh, ProfileID: p}); !errors.Is(err, ErrInvalidBinding) {
 		t.Fatalf("admin to profile: %v", err)
@@ -765,7 +809,7 @@ func TestSetAdminOnUserBoundSinceRead(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	hh := e.household(t, "H")
-	root, _ := e.s.CreateFirstAdmin(ctx, "root", goodPW, hh)
+	root, _ := e.s.CreateFirstAdmin(ctx, "root", goodPW, hh, FirstProfile{})
 	kid := e.newUser(t, "kid", hh, e.profile(t, hh, "Kid"), false)
 
 	old, err := db.Open(":memory:")
