@@ -2,10 +2,14 @@ package db
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 func version(t *testing.T, d *sql.DB) (n, rows int) {
@@ -1121,5 +1125,151 @@ func TestMigrationV17AppSessions(t *testing.T) {
 	}
 	if _, err := d.Exec(`UPDATE user_sessions SET app = 2 WHERE token_hash = 's1'`); err == nil {
 		t.Error("app = 2 accepted")
+	}
+}
+
+// oldDB creates a database file at version len(migrations)-1 and closes it.
+func oldDB(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "yomi.db")
+	d := openAt(t, path, len(migrations)-1)
+	if err := d.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func backupNames(t *testing.T, path string) []string {
+	t.Helper()
+	ents, err := os.ReadDir(filepath.Join(filepath.Dir(path), "backups"))
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for _, e := range ents {
+		names = append(names, e.Name())
+	}
+	return names
+}
+
+func TestMigrateWritesBackupFirst(t *testing.T) {
+	path := oldDB(t)
+	n := len(migrations)
+	d, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Close()
+	names := backupNames(t, path)
+	re := regexp.MustCompile(fmt.Sprintf(`^yomi-v%d-\d{8}T\d{6}Z\.db$`, n-1))
+	if len(names) != 1 || !re.MatchString(names[0]) {
+		t.Fatalf("backups = %v", names)
+	}
+	v, err := SchemaVersion(filepath.Join(filepath.Dir(path), "backups", names[0]))
+	if err != nil || v != n-1 {
+		t.Fatalf("backup version = %d, %v; want %d", v, err, n-1)
+	}
+	if v, _ := SchemaVersion(path); v != n {
+		t.Fatalf("database version = %d, want %d", v, n)
+	}
+}
+
+func TestMigrateNoBackupForNewDatabase(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "yomi.db")
+	d, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Close()
+	if _, err := os.Stat(filepath.Join(filepath.Dir(path), "backups")); !os.IsNotExist(err) {
+		t.Fatalf("backups dir exists for a new database: %v", err)
+	}
+}
+
+func TestMigrateKeepsThreeBackups(t *testing.T) {
+	path := oldDB(t)
+	dir := filepath.Join(filepath.Dir(path), "backups")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := []string{
+		"yomi-v1-20240101T000000Z.db", "yomi-v2-20240102T000000Z.db",
+		"yomi-v3-20240103T000000Z.db", "yomi-v4-20240104T000000Z.db",
+	}
+	for _, n := range old {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Close()
+	names := backupNames(t, path)
+	if len(names) != 3 {
+		t.Fatalf("backups = %v, want 3", names)
+	}
+	for _, n := range names {
+		if n == old[0] || n == old[1] {
+			t.Fatalf("oldest backup %s kept: %v", n, names)
+		}
+	}
+}
+
+func TestMigrateBackupFailureLeavesDatabaseUntouched(t *testing.T) {
+	path := oldDB(t)
+	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "backups"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Open(path)
+	if err == nil || !strings.Contains(err.Error(), "backup") {
+		t.Fatalf("err = %v, want one mentioning backup", err)
+	}
+	if v, _ := SchemaVersion(path); v != len(migrations)-1 {
+		t.Fatalf("version = %d, want %d", v, len(migrations)-1)
+	}
+}
+
+func TestOpenRefusesNewerSchema(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "yomi.db")
+	d := openAt(t, path, len(migrations))
+	if _, err := d.Exec(`UPDATE schema_version SET version = ?`, len(migrations)+1); err != nil {
+		t.Fatal(err)
+	}
+	d.Close()
+	dir := filepath.Join(filepath.Dir(path), "backups")
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, "yomi-v1-20240101T000000Z.db"), []byte("x"), 0o644)
+	os.WriteFile(filepath.Join(dir, "yomi-v2-20240201T000000Z.db"), []byte("x"), 0o644)
+	_, err := Open(path)
+	var nse *NewerSchemaError
+	if !errors.As(err, &nse) {
+		t.Fatalf("err = %v, want *NewerSchemaError", err)
+	}
+	if nse.Have != len(migrations)+1 || nse.Know != len(migrations) {
+		t.Fatalf("have/know = %d/%d", nse.Have, nse.Know)
+	}
+	if filepath.Base(nse.Backup) != "yomi-v2-20240201T000000Z.db" {
+		t.Fatalf("backup = %q", nse.Backup)
+	}
+	if nse.Error() == "" {
+		t.Fatal("empty error text")
+	}
+}
+
+func TestMigrateBackupNameUsesPinnedClock(t *testing.T) {
+	path := oldDB(t)
+	saved := now
+	now = func() time.Time { return time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC) }
+	t.Cleanup(func() { now = saved })
+	d, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Close()
+	want := fmt.Sprintf("yomi-v%d-20260102T030405Z.db", len(migrations)-1)
+	if names := backupNames(t, path); len(names) != 1 || names[0] != want {
+		t.Fatalf("backups = %v, want %s", names, want)
 	}
 }

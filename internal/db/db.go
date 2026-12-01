@@ -7,7 +7,13 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
 	"strings"
+	"time"
 
 	_ "modernc.org/sqlite"
 )
@@ -129,7 +135,7 @@ func Open(path string) (*sql.DB, error) {
 	}
 	// One connection: needed for :memory: and avoids write conflicts.
 	d.SetMaxOpenConns(1)
-	if err := migrate(d); err != nil {
+	if err := migrate(d, path); err != nil {
 		d.Close()
 		return nil, fmt.Errorf("migrate database: %w", err)
 	}
@@ -168,11 +174,119 @@ func withParams(path, params string) string {
 	return path + "?" + params
 }
 
+// now is the clock for backup names; tests pin it.
+var now = time.Now
+
+// keepBackups is how many files in backups/ survive a pruning.
+const keepBackups = 3
+
+// NewerSchemaError says the database was written by a newer Yomi than this
+// one: its schema version is higher than the migrations this build knows.
+// Backup is the newest file in backups/ ("" when there is none), which a
+// user can restore after installing the older version again.
+type NewerSchemaError struct {
+	Have, Know int
+	Backup     string
+}
+
+func (e *NewerSchemaError) Error() string {
+	s := fmt.Sprintf("database has schema version %d, this Yomi knows up to %d", e.Have, e.Know)
+	if e.Backup != "" {
+		s += "; newest backup: " + e.Backup
+	}
+	return s
+}
+
+// SchemaVersion returns the schema version of the database file at path,
+// opened read-only; 0 when it has no schema_version table.
+func SchemaVersion(path string) (int, error) {
+	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}
+	d, err := sql.Open("sqlite", u.String())
+	if err != nil {
+		return 0, err
+	}
+	defer d.Close()
+	var n int
+	err = d.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_version'`).Scan(&n)
+	if err != nil {
+		return 0, err
+	}
+	if n == 0 {
+		return 0, nil
+	}
+	var v int
+	if err := d.QueryRow(`SELECT COALESCE(MAX(version), 0) FROM schema_version`).Scan(&v); err != nil {
+		return 0, err
+	}
+	return v, nil
+}
+
+// backupName matches yomi-v<from>-<UTC yyyymmddThhmmssZ>.db.
+var backupName = regexp.MustCompile(`^yomi-v\d+-(\d{8}T\d{6}Z)\.db$`)
+
+// backupsOf lists the backup files in dir, oldest first (by the timestamp
+// in the name, so v9 sorts before v10 of a later date).
+func backupsOf(dir string) []string {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for _, e := range ents {
+		if backupName.MatchString(e.Name()) {
+			names = append(names, e.Name())
+		}
+	}
+	sort.Slice(names, func(i, j int) bool {
+		return backupName.FindStringSubmatch(names[i])[1] < backupName.FindStringSubmatch(names[j])[1]
+	})
+	return names
+}
+
+// NewestBackup returns the path of the newest backup in dir, "" when none.
+func NewestBackup(dir string) string {
+	names := backupsOf(dir)
+	if len(names) == 0 {
+		return ""
+	}
+	return filepath.Join(dir, names[len(names)-1])
+}
+
+// backupBefore copies the database to backups/ next to it (VACUUM INTO,
+// a consistent snapshot) and keeps the newest keepBackups files. A failure
+// is an error: the caller must not migrate without a backup.
+func backupBefore(ctx context.Context, conn *sql.Conn, path string, from int) error {
+	dir := filepath.Join(filepath.Dir(path), "backups")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("backup before migrating: %w", err)
+	}
+	final := filepath.Join(dir, fmt.Sprintf("yomi-v%d-%s.db", from, now().UTC().Format("20060102T150405Z")))
+	tmp := final + ".tmp"
+	os.Remove(tmp)
+	if _, err := conn.ExecContext(ctx, `VACUUM INTO ?`, tmp); err != nil {
+		os.Remove(tmp)
+		return fmt.Errorf("backup before migrating: %w", err)
+	}
+	if err := os.Rename(tmp, final); err != nil {
+		os.Remove(tmp)
+		return fmt.Errorf("backup before migrating: %w", err)
+	}
+	// Pruning is best effort: a leftover old file is harmless.
+	names := backupsOf(dir)
+	for len(names) > keepBackups {
+		os.Remove(filepath.Join(dir, names[0]))
+		names = names[1:]
+	}
+	return nil
+}
+
 // migrate runs the missing migrations, each in its own transaction.
+// A database that already has data (version > 0) and lives in a file is
+// copied to backups/ first; a database from a newer Yomi is refused.
 // Foreign keys are off while migrating, so a migration can rebuild a
 // table (create, copy, drop, rename) without cascading deletes; before
 // each commit PRAGMA foreign_key_check must come back empty.
-func migrate(d *sql.DB) error {
+func migrate(d *sql.DB, path string) error {
 	ctx := context.Background()
 	conn, err := d.Conn(ctx)
 	if err != nil {
@@ -186,8 +300,17 @@ func migrate(d *sql.DB) error {
 	if err := conn.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_version`).Scan(&cur); err != nil {
 		return err
 	}
-	if cur >= len(migrations) {
+	if cur > len(migrations) {
+		return &NewerSchemaError{Have: cur, Know: len(migrations),
+			Backup: NewestBackup(filepath.Join(filepath.Dir(path), "backups"))}
+	}
+	if cur == len(migrations) {
 		return nil
+	}
+	if cur > 0 && path != ":memory:" && !strings.Contains(path, "mode=memory") {
+		if err := backupBefore(ctx, conn, path, cur); err != nil {
+			return err
+		}
 	}
 	if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys = OFF`); err != nil {
 		return err

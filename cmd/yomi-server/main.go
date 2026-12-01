@@ -70,7 +70,12 @@ func main() {
 	}
 	if err := run(cfg, log); err != nil {
 		var pe *portInUseError
-		if errors.As(err, &pe) {
+		var nse *db.NewerSchemaError
+		if errors.As(err, &nse) {
+			log.Error("database is from a newer Yomi", "have", nse.Have, "know", nse.Know,
+				"backup", nse.Backup,
+				"hint", "install that version again, or restore the backup (see the docs: Updating)")
+		} else if errors.As(err, &pe) {
 			log.Error(pe.Error(), "port", pe.Port, "env", "YOMI_PORT")
 		} else {
 			log.Error("server stopped with an error", "err", err)
