@@ -90,6 +90,7 @@ COPY --chmod=0755 yomi-server/docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 ENV YOMI_CONFIG_DIR=/config \
     YOMI_MEDIA_DIR=/media \
     YOMI_TRANSCODE_DIR=/transcode \
+    YOMI_INSTALL=docker \
     YOMI_FFMPEG=/usr/lib/jellyfin-ffmpeg/ffmpeg \
     YOMI_FFPROBE=/usr/lib/jellyfin-ffmpeg/ffprobe \
     PUID=99 \

@@ -11,6 +11,7 @@ func env(m map[string]string) func(string) string {
 }
 
 func TestDefaults(t *testing.T) {
+	stubDockerenv(t, false)
 	c, err := Load(env(nil))
 	if err != nil {
 		t.Fatal(err)
@@ -19,7 +20,8 @@ func TestDefaults(t *testing.T) {
 		ConfigDir: "/config", MediaDir: "/media", TranscodeDir: "/transcode",
 		Port: 8098, ConnectURL: "https://connect.yomi.watch",
 		FFmpeg: "ffmpeg", FFprobe: "ffprobe", MaxTranscodes: 2,
-		Hosting: HostingAuto,
+		Hosting: HostingAuto, Install: InstallLinux,
+		UpdateURL: "https://yomi.watch/versions.json",
 	}
 	if !reflect.DeepEqual(c, want) {
 		t.Fatalf("got %+v want %+v", c, want)
@@ -143,5 +145,66 @@ func TestPort(t *testing.T) {
 	c, err = Load(env(map[string]string{"YOMI_HTTPS_PORT": "9443", "YOMI_HTTP_PORT": "9097"}))
 	if err != nil || c.Port != 8098 {
 		t.Fatalf("old variables: %d, %v", c.Port, err)
+	}
+}
+
+// stubDockerenv fakes whether /.dockerenv exists.
+func stubDockerenv(t *testing.T, exists bool) {
+	t.Helper()
+	old := fileExists
+	fileExists = func(p string) bool { return exists && p == "/.dockerenv" }
+	t.Cleanup(func() { fileExists = old })
+}
+
+func TestInstallFromEnv(t *testing.T) {
+	stubDockerenv(t, false)
+	for _, v := range []string{"unraid", "docker", "synology", "linux"} {
+		c, err := Load(env(map[string]string{"YOMI_INSTALL": v}))
+		if err != nil || c.Install != v {
+			t.Errorf("%s: got %q, %v", v, c.Install, err)
+		}
+	}
+}
+
+func TestInstallInvalid(t *testing.T) {
+	_, err := Load(env(map[string]string{"YOMI_INSTALL": "foo"}))
+	if err == nil || !strings.Contains(err.Error(), "YOMI_INSTALL") {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestInstallDetect(t *testing.T) {
+	stubDockerenv(t, true)
+	if c, err := Load(env(nil)); err != nil || c.Install != "docker" {
+		t.Fatalf("with dockerenv: %q, %v", c.Install, err)
+	}
+	stubDockerenv(t, false)
+	if c, err := Load(env(nil)); err != nil || c.Install != "linux" {
+		t.Fatalf("without: %q, %v", c.Install, err)
+	}
+}
+
+func TestRenamedEnvFallsBack(t *testing.T) {
+	renamed["YOMI_OLD"] = "YOMI_PORT"
+	t.Cleanup(func() { delete(renamed, "YOMI_OLD") })
+	c, err := Load(env(map[string]string{"YOMI_OLD": "9000"}))
+	if err != nil || c.Port != 9000 || !reflect.DeepEqual(c.Deprecated, []string{"YOMI_OLD"}) {
+		t.Fatalf("port %d deprecated %v err %v", c.Port, c.Deprecated, err)
+	}
+	// The new name wins and nothing is deprecated.
+	c, err = Load(env(map[string]string{"YOMI_OLD": "9000", "YOMI_PORT": "9001"}))
+	if err != nil || c.Port != 9001 || len(c.Deprecated) != 0 {
+		t.Fatalf("port %d deprecated %v err %v", c.Port, c.Deprecated, err)
+	}
+}
+
+func TestUpdateURLDefault(t *testing.T) {
+	c, _ := Load(env(nil))
+	if c.UpdateURL != "https://yomi.watch/versions.json" {
+		t.Fatal(c.UpdateURL)
+	}
+	c, _ = Load(env(map[string]string{"YOMI_UPDATE_URL": "http://localhost:1/v.json"}))
+	if c.UpdateURL != "http://localhost:1/v.json" {
+		t.Fatal(c.UpdateURL)
 	}
 }

@@ -806,6 +806,8 @@ be checked on the real server:
 | `YOMI_FFMPEG` / `YOMI_FFPROBE` | `ffmpeg` / `ffprobe` | programs |
 | `YOMI_CONNECT_URL` | `https://connect.yomi.watch` | address of the pairing service; must be https (http only for `localhost`) |
 | `YOMI_ACME_STAGING` | empty | `1` = test certificates from Let's Encrypt (staging). Not in VPS mode: Yomi Connect only accepts a real certificate, so the setup link never appears |
+| `YOMI_INSTALL` | `docker` in a container, otherwise `linux` | how Yomi was installed: `unraid`, `docker`, `synology` or `linux`; set by the image, the Unraid template and the systemd unit, and decides what the update notice tells you to do |
+| `YOMI_UPDATE_URL` | `https://yomi.watch/versions.json` | where the update check looks for new versions (for tests and staging) |
 
 ### TMDB
 

@@ -18,6 +18,7 @@ Group=yomi
 # Access to /dev/dri (Intel/AMD hardware acceleration) comes from the yomi
 # user's own groups: usermod -aG render,video yomi. Not SupplementaryGroups=,
 # which stops the service on systems without a render group.
+Environment=YOMI_INSTALL=linux
 EnvironmentFile=/etc/yomi/yomi.env
 ExecStart=/usr/local/bin/yomi-server
 Restart=on-failure

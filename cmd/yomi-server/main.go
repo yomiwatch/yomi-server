@@ -62,6 +62,9 @@ func main() {
 		log.Error("invalid configuration", "err", err)
 		os.Exit(1)
 	}
+	for _, old := range cfg.Deprecated {
+		log.Warn("environment variable renamed", "old", old, "new", config.Renamed(old))
+	}
 	if *check {
 		if err := healthcheck("http://127.0.0.1:" + strconv.Itoa(cfg.Port)); err != nil {
 			fmt.Fprintln(os.Stderr, "unhealthy:", err)

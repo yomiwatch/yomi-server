@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"os"
 	"strconv"
 	"strings"
 
@@ -20,6 +21,27 @@ const (
 	HostingHome   = "home"   // behind a router with a LAN address
 	HostingPublic = "public" // on a server with a public address (VPS)
 )
+
+// Values of YOMI_INSTALL: how this server was installed.
+const (
+	InstallUnraid   = "unraid"
+	InstallDocker   = "docker"
+	InstallSynology = "synology"
+	InstallLinux    = "linux"
+)
+
+// renamed maps an old environment variable name to its new name. Rule: when
+// a variable is renamed, keep the old name working for at least 12 months;
+// Load uses the old value while the new name is unset and lists the old name
+// in Config.Deprecated so the server can log a warning. Empty today.
+var renamed = map[string]string{}
+
+// fileExists reports whether a file exists; a variable so tests can fake
+// the /.dockerenv probe.
+var fileExists = func(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
+}
 
 // Config holds all settings from the environment.
 type Config struct {
@@ -39,17 +61,29 @@ type Config struct {
 	// /128). Empty: X-Forwarded-For only counts as before (TV API behind
 	// the custom URL).
 	TrustedProxies []netip.Prefix
+	Install        string   // YOMI_INSTALL: unraid, docker, synology or linux
+	UpdateURL      string   // YOMI_UPDATE_URL: where versions.json is fetched
+	Deprecated     []string // old names of renamed variables that are in use
 }
 
 // Load reads the configuration via getenv and validates it.
 func Load(getenv func(string) string) (Config, error) {
+	var c Config
 	str := func(k, def string) string {
 		if v := strings.TrimSpace(getenv(k)); v != "" {
 			return v
 		}
+		for old, nw := range renamed {
+			if nw != k {
+				continue
+			}
+			if v := strings.TrimSpace(getenv(old)); v != "" {
+				c.Deprecated = append(c.Deprecated, old)
+				return v
+			}
+		}
 		return def
 	}
-	var c Config
 	c.ConfigDir = str("YOMI_CONFIG_DIR", "/config")
 	c.MediaDir = str("YOMI_MEDIA_DIR", "/media")
 	c.TranscodeDir = str("YOMI_TRANSCODE_DIR", "/transcode")
@@ -58,6 +92,17 @@ func Load(getenv func(string) string) (Config, error) {
 	// (http only for localhost); say so at start rather than in every call.
 	if err := client.New(c.ConnectURL, nil, "").Err(); err != nil {
 		return Config{}, fmt.Errorf("YOMI_CONNECT_URL must be an https URL (http only for localhost), without user, query or fragment (got %q)", c.ConnectURL)
+	}
+	c.UpdateURL = str("YOMI_UPDATE_URL", "https://yomi.watch/versions.json")
+	detected := InstallLinux
+	if fileExists("/.dockerenv") {
+		detected = InstallDocker
+	}
+	c.Install = strings.ToLower(str("YOMI_INSTALL", detected))
+	switch c.Install {
+	case InstallUnraid, InstallDocker, InstallSynology, InstallLinux:
+	default:
+		return Config{}, fmt.Errorf("YOMI_INSTALL must be unraid, docker, synology or linux (got %q)", str("YOMI_INSTALL", ""))
 	}
 	c.FFmpeg = str("YOMI_FFMPEG", "ffmpeg")
 	c.FFprobe = str("YOMI_FFPROBE", "ffprobe")
@@ -143,3 +188,6 @@ func parsePrefix(s string) (netip.Prefix, error) {
 	a = a.Unmap()
 	return netip.PrefixFrom(a, a.BitLen()), nil
 }
+
+// Renamed returns the new name of a renamed variable ("" if old is not one).
+func Renamed(old string) string { return renamed[old] }
