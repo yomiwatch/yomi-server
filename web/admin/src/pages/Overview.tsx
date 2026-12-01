@@ -344,23 +344,23 @@ export default function Overview() {
         {(s) => (
           <>
             <div class="ov-notices">
-            <Show when={s().update}>{(u) => <UpdateBanner update={u()} install={s().install ?? "docker"} />}</Show>
-            <Show when={s().compatNotice}>
-              {(c) => (
-                <p class="notice">
-                  <Icon name="alert" size={18} />
-                  {t(`update.compat.${c().component}`, { date: noticeDate(c().date) })}
-                </p>
-              )}
-            </Show>
-            <For each={s().deprecatedEnv ?? []}>
-              {(d) => (
-                <p class="notice">
-                  <Icon name="alert" size={18} />
-                  {t("update.deprecatedEnv", { old: d.old, new: d.new })}
-                </p>
-              )}
-            </For>
+              <Show when={s().update}>{(u) => <UpdateBanner update={u()} install={s().install ?? "docker"} />}</Show>
+              <Show when={s().compatNotice}>
+                {(c) => (
+                  <p class="notice">
+                    <Icon name="alert" size={18} />
+                    {t(`update.compat.${c().component}`, { date: noticeDate(c().date) })}
+                  </p>
+                )}
+              </Show>
+              <For each={s().deprecatedEnv ?? []}>
+                {(d) => (
+                  <p class="notice">
+                    <Icon name="alert" size={18} />
+                    {t("update.deprecatedEnv", { old: d.old, new: d.new })}
+                  </p>
+                )}
+              </For>
             </div>
             <div class="ov-cards">
               <Card id="ov-library" title={t("overview.library")} value={t("overview.movies", { count: s().counts?.movies ?? 0 })}>

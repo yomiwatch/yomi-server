@@ -79,7 +79,7 @@ export default function UpdateBanner(props: { update: UpdateInfo; install: Insta
         </Show>
         <Step install={props.install} />
         <p class="update-links">
-          <Show when={props.update.notes}>
+          <Show when={/^https:\/\//i.test(props.update.notes)}>
             <a href={props.update.notes} target="_blank" rel="noopener noreferrer">
               {t("update.whatsNew")}
             </a>

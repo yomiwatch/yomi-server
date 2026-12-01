@@ -566,6 +566,14 @@ describe("Overview pairing card", () => {
       expect(within(banner).getAllByRole("listitem")).toHaveLength(5);
     });
 
+    it("links the release notes only when they are https", async () => {
+      status = { ...idle, install: "linux", update: { ...update, notes: "javascript:alert(1)" } } as Status;
+      start();
+      const banner = await screen.findByRole("region", { name: "Yomi 1.3.0 is available" });
+      expect(within(banner).queryByRole("link", { name: "What's new" })).toBeNull();
+      expect(within(banner).getByRole("link", { name: "How to update" })).toBeTruthy();
+    });
+
     it("no banner without an update", async () => {
       status = { ...idle, install: "docker", update: null } as Status;
       start();
