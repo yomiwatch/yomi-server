@@ -261,6 +261,18 @@ func backupsOf(dir string) []string {
 	return names
 }
 
+// LatestVersion is the schema version this build migrates a database to.
+func LatestVersion() int { return len(migrations) }
+
+// Backups returns the paths of the backups in dir, oldest first.
+func Backups(dir string) []string {
+	names := backupsOf(dir)
+	for i, n := range names {
+		names[i] = filepath.Join(dir, n)
+	}
+	return names
+}
+
 // NewestBackup returns the path of the newest backup in dir, "" when none.
 func NewestBackup(dir string) string {
 	names := backupsOf(dir)

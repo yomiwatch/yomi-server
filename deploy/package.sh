@@ -7,7 +7,7 @@
 # (as for the Docker build). Needs Go and Node 24. Writes
 # <outdir>/yomi-server_<version>_linux_<arch>.tar.gz with one folder holding
 # yomi-server (admin UI and web version embedded), yomi-server.service,
-# yomi.env.example and README.txt. The built UIs are removed again
+# yomi.env.example, SCHEMA_VERSION and README.txt. The built UIs are removed again
 # afterwards, so the working tree keeps its placeholders.
 # YOMI_TMDB_KEY, when set, becomes the built-in TMDB key (as in the Dockerfile).
 set -eu
@@ -55,6 +55,9 @@ CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath \
 	-ldflags "-s -w -X main.version=${version} -X main.builtinTMDBKey=${YOMI_TMDB_KEY:-}" \
 	-o "$work/$name/yomi-server" ./cmd/yomi-server
 cp deploy/systemd/yomi-server.service deploy/systemd/yomi.env.example "$work/$name/"
+# The schema version this build migrates the database to: "yomi-server
+# update" reads it to refuse a version that cannot open the database.
+go run ./tools/schemaversion >"$work/$name/SCHEMA_VERSION"
 cat >"$work/$name/README.txt" <<EOF
 Yomi Server ${version} for Linux (${arch}).
 Installation, updating and settings:

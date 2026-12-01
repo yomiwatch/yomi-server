@@ -1381,3 +1381,29 @@ func TestOpenWithInfoCreated(t *testing.T) {
 	}
 	d.Close()
 }
+
+func TestLatestVersion(t *testing.T) {
+	d, err := Open(filepath.Join(t.TempDir(), "yomi.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if n, _ := version(t, d); n != LatestVersion() {
+		t.Fatalf("LatestVersion() = %d, a new database has %d", LatestVersion(), n)
+	}
+}
+
+func TestBackups(t *testing.T) {
+	dir := t.TempDir()
+	for _, n := range []string{"yomi-v10-20261102T000000Z.db", "yomi-v9-20261101T000000Z.db", "other.db", "yomi-v11-20261103T000000Z.db.tmp"} {
+		os.WriteFile(filepath.Join(dir, n), nil, 0o600)
+	}
+	got := Backups(dir)
+	want := []string{filepath.Join(dir, "yomi-v9-20261101T000000Z.db"), filepath.Join(dir, "yomi-v10-20261102T000000Z.db")}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("Backups = %v, want %v", got, want)
+	}
+	if got := Backups(filepath.Join(dir, "missing")); len(got) != 0 {
+		t.Fatalf("Backups of a missing folder = %v", got)
+	}
+}

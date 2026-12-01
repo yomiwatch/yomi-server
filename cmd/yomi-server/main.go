@@ -53,6 +53,12 @@ func main() {
 		stop()
 		os.Exit(code)
 	}
+	if len(os.Args) > 1 && os.Args[1] == "update" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		code := newUpdater(version).run(ctx, os.Args[2:])
+		stop()
+		os.Exit(code)
+	}
 	check := flag.Bool("healthcheck", false, "check whether the admin API responds (for Docker HEALTHCHECK)")
 	flag.Parse()
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))

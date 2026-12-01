@@ -205,10 +205,33 @@ VAAPI/QSV, [Docker Compose](#installing-with-docker-compose) is the tested route
    sudo systemctl enable --now yomi-server
    ```
 
-Logs: `journalctl -u yomi-server -f`. Updating: download the new tarball (step 3), then
+Logs: `journalctl -u yomi-server -f`. Give the server a fixed IP address; see
+[Why a fixed IP](#why-a-fixed-ip).
+
+Updating: `sudo yomi-server update`. It reads `/etc/yomi/yomi.env`, downloads the newest stable
+release for this architecture with `SHA256SUMS` and `SHA256SUMS.sig`, checks the signature against
+the keys built into your Yomi and then the checksum (any failure stops with nothing changed),
+keeps the current binary as `yomi-server.previous` next to it, puts the new one in place, replaces
+`/etc/systemd/system/yomi-server.service` only when the release has a different one (the old one
+is kept as `.previous`), and restarts the service. It waits up to 10 minutes for the server to
+answer (a database upgrade can take a while). When the new version fails to start, it puts the old
+binary (and unit) back, restores the database backup that the new version made before upgrading
+the database, and starts the old version again. Still starting after 10 minutes: it says so and
+leaves it running.
+
+- `sudo yomi-server update --check`: only says whether a newer version exists (exit code 0: yes,
+  1: no, 2: error), for scripts and cron.
+- `sudo yomi-server update --version 0.3.1`: installs that version, also an older one to go back.
+  When the older version cannot open the database (a newer Yomi upgraded it), it stops and names
+  the backup from `<YOMI_CONFIG_DIR>/backups/` that the older version can open;
+  `--restore-backup` restores it after you type `yes` (`--yes` skips the question). Everything
+  changed since that backup is lost; the replaced database is kept as
+  `yomi-before-restore-<time>.db` in the config folder.
+
+A build without release signing keys says "this build cannot verify updates"; then update by
+hand: download the new tarball (step 3), then
 `sudo install -m 0755 yomi-server /usr/local/bin/ && sudo systemctl restart yomi-server`; also
-copy `yomi-server.service` again when the release notes say it changed. Give the server a fixed
-IP address; see [Why a fixed IP](#why-a-fixed-ip).
+copy `yomi-server.service` again when the release notes say it changed.
 
 ## Hosting on a VPS
 
@@ -983,6 +1006,24 @@ below. ffmpeg and ffprobe (version ≥ 6.1) must then be in the `PATH` or be poi
 
 ### Releasing
 
+**Step 0, once, before the first signed release.** `yomi-server update` only installs a release
+whose `SHA256SUMS` is signed with a key built into the running binary. Make two ed25519 key pairs:
+one for the release workflow and a backup kept offline (a password manager or a printout, never
+in the repository):
+
+```sh
+go run ./tools/releasesign -genkey   # the CI key
+go run ./tools/releasesign -genkey   # the backup key; store its private line offline
+```
+
+On GitHub: yomi-server → Settings → Environments → New environment `release-signing`, with the
+secret `RELEASE_SIGNING_KEY` = the `private:` value of the CI key, required reviewers (yourself),
+and deployment branches and tags limited to the tag rule `v*`. Then put both `public:` values in
+`internal/selfupdate/keys.go` (`PublicKeys`) and release. Until then `PublicKeys` is empty and
+`yomi-server update` refuses with "this build cannot verify updates". To change keys later: add
+the new public key in one release, sign with it only in a later one (servers must have the new
+key before they see a release signed with it), and remove the old key after that.
+
 Publishing a GitHub release builds and pushes the image `ghcr.io/yomiwatch/yomi-server`
 (`.github/workflows/release.yml`):
 
@@ -1004,6 +1045,12 @@ Publishing a GitHub release builds and pushes the image `ghcr.io/yomiwatch/yomi-
    [Installing the Linux binary](#installing-the-linux-binary)) and attaches them and
    `SHA256SUMS` to the release. That only works on a published release when GitHub's
    *immutable releases* setting is **off** for this repository (Settings, General): keep it off.
+5. The `sign` job, in the protected environment `release-signing` (it waits for a required
+   reviewer's approval), signs `SHA256SUMS` with `go run ./tools/releasesign -sign` and attaches
+   `SHA256SUMS.sig`: the base64 of the raw ed25519 signature over the exact bytes of
+   `SHA256SUMS`. Each tarball holds `SCHEMA_VERSION`, the database schema version the release
+   migrates to, so `yomi-server update --version` can refuse an older release that cannot open the
+   database.
 
 The build checks out `yomi-server` at the release commit and `yomi-connect` and `yomi-tv` side by
 side with it, at their `main` branch (set the repository variables `CONNECT_REF` and `TV_REF` to

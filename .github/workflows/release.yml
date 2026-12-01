@@ -13,11 +13,15 @@ name: Release
 # The tarball jobs build yomi-server_<version>_linux_<arch>.tar.gz
 # (deploy/package.sh) and attach them and SHA256SUMS to the release. That
 # needs GitHub's "immutable releases" to stay off for this repository.
+# The sign job then signs SHA256SUMS (SHA256SUMS.sig, for "yomi-server
+# update") in the protected environment release-signing.
 #
 # Settings (see README, "Releasing"):
 #   secret CONNECT_REPO_TOKEN  fine-grained PAT, read-only "Contents" on
 #                              yomiwatch/yomi-connect and yomiwatch/yomi-tv
 #   secret YOMI_TMDB_KEY       optional, the built-in TMDB key
+#   environment release-signing with secret RELEASE_SIGNING_KEY  the
+#                              ed25519 key that signs SHA256SUMS
 #   variables CONNECT_REF, TV_REF  optional, branch/tag of yomi-connect and
 #                              yomi-tv to build against (default main)
 
@@ -279,3 +283,32 @@ jobs:
           sha256sum -- *.tar.gz > SHA256SUMS
           cat SHA256SUMS
           gh release upload "$TAG" SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
+
+  # Signs SHA256SUMS for "yomi-server update", which refuses a release
+  # without a valid SHA256SUMS.sig. The key lives only in the protected
+  # environment release-signing (README, "Releasing", step 0); this job
+  # builds nothing and runs no code from yomi-connect or yomi-tv.
+  sign:
+    needs: checksums
+    runs-on: ubuntu-latest
+    environment: release-signing
+    permissions:
+      contents: write # attach SHA256SUMS.sig to the release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Sign and attach SHA256SUMS.sig
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          mkdir dist
+          gh release download "$TAG" --pattern SHA256SUMS --dir dist --repo "$GITHUB_REPOSITORY"
+          go run ./tools/releasesign -sign dist/SHA256SUMS
+          gh release upload "$TAG" dist/SHA256SUMS.sig --clobber --repo "$GITHUB_REPOSITORY"
