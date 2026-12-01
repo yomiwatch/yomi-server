@@ -631,12 +631,13 @@ describe("Settings save bar field errors", () => {
 });
 
 describe("Settings language of the admin pages", () => {
-  it("is the first field of General, without a card of its own", async () => {
+  it("comes right after the server name in General, without a card of its own", async () => {
     start();
     await loaded();
     const general = screen.getByRole("region", { name: "General" });
-    const first = general.querySelector("input, select");
-    expect(first).toBe(screen.getByLabelText("Language of the admin pages"));
+    const fields = [...general.querySelectorAll("input, select")];
+    expect(fields[0]).toBe(screen.getByLabelText("Server name"));
+    expect(fields[1]).toBe(screen.getByLabelText("Language of the admin pages"));
     expect(screen.queryByRole("heading", { name: "Language" })).toBeNull();
   });
 

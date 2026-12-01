@@ -504,6 +504,14 @@ export default function Settings() {
             >
               <section class="card" aria-labelledby="settings-general">
                 <h2 id="settings-general">{t("settings.general")}</h2>
+                <Field
+                  label={t("settings.serverName")}
+                  hint={t("settings.serverNameHint")}
+                  value={serverName()}
+                  maxLength={64}
+                  error={fieldError("serverName")}
+                  onInput={(e) => setServerNameInput(e.currentTarget.value)}
+                />
                 {/* Not a server setting: applies at once, in this browser (outside Save and the save bar). */}
                 <Select
                   class="field-narrow"
@@ -512,14 +520,6 @@ export default function Settings() {
                   value={lang()}
                   options={uiLanguages.map((l) => ({ value: l.value, label: t(l.key), lang: l.value }))}
                   onChange={(v) => setLang(v as Lang)}
-                />
-                <Field
-                  label={t("settings.serverName")}
-                  hint={t("settings.serverNameHint")}
-                  value={serverName()}
-                  maxLength={64}
-                  error={fieldError("serverName")}
-                  onInput={(e) => setServerNameInput(e.currentTarget.value)}
                 />
                 <Select
                   label={t("settings.metadataLanguage")}
