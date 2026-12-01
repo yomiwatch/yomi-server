@@ -15,7 +15,7 @@ import Button from "../components/Button";
 import ErrorText from "../components/ErrorText";
 import Meta from "../components/Meta";
 import { ProgressBar, scanFraction, scanParts } from "../components/ScanProgress";
-import Spinner from "../components/Spinner";
+import PageLoading from "../components/PageLoading";
 import { eventsOf, eventText, hardwareName, libraryNamer, longDate, relativeTime } from "../events";
 import { errorText, hasKey, lang, t, tParts } from "../i18n";
 import { connectErrorText } from "../connectError";
@@ -322,7 +322,7 @@ export default function Overview() {
       <Show
         when={status()}
         fallback={
-          <Show when={statusError()} fallback={<Spinner label />}>
+          <Show when={statusError()} fallback={<PageLoading />}>
             {(e) => (
               <div class="form-actions">
                 <ErrorText>{errorText(e())}</ErrorText>
@@ -406,7 +406,7 @@ export default function Overview() {
           )}
         </Show>
         <Show when={!events() && !eventsError()}>
-          <Spinner label />
+          <PageLoading compact />
         </Show>
         <Show when={events()}>
           {(list) => (

@@ -1,8 +1,9 @@
-// First start, step 3: how TVs reach the server. Automatic via Yomi Connect
-// (pre-selected), an own https address, or later. Choosing an address saves
-// it (PUT /settings addressMode, it applies at once) and goes on to the TV
-// step; "Set up later" has no TV step, so it finishes the first start. An
-// address from YOMI_CUSTOM_URL is shown read-only and can't be changed here.
+// First start, step 3 (the last): how TVs reach the server. Automatic via
+// Yomi Connect (pre-selected), an own https address, or later. "Done"
+// saves the choice (PUT /settings addressMode, it applies at once) together
+// with onboardingDone, which finishes the first start, and goes to the
+// overview. TVs are paired later, on Devices. An address from
+// YOMI_CUSTOM_URL is shown read-only and can't be changed here.
 import { useNavigate } from "@solidjs/router";
 import { createSignal, onMount, Show } from "solid-js";
 import { api, ApiError, toApiError } from "../api/client";
@@ -78,41 +79,38 @@ export default function SetupAddress() {
 
   const save = createAction((c: AddressChanges) => api<Settings>("PUT", "/settings", c));
 
+  /** Saves the choice (when it changed) and finishes the first start. */
   async function next() {
     if (!vpsKnown()) return;
-    if (vps()) {
-      navigate("/setup/tv");
-      return;
-    }
-    const s = settings();
-    const m = mode();
-    if (m === "unset") {
-      // Back to "not set up" only when an address was chosen before (or unknown).
-      const c: AddressChanges = s?.addressMode === "unset" ? { onboardingDone: true } : { addressMode: "unset", onboardingDone: true };
-      await save.run(c);
-      if (save.error()) return;
-      setOnboardingDone(true);
-      navigate("/");
-      return;
-    }
-    if (!fromEnv()) {
-      const c: AddressChanges = { addressMode: m };
-      if (m === "custom") {
-        const url = customUrl().trim();
-        if (url === "") {
-          setUrlEmpty(true);
-          save.reset();
-          return;
+    const c: AddressChanges = { onboardingDone: true };
+    // On a VPS the address is fixed; from YOMI_CUSTOM_URL it can't change.
+    if (!vps() && !fromEnv()) {
+      const s = settings();
+      const m = mode();
+      if (m === "unset") {
+        // Back to "not set up" only when an address was chosen before (or unknown).
+        if (s?.addressMode !== "unset") c.addressMode = "unset";
+      } else {
+        let url: string | undefined;
+        if (m === "custom") {
+          url = customUrl().trim();
+          if (url === "") {
+            setUrlEmpty(true);
+            save.reset();
+            return;
+          }
         }
-        c.customUrl = url;
-      }
-      const unchanged = s && s.addressMode === m && (m !== "custom" || s.customUrl === c.customUrl);
-      if (!unchanged) {
-        await save.run(c);
-        if (save.error()) return;
+        const unchanged = s && s.addressMode === m && (m !== "custom" || s.customUrl === url);
+        if (!unchanged) {
+          c.addressMode = m;
+          if (url !== undefined) c.customUrl = url;
+        }
       }
     }
-    navigate("/setup/tv");
+    await save.run(c);
+    if (save.error()) return;
+    setOnboardingDone(true);
+    navigate("/");
   }
 
   const urlError = () => {
@@ -137,14 +135,13 @@ export default function SetupAddress() {
     <Show when={vpsKnown()} fallback={<Spinner size={20} />}>
     <AuthFrame
       step={3}
-      tvStep={vps() || mode() !== "unset"}
       xwide
       title={t("setupAddress.title")}
       intro={t("setupAddress.intro")}
       footer={
         <>
           <Button variant="primary" class="btn-lg auth-footer-end" busy={save.pending()} onClick={() => void next()}>
-            {!vps() && mode() === "unset" ? t("setupAddress.finish") : t("setupAddress.next")}
+            {t("setupAddress.finish")}
           </Button>
           <ErrorText class="auth-footer-error">{otherError()}</ErrorText>
         </>

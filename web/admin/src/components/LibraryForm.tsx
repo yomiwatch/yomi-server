@@ -168,7 +168,7 @@ export default function LibraryForm(props: LibraryFormProps) {
           <label class="field-label" for={folderId}>
             {t("library.folder")}
           </label>
-          <div class="folder-pick">
+          <div class="input-group">
             <input
               id={folderId}
               class="input"

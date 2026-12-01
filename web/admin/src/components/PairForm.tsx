@@ -7,8 +7,7 @@
 // The claim only approves the code; the TV appears as a device once it has
 // fetched its token (usually within seconds). So after the claim the form
 // watches GET /devices for a device that was not there before, and then
-// shows "Paired: <name>" and calls onPaired. Used on the first-start TV step
-// and on Devices.
+// shows "Paired: <name>" and calls onPaired. Used on Devices.
 //
 // Assumption: the first device that was not in the list before the claim is
 // the TV that used this code. POST /devices/claim does not return the device,

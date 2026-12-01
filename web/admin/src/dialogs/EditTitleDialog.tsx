@@ -4,8 +4,8 @@
 // GET /items/{id}) and runs 400 ms after typing stops, or with Search; the
 // kind is the item's. Picking a result only chooses it: Save sends what
 // changed, POST /items/{id}/assign first, then PUT /items/{id}/rating.
-// The search is open from the start for an unrecognised item, else behind
-// "Search for a match" / "Change match". Closing it with a picked match or
+// The search is always shown and runs when the dialog opens; the current
+// match stays named above it. Closing it with a picked match or
 // rating that is not saved asks first. The ratings carry the rating
 // country's labels once loaded (see ratings.ts), else plain ages.
 // Mount it per item (it reads the item once) while it should be open.
@@ -79,7 +79,6 @@ export default function EditTitleDialog(props: EditTitleDialogProps) {
   const [query, setQuery] = createSignal(suggested ? item.suggestedQuery : item.title);
   const [year, setYear] = createSignal(yearText(suggested ? item.suggestedYear : item.year));
   const [yearError, setYearError] = createSignal<string>();
-  const [searchOpen, setSearchOpen] = createSignal(item.status === "unrecognized");
   const [results, setResults] = createSignal<TmdbResult[]>();
   const [searching, setSearching] = createSignal(false);
   const [searchError, setSearchError] = createSignal<ApiError>();
@@ -88,7 +87,6 @@ export default function EditTitleDialog(props: EditTitleDialogProps) {
   const [tmdbId, setTmdbId] = createSignal(item.tmdbId);
   const initialRating = item.rating === null ? "" : String(item.rating);
   const [rating, setRating] = createSignal(initialRating);
-  let queryInput: HTMLInputElement | undefined;
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   // Only the answer to the latest search counts.
@@ -150,15 +148,7 @@ export default function EditTitleDialog(props: EditTitleDialogProps) {
     timer = setTimeout(() => void search(), searchDebounceMs);
   }
 
-  function openSearch() {
-    setSearchOpen(true);
-    queryInput?.focus();
-    void search();
-  }
-
-  onMount(() => {
-    if (searchOpen()) void search();
-  });
+  onMount(() => void search());
 
   // Save: what is still to be sent. A part that succeeded is not sent again
   // when Save is retried after a later part failed.
@@ -259,100 +249,92 @@ export default function EditTitleDialog(props: EditTitleDialogProps) {
           <code class="title-head-path">{item.path}</code>
           <span class="title-head-status meta">
             <span>{tmdbId() === null ? t("editTitle.noMatch") : t("editTitle.matched")}</span>
-            <Show when={!searchOpen()}>
-              <button type="button" class="link-button" onClick={openSearch}>
-                {tmdbId() === null ? t("editTitle.searchMatch") : t("editTitle.changeMatch")}
-              </button>
-            </Show>
           </span>
         </div>
       </div>
 
-      <Show when={searchOpen()}>
-        <div class="tmdb-search">
-          <form
-            class="tmdb-search-form"
-            role="search"
-            novalidate
-            onSubmit={(e) => {
-              e.preventDefault();
-              void search();
+      <div class="tmdb-search">
+        <form
+          class="tmdb-search-form"
+          role="search"
+          novalidate
+          onSubmit={(e) => {
+            e.preventDefault();
+            void search();
+          }}
+        >
+          <Field
+            data-autofocus={item.status === "unrecognized" ? true : undefined}
+            class="tmdb-search-query"
+            label={t("editTitle.query")}
+            value={query()}
+            maxlength={200}
+            autocomplete="off"
+            onInput={(e) => {
+              setQuery(e.currentTarget.value);
+              searchSoon();
             }}
-          >
-            <Field
-              ref={queryInput}
-              data-autofocus
-              class="tmdb-search-query"
-              label={t("editTitle.query")}
-              value={query()}
-              maxlength={200}
-              autocomplete="off"
-              onInput={(e) => {
-                setQuery(e.currentTarget.value);
-                searchSoon();
-              }}
-            />
-            <Field
-              class="tmdb-search-year"
-              label={t("editTitle.year")}
-              value={year()}
-              inputmode="numeric"
-              maxlength={4}
-              autocomplete="off"
-              error={yearError()}
-              onInput={(e) => {
-                setYear(e.currentTarget.value);
-                searchSoon();
-              }}
-            />
-            <Button type="submit" class="tmdb-search-button" busy={searching()}>
-              {t("editTitle.search")}
-            </Button>
-          </form>
+          />
+          <Field
+            class="tmdb-search-year"
+            label={t("editTitle.year")}
+            value={year()}
+            inputmode="numeric"
+            maxlength={4}
+            autocomplete="off"
+            error={yearError()}
+            onInput={(e) => {
+              setYear(e.currentTarget.value);
+              searchSoon();
+            }}
+          />
+          <Button type="submit" class="tmdb-search-button" busy={searching()}>
+            {t("editTitle.search")}
+          </Button>
+        </form>
 
-          <TmdbErrorText error={searchError()} />
-          <Show when={results()}>
-            {(list) => (
-              <Show when={list().length > 0} fallback={<p class="tmdb-empty">{t("editTitle.noResults")}</p>}>
-                <ul class="tmdb-results" aria-label={t("editTitle.results")}>
-                  <For each={list()}>
-                    {(r) => (
-                      <li>
-                        <button
-                          type="button"
-                          class="tmdb-result"
-                          aria-pressed={picked()?.tmdbId === r.tmdbId ? "true" : "false"}
-                          onClick={() => setPicked(r)}
-                        >
-                          <span class="tmdb-result-poster" aria-hidden="true">
-                            <Show when={r.posterUrl} fallback={<Icon name={item.kind === "series" ? "series" : "film"} size={20} strokeWidth={1.8} />}>
-                              {(url) => <img src={url()} alt="" loading="lazy" />}
-                            </Show>
-                          </span>
-                          <span class="tmdb-result-text">
-                            <span class="tmdb-result-title">
-                              {r.year === null ? r.title : t("libraries.titleYear", { title: r.title, year: r.year })}
-                            </span>
-                            <Show when={r.overview}>
-                              <span class="tmdb-result-overview">{r.overview}</span>
-                            </Show>
-                          </span>
-                          <Show when={picked()?.tmdbId === r.tmdbId}>
-                            <Icon name="checkCircle" class="tmdb-result-check" />
+        <TmdbErrorText error={searchError()} />
+        <Show when={results()}>
+          {(list) => (
+            <Show when={list().length > 0} fallback={<p class="tmdb-empty">{t("editTitle.noResults")}</p>}>
+              <ul class="tmdb-results" aria-label={t("editTitle.results")}>
+                <For each={list()}>
+                  {(r) => (
+                    <li>
+                      <button
+                        type="button"
+                        class="tmdb-result"
+                        aria-pressed={picked()?.tmdbId === r.tmdbId ? "true" : "false"}
+                        onClick={() => setPicked(r)}
+                      >
+                        <span class="tmdb-result-poster" aria-hidden="true">
+                          <Show when={r.posterUrl} fallback={<Icon name={item.kind === "series" ? "series" : "film"} size={20} strokeWidth={1.8} />}>
+                            {(url) => <img src={url()} alt="" loading="lazy" />}
                           </Show>
-                        </button>
-                      </li>
-                    )}
-                  </For>
-                </ul>
-              </Show>
-            )}
-          </Show>
-          <Show when={searching() && !results()}>
-            <Spinner label />
-          </Show>
-        </div>
-      </Show>
+                        </span>
+                        <span class="tmdb-result-text">
+                          <span class="tmdb-result-title">
+                            {r.year === null ? r.title : t("libraries.titleYear", { title: r.title, year: r.year })}
+                          </span>
+                          <Show when={r.overview}>
+                            <span class="tmdb-result-overview">{r.overview}</span>
+                          </Show>
+                        </span>
+                        <Show when={picked()?.tmdbId === r.tmdbId}>
+                          <Icon name="checkCircle" class="tmdb-result-check" />
+                        </Show>
+                      </button>
+                    </li>
+                  )}
+                </For>
+              </ul>
+            </Show>
+          )}
+        </Show>
+        <Show when={searching() && !results()}>
+          <Spinner label />
+        </Show>
+      </div>
 
       <Select
         data-autofocus={item.status === "unrecognized" ? undefined : true}

@@ -352,7 +352,8 @@ describe("InternetSection", () => {
     internet = { ...internet, vps: true, enabled: true, port: 443, adminAvailable: true, adminEnabled: true, adminChangeable: false };
     await start();
     expect(await screen.findByText(/This server runs on a VPS: it is always reachable over the internet, and the admin screen is available from outside\. Both are fixed\./)).toBeTruthy();
-    expect(screen.queryByRole("switch")).toBeNull();
+    const section = screen.getByRole("heading", { name: "Reachable via the internet" }).closest("section")!;
+    expect(within(section).queryByRole("switch")).toBeNull();
     expect(screen.queryByText("Admin screen from outside")).toBeNull();
     expect(screen.queryByText("Only from the home network.")).toBeNull();
   });

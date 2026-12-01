@@ -125,3 +125,56 @@ describe("fonts (F9)", () => {
     expect([...bundled].sort()).toEqual([...used].sort());
   });
 });
+
+describe("input with a button", () => {
+  it("an input group stretches the button to the input's height", () => {
+    expect(value(".input-group", "display")).toBe("flex");
+    expect(value(".input-group", "align-items")).toBe("stretch");
+    expect(value(".input-group .btn", "min-height")).toBe(value(".input", "min-height"));
+  });
+
+  it("the TMDB search button sits below the labels, as tall as the inputs", () => {
+    expect(value(".tmdb-search-button", "margin-top")).toBe("29px");
+    expect(value(".tmdb-search-button", "min-height")).toBe(value(".input", "min-height"));
+  });
+});
+
+describe("page header", () => {
+  it("keeps the action at the top, level with the title, whatever the intro's length", () => {
+    expect(value(".page-header", "align-items")).toBe("flex-start");
+  });
+});
+
+describe("select arrow", () => {
+  const px = (v: string | undefined) => Number(/(\d+)px/.exec(v ?? "")![1]);
+
+  it("has room from the right edge, and the text stops before it", () => {
+    const [left, right] = value(".select", "background-position")!.split(",").map((p) => p.trim());
+    // The arrow's right half ends this far from the padding edge.
+    expect(px(right)).toBeGreaterThanOrEqual(16);
+    expect(px(right)).toBeLessThanOrEqual(18);
+    expect(px(left)).toBe(px(right) + 5);
+    expect(px(value(".select", "padding-right"))).toBeGreaterThanOrEqual(px(left) + 5 + 10);
+  });
+
+  it("keeps that room when invalid (the invalid padding would otherwise win)", () => {
+    expect(px(value('.select[aria-invalid="true"]', "padding-right"))).toBeGreaterThanOrEqual(40);
+  });
+});
+
+describe("loading and the save bar", () => {
+  it("page loading appears only after a short delay", () => {
+    expect(value(".page-loading", "animation")).toMatch(/ 0\.4s both$/);
+    expect(value(".page-loading", "justify-content")).toBe("center");
+  });
+
+  it("the save bar slides in, stays sticky and is accent-tinted while there are unsaved changes", () => {
+    expect(value(".save-bar", "position")).toBe("sticky");
+    const animations = find(".save-bar").map((r) => r.decls.animation).filter(Boolean);
+    expect(animations[0]).toMatch(/^save-bar-in /);
+    // The reduced-motion rule (in @media) comes after it.
+    expect(animations.at(-1)).toBe("none");
+    expect(value(".save-bar-dirty", "border-color")).toBe("var(--accent)");
+    expect(value(".save-bar-dirty", "background")).toContain("var(--accent-tint)");
+  });
+});

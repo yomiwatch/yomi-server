@@ -302,6 +302,11 @@ export interface Settings {
    * kept per browser, not on the server.)
    */
   metadataLanguage: string;
+  /**
+   * Whether video may be converted (default true; optional only for older
+   * servers, where a missing field means true). Off: video is only copied.
+   */
+  transcodeVideo?: boolean;
   hardwareMode: HardwareMode;
   /** Effective limit. */
   maxTranscodes: number;

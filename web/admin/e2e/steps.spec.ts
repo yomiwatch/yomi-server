@@ -78,9 +78,6 @@ test("the first-start steps fit within the card", async ({ browser }) => {
   await page.goto(url("setup/address"));
   await checkSteps(page, "address step");
 
-  await page.goto(url("setup/tv"));
-  await checkSteps(page, "TV step");
-
   expect.soft(problems(), "console errors, page errors or CSP violations").toEqual([]);
   await context.close();
 });

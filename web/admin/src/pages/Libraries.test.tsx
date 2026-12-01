@@ -282,17 +282,23 @@ describe("Libraries", () => {
 
   it("sets the rating of an unrated title without matching", async () => {
     routes["PUT /items/20/rating"] = () => [200, { ...unrated[0], rating: 6, ratingSource: "manual" }];
+    routes["GET /tmdb/search?kind=movie&q=De%20Noorderlingen&year=1992"] = () => [200, []];
     const user = userEvent.setup();
     start();
     const noRating = await screen.findByRole("region", { name: "Without age rating" });
     await user.click(await within(noRating).findByRole("button", { name: "Set rating" }));
     const dialog = await screen.findByRole("dialog", { name: "Edit title" });
-    expect(within(dialog).queryByLabelText("Title")).toBeNull();
+    // The search shows at once for a matched title too, filled in with its title and year.
+    expect((within(dialog).getByLabelText("Title") as HTMLInputElement).value).toBe("De Noorderlingen");
+    expect((within(dialog).getByLabelText("Year (optional)") as HTMLInputElement).value).toBe("1992");
+    expect(within(dialog).queryByRole("button", { name: "Change match" })).toBeNull();
+    // The rating keeps the focus (the title is matched already).
+    expect(document.activeElement).toBe(within(dialog).getByLabelText("Age rating"));
+    await waitFor(() => expect(calls).toContain("GET /tmdb/search?kind=movie&q=De%20Noorderlingen&year=1992"));
     await user.selectOptions(within(dialog).getByLabelText("Age rating"), "6");
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(bodies["PUT /items/20/rating"]).toEqual({ rating: 6 }));
     expect(calls.some((c) => c.startsWith("POST /items/20/assign"))).toBe(false);
-    expect(calls.some((c) => c.startsWith("GET /tmdb/search"))).toBe(false);
   });
 
   it("opens the title dialog from the Overview deep link", async () => {

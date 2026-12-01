@@ -188,12 +188,30 @@
   gap: 32px;
 }
 
-/* Page header: title, intro and an optional action. */
+/* Page header: title, intro and an optional action. The action stays at
+   the top right, level with the title, however long the intro is; on
+   narrow screens it may wrap below the text. */
 .page-header {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;
   gap: 16px;
+}
+
+/* A lone title with something next to it (Overview's status pill): level
+   with the title. */
+.page-header > h1 + * {
+  align-self: center;
+}
+
+@media (min-width: 760px) {
+  .page-header {
+    flex-wrap: nowrap;
+  }
+
+  .page-header > :not(.page-header-text):not(h1) {
+    flex: 0 0 auto;
+  }
 }
 
 .page-header-text {
@@ -432,6 +450,22 @@
   animation: spin 0.8s linear infinite;
 }
 
+/* The loading state of a page or section (PageLoading): centred with room
+   around it, and only after a short delay, so a fast load shows nothing. */
+.page-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 160px;
+  padding: 32px 0;
+  animation: boot-appear 0.2s ease-out 0.4s both;
+}
+
+.page-loading-compact {
+  min-height: 96px;
+  padding: 16px 0;
+}
+
 @keyframes spin {
   to {
     transform: rotate(360deg);
@@ -490,14 +524,20 @@
 
 .select {
   appearance: none;
-  padding-right: 40px;
+  padding-right: 44px;
   background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%),
     linear-gradient(135deg, var(--muted) 50%, transparent 50%);
   background-position:
-    calc(100% - 20px) 50%,
-    calc(100% - 15px) 50%;
+    calc(100% - 22px) 50%,
+    calc(100% - 17px) 50%;
   background-size: 5px 5px;
   background-repeat: no-repeat;
+}
+
+/* The thicker invalid border takes 1px of the padding (as on .input); the
+   room for the arrow stays. */
+.select[aria-invalid="true"] {
+  padding-right: 43px;
 }
 
 .error-text {
@@ -614,6 +654,84 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+/* --- menu button (MenuButton): a small menu right-aligned under its button --- */
+
+.menu-button {
+  position: relative;
+  display: inline-flex;
+}
+
+.menu-button-chevron {
+  margin-right: -4px;
+  transition: transform 0.15s ease-out;
+}
+
+.menu-button .btn[aria-expanded="true"] .menu-button-chevron {
+  transform: rotate(180deg);
+}
+
+.menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 30;
+  min-width: 100%;
+  width: max-content;
+  max-width: min(320px, calc(100vw - 32px));
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
+  animation: menu-in 0.12s ease-out both;
+}
+
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 8px 14px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.menu-item:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+/* The item with the focus (keyboard or pointer) is tinted; no outline on
+   top of that, except for keyboard focus. */
+.menu-item:focus {
+  outline: none;
+  background: var(--accent-tint);
+  color: var(--accent-hover);
+}
+
+.menu-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.menu-item[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: default;
 }
 
 /* --- dialog --- */
@@ -1067,7 +1185,7 @@
   margin: 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
   font-size: 14px;
 }
@@ -1118,15 +1236,6 @@
   background: var(--accent);
   color: var(--on-accent);
   font-weight: 700;
-}
-
-/* Not available (pairing a TV without an address): dimmed, dashed. */
-.step-disabled {
-  opacity: 0.5;
-}
-
-.step-disabled .step-number {
-  border-style: dashed;
 }
 
 /* On a phone only the current step's label shows; the others stay for
@@ -1220,7 +1329,7 @@
   color: var(--ok);
 }
 
-/* --- first start: library and TV steps --- */
+/* --- first start: library and address steps --- */
 
 .auth-card-xwide {
   max-width: 640px;
@@ -1377,17 +1486,21 @@
   min-width: 0;
 }
 
-.folder-pick {
+/* An input with a button right of it (Field's action, the library
+   folder): one row, the button stretched to exactly the input's height, so
+   their tops and bottoms line up. */
+.input-group {
   display: flex;
+  align-items: stretch;
   gap: 10px;
 }
 
-.folder-pick .input {
+.input-group .input {
   flex: 1;
   min-width: 0;
 }
 
-.folder-pick .btn {
+.input-group .btn {
   flex-shrink: 0;
   min-height: 48px;
 }
@@ -1615,46 +1728,6 @@
   flex: 1;
 }
 
-.instructions {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.instructions li {
-  display: flex;
-  gap: 14px;
-  align-items: flex-start;
-}
-
-.instruction-number {
-  flex: 0 0 auto;
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  background: var(--line);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--accent);
-}
-
-.instruction-text {
-  font-size: 15px;
-  line-height: 1.55;
-  color: var(--soft);
-  padding-top: 3px;
-}
-
-.instruction-text strong {
-  color: var(--text);
-}
-
 .pair {
   display: flex;
   flex-direction: column;
@@ -1664,7 +1737,7 @@
 .pair-row {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: stretch;
   gap: 16px;
 }
 
@@ -2051,9 +2124,11 @@
   flex: 0 1 140px;
 }
 
-/* Lines the button up with the inputs below their labels. */
+/* Lines the button up with the inputs below their labels: below the label
+   line (21px) and the field's gap (8px), and as tall as an input. */
 .tmdb-search-button {
-  margin-top: 28px;
+  margin-top: 29px;
+  min-height: 48px;
 }
 
 .tmdb-error {
@@ -2378,21 +2453,27 @@
   color: var(--danger);
 }
 
-/* The temporary password with its Copy button. */
-.temp-password {
-  display: flex;
-  align-items: flex-end;
-  gap: 10px;
-}
-
-.temp-password-field {
-  flex: 1;
-  min-width: 0;
-}
-
-/* As tall as the field (48px), so the two line up. */
+/* The link with its Copy button (an .input-group in the field). The button
+   keeps one width whatever its label: "Copy" and "Copied" share a grid
+   cell, only one visible. */
 .temp-password-copy {
-  min-height: 48px;
+  display: inline-grid;
+}
+
+.temp-password-copy-label {
+  grid-area: 1 / 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.temp-password-copy-label[data-hidden] {
+  visibility: hidden;
+}
+
+.temp-password-copy .icon {
+  color: var(--ok);
 }
 
 .temp-password-field .input {
@@ -2416,11 +2497,6 @@
   .device-state {
     align-items: flex-start;
     flex-basis: 100%;
-  }
-
-  .temp-password {
-    flex-direction: column;
-    align-items: stretch;
   }
 }
 
@@ -2459,12 +2535,53 @@
   border-radius: var(--radius-card);
   background: var(--surface);
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+  animation: save-bar-in 0.22s ease-out both;
+}
+
+/* Unsaved changes: accent-tinted (over the opaque surface, the form scrolls
+   under it) with an accent border, so it is hard to miss. */
+.save-bar-dirty {
+  border-color: var(--accent);
+  background: linear-gradient(var(--accent-tint), var(--accent-tint)), var(--surface);
+  box-shadow:
+    0 0 0 3px var(--accent-tint),
+    0 8px 28px rgba(0, 0, 0, 0.45);
+}
+
+@keyframes save-bar-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .save-bar {
+    animation: none;
+  }
 }
 
 .save-bar-text {
   flex: 1 1 auto;
   min-width: 0;
   font-weight: 600;
+}
+
+/* The accent dot before "You have unsaved changes". */
+.save-bar-dirty .save-bar-text {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.save-bar-dirty .save-bar-text::before {
+  content: "";
+  flex: 0 0 auto;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 4px var(--accent-tint);
 }
 
 .save-bar-text:focus {

@@ -5,8 +5,8 @@
 // at once (no restart); its section shows the Yomi Connect status from GET
 // /status. A custom URL from YOMI_CUSTOM_URL wins over the setting and is
 // shown read-only. Leaving the page with unsaved input asks first
-// (DiscardGuard). Below, outside the Save, the admin screen's language
-// (per browser, applies at once).
+// (DiscardGuard). At the top of General, outside the Save, the admin
+// screen's language (per browser, applies at once).
 import { createSignal, createUniqueId, onCleanup, onMount, Show } from "solid-js";
 import { api, ApiError, toApiError } from "../api/client";
 import type { AddressMode, HardwareKind, HardwareResult, Settings as SettingsData, StatusConnect } from "../api/types";
@@ -18,7 +18,8 @@ import ErrorText from "../components/ErrorText";
 import Field from "../components/Field";
 import RadioCard from "../components/RadioCard";
 import Select from "../components/Select";
-import Spinner from "../components/Spinner";
+import PageLoading from "../components/PageLoading";
+import Switch from "../components/Switch";
 import { hardwareName, longDate } from "../events";
 import { createAction } from "../forms";
 import { errorText, lang, setLang, t, type Lang } from "../i18n";
@@ -38,6 +39,7 @@ export interface SettingsChanges {
   tmdbKey?: string;
   addressMode?: AddressMode;
   customUrl?: string;
+  transcodeVideo?: boolean;
   hardwareMode?: string;
   maxTranscodes?: number | null;
   uploadMbps?: number | null;
@@ -63,6 +65,7 @@ export default function Settings() {
   const ratings = useRatingSystems();
   const [tmdbChoice, setTmdbChoice] = createSignal<"default" | "own">("default");
   const [tmdbKey, setTmdbKey] = createSignal("");
+  const [transcodeVideo, setTranscodeVideo] = createSignal(true);
   const [hardwareMode, setHardwareMode] = createSignal("auto");
   const [uploadText, setUploadText] = createSignal("");
   const [maxText, setMaxText] = createSignal("");
@@ -97,6 +100,7 @@ export default function Settings() {
   let savedNotice: HTMLSpanElement | undefined;
   let bar: HTMLDivElement | undefined;
   const barTextId = createUniqueId();
+  const transcodeId = createUniqueId();
   let savedTimer: ReturnType<typeof setTimeout> | undefined;
   onCleanup(() => clearTimeout(savedTimer));
 
@@ -109,12 +113,16 @@ export default function Settings() {
     setTmdbChoice(s.hasOwnTmdbKey ? "own" : "default");
     setTmdbKey("");
     setTmdbKeyEmpty(false);
+    setTranscodeVideo(savedTranscodeVideo(s));
     setHardwareMode(s.hardwareMode);
     setMaxText(String(s.maxTranscodes));
     setUploadText(s.uploadMbps > 0 ? String(s.uploadMbps) : "");
     setUseDocker(false);
     setMaxError("");
   }
+
+  /** Whether video may be converted (older servers don't say: yes). */
+  const savedTranscodeVideo = (s: SettingsData) => s.transcodeVideo !== false;
 
   /** Whether the custom URL comes from YOMI_CUSTOM_URL (not changeable here). */
   const addressFromEnv = () => settings()?.customUrlSource === "env";
@@ -179,6 +187,7 @@ export default function Settings() {
     }
     const key = tmdbKey().trim();
     if (tmdbChoice() === "own" && key !== "") c.tmdbKey = key;
+    if (transcodeVideo() !== savedTranscodeVideo(s)) c.transcodeVideo = transcodeVideo();
     if (hardwareMode() !== s.hardwareMode) c.hardwareMode = hardwareMode();
     if (useDocker()) {
       c.maxTranscodes = null;
@@ -479,7 +488,7 @@ export default function Settings() {
         )}
       </Show>
       <Show when={!settings() && !loadError()}>
-        <Spinner label />
+        <PageLoading />
       </Show>
 
       <Show when={settings()}>
@@ -495,6 +504,15 @@ export default function Settings() {
             >
               <section class="card" aria-labelledby="settings-general">
                 <h2 id="settings-general">{t("settings.general")}</h2>
+                {/* Not a server setting: applies at once, in this browser (outside Save and the save bar). */}
+                <Select
+                  class="field-narrow"
+                  label={t("language.label")}
+                  hint={t("language.hint")}
+                  value={lang()}
+                  options={uiLanguages.map((l) => ({ value: l.value, label: t(l.key), lang: l.value }))}
+                  onChange={(v) => setLang(v as Lang)}
+                />
                 <Field
                   label={t("settings.serverName")}
                   hint={t("settings.serverNameHint")}
@@ -578,10 +596,31 @@ export default function Settings() {
 
               <section class="card" aria-labelledby="settings-transcoding">
                 <h2 id="settings-transcoding">{t("settings.transcodingTitle")}</h2>
+                <div class="switch-row">
+                  <span class="switch-row-text">
+                    <span class="switch-row-title" id={`${transcodeId}-label`}>
+                      {t("settings.transcodeVideo")}
+                    </span>
+                    <span class="field-hint" id={`${transcodeId}-hint`}>
+                      {t("settings.transcodeVideoHint")}
+                    </span>
+                  </span>
+                  <Switch
+                    checked={transcodeVideo()}
+                    labelledBy={`${transcodeId}-label`}
+                    describedBy={`${transcodeId}-hint`}
+                    onChange={(on) => {
+                      setTranscodeVideo(on);
+                      lastEdited = document.getElementById(transcodeId) ?? undefined;
+                    }}
+                    id={transcodeId}
+                  />
+                </div>
                 <Select
                   label={t("settings.hardwareMode")}
                   value={hardwareMode()}
                   options={hardwareOptions()}
+                  disabled={!transcodeVideo()}
                   onChange={setHardwareMode}
                 />
                 <div class="form-row settings-row">
@@ -594,6 +633,7 @@ export default function Settings() {
                       label={t("settings.maxTranscodes")}
                       hint={maxHint()}
                       value={maxText()}
+                      disabled={!transcodeVideo()}
                       error={maxError() || fieldError("maxTranscodes")}
                       onInput={(e) => {
                         setMaxText(e.currentTarget.value);
@@ -604,6 +644,7 @@ export default function Settings() {
                       <div>
                         <Button
                           size="sm"
+                          disabled={!transcodeVideo()}
                           onClick={() => {
                             setUseDocker(true);
                             setMaxText("");
@@ -763,7 +804,13 @@ export default function Settings() {
               <InternetSection onInfo={(i) => setVps(i.vps === true)} />
 
               <Show when={dirty() || save.pending() || saved()}>
-                <div class="save-bar" ref={bar} role="region" aria-labelledby={barTextId}>
+                <div
+                  class="save-bar"
+                  classList={{ "save-bar-dirty": dirty() || save.pending() }}
+                  ref={bar}
+                  role="region"
+                  aria-labelledby={barTextId}
+                >
                   <Show
                     when={dirty() || save.pending()}
                     fallback={
@@ -791,19 +838,6 @@ export default function Settings() {
           </>
         )}
       </Show>
-
-      {/* Not a server setting: applies at once, in this browser (no save bar). */}
-      <section class="card" aria-labelledby="settings-ui-language">
-        <h2 id="settings-ui-language">{t("language.title")}</h2>
-        <Select
-          class="field-narrow"
-          label={t("language.label")}
-          hint={t("language.hint")}
-          value={lang()}
-          options={uiLanguages.map((l) => ({ value: l.value, label: t(l.key), lang: l.value }))}
-          onChange={(v) => setLang(v as Lang)}
-        />
-      </section>
 
       <ConfirmDialog
         open={removeOpen()}

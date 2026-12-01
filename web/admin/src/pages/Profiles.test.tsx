@@ -8,6 +8,12 @@ import { meta } from "../test-meta";
 
 type Reply = [number, unknown?];
 
+/** Opens the page's "Add" menu and chooses `item` ("Profile" or "Household"). */
+async function chooseAdd(item: "Profile" | "Household") {
+  fireEvent.click(await screen.findByRole("button", { name: "Add" }));
+  fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: item }));
+}
+
 let routes: Record<string, (body: unknown) => Reply>;
 let calls: string[];
 let bodies: Record<string, unknown>;
@@ -144,8 +150,11 @@ describe("Profiles", () => {
     expect(within(other).getByText(meta("1 TV", "2 profiles"))).toBeTruthy();
     expect(within(other).getByRole("button", { name: "Edit household" })).toBeTruthy();
 
-    expect(screen.getByRole("button", { name: "Add household" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Add profile" })).toBeTruthy();
+    const add = screen.getByRole("button", { name: "Add" });
+    expect(add.getAttribute("aria-haspopup")).toBe("menu");
+    fireEvent.click(add);
+    const menu = screen.getByRole("menu", { name: "Add" });
+    expect(within(menu).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Profile", "Household"]);
   });
 
   it("shows the household also when it is the only one, and it can be renamed", async () => {
@@ -231,7 +240,7 @@ describe("Profiles", () => {
     oneHousehold();
     start();
     await row("Jesse");
-    fireEvent.click(screen.getByRole("button", { name: "Add profile" }));
+    await chooseAdd("Profile");
     const dialog = await screen.findByRole("dialog", { name: "Add profile" });
     expect(within(dialog).queryByRole("combobox", { name: "Household" })).toBeNull();
 
@@ -257,7 +266,7 @@ describe("Profiles", () => {
     oneHousehold();
     start();
     await row("Jesse");
-    fireEvent.click(screen.getByRole("button", { name: "Add profile" }));
+    await chooseAdd("Profile");
     const dialog = await screen.findByRole("dialog", { name: "Add profile" });
     fireEvent.input(within(dialog).getByRole("textbox", { name: "Name" }), { target: { value: "Noor" } });
     fireEvent.click(within(dialog).getByRole("switch", { name: "PIN" }));
@@ -271,7 +280,7 @@ describe("Profiles", () => {
   it("chooses the household when adding with several households", async () => {
     start();
     await row("Jesse");
-    fireEvent.click(screen.getByRole("button", { name: "Add profile" }));
+    await chooseAdd("Profile");
     const dialog = await screen.findByRole("dialog", { name: "Add profile" });
     fireEvent.input(within(dialog).getByRole("textbox", { name: "Name" }), { target: { value: "Noor" } });
     fireEvent.change(within(dialog).getByRole("combobox", { name: "Household" }), { target: { value: "2" } });
@@ -514,7 +523,7 @@ describe("Households", () => {
     routes["POST /households"] = (b) => [201, { id: 4, ...(b as object) }];
     start();
     await row("Jesse");
-    fireEvent.click(screen.getByRole("button", { name: "Add household" }));
+    await chooseAdd("Household");
     const dialog = await screen.findByRole("dialog", { name: "Add household" });
     expect(within(dialog).queryByRole("button", { name: "Delete" })).toBeNull();
     fireEvent.input(within(dialog).getByRole("textbox", { name: "Household name" }), { target: { value: "Grandma" } });
@@ -589,7 +598,7 @@ describe("Household libraries and users", () => {
   it("starts a new household with every library checked", async () => {
     routes["POST /households"] = (b) => [201, { id: 4, ...(b as object) }];
     start();
-    fireEvent.click(await screen.findByRole("button", { name: "Add household" }));
+    await chooseAdd("Household");
     const dialog = await screen.findByRole("dialog", { name: "Add household" });
     const movies = (await within(dialog).findByRole("checkbox", { name: "Movies" })) as HTMLInputElement;
     expect(movies.checked).toBe(true);
@@ -615,7 +624,7 @@ describe("Profiles unsaved changes", () => {
   it("closes a new profile at once when nothing was entered", async () => {
     start();
     await row("Jesse");
-    fireEvent.click(screen.getByRole("button", { name: "Add profile" }));
+    await chooseAdd("Profile");
     const dialog = await screen.findByRole("dialog", { name: "Add profile" });
     fireEvent.keyDown(dialog, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());

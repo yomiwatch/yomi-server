@@ -631,6 +631,15 @@ describe("Settings save bar field errors", () => {
 });
 
 describe("Settings language of the admin pages", () => {
+  it("is the first field of General, without a card of its own", async () => {
+    start();
+    await loaded();
+    const general = screen.getByRole("region", { name: "General" });
+    const first = general.querySelector("input, select");
+    expect(first).toBe(screen.getByLabelText("Language of the admin pages"));
+    expect(screen.queryByRole("heading", { name: "Language" })).toBeNull();
+  });
+
   it("switches the language at once, remembers it and sets it on <html>", async () => {
     start();
     await loaded();
@@ -644,6 +653,57 @@ describe("Settings language of the admin pages", () => {
     // Not a setting of the server: no save bar.
     expect(screen.queryByRole("region", { name: "Je hebt niet-opgeslagen wijzigingen" })).toBeNull();
     expect(calls).not.toContain("PUT /settings");
+  });
+});
+
+describe("Settings video conversion", () => {
+  const convert = () => screen.getByRole("switch", { name: "Convert video" });
+
+  it("is on by default, also when the server doesn't say", async () => {
+    settings = { ...baseSettings };
+    delete settings.transcodeVideo;
+    start();
+    await loaded();
+    expect(convert().getAttribute("aria-checked")).toBe("true");
+    expect(convert().getAttribute("aria-describedby")).toBeTruthy();
+    expect((screen.getByLabelText("Hardware acceleration") as HTMLSelectElement).disabled).toBe(false);
+    expect(screen.queryByText("You have unsaved changes")).toBeNull();
+  });
+
+  it("switching it off disables the hardware and limit fields and saves it with the form", async () => {
+    settings = { ...baseSettings, transcodeVideo: true };
+    start();
+    await loaded();
+    fireEvent.click(convert());
+    expect(convert().getAttribute("aria-checked")).toBe("false");
+    expect((screen.getByLabelText("Hardware acceleration") as HTMLSelectElement).disabled).toBe(true);
+    expect((screen.getByLabelText("Transcodes at the same time (max.)") as HTMLInputElement).disabled).toBe(true);
+    const bar = await screen.findByRole("region", { name: "You have unsaved changes" });
+    expect(bar.classList.contains("save-bar-dirty")).toBe(true);
+    fireEvent.click(within(bar).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(bodies["PUT /settings"]).toEqual({ transcodeVideo: false }));
+    expect(await screen.findByText("Settings saved.")).toBeTruthy();
+    expect(convert().getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("shows it off as saved, and Discard turns it back", async () => {
+    settings = { ...baseSettings, transcodeVideo: false };
+    start();
+    await loaded();
+    expect(convert().getAttribute("aria-checked")).toBe("false");
+    expect((screen.getByLabelText("Hardware acceleration") as HTMLSelectElement).disabled).toBe(true);
+    fireEvent.click(convert());
+    expect((screen.getByLabelText("Hardware acceleration") as HTMLSelectElement).disabled).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+    expect(convert().getAttribute("aria-checked")).toBe("false");
+    expect(document.activeElement).toBe(convert());
+  });
+
+  it("speaks Dutch", async () => {
+    setLang("nl");
+    start();
+    await screen.findByLabelText("Servernaam");
+    expect(screen.getByRole("switch", { name: "Video omzetten" })).toBeTruthy();
   });
 });
 

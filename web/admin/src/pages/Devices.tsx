@@ -15,7 +15,7 @@ import Icon from "../components/Icon";
 import LoadError from "../components/LoadError";
 import Meta from "../components/Meta";
 import PairForm from "../components/PairForm";
-import Spinner from "../components/Spinner";
+import PageLoading from "../components/PageLoading";
 import DeviceDialog from "../dialogs/DeviceDialog";
 import { serverNow } from "../clock";
 import { relativeTime } from "../events";
@@ -177,7 +177,7 @@ export default function Devices() {
           }}
         />
         <Show when={!devices() && !devicesError()}>
-          <Spinner label />
+          <PageLoading />
         </Show>
 
         <Show when={devices()}>

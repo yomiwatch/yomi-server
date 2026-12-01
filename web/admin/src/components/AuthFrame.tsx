@@ -10,26 +10,20 @@ import Icon from "./Icon";
 import { usePage } from "./page";
 import logoUrl from "../brand/yomi-logo.svg";
 
-/** The first-start steps, in order (1-based `step`); the TV one is last. */
-const setupSteps = ["setup.steps.account", "setup.steps.library", "setup.steps.address", "setup.steps.tv"];
+/** The first-start steps, in order (1-based `step`). */
+const setupSteps = ["setup.steps.account", "setup.steps.library", "setup.steps.address"];
 
 export interface AuthFrameProps {
   /** Card heading (h1); without it only the brand and children are shown. */
   title?: string;
   intro?: string;
-  /** Shows the first-start steps with this one (1–4) current. */
+  /** Shows the first-start steps with this one (1–3) current. */
   step?: number;
-  /**
-   * Whether the TV step is available (default true): not when the address
-   * is set up later, as pairing a TV needs an address. It is then shown
-   * muted, with a hint for screen readers.
-   */
-  tvStep?: boolean;
   /** A muted note below the card. */
   note?: string;
   /** Wider card (the first-start form). */
   wide?: boolean;
-  /** Widest card (the first-start library and TV steps). */
+  /** Widest card (the first-start library and address steps). */
   xwide?: boolean;
   /** Below the card, above the note (e.g. "Later" and "Next"). */
   footer?: JSX.Element;
@@ -60,18 +54,14 @@ export default function AuthFrame(props: AuthFrameProps) {
             <For each={setupSteps}>
               {(key, i) => {
                 const n = i() + 1;
-                const unavailable = () => key === "setup.steps.tv" && props.tvStep === false;
                 return (
                   <li
                     class="step"
-                    classList={{ "step-current": n === step(), "step-done": n < step(), "step-disabled": unavailable() }}
+                    classList={{ "step-current": n === step(), "step-done": n < step() }}
                     aria-current={n === step() ? "step" : undefined}
                   >
                     <span class="step-number">{n < step() ? <Icon name="check" size={14} strokeWidth={3} /> : n}</span>
                     <span class="step-label">{t(key)}</span>
-                    <Show when={unavailable()}>
-                      <span class="sr-only"> {t("setup.steps.tvUnavailable")}</span>
-                    </Show>
                   </li>
                 );
               }}

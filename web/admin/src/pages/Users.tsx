@@ -17,7 +17,7 @@ import ConfirmDialog from "../components/ConfirmDialog";
 import ErrorText from "../components/ErrorText";
 import LoadError from "../components/LoadError";
 import Meta from "../components/Meta";
-import Spinner from "../components/Spinner";
+import PageLoading from "../components/PageLoading";
 import Switch from "../components/Switch";
 import { serverNow } from "../clock";
 import InviteDialog from "../dialogs/InviteDialog";
@@ -278,7 +278,7 @@ export default function Users() {
         }}
       />
       <Show when={!data() && !loadError()}>
-        <Spinner label />
+        <PageLoading />
       </Show>
       <Show when={act.error()}>
         {(e) => (

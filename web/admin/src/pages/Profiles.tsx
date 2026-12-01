@@ -11,10 +11,11 @@ import { createSignal, For, onMount, Show } from "solid-js";
 import { toApiError, type ApiError } from "../api/client";
 import type { Household, Profile } from "../api/types";
 import Button from "../components/Button";
+import MenuButton from "../components/MenuButton";
 import Icon from "../components/Icon";
 import LoadError from "../components/LoadError";
 import Meta from "../components/Meta";
-import Spinner from "../components/Spinner";
+import PageLoading from "../components/PageLoading";
 import HouseholdDialog from "../dialogs/HouseholdDialog";
 import ProfileDialog, { ProfileAvatar } from "../dialogs/ProfileDialog";
 import { t, tParts } from "../i18n";
@@ -122,14 +123,14 @@ export default function Profiles() {
           <h1>{t("nav.profiles")}</h1>
           <p class="page-intro">{tParts("profiles.intro", { users: usersLink() })}</p>
         </div>
-        <div class="row-actions">
-          <Button variant="secondary" onClick={() => setHouseholdDialog({})}>
-            {t("profiles.addHousehold")}
-          </Button>
-          <Button variant="primary" disabled={!data()} onClick={() => setProfileDialog({})}>
-            {t("profiles.add")}
-          </Button>
-        </div>
+        <MenuButton
+          variant="primary"
+          label={t("profiles.addMenu")}
+          items={[
+            { label: t("profiles.addMenuProfile"), disabled: !data(), onSelect: () => setProfileDialog({}) },
+            { label: t("profiles.addMenuHousehold"), onSelect: () => setHouseholdDialog({}) },
+          ]}
+        />
       </header>
 
       <LoadError
@@ -141,7 +142,7 @@ export default function Profiles() {
         }}
       />
       <Show when={!data() && !loadError()}>
-        <Spinner label />
+        <PageLoading />
       </Show>
 
       <Show when={data()}>

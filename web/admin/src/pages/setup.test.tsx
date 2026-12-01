@@ -5,7 +5,7 @@ import App from "../App";
 import { forgetServerInfo } from "../auth";
 import { setLang } from "../i18n";
 import { refreshStatus } from "../status";
-import type { Device, FolderListing, Household, Library, Settings } from "../api/types";
+import type { FolderListing, Household, Library, Settings } from "../api/types";
 import { meta } from "../test-meta";
 
 type Reply = [number, unknown?];
@@ -40,8 +40,6 @@ async function pickFolder(user: ReturnType<typeof userEvent.setup>, name: string
 }
 
 const library: Library = { id: 3, kind: "series", path: "/media/series", itemCount: 0, scanning: false, progress: null, lastScanAt: null, lastScanResult: null };
-
-const tv: Device = { id: 9, name: "Philips Living room", householdId: 1, lockedProfileId: null, createdAt: "2026-11-23T10:00:00Z", lastSeen: "2026-11-23T10:00:00Z", capabilities: null, activeFailures: 0, lastFailedAt: null, pairedBy: null };
 
 const oneHousehold: Household[] = [{ id: 1, name: "Home", profileCount: 2, deviceCount: 0, libraryIds: [] }];
 
@@ -229,10 +227,10 @@ describe("first start: library", () => {
     await at("/admin/setup/address");
   });
 
-  it("shows four steps with the library one current", async () => {
+  it("shows three steps with the library one current", async () => {
     start("/admin/setup/library");
     const steps = await screen.findByRole("list", { name: "Steps" });
-    expect(within(steps).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Account", "2Add a library", "3Address", "4Pair a TV"]);
+    expect(within(steps).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Account", "2Add a library", "3Address"]);
   });
 });
 
@@ -253,7 +251,7 @@ function stepTexts(): string[] {
 }
 
 describe("first start: address", () => {
-  it("hides the choices and Next until /internet has answered", async () => {
+  it("hides the choices and Done until /internet has answered", async () => {
     persistSettings({ ...freshSettings, addressMode: "connect" });
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
@@ -265,10 +263,10 @@ describe("first start: address", () => {
     await waitFor(() => expect(called("GET", "/settings").length).toBeGreaterThan(0));
     await new Promise((r) => setTimeout(r, 50));
     expect(screen.queryByRole("radio")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Next: pair a TV" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Done, go to the overview" })).toBeNull();
     release();
     expect(await screen.findByText("VPS: automatic via Yomi Connect")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Next: pair a TV" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Done, go to the overview" })).toBeTruthy();
   });
 
   it("keeps the choices usable when /internet fails", async () => {
@@ -276,47 +274,63 @@ describe("first start: address", () => {
     routes["GET /internet"] = () => [500, { error: "boom", code: "internal" }];
     const user = start("/admin/setup/address");
     expect(await screen.findByRole("radio", { name: /Automatic via Yomi Connect/ })).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Next: pair a TV" }));
-    await at("/admin/setup/tv");
-    expect(called("PUT", "/settings")[0].body).toEqual({ addressMode: "connect" });
+    await user.click(screen.getByRole("button", { name: "Done, go to the overview" }));
+    await at("/admin");
+    expect(called("PUT", "/settings")[0].body).toEqual({ addressMode: "connect", onboardingDone: true });
   });
 
-  it("shows the VPS text instead of the choices and goes on without saving", async () => {
+  it("shows the VPS text instead of the choices and only finishes the first start", async () => {
     persistSettings({ ...freshSettings, addressMode: "connect" });
     routes["GET /internet"] = () => [200, { vps: true, available: true, enabled: true }];
     const user = start("/admin/setup/address");
     expect(await screen.findByText("VPS: automatic via Yomi Connect")).toBeTruthy();
     expect(screen.queryByRole("radio")).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Next: pair a TV" }));
-    await at("/admin/setup/tv");
-    expect(called("PUT", "/settings")).toHaveLength(0);
+    await user.click(screen.getByRole("button", { name: "Done, go to the overview" }));
+    await at("/admin");
+    expect(called("PUT", "/settings").map((c) => c.body)).toEqual([{ onboardingDone: true }]);
   });
 
-  it("pre-selects Automatic and goes on to the TV step after saving it", async () => {
+  it("is the last of three steps: pre-selects Automatic, saves it and finishes the first start", async () => {
     persistSettings();
+    let done = false;
+    const put = routes["PUT /settings"];
+    routes["PUT /settings"] = (b) => {
+      done = true;
+      return put(b);
+    };
+    routes["GET /session"] = () => [200, { setUp: true, onboardingDone: done, user: { id: 1, username: "jesse", isAdmin: true, mustChangePassword: false } }];
     const user = start("/admin/setup/address");
     await screen.findByRole("heading", { name: "How does your TV reach the server?" });
     expect((screen.getByRole("radio", { name: /Automatic via Yomi Connect/ }) as HTMLInputElement).checked).toBe(true);
-    expect(stepTexts()).toEqual(["Account", "Add a library", "3Address", "4Pair a TV"]);
+    expect(stepTexts()).toEqual(["Account", "Add a library", "3Address"]);
     expect(screen.queryByLabelText("HTTPS address")).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Next: pair a TV" }));
-    await at("/admin/setup/tv");
-    expect(called("PUT", "/settings")[0].body).toEqual({ addressMode: "connect" });
-    expect(await screen.findByRole("heading", { name: "Pair your TV" })).toBeTruthy();
-    expect(stepTexts()).toEqual(["Account", "Add a library", "Address", "4Pair a TV"]);
+    await user.click(screen.getByRole("button", { name: "Done, go to the overview" }));
+    await at("/admin");
+    expect(called("PUT", "/settings")).toHaveLength(1);
+    expect(called("PUT", "/settings")[0].body).toEqual({ addressMode: "connect", onboardingDone: true });
+    expect(await screen.findByRole("heading", { name: "Overview" })).toBeTruthy();
+  });
+
+  it("sends only onboardingDone when the chosen address is saved already", async () => {
+    persistSettings({ ...freshSettings, addressMode: "connect" });
+    const user = start("/admin/setup/address");
+    await waitFor(() => expect((screen.getByRole("radio", { name: /Automatic via Yomi Connect/ }) as HTMLInputElement).checked).toBe(true));
+    await user.click(screen.getByRole("button", { name: "Done, go to the overview" }));
+    await at("/admin");
+    expect(called("PUT", "/settings").map((c) => c.body)).toEqual([{ onboardingDone: true }]);
   });
 
   it("saves an own address and asks for one when the field is empty", async () => {
     persistSettings();
     const user = start("/admin/setup/address");
     await user.click(await screen.findByRole("radio", { name: /Own address/ }));
-    await user.click(screen.getByRole("button", { name: "Next: pair a TV" }));
+    await user.click(screen.getByRole("button", { name: "Done, go to the overview" }));
     expect(await screen.findByText("Enter the HTTPS address, or choose another option.")).toBeTruthy();
     expect(called("PUT", "/settings")).toHaveLength(0);
     await user.type(screen.getByLabelText("HTTPS address"), " https://media.example.com ");
-    await user.click(screen.getByRole("button", { name: "Next: pair a TV" }));
-    await at("/admin/setup/tv");
-    expect(called("PUT", "/settings")[0].body).toEqual({ addressMode: "custom", customUrl: "https://media.example.com" });
+    await user.click(screen.getByRole("button", { name: "Done, go to the overview" }));
+    await at("/admin");
+    expect(called("PUT", "/settings")[0].body).toEqual({ addressMode: "custom", customUrl: "https://media.example.com", onboardingDone: true });
   });
 
   it("shows invalid_custom_url at the field with the server's reason and stays", async () => {
@@ -324,14 +338,14 @@ describe("first start: address", () => {
     const user = start("/admin/setup/address");
     await user.click(await screen.findByRole("radio", { name: /Own address/ }));
     await user.type(screen.getByLabelText("HTTPS address"), "http://media.example.com");
-    await user.click(screen.getByRole("button", { name: "Next: pair a TV" }));
+    await user.click(screen.getByRole("button", { name: "Done, go to the overview" }));
     expect(await screen.findByText("This address isn't valid.")).toBeTruthy();
     expect(screen.getByText("custom URL is invalid: must use https")).toBeTruthy();
     expect(screen.getByLabelText("HTTPS address").getAttribute("aria-invalid")).toBe("true");
     expect(window.location.pathname).toBe("/admin/setup/address");
   });
 
-  it("finishes the first start without the TV step with Set up later", async () => {
+  it("finishes the first start with Set up later", async () => {
     let done = false;
     routes["PUT /settings"] = (b) => {
       done = true;
@@ -340,15 +354,7 @@ describe("first start: address", () => {
     routes["GET /session"] = () => [200, { setUp: true, onboardingDone: done, user: { id: 1, username: "jesse", isAdmin: true, mustChangePassword: false } }];
     const user = start("/admin/setup/address");
     await user.click(await screen.findByRole("radio", { name: /Set up later/ }));
-    // Without an address the TV step stays, unavailable.
-    expect(stepTexts()).toEqual(["Account", "Add a library", "3Address", "4Pair a TV (not available until an address is set up)"]);
-    const tv = within(screen.getByRole("list", { name: "Steps" })).getAllByRole("listitem")[3];
-    expect(tv.classList.contains("step-disabled")).toBe(true);
-    expect(tv.querySelector("a")).toBeNull();
-    await user.click(screen.getByRole("radio", { name: /Automatic via Yomi Connect/ }));
-    expect(stepTexts()[3]).toBe("4Pair a TV");
-    await user.click(screen.getByRole("radio", { name: /Set up later/ }));
-    expect(screen.queryByRole("button", { name: "Next: pair a TV" })).toBeNull();
+    expect(stepTexts()).toEqual(["Account", "Add a library", "3Address"]);
     await user.click(screen.getByRole("button", { name: "Done, go to the overview" }));
     await at("/admin");
     expect(called("PUT", "/settings")[0].body).toEqual({ onboardingDone: true });
@@ -365,6 +371,20 @@ describe("first start: address", () => {
     expect(called("PUT", "/settings")[0].body).toEqual({ addressMode: "unset", onboardingDone: true });
   });
 
+  it("disables Done while finishing", async () => {
+    let answer!: (r: Reply) => void;
+    routes["PUT /settings"] = () => new Promise<Reply>((resolve) => (answer = resolve));
+    const user = start("/admin/setup/address");
+    const done = await screen.findByRole("button", { name: "Done, go to the overview" });
+    await user.click(done);
+    await waitFor(() => expect(called("PUT", "/settings")).toHaveLength(1));
+    expect(done.getAttribute("aria-busy")).toBe("true");
+    await user.click(done);
+    expect(called("PUT", "/settings")).toHaveLength(1);
+    answer([200, { ...freshSettings, onboardingDone: true }]);
+    await at("/admin");
+  });
+
   it("shows a load error with Retry when the settings can't be loaded", async () => {
     routes["GET /settings"] = () => [500, { error: "boom", code: "internal_error" }];
     const user = start("/admin/setup/address");
@@ -376,11 +396,12 @@ describe("first start: address", () => {
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 
-  it("shows an address from the environment read-only and goes on without saving it", async () => {
+  it("shows an address from the environment read-only and finishes without saving it", async () => {
     routes["GET /settings"] = () => [
       200,
       { ...freshSettings, addressMode: "custom", customUrlEffective: "https://env.example.org", customUrlSource: "env" },
     ];
+    routes["PUT /settings"] = (b) => [200, { ...freshSettings, ...(b as Partial<Settings>) }];
     const user = start("/admin/setup/address");
     const field = (await screen.findByLabelText("HTTPS address")) as HTMLInputElement;
     expect(field.value).toBe("https://env.example.org");
@@ -388,120 +409,16 @@ describe("first start: address", () => {
     expect((screen.getByRole("radio", { name: /Own address/ }) as HTMLInputElement).checked).toBe(true);
     expect((screen.getByRole("radio", { name: /Set up later/ }) as HTMLInputElement).disabled).toBe(true);
     expect(screen.getByText("Set in the Docker/Unraid container settings (YOMI_CUSTOM_URL).")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Next: pair a TV" }));
-    await at("/admin/setup/tv");
-    expect(called("PUT", "/settings")).toHaveLength(0);
+    await user.click(screen.getByRole("button", { name: "Done, go to the overview" }));
+    await at("/admin");
+    expect(called("PUT", "/settings").map((c) => c.body)).toEqual([{ onboardingDone: true }]);
   });
 });
 
-describe("first start: TV without an address", () => {
-  it("leads back to the address step while no address is set up", async () => {
+describe("first start: the old TV step", () => {
+  it("is gone: /setup/tv leads away", async () => {
     start("/admin/setup/tv");
-    await at("/admin/setup/address");
-    expect(await screen.findByRole("heading", { name: "How does your TV reach the server?" })).toBeTruthy();
-  });
-
-  it("stays with an address from the environment", async () => {
-    routes["GET /settings"] = () => [200, { ...freshSettings, addressMode: "unset", customUrlEffective: "https://env.example.org", customUrlSource: "env" }];
-    start("/admin/setup/tv");
-    expect(await screen.findByRole("heading", { name: "Pair your TV" })).toBeTruthy();
-    await waitFor(() => expect(called("GET", "/settings").length).toBeGreaterThan(0));
-    await new Promise((r) => setTimeout(r, 20));
-    expect(window.location.pathname).toBe("/admin/setup/tv");
-  });
-});
-
-describe("first start: TV", () => {
-  beforeEach(() => {
-    routes["GET /settings"] = () => [200, { ...freshSettings, addressMode: "connect" }];
-  });
-
-  it("pairs with a pasted code and shows the success box", async () => {
-    let claimed = false;
-    routes["POST /devices/claim"] = () => {
-      claimed = true;
-      return [200, { source: "local" }];
-    };
-    routes["GET /devices"] = () => [200, claimed ? [tv] : []];
-    const user = start("/admin/setup/tv");
-    expect(await screen.findByRole("heading", { name: "Pair your TV" })).toBeTruthy();
-    const pair = screen.getByRole("button", { name: "Pair" }) as HTMLButtonElement;
-    expect(pair.disabled).toBe(true);
-    await waitFor(() => expect(called("GET", "/households")).toHaveLength(1));
-    expect(screen.queryByLabelText("Household")).toBeNull();
-    screen.getByLabelText("Character 1 of 6").focus();
-    await user.paste("k7p-m4x");
-    expect(pair.disabled).toBe(false);
-    await user.click(pair);
-    expect(await screen.findByText("Paired: Philips Living room")).toBeTruthy();
-    expect(called("POST", "/devices/claim")[0].body).toEqual({ code: "K7PM4X" });
-  });
-
-  it("shows and requires the household select with two households", async () => {
-    routes["GET /households"] = () => [200, [...oneHousehold, { id: 2, name: "Holiday home", profileCount: 1, deviceCount: 0, libraryIds: [] }]];
-    routes["POST /devices/claim"] = () => [200, { source: "local" }];
-    const user = start("/admin/setup/tv");
-    const select = (await screen.findByLabelText("Household")) as HTMLSelectElement;
-    expect(select.value).toBe("");
-    screen.getByLabelText("Character 1 of 6").focus();
-    await user.paste("K7PM4X");
-    await user.click(screen.getByRole("button", { name: "Pair" }));
-    expect(await screen.findByText("Choose a household.")).toBeTruthy();
-    expect(called("POST", "/devices/claim")).toHaveLength(0);
-    await user.selectOptions(select, "2");
-    await user.click(screen.getByRole("button", { name: "Pair" }));
-    await waitFor(() => expect(called("POST", "/devices/claim")).toHaveLength(1));
-    expect(called("POST", "/devices/claim")[0].body).toEqual({ code: "K7PM4X", householdId: 2 });
-  });
-
-  it("shows a pairing error by code", async () => {
-    routes["POST /devices/claim"] = () => [404, { error: "unknown", code: "pairing_code_unknown" }];
-    const user = start("/admin/setup/tv");
-    await screen.findByRole("heading", { name: "Pair your TV" });
-    screen.getByLabelText("Character 1 of 6").focus();
-    await user.paste("K7PM4X");
-    await user.click(screen.getByRole("button", { name: "Pair" }));
-    expect(await screen.findByText("This code is unknown. Check the code on your TV.")).toBeTruthy();
-  });
-
-  it("finishes onboarding with Done and goes to the overview", async () => {
-    let done = false;
-    routes["PUT /settings"] = () => {
-      done = true;
-      return [200, { serverName: "Home server", onboardingDone: true }];
-    };
-    routes["GET /session"] = () => [200, { setUp: true, onboardingDone: done, user: { id: 1, username: "jesse", isAdmin: true, mustChangePassword: false } }];
-    const user = start("/admin/setup/tv");
-    await user.click(await screen.findByRole("button", { name: "Done, go to the overview" }));
-    await at("/admin");
-    expect(called("PUT", "/settings")[0].body).toEqual({ onboardingDone: true });
-    expect(await screen.findByRole("heading", { name: "Overview" })).toBeTruthy();
-  });
-
-  it("finishes onboarding with Later too", async () => {
-    routes["PUT /settings"] = () => [200, { serverName: "Home server", onboardingDone: true }];
-    const user = start("/admin/setup/tv");
-    await user.click(await screen.findByRole("button", { name: "Do this later" }));
-    await at("/admin");
-    expect(called("PUT", "/settings")[0].body).toEqual({ onboardingDone: true });
-    expect(await screen.findByRole("heading", { name: "Overview" })).toBeTruthy();
+    await waitFor(() => expect(window.location.pathname).not.toBe("/admin/setup/tv"));
     expect(screen.queryByRole("heading", { name: "Pair your TV" })).toBeNull();
-    expect(window.location.pathname).toBe("/admin");
-  });
-
-  it("disables Done and Later while finishing", async () => {
-    let answer!: (r: Reply) => void;
-    routes["PUT /settings"] = () => new Promise<Reply>((resolve) => (answer = resolve));
-    const user = start("/admin/setup/tv");
-    const done = await screen.findByRole("button", { name: "Done, go to the overview" });
-    await user.click(done);
-    await waitFor(() => expect(called("PUT", "/settings")).toHaveLength(1));
-    expect(done.getAttribute("aria-disabled")).toBe("true");
-    const later = screen.getByRole("button", { name: "Do this later" }) as HTMLButtonElement;
-    expect(later.disabled).toBe(true);
-    await user.click(later);
-    expect(called("PUT", "/settings")).toHaveLength(1);
-    answer([200, { serverName: "Home server", onboardingDone: true }]);
-    await at("/admin");
   });
 });

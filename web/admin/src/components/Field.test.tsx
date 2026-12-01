@@ -65,3 +65,19 @@ describe("Select", () => {
     expect(screen.getByLabelText("Household").getAttribute("autocomplete")).toBe("off");
   });
 });
+
+describe("Field with an action", () => {
+  it("puts the button in one row with the input (an input group), the error line below both", () => {
+    const { container } = render(() => <Field label="Link" value="https://x" readOnly action={<button type="button">Copy</button>} />);
+    const group = container.querySelector(".input-group")!;
+    expect(group).not.toBeNull();
+    expect(group.contains(screen.getByLabelText("Link"))).toBe(true);
+    expect(group.contains(screen.getByRole("button", { name: "Copy" }))).toBe(true);
+    expect(group.nextElementSibling?.classList.contains("field-error")).toBe(true);
+  });
+
+  it("has no group without an action", () => {
+    const { container } = render(() => <Field label="Name" value="x" />);
+    expect(container.querySelector(".input-group")).toBeNull();
+  });
+});

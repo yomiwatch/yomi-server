@@ -124,7 +124,8 @@ for (const width of [1280, 390]) {
     await expect(page.getByRole("heading", { level: 1, name: "Profiles" })).toBeVisible();
     await expect(page.getByRole("main")).toContainText("Kids");
     await check(page, width, "Profiles");
-    await page.getByRole("main").getByRole("button", { name: "Add profile" }).click();
+    await page.getByRole("main").getByRole("button", { name: "Add", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Profile" }).click();
     await expect(page.getByRole("dialog", { name: "Add profile" })).toBeVisible();
     await check(page, width, "Profiles with the Add profile dialog");
     await page.keyboard.press("Escape");

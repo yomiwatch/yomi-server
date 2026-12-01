@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
 import type { Household, Invitation, Library, Profile, User } from "../api/types";
 import { forgetServerInfo } from "../auth";
+import { copiedMs } from "../dialogs/ShareLinkDialog";
 import { longDate } from "../events";
 import { setLang } from "../i18n";
 
@@ -399,7 +400,35 @@ describe("Share link", () => {
     const dialog = await shareDialog();
     fireEvent.click(within(dialog).getByRole("button", { name: "Copy" }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("https://yomi.example/password/abc123"));
-    expect(await within(dialog).findByText("Copied.")).toBeTruthy();
+    // The button itself says so (no line below it); screen readers hear it from a status.
+    expect(await within(dialog).findByRole("button", { name: "Copied" })).toBeTruthy();
+    expect(within(dialog).getAllByRole("status").some((s) => s.textContent === "Copied")).toBe(true);
+    expect(within(dialog).queryByText("Press Ctrl+C / Cmd+C to copy.")).toBeNull();
+  });
+
+  it("says Copy again on the button after a moment", async () => {
+    stubNavigator("clipboard", { writeText: vi.fn(async () => {}) });
+    const dialog = await shareDialog();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Copy" }));
+      await vi.waitFor(() => expect(within(dialog).getByRole("button", { name: "Copied" })).toBeTruthy());
+      vi.advanceTimersByTime(copiedMs);
+      expect(within(dialog).getByRole("button", { name: "Copy" })).toBeTruthy();
+      expect(within(dialog).getAllByRole("status").some((s) => s.textContent === "Copied")).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("asks to copy by hand when copying fails", async () => {
+    stubNavigator("clipboard", undefined);
+    Object.defineProperty(document, "execCommand", { value: () => false, configurable: true });
+    const dialog = await shareDialog();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Copy" }));
+    expect(await within(dialog).findByText("Press Ctrl+C / Cmd+C to copy.")).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Copy" })).toBeTruthy();
+    Reflect.deleteProperty(document, "execCommand");
   });
 
   it("shows and hides the QR code", async () => {
@@ -423,7 +452,7 @@ describe("Share link", () => {
     const dialog = await shareDialog();
     fireEvent.click(within(dialog).getByRole("button", { name: "Copy" }));
     expect(exec).toHaveBeenCalledWith("copy");
-    expect(await within(dialog).findByText("Copied.")).toBeTruthy();
+    expect(await within(dialog).findByRole("button", { name: "Copied" })).toBeTruthy();
     Reflect.deleteProperty(document, "execCommand");
   });
 

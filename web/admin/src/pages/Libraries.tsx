@@ -21,13 +21,13 @@ import Icon from "../components/Icon";
 import LoadError from "../components/LoadError";
 import Meta from "../components/Meta";
 import { ProgressBar, scanFraction, scanOf, scanParts, type ScanView } from "../components/ScanProgress";
-import Spinner from "../components/Spinner";
+import PageLoading from "../components/PageLoading";
 import AddLibraryDialog from "../dialogs/AddLibraryDialog";
 import EditTitleDialog from "../dialogs/EditTitleDialog";
 import { toServerTime } from "../clock";
 import { libraryNamer, relativeTime } from "../events";
 import { createAction } from "../forms";
-import { errorText, hasKey, t, tParts } from "../i18n";
+import { errorText, hasKey, t } from "../i18n";
 import { cachedQuery, fetchQuery, registerPrefetch } from "../queries";
 import { useRatingSystem } from "../ratings";
 import { refreshStatus, useStatus } from "../status";
@@ -515,7 +515,7 @@ export default function Libraries() {
         }}
       />
       <Show when={!libraries() && !librariesError()}>
-        <Spinner label />
+        <PageLoading />
       </Show>
       <Show when={libraries()}>
         {(list) => (
@@ -569,7 +569,7 @@ export default function Libraries() {
           }}
         />
         <Show when={!unmatched() && !unmatchedError()}>
-          <Spinner label />
+          <PageLoading compact />
         </Show>
         <Show when={unmatched()}>
           {(list) => (
@@ -607,7 +607,7 @@ export default function Libraries() {
           }}
         />
         <Show when={!unrated() && !unratedError()}>
-          <Spinner label />
+          <PageLoading compact />
         </Show>
         <Show when={unrated()}>
           {(page) => (
@@ -639,13 +639,6 @@ export default function Libraries() {
           )}
         </Show>
       </section>
-
-      <p class="hint-box">
-        {tParts("libraries.unraidHint", {
-          host: <code>{t("libraries.unraidHost")}</code>,
-          container: <code>{t("libraries.unraidContainer")}</code>,
-        })}
-      </p>
 
       <Show when={libraryDialog()} keyed>
         {(d) => (
