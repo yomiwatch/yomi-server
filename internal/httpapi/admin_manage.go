@@ -1184,6 +1184,7 @@ const (
 	problemNoLibraries          = "no_libraries"
 	problemNoTMDBKey            = "no_tmdb_key"
 	problemConnectNotRegistered = "connect_not_registered"
+	problemConnectServerTooOld  = "connect_server_too_old"
 	problemCertificateMissing   = "certificate_missing"
 	problemCertificateExpiring  = "certificate_expiring"
 	problemTranscodeDirFull     = "transcode_dir_full"
@@ -1455,6 +1456,9 @@ func (a *API) status(w http.ResponseWriter, r *http.Request) {
 		// user's own proxy; the UI shows Connect as "not used (own address)".
 		if !st.Registered && ad.customURL == "" {
 			out.Problems = append(out.Problems, problemConnectNotRegistered)
+		}
+		if st.LastError == connect.ErrCodeServerTooOld {
+			out.Problems = append(out.Problems, problemConnectServerTooOld)
 		}
 		// With a custom URL the user's own proxy has the certificate; before
 		// registering there can be none.

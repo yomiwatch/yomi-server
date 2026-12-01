@@ -17,7 +17,7 @@ import Icon from "../components/Icon";
 import Meta from "../components/Meta";
 import { ProgressBar, scanFraction, scanParts } from "../components/ScanProgress";
 import PageLoading from "../components/PageLoading";
-import UpdateBanner from "../components/UpdateBanner";
+import UpdateBanner, { ServerTooOldNotice } from "../components/UpdateBanner";
 import { eventsOf, eventText, hardwareName, libraryNamer, longDate, relativeTime } from "../events";
 import { errorText, hasKey, lang, t, tParts } from "../i18n";
 import { connectErrorText } from "../connectError";
@@ -345,6 +345,9 @@ export default function Overview() {
           <>
             <div class="ov-notices">
               <Show when={s().update}>{(u) => <UpdateBanner update={u()} install={s().install ?? "docker"} />}</Show>
+              <Show when={problems(s()).includes("connect_server_too_old")}>
+                <ServerTooOldNotice install={s().install ?? "docker"} />
+              </Show>
               <Show when={s().compatNotice}>
                 {(c) => (
                   <p class="notice">

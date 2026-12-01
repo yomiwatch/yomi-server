@@ -281,6 +281,7 @@
   "overview.connectError.clock_wrong": "The server's clock is wrong",
   "overview.connectError.clock_wrong.ahead": "The server's clock is {amount} fast",
   "overview.connectError.clock_wrong.behind": "The server's clock is {amount} slow",
+  "overview.connectError.server_too_old": "Yomi needs an update",
   "overview.connectError.vps_unsupported": "Yomi Connect does not support VPS hosting yet",
   "overview.connectError.other": "Yomi Connect can't be reached",
   "overview.certificateUntil": "Certificate valid until {date}",
@@ -301,6 +302,7 @@
   "status.problems.no_libraries": "No library added yet",
   "status.problems.no_tmdb_key": "No TMDB key: titles aren't recognised",
   "status.problems.connect_not_registered": "Not registered with Yomi Connect",
+  "status.problems.connect_server_too_old": "Yomi Connect needs a newer Yomi",
   "status.problems.certificate_missing": "No certificate for the TVs yet",
   "status.problems.certificate_expiring": "The certificate expires soon",
   "status.problems.transcode_dir_full": "The transcode folder is almost full",
@@ -754,6 +756,7 @@
   "update.ui.actionBuild": "Action → Build",
   "update.compat.tv": "From {date} the TV app needs a newer Yomi. Update before then.",
   "update.compat.connect": "From {date} Yomi Connect needs a newer Yomi. Update before then.",
+  "update.serverTooOld": "Yomi Connect needs a newer Yomi. Update Yomi to keep pairing and your address working.",
   "update.deprecatedEnv": "The setting {old} has a new name: {new}. Rename it in your container or service settings.",
   "settings.updateCheck": "Check for updates",
   "settings.updateCheckHint": "Once a day Yomi asks yomi.watch for the newest version. Nothing about you or your library is sent."

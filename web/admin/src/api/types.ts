@@ -350,6 +350,7 @@ export type StatusProblem =
   | "no_libraries"
   | "no_tmdb_key"
   | "connect_not_registered"
+  | "connect_server_too_old"
   | "certificate_missing"
   | "certificate_expiring"
   | "transcode_dir_full";
@@ -390,7 +391,7 @@ export interface StatusConnect {
   /** "" while not registered. */
   hostname: string;
   certificateExpiresAt: Time | null;
-  /** "register_failed", "lan_address_failed", "address_failed", "config_failed", "clock_wrong" or "". */
+  /** "register_failed", "lan_address_failed", "address_failed", "config_failed", "clock_wrong", "server_too_old" or "". */
   lastError: string;
   lastErrorDetail: string | null;
   /**

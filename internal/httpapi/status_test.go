@@ -612,3 +612,16 @@ func TestStatusDoesNotWaitForSlowChecks(t *testing.T) {
 		t.Fatalf("free-space checks = %d; want 1 (cached for a while)", n)
 	}
 }
+
+func TestStatusConnectServerTooOld(t *testing.T) {
+	e := newEnv(t)
+	e.connect.status.Registered = true
+	if s := e.status(); slices.Contains(s.Problems, "connect_server_too_old") {
+		t.Fatalf("problems %v", s.Problems)
+	}
+	e.connect.status.LastError, e.connect.status.LastErrorDetail = connect.ErrCodeServerTooOld, "server_too_old"
+	s := e.status()
+	if !slices.Contains(s.Problems, "connect_server_too_old") || s.Connect.LastError != "server_too_old" {
+		t.Fatalf("problems %v, connect %+v", s.Problems, s.Connect)
+	}
+}

@@ -1538,6 +1538,7 @@ previous result stays). `lastScanResult` is `{added, updated, removed, problems}
   | `lan_address_failed` | no LAN address could be found to hand to Yomi Connect (set `YOMI_ADVERTISE_IP`) |
   | `address_failed` | setting the address at Yomi Connect failed |
   | `config_failed` | fetching the configuration (TMDB key) from Yomi Connect failed |
+| `server_too_old` | Yomi Connect refused a signed call (426): this server's API level is below its minimum; update Yomi |
 - `scans` lists every started scan (admin scans and the scan loop's), by library id, with
   its `phase`:
 
@@ -1565,6 +1566,7 @@ Problem codes, in this order:
 | `no_libraries` | no library has been added yet |
 | `no_tmdb_key` | no TMDB key (own, from Yomi Connect or built in): titles are not recognised |
 | `connect_not_registered` | the server is not registered with Yomi Connect (yet); not with a custom URL in effect, and not while no address is set up |
+| `connect_server_too_old` | Yomi Connect refuses this server's signed calls because its API level is too old (`lastError` is `server_too_old`); update Yomi. Cleared by the next successful call |
 | `certificate_missing` | the server is registered but has no certificate for the TV API yet (not with a custom URL) |
 | `certificate_expiring` | the certificate expires within 14 days (or has expired) |
 | `transcode_dir_full` | the free space in the transcode folder is below the minimum playback needs |

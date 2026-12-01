@@ -21,7 +21,7 @@ const commands: Partial<Record<InstallKind, string>> = {
 const em = (key: string) => <em>{t(key)}</em>;
 
 /** The step for an install kind; the screen names in it are emphasised. */
-function Step(props: { install: InstallKind }): JSX.Element {
+export function Step(props: { install: InstallKind }): JSX.Element {
   const [copied, setCopied] = createSignal(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
   onCleanup(() => clearTimeout(timer));
@@ -84,6 +84,24 @@ export default function UpdateBanner(props: { update: UpdateInfo; install: Insta
               {t("update.whatsNew")}
             </a>
           </Show>
+          <a href={updateDocsUrl} target="_blank" rel="noopener noreferrer">
+            {t("update.howTo")}
+          </a>
+        </p>
+      </div>
+    </section>
+  );
+}
+
+/** Yomi Connect refuses this server: it needs a newer Yomi. */
+export function ServerTooOldNotice(props: { install: InstallKind }) {
+  return (
+    <section class="notice update-banner" aria-labelledby="server-too-old">
+      <Icon name="alert" size={18} />
+      <div class="update-body">
+        <h2 id="server-too-old">{t("update.serverTooOld")}</h2>
+        <Step install={props.install} />
+        <p class="update-links">
           <a href={updateDocsUrl} target="_blank" rel="noopener noreferrer">
             {t("update.howTo")}
           </a>

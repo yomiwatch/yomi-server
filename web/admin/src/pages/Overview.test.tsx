@@ -574,6 +574,20 @@ describe("Overview pairing card", () => {
       expect(within(banner).getByRole("link", { name: "How to update" })).toBeTruthy();
     });
 
+    it("shows the server_too_old problem with the step for this install", async () => {
+      status = {
+        ...idle,
+        ok: false,
+        problems: ["connect_server_too_old"],
+        install: "linux",
+        connect: { ...idle.connect!, lastError: "server_too_old", lastErrorDetail: "server_too_old" },
+      } as Status;
+      start();
+      const notice = await screen.findByRole("region", { name: "Yomi Connect needs a newer Yomi. Update Yomi to keep pairing and your address working." });
+      expect(within(notice).getByText("sudo yomi-server update")).toBeTruthy();
+      expect(within(notice).getByRole("link", { name: "How to update" }).getAttribute("href")).toBe("https://yomi.watch/docs/main/updating");
+    });
+
     it("no banner without an update", async () => {
       status = { ...idle, install: "docker", update: null } as Status;
       start();

@@ -17,6 +17,7 @@ import (
 	"github.com/yomiwatch/yomi-connect/client"
 	"github.com/yomiwatch/yomi-connect/protocol"
 	"github.com/yomiwatch/yomi-server/internal/auth"
+	"github.com/yomiwatch/yomi-server/internal/compat"
 	"github.com/yomiwatch/yomi-server/internal/config"
 	"github.com/yomiwatch/yomi-server/internal/events"
 )
@@ -291,6 +292,9 @@ const (
 	// ErrCodeClock: Yomi Connect refused a signed call because this
 	// server's clock is too far off (see ConnectStatus.ClockOffset).
 	ErrCodeClock = "clock_wrong"
+	// ErrCodeServerTooOld: Yomi Connect refused a signed call because this
+	// server's API level is below its minimum; Yomi needs an update.
+	ErrCodeServerTooOld = "server_too_old"
 )
 
 // clockLimit: a clock further off than this explains an invalid_signature.
@@ -389,6 +393,9 @@ func (s *Service) track(kind, code string, err error) error {
 			s.log.Warn("this server's clock is off, so Yomi Connect refuses its requests; set the time (for example with NTP)",
 				"offset", off.Round(time.Second).String())
 		}
+		if client.IsServerTooOld(err) {
+			e.code = ErrCodeServerTooOld
+		}
 		s.lastErr = e
 	case s.lastErr != nil && s.lastErr.kind == kind:
 		s.lastErr = nil
@@ -477,6 +484,7 @@ func (s *Service) current() *client.Client {
 func (s *Service) setClientLocked(id string) {
 	c := client.New(s.opt.BaseURL, s.priv, id)
 	c.Now = s.now
+	c.APILevel = compat.APILevel
 	s.id, s.cl = id, c
 }
 
@@ -544,6 +552,7 @@ func (s *Service) ensureRegistered(ctx context.Context) error {
 func (s *Service) register(ctx context.Context, priv ed25519.PrivateKey) (protocol.RegisterResponse, error) {
 	reg := client.New(s.opt.BaseURL, priv, "")
 	reg.Now = s.now
+	reg.APILevel = compat.APILevel
 	return reg.Register(ctx)
 }
 

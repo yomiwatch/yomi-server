@@ -281,6 +281,7 @@
   "overview.connectError.clock_wrong": "De klok van de server staat verkeerd",
   "overview.connectError.clock_wrong.ahead": "De klok van de server loopt {amount} voor",
   "overview.connectError.clock_wrong.behind": "De klok van de server loopt {amount} achter",
+  "overview.connectError.server_too_old": "Yomi moet bijgewerkt worden",
   "overview.connectError.vps_unsupported": "Yomi Connect ondersteunt VPS-hosting nog niet",
   "overview.connectError.other": "Yomi Connect is niet bereikbaar",
   "overview.certificateUntil": "Certificaat geldig tot {date}",
@@ -301,6 +302,7 @@
   "status.problems.no_libraries": "Nog geen bibliotheek toegevoegd",
   "status.problems.no_tmdb_key": "Geen TMDB-sleutel: titels worden niet herkend",
   "status.problems.connect_not_registered": "Niet aangemeld bij Yomi Connect",
+  "status.problems.connect_server_too_old": "Yomi Connect heeft een nieuwere Yomi nodig",
   "status.problems.certificate_missing": "Nog geen certificaat voor de tv's",
   "status.problems.certificate_expiring": "Het certificaat verloopt binnenkort",
   "status.problems.transcode_dir_full": "De map voor omzetten is bijna vol",
@@ -754,6 +756,7 @@
   "update.ui.actionBuild": "Action → Build",
   "update.compat.tv": "Vanaf {date} heeft de tv-app een nieuwere Yomi nodig. Werk daarvoor bij.",
   "update.compat.connect": "Vanaf {date} heeft Yomi Connect een nieuwere Yomi nodig. Werk daarvoor bij.",
+  "update.serverTooOld": "Yomi Connect heeft een nieuwere Yomi nodig. Werk Yomi bij om koppelen en je adres te laten werken.",
   "update.deprecatedEnv": "De instelling {old} heeft een nieuwe naam: {new}. Hernoem die in de instellingen van je container of service.",
   "settings.updateCheck": "Op updates controleren",
   "settings.updateCheckHint": "Eén keer per dag vraagt Yomi aan yomi.watch wat de nieuwste versie is. Er wordt niets over jou of je bibliotheek verstuurd."

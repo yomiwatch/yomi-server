@@ -51,7 +51,9 @@ type fakeConnect struct {
 	reach     protocol.ReachabilityResponse // answered to POST .../reachability
 	reachFail int                           // when set: that status (with reachCode) instead
 	reachCode string
-	reachPort int // port of the last reachability request
+	reachPort int    // port of the last reachability request
+	tooOld    bool   // signed requests: 426 server_too_old
+	level     string // X-Yomi-Api-Level of the last signed request
 }
 
 func (f *fakeConnect) fail(w http.ResponseWriter, status int, code, msg string) {
@@ -88,6 +90,11 @@ func (f *fakeConnect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.pub = pub
 		f.registers++
 		json.NewEncoder(w).Encode(protocol.RegisterResponse{ID: "srv1", Hostname: "srv1.yomi.direct"})
+		return
+	}
+	f.level = r.Header.Get(protocol.HeaderAPILevel)
+	if f.tooOld {
+		f.fail(w, http.StatusUpgradeRequired, protocol.CodeServerTooOld, "update Yomi")
 		return
 	}
 	auth, err := protocol.ParseAuth(r.Header.Get("Authorization"))
