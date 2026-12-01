@@ -1367,3 +1367,17 @@ func TestSchemaVersionMissingFile(t *testing.T) {
 		t.Fatalf("file was created: %v", err)
 	}
 }
+
+func TestOpenWithInfoCreated(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "yomi.db")
+	d, created, err := OpenWithInfo(path)
+	if err != nil || !created {
+		t.Fatalf("first open: created=%v err=%v", created, err)
+	}
+	d.Close()
+	d, created, err = OpenWithInfo(path)
+	if err != nil || created {
+		t.Fatalf("second open: created=%v err=%v", created, err)
+	}
+	d.Close()
+}

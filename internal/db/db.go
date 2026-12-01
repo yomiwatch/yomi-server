@@ -112,9 +112,14 @@ var schemaV16 string
 //go:embed schema_v17.sql
 var schemaV17 string
 
+// schemaV18: the one-off upgrade tasks that have run (upgrade_tasks).
+//
+//go:embed schema_v18.sql
+var schemaV18 string
+
 // migrations[i] takes the schema from version i to version i+1.
 // Append new migrations at the end; never change existing ones.
-var migrations = []string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5, schemaV6, schemaV7, schemaV8, schemaV9, schemaV10, schemaV11, schemaV12, schemaV13, schemaV14, schemaV15, schemaV16, schemaV17}
+var migrations = []string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5, schemaV6, schemaV7, schemaV8, schemaV9, schemaV10, schemaV11, schemaV12, schemaV13, schemaV14, schemaV15, schemaV16, schemaV17, schemaV18}
 
 // Open opens (and migrates) the database at path. ":memory:" gives an
 // in-memory database. The returned handle is the only writer: it has one
@@ -126,21 +131,33 @@ var migrations = []string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5, sche
 // cut can lose the last commits, never corrupt the file) and saves an
 // fsync per commit, which costs a lot on slow disks (Unraid's array).
 func Open(path string) (*sql.DB, error) {
+	d, _, err := OpenWithInfo(path)
+	return d, err
+}
+
+// OpenWithInfo is Open, and also reports whether it created the database
+// (there was no schema yet), so a new install can skip upgrade work.
+func OpenWithInfo(path string) (d *sql.DB, created bool, err error) {
 	pragmas := "_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"
 	if path != ":memory:" {
 		pragmas += "&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)"
 	}
-	d, err := sql.Open("sqlite", withParams(path, pragmas))
+	d, err = sql.Open("sqlite", withParams(path, pragmas))
 	if err != nil {
-		return nil, fmt.Errorf("open database: %w", err)
+		return nil, false, fmt.Errorf("open database: %w", err)
 	}
 	// One connection: needed for :memory: and avoids write conflicts.
 	d.SetMaxOpenConns(1)
+	var have int
+	if err := d.QueryRow(`SELECT count(*) FROM sqlite_master WHERE name = 'schema_version'`).Scan(&have); err != nil {
+		d.Close()
+		return nil, false, fmt.Errorf("open database: %w", err)
+	}
 	if err := migrate(d, path); err != nil {
 		d.Close()
-		return nil, fmt.Errorf("migrate database: %w", err)
+		return nil, false, fmt.Errorf("migrate database: %w", err)
 	}
-	return d, nil
+	return d, have == 0, nil
 }
 
 // OpenReader opens up to conns read-only connections to the database file

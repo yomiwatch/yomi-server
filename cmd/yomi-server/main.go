@@ -31,6 +31,7 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/probe"
 	"github.com/yomiwatch/yomi-server/internal/scan"
 	"github.com/yomiwatch/yomi-server/internal/tmdb"
+	"github.com/yomiwatch/yomi-server/internal/upgrade"
 )
 
 // Set at build time with -ldflags "-X main.version=... -X main.builtinTMDBKey=...".
@@ -106,7 +107,7 @@ func run(cfg config.Config, log *slog.Logger) error {
 		return fmt.Errorf("create config folder: %w", err)
 	}
 	dbPath := filepath.Join(cfg.ConfigDir, "yomi.db")
-	database, err := db.Open(dbPath) // the single writer; migrates
+	database, dbCreated, err := db.OpenWithInfo(dbPath) // the single writer; migrates
 	if err != nil {
 		return fmt.Errorf("open database: %w", err)
 	}
@@ -294,6 +295,21 @@ func run(cfg config.Config, log *slog.Logger) error {
 		}
 		log.Info("hardware", "kind", hardware.Kind, "device", hardware.Device, "h264", hardware.H264,
 			"hevc", hardware.HEVC, "tonemap", hardware.Tonemap, "speed4K", hardware.Speed4K)
+	})
+
+	// One-off work after an upgrade, in the background so it never delays
+	// the start. New tasks go in this list (name never reused); a task that
+	// fails runs again at the next start. A new database has nothing to
+	// upgrade, so it records all of them as done.
+	upgradeTasks := []upgrade.Task{}
+	bg.Go(func() {
+		if dbCreated {
+			if err := upgrade.MarkAllDone(ctx, database, upgradeTasks); err != nil {
+				log.Warn("recording upgrade tasks failed", "err", err)
+			}
+			return
+		}
+		upgrade.Run(ctx, database, upgradeTasks, log)
 	})
 
 	// Resized WebP versions of the images, in the background at the lowest
