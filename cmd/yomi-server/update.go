@@ -10,7 +10,6 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
-	"os/user"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -39,7 +38,7 @@ type updater struct {
 	arch        string
 	systemd     selfupdate.Systemd
 	healthy     func(ctx context.Context, port int) error
-	chown       func(path string) error // gives a file to the service user
+	chown       func(f *os.File, uid, gid int) error // f.Chown; a fake in tests
 	now         func() time.Time
 	sleep       func(ctx context.Context, d time.Duration) error
 	wait, poll  time.Duration
@@ -47,9 +46,6 @@ type updater struct {
 	stdout      io.Writer
 	stderr      io.Writer
 }
-
-// serviceUser owns the database (User= and Group= in the unit).
-const serviceUser = "yomi"
 
 func newUpdater(version string) *updater {
 	return &updater{
@@ -73,7 +69,7 @@ func newUpdater(version string) *updater {
 		healthy: func(_ context.Context, port int) error {
 			return healthcheck("http://127.0.0.1:" + strconv.Itoa(port))
 		},
-		chown: chownToServiceUser,
+		chown: func(f *os.File, uid, gid int) error { return f.Chown(uid, gid) },
 		now:   time.Now,
 		sleep: func(ctx context.Context, d time.Duration) error {
 			t := time.NewTimer(d)
@@ -91,27 +87,6 @@ func newUpdater(version string) *updater {
 		stdout: os.Stdout,
 		stderr: os.Stderr,
 	}
-}
-
-// chownToServiceUser gives p to yomi:yomi.
-func chownToServiceUser(p string) error {
-	u, err := user.Lookup(serviceUser)
-	if err != nil {
-		return err
-	}
-	g, err := user.LookupGroup(serviceUser)
-	if err != nil {
-		return err
-	}
-	uid, err := strconv.Atoi(u.Uid)
-	if err != nil {
-		return err
-	}
-	gid, err := strconv.Atoi(g.Gid)
-	if err != nil {
-		return err
-	}
-	return os.Chown(p, uid, gid)
 }
 
 // Exit codes: 0 done (updated, up to date, or still starting); 1 the
@@ -204,12 +179,9 @@ func (u *updater) run(ctx context.Context, args []string) int {
 		return fail("Invalid configuration: %v", err)
 	}
 
-	// 1. Only the Linux binary under systemd, only as root.
+	// 1. Only the Linux binary under systemd; root, except for --check.
 	if cfg.Install != config.InstallLinux {
 		return fail("yomi-server update only updates the Linux binary. %s", otherInstall[cfg.Install])
-	}
-	if !u.isRoot() {
-		return fail("yomi-server update must run as root: sudo yomi-server update")
 	}
 	if _, err := updates.Compare(u.version, u.version); err != nil {
 		return fail("This is a development build (%s); yomi-server update only updates a release.", u.version)
@@ -254,21 +226,19 @@ func (u *updater) run(ctx context.Context, args []string) int {
 		fmt.Fprintf(u.stdout, "Yomi %s is up to date (newer than the published %s).\n", u.version, target)
 		return exitOK
 	}
+	if !u.isRoot() {
+		return fail("yomi-server update must run as root: sudo yomi-server update")
+	}
 	if len(u.keys) == 0 {
 		return fail("%v. Install the new version by hand (see the README, \"Installing the Linux binary\").", selfupdate.ErrNoKeys)
 	}
 
-	// 3. Download and check, next to the binary (same file system, so the
-	// new one can be renamed into place).
+	// 3. Download and check (in memory; the new binary is written next to
+	// the old one only when it is installed).
 	bin, err := u.executable()
 	if err != nil {
 		return fail("Cannot find the installed binary: %v", err)
 	}
-	tmp, err := os.MkdirTemp(filepath.Dir(bin), ".yomi-update-")
-	if err != nil {
-		return fail("Cannot create a temporary folder next to %s: %v", bin, err)
-	}
-	defer os.RemoveAll(tmp)
 	fmt.Fprintf(u.stdout, "Downloading Yomi %s ...\n", target)
 	rel, err := u.download(ctx, target)
 	if err != nil {
@@ -279,7 +249,11 @@ func (u *updater) run(ctx context.Context, args []string) int {
 	dbPath := filepath.Join(cfg.ConfigDir, "yomi.db")
 	backups := filepath.Join(cfg.ConfigDir, "backups")
 	schemaBefore := 0 // 0: no database yet
-	if _, err := os.Stat(dbPath); err == nil {
+	var owner [2]int  // uid, gid of the database: a restored one gets the same
+	if _, err := os.Lstat(dbPath); err == nil {
+		if owner[0], owner[1], err = selfupdate.Owner(dbPath); err != nil {
+			return fail("Cannot use the database %s: %v. Nothing was changed.", dbPath, err)
+		}
 		if schemaBefore, err = db.SchemaVersion(dbPath); err != nil {
 			return fail("Cannot read the database %s: %v. Nothing was changed.", dbPath, err)
 		}
@@ -295,6 +269,12 @@ func (u *updater) run(ctx context.Context, args []string) int {
 		backup := db.BackupFor(backups, rel.Schema)
 		if backup == "" {
 			return fail("Yomi %s cannot open this database (it was upgraded by a newer Yomi), and there is no backup in %s it can open. Nothing was changed.", target, backups)
+		}
+		if err := selfupdate.RegularFile(backup); err != nil {
+			return fail("Cannot use the backup: %v. Nothing was changed.", err)
+		}
+		if v, err := db.SchemaVersion(backup); err != nil || v <= 0 || v > rel.Schema {
+			return fail("The backup %s does not hold a database Yomi %s can open (schema %d, error %v). Nothing was changed.", backup, target, v, err)
 		}
 		if !*restore {
 			return fail("Yomi %s cannot open this database: it was upgraded by a newer Yomi.\n"+
@@ -315,7 +295,7 @@ func (u *updater) run(ctx context.Context, args []string) int {
 	}
 
 	// 5. Install and restart.
-	return u.install(ctx, cfg, bin, target, rel, schemaBefore, restoreFrom)
+	return u.install(ctx, cfg, bin, target, rel, schemaBefore, owner, restoreFrom)
 }
 
 func (u *updater) fetchVersions(ctx context.Context, url string) (updates.Versions, error) {
@@ -379,8 +359,12 @@ func (u *updater) download(ctx context.Context, v string) (selfupdate.Release, e
 }
 
 // install does steps 5 and 6: put the release in place, restart, wait, and
-// roll everything back when the new version fails.
-func (u *updater) install(ctx context.Context, cfg config.Config, bin, target string, rel selfupdate.Release, schemaBefore int, restoreFrom string) int {
+// roll everything back when the new version fails. From the first change
+// on disk, systemctl runs without the caller's cancellation: Ctrl-C or
+// SIGTERM must not leave a half-done update or rollback behind. Only the
+// wait for a healthy start can be interrupted.
+func (u *updater) install(ctx context.Context, cfg config.Config, bin, target string, rel selfupdate.Release, schemaBefore int, owner [2]int, restoreFrom string) int {
+	sctx := context.WithoutCancel(ctx)
 	out := func(format string, a ...any) { fmt.Fprintf(u.stdout, format+"\n", a...) }
 	errOut := func(format string, a ...any) { fmt.Fprintf(u.stderr, format+"\n", a...) }
 	dbPath := filepath.Join(cfg.ConfigDir, "yomi.db")
@@ -393,7 +377,6 @@ func (u *updater) install(ctx context.Context, cfg config.Config, bin, target st
 	}
 
 	var (
-		stopped     bool   // the service was stopped by us
 		binDone     bool   // the new binary is in place
 		unitChanged bool   // the unit was replaced
 		aside       string // where the database before a restore went
@@ -401,10 +384,12 @@ func (u *updater) install(ctx context.Context, cfg config.Config, bin, target st
 	// undo puts back what was changed so far and starts the old version.
 	undo := func(why string) int {
 		errOut("Yomi %s did not start: %s. Putting Yomi %s back.", target, why, u.version)
-		if err := u.systemd.Stop(ctx); err != nil {
-			errOut("Stopping the service failed: %v", err)
-		}
 		ok := true
+		stopped := true
+		if err := u.systemd.Stop(sctx); err != nil {
+			errOut("Stopping the service failed: %v", err)
+			stopped, ok = false, false
+		}
 		if binDone {
 			if err := selfupdate.RestoreBinary(bin); err != nil {
 				errOut("%v", err)
@@ -415,11 +400,16 @@ func (u *updater) install(ctx context.Context, cfg config.Config, bin, target st
 			if err := selfupdate.RestoreUnit(u.unitPath); err != nil {
 				errOut("%v", err)
 				ok = false
-			} else if err := u.systemd.DaemonReload(ctx); err != nil {
+			} else if err := u.systemd.DaemonReload(sctx); err != nil {
 				errOut("%v", err)
 			}
 		}
+		// The database is only touched while the service is stopped: a
+		// running (perhaps migrating) server would write into a file that
+		// is replaced under it.
 		switch {
+		case aside != "" && !stopped:
+			errOut("Rollback: database not put back, because the service did not stop. The database from before the restore is %s; put it back as %s with: sudo systemctl stop yomi-server", aside, dbPath)
 		case aside != "":
 			if err := selfupdate.MoveDB(aside, dbPath); err != nil {
 				errOut("Putting the database back failed: %v. It is at %s.", err, aside)
@@ -428,19 +418,29 @@ func (u *updater) install(ctx context.Context, cfg config.Config, bin, target st
 				out("Put the database from before the restore back.")
 			}
 		case schemaBefore > 0:
-			if b := u.newBackup(backups, had, schemaBefore); b != "" {
-				if err := selfupdate.RestoreDB(b, dbPath, u.chown); err != nil {
-					errOut("Restoring the backup %s failed: %v", b, err)
+			b := u.newBackup(backups, had, schemaBefore)
+			now, verr := db.SchemaVersion(dbPath)
+			switch {
+			case b == "" && verr == nil && now == schemaBefore:
+				// Not migrated: nothing to restore.
+			case b == "":
+				errOut("Rollback: database not restored. Yomi %s may have changed it, and %s holds no backup from before the update. Yomi %s may refuse to start; see the docs, Updating, \"Restoring a backup\", for the backups in %s.", target, backups, u.version, backups)
+				ok = false
+			case !stopped:
+				errOut("Rollback: database not restored, because the service did not stop. Restore the backup %s by hand: stop the service, copy it over %s, remove %s-wal and %s-shm.", b, dbPath, dbPath, dbPath)
+			default:
+				if err := selfupdate.RestoreDB(b, dbPath, owner[0], owner[1], u.chown); err != nil {
+					errOut("Rollback: database not restored: %v. Restore the backup %s by hand.", err, b)
 					ok = false
 				} else {
 					out("Restored the database backup %s made before Yomi %s changed it.", b, target)
 				}
 			}
 		}
-		if err := u.systemd.Restart(ctx); err != nil {
+		if err := u.systemd.Restart(sctx); err != nil {
 			errOut("Starting Yomi %s again failed: %v", u.version, err)
 			ok = false
-		} else if ok {
+		} else {
 			res, _ := u.waiter(cfg.Port).Wait(ctx)
 			if res == selfupdate.Healthy {
 				out("Yomi %s is running again.", u.version)
@@ -456,16 +456,15 @@ func (u *updater) install(ctx context.Context, cfg config.Config, bin, target st
 	}
 
 	if restoreFrom != "" {
-		if err := u.systemd.Stop(ctx); err != nil {
+		if err := u.systemd.Stop(sctx); err != nil {
 			errOut("Stopping the service failed: %v. Nothing was changed.", err)
 			return exitRefused
 		}
-		stopped = true
 	}
 	if err := selfupdate.InstallBinary(bin, rel.Binary); err != nil {
 		errOut("%v", err)
-		if stopped {
-			u.systemd.Restart(ctx)
+		if restoreFrom != "" {
+			u.systemd.Restart(sctx)
 		}
 		errOut("Nothing was changed.")
 		return exitRefused
@@ -478,7 +477,7 @@ func (u *updater) install(ctx context.Context, cfg config.Config, bin, target st
 	unitChanged = changed
 	if unitChanged {
 		out("Updated %s (the old one is %s.previous).", u.unitPath, u.unitPath)
-		if err := u.systemd.DaemonReload(ctx); err != nil {
+		if err := u.systemd.DaemonReload(sctx); err != nil {
 			return undo(err.Error())
 		}
 	}
@@ -488,7 +487,7 @@ func (u *updater) install(ctx context.Context, cfg config.Config, bin, target st
 			return undo(err.Error()) // MoveDB left the database where it was
 		}
 		aside = keep
-		if err := selfupdate.RestoreDB(restoreFrom, dbPath, u.chown); err != nil {
+		if err := selfupdate.RestoreDB(restoreFrom, dbPath, owner[0], owner[1], u.chown); err != nil {
 			return undo(err.Error())
 		}
 		out("Restored %s; the database it replaced is kept as %s.", restoreFrom, aside)
@@ -496,7 +495,7 @@ func (u *updater) install(ctx context.Context, cfg config.Config, bin, target st
 
 	// 6. Restart and wait.
 	out("Starting Yomi %s (a database upgrade can take a few minutes) ...", target)
-	if err := u.systemd.Restart(ctx); err != nil {
+	if err := u.systemd.Restart(sctx); err != nil {
 		return undo(err.Error())
 	}
 	res, why := u.waiter(cfg.Port).Wait(ctx)
@@ -505,7 +504,11 @@ func (u *updater) install(ctx context.Context, cfg config.Config, bin, target st
 		out("Yomi %s is running. The previous binary is kept as %s.previous.", target, bin)
 		return exitOK
 	case selfupdate.Starting:
-		out("Yomi %s is still starting after %v; it is left running. Check it with: systemctl status yomi-server", target, u.wait)
+		if ctx.Err() != nil {
+			out("Stopped waiting. Yomi %s is installed and left as it is; check it with: systemctl status yomi-server", target)
+		} else {
+			out("Yomi %s is still starting after %v; it is left running. Check it with: systemctl status yomi-server", target, u.wait)
+		}
 		return exitOK
 	default:
 		return undo(why)
@@ -519,6 +522,10 @@ func (u *updater) newBackup(dir string, had map[string]bool, schema int) string 
 	all := db.Backups(dir)
 	for i := len(all) - 1; i >= 0; i-- {
 		if had[all[i]] {
+			continue
+		}
+		if err := selfupdate.RegularFile(all[i]); err != nil {
+			fmt.Fprintf(u.stderr, "Skipping backup: %v.\n", err)
 			continue
 		}
 		if v, err := db.SchemaVersion(all[i]); err == nil && v == schema {

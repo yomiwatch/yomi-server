@@ -4,6 +4,8 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -48,5 +50,45 @@ func TestReadTarball(t *testing.T) {
 	}
 	if _, err := ReadTarball([]byte("not gzip"), dir); err == nil {
 		t.Fatal("not a tarball: want an error")
+	}
+}
+
+func TestRestoreDB(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "yomi.db")
+	backup := filepath.Join(dir, "backup.db")
+	os.WriteFile(dbPath, []byte("migrated"), 0o644)
+	os.WriteFile(dbPath+"-wal", []byte("wal"), 0o644)
+	os.WriteFile(backup, []byte("backup"), 0o644)
+	var got []any
+	chown := func(f *os.File, uid, gid int) error {
+		got = append(got, f.Name(), uid, gid)
+		return nil
+	}
+
+	// A symlink (the service user owns the folder) is never followed.
+	link := filepath.Join(dir, "link.db")
+	os.Symlink(backup, link)
+	if err := RestoreDB(link, dbPath, 7, 8, chown); err == nil {
+		t.Fatal("RestoreDB from a symlink: want an error")
+	}
+	if b, _ := os.ReadFile(dbPath); string(b) != "migrated" || got != nil {
+		t.Fatalf("database %q, chown %v after a refused restore", b, got)
+	}
+
+	if err := RestoreDB(backup, dbPath, 7, 8, chown); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(dbPath); string(b) != "backup" {
+		t.Errorf("database = %q, want the backup", b)
+	}
+	if fi, _ := os.Lstat(dbPath); fi.Mode().Perm() != 0o600 {
+		t.Errorf("mode %v, want 0600", fi.Mode().Perm())
+	}
+	if _, err := os.Lstat(dbPath + "-wal"); err == nil {
+		t.Error("stale -wal left")
+	}
+	if len(got) != 3 || got[0] != dbPath+".restore-tmp" || got[1] != 7 || got[2] != 8 {
+		t.Errorf("chown %v, want the temporary file by descriptor, 7, 8", got)
 	}
 }

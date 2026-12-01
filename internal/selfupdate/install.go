@@ -237,23 +237,92 @@ func RestoreUnit(p string) error {
 // dbSidecars are the files SQLite keeps next to a WAL-mode database.
 var dbSidecars = []string{"-wal", "-shm"}
 
-// RestoreDB replaces the database at dbPath with a copy of backup, owned
-// through chown (the service user) with mode 0600. Stale -wal and -shm
-// files of the replaced database are removed first: SQLite would otherwise
-// apply them to the restored file. The service must be stopped.
-func RestoreDB(backup, dbPath string, chown func(string) error) error {
-	data, err := os.ReadFile(backup)
+// RegularFile reports an error unless p itself (not a symlink's target)
+// is a regular file. The config folder belongs to the service user, who
+// could put a symlink there to make root read or write another file.
+func RegularFile(p string) error {
+	fi, err := os.Lstat(p)
+	if err != nil {
+		return err
+	}
+	if !fi.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file", p)
+	}
+	return nil
+}
+
+// openRegular opens p for reading only when p is a regular file and not a
+// symlink; the open file is checked to be the one that was looked at.
+func openRegular(p string) (*os.File, error) {
+	lfi, err := os.Lstat(p)
+	if err != nil {
+		return nil, err
+	}
+	if !lfi.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", p)
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		return nil, err
+	}
+	fi, err := f.Stat()
+	if err != nil || !os.SameFile(lfi, fi) {
+		f.Close()
+		return nil, fmt.Errorf("%s changed while it was opened", p)
+	}
+	return f, nil
+}
+
+// Owner returns the uid and gid of p itself, which must be a regular file.
+func Owner(p string) (uid, gid int, err error) {
+	fi, err := os.Lstat(p)
+	if err != nil {
+		return 0, 0, err
+	}
+	if !fi.Mode().IsRegular() {
+		return 0, 0, fmt.Errorf("%s is not a regular file", p)
+	}
+	return fileOwner(fi)
+}
+
+// RestoreDB replaces the database at dbPath with a copy of backup (a
+// regular file, never followed through a symlink), mode 0600 and given to
+// uid:gid through the open file (chown, by descriptor, so no path is
+// followed) before it is renamed into place. Stale -wal and -shm files of
+// the replaced database are removed first: SQLite would otherwise apply
+// them to the restored file. The service must be stopped.
+func RestoreDB(backup, dbPath string, uid, gid int, chown func(f *os.File, uid, gid int) error) error {
+	src, err := openRegular(backup)
 	if err != nil {
 		return fmt.Errorf("read backup: %w", err)
 	}
+	defer src.Close()
 	tmp := dbPath + ".restore-tmp"
-	os.Remove(tmp)
-	if err := writeFileSync(tmp, data, 0o600); err != nil {
+	os.Remove(tmp) // removes a symlink itself, never its target
+	dst, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
 		return fmt.Errorf("copy backup: %w", err)
 	}
-	if err := chown(tmp); err != nil {
+	fail := func(what string, err error) error {
+		dst.Close()
 		os.Remove(tmp)
-		return fmt.Errorf("give the restored database to the service user: %w", err)
+		return fmt.Errorf("%s: %w", what, err)
+	}
+	if _, err := io.Copy(dst, src); err != nil {
+		return fail("copy backup", err)
+	}
+	if err := dst.Chmod(0o600); err != nil {
+		return fail("copy backup", err)
+	}
+	if err := chown(dst, uid, gid); err != nil {
+		return fail("give the restored database to the service user", err)
+	}
+	if err := dst.Sync(); err != nil {
+		return fail("copy backup", err)
+	}
+	if err := dst.Close(); err != nil {
+		os.Remove(tmp)
+		return fmt.Errorf("copy backup: %w", err)
 	}
 	for _, s := range dbSidecars {
 		if err := os.Remove(dbPath + s); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -329,7 +398,9 @@ func (w Waiter) Wait(ctx context.Context) (Outcome, string) {
 		if err := w.Healthy(ctx); err == nil {
 			return Healthy, ""
 		}
-		active, n, err := w.Systemd.State(ctx)
+		// systemctl show must still answer after Ctrl-C, so a failed start
+		// is seen and rolled back.
+		active, n, err := w.Systemd.State(context.WithoutCancel(ctx))
 		if err == nil {
 			switch {
 			case active == "failed" || active == "inactive":

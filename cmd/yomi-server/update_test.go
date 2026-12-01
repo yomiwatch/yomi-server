@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -34,7 +35,12 @@ type fakeSystemd struct {
 	onRestart func(n int) error
 	restarts  int
 	state     func() (string, int, error)
+	stopErr   error
 }
+
+// errCancelled is what systemctl run through exec.CommandContext gives
+// on a cancelled context: the fake fails every call the same way.
+var errCancelled = errors.New("context cancelled before systemctl ran")
 
 func (f *fakeSystemd) record(c string) {
 	f.mu.Lock()
@@ -42,7 +48,11 @@ func (f *fakeSystemd) record(c string) {
 	f.mu.Unlock()
 }
 
-func (f *fakeSystemd) Restart(context.Context) error {
+func (f *fakeSystemd) Restart(ctx context.Context) error {
+	if ctx.Err() != nil {
+		f.record("restart-cancelled")
+		return errCancelled
+	}
 	f.record("restart")
 	f.restarts++
 	if f.onRestart != nil {
@@ -51,10 +61,32 @@ func (f *fakeSystemd) Restart(context.Context) error {
 	return nil
 }
 
-func (f *fakeSystemd) Stop(context.Context) error         { f.record("stop"); return nil }
-func (f *fakeSystemd) DaemonReload(context.Context) error { f.record("daemon-reload"); return nil }
+func (f *fakeSystemd) Stop(ctx context.Context) error {
+	if ctx.Err() != nil {
+		f.record("stop-cancelled")
+		return errCancelled
+	}
+	if f.stopErr != nil {
+		f.record("stop-failed")
+		return f.stopErr
+	}
+	f.record("stop")
+	return nil
+}
 
-func (f *fakeSystemd) State(context.Context) (string, int, error) {
+func (f *fakeSystemd) DaemonReload(ctx context.Context) error {
+	if ctx.Err() != nil {
+		f.record("daemon-reload-cancelled")
+		return errCancelled
+	}
+	f.record("daemon-reload")
+	return nil
+}
+
+func (f *fakeSystemd) State(ctx context.Context) (string, int, error) {
+	if ctx.Err() != nil {
+		return "", 0, errCancelled
+	}
 	if f.state != nil {
 		return f.state()
 	}
@@ -123,6 +155,7 @@ type updateTest struct {
 	stderr   bytes.Buffer
 	env      map[string]string
 	chowned  []string
+	owner    [2]int // uid, gid of the last chown
 	clock    time.Time
 	healthy  func() error
 }
@@ -214,7 +247,11 @@ func newUpdateTest(t *testing.T, current string) *updateTest {
 			}
 			return nil
 		},
-		chown: func(p string) error { ut.chowned = append(ut.chowned, p); return nil },
+		chown: func(f *os.File, uid, gid int) error {
+			ut.chowned = append(ut.chowned, f.Name())
+			ut.owner = [2]int{uid, gid}
+			return nil
+		},
 		now:   func() time.Time { return ut.clock },
 		sleep: func(_ context.Context, d time.Duration) error { ut.clock = ut.clock.Add(d); return nil },
 		wait:  10 * time.Minute,
@@ -232,9 +269,14 @@ func (ut *updateTest) addRelease(v string, files map[string][]byte) {
 
 func (ut *updateTest) run(args ...string) int {
 	ut.t.Helper()
+	return ut.runCtx(context.Background(), args...)
+}
+
+func (ut *updateTest) runCtx(ctx context.Context, args ...string) int {
+	ut.t.Helper()
 	ut.stdout.Reset()
 	ut.stderr.Reset()
-	code := ut.u.run(context.Background(), args)
+	code := ut.u.run(ctx, args)
 	ut.t.Logf("update %v: exit %d\nstdout: %s\nstderr: %s", args, code, ut.stdout.String(), ut.stderr.String())
 	return code
 }
@@ -468,6 +510,35 @@ func makeDB(t *testing.T, path string) {
 	d.Close()
 }
 
+// makeDBAt creates a database at path whose schema version is schema.
+func makeDBAt(t *testing.T, path string, schema int, marker string) {
+	t.Helper()
+	d, err := db.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`INSERT INTO settings (key, value) VALUES ('marker', ?)`, marker); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`UPDATE schema_version SET version = ?`, schema); err != nil {
+		t.Fatal(err)
+	}
+	d.Close()
+	os.Remove(path + "-wal")
+	os.Remove(path + "-shm")
+}
+
+// fileOwner returns the uid and gid of p.
+func fileOwner(t *testing.T, p string) [2]int {
+	t.Helper()
+	fi, err := os.Lstat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := fi.Sys().(*syscall.Stat_t)
+	return [2]int{int(st.Uid), int(st.Gid)}
+}
+
 func copyFile(t *testing.T, from, to string) {
 	t.Helper()
 	if err := os.WriteFile(to, mustRead(t, from), 0o600); err != nil {
@@ -480,6 +551,7 @@ func TestUpdateRollsBackAndRestoresBackup(t *testing.T) {
 	ut.versions = stable110
 	ut.addRelease("1.1.0", map[string][]byte{"yomi-server": newBinary, "yomi-server.service": newUnit, "SCHEMA_VERSION": []byte("99\n")})
 	makeDB(t, ut.dbPath())
+	owner := fileOwner(t, ut.dbPath())
 	latest := db.LatestVersion()
 	// An older backup that must not be chosen.
 	older := filepath.Join(ut.backups(), fmt.Sprintf("yomi-v%d-20261101T000000Z.db", latest-1))
@@ -534,8 +606,8 @@ func TestUpdateRollsBackAndRestoresBackup(t *testing.T) {
 			t.Errorf("stale yomi.db%s still there (err %v)", s, err)
 		}
 	}
-	if len(ut.chowned) == 0 {
-		t.Error("restored database not given to the service user")
+	if len(ut.chowned) == 0 || ut.owner != owner {
+		t.Errorf("restored database chowned %v to %v, want the owner %v of the replaced database", ut.chowned, ut.owner, owner)
 	}
 	if _, err := os.Stat(backup); err != nil {
 		t.Errorf("backup itself removed: %v", err)
@@ -615,9 +687,9 @@ func TestUpdateOlderNeedsRestoreBackup(t *testing.T) {
 		latest := db.LatestVersion()
 		ut.addRelease("1.0.0", map[string][]byte{"yomi-server": newBinary, "SCHEMA_VERSION": []byte(strconv.Itoa(latest-1) + "\n")})
 		match := filepath.Join(ut.backups(), fmt.Sprintf("yomi-v%d-20261120T100000Z.db", latest-1))
-		os.WriteFile(match, []byte("backup from before 1.1.0"), 0o600)
+		makeDBAt(t, match, latest-1, "backup from before 1.1.0")
 		// Newer, but from the current schema: 1.0.0 cannot open it.
-		os.WriteFile(filepath.Join(ut.backups(), fmt.Sprintf("yomi-v%d-20261125T100000Z.db", latest)), []byte("too new"), 0o600)
+		makeDBAt(t, filepath.Join(ut.backups(), fmt.Sprintf("yomi-v%d-20261125T100000Z.db", latest)), latest, "too new")
 		return ut, match
 	}
 
@@ -744,4 +816,162 @@ func TestReadEnvFile(t *testing.T) {
 	if env, err := readEnvFile(filepath.Join(t.TempDir(), "missing")); err != nil || len(env) != 0 {
 		t.Errorf("missing file: %v, %v; want empty, nil", env, err)
 	}
+}
+
+func TestUpdateRestoreRefusesBadBackup(t *testing.T) {
+	cases := map[string]func(t *testing.T, match string){
+		// The config folder belongs to the service user: a symlink there
+		// must not make root copy another file.
+		"symlink": func(t *testing.T, match string) {
+			target := filepath.Join(t.TempDir(), "elsewhere.db")
+			makeDBAt(t, target, db.LatestVersion()-1, "elsewhere")
+			os.Remove(match)
+			if err := os.Symlink(target, match); err != nil {
+				t.Fatal(err)
+			}
+		},
+		// Named v<latest-1> but holding the current schema.
+		"schema too new": func(t *testing.T, match string) {
+			os.Remove(match)
+			makeDBAt(t, match, db.LatestVersion(), "lies about its version")
+		},
+	}
+	for name, spoil := range cases {
+		t.Run(name, func(t *testing.T) {
+			ut := newUpdateTest(t, "1.1.0")
+			ut.versions = stable110
+			makeDB(t, ut.dbPath())
+			latest := db.LatestVersion()
+			ut.addRelease("1.0.0", map[string][]byte{"yomi-server": newBinary, "SCHEMA_VERSION": []byte(strconv.Itoa(latest - 1))})
+			match := filepath.Join(ut.backups(), fmt.Sprintf("yomi-v%d-20261120T100000Z.db", latest-1))
+			makeDBAt(t, match, latest-1, "backup")
+			spoil(t, match)
+			before := mustRead(t, ut.dbPath())
+			if code := ut.run("--version", "1.0.0", "--restore-backup", "--yes"); code != 2 {
+				t.Fatalf("exit %d, want 2", code)
+			}
+			ut.assertUnchanged()
+			if !bytes.Equal(mustRead(t, ut.dbPath()), before) {
+				t.Error("database changed")
+			}
+		})
+	}
+}
+
+// failingUpdate sets up an update to 1.1.0 whose start migrates the
+// database (after writing backup, unless backup is "") and fails.
+func failingUpdate(t *testing.T, backup func(ut *updateTest) string) (*updateTest, *string) {
+	ut := newUpdateTest(t, "1.0.0")
+	ut.versions = stable110
+	ut.addRelease("1.1.0", map[string][]byte{"yomi-server": newBinary})
+	makeDB(t, ut.dbPath())
+	var made string
+	ut.sd.onRestart = func(n int) error {
+		if n == 1 {
+			if backup != nil {
+				made = backup(ut)
+			}
+			os.WriteFile(ut.dbPath(), []byte("migrated by the new version"), 0o600)
+		}
+		return nil
+	}
+	ut.sd.state = func() (string, int, error) {
+		if ut.sd.restarts == 1 {
+			return "failed", 0, nil
+		}
+		return "active", 0, nil
+	}
+	ut.healthy = func() error {
+		if ut.sd.restarts >= 2 {
+			return nil
+		}
+		return errors.New("refused")
+	}
+	return ut, &made
+}
+
+func goodBackup(ut *updateTest) string {
+	b := filepath.Join(ut.backups(), fmt.Sprintf("yomi-v%d-20261201T100000Z.db", db.LatestVersion()))
+	copyFile(ut.t, ut.dbPath(), b)
+	return b
+}
+
+func TestUpdateRollbackStopFails(t *testing.T) {
+	ut, backup := failingUpdate(t, goodBackup)
+	ut.sd.stopErr = errors.New("systemctl stop: timeout")
+	if code := ut.run(); code != 1 {
+		t.Fatalf("exit %d, want 1", code)
+	}
+	if got := mustRead(t, ut.dbPath()); string(got) != "migrated by the new version" {
+		t.Error("database replaced although the service may still be running")
+	}
+	if len(ut.chowned) != 0 {
+		t.Errorf("chown %v, want none", ut.chowned)
+	}
+	if out := ut.output(); !strings.Contains(out, "database not restored") || !strings.Contains(out, *backup) {
+		t.Errorf("output %q should say the database was not restored and name %s", out, *backup)
+	}
+}
+
+func TestUpdateRollbackAfterCancel(t *testing.T) {
+	// Ctrl-C (or SIGTERM) while the new version starts: the rollback must
+	// still stop the service and work.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ut, backup := failingUpdate(t, func(ut *updateTest) string {
+		cancel()
+		return goodBackup(ut)
+	})
+	if code := ut.runCtx(ctx); code != 1 {
+		t.Fatalf("exit %d, want 1", code)
+	}
+	if got, want := ut.sd.Calls(), "restart,stop,restart"; got != want {
+		t.Errorf("systemd calls %q, want %q", got, want)
+	}
+	if got := mustRead(t, ut.bin); !bytes.Equal(got, oldBinary) {
+		t.Errorf("binary = %q, want the old one back", got)
+	}
+	if !bytes.Equal(mustRead(t, ut.dbPath()), mustRead(t, *backup)) {
+		t.Error("database is not the backup")
+	}
+}
+
+func TestUpdateRollbackWithoutBackup(t *testing.T) {
+	cases := map[string]func(ut *updateTest) string{
+		"none": nil,
+		"symlink": func(ut *updateTest) string {
+			target := filepath.Join(ut.t.TempDir(), "elsewhere.db")
+			copyFile(ut.t, ut.dbPath(), target)
+			b := filepath.Join(ut.backups(), fmt.Sprintf("yomi-v%d-20261201T100000Z.db", db.LatestVersion()))
+			os.Symlink(target, b)
+			return b
+		},
+	}
+	for name, backup := range cases {
+		t.Run(name, func(t *testing.T) {
+			ut, _ := failingUpdate(t, backup)
+			if code := ut.run(); code != 1 {
+				t.Fatalf("exit %d, want 1", code)
+			}
+			if got := mustRead(t, ut.dbPath()); string(got) != "migrated by the new version" {
+				t.Errorf("database = %q, want it left alone", got)
+			}
+			if len(ut.chowned) != 0 {
+				t.Errorf("chown %v, want none", ut.chowned)
+			}
+			if out := ut.output(); !strings.Contains(out, "database not restored") || !strings.Contains(out, ut.backups()) {
+				t.Errorf("output %q should say the database was not restored and point at %s", out, ut.backups())
+			}
+		})
+	}
+}
+
+func TestUpdateCheckWithoutRoot(t *testing.T) {
+	ut := newUpdateTest(t, "1.0.0")
+	ut.versions = stable110
+	ut.u.isRoot = func() bool { return false }
+	if code := ut.run("--check"); code != 0 {
+		t.Fatalf("--check as a normal user: exit %d, want 0", code)
+	}
+	ut.assertUnchanged()
 }

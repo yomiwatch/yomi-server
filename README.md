@@ -219,8 +219,8 @@ binary (and unit) back, restores the database backup that the new version made b
 the database, and starts the old version again. Still starting after 10 minutes: it says so and
 leaves it running.
 
-- `sudo yomi-server update --check`: only says whether a newer version exists (exit code 0: yes,
-  1: no, 2: error), for scripts and cron.
+- `yomi-server update --check`: only says whether a newer version exists (exit code 0: yes,
+  1: no, 2: error), for scripts and cron; it needs no root.
 - `sudo yomi-server update --version 0.3.1`: installs that version, also an older one to go back.
   When the older version cannot open the database (a newer Yomi upgraded it), it stops and names
   the backup from `<YOMI_CONFIG_DIR>/backups/` that the older version can open;

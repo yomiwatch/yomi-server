@@ -307,8 +307,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        # The SHA256SUMS on the release is not trusted as it is: it is
+        # computed again from the attached tarballs and must match byte for
+        # byte before it is signed. tools/releasesign only uses the standard
+        # library, so it builds without ../yomi-connect (go.mod's replace)
+        # and needs no CONNECT_REPO_TOKEN here.
         run: |
-          mkdir dist
-          gh release download "$TAG" --pattern SHA256SUMS --dir dist --repo "$GITHUB_REPOSITORY"
+          mkdir dist && cd dist
+          gh release download "$TAG" --pattern 'SHA256SUMS' --pattern '*.tar.gz' --repo "$GITHUB_REPOSITORY"
+          sha256sum -- *.tar.gz > SHA256SUMS.expected
+          if ! cmp -s SHA256SUMS SHA256SUMS.expected; then
+            echo "::error::SHA256SUMS on the release does not match the attached tarballs"
+            diff SHA256SUMS SHA256SUMS.expected || true
+            exit 1
+          fi
+          cd ..
           go run ./tools/releasesign -sign dist/SHA256SUMS
           gh release upload "$TAG" dist/SHA256SUMS.sig --clobber --repo "$GITHUB_REPOSITORY"
