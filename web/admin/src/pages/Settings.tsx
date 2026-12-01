@@ -514,7 +514,6 @@ export default function Settings() {
                 />
                 {/* Not a server setting: applies at once, in this browser (outside Save and the save bar). */}
                 <Select
-                  class="field-narrow"
                   label={t("language.label")}
                   hint={t("language.hint")}
                   value={lang()}
