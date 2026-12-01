@@ -1239,9 +1239,7 @@ func TestOpenRefusesNewerSchema(t *testing.T) {
 	}
 	d.Close()
 	dir := filepath.Join(filepath.Dir(path), "backups")
-	os.MkdirAll(dir, 0o755)
-	os.WriteFile(filepath.Join(dir, "yomi-v1-20240101T000000Z.db"), []byte("x"), 0o644)
-	os.WriteFile(filepath.Join(dir, "yomi-v2-20240201T000000Z.db"), []byte("x"), 0o644)
+	writeBackups(t, dir, "yomi-v1-20240101T000000Z.db", "yomi-v2-20240201T000000Z.db")
 	_, err := Open(path)
 	var nse *NewerSchemaError
 	if !errors.As(err, &nse) {
@@ -1271,5 +1269,101 @@ func TestMigrateBackupNameUsesPinnedClock(t *testing.T) {
 	want := fmt.Sprintf("yomi-v%d-20260102T030405Z.db", len(migrations)-1)
 	if names := backupNames(t, path); len(names) != 1 || names[0] != want {
 		t.Fatalf("backups = %v, want %s", names, want)
+	}
+}
+
+// writeBackups creates dir and the named dummy backup files in it.
+func writeBackups(t *testing.T, dir string, names ...string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range names {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestMigrateKeepsNewBackupWithClockBehind(t *testing.T) {
+	path := oldDB(t)
+	dir := filepath.Join(filepath.Dir(path), "backups")
+	writeBackups(t, dir, "yomi-v1-20260101T000000Z.db", "yomi-v2-20260102T000000Z.db", "yomi-v3-20260103T000000Z.db")
+	saved := now
+	now = func() time.Time { return time.Unix(0, 0) }
+	t.Cleanup(func() { now = saved })
+	d, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Close()
+	want := fmt.Sprintf("yomi-v%d-19700101T000000Z.db", len(migrations)-1)
+	names := backupNames(t, path)
+	found := false
+	for _, n := range names {
+		found = found || n == want
+	}
+	if !found || len(names) != 3 {
+		t.Fatalf("backups = %v, want 3 including %s", names, want)
+	}
+}
+
+func TestBackupFor(t *testing.T) {
+	dir := t.TempDir()
+	if got := BackupFor(dir, 17); got != "" {
+		t.Fatalf("empty dir: %q", got)
+	}
+	writeBackups(t, dir, "yomi-v17-20260101T000000Z.db", "yomi-v18-20260201T000000Z.db")
+	if got := filepath.Base(BackupFor(dir, 17)); got != "yomi-v17-20260101T000000Z.db" {
+		t.Fatalf("know 17: %q", got)
+	}
+	if got := BackupFor(dir, 16); got != "" {
+		t.Fatalf("know 16: %q", got)
+	}
+	if got := filepath.Base(NewestBackup(dir)); got != "yomi-v18-20260201T000000Z.db" {
+		t.Fatalf("newest: %q", got)
+	}
+}
+
+func TestOpenNewerSchemaNamesOpenableBackup(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "yomi.db")
+	d := openAt(t, path, len(migrations))
+	if _, err := d.Exec(`UPDATE schema_version SET version = ?`, len(migrations)+1); err != nil {
+		t.Fatal(err)
+	}
+	d.Close()
+	k := len(migrations)
+	writeBackups(t, filepath.Join(filepath.Dir(path), "backups"),
+		fmt.Sprintf("yomi-v%d-20260101T000000Z.db", k),
+		fmt.Sprintf("yomi-v%d-20260201T000000Z.db", k+1))
+	_, err := Open(path)
+	var nse *NewerSchemaError
+	if !errors.As(err, &nse) || filepath.Base(nse.Backup) != fmt.Sprintf("yomi-v%d-20260101T000000Z.db", k) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestSchemaVersionWithoutTable(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "x.db")
+	d, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`CREATE TABLE t (a INTEGER)`); err != nil {
+		t.Fatal(err)
+	}
+	d.Close()
+	if v, err := SchemaVersion(path); err != nil || v != 0 {
+		t.Fatalf("v = %d, err = %v", v, err)
+	}
+}
+
+func TestSchemaVersionMissingFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "nope.db")
+	if _, err := SchemaVersion(path); err == nil {
+		t.Fatal("want an error")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("file was created: %v", err)
 	}
 }

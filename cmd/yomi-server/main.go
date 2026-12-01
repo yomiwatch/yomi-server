@@ -72,9 +72,12 @@ func main() {
 		var pe *portInUseError
 		var nse *db.NewerSchemaError
 		if errors.As(err, &nse) {
+			hint := "install that version again (see the docs: Updating); backups are in " + filepath.Join(cfg.ConfigDir, "backups")
+			if nse.Backup != "" {
+				hint = "install that version again, or restore the backup (see the docs: Updating)"
+			}
 			log.Error("database is from a newer Yomi", "have", nse.Have, "know", nse.Know,
-				"backup", nse.Backup,
-				"hint", "install that version again, or restore the backup (see the docs: Updating)")
+				"backup", nse.Backup, "hint", hint)
 		} else if errors.As(err, &pe) {
 			log.Error(pe.Error(), "port", pe.Port, "env", "YOMI_PORT")
 		} else {

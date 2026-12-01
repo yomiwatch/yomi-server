@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -200,7 +201,7 @@ func (e *NewerSchemaError) Error() string {
 // SchemaVersion returns the schema version of the database file at path,
 // opened read-only; 0 when it has no schema_version table.
 func SchemaVersion(path string) (int, error) {
-	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}
+	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro&_pragma=busy_timeout(5000)"}
 	d, err := sql.Open("sqlite", u.String())
 	if err != nil {
 		return 0, err
@@ -222,7 +223,7 @@ func SchemaVersion(path string) (int, error) {
 }
 
 // backupName matches yomi-v<from>-<UTC yyyymmddThhmmssZ>.db.
-var backupName = regexp.MustCompile(`^yomi-v\d+-(\d{8}T\d{6}Z)\.db$`)
+var backupName = regexp.MustCompile(`^yomi-v(\d+)-(\d{8}T\d{6}Z)\.db$`)
 
 // backupsOf lists the backup files in dir, oldest first (by the timestamp
 // in the name, so v9 sorts before v10 of a later date).
@@ -238,7 +239,7 @@ func backupsOf(dir string) []string {
 		}
 	}
 	sort.Slice(names, func(i, j int) bool {
-		return backupName.FindStringSubmatch(names[i])[1] < backupName.FindStringSubmatch(names[j])[1]
+		return backupName.FindStringSubmatch(names[i])[2] < backupName.FindStringSubmatch(names[j])[2]
 	})
 	return names
 }
@@ -250,6 +251,19 @@ func NewestBackup(dir string) string {
 		return ""
 	}
 	return filepath.Join(dir, names[len(names)-1])
+}
+
+// BackupFor returns the path of the newest backup in dir that a binary
+// knowing schema versions up to know can open (its v<from> is at most
+// know), "" when there is none.
+func BackupFor(dir string, know int) string {
+	names := backupsOf(dir)
+	for i := len(names) - 1; i >= 0; i-- {
+		if from, _ := strconv.Atoi(backupName.FindStringSubmatch(names[i])[1]); from <= know {
+			return filepath.Join(dir, names[i])
+		}
+	}
+	return ""
 }
 
 // backupBefore copies the database to backups/ next to it (VACUUM INTO,
@@ -272,10 +286,17 @@ func backupBefore(ctx context.Context, conn *sql.Conn, path string, from int) er
 		return fmt.Errorf("backup before migrating: %w", err)
 	}
 	// Pruning is best effort: a leftover old file is harmless.
-	names := backupsOf(dir)
-	for len(names) > keepBackups {
-		os.Remove(filepath.Join(dir, names[0]))
-		names = names[1:]
+	// The new file is never pruned, even when a clock that is behind
+	// makes it sort oldest: keep it plus the newest others.
+	var others []string
+	for _, n := range backupsOf(dir) {
+		if n != filepath.Base(final) {
+			others = append(others, n)
+		}
+	}
+	for len(others) > keepBackups-1 {
+		os.Remove(filepath.Join(dir, others[0]))
+		others = others[1:]
 	}
 	return nil
 }
@@ -302,7 +323,7 @@ func migrate(d *sql.DB, path string) error {
 	}
 	if cur > len(migrations) {
 		return &NewerSchemaError{Have: cur, Know: len(migrations),
-			Backup: NewestBackup(filepath.Join(filepath.Dir(path), "backups"))}
+			Backup: BackupFor(filepath.Join(filepath.Dir(path), "backups"), len(migrations))}
 	}
 	if cur == len(migrations) {
 		return nil
