@@ -141,7 +141,7 @@ The first push creates the package as private. Open the package settings on GitH
 `yomi-server` package of the `yomiwatch` account, Package settings, Danger Zone) and change its
 visibility to public. Otherwise Unraid cannot pull it without a `docker login ghcr.io`.
 
-Unraid pulls `:latest` (see `unraid/yomi-server.xml`): after a release, use "Check for updates" and
+Unraid pulls `:latest` (see `unraid/yomi.xml`): after a release, use "Check for updates" and
 "Apply update" on the Docker tab. Prereleases are only available by their own tag.
 
 `.github/workflows/ci.yml` runs the Go and web tests on every push to `main`, with the same

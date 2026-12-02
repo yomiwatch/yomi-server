@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <Container version="2">
-  <Name>yomi-server</Name>
+  <Name>yomi</Name>
   <Repository>ghcr.io/yomiwatch/yomi-server:latest</Repository>
   <Registry>https://github.com/yomiwatch/yomi-server/pkgs/container/yomi-server</Registry>
   <Network>host</Network>
@@ -20,7 +20,7 @@ The server runs as PUID:PGID (default 99:100, nobody:users) and fixes the owner 
 Until you choose an address for the TVs in the admin screen, the server contacts nobody and serves plain http only. After you choose automatic (Yomi Connect), a certificate is requested and the TV can only connect after a few minutes.</Overview>
   <Category>MediaServer:Video</Category>
   <WebUI>http://[IP]:[PORT:8098]/admin/</WebUI>
-  <TemplateURL>https://raw.githubusercontent.com/yomiwatch/yomi-server/main/unraid/yomi-server.xml</TemplateURL>
+  <TemplateURL>https://raw.githubusercontent.com/yomiwatch/yomi-server/main/unraid/yomi.xml</TemplateURL>
   <Icon>https://connect.yomi.watch/static/icon.png</Icon>
   <ExtraParams/>
   <PostArgs/>

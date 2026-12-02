@@ -67,7 +67,7 @@ The pairing service [yomi-connect](https://github.com/yomiwatch/yomi-connect) gi
 
 ## Hosting and packaging
 
-- **Unraid is the main platform**: a Community Applications template (`unraid/yomi-server.xml`) with host networking, so the server sees its LAN address.
+- **Unraid is the main platform**: a Community Applications template (`unraid/yomi.xml`) with host networking, so the server sees its LAN address.
 - **One multi-arch image** (`ghcr.io/yomiwatch/yomi-server`, amd64 and arm64, each built natively) with jellyfin-ffmpeg. A failing arm64 build never blocks the amd64 image Unraid needs. `deploy/compose.yaml` works for Docker Compose and as a Synology Container Manager project.
 - **A plain binary** (release tarballs for amd64 and arm64) with a hardened systemd unit and an example env file, using ffmpeg from Jellyfin's apt repository: fewer moving parts than .deb packages, and we do not distribute ffmpeg ourselves. It never runs as root, and its transcode folder (emptied at every start) is a folder only for Yomi.
 - **Files are private.** The container drops to `PUID`/`PGID` and the process uses `umask 0077`: the database holds password hashes.
