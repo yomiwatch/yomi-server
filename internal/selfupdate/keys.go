@@ -7,4 +7,7 @@ package selfupdate
 // offline backup key. Filled in by the owner (README, "Releasing", step 0).
 // While empty, "yomi-server update" refuses: this build cannot verify
 // updates. A new key is added here in one release before it signs one.
-var PublicKeys = []string{}
+var PublicKeys = []string{
+	"IhQbDVN4Nv4W0GuyGA3xsaaeR5mqfg+SdS7zspUcsUo=", // CI: the release-signing environment
+	"Msf1HqgCG1Ncn5TR9Ihmvx2DoMtQDwBvPAJh/F/kvpg=", // backup, kept offline
+}
