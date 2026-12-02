@@ -1,0 +1,11 @@
+<?xml version="1.0"?>
+<CommunityApplications>
+  <Profile>
+**Yomi** turns the movies and series on your Unraid server into your own streaming service, for your TV and your browser: covers and descriptions, a profile for everyone at home with its own progress, and pairing a TV with a code.
+
+This repository holds the Docker template for **Yomi Server** (`unraid/yomi-server.xml`). Documentation: [yomi.watch/docs](https://yomi.watch/docs). Questions and bugs: [GitHub issues](https://github.com/yomiwatch/yomi-server/issues) or [Discord](https://discord.gg/2hqnFdpBCF).
+  </Profile>
+  <Icon>https://connect.yomi.watch/static/icon.png</Icon>
+  <WebPage>https://yomi.watch</WebPage>
+  <Discord>https://discord.gg/2hqnFdpBCF</Discord>
+</CommunityApplications>
