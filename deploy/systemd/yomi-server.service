@@ -1,4 +1,4 @@
-# Yomi Server as a systemd service. See https://yomi.watch/docs/main/linux.
+# Yomi Server as a systemd service. See https://yomi.watch/docs/linux.
 # Install as /etc/systemd/system/yomi-server.service, with the
 # settings in /etc/yomi/yomi.env (from yomi.env.example).
 #

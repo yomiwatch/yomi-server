@@ -542,7 +542,7 @@ describe("Overview pairing card", () => {
       expect(banner.textContent).toContain(step);
       expect(within(banner).getByText("Faster scans")).toBeTruthy();
       expect(within(banner).getByRole("link", { name: "What's new" }).getAttribute("href")).toBe(update.notes);
-      expect(within(banner).getByRole("link", { name: "How to update" }).getAttribute("href")).toBe("https://yomi.watch/docs/main/updating");
+      expect(within(banner).getByRole("link", { name: "How to update" }).getAttribute("href")).toBe("https://yomi.watch/docs/updating");
     });
 
     it.each([
@@ -585,7 +585,7 @@ describe("Overview pairing card", () => {
       start();
       const notice = await screen.findByRole("region", { name: "Yomi Connect needs a newer Yomi. Update Yomi to keep pairing and your address working." });
       expect(within(notice).getByText("sudo yomi-server update")).toBeTruthy();
-      expect(within(notice).getByRole("link", { name: "How to update" }).getAttribute("href")).toBe("https://yomi.watch/docs/main/updating");
+      expect(within(notice).getByRole("link", { name: "How to update" }).getAttribute("href")).toBe("https://yomi.watch/docs/updating");
     });
 
     it("shows connect_server_too_old once: in the notice, not again in the pill", async () => {

@@ -8,7 +8,7 @@ import Button from "./Button";
 import Icon from "./Icon";
 
 /** Where the docs explain updating. */
-export const updateDocsUrl = "https://yomi.watch/docs/main/updating";
+export const updateDocsUrl = "https://yomi.watch/docs/updating";
 const maxHighlights = 5;
 /** How long the Copy button says "Copied". */
 export const copiedMs = 2_000;

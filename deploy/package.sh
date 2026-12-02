@@ -61,7 +61,7 @@ go run ./tools/schemaversion >"$work/$name/SCHEMA_VERSION"
 cat >"$work/$name/README.txt" <<EOF
 Yomi Server ${version} for Linux (${arch}).
 Installation, updating and settings:
-https://yomi.watch/docs/main/linux
+https://yomi.watch/docs/linux
 EOF
 
 mkdir -p "$outdir"
