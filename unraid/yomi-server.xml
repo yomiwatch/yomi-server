@@ -9,7 +9,7 @@
   <Privileged>false</Privileged>
   <Support>https://github.com/yomiwatch/yomi-server/issues</Support>
   <Project>https://github.com/yomiwatch/yomi-server</Project>
-  <Overview>Yomi Server is a media server for the Yomi TV app (Titan OS). Movies and series from your own folders, with metadata from TMDB, pairing via Yomi Connect and hardware acceleration via Intel/AMD (/dev/dri) or NVIDIA.&#xD;
+  <Overview>Yomi is a media server for your own movies and series. You watch them with the Yomi apps on TVs, phones and in the browser. Covers and descriptions come from TMDB, and everyone at home gets their own profile, with an age limit that follows the ratings of your country (such as Kijkwijzer in the Netherlands). Yomi detects what each device can play and only converts what it cannot.&#xD;
 &#xD;
 Network type: choose Host (the default). In a bridge network the server hands out an internal Docker address (172.x) that the TV cannot reach; then set YOMI_ADVERTISE_IP to the IP address of your Unraid server. Give your Unraid server a fixed IP address or a DHCP reservation in your router.&#xD;
 &#xD;
