@@ -1,6 +1,6 @@
 // Loading helpers for the browse pages.
 import { createEffect, createSignal, onCleanup } from "solid-js";
-import type { Item } from "@core/api/types";
+import type { Item } from "@yomiwatch/sdk/api/types";
 import { useSession } from "../state/session";
 
 export interface Load<T> {

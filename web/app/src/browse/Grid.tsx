@@ -1,6 +1,6 @@
 // Films and Series: a grid of posters, a page of 60 at a time.
 import { createEffect, createSignal, For, on, onCleanup, Show, type JSX } from "solid-js";
-import type { Item, ListQuery } from "@core/api/types";
+import type { Item, ListQuery } from "@yomiwatch/sdk/api/types";
 import { t } from "../i18n";
 import { useSession } from "../state/session";
 import { Button } from "../ui/Button";

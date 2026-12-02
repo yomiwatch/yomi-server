@@ -3,12 +3,12 @@
 // this page maps the pointer, the keyboard and the playback state to the UI.
 import { useNavigate, useParams, useSearchParams } from "@solidjs/router";
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
-import { ApiError } from "@core/api/errors";
-import { resumeAt } from "@core/api/items";
-import type { Detail } from "@core/api/types";
-import { createHlsEngine } from "@core/player/hlsAdapter";
-import { createPlayback, type Playback, type PlaybackApi } from "@core/player/session";
-import { rememberTracks } from "@core/player/tracks";
+import { ApiError } from "@yomiwatch/sdk/api/errors";
+import { resumeAt } from "@yomiwatch/sdk/api/items";
+import type { Detail } from "@yomiwatch/sdk/api/types";
+import { createHlsEngine } from "@yomiwatch/sdk/player/hlsAdapter";
+import { createPlayback, type Playback, type PlaybackApi } from "@yomiwatch/sdk/player/session";
+import { rememberTracks } from "@yomiwatch/sdk/player/tracks";
 import { playHref } from "../browse/load";
 import { errorText, t } from "../i18n";
 import { useSession } from "../state/session";

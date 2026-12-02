@@ -1,7 +1,7 @@
 import { cleanup, render, screen, waitFor, within } from "@solidjs/testing-library";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Profile } from "@core/api/types";
+import type { Profile } from "@yomiwatch/sdk/api/types";
 import type { WebDevice } from "../api/types";
 import { anna, bob, json, mountApp, type Call, type Handler } from "../browse/test-server";
 import { SessionContext, type WebSession } from "../state/session";

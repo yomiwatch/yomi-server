@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yomiwatch/yomi-connect/protocol"
+	"github.com/yomiwatch/yomi-connect-sdk-go/protocol"
 )
 
 // skewedClock is time.Now plus an offset that a test can change.

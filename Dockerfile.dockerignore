@@ -1,17 +1,13 @@
-# Paths relative to the build context (the folder above yomi-server).
-*
-!yomi-connect/
-!yomi-server/
-!yomi-tv/src/core/
+# Paths relative to the build context (this folder).
+.git
 **/.git
 **/.superpowers
 **/*.db
 **/*.db-*
-yomi-server/yomi-server
-yomi-connect/deploy
+/yomi-server
 **/node_modules
-yomi-server/internal/adminui/dist/assets
-**/web/admin/test-results
-**/web/admin/playwright-report
-**/web/app/test-results
-yomi-server/internal/webapp/dist/assets
+internal/adminui/dist/assets
+web/admin/test-results
+web/admin/playwright-report
+web/app/test-results
+internal/webapp/dist/assets

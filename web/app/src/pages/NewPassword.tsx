@@ -1,7 +1,7 @@
 // Shown to a user whose password was reset: nothing else works until they
 // choose their own. The guard then carries on to ?next= or the normal flow.
 import { createSignal, createUniqueId, type JSX } from "solid-js";
-import { ApiError } from "@core/api/errors";
+import { ApiError } from "@yomiwatch/sdk/api/errors";
 import { t } from "../i18n";
 import { useSession } from "../state/session";
 import { Button } from "../ui/Button";

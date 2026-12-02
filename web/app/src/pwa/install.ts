@@ -1,7 +1,7 @@
 // When to offer "put Yomi on your home screen". The decision is a pure function
 // (installHint); the rest reads the device and remembers the answer in
 // localStorage (the "yomi." prefix), per device, never in the profile session.
-import { createStorage, type KeyValueStore } from "@core/storage";
+import { createStorage, type KeyValueStore } from "@yomiwatch/sdk/storage";
 
 const DAY = 24 * 60 * 60 * 1000;
 const LATER_KEY = "installHintUntil";

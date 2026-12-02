@@ -1,11 +1,11 @@
-# Build from the folder above yomi-server, yomi-connect and yomi-tv (go.mod
-# uses replace => ../yomi-connect; the web version builds on yomi-tv's
-# shared core):
+# Build from this folder; the shared code comes from the SDKs (go.mod:
+# github.com/yomiwatch/yomi-connect-sdk-go; web/app and web/admin:
+# @yomiwatch/sdk from yomiwatch/yomi-sdk-typescript):
 #
-#   cd .. && docker build -f yomi-server/Dockerfile -t yomi-server \
+#   docker build -t yomi-server \
 #     --build-arg VERSION=0.1.0 --build-arg YOMI_TMDB_KEY=... .
 #
-# What does not need to be included is listed in yomi-server/Dockerfile.dockerignore.
+# What does not need to be included is listed in Dockerfile.dockerignore.
 
 # The admin web UI (web/admin). Vite writes the build to
 # ../../internal/adminui/dist, which is copied over the placeholder in the
@@ -16,23 +16,21 @@
 # other way round) instead of running npm and the Go compiler under emulation.
 FROM --platform=$BUILDPLATFORM node:24-bookworm-slim AS ui
 WORKDIR /src/yomi-server/web/admin
-COPY yomi-server/web/admin/package.json yomi-server/web/admin/package-lock.json ./
+COPY web/admin/package.json web/admin/package-lock.json ./
 RUN npm ci
-COPY yomi-server/internal/apierr/codes.go /src/yomi-server/internal/apierr/codes.go
-COPY yomi-tv/src/core/qr.ts /src/yomi-tv/src/core/qr.ts
-COPY yomi-server/web/admin/ ./
+COPY internal/apierr/codes.go /src/yomi-server/internal/apierr/codes.go
+COPY web/admin/ ./
 RUN npm run build
 
 # The web version (web/app, served on the TV port). Its build imports the
-# shared core from yomi-tv/src/core; Vite writes to
-# ../../internal/webapp/dist, which is copied over the placeholder below.
+# SDK (@yomiwatch/sdk); Vite writes to ../../internal/webapp/dist, which is
+# copied over the placeholder below.
 FROM --platform=$BUILDPLATFORM node:24-bookworm-slim AS webapp
 WORKDIR /src/yomi-server/web/app
-COPY yomi-server/web/app/package.json yomi-server/web/app/package-lock.json ./
+COPY web/app/package.json web/app/package-lock.json ./
 RUN npm ci
-COPY yomi-server/internal/apierr/codes.go /src/yomi-server/internal/apierr/codes.go
-COPY yomi-tv/src/core/ /src/yomi-tv/src/core/
-COPY yomi-server/web/app/ ./
+COPY internal/apierr/codes.go /src/yomi-server/internal/apierr/codes.go
+COPY web/app/ ./
 RUN npm run build
 
 FROM --platform=$BUILDPLATFORM golang:1.27-bookworm AS build
@@ -40,12 +38,10 @@ ARG TARGETOS
 ARG TARGETARCH
 ARG VERSION=dev
 ARG YOMI_TMDB_KEY=
-WORKDIR /src
-COPY yomi-connect/ ./yomi-connect/
-COPY yomi-server/go.mod yomi-server/go.sum ./yomi-server/
 WORKDIR /src/yomi-server
+COPY go.mod go.sum ./
 RUN go mod download
-COPY yomi-server/ ./
+COPY ./ ./
 COPY --from=ui /src/yomi-server/internal/adminui/dist/ ./internal/adminui/dist/
 COPY --from=webapp /src/yomi-server/internal/webapp/dist/ ./internal/webapp/dist/
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
@@ -82,7 +78,7 @@ RUN set -eu; \
     mkdir -p /config /transcode /media; \
     chown 99:100 /config /transcode
 COPY --from=build /out/yomi-server /usr/local/bin/yomi-server
-COPY --chmod=0755 yomi-server/docker/entrypoint.sh /usr/local/bin/entrypoint.sh
+COPY --chmod=0755 docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 
 # The container starts as root; entrypoint.sh fixes the owner of /config
 # and /transcode and starts the server as PUID:PGID (default 99:100,

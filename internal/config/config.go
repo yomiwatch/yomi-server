@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/yomiwatch/yomi-connect/client"
-	"github.com/yomiwatch/yomi-connect/protocol"
+	"github.com/yomiwatch/yomi-connect-sdk-go/client"
+	"github.com/yomiwatch/yomi-connect-sdk-go/protocol"
 )
 
 const customURLZone = "yomi.direct"

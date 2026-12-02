@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"strconv"
 
-	"github.com/yomiwatch/yomi-connect/client"
-	"github.com/yomiwatch/yomi-connect/protocol"
+	"github.com/yomiwatch/yomi-connect-sdk-go/client"
+	"github.com/yomiwatch/yomi-connect-sdk-go/protocol"
 )
 
 // internetSetting holds the external port for internet access as a decimal

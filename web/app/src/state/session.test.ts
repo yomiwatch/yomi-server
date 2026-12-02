@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { ApiError } from "@core/api/errors";
-import type { TokenSource, TvApi } from "@core/api/tv";
-import type { Capabilities, Profile, ServerInfo } from "@core/api/types";
-import type { KeyValueStore } from "@core/storage";
+import { ApiError } from "@yomiwatch/sdk/api/errors";
+import type { TokenSource, TvApi } from "@yomiwatch/sdk/api/tv";
+import type { Capabilities, Profile, ServerInfo } from "@yomiwatch/sdk/api/types";
+import type { KeyValueStore } from "@yomiwatch/sdk/storage";
 import type { Me } from "../api/types";
 import type { WebApi } from "../api/web";
 import { createWebSession, type SessionDeps } from "./session";

@@ -16,7 +16,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/yomiwatch/yomi-connect/protocol"
+	"github.com/yomiwatch/yomi-connect-sdk-go/protocol"
 	"github.com/yomiwatch/yomi-server/internal/connect"
 	"github.com/yomiwatch/yomi-server/internal/events"
 	"github.com/yomiwatch/yomi-server/internal/httpapi"

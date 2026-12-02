@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { KeyValueStore } from "@core/storage";
+import type { KeyValueStore } from "@yomiwatch/sdk/storage";
 import { guardTarget, noProfilePath } from "./router";
 
 function memoryStore(): KeyValueStore {

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ApiError } from "@core/api/errors";
+import { ApiError } from "@yomiwatch/sdk/api/errors";
 import { ConfirmationCancelled, createWebApi, type WebApi } from "./web";
 
 type Call = (api: WebApi) => Promise<unknown>;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { KeyValueStore } from "@core/storage";
+import type { KeyValueStore } from "@yomiwatch/sdk/storage";
 import { dismissInstallHint, installHint, isIos, readInstallState, type InstallEnv } from "./install";
 
 const DAY = 24 * 60 * 60 * 1000;

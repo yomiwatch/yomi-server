@@ -280,14 +280,14 @@ func TestAdminHostCheck(t *testing.T) {
 		"nas.local:8096":    200,
 		// The custom URL's host is the user's proxy: from outside, so
 		// the admin gate refuses it (TestAdminGateThroughCustomProxy).
-		"media.example.com":     http.StatusForbidden,
+		"media.example.com":    http.StatusForbidden,
 		"abc.yomi.direct:8096": 200,
-		"tower:8096":            200,
-		"Tower":                 200,
-		"evil.example:8096":     http.StatusForbidden,
-		"evil.example.com":      http.StatusForbidden,
-		"192.168.1.10.nip.io":   http.StatusForbidden,
-		"":                      http.StatusForbidden,
+		"tower:8096":           200,
+		"Tower":                200,
+		"evil.example:8096":    http.StatusForbidden,
+		"evil.example.com":     http.StatusForbidden,
+		"192.168.1.10.nip.io":  http.StatusForbidden,
+		"":                     http.StatusForbidden,
 	} {
 		w := e.do(e.h, "GET", "/admin/api/v1/status", nil, withCookie(e.adminCookie),
 			func(r *http.Request) { r.Host = host })

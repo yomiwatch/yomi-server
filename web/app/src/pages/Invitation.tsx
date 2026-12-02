@@ -2,8 +2,8 @@
 // creates the account. Reachable signed in or out; success signs in as the new user.
 import { A, useNavigate, useParams } from "@solidjs/router";
 import { createResource, createSignal, Show, type JSX } from "solid-js";
-import { ApiError } from "@core/api/errors";
-import { createStorage } from "@core/storage";
+import { ApiError } from "@yomiwatch/sdk/api/errors";
+import { createStorage } from "@yomiwatch/sdk/storage";
 import { t } from "../i18n";
 import type { InvitationInfo } from "../api/types";
 import { PROFILE_SESSION_KEY, useSession } from "../state/session";

@@ -1,9 +1,9 @@
 import { cleanup, render, screen, waitFor } from "@solidjs/testing-library";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createTvApi } from "@core/api/tv";
-import type { Profile } from "@core/api/types";
-import { createStorage } from "@core/storage";
+import { createTvApi } from "@yomiwatch/sdk/api/tv";
+import type { Profile } from "@yomiwatch/sdk/api/types";
+import { createStorage } from "@yomiwatch/sdk/storage";
 import App from "../App";
 import { createWebApi } from "../api/web";
 import type { Me } from "../api/types";

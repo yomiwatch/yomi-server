@@ -16,7 +16,7 @@
     "noEmit": true,
     "types": ["vite/client", "vitest/globals"],
     "baseUrl": ".",
-    "paths": { "@core/*": ["../../../yomi-tv/src/core/*"], "vitest": ["./node_modules/vitest"] }
+    "paths": { "vitest": ["./node_modules/vitest"] }
   },
   "include": ["src", "vite.config.ts"]
 }

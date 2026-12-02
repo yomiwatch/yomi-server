@@ -1,5 +1,5 @@
 import { Show, type JSX } from "solid-js";
-import { ApiError } from "@core/api/errors";
+import { ApiError } from "@yomiwatch/sdk/api/errors";
 import { ConfirmationCancelled } from "../api/web";
 import { errorText, t } from "../i18n";
 

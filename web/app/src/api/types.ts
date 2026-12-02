@@ -1,4 +1,4 @@
-import type { Profile } from "@core/api/types";
+import type { Profile } from "@yomiwatch/sdk/api/types";
 
 export type { Profile };
 

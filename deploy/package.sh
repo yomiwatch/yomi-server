@@ -3,8 +3,8 @@
 #
 #   deploy/package.sh <version> <amd64|arm64> <outdir>
 #
-# Run from the yomi-server folder, with yomi-connect and yomi-tv next to it
-# (as for the Docker build). Needs Go and Node 24. Writes
+# Run from the yomi-server folder. Needs Go and Node 24 (the shared code
+# comes from the SDKs, through go.mod and the web package-locks). Writes
 # <outdir>/yomi-server_<version>_linux_<arch>.tar.gz with one folder holding
 # yomi-server (admin UI and web version embedded), yomi-server.service,
 # yomi.env.example, SCHEMA_VERSION and README.txt. The built UIs are removed again

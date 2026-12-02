@@ -2,7 +2,7 @@
 // Extensions, the same API hls.js plays through: ManagedMediaSource on iPhone
 // Safari (which has no MediaSource), MediaSource elsewhere.
 import Hls from "hls.js";
-import type { CapsEnv } from "@core/caps/detect";
+import type { CapsEnv } from "@yomiwatch/sdk/caps/detect";
 
 interface TypeSupport {
   isTypeSupported(mime: string): boolean;

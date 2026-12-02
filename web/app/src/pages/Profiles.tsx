@@ -2,7 +2,7 @@
 // same route shows the PIN page.
 import { A } from "@solidjs/router";
 import { createSignal, For, Show, type JSX } from "solid-js";
-import type { Profile } from "@core/api/types";
+import type { Profile } from "@yomiwatch/sdk/api/types";
 import { t } from "../i18n";
 import { useSession } from "../state/session";
 import { Avatar } from "../ui/Avatar";

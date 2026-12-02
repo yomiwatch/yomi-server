@@ -1,8 +1,8 @@
 import { A } from "@solidjs/router";
 import { Show, type JSX } from "solid-js";
-import { backdropPath, displayTitle, minutesLeft, resumeAt } from "@core/api/items";
-import { imageUrl } from "@core/api/images";
-import type { Item } from "@core/api/types";
+import { backdropPath, displayTitle, minutesLeft, resumeAt } from "@yomiwatch/sdk/api/items";
+import { imageUrl } from "@yomiwatch/sdk/api/images";
+import type { Item } from "@yomiwatch/sdk/api/types";
 import { t } from "../i18n";
 import { useSession } from "../state/session";
 import { playHref } from "./load";

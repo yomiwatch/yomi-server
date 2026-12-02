@@ -2,9 +2,9 @@
 // page their sign-in state allows. Later tasks replace the placeholders.
 import { Navigate, Route, Router, useNavigate, useSearchParams, type RouteSectionProps } from "@solidjs/router";
 import { createEffect, createMemo, Match, Switch, type JSX } from "solid-js";
-import { ApiError } from "@core/api/errors";
-import { normalizeCode } from "@core/pairing/code";
-import { createStorage, type KeyValueStore } from "@core/storage";
+import { ApiError } from "@yomiwatch/sdk/api/errors";
+import { normalizeCode } from "@yomiwatch/sdk/pairing/code";
+import { createStorage, type KeyValueStore } from "@yomiwatch/sdk/storage";
 import { errorText, t } from "./i18n";
 import { Button } from "./ui/Button";
 import AccountLayout from "./account/AccountLayout";

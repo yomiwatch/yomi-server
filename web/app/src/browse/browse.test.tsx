@@ -1,7 +1,7 @@
 import { cleanup, screen, waitFor, within } from "@solidjs/testing-library";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Detail, Item } from "@core/api/types";
+import type { Detail, Item } from "@yomiwatch/sdk/api/types";
 import { anna, bob, item, json, mountApp, type Call } from "./test-server";
 
 afterEach(() => {

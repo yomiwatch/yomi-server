@@ -14,8 +14,8 @@ import (
 	"time"
 
 	"github.com/caddyserver/certmagic"
-	"github.com/yomiwatch/yomi-connect/client"
-	"github.com/yomiwatch/yomi-connect/protocol"
+	"github.com/yomiwatch/yomi-connect-sdk-go/client"
+	"github.com/yomiwatch/yomi-connect-sdk-go/protocol"
 	"github.com/yomiwatch/yomi-server/internal/auth"
 	"github.com/yomiwatch/yomi-server/internal/compat"
 	"github.com/yomiwatch/yomi-server/internal/config"

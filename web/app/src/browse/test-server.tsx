@@ -2,9 +2,9 @@
 // answers the browse routes from `handler`. Used by shell.test and browse.test.
 import { render } from "@solidjs/testing-library";
 import { vi } from "vitest";
-import { createTvApi } from "@core/api/tv";
-import type { Item, Profile } from "@core/api/types";
-import { createStorage } from "@core/storage";
+import { createTvApi } from "@yomiwatch/sdk/api/tv";
+import type { Item, Profile } from "@yomiwatch/sdk/api/types";
+import { createStorage } from "@yomiwatch/sdk/storage";
 import App from "../App";
 import { createWebApi } from "../api/web";
 import { createWebSession } from "../state/session";

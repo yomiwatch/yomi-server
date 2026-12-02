@@ -1,7 +1,7 @@
 import { cleanup, render, screen } from "@solidjs/testing-library";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { KeyValueStore } from "@core/storage";
+import type { KeyValueStore } from "@yomiwatch/sdk/storage";
 import { SessionContext, type WebSession } from "../state/session";
 import { InstallSheet } from "./InstallSheet";
 import type { InstallEnv } from "./install";

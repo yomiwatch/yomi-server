@@ -1,6 +1,6 @@
 // The web app's translations: en.json is the source catalog, nl.json the
 // Dutch one. The logic lives in core/i18n/translate.ts, shared with the TV.
-import { createI18n } from "@core/i18n/translate";
+import { createI18n } from "@yomiwatch/sdk/i18n/translate";
 import en from "./en.json";
 import nl from "./nl.json";
 

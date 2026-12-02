@@ -2,7 +2,7 @@
 // (with "Off" first). Choosing keeps the menu open; the page decides what a
 // choice does.
 import { For, Show, type JSX } from "solid-js";
-import type { AudioTrack, SubtitleTrack } from "@core/api/types";
+import type { AudioTrack, SubtitleTrack } from "@yomiwatch/sdk/api/types";
 import { lang, t } from "../i18n";
 
 type DisplayNamesCtor = new (l: string[], o: { type: "language" }) => { of(code: string): string | undefined };

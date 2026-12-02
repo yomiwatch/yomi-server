@@ -27,12 +27,13 @@ This README is for developing Yomi: building, releasing and the API.
 
 ### Building it yourself
 
-`go.mod` uses `replace github.com/yomiwatch/yomi-connect => ../yomi-connect`. So build from the
-folder in which `yomi-server`, `yomi-connect` and `yomi-tv` sit side by side:
+The code shared with Yomi Connect and the TV app comes from two SDKs:
+[yomi-connect-sdk-go](https://github.com/yomiwatch/yomi-connect-sdk-go) (in `go.mod`) and
+[yomi-sdk-typescript](https://github.com/yomiwatch/yomi-sdk-typescript) (`@yomiwatch/sdk` in
+`web/app` and `web/admin`). So this repository builds on its own:
 
 ```sh
-cd ..   # the folder with yomi-server/, yomi-connect/ and yomi-tv/
-docker build -f yomi-server/Dockerfile -t yomi-server \
+docker build -t yomi-server \
   --build-arg VERSION=0.1.0 --build-arg YOMI_TMDB_KEY=<built-in key> .
 ```
 
@@ -104,7 +105,7 @@ Publishing a GitHub release builds and pushes the image `ghcr.io/yomiwatch/yomi-
    attestation is attached to the image.
 3. When only arm64 fails, the tags still get the amd64 image (Unraid keeps working) and the run
    ends red with "arm64 image missing". Use *Re-run failed jobs*: arm64 is built again, from the
-   same yomi-connect and yomi-tv commits as the first attempt, and the tags then point at both
+   same commit and SDK versions as the first attempt, and the tags then point at both
    architectures. Until then arm64 users (Raspberry Pi, ARM Synology) cannot pull the new
    version. `:latest` only moves when the release is still GitHub's latest release, so re-running
    an older release never moves it back. A cancelled run tags nothing.
@@ -124,15 +125,13 @@ Publishing a GitHub release builds and pushes the image `ghcr.io/yomiwatch/yomi-
    `versions.json` (the update check). A failed or skipped `announce` does not affect the
    release; use *Re-run failed jobs* once the cause is fixed.
 
-The build checks out `yomi-server` at the release commit and `yomi-connect` and `yomi-tv` side by
-side with it, at their `main` branch (set the repository variables `CONNECT_REF` and `TV_REF` to
-build against another branch or tag). So a release always builds against the current Connect and
-TV `main`, not against a pinned version.
+The build checks out `yomi-server` at the release commit; the SDKs come in at the versions in
+`go.mod` and the web package-locks. To build against a new SDK version, update it here first
+(`go get github.com/yomiwatch/yomi-connect-sdk-go@vX.Y.Z`; in `web/app` and `web/admin`
+`npm install @yomiwatch/sdk@github:yomiwatch/yomi-sdk-typescript#vX.Y.Z`).
 
 Settings in the repository (Settings, Secrets and variables, Actions):
 
-- Secret `CONNECT_REPO_TOKEN` (required): a fine-grained personal access token with read-only
-  `Contents` access to `yomiwatch/yomi-connect` and `yomiwatch/yomi-tv` (both are private).
 - Secret `WEBSITE_DISPATCH_TOKEN` (required for `announce`): a fine-grained personal access token
   with `Contents: read and write` on `yomiwatch/website` (sending a repository dispatch needs
   write access to Contents).
@@ -182,9 +181,9 @@ and the *No access* page with axe at 1280 and 390 px wide. Both are skipped when
 ### Developing the web version
 
 The web version lives in `web/app` (Solid + TypeScript + Vite, Node 24) and shares its core
-(API client, translations, playback) with the TV app: it imports `yomi-tv/src/core` through the
-alias `@core`. `yomi-tv` must be a sibling folder of this repository, or set `YOMI_TV_DIR` to
-its location. Start a server on port 8098, then:
+(API client, translations, playback) with the TV app through the SDK `@yomiwatch/sdk`
+([yomi-sdk-typescript](https://github.com/yomiwatch/yomi-sdk-typescript)). Start a server on
+port 8098, then:
 
 ```sh
 cd web/app && npm ci && npm run dev
@@ -209,7 +208,7 @@ missing.
 The pairing path in `smoke.spec.ts`: a profile-only user opens `/web/pair?code=…` while signed out, signs in, and pairs the TV
 without a password. The TV, a plain `fetch` client there, then sees only that profile, locked.
 After *Unpair*, its device token gets `401`. `qr.spec.ts` renders the TV's QR code (the shared
-generator `yomi-tv/src/core/qr.ts`) in Chromium and decodes it with `qr-scanner`.
+generator `@yomiwatch/sdk/qr`) in Chromium and decodes it with `qr-scanner`.
 `connect.spec.ts` builds and starts the sibling `yomi-connect` checkout (or `YOMI_CONNECT_DIR`)
 with in-memory DNS on a local port. It then opens `/p/K7MQ2F`, `/go` and a refused
 `/remember` under their CSP, and fails on any console error or CSP violation. It is skipped
@@ -851,3 +850,14 @@ Admin API:
 | `invalid_upload_speed` | 400 | `uploadMbps` must be a whole number from 1 to 10000 (or `0`/`null` to clear) |
 | `hardware_test_unavailable` | 503 | hardware testing is not available |
 | `hardware_test_timeout` | 504 | the hardware test took longer than 2 minutes; the previous result stays |
+
+## License
+
+Yomi Server is licensed under the [GNU Affero General Public License v3.0](LICENSE)
+(AGPL-3.0). If you run a modified version of the server for others over a network, you must
+offer them its source code.
+
+The code it shares with Yomi Connect and the TV app comes from two SDKs under the Mozilla Public
+License 2.0, which is compatible with the AGPL:
+[yomi-connect-sdk-go](https://github.com/yomiwatch/yomi-connect-sdk-go) and
+[yomi-sdk-typescript](https://github.com/yomiwatch/yomi-sdk-typescript). The Docker image also ships jellyfin-ffmpeg, which is licensed under the GPL.

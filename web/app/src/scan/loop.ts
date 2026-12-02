@@ -1,4 +1,4 @@
-import { codeFromScan } from "@core/pairing/code";
+import { codeFromScan } from "@yomiwatch/sdk/pairing/code";
 import type { Detect } from "./detect";
 
 const FOREIGN_EVERY_MS = 2000;

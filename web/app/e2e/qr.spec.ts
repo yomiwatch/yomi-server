@@ -1,5 +1,5 @@
 // The TV's pairing QR code really decodes: the shared generator
-// (yomi-tv/src/core/qr.ts, as the TV's QrCode component draws it: dark
+// (@yomiwatch/sdk/qr, as the TV's QrCode component draws it: dark
 // modules #0B0D10 on white, a 4-module quiet zone, 380 px) is rendered in
 // Chromium and read back with qr-scanner (the web version's fallback
 // decoder, its own worker engine), and with the browser's BarcodeDetector
@@ -8,8 +8,8 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { expect, test } from "@playwright/test";
-import { pairUrl } from "../../../../yomi-tv/src/core/pairing/code";
-import { qrMatrix, qrPath } from "../../../../yomi-tv/src/core/qr";
+import { pairUrl } from "@yomiwatch/sdk/pairing/code";
+import { qrMatrix, qrPath } from "@yomiwatch/sdk/qr";
 
 const QUIET = 4;
 const SIZE = 380;

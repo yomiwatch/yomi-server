@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/caddyserver/certmagic"
-	"github.com/yomiwatch/yomi-connect/protocol"
+	"github.com/yomiwatch/yomi-connect-sdk-go/protocol"
 )
 
 func lanDetect() (string, error) { return "192.168.1.10", nil }

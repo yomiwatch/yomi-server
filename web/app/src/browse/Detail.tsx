@@ -2,12 +2,12 @@
 // with that episode's season open.
 import { A, useNavigate, useParams } from "@solidjs/router";
 import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, Show, type JSX } from "solid-js";
-import { ApiError } from "@core/api/errors";
-import { backdropPath, displayTitle, minutesLeft, resumeAt } from "@core/api/items";
-import { imageUrl } from "@core/api/images";
-import type { TvApi } from "@core/api/tv";
-import type { Detail, Item, VideoInfo } from "@core/api/types";
-import { chooseTracks, rememberedTracks, rememberTracks } from "@core/player/tracks";
+import { ApiError } from "@yomiwatch/sdk/api/errors";
+import { backdropPath, displayTitle, minutesLeft, resumeAt } from "@yomiwatch/sdk/api/items";
+import { imageUrl } from "@yomiwatch/sdk/api/images";
+import type { TvApi } from "@yomiwatch/sdk/api/tv";
+import type { Detail, Item, VideoInfo } from "@yomiwatch/sdk/api/types";
+import { chooseTracks, rememberedTracks, rememberTracks } from "@yomiwatch/sdk/player/tracks";
 import { errorText, t } from "../i18n";
 import { useSession } from "../state/session";
 import { ErrorText, failureText } from "../ui/ErrorText";

@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yomiwatch/yomi-connect/protocol"
+	"github.com/yomiwatch/yomi-connect-sdk-go/protocol"
 )
 
 // testTLSCert makes a self-signed certificate for srv1.yomi.direct.

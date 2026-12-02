@@ -3,9 +3,9 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-li
 import userEvent from "@testing-library/user-event";
 import { createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { TvApi } from "@core/api/tv";
-import type { Decision, Detail } from "@core/api/types";
-import type { Playback, PlaybackApi, PlaybackState } from "@core/player/session";
+import type { TvApi } from "@yomiwatch/sdk/api/tv";
+import type { Decision, Detail } from "@yomiwatch/sdk/api/types";
+import type { Playback, PlaybackApi, PlaybackState } from "@yomiwatch/sdk/player/session";
 import { errorText } from "../i18n";
 import { SessionContext, type WebSession } from "../state/session";
 import { PlayerPage } from "./PlayerPage";

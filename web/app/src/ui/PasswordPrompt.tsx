@@ -3,7 +3,7 @@
 // (in App) shows the dialog while a request waits for it. Requests that need
 // it at the same time share one dialog.
 import { createSignal, onCleanup, Show, type JSX } from "solid-js";
-import { ApiError } from "@core/api/errors";
+import { ApiError } from "@yomiwatch/sdk/api/errors";
 import type { AskPassword } from "../api/web";
 import { t } from "../i18n";
 import { useSession } from "../state/session";

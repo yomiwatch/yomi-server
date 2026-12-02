@@ -1,7 +1,7 @@
 // /password/:token: a manager's one-time link to set a new password; success signs in.
 import { useNavigate, useParams } from "@solidjs/router";
 import { createResource, createSignal, Show, type JSX } from "solid-js";
-import { ApiError } from "@core/api/errors";
+import { ApiError } from "@yomiwatch/sdk/api/errors";
 import { t } from "../i18n";
 import { useSession } from "../state/session";
 import { Button } from "../ui/Button";

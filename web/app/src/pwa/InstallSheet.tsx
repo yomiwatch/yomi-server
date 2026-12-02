@@ -1,7 +1,7 @@
 // "Add Yomi to your home screen" (install sheet): a bottom sheet offered once after a fresh login
 // on a phone that has not installed the app yet.
 import { createEffect, createSignal, on, Show, type JSX } from "solid-js";
-import type { KeyValueStore } from "@core/storage";
+import type { KeyValueStore } from "@yomiwatch/sdk/storage";
 import { t } from "../i18n";
 import { useSession } from "../state/session";
 import { Dialog } from "../ui/Dialog";

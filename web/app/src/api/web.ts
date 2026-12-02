@@ -5,8 +5,8 @@
 // 10 minutes (server: 403 password_confirmation_required). Those calls go
 // through `change`: on that answer it asks the user (askPassword), and after
 // a right password retries the request once.
-import { ApiError } from "@core/api/errors";
-import { request } from "@core/api/http";
+import { ApiError } from "@yomiwatch/sdk/api/errors";
+import { request } from "@yomiwatch/sdk/api/http";
 import type {
   InvitationInfo,
   ManagedHousehold,

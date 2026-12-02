@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/yomiwatch/yomi-connect/client"
-	"github.com/yomiwatch/yomi-connect/protocol"
+	"github.com/yomiwatch/yomi-connect-sdk-go/client"
+	"github.com/yomiwatch/yomi-connect-sdk-go/protocol"
 )
 
 // Results of the reachability check. Outside is one of ReachOK,

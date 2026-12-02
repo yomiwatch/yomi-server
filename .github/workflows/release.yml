@@ -19,13 +19,9 @@ name: Release
 # (it updates versions.json) when the image tags and the signature are done.
 #
 # Settings (see README, "Releasing"):
-#   secret CONNECT_REPO_TOKEN  fine-grained PAT, read-only "Contents" on
-#                              yomiwatch/yomi-connect and yomiwatch/yomi-tv
 #   secret YOMI_TMDB_KEY       optional, the built-in TMDB key
 #   environment release-signing with secret RELEASE_SIGNING_KEY  the
 #                              ed25519 key that signs SHA256SUMS
-#   variables CONNECT_REF, TV_REF  optional, branch/tag of yomi-connect and
-#                              yomi-tv to build against (default main)
 #   secret WEBSITE_DISPATCH_TOKEN  fine-grained PAT, "Contents" read and write
 #                              on yomiwatch/website (for the announce job)
 
@@ -50,12 +46,6 @@ env:
 jobs:
   test:
     runs-on: ubuntu-latest
-    # The commits of yomi-connect and yomi-tv this release builds against,
-    # resolved once: the image and tarball jobs check out exactly these, also
-    # when they are re-run days later after main moved on.
-    outputs:
-      connect_sha: ${{ steps.refs.outputs.connect }}
-      tv_sha: ${{ steps.refs.outputs.tv }}
     steps:
       - name: Check the version format
         run: |
@@ -68,25 +58,6 @@ jobs:
           path: yomi-server
           ref: ${{ github.sha }} # the commit the release tag points to
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: yomiwatch/yomi-connect
-          ref: ${{ vars.CONNECT_REF || 'main' }}
-          path: yomi-connect
-          token: ${{ secrets.CONNECT_REPO_TOKEN }}
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: yomiwatch/yomi-tv
-          ref: ${{ vars.TV_REF || 'main' }}
-          path: yomi-tv
-          token: ${{ secrets.CONNECT_REPO_TOKEN }}
-          persist-credentials: false
-      - name: Resolve the commits
-        id: refs
-        run: |
-          echo "connect=$(git -C yomi-connect rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          echo "tv=$(git -C yomi-tv rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: yomi-server/go.mod
@@ -113,27 +84,12 @@ jobs:
       contents: read
       packages: write # push to ghcr.io
     steps:
-      # The Docker build context is the folder above yomi-server: the three
-      # repositories side by side (go.mod: replace => ../yomi-connect; the web
-      # version builds on yomi-tv/src/core).
+      # The Docker build context is the yomi-server checkout; the shared code
+      # comes from the SDK versions in go.mod and the web package-locks.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: yomi-server
           ref: ${{ github.sha }}
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: yomiwatch/yomi-connect
-          ref: ${{ needs.test.outputs.connect_sha }}
-          path: yomi-connect
-          token: ${{ secrets.CONNECT_REPO_TOKEN }}
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: yomiwatch/yomi-tv
-          ref: ${{ needs.test.outputs.tv_sha }}
-          path: yomi-tv
-          token: ${{ secrets.CONNECT_REPO_TOKEN }}
           persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -149,7 +105,7 @@ jobs:
         id: push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          context: .
+          context: yomi-server
           file: yomi-server/Dockerfile
           platforms: linux/${{ matrix.arch }}
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
@@ -239,20 +195,6 @@ jobs:
           path: yomi-server
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: yomiwatch/yomi-connect
-          ref: ${{ needs.test.outputs.connect_sha }}
-          path: yomi-connect
-          token: ${{ secrets.CONNECT_REPO_TOKEN }}
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: yomiwatch/yomi-tv
-          ref: ${{ needs.test.outputs.tv_sha }}
-          path: yomi-tv
-          token: ${{ secrets.CONNECT_REPO_TOKEN }}
-          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: yomi-server/go.mod
@@ -291,7 +233,7 @@ jobs:
   # Signs SHA256SUMS for "yomi-server update", which refuses a release
   # without a valid SHA256SUMS.sig. The key lives only in the protected
   # environment release-signing (README, "Releasing", step 0); this job
-  # builds nothing and runs no code from yomi-connect or yomi-tv.
+  # builds nothing and runs no code from the SDKs.
   sign:
     needs: checksums
     runs-on: ubuntu-latest
@@ -314,8 +256,7 @@ jobs:
         # The SHA256SUMS on the release is not trusted as it is: it is
         # computed again from the attached tarballs and must match byte for
         # byte before it is signed. tools/releasesign only uses the standard
-        # library, so it builds without ../yomi-connect (go.mod's replace)
-        # and needs no CONNECT_REPO_TOKEN here.
+        # library.
         run: |
           mkdir dist && cd dist
           gh release download "$TAG" --pattern 'SHA256SUMS' --pattern '*.tar.gz' --repo "$GITHUB_REPOSITORY"

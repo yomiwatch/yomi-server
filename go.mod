@@ -5,7 +5,7 @@ go 1.27.4
 require (
 	github.com/caddyserver/certmagic v0.25.6
 	github.com/libdns/libdns v1.1.1
-	github.com/yomiwatch/yomi-connect v0.0.0
+	github.com/yomiwatch/yomi-connect-sdk-go v0.1.0
 	modernc.org/sqlite v1.63.0
 )
 
@@ -31,5 +31,3 @@ require (
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect
 )
-
-replace github.com/yomiwatch/yomi-connect => ../yomi-connect

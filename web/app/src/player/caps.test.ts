@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { detectCapabilities } from "@core/caps/detect";
+import { detectCapabilities } from "@yomiwatch/sdk/caps/detect";
 import { canPlayHere, webCapsEnv, type WebGlobals } from "./caps";
 
 const mse = (supports: (mime: string) => boolean) => ({ isTypeSupported: supports });

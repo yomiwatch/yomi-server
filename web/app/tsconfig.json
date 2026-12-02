@@ -14,14 +14,7 @@
     "resolveJsonModule": true,
     "skipLibCheck": true,
     "noEmit": true,
-    "types": ["vite/client", "vitest/globals"],
-    "baseUrl": ".",
-    "paths": {
-      "@core/*": ["../../../yomi-tv/src/core/*"],
-      "solid-js": ["./node_modules/solid-js"],
-      "solid-js/*": ["./node_modules/solid-js/*"],
-      "hls.js": ["./node_modules/hls.js"]
-    }
+    "types": ["vite/client", "vitest/globals"]
   },
   "include": ["src", "vite.config.ts"]
 }

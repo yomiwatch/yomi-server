@@ -1,5 +1,5 @@
 import { createSignal, createUniqueId, type JSX } from "solid-js";
-import { ApiError } from "@core/api/errors";
+import { ApiError } from "@yomiwatch/sdk/api/errors";
 import { t } from "../i18n";
 import { useSession } from "../state/session";
 import { Button } from "../ui/Button";
