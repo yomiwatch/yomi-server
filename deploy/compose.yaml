@@ -1,6 +1,6 @@
 # Yomi Server with Docker Compose (Linux, Synology Container Manager,
-# Raspberry Pi 4/5 with a 64-bit OS). See the README, "Installing with Docker
-# Compose" and "Installing on Synology".
+# Raspberry Pi 4/5 with a 64-bit OS). See https://yomi.watch/docs/main/docker
+# and https://yomi.watch/docs/main/synology.
 #
 # This is the file for users: it pulls the published image. The compose.yaml
 # in the root of the repository is for development (it builds from source).

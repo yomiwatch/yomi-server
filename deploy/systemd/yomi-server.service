@@ -1,5 +1,5 @@
-# Yomi Server as a systemd service. See the README, "Installing the Linux
-# binary". Install as /etc/systemd/system/yomi-server.service, with the
+# Yomi Server as a systemd service. See https://yomi.watch/docs/main/linux.
+# Install as /etc/systemd/system/yomi-server.service, with the
 # settings in /etc/yomi/yomi.env (from yomi.env.example).
 #
 # The hardening below deliberately leaves out device restrictions

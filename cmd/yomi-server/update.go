@@ -239,7 +239,7 @@ func (u *updater) run(ctx context.Context, args []string) int {
 		return fail("yomi-server update must run as root: sudo yomi-server update")
 	}
 	if len(u.keys) == 0 {
-		return fail("%v. Install the new version by hand (see the README, \"Installing the Linux binary\").", selfupdate.ErrNoKeys)
+		return fail("%v. Install the new version by hand (see https://yomi.watch/docs/main/linux).", selfupdate.ErrNoKeys)
 	}
 
 	// One update at a time: two would share the temporary names, and the

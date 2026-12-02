@@ -7,957 +7,21 @@ its own https address with a certificate and pairs TV and server with a code.
 
 - Design decisions and why: [docs/design.md](docs/design.md)
 
-**Choose how to install:**
-
-- [Unraid](#installing-on-unraid): the Docker template, the main platform.
-- [Docker Compose](#installing-with-docker-compose): any Linux server with Docker, amd64 or arm64.
-- [Synology](#installing-on-synology): Container Manager on DSM 7.2 or later.
-- [Linux binary](#installing-the-linux-binary): without Docker, as a systemd service on Debian,
-  Ubuntu or Raspberry Pi OS.
-- [VPS or seedbox](#hosting-on-a-vps): a rented server in a data center instead of one at home.
-
-On a [Raspberry Pi](#raspberry-pi), Docker Compose and the binary both work (64-bit OS). Whatever
-you choose, give the server a [fixed IP address](#why-a-fixed-ip).
-
-## Installing on Unraid
-
-1. Put `unraid/yomi-server.xml` in `/boot/config/plugins/dockerMan/templates-user/` on your
-   Unraid server (or add the template URL in Community Applications) and choose
-   *Docker → Add Container → yomi-server*.
-2. **Network type: Host** (the template's default). In a bridge network the server only
-   sees an internal Docker address (172.x) and hands that to the pairing service, and the
-   TV cannot reach that address. If you want bridge anyway, set `YOMI_ADVERTISE_IP` to the
-   IP address of your Unraid server (e.g. `192.168.1.10`). The server warns in the log if
-   it would hand out a bridge address or finds no usable address.
-3. Paths:
-   - `/mnt/user/appdata/yomi-server` → `/config`
-   - your media folder (e.g. `/mnt/user/media`) → `/media`, **read-only**
-   - `/mnt/user/appdata/yomi-transcode` → `/transcode` (on the cache or the array).
-     This is a **sibling** of the config folder, not a folder inside it, so that a backup
-     of `/mnt/user/appdata/yomi-server` and owner changes on the config folder (the
-     container's own fix at startup, or a manual `chown -R`) never have to walk through
-     gigabytes of live HLS segments. A backup tool that copies all of
-     `/mnt/user/appdata` (such as the *Appdata Backup* plugin) still sees this folder:
-     **exclude `/mnt/user/appdata/yomi-transcode` from your backups**; it only holds
-     temporary files. Do not use `/tmp`: on Unraid that is in RAM, and an HLS session
-     keeps all its segments until it stops; when remuxing the folder grows to the size of
-     the whole film (tens of GB for a 4K remux). ffmpeg reads at most 2× realtime, and with
-     less than 2 GiB free no new session starts (`507`); below 1 GiB the server stops the
-     newest running session (one every 10 s) until there is room again. This folder is
-     emptied at every start, so use a folder that is only for Yomi.
-4. Hardware acceleration: keep the *GPU (/dev/dri)* device for Intel or AMD (without a GPU
-   you can remove it); see [Hardware acceleration](#hardware-acceleration).
-5. Start the container. The container starts as root, sets the owner of `/config` and
-   `/transcode` to `PUID:PGID` (default `99:100`, nobody:users, as usual on Unraid) and
-   then starts the server as that user. That is needed because Docker creates a missing
-   host folder as root. `/config` is only re-owned recursively the first time (or after a
-   different `PUID`); `/transcode` only at its top level.
-
-Give the Unraid server a fixed IP address; see [Why a fixed IP](#why-a-fixed-ip).
-
-## Installing with Docker Compose
-
-For a Linux server with Docker (amd64, or arm64 such as a Raspberry Pi 4/5 with a 64-bit OS;
-see [Raspberry Pi](#raspberry-pi)). The image `ghcr.io/yomiwatch/yomi-server` is built for both.
-
-1. Make a folder for Yomi and download the compose file into it:
-
-   ```sh
-   mkdir -p ~/yomi && cd ~/yomi
-   curl -fsSLO https://raw.githubusercontent.com/yomiwatch/yomi-server/main/deploy/compose.yaml
-   ```
-
-2. Edit `compose.yaml`:
-   - replace `/path/to/media` with your media folder (it is mounted read-only as `/media`;
-     more folders go under `/media`, see the commented example);
-   - set `PUID` and `PGID` to the numbers `id` prints for a user that can read your media;
-   - for an Intel or AMD GPU, enable the `devices` lines (`/dev/dri`); for NVIDIA, the
-     `runtime`, `NVIDIA_VISIBLE_DEVICES` and `NVIDIA_DRIVER_CAPABILITIES` lines (without
-     `NVIDIA_DRIVER_CAPABILITIES: all` the container gets no video encoder and everything is
-     transcoded on the CPU).
-3. Start it: `docker compose up -d`. `config/` and `transcode/` are created next to the file;
-   `transcode/` is emptied at every start, so keep it only for Yomi.
-4. Open `http://<ip-of-the-server>:8098/admin/` and continue with [First start](#first-start).
-   On a VPS or seedbox, follow [Hosting on a VPS](#hosting-on-a-vps) instead.
-
-The network is `host` on purpose: in a bridge network the server only sees an internal
-Docker address (172.x) and the TV cannot pair. If you want bridge anyway, set
-`YOMI_ADVERTISE_IP` to the server's LAN address and publish port 8098. Give the server a
-fixed IP address; see [Why a fixed IP](#why-a-fixed-ip).
-
-Updating: `docker compose pull && docker compose up -d`. Logs: `docker compose logs -f`.
-
-## Installing on Synology
-
-With *Container Manager* (DSM 7.2 or later) and the same compose file.
-
-1. Find your user's numbers. SSH is off on a new NAS: turn it on in *Control Panel → Terminal &
-   SNMP → Enable SSH service* (you can turn it off again after this step). Log in with
-   `ssh <your-user>@<ip-of-the-nas>` and run `id`. The output reads like
-   `uid=1026(jan) gid=100(users)`. Use these as `PUID` and `PGID`, so the server can read
-   your media (often uid 1026 and gid 100).
-2. In *File Station*, make the folder `/docker/yomi` (on `volume1` that is
-   `/volume1/docker/yomi`).
-3. *Container Manager → Project → Create*: name `yomi`, path `/volume1/docker/yomi`, source
-   *Create docker-compose.yml*, and paste [`deploy/compose.yaml`](deploy/compose.yaml). Then:
-   - set the media folder, for example `/volume1/video:/media:ro`;
-   - set `PUID` and `PGID` from step 1;
-   - keep `network_mode: host`;
-   - only on models with an Intel processor (most *Plus* models), enable the `devices` lines
-     for `/dev/dri`. Models with an ARM or Realtek processor have no usable GPU: leave them
-     off.
-4. Finish the wizard; the project starts. Open `http://<ip-of-the-nas>:8098/admin/` and
-   continue with [First start](#first-start).
-
-Give the NAS a fixed IP address; see [Why a fixed IP](#why-a-fixed-ip). Updating: stop the
-project, *Action → Build* (pulls the new image), start it again.
-
-## Installing the Linux binary
-
-Without Docker, as a systemd service, on Debian, Ubuntu or Raspberry Pi OS (64-bit), on amd64 or
-arm64. Each [release](https://github.com/yomiwatch/yomi-server/releases) has a tarball per
-architecture with the binary (admin screen and web version included), `yomi-server.service` and
-`yomi.env.example`. Hardware acceleration with the binary has **not been tested**; for
-VAAPI/QSV, [Docker Compose](#installing-with-docker-compose) is the tested route.
-
-1. Install ffmpeg (≥ 6.1) from Jellyfin's repository: `jellyfin-ffmpeg7`, the same one as in
-   the Docker image. Debian and Raspberry Pi OS ship an older ffmpeg.
-
-   ```sh
-   sudo apt-get update && sudo apt-get install -y curl ca-certificates
-   . /etc/os-release
-   # Jellyfin has a debian and an ubuntu repository. Derivatives (Linux Mint, Pop!_OS, ...)
-   # report their own ID and codename, so use the base they name in ID_LIKE.
-   case " $ID ${ID_LIKE:-} " in
-     *" ubuntu "*) ID=ubuntu VERSION_CODENAME="${UBUNTU_CODENAME:-$VERSION_CODENAME}" ;;
-     *" debian "*) ID=debian VERSION_CODENAME="${DEBIAN_CODENAME:-$VERSION_CODENAME}" ;;
-   esac
-   sudo install -d -m 0755 /etc/apt/keyrings
-   sudo curl -fsSL https://repo.jellyfin.org/jellyfin_team.gpg.key -o /etc/apt/keyrings/jellyfin.asc
-   printf 'Types: deb\nURIs: https://repo.jellyfin.org/%s\nSuites: %s\nComponents: main\nArchitectures: %s\nSigned-By: /etc/apt/keyrings/jellyfin.asc\n' \
-     "$ID" "$VERSION_CODENAME" "$(dpkg --print-architecture)" | sudo tee /etc/apt/sources.list.d/jellyfin.sources
-   sudo apt-get update && sudo apt-get install -y jellyfin-ffmpeg7
-   ```
-
-   Raspberry Pi OS reports `ID=debian`, so it uses the Debian repository. Check that
-   `echo $ID $VERSION_CODENAME` prints `debian` or `ubuntu` and a codename such as
-   `bookworm` or `noble`; otherwise your distribution is not supported by this route.
-2. Create the user the server runs as. The groups `render` and `video` (where they exist) give
-   access to the GPU:
-
-   ```sh
-   sudo useradd --system --user-group --home-dir /var/lib/yomi --shell /usr/sbin/nologin yomi
-   for g in render video; do getent group "$g" >/dev/null && sudo usermod -aG "$g" yomi; done
-   ```
-
-3. Download the tarball for your architecture (`uname -m`: `x86_64` is `amd64`, `aarch64` is
-   `arm64`) and its checksum, check it and unpack it. For example for version `1.2.3` on arm64:
-
-   ```sh
-   v=1.2.3 arch=arm64
-   curl -fsSLO "https://github.com/yomiwatch/yomi-server/releases/download/v$v/yomi-server_${v}_linux_$arch.tar.gz"
-   curl -fsSLO "https://github.com/yomiwatch/yomi-server/releases/download/v$v/SHA256SUMS"
-   sha256sum --check --ignore-missing SHA256SUMS
-   tar -xzf "yomi-server_${v}_linux_$arch.tar.gz" && cd "yomi-server_${v}_linux_$arch"
-   ```
-
-4. Put the files in place:
-
-   ```sh
-   sudo install -m 0755 yomi-server /usr/local/bin/
-   sudo install -m 0644 yomi-server.service /etc/systemd/system/
-   sudo install -D -m 0640 -g yomi yomi.env.example /etc/yomi/yomi.env
-   ```
-
-5. Edit `/etc/yomi/yomi.env`. Set `YOMI_MEDIA_DIR` to your media folder (default `/srv/media`;
-   make it with `sudo mkdir -p /srv/media` if it does not exist yet); the `yomi` user must be
-   able to read it (`sudo -u yomi ls /srv/media` shows whether it can). Libraries must be inside this folder, also after
-   symlinks are followed, so a symlink to another disk does not work. Attach other disks
-   there as a bind mount in `/etc/fstab` instead:
-
-   ```
-   /mnt/disk2/films  /srv/media/films  none  bind,ro  0 0
-   ```
-
-   Do not use `/` or `/mnt` as the media folder: the admin screen can browse everything under
-   it. Config and transcode files go to `/var/lib/yomi` (systemd creates it); the transcode
-   folder is emptied at every start, so never point `YOMI_TRANSCODE_DIR` at a folder with
-   anything else in it. The service may only write in `/var/lib/yomi`. For a transcode
-   folder elsewhere (a faster disk, say `/mnt/fast/yomi-transcode`), make it, give it to the
-   `yomi` user and allow it with a drop-in:
-
-   ```sh
-   sudo install -d -m 0700 -o yomi -g yomi /mnt/fast/yomi-transcode
-   sudo systemctl edit yomi-server   # add the two lines below, save
-   ```
-
-   ```
-   [Service]
-   ReadWritePaths=/mnt/fast/yomi-transcode
-   ```
-
-   Under `/home` this does not work (the service sees `/home` read-only).
-6. Start the service and open `http://<ip-of-the-server>:8098/admin/` (then
-   [First start](#first-start)):
-
-   ```sh
-   sudo systemctl daemon-reload
-   sudo systemctl enable --now yomi-server
-   ```
-
-Logs: `journalctl -u yomi-server -f`. Give the server a fixed IP address; see
-[Why a fixed IP](#why-a-fixed-ip).
-
-Updating: `sudo yomi-server update`. It reads `/etc/yomi/yomi.env`, downloads the newest release
-for this architecture (a stable Yomi gets the newest stable release; a prerelease also gets a
-newer prerelease) with `SHA256SUMS` and `SHA256SUMS.sig`, checks the signature against
-the keys built into your Yomi and then the checksum (any failure stops with nothing changed),
-keeps the current binary as `yomi-server.previous` next to it, puts the new one in place, replaces
-`/etc/systemd/system/yomi-server.service` only when the release has a different one (the old one
-is kept as `.previous`), and restarts the service. It waits up to 10 minutes for the server to
-answer (a database upgrade can take a while). When the new version fails to start, it puts the old
-binary (and unit) back, restores the database backup that the new version made before upgrading
-the database, and starts the old version again. Still starting after 10 minutes: it says so and
-leaves it running. Only one update runs at a time (lock file `/run/yomi-server-update.lock`): a
-second one says "Another yomi-server update is running." and exits with 2.
-
-- `yomi-server update --check`: only says whether a newer version exists (exit code 0: yes,
-  1: no, 2: error), for scripts and cron; it needs no root (a user who cannot read
-  `/etc/yomi/yomi.env` gets the check with the environment and the defaults).
-- `sudo yomi-server update --version 0.3.1`: installs that version, also an older one to go back.
-  When the older version cannot open the database (a newer Yomi upgraded it), it stops and names
-  the backup from `<YOMI_CONFIG_DIR>/backups/` that the older version can open;
-  `--restore-backup` (only together with `--version`) restores it after you type `yes` (`--yes`
-  skips the question). Everything
-  changed since that backup is lost; the replaced database is kept as
-  `yomi-before-restore-<time>.db` in the config folder.
-
-A build without release signing keys says "this build cannot verify updates"; then update by
-hand: download the new tarball (step 3), then
-`sudo install -m 0755 yomi-server /usr/local/bin/ && sudo systemctl restart yomi-server`; also
-copy `yomi-server.service` again when the release notes say it changed.
-
-## Hosting on a VPS
-
-For when you have no server at home: a rented VPS, or a seedbox in a data center with your
-media on it, such as a server set up with [swizzin](https://swizzin.ltd/). You need **root**
-on the machine. Shared seedboxes without root (several customers on one machine) are not
-supported.
-
-Requirements:
-
-- a public IPv4 address (an IPv6-only VPS does not work);
-- the Yomi port (8098, or your `YOMI_PORT`) open for TCP in the provider's firewall (often a
-  separate setting in the provider's control panel, apart from `ufw` on the machine);
-- with Docker, `network_mode: host`, as in the [compose file](#installing-with-docker-compose);
-- at least 2 GB of memory if films have to be converted from 4K. Converting 4K needs about
-  700 MB for ffmpeg alone; on a 1 GB VPS the kernel stops it, and the admin screen then
-  shows the 4K speed as unknown. Copying films and converting up to 1080p works with 1 GB.
-
-Install Yomi as described in [Installing the Linux binary](#installing-the-linux-binary) or
-[Installing with Docker Compose](#installing-with-docker-compose), but do not open the admin
-screen on `http://<ip>:8098`: from outside, plain http is refused (`403 https_required`), so
-no password crosses the internet in the clear. Yomi notices that the machine has only a
-public address and starts in VPS mode (the log line `hosting` says `mode=vps` and why). Then:
-
-1. The server registers with Yomi Connect by itself and requests a certificate for
-   `<id>.yomi.direct`. That usually takes a minute or two; the log says *"waiting for the
-   certificate before showing the setup link"*. Right after the certificate arrives, the
-   server hands Yomi Connect its address, and Connect checks from the internet that the
-   server answers on its port; meanwhile the log says *"certificate obtained; waiting for
-   Yomi Connect to reach this server from the internet"*, with the port and, once known, the
-   result of that check (`publicCheck`, such as `timeout` or `refused`).
-2. Then the log shows the setup link. Find it with:
-
-   ```sh
-   journalctl -u yomi-server | grep "setup link"     # binary
-   docker compose logs | grep "setup link"           # Docker
-   ```
-
-   It looks like `https://<id>.yomi.direct:8098/admin/?setup=<token>`.
-3. Open it in your browser and create the first administrator
-   ([First start](#first-start)). The link works only until that administrator exists (after that it
-   just opens the admin screen, where you sign in); it is secret, never stored, and new at
-   every start of the server. Do not share it.
-
-**What is fixed in VPS mode.** Everyone is outside here, including you, so:
-
-- the address is *Automatic via Yomi Connect* from the first start (you can switch to an
-  [own address](#custom-url) later), and *Reachable over the internet* is on, with the
-  public port equal to `YOMI_PORT`: there is no router and no port forwarding;
-- *Admin screen from outside* is on, because otherwise you would lock yourself out. The
-  protection stays: https only, and sign-in rate limits and lockouts, so use a strong
-  password. Changing either setting gives `409 vps_fixed`;
-- *Not set up* is not offered for the address: it would switch internet access off and
-  lock everyone out (`PUT /settings {"addressMode":"unset"}` gives `409 vps_fixed`). Before
-  switching to an own address Settings asks first: a wrong URL makes the admin screen
-  unreachable from outside;
-- only loopback counts as local. Private, Docker and Tailscale addresses count as outside,
-  because on a VPS they are other containers or machines, and none of them may create the
-  first administrator without the setup link.
-
-**Clouds with NAT** (AWS, GCP, Azure, Oracle) give the machine a private address with the
-public IP in front of it, so Yomi sees a home network. Set `YOMI_HOSTING=public` (in
-`/etc/yomi/yomi.env`, or as an `environment` line in the compose file). The opposite,
-`YOMI_HOSTING=home`, switches VPS mode off, for example for a home machine that is directly
-on the internet. `public` cannot be combined with `YOMI_ADVERTISE_IP`: the server refuses
-to start. With `auto`, a set `YOMI_ADVERTISE_IP` keeps home mode (a server that reaches its
-TVs over WireGuard, a provider's private network or a second network card stays as it was). With Docker's bridge network Yomi sees a 172.x address and detects nothing, so use
-host networking.
-
-**Does it not work?** Look at the log lines above: the admin screen cannot be opened before
-the setup link appears. When the log keeps saying *"waiting for Yomi Connect to reach this
-server from the internet"* with `publicCheck` `timeout` or `refused`, the port is closed:
-open it in the provider's firewall (Yomi Connect then checks again within a quarter of an
-hour). If your Yomi Connect is older than this version, the log says "Yomi Connect does
-not support VPS hosting yet" (`vps_unsupported`), and so does the admin screen later; wait
-for an update of the pairing service. As a way in without the setup link you can use an SSH tunnel:
-`ssh -L 8098:127.0.0.1:8098 user@vps`, then open `http://127.0.0.1:8098/admin/`. Loopback
-counts as local, so this works without a token.
-
-**Your own domain** instead of `yomi.direct`: put a reverse proxy in front of Yomi and use
-[Custom URL](#custom-url). The server then makes no contact with Yomi Connect, but the
-other VPS rules above hold, and the setup link uses your URL. Serving Yomi under a subpath
-(`https://domain/yomi`) is not supported.
-
-## Raspberry Pi
-
-A Raspberry Pi 4 or 5 runs Yomi with [Docker Compose](#installing-with-docker-compose) or as
-[Linux binary](#installing-the-linux-binary). It needs a **64-bit** OS (Raspberry Pi OS 64-bit,
-the default since the Pi 4); a 32-bit OS and the Pi 3 or older are not supported.
-
-- Playing a file as it is (remux), or converting only its audio, works fine.
-- Converting the video runs on the processor: the Pi 5 has no hardware video encoder and Yomi
-  does not use the Pi 4's. A Pi 5 may just manage one 1080p stream; 4K does not work. Set
-  `YOMI_MAX_TRANSCODES=1`.
-- Leave out the `/dev/dri` lines in the compose file: the Pi has no GPU that Yomi uses.
-
-## Why a fixed IP
-
-On a [VPS](#hosting-on-a-vps) this does not apply: it has a fixed public IP address by itself.
-
-Give the server a fixed IP address, or a DHCP reservation in your router, so its address on
-the home network never changes. With the automatic address (Yomi Connect) the server notices a
-new IP within 5 minutes and passes it on, and TVs follow after that. These do **not** follow a
-new IP:
-
-- `YOMI_ADVERTISE_IP`, which is fixed by design (in a bridge network you need it);
-- a port forward in your router for [Reachable over the internet](#reachable-over-the-internet):
-  it points at the old address until you change it (the admin screen shows that the server
-  is no longer reachable from outside);
-- bookmarks with the IP address: use the name instead, such as
-  `http://tower.local:8098/admin/` (names without a dot and `.local` always work for the
-  admin screen).
-
-## Ports
-
-Yomi uses one port, **8098**, for the admin screen (`/admin/`), the web version (`/web/`) and the
-TV API. It speaks plain http on the home network and https for the TVs: the server tells the
-two apart per connection. 8098 is not 8096 or 8443 on purpose: Jellyfin and Emby use 8096, and
-8443 is used by many other programs (UniFi, for example), and Yomi is meant to run next to
-them. The port is open from the start, also before an address for the TVs is chosen (then it
-serves plain http only). If the port is taken, the server stops at startup with a message that
-names the port and the setting (`YOMI_PORT`) to change.
-
-**From outside the home network.** One rule decides whether a request comes from outside.
-A client is local when its address is loopback, private, link-local or 100.64.0.0/10
-(Tailscale) (not in [VPS mode](#hosting-on-a-vps): there only loopback is local); from a proxy in `YOMI_TRUSTED_PROXIES` the client that `X-Forwarded-For` names
-counts. The rule fails closed behind a proxy: a request with `X-Forwarded-For` or
-`Forwarded` from a peer that is not in `YOMI_TRUSTED_PROXIES` comes through an unknown
-proxy and counts as outside, and so does a request from a trusted proxy without a usable
-`X-Forwarded-For`. With an [own address](#custom-url), a request whose `Host` is the custom
-URL's host counts as outside whatever the peer: it came through your proxy, which usually
-sits on the home network itself. A request from outside:
-
-- must use https: plain http gets `403 https_required`, so a router forward straight to the
-  port never takes passwords in the clear. The one exception is the custom URL's host, where
-  your proxy already did the https;
-- gets `403 internet_off` while internet access is off: before an address is chosen, and with
-  Yomi Connect until [Reachable over the internet](#reachable-over-the-internet) is on (an own
-  address leaves this to your proxy);
-- never reaches the admin screen or the admin API: `403 admin_lan_only`, unless *Admin screen
-  from outside* (*Beheer van buitenaf*) is on (only changeable from the home network).
-
-To reach the admin screen through a proxy at home, list that proxy in
-`YOMI_TRUSTED_PROXIES`, let it send `X-Forwarded-For` and use a name other than the custom
-URL's host (the IP address, or a name in `YOMI_ADMIN_HOSTS`).
-
-- **Bridge network:** change the *host* port in the container settings (the *Yomi* port
-  entry); keep the container port as it is. On Linux, Docker normally
-  keeps the client's own address (iptables), but connections passed on by Docker's
-  userland proxy, and traffic that loops back through the router, arrive from the bridge
-  gateway, a local address. The admin screen (and the rest while internet access is off)
-  then counts them as local, so forward only the one port, and only with internet access on.
-- **Host network (the default):** set the `YOMI_PORT` variable. The WebUI link in the template
-  always points to 8098, so open the admin screen on your own port by hand.
-
-## First start
-
-1. The server empties `/transcode` and opens the admin screen right away; the hardware test
-   (a few seconds) runs in the background. Until you choose an address for the TVs (the
-   *Address* step below, or *Settings*), the server contacts nobody: no Yomi Connect, no
-   certificate request, and the port (8098) serves plain http only.
-2. **Certificate:** once you choose *Automatic via Yomi Connect*, the server registers with
-   Yomi Connect and requests a certificate for `<id>.yomi.direct` through it, without a
-   restart. The log then says *"requesting a certificate…"*. The TV can only connect once
-   the certificate is there, and the first time that can take a few minutes. After that the
-   certificate is kept in `/config` and renewed automatically. The certificate library
-   (CertMagic) also writes its own lines to the log. An install upgraded from an earlier
-   version keeps working as before: it starts with Yomi Connect when it was registered, or
-   with its own address when a custom URL was stored.
-
-   The registration is kept in `/config/identity.key` (the server's key) and
-   `/config/identity.json` (its id). If `identity.json` is lost but the key is kept, Yomi
-   Connect refuses the key (`public_key_taken`); the server then makes a new key and
-   registers again, under a new `<id>.yomi.direct`. Yomi Connect removes a registration
-   that never set an address after 7 days. When every signed call is then refused, the
-   server registers again by itself. A registration that ever had an address is never
-   dropped this way, because the same error can also mean that the clock is wrong. Check
-   the server's clock if the status keeps showing `invalid_signature`.
-3. Open the admin screen in a browser on your home network: `http://<server-ip>:8098/admin/`
-   (for example `http://192.168.1.10:8098/admin/`). On a [VPS](#hosting-on-a-vps) open the
-   setup link from the log instead (`journalctl -u yomi-server | grep "setup link"`): the
-   admin screen only answers with it, over https. On the first start it walks you through these steps:
-   1. **Account:** give the server a name (the TV shows it) and create the first
-      server administrator with a username and a password of at least 10 characters. Below that,
-      *Language and region* holds the language of the admin screen (it switches right
-      away), the language of titles and descriptions (see
-      [Metadata language](#metadata-language)) and the age ratings (see
-      [Age ratings](#age-ratings)). They are filled in from your browser's languages (for
-      example `de-AT` gives German titles and FSK ratings, `nl-BE` Flemish titles and
-      Belgian ratings), so usually there is nothing to change; all three can be changed
-      later. You are then signed in.
-   2. **Libraries:** choose the type (movies or series) and click through the folders
-      inside `/media` to the folder with your files, then *Add and scan*. Add as many
-      libraries as you like; the scan continues in the background. *Do this later* skips
-      this step.
-   3. **Address:** (on a VPS this step only shows *VPS: automatic via Yomi Connect*; it is not a
-      choice) how TVs reach the server: *Automatic via Yomi Connect* (pre-selected),
-      *Own address* (an https URL behind your own proxy, see [Custom URL](#custom-url)) or
-      *Set up later* (then nothing is contacted and TVs cannot pair yet; set it up later
-      in *Settings*).
-   4. **Pair a TV** (only after choosing an address): open Yomi on the TV and enter the
-      6-character code it shows (see [Pairing](#pairing)), or choose *Do this later*.
-
-   After that you land on the overview. In the menu on the left (behind the menu button on
-   a phone) you manage libraries, profiles and households, users, devices and settings.
-   Everything the admin screen does goes through the admin API (see
-   [API overview](#api-overview)), which you can also use directly, for example with curl.
-
-   There is one kind of account: the user. The first administrator is a user of the
-   default household (for the whole household, no profile) with the *server
-   administrator* right; it signs in like every user, on the web version's sign-in page
-   (`/web/login`), and that one session (the user cookie) also opens the admin screen. A
-   user without the right gets `403 admin_required` on the admin API, and a profile (who
-   watches on the TV) never gives access to it.
-
-   The admin screen has no sign-in page of its own. Opened without a session, it sends the
-   browser to `/web/login?next=/admin/…` and comes back to the same page after signing in;
-   with a temporary password still to change, to `/web/new-password?next=/admin/…`. A user
-   without the right sees a *No access* page with a link to the web version and *Sign out*.
-   *My account* (your name at the bottom of the menu) opens the web version's account page
-   (`/web/account`: password, where you are signed in), and *Sign out* signs out of both.
-   Give the right to another user, or take it away, with the **Server admin** switch
-   (*Serverbeheer*) on the *Users* page: only for a user of a whole household, never for
-   yourself, and the last server admin keeps it (`PUT /users/{id}/admin`). It is a different
-   thing from **Manage household** (*Huishouden beheren*), which lets a user manage their own
-   household in the web version.
-4. The server scans at startup, then every 15 minutes, and whenever you start a scan on
-   the *Libraries* page. After every scan new movies and series are looked up at TMDB.
-
-A symlinked video file is only picked up when it points inside the media folder; a library
-folder that has become a link out of the media folder is not scanned.
-
-File names, inside the library folder: movies as `Title (2020).mkv` or
-`Title (2020)/Title (2020).mkv`, series as `Series/Season 1/Series S01E01.mkv` (Dutch
-folder names such as `Seizoen 1` are recognised too).
-
-### Upgrading from an earlier version
-
-Earlier versions had separate administrator accounts (and before that one admin
-password). **There is no upgrade path from administrator accounts:** the upgrade removes
-them with their sessions, and the server counts as not set up again until a user has the
-server administrator right. Open `http://<server-ip>:8098/admin/` and run the setup once
-more: it creates the new first administrator, a user of household 1 (or, when that
-household was deleted, the oldest one), with a password of at least 10 characters. Use a
-username no user has yet. Libraries, households, profiles, users and paired TVs stay as
-they were. Like a first setup it sets the server name and the language choices of the
-*Account* step (metadata language and age ratings); check them under *Settings*
-afterwards. Invitations made by an administrator account stay valid but no longer show
-who made them.
-
-Age ratings keep using the Dutch Kijkwijzer: the upgrade stores rating country `NL` (and
-metadata language `nl-NL`) for a server that has no choice stored; choose another country
-under Settings (see [Age ratings](#age-ratings)). Because a US certification is now
-converted to the stricter Kijkwijzer age (for example PG-13 becomes 14 instead of 12), the
-first start after the upgrade looks up the ratings of all matched titles once more in the
-background; ratings set by hand stay.
-
-## Forgot your password?
-
-First ask a server administrator (or, for a user, the household's manager): they can
-give you a password link (`POST /users/{id}/password-link`) to choose a new password.
-
-If you are the only administrator (or none of them can sign in), open the console of the
-container in Unraid (Docker tab, click the container icon, **Console**) and run it there.
-It needs no extra flags or variables, and works for every user:
-
-```sh
-yomi-server reset-password <username>
-```
-
-It prints a new temporary password and the address to sign in with it,
-`http://<server-ip>:8098/web/login` (the IP from `YOMI_ADVERTISE_IP`). Sign in there and
-choose your own password (opening the admin screen with the temporary password leads to the
-same page, `/web/new-password`): until you do, that session can only show who you are
-(`GET /web/me`), change the password (`PUT /web/me/password`) and sign out; everything
-else, the admin screen included, answers `403 password_change_required`. It also signs
-that user out everywhere. Before the setup has made an administrator it only says to open
-`/admin/` and set the server up. The command works while the server is running.
-The command does not clear the sign-in lockout, which is kept in the running server. The
-lockout only applies to the address the failed attempts came from (10 per username within
-15 minutes): sign in from another device, wait 15 minutes or restart the container. Behind
-a reverse proxy, set `YOMI_TRUSTED_PROXIES` (see [Behind a reverse proxy](#behind-a-reverse-proxy)),
-or every visitor counts as the proxy's address and shares one lockout.
-
-## Households and age limits
-
-A **household** is a group of TVs and profiles. A TV that is paired into a household only
-shows the profiles of that household, so two families can share one server without seeing
-each other's profiles. There is always at least one household (created at setup and named after the setup
-language: "Thuis" in Dutch, "Home" in English; rename it with `PUT /households/{id}`); add more
-with `POST /households` and choose the household when you claim a TV
-(`householdId`) and when you add a profile. With only one household you can leave
-`householdId` out. A household must be empty (no profiles or TVs) before it can be removed.
-
-A profile can have an **age limit** (`maxAge`: an age of the server's rating country, see
-[Age ratings](#age-ratings); `null` = none). It only sees titles whose rating is known and
-at most that age; everything else is hidden. Ratings come from TMDB and can be set by hand per title.
-Use `GET /items?unrated=true` to find titles that still have no rating (they stay hidden
-from limited profiles until they have one).
-
-## Pairing
-
-1. The TV app shows a 6-character code.
-2. Enter that code on the *Devices* page of the admin screen (or during the first start).
-   That calls `POST /admin/api/v1/devices/claim` with
-   `{"code":"ABC123"}` (add `"householdId"` when you have more than one household; the
-   TV joins that household and only sees its profiles). On the *Devices* page you can also
-   lock the TV to one profile of that household (`"lockedProfileId"`; *All profiles* is the
-   default); the list of TVs shows which profile a TV is locked to and who paired it (an
-   administrator, or later a user). The server first checks whether
-   it is a local code (then the TV talked to the server directly). Otherwise the server
-   claims the code at Yomi Connect.
-3. The TV gets the server address, fetches a device token and shows the profiles.
-
-A code is bound to the TV that asked for it. The TV makes a secret, sends only its hash
-when it asks for the code (to the server directly, or through Yomi Connect, which hands it
-to the server that claims the code), and must show the secret itself when it exchanges the
-approved code. Someone who only saw the code on the screen can therefore not take the TV's
-place by exchanging it first. Codes from older TV apps carry no hash and are exchanged as
-before.
-
-You remove a paired device with *Unpair* on the *Devices* page
-(`DELETE /admin/api/v1/devices/{id}`).
-
-### Pairing from the web version
-
-Users pair their own TVs, without an administrator and without a password:
-
-- **Typing the code.** In the web version, *Account → Devices* (`/account/devices`) has a
-  *Pair a TV* card with six boxes for the code (`POST /api/v1/web/devices/claim`). The TV
-  joins the user's household. For a user who has a single profile, the TV is locked to that
-  profile; the card says so, and also that the TV asks for the PIN when the profile has one.
-  The *Paired devices* list then shows the TV with *Unpair*. Only a household manager can lock
-  or unlock TVs (the profile select).
-- **The QR code.** The TV's pairing screen also shows a QR code of
-  `https://connect.yomi.watch/p/<code>`. A phone camera opens Yomi Connect's pairing page,
-  which lists the servers this browser has used before. Choosing one, or typing its address,
-  opens `<server>/web/pair?code=<code>`. That lands on the pairing card with the code filled in
-  (after signing in, when needed). *Scan QR code* on the card reads the code with the camera
-  inside the web version (the browser's `BarcodeDetector`, or else the `qr-scanner` library).
-
-In `web/app/e2e`, `smoke.spec.ts` also walks through this path against the real server. A
-profile-only user opens `/web/pair?code=…` while signed out, signs in, and pairs the TV
-without a password. The TV, a plain `fetch` client there, then sees only that profile, locked.
-After *Unpair*, its device token gets `401`. `qr.spec.ts` renders the TV's QR code (the shared
-generator `yomi-tv/src/core/qr.ts`) in Chromium and decodes it with `qr-scanner`.
-`connect.spec.ts` builds and starts the sibling `yomi-connect` checkout (or `YOMI_CONNECT_DIR`)
-with in-memory DNS on a local port. It then opens `/p/K7MQ2F`, `/go` and a refused
-`/remember` under their CSP, and fails on any console error or CSP violation. It is skipped
-without that checkout or without `go`.
-
-## Custom URL
-
-Do you have your own domain with a reverse proxy and certificate (Nginx Proxy Manager,
-SWAG, Caddy)? Then the pairing service can hand out that address instead of an
-`yomi.direct` address:
-
-- Choose *Own address* in the admin screen (`PUT /admin/api/v1/settings` with
-  `{"addressMode": "custom", "customUrl": "https://yomi.example.com"}`); it takes effect
-  right away. Or set `YOMI_CUSTOM_URL=https://yomi.example.com`: the environment variable
-  always wins and makes the address read-only in the admin screen.
-- The port then speaks plain **http** to your proxy: no certificate, no https on 8098. Your
-  proxy provides https and forwards to `http://<server-ip>:8098`. Let the proxy send
-  `X-Forwarded-For`: for the limits per address the server trusts its last element only if
-  the request comes from the local network (your proxy).
-- The proxy must pass the original `Host` (the default in Nginx Proxy Manager, SWAG and
-  Caddy; plain nginx needs `proxy_set_header Host $host;`). Requests on the custom URL's host
-  are what the server treats as coming through the proxy, so from outside: they may use plain
-  http, but do not reach the admin screen (`403 admin_lan_only`) unless you turn on
-  *Admin screen from outside* in *Settings* (`PUT /admin/api/v1/internet/admin`; it goes off
-  again when you change the address mode). A proxy that rewrites `Host`
-  to the server's IP address (or another name) is not supported and unsafe: its requests
-  look like requests from the home network.
-- In this mode reach the app through the custom URL or the server's IP address, not through the
-  custom host name on another port (split DNS pointing `http://yomi.example.org:8098` at the
-  server): that counts as proxied, and changes fail with `origin_mismatch`.
-- No certificate is requested then. Pairing with a code keeps working.
-- If your proxy runs in a Docker network rather than on the local network, also set
-  `YOMI_TRUSTED_PROXIES` (below).
-
-Against DNS rebinding, browser requests are only answered on known names (otherwise
-`403 host_not_allowed`): the admin screen and its API, the web version's pages,
-`/api/v1/web/...` and every request with the user cookie. The TVs' bearer-token API answers
-on any name. Known are IP addresses, names without a dot (`tower`), `.local` names, the host
-of the custom URL, the Yomi Connect names and the names in `YOMI_ADMIN_HOSTS` (separated by
-commas). The Yomi Connect LAN name (`lan.<id>.yomi.direct`) is for the TVs only: the admin
-screen, the web version and their APIs answer `403 wrong_address` there. Put a name in `YOMI_ADMIN_HOSTS` when:
-
-- you reach the admin screen under your own name (through a proxy at home, for example);
-- browsers use a second name for the server, such as a Tailscale address
-  (`nas.tailXXXX.ts.net`).
-
-## Reachable over the internet
-
-With Yomi Connect (not with an own address) the TVs and the web version can also reach the
-server from outside the home, for example on a phone on the go. It is off until you turn it
-on in *Settings* (`PUT /admin/api/v1/internet`).
-
-1. Make one rule in your router (port forwarding, often under *NAT* or *Virtual servers*):
-   **TCP, external port 8098 → the server's LAN address (shown in Settings, e.g.
-   `192.168.1.10`), port 8098**. Forward only this one port.
-   With `YOMI_PORT` set, forward to that port instead.
-2. Check it in *Settings* (`POST /admin/api/v1/internet/check`): Yomi Connect tries to reach
-   the server from the internet, and the server tries to reach itself through its public
-   address.
-3. Turn it on. Yomi Connect first checks that this Yomi server answers on your public IP
-   address and the external port (it connects there, needs the server's certificate and
-   asks `GET /api/v1/connect-proof` for a signature with the server's Connect key), then
-   points `<id>.yomi.direct` at your public IP address (and keeps it up to date when that
-   changes, checking again on every change and once a day); `lan.<id>.yomi.direct` keeps
-   pointing at the LAN address, so TVs at home keep the short way. Until the check passes
-   the name stays on the LAN address and Settings says why (the port is closed, nothing
-   answers, another device answers, ...). This keeps the names under `yomi.direct` from
-   being used for anything but Yomi servers; report abuse to abuse@yomi.watch.
-
-Another external port (for example 443) works too, but the address then becomes
-`https://<id>.yomi.direct:<port>` (without `:443`), so invitations and password links given
-out before no longer work: Settings shows how many are still open, to share again. If the
-check says the server cannot reach itself through its public address, your router does not
-do *NAT loopback*: TVs keep working, but at home the web version does not open through the
-internet address. Some connections have no public IPv4 address of their own (CGNAT,
-DS-Lite); Yomi Connect then reports `no_public_ip` and internet access cannot work.
-
-**Turning it off:** also remove the port forwarding rule from your router. Turning it off
-points `<id>.yomi.direct` back at the LAN address, and the port then answers only local
-addresses (home network, VPN, Tailscale): any other client gets `403 internet_off` (after
-the TLS handshake, so a TV outside the home shows a clear message). That covers a forgotten
-rule, but the router rule is the real switch: without it nothing from outside reaches the
-server at all. With Docker's bridge network, connections that Docker's userland proxy
-passes on (or that loop back through the router) arrive with a local address and are
-served.
-
-Switching to an own address or to *not set up* turns internet access off too: first Yomi
-Connect is told to point `<id>.yomi.direct` back at the LAN address, then Connect stops.
-Coming back to Yomi Connect does not turn it on again by itself. Remove the router rule
-then as well.
-
-While internet access is on, the web address keeps the external port you set, also right
-after a restart and while Yomi Connect is not reachable or refuses an update for a moment;
-Settings shows whether Connect confirmed it. Only when Connect reports `no_public_ip` does
-the address go back to the internal port.
-
-While it is on, the web version and the TV API answer from outside over https only (plain
-http gets `403 https_required`); the admin screen and its API stay on the home network
-(`403 admin_lan_only`, see [Ports](#ports)) unless you turn on *Admin screen from outside*
-in *Settings* (`PUT /admin/api/v1/internet/admin {"enabled": true}`). That switch lets anyone
-who knows the address try to sign in to the admin screen, so use a strong password. It is
-off by itself, available with an own address and with Yomi Connect while internet access is on, and goes off again when you turn
-internet access off or change the address mode (Yomi Connect, own address, not set up).
-
-### Viewers outside the home
-
-At home nothing changes: TVs and browsers on the home network (and VPN, Tailscale, and a
-router that loops back with the server's own public IP as the source) get the original as
-before. A viewer outside the home shares your upload. Fill in your upload speed in
-*Settings* (`uploadMbps`, from a speed test): remote streams together then use at most 80 %
-of it. A newcomer gets what is left, running streams keep their quality, and with less left
-than the lowest step it still gets 360p. A stopped stream frees its share at once; a paused
-one keeps it until the server stops the idle session. A source that fits is copied
-unchanged, otherwise it is transcoded to the highest step that fits: 1080p (8 Mbit/s),
-720p (4), 480p (1.8) or 360p (0.9), plus audio. The app also sends the speed it measured
-(`bandwidthKbps`); 80 % of that is a limit too, also when no upload speed is filled in
-(without either there is no limit). Remote video transcodes together use at most one slot
-fewer than *Transcodes at the same time (max.)* (`maxTranscodes`), so one stays free for
-the home (with a maximum of 1 they may use that one); a remote request that would need
-another gets `503 transcoder_busy`.
-
-## Behind a reverse proxy
-
-Limits and the sign-in lockout count per client address. Behind a reverse proxy every
-request seems to come from the proxy, so all visitors would share one limit: someone who
-types a wrong password ten times would lock you out too. Name your proxy in
-`YOMI_TRUSTED_PROXIES`, as addresses or networks separated by commas, for example
-`YOMI_TRUSTED_PROXIES=172.18.0.0/16` for a proxy container in that Docker network.
-
-For requests from those addresses the server reads `X-Forwarded-For` (admin API and TV
-API). It reads the list from the right and takes the first address that is not itself a
-trusted proxy; anything left of that can be made up by the client and never counts.
-Without the setting, a request that carries `X-Forwarded-For` counts as from outside (see
-[Ports](#ports)): the admin screen refuses it with `403 admin_lan_only`, plain http gets
-`403 https_required` and, while internet access is off, everything gets
-`403 internet_off`. For the limits per address on the TV API it then counts only as
-described under [Custom URL](#custom-url). Only name addresses that really are
-your proxy: whoever connects from them can choose the address the server sees.
-
-## Hardware acceleration
-
-At every start the server tests which encoder works (VAAPI, QSV, NVENC or the CPU). The
-result is in the log (`"msg":"hardware"`). Testing again is done with
-`POST /admin/api/v1/hardware/test` (with `Content-Type: application/json`, like every
-changing admin request):
-
-```sh
-curl -b jar -H 'Content-Type: application/json' -X POST $S/hardware/test
-```
-
-- **Intel / AMD:** pass `/dev/dri` (the *GPU (/dev/dri)* device in the template, or
-  `--device=/dev/dri`). The VA drivers come with jellyfin-ffmpeg: iHD and i965 (Intel) and
-  radeonsi (AMD) in `/usr/lib/jellyfin-ffmpeg/lib/dri`, where its libva looks first; Debian's
-  driver packages are not installed. The startup script adds the
-  groups of `/dev/dri/renderD*` and `/dev/dri/card*` to the server automatically. If such
-  a device belongs to group `root`, that group is deliberately not added; then loosen the
-  device's permissions on Unraid (e.g. with the *Intel GPU TOP* plugin).
-- **NVIDIA:** install the *Nvidia-Driver* plugin, add `--runtime=nvidia` to
-  *Extra Parameters* and add the variables `NVIDIA_VISIBLE_DEVICES=all` and
-  `NVIDIA_DRIVER_CAPABILITIES=all`.
-- ffmpeg is **jellyfin-ffmpeg 7** from the official Jellyfin repository
-  (`/usr/lib/jellyfin-ffmpeg/ffmpeg`, also as `ffmpeg` in the `PATH`; `YOMI_FFMPEG` and
-  `YOMI_FFPROBE` point to it). Debian bookworm's ffmpeg (5.1) is too old: Yomi uses
-  `-readrate_initial_burst` (≥ 6.1), tone mapping in `vpp_qsv` (≥ 6) and FLAC/DTS in fMP4.
-  jellyfin-ffmpeg has zscale, VAAPI, QSV (oneVPL), NVENC and its own VA drivers.
-- HDR to SDR (tone mapping): on the CPU with `zscale` + `tonemap`, on VAAPI with
-  `tonemap_vaapi`, on QSV with `vpp_qsv`. To check:
-
-  ```sh
-  docker exec yomi-server ffmpeg -hide_banner -version | head -n 1   # 7.x-Jellyfin
-  docker exec yomi-server ffmpeg -hide_banner -filters | grep -E 'zscale|tonemap_vaapi|vpp_qsv'
-  docker exec yomi-server ffmpeg -hide_banner -encoders | grep -E 'vaapi|qsv|nvenc'
-  docker exec yomi-server ls /usr/lib/jellyfin-ffmpeg/lib/dri    # bundled VA drivers (iHD)
-  ```
-
-At most 2 video transcodes run at the same time by default. Remuxing and
-transcoding only the audio do not count. HEVC is only chosen as target if the hardware test
-found a working HEVC encoder; otherwise H.264.
-
-Three transcoding settings can be changed in the admin UI (`PUT /admin/api/v1/settings`) and
-take effect immediately, without a restart:
-
-- `hardwareMode`: `auto` (default, use the detected hardware) or `cpu` (always transcode on the
-  CPU, whatever the hardware test found).
-- `maxTranscodes`: 1 to 8 concurrent video transcodes. Precedence: the setting, then the
-  `YOMI_MAX_TRANSCODES` environment variable, then the default 2. `null` removes the setting.
-  Lowering the limit never stops running sessions. `maxTranscodesSource` tells which one applies.
-- `transcodeVideo`: `true` (default) or `false`. With `false` video is never transcoded:
-  files are only remuxed, or get only their audio transcoded. A file that can only be played
-  by transcoding the video (a codec the TV cannot play, burned-in image subtitles, a viewer
-  outside the home whose connection needs a lower quality, or a copy that failed before) gets
-  `409 transcoding_off`. The hardware test and the speed test still work. In the admin UI this
-  is the choice *Off* in the same select as `hardwareMode` (*Convert video*);
-  `hardwareMode` keeps its value while it is off.
-
-The transcode folder is shown read-only; change it in the Unraid container settings
-(`YOMI_TRANSCODE_DIR` and the path mapping), then restart the container.
-
-### To check on the Unraid server
-
-These points cannot be tested on the development machine (no Docker, no GPU) and have to
-be checked on the real server:
-
-- [ ] Run `yomi-server reset-password <name>` once from the container console (which runs
-      as root) and confirm that the server can still write its database afterwards: no
-      root-owned `yomi.db-wal` or `yomi.db-shm` in `/mnt/user/appdata/yomi-server`
-      (`ls -l`), and a change in the admin API (for example renaming a profile) still works.
-
-- [ ] The image builds; `ffmpeg -version` in the container shows jellyfin-ffmpeg 7.
-- [ ] The hardware test (`"msg":"hardware"` in the log) finds VAAPI or QSV with
-      `h264: true`, and `hevc`/`tonemap` match the GPU.
-- [ ] AMD: VAAPI works with jellyfin-ffmpeg's bundled radeonsi driver. Intel: QSV and
-      VAAPI work with the bundled iHD driver (i965 for older chips).
-- [ ] 4K HEVC Main10 HDR10 → H.264 and → HEVC on the hardware reaches at least realtime
-      (`speed=` ≥ 1x). Note: decoding happens in software for now; only encoding and tone
-      mapping run on the GPU.
-- [ ] Tone mapping on the hardware (VAAPI `tonemap_vaapi`, QSV `vpp_qsv`) gives correct
-      colours and reaches realtime.
-- [ ] Burning in PGS subtitles on 4K reaches realtime.
-- [ ] Remuxing with FLAC and DTS audio in fMP4 works and plays on the TV.
-- [ ] A long remux in the transcode folder grows no faster than ~2× realtime.
-
-## Ports and paths
-
-| Port | Protocol | Use |
-|------|----------|-----|
-| 8098 | http, and https for the TVs (per connection) | admin web UI `/admin/` and admin API `/admin/api/v1/...` (only on your home network), TV API `/api/v1/...` and the web version `/web/` (`/` redirects there); open from the start |
-
-| Path in the container | Linux binary (`yomi.env.example`) | Content |
-|-----------------------|-----------------------------------|---------|
-| `/config`    | `/var/lib/yomi/config`    | database `yomi.db`, server key, certificates, images (with their resized WebP versions) |
-| `/media`     | `/srv/media`              | libraries (read-only); library folders must be inside it |
-| `/transcode` | `/var/lib/yomi/transcode` | temporary HLS sessions and subtitles; emptied at every start |
-
-### Environment variables
-
-| Variable | Default | Meaning |
-|----------|---------|---------|
-| `PUID` / `PGID` | `99` / `100` | Docker only: user and group the server runs as (the binary runs as the systemd `User=`) |
-| `YOMI_ADVERTISE_IP` | automatic | LAN address handed to Yomi Connect (needed with bridge) |
-| `YOMI_HOSTING` | `auto` | `auto`: VPS mode when the machine has only a public IPv4 address and `YOMI_ADVERTISE_IP` is not set, otherwise home; `home`: never VPS mode; `public`: always VPS mode (for NAT clouds); cannot be combined with `YOMI_ADVERTISE_IP`; see [Hosting on a VPS](#hosting-on-a-vps) |
-| `YOMI_CUSTOM_URL` | empty | your own https address behind your own proxy |
-| `YOMI_ADMIN_HOSTS` | empty | extra hostnames for browsers (the admin screen and the web version), such as your own name for the admin screen behind a proxy at home or a Tailscale `ts.net` address, separated by commas; see [Custom URL](#custom-url) |
-| `YOMI_TRUSTED_PROXIES` | empty | reverse proxies (addresses or networks such as `172.18.0.0/16`, separated by commas) whose `X-Forwarded-For` counts; see [Behind a reverse proxy](#behind-a-reverse-proxy) |
-| `YOMI_PORT` | `8098` | the one port (admin screen, web version, TV API) |
-| `YOMI_MAX_TRANSCODES` | `2` | concurrent video transcodes (a value set in the admin UI wins) |
-| `YOMI_TMDB_KEY` | empty | fallback TMDB key (normally built in at build time) |
-| `YOMI_CONFIG_DIR` / `YOMI_MEDIA_DIR` / `YOMI_TRANSCODE_DIR` | `/config` / `/media` / `/transcode` | paths |
-| `YOMI_FFMPEG` / `YOMI_FFPROBE` | `ffmpeg` / `ffprobe` | programs |
-| `YOMI_CONNECT_URL` | `https://connect.yomi.watch` | address of the pairing service; must be https (http only for `localhost`) |
-| `YOMI_ACME_STAGING` | empty | `1` = test certificates from Let's Encrypt (staging). Not in VPS mode: Yomi Connect only accepts a real certificate, so the setup link never appears |
-| `YOMI_INSTALL` | `docker` in a container, otherwise `linux` | how Yomi was installed: `unraid`, `docker`, `synology` or `linux`; set by the image, the Unraid template and the systemd unit, and decides what the update notice tells you to do |
-| `YOMI_UPDATE_URL` | `https://yomi.watch/versions.json` | where the update check looks for new versions (for tests and staging) |
-
-### TMDB
-
-The server uses the own key from the settings (`tmdbKey` via `PUT /admin/api/v1/settings`).
-If there is none, the key from Yomi Connect, and otherwise the built-in one. Without a key
-files are still scanned and can be watched, but without titles, overviews and images from
-TMDB. Metadata comes in the metadata language, see [Metadata language](#metadata-language).
-Movies and series also get an age rating, see [Age ratings](#age-ratings).
-Ratings that are missing are looked up again after each scan (up to 2000 per scan, so a
-library upgraded from an earlier version fills in after the first scan). An
-administrator can set a rating by hand (`PUT /admin/api/v1/items/{id}/rating`); that
-one always wins over TMDB's. Seasons and episodes use the rating of their series.
-A profile with an age limit (`maxAge`) only sees titles whose rating is known and at most
-that limit, on every TV route: home, overviews, search, favourites, detail and up next
-leave other titles out (a direct id answers `404 item_not_found`, also for favourites and
-progress), `POST /play` answers `403 age_restricted` and their subtitles `404
-subtitle_not_found`. Favourites and progress from before the limit stay stored but hidden.
-Changing a profile's limit or a title's rating stops running playback that is no longer
-allowed. Profiles without a limit see everything.
-This product uses the TMDB API but is not endorsed or certified by TMDB.
-
-### Metadata language
-
-The **metadata language** (`metadataLanguage` in the settings, *Settings → General* in the
-admin screen) is the language of the titles, overviews, season and episode names and
-logos from TMDB, and of the manual TMDB search (*Match manually*). It is separate from the
-language of the admin screen, which each browser keeps for itself (*Settings → Language*). It is a TMDB language code: an ISO 639-1
-language and an ISO 3166-1 country, such as `nl-NL`, `en-US`, `de-DE`, `fr-FR` or
-`pt-BR`; the admin screen offers a list of common ones. At the first start the setup
-page suggests one from the browser's languages (`metadataLanguage` in `POST /setup`;
-without it Dutch → `nl-NL`, otherwise `en-US`); servers set up before the setting
-keep `nl-NL` (stored on upgrade). Without a stored language `en-US` applies.
-
-English (`en-US`) is the fallback: a title, overview, or season or episode name that TMDB
-does not have in the chosen language is taken from `en-US` (no second request when the
-language is `en-US`). A logo is picked in the chosen language, else in English, else
-one without text (language-neutral). Posters are the ones TMDB gives for the chosen
-language. Sort titles skip a leading article of the chosen language (Dutch, English,
-German, French, Spanish, Italian and Portuguese; English ones always), so *Das Boot* sorts
-under B.
-
-Changing the metadata language fetches the title, overview, poster and logo of every
-matched movie and series again in the background, with the names and overviews of their
-matched seasons and episodes (shown as `metadataRefetch` in `GET /status`; a second change
-stops the first round and starts over). An image whose TMDB source did not change is kept
-rather than downloaded again (the server stores each image's source since schema version
-8; images from before that are downloaded once more). The round handles one title at a
-time, so *Match manually* and the matching after a scan never wait for the whole round. It never changes which TMDB title an item is
-matched to, and leaves age ratings (also those set by hand), years, backdrops, stills and
-season posters alone. A lookup that fails (TMDB unreachable, server error, timeout, also
-of one season) keeps the old text; a title TMDB no longer knows stays as it is. As with
-age ratings the server remembers how far the round got and which titles failed (setting
-`metadata_refetch`, `{language, after, failed}`), so a round cut off by a restart or a
-missing or rejected TMDB key continues where it stopped, and only the failed titles are
-tried again (at most 100 are remembered; a round that reaches that stops and continues
-later): at startup, after the next TMDB matching (scan) and when a TMDB key is set.
-
-### Age ratings
-
-The server has one **rating country** (`ratingCountry` in the settings). It decides whose
-certifications are taken from TMDB and which labels the admin screen shows. At the first
-start the setup page suggests one from the browser's languages (`ratingCountry` in `POST
-/setup`; without it Dutch → `NL`, otherwise `US`); servers set up before rating countries
-keep `NL` (stored on upgrade). Without a stored country `US` applies. Every system maps
-its labels to an age, and titles and profiles store that age, so stored ratings and limits
-stay valid when the country changes.
-`GET /admin/api/v1/rating-systems` lists the systems:
-
-| Country | System | Labels → age |
-|---------|--------|--------------|
-| `NL` | Kijkwijzer | AL 0, 6, 9, 12, 14, 16, 18 |
-| `US` | MPA / TV Parental Guidelines | G / TV-Y / TV-G 0, TV-Y7 7, PG / TV-PG 10, PG-13 13, TV-14 14, R / TV-MA 17, NC-17 18 |
-| `GB` | BBFC | U 0, PG 8, 12A / 12 12, 15 15, 18 18 (R18 → 18) |
-| `DE` | FSK | FSK 0, FSK 6, FSK 12, FSK 16, FSK 18 |
-| `FR` | CNC / CSA | TP 0 (TMDB's `U`), 10, 12, 16, 18 (also `-10` … `-18`) |
-| `BE` | Kijkwijzer | AL 0 (also KT, EA and TMDB's `KT/EA`), 6, 9, 12, 14, 16 (also KNT, ENA and `KNT/ENA`), 18 |
-
-A movie gets the certification of the rating country (of the theatrical release if it
-has one, else any other), a series that country's content rating. When TMDB has none for
-the country, the US one is used, converted to the country's system by taking the lowest
-label at or above its age (the stricter choice; for example PG-13 (13) becomes 14 in the
-Netherlands and R (17) becomes 18). Without either the title stays unrated.
-
-The valid stored ages are the union of all systems: ratings `0`, `6`, `7`, `8`, `9`, `10`,
-`12`, `13`, `14`, `15`, `16`, `17`, `18`; profile limits the same without `0` and `18`.
-A stored age without an exact label in the current system (after a change of country)
-is shown with the nearest lower label.
-
-Changing the rating country looks up the TMDB rating of every matched movie and series
-again in the background (shown as `ratingRefetch` in `GET /status`; a second change stops
-the first round and starts over). A title for which TMDB answers without a usable
-certification for the new country becomes unrated until a later lookup finds one; a
-lookup that fails (TMDB unreachable, server error, timeout) keeps the old rating and is
-retried. Ratings set by hand stay, and so do the profiles' limits. Playback that is no
-longer allowed afterwards stops. The server remembers how far the round got and which
-lookups failed (setting `rating_refetch`, `{country, after, failed}`), so a round cut off
-by a restart or a missing or rejected TMDB key continues where it stopped, and only the
-failed lookups are tried again (at most 100 are remembered; a round that reaches that
-stops and continues later): at startup, after the next TMDB matching (scan) and when a
-TMDB key is set. The round handles one title at a time.
-
-### Log
-
-The log consists of JSON lines (`log/slog`) on stderr: `docker logs yomi-server`. Tokens,
-keys, PINs and passwords are never logged. Paths under `/api/v1/stream/` (playlists,
-segments and subtitles) contain a session key and are redacted. The container has a health check
-(`yomi-server -healthcheck`) on the port.
-
-A request (admin or TV API) that takes longer than 500 ms is logged as `"msg":"slow
-request"` with its `route` (e.g. `GET /admin/api/v1/status`), `path`, `status` and `ms`;
-streams, subtitles and images are left out. Routes that are slow by design (setup, sign-in,
-password changes, `POST /hardware/test`, starting playback, selecting a
-profile) are only logged beyond 10 s. `docker logs yomi-server 2>&1 | grep "slow request"`
-shows which page is slow.
-
-The database (`/config/yomi.db`) runs in WAL mode with one writer connection (migrations,
-scans, enrichment, every change) and four read-only connections for the admin pages, the
-TV catalogue and token checks. The "last seen" times of sign-ins and TVs are written in the
-background, so a page that only reads does not wait behind a scan that is writing (signing
-out an expired session and every change still go through the writer). It uses
-`synchronous=NORMAL`: a commit does not wait for the disk, which matters on Unraid's array;
-the trade-off is that a power cut can lose the last few seconds of changes, never the
-database itself.
+**Installing and using Yomi:** the documentation is on the website, [yomi.watch/docs](https://yomi.watch/docs/main/introduction)
+(its source is [yomiwatch/docs](https://github.com/yomiwatch/docs)):
+
+- Install on [Unraid](https://yomi.watch/docs/main/unraid) (the main platform), with [Docker Compose](https://yomi.watch/docs/main/docker), on
+  [Synology](https://yomi.watch/docs/main/synology), as a [Linux binary](https://yomi.watch/docs/main/linux), on a [VPS or seedbox](https://yomi.watch/docs/main/vps) or a
+  [Raspberry Pi](https://yomi.watch/docs/main/raspberry-pi); then the [first start](https://yomi.watch/docs/main/first-start) and
+  [updating](https://yomi.watch/docs/main/updating).
+- [Network and ports](https://yomi.watch/docs/main/network), [reachable over the internet](https://yomi.watch/docs/main/remote-access),
+  [custom URL](https://yomi.watch/docs/main/custom-url), [behind a reverse proxy](https://yomi.watch/docs/main/reverse-proxy).
+- [Configuration](https://yomi.watch/docs/main/configuration) (environment variables, TMDB, metadata language, age
+  ratings, log), [hardware acceleration](https://yomi.watch/docs/main/hardware-acceleration),
+  [households and age limits](https://yomi.watch/docs/main/households), [pairing](https://yomi.watch/docs/main/pairing),
+  [forgot your password?](https://yomi.watch/docs/main/password-reset).
+
+This README is for developing Yomi: building, releasing and the API.
 
 ## Development
 
@@ -972,7 +36,7 @@ docker build -f yomi-server/Dockerfile -t yomi-server \
   --build-arg VERSION=0.1.0 --build-arg YOMI_TMDB_KEY=<built-in key> .
 ```
 
-`YOMI_TMDB_KEY` is optional: it is the built-in fallback key (see [TMDB](#tmdb)).
+`YOMI_TMDB_KEY` is optional: it is the built-in fallback key (see [TMDB](https://yomi.watch/docs/main/configuration#tmdb)).
 `Dockerfile.dockerignore` lists the files that stay out of the build context (BuildKit
 reads that file next to the Dockerfile).
 
@@ -1046,7 +110,7 @@ Publishing a GitHub release builds and pushes the image `ghcr.io/yomiwatch/yomi-
    an older release never moves it back. A cancelled run tags nothing.
 4. Separately from the image, the workflow builds `yomi-server_<version>_linux_amd64.tar.gz` and
    `..._linux_arm64.tar.gz` (`deploy/package.sh`, see
-   [Installing the Linux binary](#installing-the-linux-binary)) and attaches them and
+   [Installing the Linux binary](https://yomi.watch/docs/main/linux)) and attaches them and
    `SHA256SUMS` to the release. That only works on a published release when GitHub's
    *immutable releases* setting is **off** for this repository (Settings, General): keep it off.
 5. The `sign` job, in the protected environment `release-signing` (it waits for a required
@@ -1072,7 +136,7 @@ Settings in the repository (Settings, Secrets and variables, Actions):
 - Secret `WEBSITE_DISPATCH_TOKEN` (required for `announce`): a fine-grained personal access token
   with `Contents: read and write` on `yomiwatch/website` (sending a repository dispatch needs
   write access to Contents).
-- Secret `YOMI_TMDB_KEY` (optional): the built-in TMDB key (see [TMDB](#tmdb)).
+- Secret `YOMI_TMDB_KEY` (optional): the built-in TMDB key (see [TMDB](https://yomi.watch/docs/main/configuration#tmdb)).
 
 The first push creates the package as private. Open the package settings on GitHub (the
 `yomi-server` package of the `yomiwatch` account, Package settings, Danger Zone) and change its
@@ -1138,14 +202,47 @@ the web version is opened at `http://localhost:<port>/web/` over plain http, so 
 adds profiles, chooses one with a PIN, plays the test video, checks that a reload keeps the
 profile and a new browser asks for the PIN again, and signs out, with any console error or CSP
 violation failing it, and then pairs a TV as a profile-only user (see
-[Pairing from the web version](#pairing-from-the-web-version)); `a11y.spec.ts` checks the main
+[Pairing from the web version](https://yomi.watch/docs/main/pairing#pairing-from-the-web-version)); `a11y.spec.ts` checks the main
 pages with axe at 1280 and 390 px wide. Both are skipped when `go`, `ffmpeg` or `ffprobe` is
-missing. `qr.spec.ts` and `connect.spec.ts` are described there too.
+missing.
+
+The pairing path in `smoke.spec.ts`: a profile-only user opens `/web/pair?code=…` while signed out, signs in, and pairs the TV
+without a password. The TV, a plain `fetch` client there, then sees only that profile, locked.
+After *Unpair*, its device token gets `401`. `qr.spec.ts` renders the TV's QR code (the shared
+generator `yomi-tv/src/core/qr.ts`) in Chromium and decodes it with `qr-scanner`.
+`connect.spec.ts` builds and starts the sibling `yomi-connect` checkout (or `YOMI_CONNECT_DIR`)
+with in-memory DNS on a local port. It then opens `/p/K7MQ2F`, `/go` and a refused
+`/remember` under their CSP, and fails on any console error or CSP violation. It is skipped
+without that checkout or without `go`.
 
 For now the web version lives at the server's own address (the one port, under `/web/`; the root `/` redirects there), so it only works
 inside the home network: phones and laptops on the same network open it there (the address is
 in the admin screen's Settings). To reach it from outside the home, see
-[Reachable over the internet](#reachable-over-the-internet).
+[Reachable over the internet](https://yomi.watch/docs/main/remote-access).
+
+### Checks on the Unraid server
+
+These points cannot be tested on the development machine (no Docker, no GPU) and have to
+be checked on the real server:
+
+- [ ] Run `yomi-server reset-password <name>` once from the container console (which runs
+      as root) and confirm that the server can still write its database afterwards: no
+      root-owned `yomi.db-wal` or `yomi.db-shm` in `/mnt/user/appdata/yomi-server`
+      (`ls -l`), and a change in the admin API (for example renaming a profile) still works.
+
+- [ ] The image builds; `ffmpeg -version` in the container shows jellyfin-ffmpeg 7.
+- [ ] The hardware test (`"msg":"hardware"` in the log) finds VAAPI or QSV with
+      `h264: true`, and `hevc`/`tonemap` match the GPU.
+- [ ] AMD: VAAPI works with jellyfin-ffmpeg's bundled radeonsi driver. Intel: QSV and
+      VAAPI work with the bundled iHD driver (i965 for older chips).
+- [ ] 4K HEVC Main10 HDR10 → H.264 and → HEVC on the hardware reaches at least realtime
+      (`speed=` ≥ 1x). Note: decoding happens in software for now; only encoding and tone
+      mapping run on the GPU.
+- [ ] Tone mapping on the hardware (VAAPI `tonemap_vaapi`, QSV `vpp_qsv`) gives correct
+      colours and reaches realtime.
+- [ ] Burning in PGS subtitles on 4K reaches realtime.
+- [ ] Remuxing with FLAC and DTS audio in fMP4 works and plays on the TV.
+- [ ] A long remux in the transcode folder grows no faster than ~2× realtime.
 
 ## API overview
 
@@ -1183,7 +280,7 @@ a dot, a `.local` name, the Yomi Connect name, its LAN name, the custom URL's ho
 from `YOMI_ADMIN_HOSTS`; any other name gets `403 host_not_allowed`. Bearer-token requests
 answer on any name. On the Yomi Connect LAN name the web app's pages, the web API and the
 admin screen answer `403 wrong_address`: that name is for the TVs only. From outside the home network (see
-[Ports](#ports)) a request over plain http gets `403 https_required` (except on the custom
+[Ports](https://yomi.watch/docs/main/network#ports)) a request over plain http gets `403 https_required` (except on the custom
 URL's host), and while internet access is off every request gets `403 internet_off`. Every
 response has `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`, and over
 TLS `Strict-Transport-Security: max-age=31536000` (no `includeSubDomains`, no `preload`);
@@ -1199,7 +296,7 @@ lasts 30 days, otherwise it is a browser-session cookie that the server forgets 
 12 h without use); the session token of a web sign-in is never in a response body. A server administrator
 signs in here too; the same cookie opens the admin API. While a user must still change a
 temporary password (after `yomi-server reset-password`, see
-[Forgot your password?](#forgot-your-password)), the cookie only works for `GET /web/me`,
+[Forgot your password?](https://yomi.watch/docs/main/password-reset)), the cookie only works for `GET /web/me`,
 `PUT /web/me/password`, `POST /web/logout` and `GET /web/server`; every other request with
 it (web API, the TV API routes marked "device", admin API) answers
 `403 password_change_required`. Each sign-in makes a
@@ -1249,7 +346,7 @@ In the Token column, `cookie` means the user session: the cookie of a browser, o
 | `POST /devices/request` `{deviceName, secretHash}` | – | local pairing code `{code, expiresAt}`; at most 5 per address per minute (an IPv6 address counts per /64). `secretHash` (optional, but sent by current TV apps): base64url without padding of SHA-256 over a secret only the TV knows; it binds the code to this TV |
 | `POST /devices/exchange` `{code, deviceName, secret}` | – | approved code → `{deviceToken}` (`yd_…`). For a code with a secret hash (local, or given to Yomi Connect), `secret` must match; otherwise `invalid_pairing_code`, and the code stays usable for the TV. At most 10 attempts per address per minute (an IPv6 address counts per /64) and 60 failed exchanges per minute from all addresses together, then `429 rate_limited` |
 | `GET /connect-proof?nonce=<nonce>` | – | Yomi Connect's check of the public address before it publishes the name there: `{signature}`, Ed25519 with the server's Connect key over `Yomi-Connect-Proof-v1\n<id>\n<nonce>` (nothing else, nothing about users). At most 30 per address per minute; `400 invalid_query` for a nonce that is not 16 to 64 base64url characters, `404 not_found` while not registered with Yomi Connect |
-| `GET /server` | device | `{name, version, apiLevel, notice, profiles, url, lanUrl, lockedProfileId}`: `apiLevel` is the API level of this server (a whole number, 1 for now; the apps support a server level for at least 12 months); `notice` is `null` or `{kind: "server_too_old_soon", date}` when the TV app plans to require a higher level from `date` (`YYYY-MM-DD`); the TV app may add `?client=tv/<version>` (URL-encoded), which the server logs once per distinct value; the profiles of the TV's household only (see [Households](#households-and-age-limits)), each `{id, name, color, hasPin, maxAge}`; `maxAge` is the profile's age limit (an age of [Age ratings](#age-ratings), 0–18) or `null` (no limit). `url` is the server's web address (the custom URL, or `https://<id>.yomi.direct` with the external port while internet access is on and the server's port otherwise); `lanUrl` is its address on the local network, `https://lan.<id>.yomi.direct:<port>` (with Yomi Connect, once Connect gave the LAN name). Each is `""` when there is none. `lockedProfileId` is the profile the device is locked to (then the only one in `profiles`), `null` when none; a browser of a user with a profile reports that profile |
+| `GET /server` | device | `{name, version, apiLevel, notice, profiles, url, lanUrl, lockedProfileId}`: `apiLevel` is the API level of this server (a whole number, 1 for now; the apps support a server level for at least 12 months); `notice` is `null` or `{kind: "server_too_old_soon", date}` when the TV app plans to require a higher level from `date` (`YYYY-MM-DD`); the TV app may add `?client=tv/<version>` (URL-encoded), which the server logs once per distinct value; the profiles of the TV's household only (see [Households](https://yomi.watch/docs/main/households)), each `{id, name, color, hasPin, maxAge}`; `maxAge` is the profile's age limit (an age of [Age ratings](https://yomi.watch/docs/main/configuration#age-ratings), 0–18) or `null` (no limit). `url` is the server's web address (the custom URL, or `https://<id>.yomi.direct` with the external port while internet access is on and the server's port otherwise); `lanUrl` is its address on the local network, `https://lan.<id>.yomi.direct:<port>` (with Yomi Connect, once Connect gave the LAN name). Each is `""` when there is none. `lockedProfileId` is the profile the device is locked to (then the only one in `profiles`), `null` when none; a browser of a user with a profile reports that profile |
 | `POST /profiles/{id}/select` `{pin}` | device | → `{sessionToken}` (`ys_…`); at most 5 PIN attempts per minute; every 5 wrong PINs in a row lock the profile on that TV, for 1 minute, then 2, 4 … at most a day (also after a restart; the right PIN or a new PIN resets this, and every lock is a `pin_locked` event). A browser counts for its user instead of its device: all the user's browsers share these limits, and signing out and in again does not reset them. A device locked to another profile answers `403 profile_locked`. A session token unused for 12 hours expires (`401`): choose the profile again |
 | `PUT /capabilities` | device | what the TV can play |
 | `POST /web/login` `{username, password, staySignedIn, client?, deviceName?}` | – | → `{user}` and the cookie; with `client: "ios"` → `{user, token}` (`yu_…`, no cookie, an app session named after `deviceName`); ends the session the request's cookie had. Sign-in, accepting an invitation and using a password link each allow 5 attempts per address per minute (an IPv6 address counts per /64); a successful sign-in does not count. After 10 failed sign-ins for one username from one address within 15 minutes that address is locked out for that username, and after 50 from all addresses together every sign-in for it is, also with the right password, until the 15 minutes have passed (sessions that are already signed in keep working). Unknown usernames lock and answer the same way. **Errors:** `401 invalid_credentials` (also for an unknown username), `429 rate_limited` |
@@ -1285,7 +382,7 @@ In the Token column, `cookie` means the user session: the cookie of a browser, o
 | `GET /search?q=` | session | search by title `{items}` |
 | `GET /favorites`, `PUT/DELETE /favorites/{id}` | session | favourites (movies and series) |
 | `PUT /progress/{itemId}` `{positionS, durationS, sessionId?}` | session | progress (watched from 90 %); with `sessionId` also a keepalive for that session |
-| `POST /play` `{itemId, startSeconds, audioIndex, subtitleIndex, bandwidthKbps}` | session | starts an HLS session → `{sessionId, playlistUrl, startSeconds, actualStartSeconds, durationS, decision, subtitles}`; `actualStartSeconds` is where the stream really starts, in title time (see below); `bandwidthKbps` (optional whole number) is the viewer's measured speed in kbit/s, only used outside the home (see [Viewers outside the home](#viewers-outside-the-home)) |
+| `POST /play` `{itemId, startSeconds, audioIndex, subtitleIndex, bandwidthKbps}` | session | starts an HLS session → `{sessionId, playlistUrl, startSeconds, actualStartSeconds, durationS, decision, subtitles}`; `actualStartSeconds` is where the stream really starts, in title time (see below); `bandwidthKbps` (optional whole number) is the viewer's measured speed in kbit/s, only used outside the home (see [Viewers outside the home](https://yomi.watch/docs/main/remote-access#viewers-outside-the-home)) |
 | `POST /play/{session}/failed` `{stage: "video"\|"audio"}` | session | playback failed (omit `stage` = both); 204, or 409 if there is no heavier step |
 | `POST /play/{session}/keepalive` | session | keep the session alive (204, 404 if it has already stopped) |
 | `DELETE /play/{session}` | session | stop the session |
@@ -1369,7 +466,7 @@ session (of any profile), and requests of one device start one after the other.
 
 `POST /play` returns `503` (`transcoder_busy`) with too many video transcodes or more than
 8 running sessions in total (outside the home also when the remote video transcodes already
-take all slots but one, see [Viewers outside the home](#viewers-outside-the-home)), `507`
+take all slots but one, see [Viewers outside the home](https://yomi.watch/docs/main/remote-access#viewers-outside-the-home)), `507`
 (`transcode_dir_full`) if the transcode folder has less than 2 GiB free, `502`
 (`ffmpeg_failed`) if ffmpeg exited with an error, and `502` (`stream_not_ready`) if ffmpeg
 did not deliver a playlist within 15 s; the app may simply try again then. With
@@ -1389,7 +486,7 @@ the server choose a heavier step. They can be cleared in the admin API
 
 ### Admin API (`/admin/api/v1`)
 
-Only from the home network (from outside `403 admin_lan_only`, see [Ports](#ports)), and
+Only from the home network (from outside `403 admin_lan_only`, see [Ports](https://yomi.watch/docs/main/network#ports)), and
 only with the user cookie of a server administrator: the session of `POST /setup`, or of
 signing in at `POST /api/v1/web/login` (see [TV API](#tv-api-apiv1-port-8098); signing out,
 changing the password and the session list are there too). Without a valid session the
@@ -1435,13 +532,13 @@ internal_error`.
 | `GET /tmdb/search?kind=movie\|series&q=&year=` | | `200 [{tmdbId, title, year, overview, posterUrl}]` | search TMDB by title for manual matching, at most 20 (`year` and `posterUrl` may be `null`); `q` is 1-200 characters, `year` (optional) 1870-2100 **Errors:** `400 invalid_query` (bad `kind`, `q` or `year`), `503 tmdb_no_key`, `502 tmdb_failed` |
 | `GET /items?unrated=true&offset=&limit=` | | `200 {items, total}` | movies and series without an age rating, by title (items as in `/unmatched`; `path` is the first file or the series folder; `limit` default 50, max 200) **Errors:** `400 invalid_query` (without `unrated=true`), `400 invalid_paging` |
 | `GET /items/{id}` | | `200` (item as in `/unmatched`) | one movie or series; `404 item_not_found` **Errors:** `404 item_not_found` |
-| `PUT /items/{id}/rating` | `{rating}` (required; `null` clears) | `200` (the item) | set the age rating by hand (an age of [Age ratings](#age-ratings): `0`, `6`, `7`, `8`, `9`, `10`, `12`, `13`, `14`, `15`, `16`, `17` or `18`; `null` clears it so TMDB's applies again); seasons and episodes inherit the series' rating **Errors:** `404 item_not_found`, `400 not_rateable` (season or episode), `400 invalid_rating` (also when `rating` is missing) |
+| `PUT /items/{id}/rating` | `{rating}` (required; `null` clears) | `200` (the item) | set the age rating by hand (an age of [Age ratings](https://yomi.watch/docs/main/configuration#age-ratings): `0`, `6`, `7`, `8`, `9`, `10`, `12`, `13`, `14`, `15`, `16`, `17` or `18`; `null` clears it so TMDB's applies again); seasons and episodes inherit the series' rating **Errors:** `404 item_not_found`, `400 not_rateable` (season or episode), `400 invalid_rating` (also when `rating` is missing) |
 | `GET /households` | | `200 [{id, name, profileCount, deviceCount, libraryIds}]` | households; `libraryIds` are the libraries the household's TVs and profiles can see |
 | `POST /households` | `{name, libraryIds?}` | `201 {id, name, libraryIds}` | add a household (name 1-40 characters); `libraryIds` absent: every library **Errors:** `400 invalid_household_name`, `404 library_not_found` |
 | `PUT /households/{id}` | `{name, libraryIds?}` | `200 {id, name, profileCount, deviceCount, libraryIds}` | rename a household; `libraryIds` (when present) replaces the libraries it can see (titles of other libraries disappear from its TVs and its playback stops) **Errors:** `404 household_not_found`, `400 invalid_household_name`, `404 library_not_found` |
 | `DELETE /households/{id}` | | `204` | remove a household without profiles or TVs; its pending pairing codes are dropped (users and invitations of the household go with it, and so do the users' browsers: their playback stops) **Errors:** `404 household_not_found`, `409 household_not_empty`, `409 last_household`, `409 last_admin` (no server administrator would be left) |
 | `GET /profiles` | | `200 [{id, name, color, hasPin, householdId, maxAge}]` | profiles |
-| `POST /profiles` | `{name, color?, householdId?, maxAge?, pin?}` | `201 {id, name, color, hasPin, householdId, maxAge}` | add a profile (optional `pin`: 4 digits); `color` is a colour key (default `amber`); `householdId` is required when there is more than one household (`400 household_required`); `maxAge` is an age of [Age ratings](#age-ratings) other than `0` and `18` (`6`, `7`, `8`, `9`, `10`, `12`, `13`, `14`, `15`, `16`, `17`) or `null` (no limit) **Errors:** `400 profile_name_required`, `400 invalid_profile_name`, `400 invalid_color`, `400 invalid_max_age`, `400 invalid_pin`, `400 household_required`, `404 household_not_found` |
+| `POST /profiles` | `{name, color?, householdId?, maxAge?, pin?}` | `201 {id, name, color, hasPin, householdId, maxAge}` | add a profile (optional `pin`: 4 digits); `color` is a colour key (default `amber`); `householdId` is required when there is more than one household (`400 household_required`); `maxAge` is an age of [Age ratings](https://yomi.watch/docs/main/configuration#age-ratings) other than `0` and `18` (`6`, `7`, `8`, `9`, `10`, `12`, `13`, `14`, `15`, `16`, `17`) or `null` (no limit) **Errors:** `400 profile_name_required`, `400 invalid_profile_name`, `400 invalid_color`, `400 invalid_max_age`, `400 invalid_pin`, `400 household_required`, `404 household_not_found` |
 | `PUT /profiles/{id}` | `{name?, color?, householdId?, maxAge?}` | `204` | change a profile; absent fields stay; `maxAge: null` removes the limit; changing `householdId` signs the profile out on TVs of other households; playback that is no longer allowed stops **Errors:** `404 profile_not_found`, `400 invalid_profile_name`, `400 invalid_color`, `400 invalid_max_age`, `404 household_not_found`, `409 profile_has_dependents` (moving a profile that has a locked device or a tied user) |
 | `DELETE /profiles/{id}` | | `204` | remove a profile; the devices locked to it and the users tied to it are removed with it (see `/dependents`), and playback on those devices stops **Errors:** `404 profile_not_found` |
 | `GET /profiles/{id}/dependents` | | `200 {users: [{id, username}], devices: [{id, name}]}` | what deleting the profile deletes too: the users tied to it and the TVs locked to it, for the confirmation **Errors:** `404 profile_not_found` |
@@ -1453,13 +550,13 @@ internal_error`.
 | `DELETE /devices/{id}` | | `204` | remove a TV (an unknown id, or a browser, is left alone) |
 | `GET /devices/{id}/failures` | | `200 [{signature, count, lastFailedAt, active}]` | playback failures **Errors:** `404 device_not_found` |
 | `DELETE /devices/{id}/failures` | | `204` | clear a device's failures **Errors:** `404 device_not_found` |
-| `GET /settings` | | `200 {serverName, hasOwnTmdbKey, tmdbKeySource, customUrl, customUrlEffective, customUrlSource, customUrlRejected, addressMode, hardwareMode, maxTranscodes, maxTranscodesSource, transcodeVideo, transcodeDir, onboardingDone, ratingCountry, metadataLanguage, updateCheck}` | settings; `updateCheck` is `false` when the server may not look up the latest version (default `true`); `metadataLanguage` is the TMDB language of titles and overviews (stored at setup, default `en-US`, see [Metadata language](#metadata-language)); `ratingCountry` is a country of `GET /rating-systems` (stored at setup, default `US`); `onboardingDone` as in `GET /setup`; `tmdbKeySource` is `own`, `connect`, `builtin` or `""`; `customUrl` is the stored setting, `customUrlEffective` the custom URL in use (`""` if none) and `customUrlSource` where that came from: `env` (`YOMI_CUSTOM_URL`, wins), `setting` or `""`; `customUrlRejected` is `true` when the stored `customUrl` was rejected as invalid at startup and has not been changed since; `addressMode` is how TVs reach the server: `unset` (not set up: no Yomi Connect, no certificate, plain http only), `connect` (Yomi Connect) or `custom` (own address; always with `YOMI_CUSTOM_URL`); `hardwareMode` is `auto` or `cpu`; `transcodeVideo` is `false` when video is never transcoded (default `true`); `maxTranscodesSource` is `setting`, `env` or `default`; `transcodeDir` is read-only |
-| `PUT /settings` | any of `{serverName, tmdbKey, customUrl, addressMode, hardwareMode, maxTranscodes, transcodeVideo, uploadMbps, onboardingDone, ratingCountry, metadataLanguage, updateCheck}` | `200` (as `GET /settings`) | change settings; absent fields stay; `updateCheck` `false` stores `update_check` = `off` (no request to the update server at all) and `true` removes it; `maxTranscodes` is 1 to 8 (`null` clears it); `transcodeVideo` is `true` or `false`; `uploadMbps` is the home upload speed in Mbit/s, a whole number from 1 to 10000 (`0` or `null` clears it; `GET` returns `0` while it is not set, and then there is no server budget); `onboardingDone` is `true` or `false`; a changed `addressMode` (or `customUrl` while the mode is `custom`) takes effect right away: Yomi Connect starts or stops in the background, see `connect.state` in `GET /status`; `custom` needs a valid `customUrl` (sent along, or stored); with `YOMI_CUSTOM_URL` the change is stored but not applied; a new `ratingCountry` (case-insensitive) looks up all TMDB ratings again in the background (see [Age ratings](#age-ratings)); a new `metadataLanguage` (`xx-YY`, e.g. `de-DE`) fetches all titles and overviews again in the background (see [Metadata language](#metadata-language)) **Errors:** `400 invalid_server_name`, `400 invalid_tmdb_key`, `400 invalid_custom_url`, `400 invalid_address_mode`, `400 invalid_hardware_mode`, `400 invalid_max_transcodes`, `400 invalid_upload_speed`, `400 invalid_rating_country`, `400 invalid_metadata_language` |
-| `GET /internet` | | `200 {available, reason, enabled, port, suggestedPort, internalPort, lanIp, publicIp, hostname, webUrl, active, lastError, publicCheck, openInvitations, openPasswordLinks, adminAvailable, adminEnabled}` | internet access (see [Reachable over the internet](#reachable-over-the-internet)); `available` is `false` with a `reason`: `custom` (own address), `unset` (no address), `connect_unsupported` (Yomi Connect gave no LAN name: an older Connect) or `connect_not_ready` (no address set at Yomi Connect yet); `port` is the external port (`0`: off), `suggestedPort` and `internalPort` the server's port (`YOMI_PORT`), `lanIp` the address the router forwards to; `active` is `true` once Yomi Connect points the name at `publicIp`; `lastError` is Yomi Connect's code for the last failed update (e.g. `no_public_ip` or `server_blocked`, `""` after a success); `publicCheck` is Yomi Connect's check that this server answers on the public address (`ok`, or `refused`, `timeout`, `no_tls`, `wrong_certificate`, `no_proof`, `rate_limited`: the name then still points at the LAN address; `""` from an older Yomi Connect or while off); `webUrl` is the address links start with; `openInvitations` and `openPasswordLinks` count the links that still work, which must be shared again when another port changes `webUrl`; `adminAvailable` is `true` with an own address and with Yomi Connect while internet access is on, `adminEnabled` is the admin switch (the admin screen from outside) |
+| `GET /settings` | | `200 {serverName, hasOwnTmdbKey, tmdbKeySource, customUrl, customUrlEffective, customUrlSource, customUrlRejected, addressMode, hardwareMode, maxTranscodes, maxTranscodesSource, transcodeVideo, transcodeDir, onboardingDone, ratingCountry, metadataLanguage, updateCheck}` | settings; `updateCheck` is `false` when the server may not look up the latest version (default `true`); `metadataLanguage` is the TMDB language of titles and overviews (stored at setup, default `en-US`, see [Metadata language](https://yomi.watch/docs/main/configuration#metadata-language)); `ratingCountry` is a country of `GET /rating-systems` (stored at setup, default `US`); `onboardingDone` as in `GET /setup`; `tmdbKeySource` is `own`, `connect`, `builtin` or `""`; `customUrl` is the stored setting, `customUrlEffective` the custom URL in use (`""` if none) and `customUrlSource` where that came from: `env` (`YOMI_CUSTOM_URL`, wins), `setting` or `""`; `customUrlRejected` is `true` when the stored `customUrl` was rejected as invalid at startup and has not been changed since; `addressMode` is how TVs reach the server: `unset` (not set up: no Yomi Connect, no certificate, plain http only), `connect` (Yomi Connect) or `custom` (own address; always with `YOMI_CUSTOM_URL`); `hardwareMode` is `auto` or `cpu`; `transcodeVideo` is `false` when video is never transcoded (default `true`); `maxTranscodesSource` is `setting`, `env` or `default`; `transcodeDir` is read-only |
+| `PUT /settings` | any of `{serverName, tmdbKey, customUrl, addressMode, hardwareMode, maxTranscodes, transcodeVideo, uploadMbps, onboardingDone, ratingCountry, metadataLanguage, updateCheck}` | `200` (as `GET /settings`) | change settings; absent fields stay; `updateCheck` `false` stores `update_check` = `off` (no request to the update server at all) and `true` removes it; `maxTranscodes` is 1 to 8 (`null` clears it); `transcodeVideo` is `true` or `false`; `uploadMbps` is the home upload speed in Mbit/s, a whole number from 1 to 10000 (`0` or `null` clears it; `GET` returns `0` while it is not set, and then there is no server budget); `onboardingDone` is `true` or `false`; a changed `addressMode` (or `customUrl` while the mode is `custom`) takes effect right away: Yomi Connect starts or stops in the background, see `connect.state` in `GET /status`; `custom` needs a valid `customUrl` (sent along, or stored); with `YOMI_CUSTOM_URL` the change is stored but not applied; a new `ratingCountry` (case-insensitive) looks up all TMDB ratings again in the background (see [Age ratings](https://yomi.watch/docs/main/configuration#age-ratings)); a new `metadataLanguage` (`xx-YY`, e.g. `de-DE`) fetches all titles and overviews again in the background (see [Metadata language](https://yomi.watch/docs/main/configuration#metadata-language)) **Errors:** `400 invalid_server_name`, `400 invalid_tmdb_key`, `400 invalid_custom_url`, `400 invalid_address_mode`, `400 invalid_hardware_mode`, `400 invalid_max_transcodes`, `400 invalid_upload_speed`, `400 invalid_rating_country`, `400 invalid_metadata_language` |
+| `GET /internet` | | `200 {available, reason, enabled, port, suggestedPort, internalPort, lanIp, publicIp, hostname, webUrl, active, lastError, publicCheck, openInvitations, openPasswordLinks, adminAvailable, adminEnabled}` | internet access (see [Reachable over the internet](https://yomi.watch/docs/main/remote-access)); `available` is `false` with a `reason`: `custom` (own address), `unset` (no address), `connect_unsupported` (Yomi Connect gave no LAN name: an older Connect) or `connect_not_ready` (no address set at Yomi Connect yet); `port` is the external port (`0`: off), `suggestedPort` and `internalPort` the server's port (`YOMI_PORT`), `lanIp` the address the router forwards to; `active` is `true` once Yomi Connect points the name at `publicIp`; `lastError` is Yomi Connect's code for the last failed update (e.g. `no_public_ip` or `server_blocked`, `""` after a success); `publicCheck` is Yomi Connect's check that this server answers on the public address (`ok`, or `refused`, `timeout`, `no_tls`, `wrong_certificate`, `no_proof`, `rate_limited`: the name then still points at the LAN address; `""` from an older Yomi Connect or while off); `webUrl` is the address links start with; `openInvitations` and `openPasswordLinks` count the links that still work, which must be shared again when another port changes `webUrl`; `adminAvailable` is `true` with an own address and with Yomi Connect while internet access is on, `adminEnabled` is the admin switch (the admin screen from outside) |
 | `PUT /internet` | `{enabled, port}` | `200` (as `GET /internet`) | turn internet access on with the external `port` (1 to 65535), or off (`enabled: false`); Yomi Connect is updated right away, its failures show in `lastError` and are retried in the background **Errors:** `409 internet_unavailable` (with `reason`, as in `GET /internet`), `400 invalid_internet_port` |
 | `PUT /internet/admin` | `{enabled}` | `200` (as `GET /internet`) | turn the admin screen from outside on or off (off by itself; turning internet access off or changing the address mode turns it off) **Errors:** `409 internet_admin_unavailable` (turning on without an address, or with Yomi Connect while internet access is off) |
 | `POST /internet/check` | `{port}` | `200 {publicIp, outside, loopback}` | check the router rule for the external `port` before or after turning it on; `outside` (Yomi Connect reached the server from the internet) is `ok`, `port_closed`, `timeout`, `other_device` (another device answers, e.g. the router itself), `no_public_ip`, `connect_unsupported` or `certificate_pending` (no certificate yet; Yomi Connect is not asked); `loopback` (the server reaches itself through its public address, which a TV at home needs) is `ok`, `failed`, `other_device` or `skipped`; Yomi Connect allows 10 checks per hour **Errors:** `409 internet_unavailable`, `400 invalid_internet_port`, `429 rate_limited`, `502 connect_unreachable` |
-| `GET /rating-systems` | | `200 [{country, name, levels: [{label, age}]}]` | open (no session needed); the supported rating countries with their labels, by age ascending (one label per age); see [Age ratings](#age-ratings) |
+| `GET /rating-systems` | | `200 [{country, name, levels: [{label, age}]}]` | open (no session needed); the supported rating countries with their labels, by age ascending (one label per age); see [Age ratings](https://yomi.watch/docs/main/configuration#age-ratings) |
 | `POST /hardware/test` | | `200` (the hardware result) | test the hardware again (max. 2 min; on timeout the previous result stays) **Errors:** `503 hardware_test_unavailable`, `504 hardware_test_timeout` |
 | `GET /status` | | `200` (see below) | everything the overview shows in one call |
 | `GET /events?limit=` | | `200 {now, events: [{id, at, kind, itemId, libraryId, deviceId, data}]}` | the "Recent" list: newest events first (`limit` default 50, max 200; see below) **Errors:** `400 invalid_paging` |
@@ -1568,10 +665,10 @@ previous result stays). `lastScanResult` is `{added, updated, removed, problems}
   and series with new episodes.
 - `ratingRefetch` is the current or last round of looking up all age ratings again (after
   the rating country changed, or after the upgrade to this version): `done` of `total`
-  movies and series (see [Age ratings](#age-ratings)).
+  movies and series (see [Age ratings](https://yomi.watch/docs/main/configuration#age-ratings)).
 - `metadataRefetch` is the current or last round of fetching all titles and overviews
   again after the metadata language changed: `done` of `total` movies and series (see
-  [Metadata language](#metadata-language)).
+  [Metadata language](https://yomi.watch/docs/main/configuration#metadata-language)).
 
 Problem codes, in this order:
 
@@ -1627,8 +724,8 @@ Both APIs:
 | `password_too_short` | 400 | the password has fewer than 10 characters |
 | `password_too_long` | 400 | the password is longer than 1024 bytes |
 | `password_unchanged` | 400 | the new password equals the current one (a forced change cannot keep a temporary password) |
-| `internet_off` | 403 | internet access is off (no address chosen yet, or Yomi Connect without *Reachable over the internet*), so the server only answers local addresses (loopback, private, link-local, 100.64.0.0/10; not in VPS mode: there only loopback is local); the client is outside the home network (see [Ports](#ports)) |
-| `https_required` | 403 | plain http from outside the home network (see [Ports](#ports)); use https. With an own address, requests on the custom URL's host are exempt (the proxy did the https) |
+| `internet_off` | 403 | internet access is off (no address chosen yet, or Yomi Connect without *Reachable over the internet*), so the server only answers local addresses (loopback, private, link-local, 100.64.0.0/10; not in VPS mode: there only loopback is local); the client is outside the home network (see [Ports](https://yomi.watch/docs/main/network#ports)) |
+| `https_required` | 403 | plain http from outside the home network (see [Ports](https://yomi.watch/docs/main/network#ports)); use https. With an own address, requests on the custom URL's host are exempt (the proxy did the https) |
 | `origin_mismatch` | 403 | a changing request on the admin API or the web API, or with a user cookie, without an `Origin` header equal to the request's own origin (see [Origin check](#origin-check)): a page of another site, or of another port or service on the same name, sent it |
 
 TV API:
@@ -1700,8 +797,8 @@ Admin API:
 
 | Code | Status | Meaning |
 |------|--------|---------|
-| `vps_fixed` | 409 | the setting cannot be changed in VPS mode: internet access and *Admin screen from outside* are always on, and the address cannot be *Not set up* (see [Hosting on a VPS](#hosting-on-a-vps)) |
-| `admin_lan_only` | 403 | the admin screen and the admin API only answer local addresses (loopback, private, link-local, 100.64.0.0/10 for Tailscale; not in VPS mode: there only loopback is local); the client is outside (see [Ports](#ports)): its address is public, or unknown (`X-Forwarded-For`/`Forwarded` from a proxy not in `YOMI_TRUSTED_PROXIES`, or a trusted proxy without a usable `X-Forwarded-For`), or with an own address the request is on the custom URL's host (through your proxy) |
+| `vps_fixed` | 409 | the setting cannot be changed in VPS mode: internet access and *Admin screen from outside* are always on, and the address cannot be *Not set up* (see [Hosting on a VPS](https://yomi.watch/docs/main/vps)) |
+| `admin_lan_only` | 403 | the admin screen and the admin API only answer local addresses (loopback, private, link-local, 100.64.0.0/10 for Tailscale; not in VPS mode: there only loopback is local); the client is outside (see [Ports](https://yomi.watch/docs/main/network#ports)): its address is public, or unknown (`X-Forwarded-For`/`Forwarded` from a proxy not in `YOMI_TRUSTED_PROXIES`, or a trusted proxy without a usable `X-Forwarded-For`), or with an own address the request is on the custom URL's host (through your proxy) |
 | `host_not_allowed` | 403 | unknown `Host` for a browser request: the admin screen, the web app, `/api/v1/web/...` or a request with a user cookie (DNS rebinding protection); use the server's IP address or `YOMI_ADMIN_HOSTS` |
 | `admin_unauthorized` | 401 | not signed in (no valid user cookie) |
 | `admin_required` | 403 | signed in, but the user does not have the server administrator right |
