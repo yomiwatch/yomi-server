@@ -260,7 +260,7 @@ jobs:
 
   # Signs SHA256SUMS for "yomi-server update", which refuses a release
   # without a valid SHA256SUMS.sig. The key lives only in the protected
-  # environment release-signing (docs/releasing.md, step 0); this job
+  # environment release-signing (docs/releasing.md, "One-time setup"); this job
   # builds nothing and runs no code from the SDKs.
   sign:
     needs: checksums
