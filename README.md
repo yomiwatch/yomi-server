@@ -125,6 +125,17 @@ Publishing a GitHub release builds and pushes the image `ghcr.io/yomiwatch/yomi-
    `versions.json` (the update check). A failed or skipped `announce` does not affect the
    release; use *Re-run failed jobs* once the cause is fixed.
 
+GitHub's "Generate release notes" lists merged pull requests only, and this repository commits to
+`main` directly, so the release workflow drafts them from the commits instead: publish a release
+with an empty description and its `notes` job fills it in with the output of
+`scripts/release-notes.sh` (Markdown, grouped by the `Area:` prefix of the commit subjects, since
+the previous release tag; prereleases do not count as one). Edit the description afterwards if you
+like. A description you wrote yourself is left alone; to start from the draft, run
+`scripts/release-notes.sh --tag v0.2.0 > notes.md` locally and publish with
+`gh release create v0.2.0 --notes-file notes.md`. The first release without a `-suffix` has no
+earlier release to start from: its `notes` job fails (nothing else does), so give that one a
+description, for example from `scripts/release-notes.sh --from v0.1.0-rc.2 --tag v0.1.0`.
+
 The build checks out `yomi-server` at the release commit; the SDKs come in at the versions in
 `go.mod` and the web package-locks. To build against a new SDK version, update it here first
 (`go get github.com/yomiwatch/yomi-connect-sdk-go@vX.Y.Z`; in `web/app` and `web/admin`
