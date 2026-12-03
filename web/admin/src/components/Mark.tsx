@@ -19,8 +19,9 @@ export default function Mark(props: { size: number }) {
       <defs>
         <linearGradient id={fold} gradientUnits="userSpaceOnUse" x1="74" y1="18" x2="50" y2="50">
           <stop offset="0" stop-color="#F2B544" />
-          <stop offset="0.55" stop-color="#D8982F" />
-          <stop offset="1" stop-color="#8C5F1B" />
+          <stop offset="0.2" stop-color="#F2B544" />
+          <stop offset="0.5" stop-color="#D49530" />
+          <stop offset="0.8" stop-color="#7A5016" />
         </linearGradient>
       </defs>
       <g fill="none" stroke-width="21" stroke-linecap="round" stroke-linejoin="round">
