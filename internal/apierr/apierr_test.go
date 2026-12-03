@@ -71,11 +71,11 @@ func statuses(t *testing.T) map[string]string {
 	return out
 }
 
-// The README error code table and codes.go agree in both directions: every
+// The docs/api.md error code table and codes.go agree in both directions: every
 // constant is unique, snake_case, documented with a status and listed in
-// the README with that status, and every README row is a constant.
-func TestCodesMatchREADME(t *testing.T) {
-	readme, err := os.ReadFile("../../README.md")
+// docs/api.md with that status, and every row there is a constant.
+func TestCodesMatchAPIDoc(t *testing.T) {
+	readme, err := os.ReadFile("../../docs/api.md")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,16 +104,16 @@ func TestCodesMatchREADME(t *testing.T) {
 		listed[code] = true
 		name, ok := byValue[code]
 		if !ok {
-			t.Errorf("README lists %q, which is not a constant in codes.go", code)
+			t.Errorf("docs/api.md lists %q, which is not a constant in codes.go", code)
 			continue
 		}
 		if status[name] != st {
-			t.Errorf("README gives %q status %s, codes.go says %s", code, st, status[name])
+			t.Errorf("docs/api.md gives %q status %s, codes.go says %s", code, st, status[name])
 		}
 	}
 	for v, name := range byValue {
 		if !listed[v] {
-			t.Errorf("%s (%q) is missing from the README error code table", name, v)
+			t.Errorf("%s (%q) is missing from the docs/api.md error code table", name, v)
 		}
 	}
 }

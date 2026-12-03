@@ -1,5 +1,5 @@
 // The admin API client: same origin, cookie session, JSON in and out.
-// See the "Admin API" table in the README for routes and error codes.
+// See the "Admin API" section of docs/api.md for routes and error codes.
 
 /** The base of every admin API path. */
 export const apiBase = "/admin/api/v1";

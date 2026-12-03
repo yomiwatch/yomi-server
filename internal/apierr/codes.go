@@ -2,7 +2,7 @@ package apierr
 
 // Error codes in the "code" field of API errors. They are stable: the TV
 // app and the admin UI translate them, so never change or reuse a value;
-// add a new code instead. The README lists every code with its HTTP status.
+// add a new code instead. docs/api.md lists every code with its HTTP status.
 const (
 	// --- shared by both APIs ---
 

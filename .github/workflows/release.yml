@@ -22,7 +22,7 @@ name: Release
 # commits since the previous release (scripts/release-notes.sh, the notes
 # job); a description you wrote yourself is left alone.
 #
-# Settings (see README, "Releasing"):
+# Settings (see docs/releasing.md):
 #   secret YOMI_TMDB_KEY       optional, the built-in TMDB key
 #   environment release-signing with secret RELEASE_SIGNING_KEY  the
 #                              ed25519 key that signs SHA256SUMS
@@ -260,7 +260,7 @@ jobs:
 
   # Signs SHA256SUMS for "yomi-server update", which refuses a release
   # without a valid SHA256SUMS.sig. The key lives only in the protected
-  # environment release-signing (README, "Releasing", step 0); this job
+  # environment release-signing (docs/releasing.md, step 0); this job
   # builds nothing and runs no code from the SDKs.
   sign:
     needs: checksums

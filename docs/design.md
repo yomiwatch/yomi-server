@@ -1,6 +1,6 @@
 # Yomi Server: design decisions
 
-Why yomi-server is built the way it is. How to install and run it, and the full API, are in the [README](../README.md). Update this file when one of these decisions changes.
+Why yomi-server is built the way it is. How to install it is at [yomi.watch/docs](https://yomi.watch/docs), development in [development.md](development.md) and the full API in [api.md](api.md). Update this file when one of these decisions changes.
 
 ## The product
 

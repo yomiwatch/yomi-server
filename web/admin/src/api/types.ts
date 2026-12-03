@@ -1,5 +1,5 @@
 // Response types of the admin API, field names exactly as the server sends
-// them (README "Admin API"; json tags in internal/httpapi/admin*.go).
+// them (docs/api.md "Admin API"; json tags in internal/httpapi/admin*.go).
 // Times are RFC 3339 strings in UTC.
 
 /** RFC 3339 timestamp. */
@@ -484,7 +484,7 @@ export type EventKind =
  */
 export type EventsResponse = Event[] | { now: Time; events: Event[] };
 
-/** GET /events entry. `data` depends on `kind` (README "Events"). */
+/** GET /events entry. `data` depends on `kind` (docs/api.md "Events"). */
 export interface Event {
   id: number;
   at: Time;
@@ -495,7 +495,7 @@ export interface Event {
   data: Record<string, unknown> | null;
 }
 
-/** GET /internet (README "Admin API"): reachability from the internet. */
+/** GET /internet (docs/api.md "Admin API"): reachability from the internet. */
 export interface Internet {
   available: boolean;
   /** Why not available: custom, unset, connect_unsupported, connect_not_ready; "" when it is. */

@@ -4,7 +4,7 @@
 //	{"error": "<English message>", "code": "<snake_case_code>"}
 //
 // The message is for logs and developers; clients translate the code. The
-// codes are listed in codes.go and in the README.
+// codes are listed in codes.go and in docs/api.md.
 package apierr
 
 import (

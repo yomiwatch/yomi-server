@@ -1,4 +1,4 @@
-// The "Recent" list: events are data (README "Events"), turned into
+// The "Recent" list: events are data (docs/api.md "Events"), turned into
 // translated sentences here, with an action where one helps.
 import type { Event, EventsResponse, Library, Time } from "./api/types";
 import { hasKey, lang, t } from "./i18n";

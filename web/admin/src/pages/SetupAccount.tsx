@@ -16,7 +16,7 @@ import { errorText, lang, setLang, t, type Lang } from "../i18n";
 import { browserLanguages, metadataLanguageOptions, suggestMetadataLanguage, suggestRatingCountry, uiLanguages } from "../locale";
 import { countryName } from "../ratings";
 
-/** Minimum password length (the server's rule for every account; README `password_too_short`). */
+/** Minimum password length (the server's rule for every account; docs/api.md `password_too_short`). */
 const minPasswordLength = 10;
 
 /** Client-side checks of a new password and its repeat; translated errors. */
