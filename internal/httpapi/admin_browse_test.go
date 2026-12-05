@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -17,11 +18,25 @@ type browseItemResp struct {
 
 	SuggestedQuery *string `json:"suggestedQuery"`
 	SuggestedYear  *int    `json:"suggestedYear"`
+
+	DurationS float64 `json:"durationS"`
+	Quality   *struct {
+		Width  int    `json:"width"`
+		Height int    `json:"height"`
+		HDR    string `json:"hdr"`
+	} `json:"quality"`
+	SubtitleLanguages []string `json:"subtitleLanguages"`
+	SeasonCount       int      `json:"seasonCount"`
 }
 
 type browseResp struct {
-	Items []browseItemResp `json:"items"`
-	Total int              `json:"total"`
+	Items  []browseItemResp `json:"items"`
+	Total  int              `json:"total"`
+	Counts struct {
+		All          int `json:"all"`
+		Unrecognized int `json:"unrecognized"`
+		Unrated      int `json:"unrated"`
+	} `json:"counts"`
 }
 
 func (e *env) browse(query string) browseResp {
@@ -434,5 +449,128 @@ func TestBrowseAndDetailSuggestUnrecognized(t *testing.T) {
 	w = e.adminDo("GET", "/items/"+itoa(ok), nil)
 	if d := decodeBody[browseItemResp](t, w); d.SuggestedQuery != nil {
 		t.Fatalf("recognized detail has a suggestion")
+	}
+}
+
+// probeWithSubs is the 2160p HDR10 probe with its subtitle streams replaced
+// by one track per language.
+func probeWithSubs(t *testing.T, langs ...string) string {
+	t.Helper()
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(readProbe(t, "hevc_hdr10_truehd_pgs.json")), &doc); err != nil {
+		t.Fatal(err)
+	}
+	streams := []any{}
+	for _, s := range doc["streams"].([]any) {
+		if s.(map[string]any)["codec_type"] != "subtitle" {
+			streams = append(streams, s)
+		}
+	}
+	for i, l := range langs {
+		streams = append(streams, map[string]any{"index": 20 + i, "codec_name": "subrip", "codec_type": "subtitle",
+			"disposition": map[string]any{"forced": i / 2}, "tags": map[string]any{"language": l}})
+	}
+	doc["streams"] = streams
+	b, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestBrowseRowDetails(t *testing.T) {
+	e := newEnv(t)
+	uhd, _ := e.movie("Uhd", probeWithSubs(t, "eng", "nld", "eng", ""), "")
+	bad, _ := e.movie("Bad", "", "ffprobe failed")
+	s, season1, _ := e.series("Show")
+	var s2, s0 int64
+	for n, dst := range map[int]*int64{2: &s2, 0: &s0} {
+		res, err := e.db.Exec(`INSERT INTO items(kind, parent_id, library_id, title, sort_title, season, added_at)
+			VALUES('season', ?, ?, 'S', 's', ?, 1)`, s, e.lib, n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		*dst, _ = res.LastInsertId()
+	}
+	for i, p := range []int64{season1, s2, s0} {
+		e.addEpisode(p, i, i+1, fmt.Sprintf("Ep%d", i), probeH264, "")
+	}
+	// an empty season does not count
+	e.mustExec(`INSERT INTO items(kind, parent_id, library_id, title, sort_title, season, added_at)
+		VALUES('season', ?, ?, 'S9', 's9', 9, 1)`, s, e.lib)
+
+	for _, it := range e.browse("kind=movie").Items {
+		switch it.ID {
+		case uhd:
+			if it.Quality == nil || it.Quality.Width != 3840 || it.Quality.HDR != "hdr10" || it.DurationS <= 0 ||
+				fmt.Sprint(it.SubtitleLanguages) != "[eng nld]" || it.SeasonCount != 0 {
+				t.Fatalf("uhd = %+v", it)
+			}
+		case bad:
+			if it.Quality != nil || it.DurationS != 0 || it.SubtitleLanguages == nil || len(it.SubtitleLanguages) != 0 {
+				t.Fatalf("bad = %+v", it)
+			}
+		}
+	}
+	r := e.browse("kind=series")
+	if it := r.Items[0]; it.SeasonCount != 3 || it.SubtitleLanguages == nil || len(it.SubtitleLanguages) != 0 || it.Quality != nil {
+		t.Fatalf("series = %+v", it)
+	}
+}
+
+func TestBrowseFilterAndCounts(t *testing.T) {
+	e := newEnv(t)
+	a, _ := e.movie("Alpha", probeH264, "")
+	b, _ := e.movie("Alpine", probeH264, "")
+	c, _ := e.movie("Gamma", probeH264, "")
+	u, _ := e.movie("zz.mkv", probeH264, "")
+	n, _ := e.movie("Norating", probeH264, "")
+	e.mustExec(`UPDATE items SET rating = 12 WHERE id IN (?, ?, ?, ?)`, a, b, c, u)
+	e.mustExec(`UPDATE items SET status = 'unrecognized' WHERE id = ?`, u)
+
+	check := func(r browseResp, items int, all, unrec, unrated int) {
+		t.Helper()
+		if len(r.Items) != items || r.Total != items || r.Counts.All != all || r.Counts.Unrecognized != unrec || r.Counts.Unrated != unrated {
+			t.Fatalf("got %d items, total %d, counts %+v", len(r.Items), r.Total, r.Counts)
+		}
+	}
+	check(e.browse("kind=movie"), 5, 5, 1, 1)
+	r := e.browse("kind=movie&filter=unrecognized")
+	check(r, 1, 5, 1, 1)
+	wantIDs(t, "unrecognized", r, u)
+	r = e.browse("kind=movie&filter=unrated")
+	check(r, 1, 5, 1, 1)
+	wantIDs(t, "unrated", r, n)
+	check(e.browse("kind=movie&filter=all&q=alp"), 2, 2, 0, 0)
+	e.mustExec(`UPDATE items SET rating = NULL, rating_override = 6 WHERE id = ?`, n)
+	check(e.browse("kind=movie"), 5, 5, 1, 0)
+
+	w := e.adminDo("GET", "/items?kind=movie&filter=bogus", nil)
+	wantStatus(t, w, http.StatusBadRequest)
+	if !strings.Contains(w.Body.String(), "invalid_query") {
+		t.Fatalf("body = %s", w.Body)
+	}
+}
+
+func TestBrowsePageBatchesFiles(t *testing.T) {
+	e := newEnv(t)
+	for i := 0; i < 60; i++ {
+		e.movie(fmt.Sprintf("Movie %d", i), probeH264, "")
+	}
+	e.adminDo("GET", "/items?kind=movie", nil) // sets up the admin session
+	start := time.Now()
+	w := e.adminDo("GET", "/items?kind=movie&limit=60", nil)
+	wantStatus(t, w, http.StatusOK)
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("took %v", d)
+	}
+	r := decodeBody[browseResp](t, w)
+	if len(r.Items) != 60 {
+		t.Fatalf("got %d items", len(r.Items))
+	}
+	for _, it := range r.Items {
+		if it.Quality == nil {
+			t.Fatalf("no quality: %+v", it)
+		}
 	}
 }

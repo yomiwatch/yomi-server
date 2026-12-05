@@ -785,6 +785,13 @@ type adminBrowseItemJSON struct {
 	AddedAt      int64  `json:"addedAt"`      // for a series: newest episode
 	EpisodeCount int    `json:"episodeCount"` // series only, 0 for movies
 
+	// Of the played file (movies); zero values for a series or a movie
+	// without a usable file.
+	DurationS         float64            `json:"durationS"`
+	Quality           *catalog.VideoInfo `json:"quality"`
+	SubtitleLanguages []string           `json:"subtitleLanguages"` // track order, deduplicated, unknown dropped
+	SeasonCount       int                `json:"seasonCount"`       // series: seasons with episodes; 0 for movies
+
 	// Pre-filled TMDB search of an unrecognized item (see suggestSearch).
 	SuggestedQuery *string `json:"suggestedQuery,omitempty"`
 	SuggestedYear  *int    `json:"suggestedYear,omitempty"`
@@ -838,15 +845,38 @@ func (a *API) browseItems(w http.ResponseWriter, r *http.Request, off, lim int) 
 		where += ` AND (lower(i.title) LIKE ? ESCAPE '\' OR i.sort_title LIKE ? ESCAPE '\')`
 		args = append(args, like, like)
 	}
-	var total int
-	if err := a.rd.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM items i`+where, args...).Scan(&total); err != nil {
+	// counts ignore the filter; the filter narrows the list only.
+	const unratedCond = `i.rating_override IS NULL AND i.rating IS NULL`
+	var counts struct {
+		All          int `json:"all"`
+		Unrecognized int `json:"unrecognized"`
+		Unrated      int `json:"unrated"`
+	}
+	if err := a.rd.QueryRowContext(r.Context(), `SELECT COUNT(*),
+		COALESCE(SUM(i.status = 'unrecognized'), 0), COALESCE(SUM(`+unratedCond+`), 0) FROM items i`+where, args...).
+		Scan(&counts.All, &counts.Unrecognized, &counts.Unrated); err != nil {
 		a.internal(w, err)
+		return
+	}
+	total := counts.All
+	switch q.Get("filter") {
+	case "", "all":
+	case "unrecognized":
+		where += ` AND i.status = 'unrecognized'`
+		total = counts.Unrecognized
+	case "unrated":
+		where += ` AND ` + unratedCond
+		total = counts.Unrated
+	default:
+		writeError(w, http.StatusBadRequest, apierr.CodeInvalidQuery, "filter must be all, unrecognized or unrated")
 		return
 	}
 	sel := adminItemColumns + `,
 	i.poster, ` + catalog.SortAdded + `,
 	CASE WHEN i.kind = 'series' THEN (SELECT COUNT(*) FROM items e JOIN items s ON e.parent_id = s.id
-		WHERE s.parent_id = i.id AND e.kind = 'episode') ELSE 0 END` + adminItemFrom
+		WHERE s.parent_id = i.id AND e.kind = 'episode') ELSE 0 END,
+	CASE WHEN i.kind = 'series' THEN (SELECT COUNT(*) FROM items s WHERE s.parent_id = i.id AND s.kind = 'season'
+		AND EXISTS (SELECT 1 FROM items e WHERE e.parent_id = s.id AND e.kind = 'episode')) ELSE 0 END` + adminItemFrom
 	rows, err := a.rd.QueryContext(r.Context(), sel+where+` ORDER BY `+order+` LIMIT ? OFFSET ?`, append(args, lim, off)...)
 	if err != nil {
 		a.internal(w, err)
@@ -857,13 +887,14 @@ func (a *API) browseItems(w http.ResponseWriter, r *http.Request, off, lim int) 
 	for rows.Next() {
 		var b adminBrowseItemJSON
 		var poster string
-		it, err := scanAdminItem(rows, &poster, &b.AddedAt, &b.EpisodeCount)
+		it, err := scanAdminItem(rows, &poster, &b.AddedAt, &b.EpisodeCount, &b.SeasonCount)
 		if err != nil {
 			a.internal(w, err)
 			return
 		}
 		b.adminItemJSON = it
 		b.SuggestedQuery, b.SuggestedYear = suggestionFor(it)
+		b.SubtitleLanguages = []string{}
 		if poster != "" {
 			b.Poster = a.catalog.ImageURL(poster)
 		}
@@ -873,7 +904,32 @@ func (a *API) browseItems(w http.ResponseWriter, r *http.Request, off, lim int) 
 		a.internal(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total})
+	rows.Close()
+	var movieIDs []int64
+	for _, b := range items {
+		if b.Kind == "movie" {
+			movieIDs = append(movieIDs, b.ID)
+		}
+	}
+	files, err := a.catalog.FilesOf(r.Context(), movieIDs)
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	for i := range items {
+		pf, ok := catalog.PickPlayable(files[items[i].ID])
+		if !ok || pf.Problem != "" {
+			continue
+		}
+		items[i].DurationS = pf.Info.DurationS
+		items[i].Quality = catalog.VideoOf(pf.Info)
+		for _, st := range pf.Info.Subtitles {
+			if st.Language != "" && !slices.Contains(items[i].SubtitleLanguages, st.Language) {
+				items[i].SubtitleLanguages = append(items[i].SubtitleLanguages, st.Language)
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total, "counts": counts})
 }
 
 // listAdminItems: GET /admin/api/v1/items?unrated=true&offset=&limit= lists
@@ -984,22 +1040,12 @@ func (a *API) adminImageURL(key string) string {
 	return a.catalog.ImageURL(key)
 }
 
-// adminFiles lists the files of a movie or episode; the playable one is
-// marked.
-func (a *API) adminFiles(ctx context.Context, itemID int64) ([]adminFileJSON, error) {
-	files, err := a.catalog.ItemFiles(ctx, itemID)
-	if err != nil {
-		return nil, err
-	}
+// adminFiles lists the given files of a movie or episode; the one
+// catalog.PickPlayable picks is marked playable.
+func adminFiles(files []catalog.File) []adminFileJSON {
 	var playable int64
-	if len(files) > 0 {
-		pf, err := a.catalog.PlayableFile(ctx, itemID)
-		switch {
-		case err == nil && pf.Problem == "":
-			playable = pf.ID
-		case err != nil && !errors.Is(err, catalog.ErrNotFound):
-			return nil, err
-		}
+	if pf, ok := catalog.PickPlayable(files); ok && pf.Problem == "" {
+		playable = pf.ID
 	}
 	out := make([]adminFileJSON, 0, len(files))
 	for _, f := range files {
@@ -1012,7 +1058,7 @@ func (a *API) adminFiles(ctx context.Context, itemID int64) ([]adminFileJSON, er
 		}
 		out = append(out, j)
 	}
-	return out, nil
+	return out
 }
 
 // adminSeasons lists the seasons of a series with their episodes: regular
@@ -1064,12 +1110,20 @@ func (a *API) adminSeasons(ctx context.Context, seriesID int64) ([]adminSeasonJS
 	if err := erows.Err(); err != nil {
 		return nil, err
 	}
+	var epIDs []int64
+	for i := range seasons {
+		for _, ep := range seasons[i].Episodes {
+			epIDs = append(epIDs, ep.ID)
+		}
+	}
+	files, err := a.catalog.FilesOf(ctx, epIDs)
+	if err != nil {
+		return nil, err
+	}
 	for i := range seasons {
 		for j := range seasons[i].Episodes {
 			ep := &seasons[i].Episodes[j]
-			if ep.Files, err = a.adminFiles(ctx, ep.ID); err != nil {
-				return nil, err
-			}
+			ep.Files = adminFiles(files[ep.ID])
 		}
 	}
 	return seasons, nil
@@ -1098,7 +1152,10 @@ func (a *API) getAdminItem(w http.ResponseWriter, r *http.Request) {
 	d.Poster, d.Backdrop = a.adminImageURL(poster), a.adminImageURL(backdrop)
 	var err error
 	if it.Kind == "movie" {
-		d.Files, err = a.adminFiles(ctx, id)
+		var files map[int64][]catalog.File
+		if files, err = a.catalog.FilesOf(ctx, []int64{id}); err == nil {
+			d.Files = adminFiles(files[id])
+		}
 	} else {
 		d.Seasons, err = a.adminSeasons(ctx, id)
 	}

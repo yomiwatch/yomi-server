@@ -756,39 +756,39 @@ func (c *Catalog) Favorites(ctx context.Context, profileID int64) ([]Item, error
 // returned (with Problem set). A file without readable ffprobe data or
 // without video counts as a problem.
 func (c *Catalog) PlayableFile(ctx context.Context, itemID int64) (File, error) {
-	rows, err := c.rd.QueryContext(ctx, `SELECT id, path, probe_json, problem FROM files WHERE item_id = ? ORDER BY id`, itemID)
+	files, err := c.ItemFiles(ctx, itemID)
 	if err != nil {
-		return File{}, fmt.Errorf("query files: %w", err)
-	}
-	defer rows.Close()
-	var best, bad *File
-	for rows.Next() {
-		f := File{ItemID: itemID}
-		var pj string
-		if err := rows.Scan(&f.ID, &f.Path, &pj, &f.Problem); err != nil {
-			return File{}, err
-		}
-		fillInfo(&f, pj)
-		if f.Problem != "" {
-			if bad == nil {
-				bad = &f
-			}
-			continue
-		}
-		if best == nil || f.Info.Video.Width > best.Info.Video.Width {
-			best = &f
-		}
-	}
-	if err := rows.Err(); err != nil {
 		return File{}, err
+	}
+	if f, ok := PickPlayable(files); ok {
+		return f, nil
+	}
+	return File{}, ErrNotFound
+}
+
+// PickPlayable is the choice PlayableFile makes, on files that are already
+// loaded: the good file with the widest video (the first of equals), else the
+// first file with a problem; false when there are no files.
+func PickPlayable(files []File) (File, bool) {
+	var best, bad *File
+	for i := range files {
+		f := &files[i]
+		switch {
+		case f.Problem != "":
+			if bad == nil {
+				bad = f
+			}
+		case best == nil || f.Info.Video.Width > best.Info.Video.Width:
+			best = f
+		}
 	}
 	switch {
 	case best != nil:
-		return *best, nil
+		return *best, true
 	case bad != nil:
-		return *bad, nil
+		return *bad, true
 	}
-	return File{}, ErrNotFound
+	return File{}, false
 }
 
 // FileByID returns a file by id (for subtitles).
@@ -873,4 +873,41 @@ func (c *Catalog) ItemFiles(ctx context.Context, itemID int64) ([]File, error) {
 		out = append(out, f)
 	}
 	return out, rows.Err()
+}
+
+// filesOfChunk keeps FilesOf well below SQLite's bound-variable limit.
+const filesOfChunk = 500
+
+// FilesOf returns the files of the given items in one query per chunk of ids,
+// with Info filled and ordered by id per item. Items without files are absent.
+func (c *Catalog) FilesOf(ctx context.Context, ids []int64) (map[int64][]File, error) {
+	out := map[int64][]File{}
+	for start := 0; start < len(ids); start += filesOfChunk {
+		chunk := ids[start:min(start+filesOfChunk, len(ids))]
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			args[i] = id
+		}
+		rows, err := c.rd.QueryContext(ctx, `SELECT id, item_id, path, size, probe_json, problem FROM files
+			WHERE item_id IN (?`+strings.Repeat(`,?`, len(chunk)-1)+`) ORDER BY id`, args...)
+		if err != nil {
+			return nil, fmt.Errorf("query files: %w", err)
+		}
+		for rows.Next() {
+			var f File
+			var pj string
+			if err := rows.Scan(&f.ID, &f.ItemID, &f.Path, &f.Size, &pj, &f.Problem); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			fillInfo(&f, pj)
+			out[f.ItemID] = append(out[f.ItemID], f)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
