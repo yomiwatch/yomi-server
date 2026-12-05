@@ -1,6 +1,6 @@
-// Placeholder until the media browser page lands.
-import AppPage from "./AppPage";
+// The Movies page: a poster grid of the library's movies.
+import MediaGrid from "../components/MediaGrid";
 
 export default function Movies() {
-  return <AppPage nav="movies">{null}</AppPage>;
+  return <MediaGrid kind="movie" />;
 }

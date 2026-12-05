@@ -1,6 +1,6 @@
-// Placeholder until the media browser page lands.
-import AppPage from "./AppPage";
+// The Series page: a poster grid of the library's series.
+import MediaGrid from "../components/MediaGrid";
 
 export default function Series() {
-  return <AppPage nav="series">{null}</AppPage>;
+  return <MediaGrid kind="series" />;
 }
