@@ -2981,3 +2981,142 @@
   justify-content: center;
   padding: 24px 0;
 }
+
+/* Title detail page */
+.title-back {
+  display: inline-block;
+  margin: 8px 0 12px;
+}
+
+.title-header {
+  position: relative;
+  overflow: hidden;
+  border-radius: 12px;
+}
+
+.title-backdrop {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.25;
+  z-index: 0;
+}
+
+.title-header-body {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  gap: 20px;
+  align-items: flex-start;
+  padding: 20px;
+}
+
+.title-poster {
+  width: 150px;
+  flex: none;
+  border-radius: 8px;
+}
+
+.title-header-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.title-header-text h1 {
+  margin: 0;
+}
+
+.title-facts {
+  margin: 4px 0 0;
+  opacity: 0.8;
+}
+
+.title-overview {
+  max-width: 70ch;
+}
+
+.title-section {
+  margin-top: 24px;
+}
+
+.title-files,
+.title-episodes,
+.title-tracks ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.title-file {
+  padding: 12px 0;
+  border-bottom: 1px solid currentColor;
+  border-bottom-color: color-mix(in srgb, currentColor 15%, transparent);
+}
+
+.title-file-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.title-file-path {
+  overflow-wrap: anywhere;
+}
+
+.title-chip {
+  font-size: 0.8em;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.title-file-meta {
+  margin: 4px 0;
+  opacity: 0.8;
+}
+
+.title-tracks {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 16px;
+  margin: 4px 0 0;
+}
+
+.title-tracks dt {
+  opacity: 0.7;
+}
+
+.title-tracks dd {
+  margin: 0;
+}
+
+.title-season {
+  margin-bottom: 12px;
+}
+
+.title-season > summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding: 8px 0;
+}
+
+.title-episode > summary {
+  display: flex;
+  gap: 16px;
+  cursor: pointer;
+  padding: 6px 0;
+}
+
+.title-episode-name {
+  flex: 1;
+  min-width: 0;
+}
+
+.title-episode-runtime,
+.title-episode-subs {
+  opacity: 0.8;
+  white-space: nowrap;
+}
