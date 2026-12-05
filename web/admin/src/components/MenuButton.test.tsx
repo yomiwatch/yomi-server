@@ -124,6 +124,42 @@ describe("MenuButton", () => {
     expect(screen.queryByRole("menu")).toBeNull();
   });
 
+  // The menu is fixed to the window, so a parent that clips its overflow
+  // (the detail page's hero, the list's scrolling table) cannot hide it.
+  function rect(r: Partial<DOMRect>): DOMRect {
+    const full = { x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, ...r };
+    return { ...full, toJSON: () => full } as DOMRect;
+  }
+
+  it("places the menu fixed under the button, right-aligned", () => {
+    const { button } = setup();
+    button.getBoundingClientRect = () => rect({ top: 100, bottom: 140, left: 300, right: 340, width: 40, height: 40 });
+    fireEvent.click(button);
+    const menu = screen.getByRole("menu");
+    expect(menu.style.position).toBe("fixed");
+    expect(menu.style.top).toBe("146px");
+    expect(menu.style.right).toBe(`${window.innerWidth - 340}px`);
+    expect(menu.style.minWidth).toBe("40px");
+  });
+
+  it("opens upwards when there is no room below the button", () => {
+    const { button } = setup();
+    const h = window.innerHeight;
+    button.getBoundingClientRect = () => rect({ top: h - 50, bottom: h - 10, left: 300, right: 340, width: 40, height: 40 });
+    const original = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      return this.getAttribute("role") === "menu" ? rect({ height: 120 }) : original.call(this);
+    };
+    try {
+      fireEvent.click(button);
+      const menu = screen.getByRole("menu");
+      expect(menu.style.top).toBe("");
+      expect(menu.style.bottom).toBe(`${h - (h - 50) + 6}px`);
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = original;
+    }
+  });
+
   it("shows only the icon and uses ariaLabel", () => {
     render(() => <MenuButton label="Options" icon="more" ariaLabel="Options for Dune" items={[{ label: "Edit", onSelect: () => {} }]} />);
     const button = screen.getByRole("button", { name: "Options for Dune" });

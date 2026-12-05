@@ -46,8 +46,43 @@ export default function MenuButton(props: MenuButtonProps) {
     list[(index + list.length) % list.length].focus();
   }
 
+  // The menu is fixed to the window (not absolute in the button's box), so a
+  // parent that clips its overflow, such as the detail page's hero or the
+  // list's horizontally scrolling table, cannot cut it off. It opens under
+  // the button, right-aligned, and above it when there is no room below.
+  function place() {
+    if (!menu) return;
+    const b = button.getBoundingClientRect();
+    const gap = 6;
+    const s = menu.style;
+    s.position = "fixed";
+    s.right = `${window.innerWidth - b.right}px`;
+    s.minWidth = `${b.width}px`;
+    const height = menu.getBoundingClientRect().height;
+    if (b.bottom + gap + height > window.innerHeight && b.top - gap - height >= 0) {
+      s.top = "";
+      s.bottom = `${window.innerHeight - b.top + gap}px`;
+    } else {
+      s.bottom = "";
+      s.top = `${b.bottom + gap}px`;
+    }
+  }
+
+  // While open, the menu follows the button when the page scrolls or the
+  // window changes size.
+  function onViewportChange() {
+    if (open()) place();
+  }
+  window.addEventListener("scroll", onViewportChange, true);
+  window.addEventListener("resize", onViewportChange);
+  onCleanup(() => {
+    window.removeEventListener("scroll", onViewportChange, true);
+    window.removeEventListener("resize", onViewportChange);
+  });
+
   function show(focus: "first" | "last") {
     setOpen(true);
+    place();
     focusItem(focus === "first" ? 0 : -1);
   }
 
