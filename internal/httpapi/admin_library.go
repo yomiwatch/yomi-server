@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/yomiwatch/yomi-server/internal/apierr"
+	"github.com/yomiwatch/yomi-server/internal/catalog"
 	"github.com/yomiwatch/yomi-server/internal/scan"
 	"github.com/yomiwatch/yomi-server/internal/tmdb"
 )
@@ -563,12 +564,15 @@ const adminItemSelect = `SELECT i.id, i.kind, i.title, COALESCE(i.year, 0), i.li
 	END, '')
 	FROM items i JOIN libraries l ON l.id = i.library_id`
 
-func scanAdminItem(rows interface{ Scan(...any) error }) (adminItemJSON, error) {
+// scanAdminItem reads the adminItemSelect columns; extra receives columns
+// that follow them.
+func scanAdminItem(rows interface{ Scan(...any) error }, extra ...any) (adminItemJSON, error) {
 	var it adminItemJSON
 	var tmdbID, rating, override sql.NullInt64
 	var libPath, file string
-	if err := rows.Scan(&it.ID, &it.Kind, &it.Title, &it.year, &it.LibraryID, &tmdbID,
-		&rating, &override, &it.Status, &libPath, &file); err != nil {
+	dest := append([]any{&it.ID, &it.Kind, &it.Title, &it.year, &it.LibraryID, &tmdbID,
+		&rating, &override, &it.Status, &libPath, &file}, extra...)
+	if err := rows.Scan(dest...); err != nil {
 		return it, err
 	}
 	if it.year > 0 {
@@ -763,19 +767,101 @@ func (a *API) searchTMDB(w http.ResponseWriter, r *http.Request) {
 }
 
 const (
-	defaultAdminLimit = 50
-	maxAdminLimit     = 200
+	defaultAdminLimit  = 50
+	defaultBrowseLimit = 60
+	maxAdminLimit      = 200
 )
 
-// listAdminItems: GET /admin/api/v1/items?unrated=true&offset=&limit= lists
-// movies and series without an (effective) age rating, by title. unrated
-// is the only filter so far and is required.
-func (a *API) listAdminItems(w http.ResponseWriter, r *http.Request) {
+// adminBrowseItemJSON is a movie or series in the media browser list.
+type adminBrowseItemJSON struct {
+	adminItemJSON
+	Poster       string `json:"poster"`       // image URL or ""
+	AddedAt      int64  `json:"addedAt"`      // for a series: newest episode
+	EpisodeCount int    `json:"episodeCount"` // series only, 0 for movies
+}
+
+// browseItems answers GET /admin/api/v1/items?kind=movie|series&q=&sort=
+// &library=&offset=&limit= for the media browser: every movie or series,
+// recognized or not, without age filtering.
+func (a *API) browseItems(w http.ResponseWriter, r *http.Request, off, lim int) {
 	q := r.URL.Query()
-	if q.Get("unrated") != "true" {
-		writeError(w, http.StatusBadRequest, apierr.CodeInvalidQuery, "give unrated=true")
+	kind := q.Get("kind")
+	if kind != "movie" && kind != "series" {
+		writeError(w, http.StatusBadRequest, apierr.CodeInvalidQuery, "kind must be movie or series")
 		return
 	}
+	var order string
+	switch q.Get("sort") {
+	case "", "recent":
+		order = catalog.SortAdded + ` DESC, i.id DESC`
+	case "title":
+		order = `i.sort_title, i.id`
+	case "year":
+		order = `i.year IS NULL, i.year DESC, i.sort_title, i.id`
+	default:
+		writeError(w, http.StatusBadRequest, apierr.CodeInvalidQuery, "sort must be recent, title or year")
+		return
+	}
+	where := ` WHERE i.kind = ?`
+	args := []any{kind}
+	if s := q.Get("library"); s != "" {
+		id, err := strconv.ParseInt(s, 10, 64)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, apierr.CodeInvalidQuery, "library must be a library id")
+			return
+		}
+		where += ` AND i.library_id = ?`
+		args = append(args, id)
+	}
+	if s := strings.TrimSpace(q.Get("q")); s != "" {
+		esc := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+		like := "%" + esc.Replace(strings.ToLower(s)) + "%"
+		where += ` AND (lower(i.title) LIKE ? ESCAPE '\' OR i.sort_title LIKE ? ESCAPE '\')`
+		args = append(args, like, like)
+	}
+	var total int
+	if err := a.rd.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM items i`+where, args...).Scan(&total); err != nil {
+		a.internal(w, err)
+		return
+	}
+	sel := strings.Replace(adminItemSelect, "\n\tFROM items i", `,
+	i.poster, `+catalog.SortAdded+`,
+	CASE WHEN i.kind = 'series' THEN (SELECT COUNT(*) FROM items e JOIN items s ON e.parent_id = s.id
+		WHERE s.parent_id = i.id AND e.kind = 'episode') ELSE 0 END
+	FROM items i`, 1)
+	rows, err := a.rd.QueryContext(r.Context(), sel+where+` ORDER BY `+order+` LIMIT ? OFFSET ?`, append(args, lim, off)...)
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	defer rows.Close()
+	items := []adminBrowseItemJSON{}
+	for rows.Next() {
+		var b adminBrowseItemJSON
+		var poster string
+		it, err := scanAdminItem(rows, &poster, &b.AddedAt, &b.EpisodeCount)
+		if err != nil {
+			a.internal(w, err)
+			return
+		}
+		b.adminItemJSON = it
+		if poster != "" {
+			b.Poster = a.catalog.ImageURL(poster)
+		}
+		items = append(items, b)
+	}
+	if err := rows.Err(); err != nil {
+		a.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total})
+}
+
+// listAdminItems: GET /admin/api/v1/items?unrated=true&offset=&limit= lists
+// movies and series without an (effective) age rating, by title. Without
+// unrated=true it is the media browser list (see browseItems).
+func (a *API) listAdminItems(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
 	num := func(k string) (int, bool) {
 		s := q.Get(k)
 		if s == "" {
@@ -788,6 +874,13 @@ func (a *API) listAdminItems(w http.ResponseWriter, r *http.Request) {
 	lim, ok2 := num("limit")
 	if !ok1 || !ok2 {
 		writeError(w, http.StatusBadRequest, apierr.CodeInvalidPaging, "offset and limit must be non-negative numbers")
+		return
+	}
+	if q.Get("unrated") != "true" {
+		if lim == 0 {
+			lim = defaultBrowseLimit
+		}
+		a.browseItems(w, r, off, min(lim, maxAdminLimit))
 		return
 	}
 	if lim == 0 {

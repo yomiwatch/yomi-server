@@ -231,8 +231,8 @@ var playableEp = ageOK("e") + ` AND EXISTS (SELECT 1 FROM files fl WHERE fl.item
 // within the profile's age limit.
 var visibleCond = `(` + ageOK("i") + ` AND (CASE WHEN i.kind IN ('series', 'season') THEN EXISTS (SELECT 1 ` + episodesOf + `) ELSE ` + playableCond + ` END))`
 
-// sortAdded: for a series the newest episode counts.
-const sortAdded = `(CASE WHEN i.kind = 'series' THEN COALESCE((SELECT MAX(e.added_at) FROM items e
+// SortAdded: for a series the newest episode counts.
+const SortAdded = `(CASE WHEN i.kind = 'series' THEN COALESCE((SELECT MAX(e.added_at) FROM items e
 	JOIN items s2 ON e.parent_id = s2.id WHERE s2.parent_id = i.id), i.added_at) ELSE i.added_at END)`
 
 // episodesOf: playable episodes of series or season i (for profile @pid).
@@ -336,7 +336,7 @@ func (c *Catalog) Home(ctx context.Context, profileID int64) (Home, error) {
 		return Home{}, err
 	}
 	h.RecentlyAdded, err = c.query(ctx, profileID,
-		`WHERE i.kind IN ('movie', 'series') AND `+visibleCond+` ORDER BY `+sortAdded+` DESC, i.id DESC LIMIT ?`, rowLimit)
+		`WHERE i.kind IN ('movie', 'series') AND `+visibleCond+` ORDER BY `+SortAdded+` DESC, i.id DESC LIMIT ?`, rowLimit)
 	if err != nil {
 		return Home{}, err
 	}
@@ -360,7 +360,7 @@ func listClauses(q ListQuery) (where, order string, err error) {
 	}
 	switch q.Sort {
 	case "", "recent":
-		order = ` ORDER BY ` + sortAdded + ` DESC, i.id DESC`
+		order = ` ORDER BY ` + SortAdded + ` DESC, i.id DESC`
 	case "title":
 		order = ` ORDER BY i.sort_title, i.id`
 	default:
