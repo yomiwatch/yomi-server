@@ -784,6 +784,19 @@ type adminBrowseItemJSON struct {
 	Poster       string `json:"poster"`       // image URL or ""
 	AddedAt      int64  `json:"addedAt"`      // for a series: newest episode
 	EpisodeCount int    `json:"episodeCount"` // series only, 0 for movies
+
+	// Pre-filled TMDB search of an unrecognized item (see suggestSearch).
+	SuggestedQuery *string `json:"suggestedQuery,omitempty"`
+	SuggestedYear  *int    `json:"suggestedYear,omitempty"`
+}
+
+// suggestionFor is the pre-filled TMDB search of an unrecognized item; nil, nil otherwise.
+func suggestionFor(it adminItemJSON) (*string, *int) {
+	if it.Status != "unrecognized" {
+		return nil, nil
+	}
+	q, y := suggestSearch(it)
+	return &q, y
 }
 
 // browseItems answers GET /admin/api/v1/items?kind=movie|series&q=&sort=
@@ -850,6 +863,7 @@ func (a *API) browseItems(w http.ResponseWriter, r *http.Request, off, lim int) 
 			return
 		}
 		b.adminItemJSON = it
+		b.SuggestedQuery, b.SuggestedYear = suggestionFor(it)
 		if poster != "" {
 			b.Poster = a.catalog.ImageURL(poster)
 		}
@@ -930,6 +944,9 @@ type adminDetailJSON struct {
 	Backdrop string            `json:"backdrop"`
 	Files    []adminFileJSON   `json:"files,omitempty"`   // movie
 	Seasons  []adminSeasonJSON `json:"seasons,omitempty"` // series
+
+	SuggestedQuery *string `json:"suggestedQuery,omitempty"` // unrecognized only
+	SuggestedYear  *int    `json:"suggestedYear,omitempty"`
 }
 
 type adminFileJSON struct {
@@ -976,8 +993,12 @@ func (a *API) adminFiles(ctx context.Context, itemID int64) ([]adminFileJSON, er
 	}
 	var playable int64
 	if len(files) > 0 {
-		if pf, err := a.catalog.PlayableFile(ctx, itemID); err == nil && pf.Problem == "" {
+		pf, err := a.catalog.PlayableFile(ctx, itemID)
+		switch {
+		case err == nil && pf.Problem == "":
 			playable = pf.ID
+		case err != nil && !errors.Is(err, catalog.ErrNotFound):
+			return nil, err
 		}
 	}
 	out := make([]adminFileJSON, 0, len(files))
@@ -1034,7 +1055,10 @@ func (a *API) adminSeasons(ctx context.Context, seriesID int64) ([]adminSeasonJS
 			return nil, err
 		}
 		ep.Still = a.adminImageURL(still)
-		i := idx[parent]
+		i, ok := idx[parent]
+		if !ok {
+			continue
+		}
 		seasons[i].Episodes = append(seasons[i].Episodes, ep)
 	}
 	if err := erows.Err(); err != nil {
@@ -1064,6 +1088,7 @@ func (a *API) getAdminItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d := adminDetailJSON{adminItemJSON: it}
+	d.SuggestedQuery, d.SuggestedYear = suggestionFor(it)
 	var poster, backdrop string
 	if err := a.rd.QueryRowContext(ctx, `SELECT overview, poster, backdrop FROM items WHERE id = ?`, id).
 		Scan(&d.Overview, &poster, &backdrop); err != nil {

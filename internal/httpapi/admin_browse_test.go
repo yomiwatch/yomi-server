@@ -14,6 +14,9 @@ type browseItemResp struct {
 	Poster       string `json:"poster"`
 	AddedAt      int64  `json:"addedAt"`
 	EpisodeCount int    `json:"episodeCount"`
+
+	SuggestedQuery *string `json:"suggestedQuery"`
+	SuggestedYear  *int    `json:"suggestedYear"`
 }
 
 type browseResp struct {
@@ -122,9 +125,11 @@ func TestBrowseSearchLiteral(t *testing.T) {
 	w, _ := e.movie("100% Wolf", probeH264, "")
 	u, _ := e.movie("under_score", probeH264, "")
 	e.movie("Plain", probeH264, "")
+	b, _ := e.movie(`back\slash`, probeH264, "")
 	wantIDs(t, "100%", e.browse("kind=movie&q=100%25"), w)
 	wantIDs(t, "_", e.browse("kind=movie&q=_"), u)
 	wantIDs(t, "WOLF", e.browse("kind=movie&q=WOLF"), w)
+	wantIDs(t, "backslash", e.browse("kind=movie&q=%5C"), b)
 }
 
 func TestBrowseLibraryFilter(t *testing.T) {
@@ -400,5 +405,34 @@ func TestAdminDetailNotFound(t *testing.T) {
 		if !strings.Contains(w.Body.String(), "item_not_found") {
 			t.Fatalf("id %d: body = %s", id, w.Body)
 		}
+	}
+}
+
+func TestBrowseAndDetailSuggestUnrecognized(t *testing.T) {
+	e := newEnv(t)
+	zz, _ := e.movie("Some.Movie.2019.1080p", probeH264, "")
+	ok, _ := e.movie("Fine", probeH264, "")
+	e.mustExec(`UPDATE items SET status = 'unrecognized' WHERE id = ?`, zz)
+	for _, it := range e.browse("kind=movie").Items {
+		switch it.ID {
+		case zz:
+			if it.SuggestedQuery == nil || *it.SuggestedQuery != "Some Movie" || it.SuggestedYear == nil || *it.SuggestedYear != 2019 {
+				t.Fatalf("browse suggestion = %v %v", it.SuggestedQuery, it.SuggestedYear)
+			}
+		case ok:
+			if it.SuggestedQuery != nil || it.SuggestedYear != nil {
+				t.Fatalf("recognized has a suggestion: %v", it.SuggestedQuery)
+			}
+		}
+	}
+	w := e.adminDo("GET", "/items/"+itoa(zz), nil)
+	wantStatus(t, w, http.StatusOK)
+	d := decodeBody[browseItemResp](t, w)
+	if d.SuggestedQuery == nil || *d.SuggestedQuery != "Some Movie" || d.SuggestedYear == nil || *d.SuggestedYear != 2019 {
+		t.Fatalf("detail suggestion = %v %v", d.SuggestedQuery, d.SuggestedYear)
+	}
+	w = e.adminDo("GET", "/items/"+itoa(ok), nil)
+	if d := decodeBody[browseItemResp](t, w); d.SuggestedQuery != nil {
+		t.Fatalf("recognized detail has a suggestion")
 	}
 }
