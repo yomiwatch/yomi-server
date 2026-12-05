@@ -428,13 +428,14 @@ Base path `/admin/api/v1`.
     an unknown `sort` or `filter`, or a `library` that is not a number answers `400 invalid_query`.
     `unrated=true` keeps its own list (see above) and ignores these parameters.
   - `filter` is `all` (the default), `unrecognized` (no TMDB match yet) or `unrated` (no age
-    rating). `counts` is `{all, unrecognized, unrated}` for the same `kind`, `q` and `library`,
-    ignoring `filter`.
+    rating). `counts` is `{kindTotal, all, unrecognized, unrated}`: `all`, `unrecognized` and `unrated`
+    are for the same `kind`, `q` and `library`, ignoring `filter`; `kindTotal` is every movie or
+    series of the `kind`, ignoring `q`, `library` and `filter` (for the page header).
   - Each item has the fields of the other item routes (`id`, `kind`, `title`, `year`, `libraryId`,
     `path`, `tmdbId`, `rating`, `ratingSource`, `status`) plus `poster` (image URL, `""` for
     none), `addedAt` (for a series, when its newest episode was added), `episodeCount` (episodes
-    of a series, `0` for a movie), `seasonCount` (seasons with episodes of a series, `0` for a
-    movie), `durationS` (runtime of the played file, `0` for a series or a movie without a usable
+    of a series, specials (season 0) left out, `0` for a movie), `seasonCount` (seasons with
+    episodes of a series, specials left out, `0` for a movie), `durationS` (runtime of the played file, `0` for a series or a movie without a usable
     file), `quality` (`{width, height, hdr?}` of the played file, `null` when there is none) and
     `subtitleLanguages` (the played file's subtitle languages in track order, deduplicated,
     unknown ones left out; `[]` for a series). `total` counts all matches of the chosen `filter`,

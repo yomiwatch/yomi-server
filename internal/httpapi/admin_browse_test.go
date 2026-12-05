@@ -33,6 +33,7 @@ type browseResp struct {
 	Items  []browseItemResp `json:"items"`
 	Total  int              `json:"total"`
 	Counts struct {
+		KindTotal    int `json:"kindTotal"`
 		All          int `json:"all"`
 		Unrecognized int `json:"unrecognized"`
 		Unrated      int `json:"unrated"`
@@ -519,8 +520,23 @@ func TestBrowseRowDetails(t *testing.T) {
 			}
 		}
 	}
+	// a series with only specials has no seasons and no episodes
+	sp, spSeason, _ := e.series("Specials only")
+	e.mustExec(`UPDATE items SET season = 0 WHERE id = ?`, spSeason)
+	e.addEpisode(spSeason, 0, 1, "Sp", probeH264, "")
 	r := e.browse("kind=series")
-	if it := r.Items[0]; it.SeasonCount != 3 || it.SubtitleLanguages == nil || len(it.SubtitleLanguages) != 0 || it.Quality != nil {
+	for _, it := range r.Items {
+		if it.ID == sp && (it.SeasonCount != 0 || it.EpisodeCount != 0) {
+			t.Fatalf("specials-only series = %+v", it)
+		}
+	}
+	var show browseItemResp
+	for _, it := range r.Items {
+		if it.ID == s {
+			show = it
+		}
+	}
+	if it := show; it.SeasonCount != 2 || it.EpisodeCount != 3 || it.SubtitleLanguages == nil || len(it.SubtitleLanguages) != 0 || it.Quality != nil {
 		t.Fatalf("series = %+v", it)
 	}
 }
@@ -549,6 +565,15 @@ func TestBrowseFilterAndCounts(t *testing.T) {
 	check(r, 1, 5, 1, 1)
 	wantIDs(t, "unrated", r, n)
 	check(e.browse("kind=movie&filter=all&q=alp"), 2, 2, 0, 0)
+	if r := e.browse("kind=movie&q=alp&library=" + fmt.Sprint(e.lib)); r.Counts.KindTotal != 5 {
+		t.Fatalf("kindTotal = %d, want 5", r.Counts.KindTotal)
+	}
+	if r := e.browse("kind=movie&filter=unrated"); r.Counts.KindTotal != 5 {
+		t.Fatalf("kindTotal = %d, want 5", r.Counts.KindTotal)
+	}
+	if r := e.browse("kind=series"); r.Counts.KindTotal != 0 {
+		t.Fatalf("series kindTotal = %d, want 0", r.Counts.KindTotal)
+	}
 	e.mustExec(`UPDATE items SET rating = NULL, rating_override = 6 WHERE id = ?`, n)
 	check(e.browse("kind=movie"), 5, 5, 1, 0)
 
