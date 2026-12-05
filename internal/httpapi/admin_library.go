@@ -995,26 +995,31 @@ func (a *API) adminItem(w http.ResponseWriter, ctx context.Context, id int64) (a
 // the text, artwork and, per kind, the files or the seasons with episodes.
 type adminDetailJSON struct {
 	adminItemJSON
-	Overview string            `json:"overview"`
-	Poster   string            `json:"poster"`
-	Backdrop string            `json:"backdrop"`
-	Files    []adminFileJSON   `json:"files,omitempty"`   // movie
-	Seasons  []adminSeasonJSON `json:"seasons,omitempty"` // series
+	Overview    string            `json:"overview"`
+	LibraryName string            `json:"libraryName"` // folder name of the library
+	AddedAt     int64             `json:"addedAt"`     // series: newest episode
+	DurationS   float64           `json:"durationS"`   // movie: the played file; 0 otherwise
+	Poster      string            `json:"poster"`
+	Backdrop    string            `json:"backdrop"`
+	Files       []adminFileJSON   `json:"files,omitempty"`   // movie
+	Seasons     []adminSeasonJSON `json:"seasons,omitempty"` // series
 
 	SuggestedQuery *string `json:"suggestedQuery,omitempty"` // unrecognized only
 	SuggestedYear  *int    `json:"suggestedYear,omitempty"`
 }
 
 type adminFileJSON struct {
-	ID        int64                   `json:"id"`
-	Path      string                  `json:"path"`
-	Size      int64                   `json:"size"`
-	Playable  bool                    `json:"playable"` // the file catalog.PlayableFile picks
-	Problem   string                  `json:"problem"`
-	DurationS float64                 `json:"durationS"`
-	Video     *catalog.VideoInfo      `json:"video"`
-	Audio     []catalog.AudioTrack    `json:"audio"`
-	Subtitles []catalog.SubtitleTrack `json:"subtitles"`
+	ID         int64                   `json:"id"`
+	Path       string                  `json:"path"`
+	Size       int64                   `json:"size"`
+	Playable   bool                    `json:"playable"` // the file catalog.PlayableFile picks
+	Problem    string                  `json:"problem"`
+	DurationS  float64                 `json:"durationS"`
+	VideoCodec string                  `json:"videoCodec"` // e.g. "hevc"; "" when unknown or problem
+	Container  string                  `json:"container"`  // e.g. "matroska,webm"
+	Video      *catalog.VideoInfo      `json:"video"`
+	Audio      []catalog.AudioTrack    `json:"audio"`
+	Subtitles  []catalog.SubtitleTrack `json:"subtitles"`
 }
 
 type adminSeasonJSON struct {
@@ -1024,12 +1029,14 @@ type adminSeasonJSON struct {
 }
 
 type adminEpisodeJSON struct {
-	ID      int64           `json:"id"`
-	Episode *int            `json:"episode"`
-	Title   string          `json:"title"`
-	Still   string          `json:"still"`
-	Status  string          `json:"status"`
-	Files   []adminFileJSON `json:"files"`
+	ID        int64           `json:"id"`
+	Episode   *int            `json:"episode"`
+	Title     string          `json:"title"`
+	Still     string          `json:"still"`
+	Status    string          `json:"status"`
+	DurationS float64         `json:"durationS"` // the played file; 0 when none
+	AddedAt   int64           `json:"addedAt"`
+	Files     []adminFileJSON `json:"files"`
 }
 
 // adminImageURL is the URL of an image key, "" for no image.
@@ -1053,12 +1060,22 @@ func adminFiles(files []catalog.File) []adminFileJSON {
 			Audio: []catalog.AudioTrack{}, Subtitles: []catalog.SubtitleTrack{}}
 		if f.Problem == "" {
 			j.DurationS = f.Info.DurationS
+			j.VideoCodec, j.Container = f.Info.Video.Codec, f.Info.Container
 			j.Video = catalog.VideoOf(f.Info)
 			j.Audio, j.Subtitles = catalog.Tracks(f.Info)
 		}
 		out = append(out, j)
 	}
 	return out
+}
+
+// playedDuration is the runtime of the file catalog.PickPlayable picks; 0
+// without a usable file.
+func playedDuration(files []catalog.File) float64 {
+	if pf, ok := catalog.PickPlayable(files); ok && pf.Problem == "" {
+		return pf.Info.DurationS
+	}
+	return 0
 }
 
 // adminSeasons lists the seasons of a series with their episodes: regular
@@ -1085,7 +1102,7 @@ func (a *API) adminSeasons(ctx context.Context, seriesID int64) ([]adminSeasonJS
 	if err := srows.Err(); err != nil {
 		return nil, err
 	}
-	erows, err := a.rd.QueryContext(ctx, `SELECT e.parent_id, e.id, e.episode, e.title, e.still, e.status
+	erows, err := a.rd.QueryContext(ctx, `SELECT e.parent_id, e.id, e.episode, e.title, e.still, e.status, e.added_at
 		FROM items e JOIN items s ON s.id = e.parent_id
 		WHERE e.kind = 'episode' AND s.parent_id = ?
 		ORDER BY e.episode IS NULL, e.episode, e.id`, seriesID)
@@ -1097,7 +1114,7 @@ func (a *API) adminSeasons(ctx context.Context, seriesID int64) ([]adminSeasonJS
 		var parent int64
 		var ep adminEpisodeJSON
 		var still string
-		if err := erows.Scan(&parent, &ep.ID, &ep.Episode, &ep.Title, &still, &ep.Status); err != nil {
+		if err := erows.Scan(&parent, &ep.ID, &ep.Episode, &ep.Title, &still, &ep.Status, &ep.AddedAt); err != nil {
 			return nil, err
 		}
 		ep.Still = a.adminImageURL(still)
@@ -1124,6 +1141,7 @@ func (a *API) adminSeasons(ctx context.Context, seriesID int64) ([]adminSeasonJS
 		for j := range seasons[i].Episodes {
 			ep := &seasons[i].Episodes[j]
 			ep.Files = adminFiles(files[ep.ID])
+			ep.DurationS = playedDuration(files[ep.ID])
 		}
 	}
 	return seasons, nil
@@ -1143,11 +1161,15 @@ func (a *API) getAdminItem(w http.ResponseWriter, r *http.Request) {
 	}
 	d := adminDetailJSON{adminItemJSON: it}
 	d.SuggestedQuery, d.SuggestedYear = suggestionFor(it)
-	var poster, backdrop string
-	if err := a.rd.QueryRowContext(ctx, `SELECT overview, poster, backdrop FROM items WHERE id = ?`, id).
-		Scan(&d.Overview, &poster, &backdrop); err != nil {
+	var poster, backdrop, libPath string
+	if err := a.rd.QueryRowContext(ctx, `SELECT i.overview, i.poster, i.backdrop, COALESCE(l.path, ''), `+catalog.SortAdded+`
+		FROM items i LEFT JOIN libraries l ON l.id = i.library_id WHERE i.id = ?`, id).
+		Scan(&d.Overview, &poster, &backdrop, &libPath, &d.AddedAt); err != nil {
 		a.internal(w, err)
 		return
+	}
+	if libPath != "" {
+		d.LibraryName = filepath.Base(libPath)
 	}
 	d.Poster, d.Backdrop = a.adminImageURL(poster), a.adminImageURL(backdrop)
 	var err error
@@ -1155,6 +1177,7 @@ func (a *API) getAdminItem(w http.ResponseWriter, r *http.Request) {
 		var files map[int64][]catalog.File
 		if files, err = a.catalog.FilesOf(ctx, []int64{id}); err == nil {
 			d.Files = adminFiles(files[id])
+			d.DurationS = playedDuration(files[id])
 		}
 	} else {
 		d.Seasons, err = a.adminSeasons(ctx, id)

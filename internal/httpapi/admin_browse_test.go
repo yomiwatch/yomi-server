@@ -243,13 +243,15 @@ func readProbe(t *testing.T, name string) string {
 }
 
 type detailFile struct {
-	ID        int64   `json:"id"`
-	Path      string  `json:"path"`
-	Size      int64   `json:"size"`
-	Playable  bool    `json:"playable"`
-	Problem   string  `json:"problem"`
-	DurationS float64 `json:"durationS"`
-	Video     *struct {
+	ID         int64   `json:"id"`
+	Path       string  `json:"path"`
+	Size       int64   `json:"size"`
+	Playable   bool    `json:"playable"`
+	Problem    string  `json:"problem"`
+	DurationS  float64 `json:"durationS"`
+	Container  string  `json:"container"`
+	VideoCodec string  `json:"videoCodec"`
+	Video      *struct {
 		Width  int    `json:"width"`
 		Height int    `json:"height"`
 		HDR    string `json:"hdr"`
@@ -266,20 +268,25 @@ type detailFile struct {
 
 type detailResp struct {
 	adminItemResp
-	Overview string       `json:"overview"`
-	Poster   string       `json:"poster"`
-	Backdrop string       `json:"backdrop"`
-	Files    []detailFile `json:"files"`
-	Seasons  []struct {
+	Overview    string       `json:"overview"`
+	Poster      string       `json:"poster"`
+	Backdrop    string       `json:"backdrop"`
+	LibraryName string       `json:"libraryName"`
+	AddedAt     int64        `json:"addedAt"`
+	DurationS   float64      `json:"durationS"`
+	Files       []detailFile `json:"files"`
+	Seasons     []struct {
 		ID       int64 `json:"id"`
 		Season   int   `json:"season"`
 		Episodes []struct {
-			ID      int64        `json:"id"`
-			Episode *int         `json:"episode"`
-			Title   string       `json:"title"`
-			Still   string       `json:"still"`
-			Status  string       `json:"status"`
-			Files   []detailFile `json:"files"`
+			ID        int64        `json:"id"`
+			Episode   *int         `json:"episode"`
+			Title     string       `json:"title"`
+			Still     string       `json:"still"`
+			Status    string       `json:"status"`
+			DurationS float64      `json:"durationS"`
+			AddedAt   int64        `json:"addedAt"`
+			Files     []detailFile `json:"files"`
 		} `json:"episodes"`
 	} `json:"seasons"`
 }
@@ -572,5 +579,51 @@ func TestBrowsePageBatchesFiles(t *testing.T) {
 		if it.Quality == nil {
 			t.Fatalf("no quality: %+v", it)
 		}
+	}
+}
+
+func TestAdminDetailExtras(t *testing.T) {
+	e := newEnv(t)
+	e.mustExec(`UPDATE libraries SET path = ? WHERE id = ?`, e.media+"/Films 4K", e.lib)
+
+	id, hd := e.movie("Film", readProbe(t, "hevc_hdr10_truehd_pgs.json"), "")
+	res, err := e.db.Exec(`INSERT INTO files(item_id, path, probe_json, problem) VALUES(?, ?, '', 'ffprobe failed')`, id, e.media+"/movies/bad.mkv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad, _ := res.LastInsertId()
+	e.mustExec(`UPDATE items SET added_at = 1700000000 WHERE id = ?`, id)
+	d := e.detail(id)
+	if d.LibraryName != "Films 4K" || d.AddedAt != 1700000000 || d.DurationS <= 0 {
+		t.Fatalf("movie extras = %q %d %v", d.LibraryName, d.AddedAt, d.DurationS)
+	}
+	byID := map[int64]detailFile{}
+	for _, f := range d.Files {
+		byID[f.ID] = f
+	}
+	if f := byID[hd]; f.VideoCodec != "hevc" || f.Container == "" {
+		t.Fatalf("hevc file = %+v", f)
+	}
+	if f := byID[bad]; f.Problem == "" || f.VideoCodec != "" || f.Container != "" {
+		t.Fatalf("problem file = %+v", f)
+	}
+	if d.DurationS != byID[hd].DurationS {
+		t.Fatalf("durationS = %v, played file %v", d.DurationS, byID[hd].DurationS)
+	}
+
+	s, s1, _ := e.series("Show")
+	e.mustExec(`DELETE FROM items WHERE kind = 'episode'`)
+	e1, _ := e.addEpisode(s1, 1, 1, "E1", probeH264, "")
+	e2, _ := e.addEpisode(s1, 1, 2, "E2", probeH264, "")
+	e.mustExec(`UPDATE items SET added_at = 1600000000 WHERE id = ?`, e1)
+	e.mustExec(`UPDATE items SET added_at = 1650000000 WHERE id = ?`, e2)
+	sd := e.detail(s)
+	if sd.LibraryName != "Films 4K" || sd.AddedAt != 1650000000 || sd.DurationS != 0 {
+		t.Fatalf("series extras = %q %d %v", sd.LibraryName, sd.AddedAt, sd.DurationS)
+	}
+	eps := sd.Seasons[0].Episodes
+	if len(eps) != 2 || eps[0].AddedAt != 1600000000 || eps[1].AddedAt != 1650000000 ||
+		eps[0].DurationS <= 0 || eps[0].DurationS != eps[0].Files[0].DurationS {
+		t.Fatalf("episodes = %+v", eps)
 	}
 }
