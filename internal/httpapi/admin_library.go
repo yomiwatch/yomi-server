@@ -783,14 +783,14 @@ type adminBrowseItemJSON struct {
 	adminItemJSON
 	Poster       string `json:"poster"`       // image URL or ""
 	AddedAt      int64  `json:"addedAt"`      // for a series: newest episode
-	EpisodeCount int    `json:"episodeCount"` // series only, 0 for movies
+	EpisodeCount int    `json:"episodeCount"` // series only, specials excluded, 0 for movies
 
 	// Of the played file (movies); zero values for a series or a movie
 	// without a usable file.
 	DurationS         float64            `json:"durationS"`
 	Quality           *catalog.VideoInfo `json:"quality"`
 	SubtitleLanguages []string           `json:"subtitleLanguages"` // track order, deduplicated, unknown dropped
-	SeasonCount       int                `json:"seasonCount"`       // series: seasons with episodes; 0 for movies
+	SeasonCount       int                `json:"seasonCount"`       // series: seasons (not specials) with episodes; 0 for movies
 
 	// Pre-filled TMDB search of an unrecognized item (see suggestSearch).
 	SuggestedQuery *string `json:"suggestedQuery,omitempty"`
@@ -848,9 +848,14 @@ func (a *API) browseItems(w http.ResponseWriter, r *http.Request, off, lim int) 
 	// counts ignore the filter; the filter narrows the list only.
 	const unratedCond = `i.rating_override IS NULL AND i.rating IS NULL`
 	var counts struct {
+		KindTotal    int `json:"kindTotal"` // every item of the kind, ignoring q, library and filter
 		All          int `json:"all"`
 		Unrecognized int `json:"unrecognized"`
 		Unrated      int `json:"unrated"`
+	}
+	if err := a.rd.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM items WHERE kind = ?`, kind).Scan(&counts.KindTotal); err != nil {
+		a.internal(w, err)
+		return
 	}
 	if err := a.rd.QueryRowContext(r.Context(), `SELECT COUNT(*),
 		COALESCE(SUM(i.status = 'unrecognized'), 0), COALESCE(SUM(`+unratedCond+`), 0) FROM items i`+where, args...).
@@ -874,8 +879,8 @@ func (a *API) browseItems(w http.ResponseWriter, r *http.Request, off, lim int) 
 	sel := adminItemColumns + `,
 	i.poster, ` + catalog.SortAdded + `,
 	CASE WHEN i.kind = 'series' THEN (SELECT COUNT(*) FROM items e JOIN items s ON e.parent_id = s.id
-		WHERE s.parent_id = i.id AND e.kind = 'episode') ELSE 0 END,
-	CASE WHEN i.kind = 'series' THEN (SELECT COUNT(*) FROM items s WHERE s.parent_id = i.id AND s.kind = 'season'
+		WHERE s.parent_id = i.id AND s.season > 0 AND e.kind = 'episode') ELSE 0 END,
+	CASE WHEN i.kind = 'series' THEN (SELECT COUNT(*) FROM items s WHERE s.parent_id = i.id AND s.kind = 'season' AND s.season > 0
 		AND EXISTS (SELECT 1 FROM items e WHERE e.parent_id = s.id AND e.kind = 'episode')) ELSE 0 END` + adminItemFrom
 	rows, err := a.rd.QueryContext(r.Context(), sel+where+` ORDER BY `+order+` LIMIT ? OFFSET ?`, append(args, lim, off)...)
 	if err != nil {
