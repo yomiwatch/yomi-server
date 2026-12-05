@@ -1,62 +1,128 @@
-// The title detail page (/titles/:id): header with backdrop, poster, title,
-// year, age rating, overview and a ⋯ menu (Edit title, Scan library), then
-// the files of a movie, or the seasons and episodes of a series (a
-// collapsible section per season, season 0 as "Specials" last).
-import { A, useParams } from "@solidjs/router";
+// The title detail page (/titles/:id): the hero (backdrop, poster, title, meta
+// line, badges, Edit title and a ⋯ menu), then for a movie its files next to
+// a Details list, or the seasons and episodes of a series (a collapsible
+// section per season, season 0 as "Specials" last).
+import { A, useParams, useSearchParams } from "@solidjs/router";
 import { createEffect, createSignal, For, on, Show } from "solid-js";
 import { api, ApiError, toApiError } from "../api/client";
-import type { Library, TitleDetail, TitleEpisode, TitleSeason } from "../api/types";
+import type { Library, TitleDetail, TitleSeason } from "../api/types";
+import EpisodeList from "../components/EpisodeList";
 import ErrorText from "../components/ErrorText";
 import LoadError from "../components/LoadError";
 import { createScanAction, titleMenuItems } from "../components/MediaGrid";
-import MenuButton from "../components/MenuButton";
 import PageLoading from "../components/PageLoading";
 import TitleFiles from "../components/TitleFiles";
+import TitleHero from "../components/TitleHero";
 import EditTitleDialog from "../dialogs/EditTitleDialog";
 import { errorText, t } from "../i18n";
+import { longDate } from "../events";
+import { qualityLabels, runtimeText } from "../mediaFormat";
 import { fetchQuery } from "../queries";
 import { ratingLabel, useRatingSystem } from "../ratings";
-import { formatDuration, languageShort, mainFile } from "../titleFormat";
+import { mainFile } from "../titleFormat";
 import AppPage from "./AppPage";
 
-function episodeLabel(e: TitleEpisode): string {
-  return e.episode === null ? e.title : `E${String(e.episode).padStart(2, "0")} ${e.title}`;
-}
-
-function subtitleLanguages(e: TitleEpisode): string {
-  const langs = [...new Set((mainFile(e.files)?.subtitles ?? []).map((s) => (s.language ? languageShort(s.language) : "")).filter(Boolean))];
-  return langs.length > 0 ? langs.join(", ") : "–";
-}
-
-function Episode(props: { episode: TitleEpisode }) {
-  const duration = () => {
-    const s = mainFile(props.episode.files)?.durationS ?? 0;
-    return s > 0 ? formatDuration(s) : "";
+/** The season tabs (WAI-ARIA tabs: arrows, Home and End move between them), the episode count and the selected season's episodes. */
+function Seasons(props: { seasons: TitleSeason[] }) {
+  const [params, setParams] = useSearchParams<{ season?: string }>();
+  // Regular seasons in order, specials (season 0) last.
+  const ordered = () => [...props.seasons].sort((a, b) => (a.season || Infinity) - (b.season || Infinity));
+  const current = () => {
+    const list = ordered();
+    return list.find((s) => String(s.season) === params.season) ?? list[0];
   };
+  const tabs: HTMLButtonElement[] = [];
+  const select = (i: number) => {
+    const list = ordered();
+    const next = (i + list.length) % list.length;
+    setParams({ season: String(list[next].season) }, { replace: true });
+    tabs[next]?.focus();
+  };
+  const onKeyDown = (e: KeyboardEvent, i: number) => {
+    const keys: Record<string, number> = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: ordered().length - 1 };
+    if (!(e.key in keys)) return;
+    e.preventDefault();
+    select(keys[e.key]);
+  };
+  const name = (s: TitleSeason) => (s.season === 0 ? t("title.specials") : t("title.season", { n: s.season }));
   return (
-    <li>
-      <details class="title-episode">
-        <summary>
-          <span class="title-episode-name">{episodeLabel(props.episode)}</span>
-          <span class="title-episode-runtime">{duration()}</span>
-          <span class="title-episode-subs">{subtitleLanguages(props.episode)}</span>
-        </summary>
-        <TitleFiles files={props.episode.files} />
-      </details>
-    </li>
+    <Show when={current()}>
+      <div class="title-body title-body-seasons">
+        <div class="title-seasons-bar">
+          <div class="title-tabs" role="tablist" aria-label={t("title.seasons")}>
+            <For each={ordered()}>
+              {(s, i) => (
+                <button
+                  type="button"
+                  role="tab"
+                  class="title-tab"
+                  id={`title-tab-${s.season}`}
+                  aria-selected={s === current()}
+                  aria-controls="title-season-panel"
+                  tabindex={s === current() ? 0 : -1}
+                  ref={(el) => (tabs[i()] = el)}
+                  onClick={() => setParams({ season: String(s.season) }, { replace: true })}
+                  onKeyDown={(e) => onKeyDown(e, i())}
+                >
+                  {name(s)}
+                </button>
+              )}
+            </For>
+          </div>
+          <span class="title-seasons-count">
+            {t("title.episodeCount", { count: current()!.episodes.length, n: current()!.episodes.length })}
+          </span>
+        </div>
+        <div id="title-season-panel" role="tabpanel" aria-labelledby={`title-tab-${current()!.season}`} class="title-seasons-panel">
+          <Show when={current()} keyed>
+            {(s) => <EpisodeList season={s} />}
+          </Show>
+        </div>
+      </div>
+    </Show>
   );
 }
 
-function Season(props: { season: TitleSeason; open: boolean }) {
-  const name = () => (props.season.season === 0 ? t("title.specials") : t("title.season", { n: props.season.season }));
-  const count = () => props.season.episodes.length;
+function tmdbUrl(d: TitleDetail): string {
+  return `https://www.themoviedb.org/${d.kind === "series" ? "tv" : "movie"}/${d.tmdbId}`;
+}
+
+/** The "Details" list next to the files: TMDB match, age, library, added. */
+function Details(props: { item: TitleDetail }) {
+  const d = () => props.item;
+  const age = () => {
+    if (d().rating === null) return "–";
+    const text = t("editTitle.rating.age", { age: d().rating! });
+    return d().ratingSource ? `${text} · ${t(`title.ageSource.${d().ratingSource}`)}` : text;
+  };
+  const added = () => (d().addedAt > 0 ? longDate(new Date(d().addedAt * 1000).toISOString()) : "–");
   return (
-    <details class="title-season" open={props.open}>
-      <summary>{`${name()} · ${t("title.episodeCount", { count: count(), n: count() })}`}</summary>
-      <ul class="title-episodes">
-        <For each={props.season.episodes}>{(e) => <Episode episode={e} />}</For>
-      </ul>
-    </details>
+    <aside class="title-details">
+      <h2>{t("title.details")}</h2>
+      <dl>
+        <div>
+          <dt>{t("title.matchedAs")}</dt>
+          <dd>
+            <Show when={d().tmdbId !== null} fallback={t("title.notMatched")}>
+              {d().year ? `${d().title} (${d().year})` : d().title} ·{" "}
+              <a href={tmdbUrl(d())} target="_blank" rel="noreferrer">TMDB</a>
+            </Show>
+          </dd>
+        </div>
+        <div>
+          <dt>{t("title.age")}</dt>
+          <dd>{age()}</dd>
+        </div>
+        <div>
+          <dt>{t("title.library")}</dt>
+          <dd>{d().libraryName || "–"}</dd>
+        </div>
+        <div>
+          <dt>{t("title.added")}</dt>
+          <dd>{added()}</dd>
+        </div>
+      </dl>
+    </aside>
   );
 }
 
@@ -92,8 +158,21 @@ export default function Title() {
 
   const notFound = () => error()?.code === "item_not_found";
   const nav = () => (item()?.kind === "series" ? "series" : "movies");
-  const backKind = () => (item()?.kind === "series" ? "series" : "movie");
-  const firstRegular = (d: TitleDetail) => (d.seasons ?? []).find((s) => s.season > 0)?.id;
+  const ageBadge = (d: TitleDetail) =>
+    d.rating === null ? [] : [ratingLabel(ratingSystem(), d.rating)?.label ?? String(d.rating)];
+  const heroMeta = (d: TitleDetail) => {
+    const parts = [t(`title.kind.${d.kind}`), d.year ? String(d.year) : ""];
+    if (d.kind === "series") {
+      const regular = (d.seasons ?? []).filter((x) => x.season > 0);
+      const episodes = regular.reduce((n, x) => n + x.episodes.length, 0);
+      parts.push(t("title.seasonCount", { count: regular.length, n: regular.length }), t("title.episodeCount", { count: episodes, n: episodes }));
+    } else if (d.durationS > 0) {
+      parts.push(runtimeText(d.durationS));
+    }
+    return parts.filter(Boolean);
+  };
+  const heroBadges = (d: TitleDetail) =>
+    d.kind === "series" ? ageBadge(d) : [...ageBadge(d), ...qualityLabels(mainFile(d.files ?? [])?.video ?? null)];
 
   return (
     <AppPage nav={nav()}>
@@ -109,47 +188,27 @@ export default function Title() {
       <Show when={item()} fallback={error() === undefined && <PageLoading />}>
         {(d) => (
           <>
-            <A class="title-back" href={backKind() === "series" ? "/series" : "/movies"}>
-              {t(`title.back.${backKind()}`)}
-            </A>
-            <header class="title-header">
-              <Show when={d().backdrop}>
-                <img class="title-backdrop" src={`${d().backdrop}?w=1280`} alt="" />
-              </Show>
-              <div class="title-header-body">
-                <Show when={d().poster}>
-                  <img class="title-poster" src={`${d().poster}?w=300`} alt="" />
-                </Show>
-                <div class="title-header-text">
-                  <h1>{d().title}</h1>
-                  <p class="title-facts">
-                    {[d().year ? String(d().year) : "", d().rating !== null ? (ratingLabel(ratingSystem(), d().rating!)?.label ?? t("editTitle.rating.age", { age: d().rating! })) : ""]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </p>
-                  <Show when={d().overview}>
-                    <p class="title-overview">{d().overview}</p>
-                  </Show>
-                </div>
-                <MenuButton
-                  class="title-menu"
-                  label={t("media.options", { title: d().title })}
-                  icon="more"
-                  ariaLabel={t("media.options", { title: d().title })}
-                  items={titleMenuItems({ onEdit: () => setEditing(d()), onScan: () => void scan.run(d()) })}
-                />
-              </div>
-            </header>
+            <TitleHero
+              item={d()}
+              meta={heroMeta(d())}
+              badges={heroBadges(d())}
+              onEdit={() => setEditing(d())}
+              menu={titleMenuItems({ onEdit: () => setEditing(d()), onScan: () => void scan.run(d()) })}
+            />
             <Show when={d().kind === "movie"}>
-              <section class="title-section">
-                <h2>{t("title.files")}</h2>
-                <TitleFiles files={d().files ?? []} />
-              </section>
+              <div class="title-body">
+                <section class="title-section title-files-section">
+                  <div class="title-section-head">
+                    <h2>{t("title.files")}</h2>
+                    <span>{t("title.versions", { count: (d().files ?? []).length, n: (d().files ?? []).length })}</span>
+                  </div>
+                  <TitleFiles files={d().files ?? []} />
+                </section>
+                <Details item={d()} />
+              </div>
             </Show>
             <Show when={d().kind === "series"}>
-              <section class="title-section">
-                <For each={d().seasons ?? []}>{(s) => <Season season={s} open={s.id === firstRegular(d())} />}</For>
-              </section>
+              <Seasons seasons={d().seasons ?? []} />
             </Show>
           </>
         )}

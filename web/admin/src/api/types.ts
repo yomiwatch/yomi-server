@@ -607,6 +607,10 @@ export interface TitleFile {
   video: VideoInfo | null;
   audio: AudioTrack[];
   subtitles: SubtitleTrack[];
+  /** Video codec as ffprobe names it ("hevc"); "" without video. */
+  videoCodec: string;
+  /** Container ("matroska,webm", "mov,mp4,..."). */
+  container: string;
 }
 
 export interface TitleEpisode {
@@ -616,6 +620,10 @@ export interface TitleEpisode {
   still: string;
   status: string;
   files: TitleFile[];
+  /** Runtime in seconds (0 = unknown). */
+  durationS: number;
+  /** Unix seconds. */
+  addedAt: number;
 }
 
 export interface TitleSeason {
@@ -630,6 +638,11 @@ export interface TitleDetail extends Item {
   overview: string;
   poster: string;
   backdrop: string;
+  libraryName: string;
+  /** Unix seconds. */
+  addedAt: number;
+  /** Runtime in seconds (0 = unknown). */
+  durationS: number;
   /** Pre-filled TMDB search; only for items with status "unrecognized". */
   suggestedQuery?: string;
   suggestedYear?: number | null;
