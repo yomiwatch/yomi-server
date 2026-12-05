@@ -509,3 +509,29 @@ func TestDetailVideoAndRating(t *testing.T) {
 		t.Fatalf("unrated movie rating = %v", *d.Rating)
 	}
 }
+
+func TestItemFiles(t *testing.T) {
+	c, s := newSeed(t)
+	m := s.item("movie", 0, "Two", nil, nil)
+	good := s.file(m, "/m/good.mkv", probeH264, "")
+	bad := s.file(m, "/m/bad.mkv", "", "ffprobe failed")
+	if _, err := s.d.Exec(`UPDATE files SET size = 1234 WHERE id = ?`, good); err != nil {
+		t.Fatal(err)
+	}
+	files, err := c.ItemFiles(t.Context(), m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 2 || files[0].ID != good || files[1].ID != bad {
+		t.Fatalf("files = %+v", files)
+	}
+	if files[0].Size != 1234 || files[0].Problem != "" || files[0].Info.Video.Width != 1920 || files[0].Path != "/m/good.mkv" {
+		t.Fatalf("good = %+v", files[0])
+	}
+	if files[1].Problem != "ffprobe failed" || files[1].Info.Video.Width != 0 {
+		t.Fatalf("bad = %+v", files[1])
+	}
+	if none, err := c.ItemFiles(t.Context(), 9999); err != nil || len(none) != 0 {
+		t.Fatalf("unknown = %v, %v", none, err)
+	}
+}

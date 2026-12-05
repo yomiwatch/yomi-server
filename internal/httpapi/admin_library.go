@@ -553,16 +553,22 @@ type adminItemJSON struct {
 	libPath, file string // for suggestions; not shown
 }
 
-// adminItemSelect selects the columns scanAdminItem reads, from items i
-// joined with its library l.
-const adminItemSelect = `SELECT i.id, i.kind, i.title, COALESCE(i.year, 0), i.library_id, i.tmdb_id,
+// adminItemColumns are the columns scanAdminItem reads; adminItemFrom is
+// the FROM clause they need (items i joined with its library l).
+const adminItemColumns = `SELECT i.id, i.kind, i.title, COALESCE(i.year, 0), i.library_id, i.tmdb_id,
 	i.rating, i.rating_override, i.status, l.path,
 	COALESCE(CASE i.kind
 		WHEN 'movie' THEN (SELECT f.path FROM files f WHERE f.item_id = i.id ORDER BY f.id LIMIT 1)
 		WHEN 'series' THEN (SELECT f.path FROM files f JOIN items ep ON ep.id = f.item_id
 			JOIN items z ON z.id = ep.parent_id WHERE z.parent_id = i.id ORDER BY f.id LIMIT 1)
-	END, '')
+	END, '')`
+
+const adminItemFrom = `
 	FROM items i JOIN libraries l ON l.id = i.library_id`
+
+// adminItemSelect selects the columns scanAdminItem reads, from items i
+// joined with its library l.
+const adminItemSelect = adminItemColumns + adminItemFrom
 
 // scanAdminItem reads the adminItemSelect columns; extra receives columns
 // that follow them.
@@ -824,11 +830,10 @@ func (a *API) browseItems(w http.ResponseWriter, r *http.Request, off, lim int) 
 		a.internal(w, err)
 		return
 	}
-	sel := strings.Replace(adminItemSelect, "\n\tFROM items i", `,
-	i.poster, `+catalog.SortAdded+`,
+	sel := adminItemColumns + `,
+	i.poster, ` + catalog.SortAdded + `,
 	CASE WHEN i.kind = 'series' THEN (SELECT COUNT(*) FROM items e JOIN items s ON e.parent_id = s.id
-		WHERE s.parent_id = i.id AND e.kind = 'episode') ELSE 0 END
-	FROM items i`, 1)
+		WHERE s.parent_id = i.id AND e.kind = 'episode') ELSE 0 END` + adminItemFrom
 	rows, err := a.rd.QueryContext(r.Context(), sel+where+` ORDER BY `+order+` LIMIT ? OFFSET ?`, append(args, lim, off)...)
 	if err != nil {
 		a.internal(w, err)
@@ -916,15 +921,167 @@ func (a *API) adminItem(w http.ResponseWriter, ctx context.Context, id int64) (a
 	return it, true
 }
 
-// getAdminItem: GET /admin/api/v1/items/{id} shows a movie or series.
+// adminDetailJSON is GET /admin/api/v1/items/{id}: the list fields plus
+// the text, artwork and, per kind, the files or the seasons with episodes.
+type adminDetailJSON struct {
+	adminItemJSON
+	Overview string            `json:"overview"`
+	Poster   string            `json:"poster"`
+	Backdrop string            `json:"backdrop"`
+	Files    []adminFileJSON   `json:"files,omitempty"`   // movie
+	Seasons  []adminSeasonJSON `json:"seasons,omitempty"` // series
+}
+
+type adminFileJSON struct {
+	ID        int64                   `json:"id"`
+	Path      string                  `json:"path"`
+	Size      int64                   `json:"size"`
+	Playable  bool                    `json:"playable"` // the file catalog.PlayableFile picks
+	Problem   string                  `json:"problem"`
+	DurationS float64                 `json:"durationS"`
+	Video     *catalog.VideoInfo      `json:"video"`
+	Audio     []catalog.AudioTrack    `json:"audio"`
+	Subtitles []catalog.SubtitleTrack `json:"subtitles"`
+}
+
+type adminSeasonJSON struct {
+	ID       int64              `json:"id"`
+	Season   int                `json:"season"` // 0 = specials / unrecognised
+	Episodes []adminEpisodeJSON `json:"episodes"`
+}
+
+type adminEpisodeJSON struct {
+	ID      int64           `json:"id"`
+	Episode *int            `json:"episode"`
+	Title   string          `json:"title"`
+	Still   string          `json:"still"`
+	Status  string          `json:"status"`
+	Files   []adminFileJSON `json:"files"`
+}
+
+// adminImageURL is the URL of an image key, "" for no image.
+func (a *API) adminImageURL(key string) string {
+	if key == "" {
+		return ""
+	}
+	return a.catalog.ImageURL(key)
+}
+
+// adminFiles lists the files of a movie or episode; the playable one is
+// marked.
+func (a *API) adminFiles(ctx context.Context, itemID int64) ([]adminFileJSON, error) {
+	files, err := a.catalog.ItemFiles(ctx, itemID)
+	if err != nil {
+		return nil, err
+	}
+	var playable int64
+	if len(files) > 0 {
+		if pf, err := a.catalog.PlayableFile(ctx, itemID); err == nil && pf.Problem == "" {
+			playable = pf.ID
+		}
+	}
+	out := make([]adminFileJSON, 0, len(files))
+	for _, f := range files {
+		j := adminFileJSON{ID: f.ID, Path: f.Path, Size: f.Size, Problem: f.Problem, Playable: f.ID == playable,
+			Audio: []catalog.AudioTrack{}, Subtitles: []catalog.SubtitleTrack{}}
+		if f.Problem == "" {
+			j.DurationS = f.Info.DurationS
+			j.Video = catalog.VideoOf(f.Info)
+			j.Audio, j.Subtitles = catalog.Tracks(f.Info)
+		}
+		out = append(out, j)
+	}
+	return out, nil
+}
+
+// adminSeasons lists the seasons of a series with their episodes: regular
+// seasons ascending, season 0 (specials) last; episodes by number, those
+// without a number last.
+func (a *API) adminSeasons(ctx context.Context, seriesID int64) ([]adminSeasonJSON, error) {
+	srows, err := a.rd.QueryContext(ctx, `SELECT id, COALESCE(season, 0) FROM items
+		WHERE kind = 'season' AND parent_id = ?
+		ORDER BY COALESCE(season, 0) = 0, COALESCE(season, 0), id`, seriesID)
+	if err != nil {
+		return nil, err
+	}
+	defer srows.Close()
+	seasons := []adminSeasonJSON{}
+	idx := map[int64]int{}
+	for srows.Next() {
+		s := adminSeasonJSON{Episodes: []adminEpisodeJSON{}}
+		if err := srows.Scan(&s.ID, &s.Season); err != nil {
+			return nil, err
+		}
+		idx[s.ID] = len(seasons)
+		seasons = append(seasons, s)
+	}
+	if err := srows.Err(); err != nil {
+		return nil, err
+	}
+	erows, err := a.rd.QueryContext(ctx, `SELECT e.parent_id, e.id, e.episode, e.title, e.still, e.status
+		FROM items e JOIN items s ON s.id = e.parent_id
+		WHERE e.kind = 'episode' AND s.parent_id = ?
+		ORDER BY e.episode IS NULL, e.episode, e.id`, seriesID)
+	if err != nil {
+		return nil, err
+	}
+	defer erows.Close()
+	for erows.Next() {
+		var parent int64
+		var ep adminEpisodeJSON
+		var still string
+		if err := erows.Scan(&parent, &ep.ID, &ep.Episode, &ep.Title, &still, &ep.Status); err != nil {
+			return nil, err
+		}
+		ep.Still = a.adminImageURL(still)
+		i := idx[parent]
+		seasons[i].Episodes = append(seasons[i].Episodes, ep)
+	}
+	if err := erows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range seasons {
+		for j := range seasons[i].Episodes {
+			ep := &seasons[i].Episodes[j]
+			if ep.Files, err = a.adminFiles(ctx, ep.ID); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return seasons, nil
+}
+
+// getAdminItem: GET /admin/api/v1/items/{id} shows a movie or series with
+// its files (movie) or seasons and episodes (series).
 func (a *API) getAdminItem(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r, "id")
 	if !ok {
 		return
 	}
-	if it, ok := a.adminItem(w, r.Context(), id); ok {
-		writeJSON(w, http.StatusOK, it)
+	ctx := r.Context()
+	it, ok := a.adminItem(w, ctx, id)
+	if !ok {
+		return
 	}
+	d := adminDetailJSON{adminItemJSON: it}
+	var poster, backdrop string
+	if err := a.rd.QueryRowContext(ctx, `SELECT overview, poster, backdrop FROM items WHERE id = ?`, id).
+		Scan(&d.Overview, &poster, &backdrop); err != nil {
+		a.internal(w, err)
+		return
+	}
+	d.Poster, d.Backdrop = a.adminImageURL(poster), a.adminImageURL(backdrop)
+	var err error
+	if it.Kind == "movie" {
+		d.Files, err = a.adminFiles(ctx, id)
+	} else {
+		d.Seasons, err = a.adminSeasons(ctx, id)
+	}
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, d)
 }
 
 // setItemRating: PUT /admin/api/v1/items/{id}/rating {rating} sets the

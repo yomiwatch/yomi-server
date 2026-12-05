@@ -3,6 +3,8 @@ package httpapi
 import (
 	"fmt"
 	"net/http"
+	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -48,10 +50,10 @@ func TestBrowseMoviesSortsAndPages(t *testing.T) {
 	beta, _ := e.movie("beta", probeH264, "")
 	gamma, _ := e.movie("Gamma", probeH264, "")
 	zz, _ := e.movie("zz.mkv", probeH264, "")
-	e.db.Exec(`UPDATE items SET added_at = 1 WHERE id = ?`, alpha)
-	e.db.Exec(`UPDATE items SET added_at = 3 WHERE id = ?`, beta)
-	e.db.Exec(`UPDATE items SET added_at = 2, year = 1999 WHERE id = ?`, gamma)
-	e.db.Exec(`UPDATE items SET added_at = 0, status = 'unrecognized' WHERE id = ?`, zz)
+	e.mustExec(`UPDATE items SET added_at = 1 WHERE id = ?`, alpha)
+	e.mustExec(`UPDATE items SET added_at = 3 WHERE id = ?`, beta)
+	e.mustExec(`UPDATE items SET added_at = 2, year = 1999 WHERE id = ?`, gamma)
+	e.mustExec(`UPDATE items SET added_at = 0, status = 'unrecognized' WHERE id = ?`, zz)
 
 	r := e.browse("kind=movie")
 	if r.Total != 4 {
@@ -59,8 +61,8 @@ func TestBrowseMoviesSortsAndPages(t *testing.T) {
 	}
 	wantIDs(t, "recent", r, beta, gamma, alpha, zz)
 	wantIDs(t, "title", e.browse("kind=movie&sort=title"), alpha, beta, gamma, zz)
-	e.db.Exec(`UPDATE items SET year = 1999 WHERE id = ?`, alpha)
-	e.db.Exec(`UPDATE items SET year = 2020 WHERE id = ?`, zz)
+	e.mustExec(`UPDATE items SET year = 1999 WHERE id = ?`, alpha)
+	e.mustExec(`UPDATE items SET year = 2020 WHERE id = ?`, zz)
 	// 2020 zz, then 1999 ties by sort_title (alpha, gamma), unknown year last.
 	wantIDs(t, "year", e.browse("kind=movie&sort=year"), zz, alpha, gamma, beta)
 
@@ -74,8 +76,8 @@ func TestBrowseIncludesUnrecognizedAndPosterless(t *testing.T) {
 	e := newEnv(t)
 	zz, _ := e.movie("zz.mkv", probeH264, "")
 	p, _ := e.movie("Poster", probeH264, "")
-	e.db.Exec(`UPDATE items SET status = 'unrecognized' WHERE id = ?`, zz)
-	e.db.Exec(`UPDATE items SET poster = 'p1' WHERE id = ?`, p)
+	e.mustExec(`UPDATE items SET status = 'unrecognized' WHERE id = ?`, zz)
+	e.mustExec(`UPDATE items SET poster = 'p1' WHERE id = ?`, p)
 	for _, it := range e.browse("kind=movie").Items {
 		switch it.ID {
 		case zz:
@@ -152,27 +154,25 @@ func TestBrowseBadParams(t *testing.T) {
 	} {
 		w := e.adminDo("GET", "/items?"+q, nil)
 		wantStatus(t, w, http.StatusBadRequest)
-		if !contains(w.Body.String(), code) {
+		if !strings.Contains(w.Body.String(), code) {
 			t.Fatalf("%s: body = %s, want %s", q, w.Body, code)
 		}
 	}
-	tx, _ := e.db.Begin()
-	for i := 0; i < 250; i++ {
-		tx.Exec(`INSERT INTO items(kind, library_id, title, sort_title, added_at) VALUES('movie', ?, 'm', 'm', 1)`, e.lib)
+	tx, err := e.db.Begin()
+	if err != nil {
+		t.Fatal(err)
 	}
-	tx.Commit()
+	for i := 0; i < 250; i++ {
+		if _, err := tx.Exec(`INSERT INTO items(kind, library_id, title, sort_title, added_at) VALUES('movie', ?, 'm', 'm', 1)`, e.lib); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
 	if r := e.browse("kind=movie&limit=500"); len(r.Items) != 200 || r.Total != 250 {
 		t.Fatalf("limit=500 gave %d items, total %d", len(r.Items), r.Total)
 	}
-}
-
-func contains(s, sub string) bool {
-	for i := 0; i+len(sub) <= len(s); i++ {
-		if s[i:i+len(sub)] == sub {
-			return true
-		}
-	}
-	return false
 }
 
 func TestBrowseUnratedUnchanged(t *testing.T) {
@@ -210,5 +210,195 @@ func TestBrowseLargeLibrary(t *testing.T) {
 	}
 	if r := decodeBody[browseResp](t, w); len(r.Items) != 60 || r.Total != 2000 {
 		t.Fatalf("got %d items, total %d", len(r.Items), r.Total)
+	}
+}
+
+func readProbe(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile("../probe/testdata/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+type detailFile struct {
+	ID        int64   `json:"id"`
+	Path      string  `json:"path"`
+	Size      int64   `json:"size"`
+	Playable  bool    `json:"playable"`
+	Problem   string  `json:"problem"`
+	DurationS float64 `json:"durationS"`
+	Video     *struct {
+		Width  int    `json:"width"`
+		Height int    `json:"height"`
+		HDR    string `json:"hdr"`
+	} `json:"video"`
+	Audio []struct {
+		Codec    string `json:"codec"`
+		Language string `json:"language"`
+	} `json:"audio"`
+	Subtitles []struct {
+		Codec    string `json:"codec"`
+		Language string `json:"language"`
+	} `json:"subtitles"`
+}
+
+type detailResp struct {
+	adminItemResp
+	Overview string       `json:"overview"`
+	Poster   string       `json:"poster"`
+	Backdrop string       `json:"backdrop"`
+	Files    []detailFile `json:"files"`
+	Seasons  []struct {
+		ID       int64 `json:"id"`
+		Season   int   `json:"season"`
+		Episodes []struct {
+			ID      int64        `json:"id"`
+			Episode *int         `json:"episode"`
+			Title   string       `json:"title"`
+			Still   string       `json:"still"`
+			Status  string       `json:"status"`
+			Files   []detailFile `json:"files"`
+		} `json:"episodes"`
+	} `json:"seasons"`
+}
+
+func (e *env) detail(id int64) detailResp {
+	e.t.Helper()
+	w := e.adminDo("GET", "/items/"+itoa(id), nil)
+	wantStatus(e.t, w, http.StatusOK)
+	return decodeBody[detailResp](e.t, w)
+}
+
+func (e *env) addEpisode(season int64, seasonNo int, episode any, title, probe, problem string) (int64, int64) {
+	e.t.Helper()
+	res, err := e.db.Exec(`INSERT INTO items(kind, parent_id, library_id, title, sort_title, season, episode, added_at, still)
+		VALUES('episode', ?, ?, ?, lower(?), ?, ?, 1, ?)`, season, e.lib, title, title, seasonNo, episode, "")
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	ep, _ := res.LastInsertId()
+	res, err = e.db.Exec(`INSERT INTO files(item_id, path, probe_json, problem) VALUES(?, ?, ?, ?)`,
+		ep, e.media+"/"+title+".mkv", probe, problem)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	f, _ := res.LastInsertId()
+	return ep, f
+}
+
+func TestAdminDetailMovie(t *testing.T) {
+	e := newEnv(t)
+	id, hd := e.movie("Film", readProbe(t, "h264_aac_srt.json"), "")
+	res, err := e.db.Exec(`INSERT INTO files(item_id, path, probe_json, size) VALUES(?, ?, ?, 5000)`,
+		id, e.media+"/movies/Film-4k.mkv", readProbe(t, "hevc_hdr10_truehd_pgs.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	uhd, _ := res.LastInsertId()
+	e.mustExec(`UPDATE items SET overview = 'A film.', poster = 'pp', backdrop = 'bb', year = 2001, rating = 12 WHERE id = ?`, id)
+
+	d := e.detail(id)
+	if d.ID != id || d.Kind != "movie" || d.Year != 2001 || d.Title != "Film" || d.Path == "" {
+		t.Fatalf("header = %+v", d.adminItemResp)
+	}
+	if d.Overview != "A film." || d.Poster != "/api/v1/images/pp" || d.Backdrop != "/api/v1/images/bb" {
+		t.Fatalf("texts = %+v", d)
+	}
+	if len(d.Files) != 2 || d.Files[0].ID != hd || d.Files[1].ID != uhd || len(d.Seasons) != 0 {
+		t.Fatalf("files = %+v", d.Files)
+	}
+	if d.Files[0].Playable || !d.Files[1].Playable {
+		t.Fatalf("playable = %v, %v", d.Files[0].Playable, d.Files[1].Playable)
+	}
+	f := d.Files[1]
+	if f.Size != 5000 || f.Video == nil || f.Video.HDR != "hdr10" || f.Video.Width != 3840 || f.DurationS <= 0 {
+		t.Fatalf("uhd = %+v", f)
+	}
+	if len(f.Audio) != 3 || f.Audio[0].Codec != "truehd" || len(f.Subtitles) != 1 || f.Subtitles[0].Codec != "hdmv_pgs_subtitle" {
+		t.Fatalf("tracks = %+v %+v", f.Audio, f.Subtitles)
+	}
+	if hd := d.Files[0]; hd.Video == nil || hd.Video.Height != 1080 || hd.Video.HDR != "" {
+		t.Fatalf("hd = %+v", hd)
+	}
+}
+
+func TestAdminDetailSeries(t *testing.T) {
+	e := newEnv(t)
+	s, s1, _ := e.series("Show")
+	e.mustExec(`DELETE FROM items WHERE kind = 'episode'`)
+	res, err := e.db.Exec(`INSERT INTO items(kind, parent_id, library_id, title, sort_title, season, added_at) VALUES('season', ?, ?, 'Season 2', 'season 2', 2, 1)`, s, e.lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s2, _ := res.LastInsertId()
+	res, err = e.db.Exec(`INSERT INTO items(kind, parent_id, library_id, title, sort_title, season, added_at) VALUES('season', ?, ?, 'Specials', 'specials', 0, 1)`, s, e.lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s0, _ := res.LastInsertId()
+	e1b, _ := e.addEpisode(s1, 1, 2, "E1x2", probeH264, "")
+	e1a, _ := e.addEpisode(s1, 1, 1, "E1x1", probeH264, "")
+	e.mustExec(`UPDATE items SET still = 'st' WHERE id = ?`, e1a)
+	e2a, _ := e.addEpisode(s2, 2, 1, "E2x1", probeH264, "")
+	sp, _ := e.addEpisode(s0, 0, nil, "Special", probeH264, "")
+	e1n, _ := e.addEpisode(s1, 1, nil, "E1xNull", probeH264, "")
+
+	d := e.detail(s)
+	if d.Kind != "series" || len(d.Files) != 0 || len(d.Seasons) != 3 {
+		t.Fatalf("detail = %+v", d)
+	}
+	var order []int
+	for _, se := range d.Seasons {
+		order = append(order, se.Season)
+	}
+	if fmt.Sprint(order) != "[1 2 0]" {
+		t.Fatalf("season order = %v", order)
+	}
+	var got []int64
+	for _, ep := range d.Seasons[0].Episodes {
+		got = append(got, ep.ID)
+	}
+	if fmt.Sprint(got) != fmt.Sprint([]int64{e1a, e1b, e1n}) {
+		t.Fatalf("season 1 episodes = %v", got)
+	}
+	first := d.Seasons[0].Episodes[0]
+	if first.Episode == nil || *first.Episode != 1 || first.Still != "/api/v1/images/st" || first.Status != "ok" || len(first.Files) != 1 || !first.Files[0].Playable {
+		t.Fatalf("first = %+v", first)
+	}
+	if d.Seasons[0].Episodes[1].Still != "" || d.Seasons[0].Episodes[2].Episode != nil {
+		t.Fatalf("season 1 = %+v", d.Seasons[0].Episodes)
+	}
+	if d.Seasons[1].ID != s2 || d.Seasons[1].Episodes[0].ID != e2a || d.Seasons[2].ID != s0 || d.Seasons[2].Episodes[0].ID != sp || d.Seasons[2].Episodes[0].Episode != nil {
+		t.Fatalf("seasons = %+v", d.Seasons)
+	}
+}
+
+func TestAdminDetailProblemFiles(t *testing.T) {
+	e := newEnv(t)
+	s, s1, _ := e.series("Show")
+	e.mustExec(`DELETE FROM files`)
+	e.mustExec(`DELETE FROM items WHERE kind = 'episode'`)
+	e.addEpisode(s1, 1, 1, "Broken", "", "ffprobe failed")
+	d := e.detail(s)
+	if len(d.Seasons) != 1 || len(d.Seasons[0].Episodes) != 1 {
+		t.Fatalf("detail = %+v", d)
+	}
+	files := d.Seasons[0].Episodes[0].Files
+	if len(files) != 1 || files[0].Problem != "ffprobe failed" || files[0].Playable || files[0].Video != nil {
+		t.Fatalf("files = %+v", files)
+	}
+}
+
+func TestAdminDetailNotFound(t *testing.T) {
+	e := newEnv(t)
+	_, season, ep := e.series("Show")
+	for _, id := range []int64{9999, season, ep} {
+		w := e.adminDo("GET", "/items/"+itoa(id), nil)
+		wantStatus(t, w, http.StatusNotFound)
+		if !strings.Contains(w.Body.String(), "item_not_found") {
+			t.Fatalf("id %d: body = %s", id, w.Body)
+		}
 	}
 }

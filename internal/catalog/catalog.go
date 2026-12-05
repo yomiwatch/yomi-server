@@ -177,6 +177,7 @@ type File struct {
 	ID      int64
 	ItemID  int64
 	Path    string
+	Size    int64
 	Problem string
 	Info    probe.Info
 }
@@ -434,8 +435,8 @@ func (c *Catalog) Detail(ctx context.Context, profileID, id int64) (Detail, erro
 		}
 		if err == nil && f.Problem == "" {
 			d.DurationS = f.Info.DurationS
-			d.Audio, d.Subtitles = tracks(f.Info)
-			d.Video = videoInfo(f.Info)
+			d.Audio, d.Subtitles = Tracks(f.Info)
+			d.Video = VideoOf(f.Info)
 		}
 		if d.Kind == "episode" {
 			eps, err := c.seriesEpisodes(ctx, profileID, d.SeriesID)
@@ -469,7 +470,7 @@ func (c *Catalog) Detail(ctx context.Context, profileID, id int64) (Detail, erro
 				return Detail{}, err
 			}
 			if err == nil && f.Problem == "" {
-				d.Video = videoInfo(f.Info)
+				d.Video = VideoOf(f.Info)
 			}
 		}
 	case "season":
@@ -510,8 +511,8 @@ func (c *Catalog) rootRating(ctx context.Context, it Item) (*int, error) {
 	return &n, nil
 }
 
-// videoInfo is the picture of info, or nil when it has no size.
-func videoInfo(info probe.Info) *VideoInfo {
+// VideoOf is the picture of info, or nil when it has no size.
+func VideoOf(info probe.Info) *VideoInfo {
 	if info.Video.Width == 0 || info.Video.Height == 0 {
 		return nil
 	}
@@ -577,7 +578,8 @@ func (c *Catalog) continueWatching(ctx context.Context, profileID int64) ([]Item
 	return out, nil
 }
 
-func tracks(info probe.Info) ([]AudioTrack, []SubtitleTrack) {
+// Tracks lists the audio and subtitle tracks of info.
+func Tracks(info probe.Info) ([]AudioTrack, []SubtitleTrack) {
 	audio := []AudioTrack{}
 	for _, a := range info.Audio {
 		audio = append(audio, AudioTrack{Index: a.Index, Codec: a.Codec, Language: a.Language, Title: a.Title,
@@ -850,4 +852,25 @@ func (c *Catalog) Counts(ctx context.Context) (Counts, error) {
 	var n Counts
 	err := c.rd.QueryRowContext(ctx, countsQuery).Scan(&n.Movies, &n.Series, &n.Episodes)
 	return n, err
+}
+
+// ItemFiles returns all files of a movie or episode, ordered by id, with
+// Info filled.
+func (c *Catalog) ItemFiles(ctx context.Context, itemID int64) ([]File, error) {
+	rows, err := c.rd.QueryContext(ctx, `SELECT id, path, size, probe_json, problem FROM files WHERE item_id = ? ORDER BY id`, itemID)
+	if err != nil {
+		return nil, fmt.Errorf("query files: %w", err)
+	}
+	defer rows.Close()
+	var out []File
+	for rows.Next() {
+		f := File{ItemID: itemID}
+		var pj string
+		if err := rows.Scan(&f.ID, &f.Path, &f.Size, &pj, &f.Problem); err != nil {
+			return nil, err
+		}
+		fillInfo(&f, pj)
+		out = append(out, f)
+	}
+	return out, rows.Err()
 }
