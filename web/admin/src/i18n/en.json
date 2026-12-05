@@ -86,6 +86,8 @@
   "title.default": "default",
   "title.kind.movie": "Movie",
   "title.kind.series": "Series",
+  "title.seasons": "Seasons",
+  "title.facts.durationSize": "Duration · size",
   "title.seasonCount.one": "{n} season",
   "title.seasonCount.other": "{n} seasons",
   "nav.menu": "Menu",

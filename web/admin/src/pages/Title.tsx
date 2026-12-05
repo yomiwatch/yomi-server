@@ -2,10 +2,11 @@
 // line, badges, Edit title and a ⋯ menu), then for a movie its files next to
 // a Details list, or the seasons and episodes of a series (a collapsible
 // section per season, season 0 as "Specials" last).
-import { A, useParams } from "@solidjs/router";
+import { A, useParams, useSearchParams } from "@solidjs/router";
 import { createEffect, createSignal, For, on, Show } from "solid-js";
 import { api, ApiError, toApiError } from "../api/client";
-import type { Library, TitleDetail, TitleEpisode, TitleSeason } from "../api/types";
+import type { Library, TitleDetail, TitleSeason } from "../api/types";
+import EpisodeList from "../components/EpisodeList";
 import ErrorText from "../components/ErrorText";
 import LoadError from "../components/LoadError";
 import { createScanAction, titleMenuItems } from "../components/MediaGrid";
@@ -18,47 +19,67 @@ import { longDate } from "../events";
 import { qualityLabels, runtimeText } from "../mediaFormat";
 import { fetchQuery } from "../queries";
 import { ratingLabel, useRatingSystem } from "../ratings";
-import { formatDuration, languageShort, mainFile } from "../titleFormat";
+import { mainFile } from "../titleFormat";
 import AppPage from "./AppPage";
 
-function episodeLabel(e: TitleEpisode): string {
-  return e.episode === null ? e.title : `E${String(e.episode).padStart(2, "0")} ${e.title}`;
-}
-
-function subtitleLanguages(e: TitleEpisode): string {
-  const langs = [...new Set((mainFile(e.files)?.subtitles ?? []).map((s) => (s.language ? languageShort(s.language) : "")).filter(Boolean))];
-  return langs.length > 0 ? langs.join(", ") : "–";
-}
-
-function Episode(props: { episode: TitleEpisode }) {
-  const duration = () => {
-    const s = mainFile(props.episode.files)?.durationS ?? 0;
-    return s > 0 ? formatDuration(s) : "";
+/** The season tabs (WAI-ARIA tabs: arrows, Home and End move between them), the episode count and the selected season's episodes. */
+function Seasons(props: { seasons: TitleSeason[] }) {
+  const [params, setParams] = useSearchParams<{ season?: string }>();
+  // Regular seasons in order, specials (season 0) last.
+  const ordered = () => [...props.seasons].sort((a, b) => (a.season || Infinity) - (b.season || Infinity));
+  const current = () => {
+    const list = ordered();
+    return list.find((s) => String(s.season) === params.season) ?? list[0];
   };
+  const tabs: HTMLButtonElement[] = [];
+  const select = (i: number) => {
+    const list = ordered();
+    const next = (i + list.length) % list.length;
+    setParams({ season: String(list[next].season) }, { replace: true });
+    tabs[next]?.focus();
+  };
+  const onKeyDown = (e: KeyboardEvent, i: number) => {
+    const keys: Record<string, number> = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: ordered().length - 1 };
+    if (!(e.key in keys)) return;
+    e.preventDefault();
+    select(keys[e.key]);
+  };
+  const name = (s: TitleSeason) => (s.season === 0 ? t("title.specials") : t("title.season", { n: s.season }));
   return (
-    <li>
-      <details class="title-episode">
-        <summary>
-          <span class="title-episode-name">{episodeLabel(props.episode)}</span>
-          <span class="title-episode-runtime">{duration()}</span>
-          <span class="title-episode-subs">{subtitleLanguages(props.episode)}</span>
-        </summary>
-        <TitleFiles files={props.episode.files} />
-      </details>
-    </li>
-  );
-}
-
-function Season(props: { season: TitleSeason; open: boolean }) {
-  const name = () => (props.season.season === 0 ? t("title.specials") : t("title.season", { n: props.season.season }));
-  const count = () => props.season.episodes.length;
-  return (
-    <details class="title-season" open={props.open}>
-      <summary>{`${name()} · ${t("title.episodeCount", { count: count(), n: count() })}`}</summary>
-      <ul class="title-episodes">
-        <For each={props.season.episodes}>{(e) => <Episode episode={e} />}</For>
-      </ul>
-    </details>
+    <Show when={current()}>
+      <div class="title-body title-body-seasons">
+        <div class="title-seasons-bar">
+          <div class="title-tabs" role="tablist" aria-label={t("title.seasons")}>
+            <For each={ordered()}>
+              {(s, i) => (
+                <button
+                  type="button"
+                  role="tab"
+                  class="title-tab"
+                  id={`title-tab-${s.season}`}
+                  aria-selected={s === current()}
+                  aria-controls="title-season-panel"
+                  tabindex={s === current() ? 0 : -1}
+                  ref={(el) => (tabs[i()] = el)}
+                  onClick={() => setParams({ season: String(s.season) }, { replace: true })}
+                  onKeyDown={(e) => onKeyDown(e, i())}
+                >
+                  {name(s)}
+                </button>
+              )}
+            </For>
+          </div>
+          <span class="title-seasons-count">
+            {t("title.episodeCount", { count: current()!.episodes.length, n: current()!.episodes.length })}
+          </span>
+        </div>
+        <div id="title-season-panel" role="tabpanel" aria-labelledby={`title-tab-${current()!.season}`} class="title-seasons-panel">
+          <Show when={current()} keyed>
+            {(s) => <EpisodeList season={s} />}
+          </Show>
+        </div>
+      </div>
+    </Show>
   );
 }
 
@@ -152,7 +173,6 @@ export default function Title() {
   };
   const heroBadges = (d: TitleDetail) =>
     d.kind === "series" ? ageBadge(d) : [...ageBadge(d), ...qualityLabels(mainFile(d.files ?? [])?.video ?? null)];
-  const firstRegular = (d: TitleDetail) => (d.seasons ?? []).find((s) => s.season > 0)?.id;
 
   return (
     <AppPage nav={nav()}>
@@ -188,9 +208,7 @@ export default function Title() {
               </div>
             </Show>
             <Show when={d().kind === "series"}>
-              <section class="title-section">
-                <For each={d().seasons ?? []}>{(s) => <Season season={s} open={s.id === firstRegular(d())} />}</For>
-              </section>
+              <Seasons seasons={d().seasons ?? []} />
             </Show>
           </>
         )}

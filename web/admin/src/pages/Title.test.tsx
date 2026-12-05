@@ -159,28 +159,110 @@ describe("Title", () => {
     expect(document.querySelector(".title-details a")).toBeNull();
   });
 
-  it("shows a series with seasons in order and specials last", async () => {
-    routes["GET /items/7"] = () =>
-      [200, detail({ kind: "series", seasons: [
-        { id: 1, season: 1, episodes: [ep(1, 1), ep(2, 2)] },
-        { id: 2, season: 2, episodes: [ep(3, 1)] },
-        { id: 3, season: 0, episodes: [ep(4, null)] },
-      ] })];
+  function series(over: Partial<TitleDetail> = {}) {
+    routes["GET /items/7"] = () => [
+      200,
+      detail({
+        kind: "series",
+        files: undefined,
+        seasons: [
+          { id: 1, season: 1, episodes: [ep(1, 1), ep(2, 2, [file(20, { playable: true, subtitles: [] })])] },
+          { id: 3, season: 0, episodes: [ep(4, null)] },
+          { id: 2, season: 2, episodes: [ep(3, 1)] },
+        ],
+        ...over,
+      }),
+    ];
+  }
+
+  it("shows the series hero meta without specials in the counts", async () => {
+    series();
     start();
     await screen.findByRole("heading", { level: 1, name: "Dune" });
-    const sections = [...document.querySelectorAll<HTMLDetailsElement>("details.title-season")];
-    expect(sections.map((s) => s.querySelector("summary")!.textContent)).toEqual(["Season 1 · 2 episodes", "Season 2 · 1 episode", "Specials · 1 episode"]);
-    expect(sections.map((s) => s.open)).toEqual([true, false, false]);
+    expect(document.querySelector(".title-hero-meta")!.textContent).toBe("Series·2021·2 seasons·3 episodes12");
     expect(document.querySelector(".title-back")!.getAttribute("href")).toBe("/admin/series");
   });
 
-  it("lists subtitle languages per episode", async () => {
-    routes["GET /items/7"] = () =>
-      [200, detail({ kind: "series", seasons: [{ id: 1, season: 1, episodes: [ep(1, 1), ep(2, 2, [file(20, { playable: true, subtitles: [] })])] }] })];
+  it("shows season tabs with the first season selected and specials last", async () => {
+    series();
     start();
-    expect(await screen.findByText("E01 Ep 1")).toBeTruthy();
-    expect(screen.getByText("EN, NL")).toBeTruthy();
-    expect(screen.getByText("–")).toBeTruthy();
+    await screen.findByRole("heading", { level: 1, name: "Dune" });
+    const tabs = screen.getAllByRole("tab");
+    expect(tabs.map((x) => x.textContent)).toEqual(["Season 1", "Season 2", "Specials"]);
+    expect(tabs.map((x) => x.getAttribute("aria-selected"))).toEqual(["true", "false", "false"]);
+    expect(screen.getByText("2 episodes")).toBeTruthy();
+    expect(screen.getByText("E1 · Ep 1")).toBeTruthy();
+    expect(screen.queryByText("E1 · Ep 3")).toBeNull();
+  });
+
+  it("switches season with a click and keeps it in the URL", async () => {
+    series();
+    start();
+    await screen.findByRole("heading", { level: 1, name: "Dune" });
+    await userEvent.click(screen.getByRole("tab", { name: "Season 2" }));
+    expect(screen.getByRole("tab", { name: "Season 2" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByText("E1 · Ep 3")).toBeTruthy();
+    expect(screen.getByText("1 episode")).toBeTruthy();
+    expect(window.location.search).toBe("?season=2");
+  });
+
+  it("restores the season from the URL", async () => {
+    series();
+    start("/admin/titles/7?season=0");
+    await screen.findByRole("heading", { level: 1, name: "Dune" });
+    expect(screen.getByRole("tab", { name: "Specials" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByText("Ep 4")).toBeTruthy();
+  });
+
+  it("moves between tabs with the arrow keys", async () => {
+    series();
+    start();
+    await screen.findByRole("heading", { level: 1, name: "Dune" });
+    screen.getByRole("tab", { name: "Season 1" }).focus();
+    await userEvent.keyboard("{ArrowRight}");
+    const next = screen.getByRole("tab", { name: "Season 2" });
+    expect(next.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(next);
+    await userEvent.keyboard("{ArrowLeft}{ArrowLeft}");
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Specials" }));
+  });
+
+  it("expands an episode row to its file", async () => {
+    series();
+    start();
+    const row = (await screen.findByRole("button", { name: /E1 · Ep 1/ }));
+    expect(row.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("Plays on TV")).toBeNull();
+    await userEvent.click(row);
+    expect(row.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("/media/films/f10.mkv")).toBeTruthy();
+    expect(screen.getByText("Plays on TV")).toBeTruthy();
+    expect(screen.getByText("3840 × 2160 · HDR10")).toBeTruthy();
+    expect(screen.getByText("58.2 GB", { exact: false })).toBeTruthy();
+    expect(screen.getByText("English · E-AC-3 5.1, Dutch · AAC 2.0")).toBeTruthy();
+    await userEvent.click(row);
+    expect(row.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("shows a problem episode file as its problem line", async () => {
+    series({ seasons: [{ id: 1, season: 1, episodes: [ep(1, 1, [file(10, { problem: "no video stream", video: null })])] }] });
+    start();
+    await userEvent.click(await screen.findByRole("button", { name: /E1 · Ep 1/ }));
+    expect(screen.getByText("File cannot be played: no video stream")).toBeTruthy();
+  });
+
+  it("shows episode runtime, quality and subtitle chips; no E without a number", async () => {
+    series();
+    start("/admin/titles/7?season=0");
+    expect(await screen.findByText("Ep 4")).toBeTruthy();
+    expect(screen.queryByText(/^E\d/)).toBeNull();
+    await userEvent.click(screen.getByRole("tab", { name: "Season 1" }));
+    const first = screen.getByRole("button", { name: /E1 · Ep 1/ }).closest("li")!;
+    expect(within(first).getByText(/^1 h 0 min|^60 min|^1 h/)).toBeTruthy();
+    expect(within(first).getByText("EN, NL")).toBeTruthy();
+    expect(within(first).getByText("4K HDR10")).toBeTruthy();
+    const second = screen.getByRole("button", { name: /E2 · Ep 2/ }).closest("li")!;
+    expect(within(second).queryByText("EN, NL")).toBeNull();
   });
 
   it("shows not found with a link back", async () => {

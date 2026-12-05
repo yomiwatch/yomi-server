@@ -86,6 +86,8 @@
   "title.default": "standaard",
   "title.kind.movie": "Film",
   "title.kind.series": "Serie",
+  "title.seasons": "Seizoenen",
+  "title.facts.durationSize": "Duur · grootte",
   "title.seasonCount.one": "{n} seizoen",
   "title.seasonCount.other": "{n} seizoenen",
   "nav.menu": "Menu",
