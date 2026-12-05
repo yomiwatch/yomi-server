@@ -7,6 +7,7 @@
 // library live in the URL query, so Back from a title restores them. A saved
 // Edit title patches its tile in place.
 import { useSearchParams } from "@solidjs/router";
+import { Dynamic } from "solid-js/web";
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
 import { api, ApiError, toApiError } from "../api/client";
 import type { BrowseItem, BrowsePage, ItemKind, Library, MediaFilter, MediaView, TitleDetail } from "../api/types";
@@ -20,8 +21,8 @@ import type { NavKey } from "./Nav";
 import ErrorText from "./ErrorText";
 import Icon from "./Icon";
 import MediaPosters from "./MediaPosters";
+import MediaTable from "./MediaTable";
 import LoadError from "./LoadError";
-import type { MenuItem } from "./MenuButton";
 import PageLoading from "./PageLoading";
 import Spinner from "./Spinner";
 import Button from "./Button";
@@ -60,23 +61,7 @@ export function createScanAction(libraries: () => Library[], onStarted: (message
   });
 }
 
-/** The options menu of a title: the actions a grid tile and the detail page share. */
-export function titleMenuItems(actions: { onEdit: () => void; onScan: () => void }): MenuItem[] {
-  return [
-    { label: t("media.editTitle"), onSelect: actions.onEdit },
-    { label: t("media.scanLibrary"), onSelect: actions.onScan },
-  ];
-}
-
-/** What a view of the titles (grid or list) gets from the page shell. */
-export type MediaViewProps = {
-  kind: ItemKind;
-  items: BrowseItem[];
-  /** The first page is being reloaded. */
-  busy?: boolean;
-  onEdit(item: BrowseItem): void;
-  onScan(item: BrowseItem): void;
-};
+export { titleMenuItems } from "./mediaView";
 
 const viewKey = "yomi.admin.mediaView";
 
@@ -327,7 +312,14 @@ export default function MediaGrid(props: MediaGridProps) {
               </p>
             }
           >
-            <MediaPosters kind={kind} items={items()} busy={loadingFirst()} onEdit={setEditing} onScan={(item) => void scan.run(item)} />
+            <Dynamic
+              component={view() === "grid" ? MediaPosters : MediaTable}
+              kind={kind}
+              items={items()}
+              busy={loadingFirst()}
+              onEdit={setEditing}
+              onScan={(item: BrowseItem) => void scan.run(item)}
+            />
           </Show>
           <Show when={loadingFirst()}>
             <Spinner label />

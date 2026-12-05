@@ -51,6 +51,8 @@ const counts = { all: 1, unrecognized: 0, unrated: 0 };
 const first = "GET /items?kind=movie&sort=recent&offset=0&limit=60";
 
 beforeEach(() => {
+  // The poster grid unless a test says otherwise (the list view is the default).
+  localStorage.setItem("yomi.admin.mediaView", "grid");
   calls = [];
   forgetQueries();
   routes = {
@@ -287,6 +289,7 @@ describe("MediaGrid page shell", () => {
   });
 
   it("defaults to the list view", async () => {
+    localStorage.clear();
     start();
     await screen.findByRole("link", { name: /Film 7/ });
     expect(screen.getByRole("button", { name: "List" }).getAttribute("aria-pressed")).toBe("true");
@@ -294,6 +297,7 @@ describe("MediaGrid page shell", () => {
   });
 
   it("switches to the grid and keeps it in the URL", async () => {
+    localStorage.clear();
     start();
     await screen.findByRole("link", { name: /Film 7/ });
     await userEvent.click(screen.getByRole("button", { name: "Grid" }));
@@ -303,7 +307,6 @@ describe("MediaGrid page shell", () => {
   });
 
   it("remembers the last view", async () => {
-    localStorage.setItem("yomi.admin.mediaView", "grid");
     start();
     await screen.findByRole("link", { name: /Film 7/ });
     expect(screen.getByRole("button", { name: "Grid" }).getAttribute("aria-pressed")).toBe("true");
@@ -346,8 +349,9 @@ describe("MediaGrid infinite scroll", () => {
     routes["GET /items?kind=movie&sort=recent&offset=60&limit=60"] = () => [200, page(60, 60)];
     routes["GET /items?kind=movie&sort=recent&offset=120&limit=60"] = () => [200, page(120, 30)];
     start();
-    expect(await screen.findByRole("link", { name: /T150/ })).toBeTruthy();
+    // 150 tiles: role queries are slow in jsdom, more so on a busy machine.
+    expect(await screen.findByRole("link", { name: /T150/ }, { timeout: 20_000 })).toBeTruthy();
     expect(calls.filter((c) => c.includes("offset=")).length).toBe(3);
     expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
-  });
+  }, 30_000);
 });

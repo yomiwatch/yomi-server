@@ -5,8 +5,8 @@ import { For, Show } from "solid-js";
 import { t } from "../i18n";
 import { qualityLabels } from "../mediaFormat";
 import Icon from "./Icon";
-import type { MediaViewProps } from "./MediaGrid";
-import { titleMenuItems } from "./MediaGrid";
+import type { MediaViewProps } from "./mediaView";
+import { titleMenuItems } from "./mediaView";
 import MenuButton from "./MenuButton";
 
 /** "2021 · 4K · HDR10"; a series adds its episode count. */

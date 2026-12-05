@@ -1,0 +1,134 @@
+// The list view of the media page: a card with a table, a row per title with
+// its poster, quality, subtitle languages, age rating, when it was added and
+// the ⋯ menu. Movies and series differ in their columns (quality and
+// subtitles, or the season and episode counts).
+import { A } from "@solidjs/router";
+import { For, Show } from "solid-js";
+import type { BrowseItem } from "../api/types";
+import { serverNow } from "../clock";
+import { t } from "../i18n";
+import { addedText, qualityLabels, runtimeText } from "../mediaFormat";
+import { ratingLabel, useRatingSystem } from "../ratings";
+import { languageShort } from "../titleFormat";
+import Icon from "./Icon";
+import type { MediaViewProps } from "./mediaView";
+import { titleMenuItems } from "./mediaView";
+import MenuButton from "./MenuButton";
+
+/** The file name of a path ("/media/films/a.mkv" gives "a.mkv"). */
+function fileName(path: string): string {
+  return path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+}
+
+export default function MediaTable(props: MediaViewProps) {
+  const system = useRatingSystem();
+  const movies = () => props.kind === "movie";
+
+  /** "2021 · 2 h 31 min" (movie) or "2021" (series). */
+  function sub(item: BrowseItem): string {
+    const parts: string[] = [];
+    if (item.year) parts.push(String(item.year));
+    if (movies() && item.durationS > 0) parts.push(runtimeText(item.durationS));
+    return parts.join(" · ");
+  }
+
+  const episodes = (item: BrowseItem) =>
+    [t("media.seasons", { count: item.seasonCount, n: item.seasonCount }), t("media.episodes", { count: item.episodeCount, n: item.episodeCount })].join(" · ");
+
+  return (
+    <div class="media-table-card">
+      <table class="media-table" aria-busy={props.busy}>
+        <thead>
+          <tr>
+            <th scope="col" class="media-th-title">{t("media.col.title")}</th>
+            <Show
+              when={movies()}
+              fallback={<th scope="col">{t("media.col.episodes")}</th>}
+            >
+              <th scope="col">{t("media.col.quality")}</th>
+              <th scope="col">{t("media.col.subtitles")}</th>
+            </Show>
+            <th scope="col">{t("media.col.age")}</th>
+            <th scope="col">{t("media.col.added")}</th>
+            <th scope="col" class="media-th-options">
+              <span class="sr-only">{t("media.col.options")}</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          <For each={props.items}>
+            {(item) => (
+              <tr>
+                <td class="media-td-title">
+                  <div class="media-row-title">
+                    <A class="media-row-poster" href={`/titles/${item.id}`} tabIndex={-1} aria-hidden="true">
+                      <Show when={item.poster} fallback={<Icon name="film" size={18} strokeWidth={2} />}>
+                        <img src={`${item.poster}?w=120`} alt="" loading="lazy" decoding="async" />
+                      </Show>
+                    </A>
+                    <div class="media-row-text">
+                      <A class={item.status === "unrecognized" ? "media-row-name media-row-file" : "media-row-name"} href={`/titles/${item.id}`}>
+                        {item.status === "unrecognized" ? fileName(item.path) : item.title}
+                      </A>
+                      <Show
+                        when={item.status === "unrecognized"}
+                        fallback={<span class="media-row-sub">{sub(item)}</span>}
+                      >
+                        <span class="media-row-sub">
+                          {t("media.unrecognized")} ·{" "}
+                          <button type="button" class="link-button media-row-link" onClick={() => props.onEdit(item)}>
+                            {t("media.matchYourself")}
+                          </button>
+                        </span>
+                      </Show>
+                    </div>
+                  </div>
+                </td>
+                <Show
+                  when={movies()}
+                  fallback={<td class="media-td-plain">{episodes(item)}</td>}
+                >
+                  <td>
+                    <Show when={qualityLabels(item.quality).length > 0} fallback={<span class="media-none">–</span>}>
+                      <span class="media-cell-list">
+                        <For each={qualityLabels(item.quality)}>{(q) => <span class="media-badge">{q}</span>}</For>
+                      </span>
+                    </Show>
+                  </td>
+                  <td>
+                    <Show when={item.subtitleLanguages.length > 0} fallback={<span class="media-none">–</span>}>
+                      <span class="media-cell-list">
+                        <For each={item.subtitleLanguages}>{(l) => <span class="media-lang">{languageShort(l)}</span>}</For>
+                      </span>
+                    </Show>
+                  </td>
+                </Show>
+                <td>
+                  <Show
+                    when={item.rating !== null}
+                    fallback={
+                      <button type="button" class="link-button media-row-link media-fill-in" onClick={() => props.onEdit(item)}>
+                        {t("media.fillIn")}
+                      </button>
+                    }
+                  >
+                    <span class="media-age">{ratingLabel(system(), item.rating!)?.label ?? String(item.rating)}</span>
+                  </Show>
+                </td>
+                <td class="media-td-added">{addedText(item.addedAt, serverNow())}</td>
+                <td class="media-td-options">
+                  <MenuButton
+                    label={t("media.options", { title: item.title })}
+                    icon="more"
+                    ariaLabel={t("media.options", { title: item.title })}
+                    items={titleMenuItems({ onEdit: () => props.onEdit(item), onScan: () => props.onScan(item) })}
+                  />
+                </td>
+              </tr>
+            )}
+          </For>
+        </tbody>
+      </table>
+    </div>
+  );
+}
