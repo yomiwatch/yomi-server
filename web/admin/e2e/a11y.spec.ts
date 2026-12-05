@@ -169,8 +169,13 @@ for (const width of [1280, 390]) {
 
     await page.goto(url("movies"));
     await expect(page.getByRole("heading", { level: 1, name: "Movies" })).toBeVisible();
-    await expect(page.locator("ul.poster-grid li")).toHaveCount(1);
-    await check(page, width, "Movies");
+    await expect(page.locator("table.media-table tbody tr")).toHaveCount(1);
+    await check(page, width, "Movies (list)");
+
+    await page.goto(url("movies?view=grid"));
+    await expect(page.getByRole("heading", { level: 1, name: "Movies" })).toBeVisible();
+    await expect(page.locator("ul.media-posters li")).toHaveCount(1);
+    await check(page, width, "Movies (grid)");
 
     await page.goto(url("series"));
     await expect(page.getByRole("heading", { level: 1, name: "Series" })).toBeVisible();
@@ -179,7 +184,7 @@ for (const width of [1280, 390]) {
 
     await page.goto(url(`titles/${movieId}`));
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-    await expect(page.getByRole("link", { name: "All movies" })).toBeVisible();
+    await expect(page.locator("a.title-back")).toHaveText("Movies");
     await check(page, width, "Title detail");
 
     // Signed in as a user without the server admin right: the No access page.
