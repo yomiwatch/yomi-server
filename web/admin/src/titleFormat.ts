@@ -76,17 +76,41 @@ function channels(n: number): string {
   return n > 2 ? `${n - 1}.1` : `${n}.0`;
 }
 
+/** "E-AC-3 5.1". */
+export function audioDetail(a: AudioTrack): string {
+  return `${codec(a.codec)} ${channels(a.channels)}`;
+}
+
 /** "English · E-AC-3 5.1". */
 export function audioText(a: AudioTrack): string {
-  return `${languageName(a.language)} · ${codec(a.codec)} ${channels(a.channels)}`;
+  return `${languageName(a.language)} · ${audioDetail(a)}`;
+}
+
+/** "PGS (image)", "SRT · forced". */
+export function subtitleDetail(s: SubtitleTrack): string {
+  let text = codec(s.codec);
+  if (s.image) text += ` (${t("title.subtitleImage")})`;
+  if (s.forced) text += ` · ${t("title.forced")}`;
+  return text;
 }
 
 /** "Dutch · PGS (image)", "English · SRT · forced". */
 export function subtitleText(s: SubtitleTrack): string {
-  let text = `${languageName(s.language)} · ${codec(s.codec)}`;
-  if (s.image) text += ` (${t("title.subtitleImage")})`;
-  if (s.forced) text += ` · ${t("title.forced")}`;
-  return text;
+  return `${languageName(s.language)} · ${subtitleDetail(s)}`;
+}
+
+const videoCodecNames: Record<string, string> = { h264: "H.264", hevc: "HEVC", h265: "HEVC", av1: "AV1", vp9: "VP9", mpeg4: "MPEG-4", mpeg2video: "MPEG-2", vc1: "VC-1" };
+
+/** "HEVC" for ffprobe's "hevc"; "" without a codec. */
+export function videoCodecName(c: string): string {
+  return videoCodecNames[c.toLowerCase()] ?? c.toUpperCase();
+}
+
+/** "3840 × 2160 · HDR10"; "" without video. */
+export function formatPicture(video: TitleFile["video"]): string {
+  if (!video) return "";
+  const size = `${video.width} × ${video.height}`;
+  return video.hdr ? `${size} · ${hdrName(video.hdr)}` : size;
 }
 
 /** The file an episode or title plays: the playable one, else the first. */
