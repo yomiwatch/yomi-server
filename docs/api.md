@@ -422,14 +422,14 @@ Base path `/admin/api/v1`.
 - **Media browser:**
   - `GET /items?kind=` lists one kind, `movie` or `series`. `q` matches part of the title (case
     insensitive), `library` limits the list to one library id. `sort` is `recent` (the default:
-    newest added first), `title` or `year` (newest first, unknown years last).
+    newest added first), `title` (A–Z) or `year` (newest first, unknown years last).
   - `limit` defaults to 60 and is at most 200 (more is capped); `offset` defaults to 0. Anything
-    that is not a non-negative number answers `400 invalid_paging`; an unknown `kind`, `sort` or
+    that is not a non-negative number answers `400 invalid_paging`; a missing or unknown `kind`, an unknown `sort` or
     a `library` that is not a number answers `400 invalid_query`. `unrated=true` keeps its own
     list (see above) and ignores these parameters.
   - Each item has the fields of the other item routes (`id`, `kind`, `title`, `year`, `libraryId`,
     `path`, `tmdbId`, `rating`, `ratingSource`, `status`) plus `poster` (image URL, `""` for
-    none), `addedAt` and `episodeCount` (episodes of a series, `0` for a movie). `total` counts
+    none), `addedAt` (for a series, when its newest episode was added) and `episodeCount` (episodes of a series, `0` for a movie). `total` counts
     all matches, not just the page.
   - `GET /items/{id}` also returns `overview`, `poster`, `backdrop` (image URLs, `""` for none)
     and, for a movie, `files: [{id, path, size, playable, problem, durationS, video, audio,
