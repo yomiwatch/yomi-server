@@ -413,8 +413,29 @@ Base path `/admin/api/v1`.
 | `POST /items/{id}/assign` | `{tmdbId}` | `204`: matches the item by hand | `invalid_tmdb_id`, `item_not_found`, `tmdb_id_not_found`, `tmdb_no_key`, `tmdb_unavailable`, `tmdb_failed` |
 | `GET /tmdb/search?kind=movie\|series&q=&year=` | | up to 20 `[{tmdbId, title, year, overview, posterUrl}]` | `invalid_query`, `tmdb_no_key`, `tmdb_failed` |
 | `GET /items?unrated=true&offset=&limit=` | | `{items, total}`: movies and series without an age rating (limit 50, at most 200) | `invalid_query`, `invalid_paging` |
-| `GET /items/{id}` | | one movie or series | `item_not_found` |
+| `GET /items?kind=movie\|series&q=&sort=recent\|title\|year&library=&offset=&limit=` | | `{items, total}`: the media browser list ([below](#media-browser)) | `invalid_query`, `invalid_paging` |
+| `GET /items/{id}` | | one movie or series, with text, artwork and files or seasons ([below](#media-browser)) | `item_not_found` |
 | `PUT /items/{id}/rating` | `{rating}` (`null` clears it) | the item | `item_not_found`, `not_rateable`, `invalid_rating` |
+
+<a id="media-browser"></a>
+
+- **Media browser:**
+  - `GET /items?kind=` lists one kind, `movie` or `series`. `q` matches part of the title (case
+    insensitive), `library` limits the list to one library id. `sort` is `recent` (the default:
+    newest added first), `title` or `year` (newest first, unknown years last).
+  - `limit` defaults to 60 and is at most 200 (more is capped); `offset` defaults to 0. Anything
+    that is not a non-negative number answers `400 invalid_paging`; an unknown `kind`, `sort` or
+    a `library` that is not a number answers `400 invalid_query`. `unrated=true` keeps its own
+    list (see above) and ignores these parameters.
+  - Each item has the fields of the other item routes (`id`, `kind`, `title`, `year`, `libraryId`,
+    `path`, `tmdbId`, `rating`, `ratingSource`, `status`) plus `poster` (image URL, `""` for
+    none), `addedAt` and `episodeCount` (episodes of a series, `0` for a movie). `total` counts
+    all matches, not just the page.
+  - `GET /items/{id}` also returns `overview`, `poster`, `backdrop` (image URLs, `""` for none)
+    and, for a movie, `files: [{id, path, size, playable, problem, durationS, video, audio,
+    subtitles}]`; for a series, `seasons: [{id, season, episodes: [{id, episode, title, still,
+    status, files}]}]` (`season` 0 holds specials; `episode` is `null` when unknown). `playable`
+    marks the file the server would play.
 
 - **Scanning:**
   - The scan loop runs every 15 minutes, and one scan runs at a time.

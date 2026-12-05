@@ -1,5 +1,6 @@
 // Accessibility check with axe against the real server: Overview, Profiles
-// (with the "Add profile" dialog open), Users, Settings and the No access
+// (with the "Add profile" dialog open), Users, Settings, Movies, Series, a
+// title's detail page and the No access
 // page (signing in happens on the web app's page, checked there), at desktop
 // (1280 px) and phone (390 px) width. Serious and critical violations fail,
 // and so do horizontal scrolling at phone width and any console error, page
@@ -21,6 +22,8 @@ const watcher = "anna";
 const watcherPassword = "annas-long-password";
 
 let server: RunningServer;
+// The id of the one movie of the set-up library, for its detail page.
+let movieId = 0;
 
 /** Calls the admin API from Node with the user cookie of the setup. */
 async function adminCall(cookie: string, method: string, path: string, body?: unknown): Promise<Response> {
@@ -49,6 +52,17 @@ test.beforeAll(async () => {
     id: number;
   };
   await adminCall(cookie, "POST", `/libraries/${lib.id}/scan`);
+  // The scan runs in the background: wait until the movie is listed.
+  await expect
+    .poll(
+      async () => {
+        const list = (await (await adminCall(cookie, "GET", "/items?kind=movie")).json()) as { items: { id: number }[] };
+        movieId = list.items[0]?.id ?? 0;
+        return movieId;
+      },
+      { timeout: 30_000 },
+    )
+    .toBeGreaterThan(0);
   await adminCall(cookie, "POST", "/profiles", { name: "Kids", color: "green", maxAge: 12 });
   const invited = (await (
     await adminCall(cookie, "POST", "/invitations", {
@@ -152,6 +166,21 @@ for (const width of [1280, 390]) {
     await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
     await expect(page.getByLabel("Server name")).toHaveValue("Home");
     await check(page, width, "Settings");
+
+    await page.goto(url("movies"));
+    await expect(page.getByRole("heading", { level: 1, name: "Movies" })).toBeVisible();
+    await expect(page.locator("ul.poster-grid li")).toHaveCount(1);
+    await check(page, width, "Movies");
+
+    await page.goto(url("series"));
+    await expect(page.getByRole("heading", { level: 1, name: "Series" })).toBeVisible();
+    await expect(page.getByText("No series yet.")).toBeVisible();
+    await check(page, width, "Series");
+
+    await page.goto(url(`titles/${movieId}`));
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(page.getByRole("link", { name: "All movies" })).toBeVisible();
+    await check(page, width, "Title detail");
 
     // Signed in as a user without the server admin right: the No access page.
     // (At phone width the navigation is behind the menu; the smoke spec signs out there.)
