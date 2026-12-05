@@ -123,4 +123,13 @@ describe("MenuButton", () => {
     fireEvent.keyDown(items()[0], { key: "Tab" });
     expect(screen.queryByRole("menu")).toBeNull();
   });
+
+  it("shows only the icon and uses ariaLabel", () => {
+    render(() => <MenuButton label="Options" icon="more" ariaLabel="Options for Dune" items={[{ label: "Edit", onSelect: () => {} }]} />);
+    const button = screen.getByRole("button", { name: "Options for Dune" });
+    expect(button.textContent).toBe("");
+    expect(button.querySelector(".menu-button-chevron")).toBeNull();
+    fireEvent.click(button);
+    expect(screen.getByRole("menu")).toBeTruthy();
+  });
 });

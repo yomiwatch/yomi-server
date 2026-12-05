@@ -539,3 +539,77 @@ export interface InternetCheck {
   /** ok, failed, other_device, skipped. */
   loopback: string;
 }
+
+// --- media browser ---
+
+/** GET /items entry: an Item plus what a poster grid needs. */
+export interface BrowseItem extends Item {
+  /** Poster URL, "" when none. */
+  poster: string;
+  addedAt: number;
+  episodeCount: number;
+}
+
+/** GET /items?kind=… */
+export interface BrowsePage {
+  items: BrowseItem[];
+  total: number;
+}
+
+export interface AudioTrack {
+  index: number;
+  codec: string;
+  language?: string;
+  title?: string;
+  channels: number;
+  default: boolean;
+}
+
+export interface SubtitleTrack {
+  index: number;
+  codec: string;
+  language?: string;
+  title?: string;
+  image: boolean;
+  default: boolean;
+  forced: boolean;
+}
+
+export interface TitleFile {
+  id: number;
+  path: string;
+  size: number;
+  playable: boolean;
+  problem: string;
+  durationS: number;
+  video: { width: number; height: number; hdr?: string } | null;
+  audio: AudioTrack[];
+  subtitles: SubtitleTrack[];
+}
+
+export interface TitleEpisode {
+  id: number;
+  episode: number | null;
+  title: string;
+  still: string;
+  status: string;
+  files: TitleFile[];
+}
+
+export interface TitleSeason {
+  id: number;
+  /** 0 = specials. */
+  season: number;
+  episodes: TitleEpisode[];
+}
+
+/** GET /items/{id} */
+export interface TitleDetail extends Item {
+  overview: string;
+  poster: string;
+  backdrop: string;
+  /** Movies; omitted when empty. */
+  files?: TitleFile[];
+  /** Series; omitted when empty. */
+  seasons?: TitleSeason[];
+}

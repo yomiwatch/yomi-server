@@ -9,7 +9,7 @@
 // it there) and runs the item's onSelect.
 import { createSignal, createUniqueId, For, onCleanup, Show, type JSX } from "solid-js";
 import Button, { type ButtonVariant } from "./Button";
-import Icon from "./Icon";
+import Icon, { type IconName } from "./Icon";
 
 export interface MenuItem {
   label: string;
@@ -22,6 +22,9 @@ export interface MenuButtonProps {
   /** The button's text (a chevron follows it). */
   label: JSX.Element;
   items: MenuItem[];
+  /** Shows only this icon (no label, no chevron); `ariaLabel` names the button. */
+  icon?: IconName;
+  ariaLabel?: string;
   variant?: ButtonVariant;
   disabled?: boolean;
   class?: string;
@@ -121,14 +124,24 @@ export default function MenuButton(props: MenuButtonProps) {
         id={buttonId}
         variant={props.variant}
         disabled={props.disabled}
+        aria-label={props.icon ? props.ariaLabel : undefined}
         aria-haspopup="menu"
         aria-expanded={open() ? "true" : "false"}
         aria-controls={open() ? menuId : undefined}
         onKeyDown={onButtonKeyDown}
         onClick={() => (open() ? close(true) : show("first"))}
       >
-        {props.label}
-        <Icon name="chevronDown" size={16} class="menu-button-chevron" />
+        <Show
+          when={props.icon}
+          fallback={
+            <>
+              {props.label}
+              <Icon name="chevronDown" size={16} class="menu-button-chevron" />
+            </>
+          }
+        >
+          {(icon) => <Icon name={icon()} />}
+        </Show>
       </Button>
       <Show when={open()}>
         <div class="menu" id={menuId} role="menu" aria-labelledby={buttonId} ref={menu} onKeyDown={onMenuKeyDown}>

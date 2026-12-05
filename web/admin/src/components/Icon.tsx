@@ -19,6 +19,7 @@ export type IconName =
   | "alert"
   | "film"
   | "series"
+  | "more"
   | "checkCircle"
   | "key"
   | "qr";
@@ -84,6 +85,13 @@ const paths: Record<IconName, () => JSX.Element> = {
     <>
       <rect x="2" y="5" width="20" height="13" rx="2" />
       <path d="M8 21h8M8 2l4 3 4-3" />
+    </>
+  ),
+  more: () => (
+    <>
+      <circle cx="5" cy="12" r="1" />
+      <circle cx="12" cy="12" r="1" />
+      <circle cx="19" cy="12" r="1" />
     </>
   ),
   key: () => (
