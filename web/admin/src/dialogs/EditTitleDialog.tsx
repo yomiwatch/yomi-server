@@ -75,9 +75,10 @@ function yearText(year: number | null): string {
 
 export default function EditTitleDialog(props: EditTitleDialogProps) {
   const item = props.item;
-  const suggested = "suggestedQuery" in item;
-  const [query, setQuery] = createSignal(suggested ? item.suggestedQuery : item.title);
-  const [year, setYear] = createSignal(yearText(suggested ? item.suggestedYear : item.year));
+  const hint: Partial<UnmatchedItem> = item;
+  const suggested = hint.suggestedQuery !== undefined;
+  const [query, setQuery] = createSignal(suggested ? hint.suggestedQuery! : item.title);
+  const [year, setYear] = createSignal(yearText(suggested ? (hint.suggestedYear ?? null) : item.year));
   const [yearError, setYearError] = createSignal<string>();
   const [results, setResults] = createSignal<TmdbResult[]>();
   const [searching, setSearching] = createSignal(false);

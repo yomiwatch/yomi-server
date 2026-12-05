@@ -42,11 +42,18 @@ export function formatSize(bytes: number): string {
   return `${i === 0 || v >= 100 ? Math.round(v) : v.toFixed(1)} ${units[i]}`;
 }
 
+const hdrNames: Record<string, string> = { hdr10: "HDR10", hlg: "HLG", dv: "Dolby Vision", "dv-hdr10": "Dolby Vision" };
+
+/** "HDR10" for the server's "hdr10"; unknown values in uppercase. */
+export function hdrName(hdr: string): string {
+  return hdrNames[hdr.toLowerCase()] ?? hdr.toUpperCase();
+}
+
 /** "2160p HDR10"; "" without video. */
 export function formatResolution(video: TitleFile["video"]): string {
   if (!video) return "";
   const p = video.height > 0 ? `${video.height}p` : `${video.width}w`;
-  return video.hdr ? `${p} ${video.hdr}` : p;
+  return video.hdr ? `${p} ${hdrName(video.hdr)}` : p;
 }
 
 /** "1h 52m", "42m". */

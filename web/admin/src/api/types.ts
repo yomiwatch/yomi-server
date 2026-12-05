@@ -548,6 +548,9 @@ export interface BrowseItem extends Item {
   poster: string;
   addedAt: number;
   episodeCount: number;
+  /** Pre-filled TMDB search; only for items with status "unrecognized". */
+  suggestedQuery?: string;
+  suggestedYear?: number | null;
 }
 
 /** GET /items?kind=… */
@@ -608,6 +611,9 @@ export interface TitleDetail extends Item {
   overview: string;
   poster: string;
   backdrop: string;
+  /** Pre-filled TMDB search; only for items with status "unrecognized". */
+  suggestedQuery?: string;
+  suggestedYear?: number | null;
   /** Movies; omitted when empty. */
   files?: TitleFile[];
   /** Series; omitted when empty. */

@@ -24,7 +24,7 @@ export default function TitleFiles(props: { files: TitleFile[] }) {
             <Show
               when={f.problem === ""}
               fallback={
-                <p class="title-file-problem" role="alert">
+                <p class="title-file-problem">
                   {t("title.problem", { problem: f.problem })}
                 </p>
               }
@@ -32,7 +32,7 @@ export default function TitleFiles(props: { files: TitleFile[] }) {
               <dl class="title-tracks">
                 <dt>{t("title.audio")}</dt>
                 <dd>
-                  <Show when={f.audio.length > 0} fallback={t("title.noSubtitles")}>
+                  <Show when={f.audio.length > 0} fallback={t("title.none")}>
                     <ul>
                       <For each={f.audio}>{(a) => <li>{audioText(a)}</li>}</For>
                     </ul>
@@ -40,7 +40,7 @@ export default function TitleFiles(props: { files: TitleFile[] }) {
                 </dd>
                 <dt>{t("title.subtitles")}</dt>
                 <dd>
-                  <Show when={f.subtitles.length > 0} fallback={t("title.noSubtitles")}>
+                  <Show when={f.subtitles.length > 0} fallback={t("title.none")}>
                     <ul>
                       <For each={f.subtitles}>{(s) => <li>{subtitleText(s)}</li>}</For>
                     </ul>

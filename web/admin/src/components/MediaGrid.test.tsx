@@ -104,7 +104,7 @@ describe("MediaGrid", () => {
     const link = await screen.findByRole("link", { name: /film 2019 final/ });
     expect(link.querySelector("img")).toBeNull();
     expect(link.querySelector(".poster-fallback")?.textContent).toBe("film 2019 final");
-    expect(screen.getByText("Not recognized")).toBeTruthy();
+    expect(screen.getAllByText("Not recognized")).toHaveLength(2);
   });
 
   it("shows the episode count for series", async () => {
@@ -155,7 +155,6 @@ describe("MediaGrid", () => {
   });
 
   it("opens Edit title from the options menu without navigating", async () => {
-    routes["GET /items/7"] = () => [200, { ...item(7), suggestedQuery: "Film 7", suggestedYear: 2007 }];
     routes["GET /tmdb/search?kind=movie&q=Film%207&year=2007"] = () => [200, []];
     start();
     await screen.findByRole("link", { name: /Film 7/ });
@@ -163,6 +162,42 @@ describe("MediaGrid", () => {
     await userEvent.click(screen.getByRole("menuitem", { name: "Edit title" }));
     expect(await screen.findByRole("dialog")).toBeTruthy();
     expect(window.location.pathname).toBe("/admin/movies");
+  });
+
+  it("pre-fills the TMDB search of an unrecognized item with its suggestion", async () => {
+    routes[first] = () => [
+      200,
+      { items: [item(8, { title: "Some.Movie.2019.1080p", year: null, status: "unrecognized", suggestedQuery: "Some Movie", suggestedYear: 2019 })], total: 1 },
+    ];
+    routes["GET /tmdb/search?kind=movie&q=Some%20Movie&year=2019"] = () => [200, []];
+    start();
+    await screen.findByRole("link", { name: /Some.Movie.2019.1080p/ });
+    await userEvent.click(screen.getByRole("button", { name: "Options for Some.Movie.2019.1080p" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Edit title" }));
+    await waitFor(() => expect(calls).toContain("GET /tmdb/search?kind=movie&q=Some%20Movie&year=2019"));
+    expect((screen.getByRole("dialog").querySelector("input[type=search], input") as HTMLInputElement).value).toBe("Some Movie");
+  });
+
+  it("patches an edited item in place without resetting the list", async () => {
+    routes[first] = () => [200, { items: Array.from({ length: 60 }, (_, i) => item(i + 100)).concat(item(7)).slice(-60), total: 61 }];
+    routes["GET /items?kind=movie&sort=recent&offset=60&limit=60"] = () => [200, { items: [item(70, { title: "Page two" })], total: 61 }];
+    routes["GET /tmdb/search?kind=movie&q=Film%207&year=2007"] = () => [200, []];
+    routes["PUT /items/7/rating"] = () => [200, item(7)];
+    routes["GET /items/7"] = () => [200, { ...item(7, { title: "Renamed" }), overview: "", poster: "", backdrop: "" }];
+    start();
+    await screen.findByRole("link", { name: /Film 7/ });
+    await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+    await screen.findByRole("link", { name: /Page two/ });
+    await userEvent.click(screen.getByRole("button", { name: "Options for Film 7" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Edit title" }));
+    await screen.findByRole("dialog");
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Age rating" }), "12 years");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await screen.findByRole("link", { name: /Renamed/ })).toBeTruthy();
+    // The loaded second page is still there and the list was not fetched again.
+    expect(screen.getByRole("link", { name: /Page two/ })).toBeTruthy();
+    expect(calls.filter((c) => c === first)).toHaveLength(1);
   });
 
   it("starts a library scan from the options menu", async () => {
@@ -183,5 +218,71 @@ describe("MediaGrid", () => {
     expect(await screen.findByText("No movies yet. Add a library to get started.")).toBeTruthy();
     fireEvent.input(screen.getByRole("searchbox", { name: "Search titles" }), { target: { value: "zzz" } });
     expect(await screen.findByText("Nothing matches “zzz”.")).toBeTruthy();
+  });
+});
+
+describe("MediaGrid, more", () => {
+  it("keeps search, sort and library in the URL and restores them", async () => {
+    routes["GET /libraries"] = () => [200, [lib(3, "movies", "/media/films"), lib(4, "movies", "/media/kids")]];
+    routes["GET /items?kind=movie&sort=title&offset=0&limit=60&library=4&q=dune"] = () => [200, { items: [item(6, { title: "Dune kids" })], total: 1 }];
+    start("/admin/movies?q=dune&sort=title&library=4");
+    expect(await screen.findByRole("link", { name: /Dune kids/ })).toBeTruthy();
+    expect((screen.getByRole("searchbox", { name: "Search titles" }) as HTMLInputElement).value).toBe("dune");
+    expect((screen.getByRole("combobox", { name: "Sort" }) as HTMLSelectElement).value).toBe("title");
+    expect((screen.getByRole("combobox", { name: "Library" }) as HTMLSelectElement).value).toBe("4");
+  });
+
+  it("writes a changed sort to the URL", async () => {
+    routes["GET /items?kind=movie&sort=year&offset=0&limit=60"] = () => [200, { items: [item(5, { title: "Alien" })], total: 1 }];
+    start();
+    await screen.findByRole("link", { name: /Film 7/ });
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Sort" }), "Year");
+    await screen.findByRole("link", { name: /Alien/ });
+    expect(window.location.search).toBe("?sort=year");
+  });
+
+  it("says nothing matches the filters when a library filter has no titles", async () => {
+    routes["GET /libraries"] = () => [200, [lib(3, "movies", "/media/films"), lib(4, "movies", "/media/kids")]];
+    routes["GET /items?kind=movie&sort=recent&offset=0&limit=60&library=4"] = () => [200, { items: [], total: 0 }];
+    start("/admin/movies?library=4");
+    expect(await screen.findByText("Nothing matches these filters.")).toBeTruthy();
+  });
+
+  it("includes the not-recognized badge in the link's name", async () => {
+    routes[first] = () => [200, { items: [item(8, { title: "raw name", year: null, status: "unrecognized" })], total: 1 }];
+    start();
+    expect(await screen.findByRole("link", { name: /raw name.*Not recognized/ })).toBeTruthy();
+  });
+});
+
+describe("MediaGrid infinite scroll", () => {
+  let observers: { cb: IntersectionObserverCallback; observe: () => void }[];
+  beforeEach(() => {
+    observers = [];
+    class FakeIO {
+      disconnected = false;
+      constructor(public cb: IntersectionObserverCallback) {}
+      observe(el: Element) {
+        // A sentinel that stays in view reports itself on every observe.
+        queueMicrotask(() => !this.disconnected && this.cb([{ isIntersecting: true, target: el } as IntersectionObserverEntry], this as unknown as IntersectionObserver));
+        observers.push({ cb: this.cb, observe: () => {} });
+      }
+      unobserve() {}
+      disconnect() {
+        this.disconnected = true;
+      }
+    }
+    vi.stubGlobal("IntersectionObserver", FakeIO);
+  });
+
+  it("keeps loading while the sentinel stays in view, until the total is reached", async () => {
+    const page = (offset: number, n: number) => ({ items: Array.from({ length: n }, (_, i) => item(offset + i + 1, { title: `T${offset + i + 1}` })), total: 150 });
+    routes[first] = () => [200, page(0, 60)];
+    routes["GET /items?kind=movie&sort=recent&offset=60&limit=60"] = () => [200, page(60, 60)];
+    routes["GET /items?kind=movie&sort=recent&offset=120&limit=60"] = () => [200, page(120, 30)];
+    start();
+    expect(await screen.findByRole("link", { name: /T150/ })).toBeTruthy();
+    expect(calls.filter((c) => c.includes("offset=")).length).toBe(3);
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
   });
 });

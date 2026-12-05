@@ -2945,6 +2945,10 @@
   min-width: 0;
 }
 
+.poster-grid[aria-busy="true"] {
+  opacity: 0.5;
+}
+
 .poster-title {
   font-weight: 600;
   overflow: hidden;
@@ -3108,6 +3112,22 @@
   gap: 16px;
   cursor: pointer;
   padding: 6px 0;
+}
+
+.title-episode > summary::before {
+  content: "›";
+  flex: none;
+  width: 1em;
+  transition: transform 0.15s;
+}
+
+.title-episode[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.title-file-problem {
+  margin: 4px 0 0;
+  color: var(--danger-soft);
 }
 
 .title-episode-name {

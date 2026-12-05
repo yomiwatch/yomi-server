@@ -3,11 +3,13 @@
 // one library, and a ⋯ menu per tile (Edit title, Scan library). More pages load
 // when a sentinel below the grid scrolls into view; without IntersectionObserver
 // the "Load more" button does it. A change of search, sort or library starts over
-// and an answer for an older list (generation) is dropped.
-import { A } from "@solidjs/router";
+// and an answer for an older list (generation) is dropped. Search, sort and
+// library live in the URL query, so Back from a title restores them. A saved
+// Edit title patches its tile in place.
+import { A, useSearchParams } from "@solidjs/router";
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
 import { api, ApiError, toApiError } from "../api/client";
-import type { BrowseItem, BrowsePage, ItemKind, Library } from "../api/types";
+import type { BrowseItem, BrowsePage, ItemKind, Library, TitleDetail } from "../api/types";
 import EditTitleDialog from "../dialogs/EditTitleDialog";
 import { libraryNamer } from "../events";
 import { createAction } from "../forms";
@@ -41,6 +43,22 @@ export function browsePath(kind: ItemKind, q: string, sort: Sort, offset: number
 registerPrefetch("/movies", ["/libraries", browsePath("movie", "", "recent", 0, pageSize)]);
 registerPrefetch("/series", ["/libraries", browsePath("series", "", "recent", 0, pageSize)]);
 
+/**
+ * Starts a library scan for the library of an item (already scanning counts as
+ * started) and reports it with onStarted. Shared by the grid and the detail page.
+ */
+export function createScanAction(libraries: () => Library[], onStarted: (message: string) => void) {
+  return createAction(async (item: { libraryId: number }) => {
+    try {
+      await api("POST", `/libraries/${item.libraryId}/scan`);
+    } catch (e) {
+      // Already scanning is as good as started.
+      if (!(e instanceof ApiError && e.code === "library_scanning")) throw e;
+    }
+    onStarted(t("media.scanStarted", { library: libraryNamer(libraries())(item.libraryId) }));
+  });
+}
+
 /** The options menu of a title: the actions a grid tile and the detail page share. */
 export function titleMenuItems(actions: { onEdit: () => void; onScan: () => void }): MenuItem[] {
   return [
@@ -56,18 +74,23 @@ export interface MediaGridProps {
 export default function MediaGrid(props: MediaGridProps) {
   const kind = props.kind;
   const nav: NavKey = kind === "movie" ? "movies" : "series";
-  const [text, setText] = createSignal("");
-  const [q, setQ] = createSignal("");
-  const [sort, setSort] = createSignal<Sort>("recent");
-  const [library, setLibrary] = createSignal<number>();
+  const [params, setParams] = useSearchParams<{ q?: string; sort?: string; library?: string }>();
+  const q = () => (params.q ?? "").trim();
+  const sort = (): Sort => (params.sort === "title" || params.sort === "year" ? params.sort : "recent");
+  const library = () => {
+    const n = Number(params.library);
+    return params.library && Number.isInteger(n) ? n : undefined;
+  };
+  const [text, setText] = createSignal(params.q ?? "");
   const [libraries, setLibraries] = createSignal<Library[]>(cachedQuery<Library[]>("/libraries") ?? []);
   const path = (offset: number) => browsePath(kind, q(), sort(), offset, pageSize, library());
 
-  const [page, setPage] = createSignal<BrowsePage | undefined>(cachedQuery<BrowsePage>(browsePath(kind, "", "recent", 0, pageSize)));
+  const [page, setPage] = createSignal<BrowsePage | undefined>(cachedQuery<BrowsePage>(path(0)));
   const [error, setError] = createSignal<ApiError>();
   const [more, setMore] = createSignal<BrowseItem[]>([]);
   const [moreError, setMoreError] = createSignal<ApiError>();
   const [loadingMore, setLoadingMore] = createSignal(false);
+  const [loadingFirst, setLoadingFirst] = createSignal(false);
   const [editing, setEditing] = createSignal<BrowseItem>();
   const [notice, setNotice] = createSignal<string>();
   const [reload, setReload] = createSignal(0);
@@ -78,7 +101,7 @@ export default function MediaGrid(props: MediaGridProps) {
   function onSearch(value: string) {
     setText(value);
     clearTimeout(debounce);
-    debounce = setTimeout(() => setQ(value.trim()), searchDebounceMs);
+    debounce = setTimeout(() => setParams({ q: value.trim() || undefined }, { replace: true }), searchDebounceMs);
   }
 
   void fetchQuery<Library[]>("/libraries").then(setLibraries, () => {});
@@ -92,10 +115,16 @@ export default function MediaGrid(props: MediaGridProps) {
       setMoreError(undefined);
       setLoadingMore(false);
       setError(undefined);
+      setLoadingFirst(true);
       fetchQuery<BrowsePage>(path(0)).then(
-        (p) => mine === generation && setPage(p),
+        (p) => {
+          if (mine !== generation) return;
+          setPage(p);
+          setLoadingFirst(false);
+        },
         (e: unknown) => {
           if (mine !== generation) return;
+          setLoadingFirst(false);
           setPage(undefined);
           setError(toApiError(e));
         },
@@ -107,7 +136,7 @@ export default function MediaGrid(props: MediaGridProps) {
   const hasMore = () => page() !== undefined && items().length < page()!.total;
 
   async function loadMore() {
-    if (loadingMore() || !hasMore()) return;
+    if (loadingMore() || loadingFirst() || !hasMore()) return;
     const mine = generation;
     setLoadingMore(true);
     setMoreError(undefined);
@@ -124,8 +153,16 @@ export default function MediaGrid(props: MediaGridProps) {
 
   const canObserve = typeof IntersectionObserver !== "undefined";
   const [sentinel, setSentinel] = createSignal<HTMLElement>();
+  // The observer only reports changes, so a sentinel that is still within reach
+  // after a page arrived would never fire again: a fresh observer (which reports
+  // the current state on observe) is made whenever the items or the loading state
+  // change.
   createEffect(() => {
     const el = sentinel();
+    page();
+    items().length;
+    loadingMore();
+    loadingFirst();
     if (!el || !canObserve) return;
     const io = new IntersectionObserver(
       (entries) => {
@@ -137,15 +174,34 @@ export default function MediaGrid(props: MediaGridProps) {
     onCleanup(() => io.disconnect());
   });
 
-  const scan = createAction(async (item: BrowseItem) => {
+  const scan = createScanAction(libraries, setNotice);
+
+  // Re-reads an edited item and patches it into the loaded pages, keeping the list and its scroll.
+  async function refreshItem(id: number) {
     try {
-      await api("POST", `/libraries/${item.libraryId}/scan`);
-    } catch (e) {
-      // Already scanning is as good as started.
-      if (!(e instanceof ApiError && e.code === "library_scanning")) throw e;
+      const d = await api<TitleDetail>("GET", `/items/${id}`);
+      const patch = (b: BrowseItem): BrowseItem => {
+        if (b.id !== id) return b;
+        const { suggestedQuery: _q, suggestedYear: _y, ...rest } = b;
+        return {
+          ...rest,
+          title: d.title,
+          year: d.year,
+          path: d.path,
+          tmdbId: d.tmdbId,
+          rating: d.rating,
+          ratingSource: d.ratingSource,
+          status: d.status,
+          poster: d.poster,
+          ...(d.suggestedQuery !== undefined ? { suggestedQuery: d.suggestedQuery, suggestedYear: d.suggestedYear ?? null } : {}),
+        };
+      };
+      setPage((p) => p && { ...p, items: p.items.map(patch) });
+      setMore((m) => m.map(patch));
+    } catch {
+      setReload((n) => n + 1);
     }
-    setNotice(t("media.scanStarted", { library: libraryNamer(libraries())(item.libraryId) }));
-  });
+  }
 
   const sortOptions = () => [
     { value: "recent", label: t("media.sort.recent") },
@@ -172,13 +228,13 @@ export default function MediaGrid(props: MediaGridProps) {
           value={text()}
           onInput={(e) => onSearch(e.currentTarget.value)}
         />
-        <Select label={t("media.sort")} options={sortOptions()} value={sort()} onChange={(v) => setSort(v as Sort)} />
+        <Select label={t("media.sort")} options={sortOptions()} value={sort()} onChange={(v) => setParams({ sort: v === "recent" ? undefined : v }, { replace: true })} />
         <Show when={ofKind().length > 1}>
           <Select
             label={t("media.library")}
             options={libraryOptions()}
             value={library() === undefined ? "" : String(library())}
-            onChange={(v) => setLibrary(v === "" ? undefined : Number(v))}
+            onChange={(v) => setParams({ library: v === "" ? undefined : v }, { replace: true })}
           />
         </Show>
       </div>
@@ -191,11 +247,17 @@ export default function MediaGrid(props: MediaGridProps) {
             when={items().length > 0}
             fallback={
               <p class="media-empty">
-                {q() !== "" ? t("media.noResults", { q: q() }) : kind === "movie" ? t("media.emptyMovies") : t("media.emptySeries")}
+                {q() !== ""
+                  ? t("media.noResults", { q: q() })
+                  : library() !== undefined
+                    ? t("media.noMatches")
+                    : kind === "movie"
+                      ? t("media.emptyMovies")
+                      : t("media.emptySeries")}
               </p>
             }
           >
-            <ul class="poster-grid">
+            <ul class="poster-grid" aria-busy={loadingFirst()}>
               <For each={items()}>
                 {(item) => (
                   <li class="poster-tile">
@@ -206,7 +268,10 @@ export default function MediaGrid(props: MediaGridProps) {
                         </Show>
                       </span>
                       <span class="poster-text">
-                        <span class="poster-title">{item.title}</span>
+                        <span class="poster-title" title={item.title}>{item.title}</span>
+                        <Show when={item.status === "unrecognized"}>
+                          <span class="sr-only">{t("media.unrecognized")}</span>
+                        </Show>
                         <Show when={item.year}>
                           <span class="poster-caption">{item.year}</span>
                         </Show>
@@ -216,7 +281,7 @@ export default function MediaGrid(props: MediaGridProps) {
                       </span>
                     </A>
                     <Show when={item.status === "unrecognized"}>
-                      <span class="poster-badge">{t("media.unrecognized")}</span>
+                      <span class="poster-badge" aria-hidden="true">{t("media.unrecognized")}</span>
                     </Show>
                     <MenuButton
                       class="poster-menu"
@@ -229,6 +294,9 @@ export default function MediaGrid(props: MediaGridProps) {
                 )}
               </For>
             </ul>
+          </Show>
+          <Show when={loadingFirst()}>
+            <Spinner label />
           </Show>
           <Show when={moreError() !== undefined}>
             <LoadError error={moreError()} onRetry={() => void loadMore()} />
@@ -243,7 +311,7 @@ export default function MediaGrid(props: MediaGridProps) {
         </Show>
       </Show>
       <Show when={editing()} keyed>
-        {(item) => <EditTitleDialog item={item} onClose={() => setEditing(undefined)} onChanged={() => setReload((n) => n + 1)} />}
+        {(item) => <EditTitleDialog item={item} onClose={() => setEditing(undefined)} onChanged={() => void refreshItem(item.id)} />}
       </Show>
     </AppPage>
   );

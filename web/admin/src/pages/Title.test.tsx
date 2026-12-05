@@ -20,7 +20,7 @@ function file(id: number, over: Partial<TitleFile> = {}): TitleFile {
     playable: false,
     problem: "",
     durationS: 6720,
-    video: { width: 3840, height: 2160, hdr: "HDR10" },
+    video: { width: 3840, height: 2160, hdr: "hdr10" },
     audio: [{ index: 1, codec: "eac3", language: "eng", channels: 6, default: true }],
     subtitles: [
       { index: 2, codec: "subrip", language: "eng", image: false, default: false, forced: false },

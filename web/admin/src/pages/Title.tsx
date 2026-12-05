@@ -8,13 +8,11 @@ import { api, ApiError, toApiError } from "../api/client";
 import type { Library, TitleDetail, TitleEpisode, TitleSeason } from "../api/types";
 import ErrorText from "../components/ErrorText";
 import LoadError from "../components/LoadError";
-import { titleMenuItems } from "../components/MediaGrid";
+import { createScanAction, titleMenuItems } from "../components/MediaGrid";
 import MenuButton from "../components/MenuButton";
 import PageLoading from "../components/PageLoading";
 import TitleFiles from "../components/TitleFiles";
 import EditTitleDialog from "../dialogs/EditTitleDialog";
-import { libraryNamer } from "../events";
-import { createAction } from "../forms";
 import { errorText, t } from "../i18n";
 import { fetchQuery } from "../queries";
 import { ratingLabel, useRatingSystem } from "../ratings";
@@ -90,15 +88,7 @@ export default function Title() {
     }),
   );
 
-  const scan = createAction(async (d: TitleDetail) => {
-    try {
-      await api("POST", `/libraries/${d.libraryId}/scan`);
-    } catch (e) {
-      // Already scanning is as good as started.
-      if (!(e instanceof ApiError && e.code === "library_scanning")) throw e;
-    }
-    setNotice(t("media.scanStarted", { library: libraryNamer(libraries())(d.libraryId) }));
-  });
+  const scan = createScanAction(libraries, setNotice);
 
   const notFound = () => error()?.code === "item_not_found";
   const nav = () => (item()?.kind === "series" ? "series" : "movies");
