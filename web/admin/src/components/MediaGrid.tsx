@@ -6,10 +6,10 @@
 // and an answer for an older list (generation) is dropped. Search, sort and
 // library live in the URL query, so Back from a title restores them. A saved
 // Edit title patches its tile in place.
-import { A, useSearchParams } from "@solidjs/router";
+import { useSearchParams } from "@solidjs/router";
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
 import { api, ApiError, toApiError } from "../api/client";
-import type { BrowseItem, BrowsePage, ItemKind, Library, TitleDetail } from "../api/types";
+import type { BrowseItem, BrowsePage, ItemKind, Library, MediaFilter, MediaView, TitleDetail } from "../api/types";
 import EditTitleDialog from "../dialogs/EditTitleDialog";
 import { libraryNamer } from "../events";
 import { createAction } from "../forms";
@@ -18,11 +18,11 @@ import { cachedQuery, fetchQuery, registerPrefetch } from "../queries";
 import AppPage from "../pages/AppPage";
 import type { NavKey } from "./Nav";
 import ErrorText from "./ErrorText";
-import Field from "./Field";
+import Icon from "./Icon";
+import MediaPosters from "./MediaPosters";
 import LoadError from "./LoadError";
-import MenuButton, { type MenuItem } from "./MenuButton";
+import type { MenuItem } from "./MenuButton";
 import PageLoading from "./PageLoading";
-import Select from "./Select";
 import Spinner from "./Spinner";
 import Button from "./Button";
 
@@ -32,10 +32,11 @@ export const pageSize = 60;
 /** Typing pause before the search runs. */
 export const searchDebounceMs = 300;
 
-/** The GET path of one page of titles; `q` and `library` only when set. */
-export function browsePath(kind: ItemKind, q: string, sort: Sort, offset: number, limit: number, library?: number): string {
+/** The GET path of one page of titles; `q`, `library` and `filter` only when set. */
+export function browsePath(kind: ItemKind, q: string, sort: Sort, offset: number, limit: number, library?: number, filter?: MediaFilter): string {
   let path = `/items?kind=${kind}&sort=${sort}&offset=${offset}&limit=${limit}`;
   if (library !== undefined) path += `&library=${library}`;
+  if (filter !== undefined && filter !== "all") path += `&filter=${filter}`;
   if (q !== "") path += `&q=${encodeURIComponent(q)}`;
   return path;
 }
@@ -67,6 +68,26 @@ export function titleMenuItems(actions: { onEdit: () => void; onScan: () => void
   ];
 }
 
+/** What a view of the titles (grid or list) gets from the page shell. */
+export type MediaViewProps = {
+  kind: ItemKind;
+  items: BrowseItem[];
+  /** The first page is being reloaded. */
+  busy?: boolean;
+  onEdit(item: BrowseItem): void;
+  onScan(item: BrowseItem): void;
+};
+
+const viewKey = "yomi.admin.mediaView";
+
+function savedView(): MediaView {
+  try {
+    return localStorage.getItem(viewKey) === "grid" ? "grid" : "list";
+  } catch {
+    return "list";
+  }
+}
+
 export interface MediaGridProps {
   kind: ItemKind;
 }
@@ -74,16 +95,26 @@ export interface MediaGridProps {
 export default function MediaGrid(props: MediaGridProps) {
   const kind = props.kind;
   const nav: NavKey = kind === "movie" ? "movies" : "series";
-  const [params, setParams] = useSearchParams<{ q?: string; sort?: string; library?: string }>();
+  const [params, setParams] = useSearchParams<{ q?: string; sort?: string; library?: string; filter?: string; view?: string }>();
   const q = () => (params.q ?? "").trim();
   const sort = (): Sort => (params.sort === "title" || params.sort === "year" ? params.sort : "recent");
   const library = () => {
     const n = Number(params.library);
     return params.library && Number.isInteger(n) ? n : undefined;
   };
+  const filter = (): MediaFilter => (params.filter === "unrecognized" || params.filter === "unrated" ? params.filter : "all");
+  const view = (): MediaView => (params.view === "grid" || params.view === "list" ? params.view : savedView());
+  function chooseView(v: MediaView) {
+    try {
+      localStorage.setItem(viewKey, v);
+    } catch {
+      // Not remembered; the URL still carries it.
+    }
+    setParams({ view: v }, { replace: true });
+  }
   const [text, setText] = createSignal(params.q ?? "");
   const [libraries, setLibraries] = createSignal<Library[]>(cachedQuery<Library[]>("/libraries") ?? []);
-  const path = (offset: number) => browsePath(kind, q(), sort(), offset, pageSize, library());
+  const path = (offset: number) => browsePath(kind, q(), sort(), offset, pageSize, library(), filter());
 
   const [page, setPage] = createSignal<BrowsePage | undefined>(cachedQuery<BrowsePage>(path(0)));
   const [error, setError] = createSignal<ApiError>();
@@ -104,12 +135,19 @@ export default function MediaGrid(props: MediaGridProps) {
     debounce = setTimeout(() => setParams({ q: value.trim() || undefined }, { replace: true }), searchDebounceMs);
   }
 
-  void fetchQuery<Library[]>("/libraries").then(setLibraries, () => {});
+  const [librariesKnown, setLibrariesKnown] = createSignal(cachedQuery<Library[]>("/libraries") !== undefined);
+  void fetchQuery<Library[]>("/libraries").then(
+    (l) => {
+      setLibraries(l);
+      setLibrariesKnown(true);
+    },
+    () => {},
+  );
   const ofKind = () => libraries().filter((l) => l.kind === (kind === "movie" ? "movies" : "series"));
 
   // (Re)loads the first page; the older answer of a superseded list is dropped.
   createEffect(
-    on([q, sort, library, reload], () => {
+    on([q, sort, library, filter, reload], () => {
       const mine = ++generation;
       setMore([]);
       setMoreError(undefined);
@@ -217,27 +255,59 @@ export default function MediaGrid(props: MediaGridProps) {
 
   return (
     <AppPage nav={nav}>
-      <header class="page-header">
-        <h1>{t(`nav.${nav}`)}</h1>
+      <header class="media-header">
+        <div class="media-header-text">
+          <h1>{t(`nav.${nav}`)}</h1>
+          <Show when={page() && librariesKnown()}>
+            <p class="media-count">{t(kind === "movie" ? "media.countMovies" : "media.countSeries", { count: page()!.counts.all, libs: ofKind().length })}</p>
+          </Show>
+        </div>
+        <div class="media-views" role="group" aria-label={t("media.view")}>
+          <For each={["list", "grid"] as const}>
+            {(v) => (
+              <button type="button" class="media-view" aria-pressed={view() === v} onClick={() => chooseView(v)}>
+                <Icon name={v} size={16} />
+                {t(`media.view.${v}`)}
+              </button>
+            )}
+          </For>
+        </div>
       </header>
-      <div class="media-controls">
-        <Field
-          class="media-search"
-          type="search"
-          label={t("media.search")}
-          value={text()}
-          onInput={(e) => onSearch(e.currentTarget.value)}
-        />
-        <Select label={t("media.sort")} options={sortOptions()} value={sort()} onChange={(v) => setParams({ sort: v === "recent" ? undefined : v }, { replace: true })} />
+      <div class="media-toolbar">
+        <label class="media-search">
+          <Icon name="search" size={18} />
+          <span class="sr-only">{t("media.search")}</span>
+          <input type="search" autocomplete="off" value={text()} onInput={(e) => onSearch(e.currentTarget.value)} />
+        </label>
+        <label class="media-select">
+          {t("media.sort")}
+          <select autocomplete="off" onChange={(e) => setParams({ sort: e.currentTarget.value === "recent" ? undefined : e.currentTarget.value }, { replace: true })}>
+            <For each={sortOptions()}>{(o) => <option value={o.value} selected={o.value === sort()}>{o.label}</option>}</For>
+          </select>
+        </label>
         <Show when={ofKind().length > 1}>
-          <Select
-            label={t("media.library")}
-            options={libraryOptions()}
-            value={library() === undefined ? "" : String(library())}
-            onChange={(v) => setParams({ library: v === "" ? undefined : v }, { replace: true })}
-          />
+          <label class="media-select">
+            {t("media.library")}
+            <select autocomplete="off" onChange={(e) => setParams({ library: e.currentTarget.value === "" ? undefined : e.currentTarget.value }, { replace: true })}>
+              <For each={libraryOptions()}>{(o) => <option value={o.value} selected={o.value === (library() === undefined ? "" : String(library()))}>{o.label}</option>}</For>
+            </select>
+          </label>
         </Show>
       </div>
+      <Show when={page()}>
+        {(p) => (
+          <div class="media-chips" role="group" aria-label={t("media.filter")}>
+            <For each={["all", "unrecognized", "unrated"] as const}>
+              {(f) => (
+                <button type="button" class="media-chip" aria-pressed={filter() === f} onClick={() => setParams({ filter: f === "all" ? undefined : f }, { replace: true })}>
+                  {t(`media.filter.${f}`)}{" "}
+                  <span class={f === "unrecognized" && p().counts[f] > 0 ? "media-chip-count media-chip-alert" : "media-chip-count"}>{p().counts[f]}</span>
+                </button>
+              )}
+            </For>
+          </div>
+        )}
+      </Show>
       <Show when={notice()}>{(n) => <p class="media-notice" role="status">{n()}</p>}</Show>
       <ErrorText>{scan.error() ? errorText(scan.error()!) : undefined}</ErrorText>
       <LoadError error={error()} onRetry={() => setReload((n) => n + 1)} />
@@ -249,7 +319,7 @@ export default function MediaGrid(props: MediaGridProps) {
               <p class="media-empty">
                 {q() !== ""
                   ? t("media.noResults", { q: q() })
-                  : library() !== undefined
+                  : library() !== undefined || filter() !== "all"
                     ? t("media.noMatches")
                     : kind === "movie"
                       ? t("media.emptyMovies")
@@ -257,46 +327,13 @@ export default function MediaGrid(props: MediaGridProps) {
               </p>
             }
           >
-            <ul class="poster-grid" aria-busy={loadingFirst()}>
-              <For each={items()}>
-                {(item) => (
-                  <li class="poster-tile">
-                    <A class="poster" href={`/titles/${item.id}`}>
-                      <span class="poster-image">
-                        <Show when={item.poster} fallback={<span class="poster-fallback">{item.title}</span>}>
-                          <img src={`${item.poster}?w=300`} alt="" loading="lazy" decoding="async" />
-                        </Show>
-                      </span>
-                      <span class="poster-text">
-                        <span class="poster-title" title={item.title}>{item.title}</span>
-                        <Show when={item.status === "unrecognized"}>
-                          <span class="sr-only">{t("media.unrecognized")}</span>
-                        </Show>
-                        <Show when={item.year}>
-                          <span class="poster-caption">{item.year}</span>
-                        </Show>
-                        <Show when={kind === "series"}>
-                          <span class="poster-caption">{t("media.episodes", { count: item.episodeCount, n: item.episodeCount })}</span>
-                        </Show>
-                      </span>
-                    </A>
-                    <Show when={item.status === "unrecognized"}>
-                      <span class="poster-badge" aria-hidden="true">{t("media.unrecognized")}</span>
-                    </Show>
-                    <MenuButton
-                      class="poster-menu"
-                      label={t("media.options", { title: item.title })}
-                      icon="more"
-                      ariaLabel={t("media.options", { title: item.title })}
-                      items={titleMenuItems({ onEdit: () => setEditing(item), onScan: () => void scan.run(item) })}
-                    />
-                  </li>
-                )}
-              </For>
-            </ul>
+            <MediaPosters kind={kind} items={items()} busy={loadingFirst()} onEdit={setEditing} onScan={(item) => void scan.run(item)} />
           </Show>
           <Show when={loadingFirst()}>
             <Spinner label />
+          </Show>
+          <Show when={items().length > 0}>
+            <p class="media-shown">{t("media.shown", { shown: items().length, total: page()!.total })}</p>
           </Show>
           <Show when={moreError() !== undefined}>
             <LoadError error={moreError()} onRetry={() => void loadMore()} />

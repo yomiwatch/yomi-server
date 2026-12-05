@@ -548,6 +548,13 @@ export interface BrowseItem extends Item {
   poster: string;
   addedAt: number;
   episodeCount: number;
+  /** Runtime in seconds (0 when unknown). */
+  durationS: number;
+  /** Best video of the title; null when unknown. */
+  quality: VideoInfo | null;
+  /** Language codes of the subtitles of the title. */
+  subtitleLanguages: string[];
+  seasonCount: number;
   /** Pre-filled TMDB search; only for items with status "unrecognized". */
   suggestedQuery?: string;
   suggestedYear?: number | null;
@@ -557,6 +564,8 @@ export interface BrowseItem extends Item {
 export interface BrowsePage {
   items: BrowseItem[];
   total: number;
+  /** Totals of the whole kind/library, whatever the filter. */
+  counts: { all: number; unrecognized: number; unrated: number };
 }
 
 export interface AudioTrack {
@@ -578,6 +587,16 @@ export interface SubtitleTrack {
   forced: boolean;
 }
 
+/** Resolution and HDR format of a video stream. */
+export interface VideoInfo {
+  width: number;
+  height: number;
+  hdr?: string;
+}
+
+export type MediaFilter = "all" | "unrecognized" | "unrated";
+export type MediaView = "list" | "grid";
+
 export interface TitleFile {
   id: number;
   path: string;
@@ -585,7 +604,7 @@ export interface TitleFile {
   playable: boolean;
   problem: string;
   durationS: number;
-  video: { width: number; height: number; hdr?: string } | null;
+  video: VideoInfo | null;
   audio: AudioTrack[];
   subtitles: SubtitleTrack[];
 }
