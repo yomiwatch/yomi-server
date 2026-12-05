@@ -413,7 +413,7 @@ Base path `/admin/api/v1`.
 | `POST /items/{id}/assign` | `{tmdbId}` | `204`: matches the item by hand | `invalid_tmdb_id`, `item_not_found`, `tmdb_id_not_found`, `tmdb_no_key`, `tmdb_unavailable`, `tmdb_failed` |
 | `GET /tmdb/search?kind=movie\|series&q=&year=` | | up to 20 `[{tmdbId, title, year, overview, posterUrl}]` | `invalid_query`, `tmdb_no_key`, `tmdb_failed` |
 | `GET /items?unrated=true&offset=&limit=` | | `{items, total}`: movies and series without an age rating (limit 50, at most 200) | `invalid_query`, `invalid_paging` |
-| `GET /items?kind=movie\|series&q=&sort=recent\|title\|year&library=&offset=&limit=` | | `{items, total}`: the media browser list ([below](#media-browser)) | `invalid_query`, `invalid_paging` |
+| `GET /items?kind=movie\|series&q=&sort=recent\|title\|year&library=&filter=all\|unrecognized\|unrated&offset=&limit=` | | `{items, total, counts}`: the media browser list ([below](#media-browser)) | `invalid_query`, `invalid_paging` |
 | `GET /items/{id}` | | one movie or series, with text, artwork and files or seasons ([below](#media-browser)) | `item_not_found` |
 | `PUT /items/{id}/rating` | `{rating}` (`null` clears it) | the item | `item_not_found`, `not_rateable`, `invalid_rating` |
 
@@ -424,18 +424,29 @@ Base path `/admin/api/v1`.
     insensitive), `library` limits the list to one library id. `sort` is `recent` (the default:
     newest added first), `title` (A–Z) or `year` (newest first, unknown years last).
   - `limit` defaults to 60 and is at most 200 (more is capped); `offset` defaults to 0. Anything
-    that is not a non-negative number answers `400 invalid_paging`; a missing or unknown `kind`, an unknown `sort` or
-    a `library` that is not a number answers `400 invalid_query`. `unrated=true` keeps its own
-    list (see above) and ignores these parameters.
+    that is not a non-negative number answers `400 invalid_paging`; a missing or unknown `kind`,
+    an unknown `sort` or `filter`, or a `library` that is not a number answers `400 invalid_query`.
+    `unrated=true` keeps its own list (see above) and ignores these parameters.
+  - `filter` is `all` (the default), `unrecognized` (no TMDB match yet) or `unrated` (no age
+    rating). `counts` is `{all, unrecognized, unrated}` for the same `kind`, `q` and `library`,
+    ignoring `filter`.
   - Each item has the fields of the other item routes (`id`, `kind`, `title`, `year`, `libraryId`,
     `path`, `tmdbId`, `rating`, `ratingSource`, `status`) plus `poster` (image URL, `""` for
-    none), `addedAt` (for a series, when its newest episode was added) and `episodeCount` (episodes of a series, `0` for a movie). `total` counts
-    all matches, not just the page.
-  - `GET /items/{id}` also returns `overview`, `poster`, `backdrop` (image URLs, `""` for none)
-    and, for a movie, `files: [{id, path, size, playable, problem, durationS, video, audio,
+    none), `addedAt` (for a series, when its newest episode was added), `episodeCount` (episodes
+    of a series, `0` for a movie), `seasonCount` (seasons with episodes of a series, `0` for a
+    movie), `durationS` (runtime of the played file, `0` for a series or a movie without a usable
+    file), `quality` (`{width, height, hdr?}` of the played file, `null` when there is none) and
+    `subtitleLanguages` (the played file's subtitle languages in track order, deduplicated,
+    unknown ones left out; `[]` for a series). `total` counts all matches of the chosen `filter`,
+    not just the page.
+  - `GET /items/{id}` also returns `overview`, `poster`, `backdrop` (image URLs, `""` for none),
+    `libraryName` (the folder name of the library), `addedAt` (unix seconds; for a series, its
+    newest episode) and `durationS` (for a movie, the played file; `0` otherwise). For a movie,
+    `files: [{id, path, size, playable, problem, durationS, videoCodec, container, video, audio,
     subtitles}]`; for a series, `seasons: [{id, season, episodes: [{id, episode, title, still,
-    status, files}]}]` (`season` 0 holds specials; `episode` is `null` when unknown). `playable`
-    marks the file the server would play.
+    status, durationS, addedAt, files}]}]` (`season` 0 holds specials; `episode` is `null` when
+    unknown). `playable` marks the file the server would play. `videoCodec` and `container` are
+    `""` for a problem file.
 
 - **Scanning:**
   - The scan loop runs every 15 minutes, and one scan runs at a time.
