@@ -47,7 +47,7 @@ const lib = (id: number, kind: "movies" | "series", path: string): Library => ({
   lastScanResult: null,
 });
 
-const counts = { all: 1, unrecognized: 0, unrated: 0 };
+const counts = { all: 1, unrecognized: 0, unrated: 0, kindTotal: 1 };
 const first = "GET /items?kind=movie&sort=recent&offset=0&limit=60";
 
 beforeEach(() => {
@@ -110,8 +110,9 @@ describe("MediaGrid", () => {
     start();
     const link = await screen.findByRole("link", { name: /film 2019 final/ });
     expect(link.querySelector("img")).toBeNull();
-    expect(link.querySelector(".media-poster-file")?.textContent).toBe("film 2019 final");
-    expect(within(link).getByText("Not recognized")).toBeTruthy();
+    expect(link.querySelector(".media-poster-file")?.textContent).toBe("8.mkv");
+    expect(link.querySelector(".media-poster-sub")?.textContent).toBe("Not recognized");
+    expect(within(link).getAllByText("Not recognized")).toHaveLength(2);
   });
 
   it("shows the episode count for series", async () => {
@@ -126,7 +127,7 @@ describe("MediaGrid", () => {
     routes["GET /items?kind=movie&sort=recent&offset=0&limit=60&q=dune"] = () => [200, { items: [item(7, { title: "Dune" })], total: 1, counts }];
     start();
     await screen.findByRole("link", { name: /Film 7/ });
-    await userEvent.type(screen.getByRole("searchbox", { name: "Search titles" }), "dune");
+    await userEvent.type(screen.getByRole("searchbox", { name: "Search movies" }), "dune");
     await waitFor(() => expect(calls.filter((c) => c.includes("q=dune")).length).toBe(1));
     expect(calls.filter((c) => c.includes("&q="))).toEqual(["GET /items?kind=movie&sort=recent&offset=0&limit=60&q=dune"]);
     expect(await screen.findByRole("link", { name: /Dune/ })).toBeTruthy();
@@ -191,6 +192,7 @@ describe("MediaGrid", () => {
     routes["GET /tmdb/search?kind=movie&q=Film%207&year=2007"] = () => [200, []];
     routes["PUT /items/7/rating"] = () => [200, item(7)];
     routes["GET /items/7"] = () => [200, { ...item(7, { title: "Renamed" }), overview: "", poster: "", backdrop: "" }];
+    routes["GET /items?kind=movie&sort=recent&offset=0&limit=1"] = () => [200, { items: [], total: 61, counts: { ...counts, unrated: 4 } }];
     start();
     await screen.findByRole("link", { name: /Film 7/ });
     await userEvent.click(screen.getByRole("button", { name: "Load more" }));
@@ -205,6 +207,8 @@ describe("MediaGrid", () => {
     // The loaded second page is still there and the list was not fetched again.
     expect(screen.getByRole("link", { name: /Page two/ })).toBeTruthy();
     expect(calls.filter((c) => c === first)).toHaveLength(1);
+    // The chip counts were refreshed.
+    expect(await screen.findByRole("button", { name: "Without age rating 4" })).toBeTruthy();
   });
 
   it("starts a library scan from the options menu", async () => {
@@ -223,7 +227,7 @@ describe("MediaGrid", () => {
     routes["GET /items?kind=movie&sort=recent&offset=0&limit=60&q=zzz"] = () => [200, { items: [], total: 0, counts }];
     start();
     expect(await screen.findByText("No movies yet. Add a library to get started.")).toBeTruthy();
-    fireEvent.input(screen.getByRole("searchbox", { name: "Search titles" }), { target: { value: "zzz" } });
+    fireEvent.input(screen.getByRole("searchbox", { name: "Search movies" }), { target: { value: "zzz" } });
     expect(await screen.findByText("Nothing matches “zzz”.")).toBeTruthy();
   });
 });
@@ -234,7 +238,7 @@ describe("MediaGrid, more", () => {
     routes["GET /items?kind=movie&sort=title&offset=0&limit=60&library=4&q=dune"] = () => [200, { items: [item(6, { title: "Dune kids" })], total: 1, counts }];
     start("/admin/movies?q=dune&sort=title&library=4");
     expect(await screen.findByRole("link", { name: /Dune kids/ })).toBeTruthy();
-    expect((screen.getByRole("searchbox", { name: "Search titles" }) as HTMLInputElement).value).toBe("dune");
+    expect((screen.getByRole("searchbox", { name: "Search movies" }) as HTMLInputElement).value).toBe("dune");
     expect((screen.getByRole("combobox", { name: "Sort" }) as HTMLSelectElement).value).toBe("title");
     expect((screen.getByRole("combobox", { name: "Library" }) as HTMLSelectElement).value).toBe("4");
   });
@@ -264,10 +268,10 @@ describe("MediaGrid, more", () => {
 
 describe("MediaGrid page shell", () => {
   it("shows counts on the filter chips and filters", async () => {
-    routes[first] = () => [200, { items: [item(7)], total: 412, counts: { all: 412, unrecognized: 3, unrated: 5 } }];
+    routes[first] = () => [200, { items: [item(7)], total: 412, counts: { all: 412, unrecognized: 3, unrated: 5, kindTotal: 412 } }];
     routes["GET /items?kind=movie&sort=recent&offset=0&limit=60&filter=unrecognized"] = () => [
       200,
-      { items: [item(8, { title: "raw", status: "unrecognized" })], total: 3, counts: { all: 412, unrecognized: 3, unrated: 5 } },
+      { items: [item(8, { title: "raw", status: "unrecognized" })], total: 3, counts: { all: 412, unrecognized: 3, unrated: 5, kindTotal: 412 } },
     ];
     start();
     const all = await screen.findByRole("button", { name: "All 412" });
@@ -281,11 +285,22 @@ describe("MediaGrid page shell", () => {
   });
 
   it("shows the library count line", async () => {
-    routes[first] = () => [200, { items: [item(7)], total: 412, counts: { all: 412, unrecognized: 0, unrated: 0 } }];
+    routes[first] = () => [200, { items: [item(7)], total: 412, counts: { all: 3, unrecognized: 0, unrated: 0, kindTotal: 412 } }];
     routes["GET /libraries"] = () => [200, [lib(3, "movies", "/media/films"), lib(4, "movies", "/media/kids"), lib(5, "series", "/media/tv")]];
     start();
-    expect(await screen.findByText("412 movies in 2 libraries")).toBeTruthy();
-    expect(screen.getByText("1 of 412".replace("1", "1"))).toBeTruthy();
+    // The header counts the whole kind, whatever the search or filter (all: 3 here).
+    expect(await screen.findByText("412 movies · 2 libraries")).toBeTruthy();
+  });
+
+  it("pluralises one library", async () => {
+    routes["GET /libraries"] = () => [200, [lib(3, "movies", "/media/films")]];
+    start();
+    expect(await screen.findByText("1 movie · 1 library")).toBeTruthy();
+  });
+
+  it("searches with a placeholder per kind", async () => {
+    start();
+    expect((await screen.findByPlaceholderText("Search movies")).getAttribute("type")).toBe("search");
   });
 
   it("defaults to the list view", async () => {

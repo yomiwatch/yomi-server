@@ -16,7 +16,7 @@ export function runtimeText(seconds: number): string {
   const total = Math.round(seconds / 60);
   const h = Math.floor(total / 60);
   const m = total % 60;
-  return h > 0 ? t("media.runtime.hm", { h, m }) : t("media.runtime.m", { m });
+  return h > 0 ? t("media.runtime.hm", { h, m: String(m).padStart(2, "0") }) : t("media.runtime.m", { m });
 }
 
 /** When an item was added, relative to `nowMs` ("3 days ago"); "" for an unknown time. */

@@ -15,9 +15,10 @@ function episodeName(e: TitleEpisode): string {
   return e.episode === null ? e.title : `E${e.episode} · ${e.title}`;
 }
 
-function subtitleChips(e: TitleEpisode): string {
+/** The distinct subtitle languages of the episode's file ("EN", "NL"). */
+function subtitleLanguages(e: TitleEpisode): string[] {
   const langs = (mainFile(e.files)?.subtitles ?? []).map((s) => (s.language ? languageShort(s.language) : "")).filter(Boolean);
-  return [...new Set(langs)].join(", ");
+  return [...new Set(langs)];
 }
 
 function EpisodePanel(props: { episode: TitleEpisode; id: string }) {
@@ -65,7 +66,7 @@ function EpisodeRow(props: { episode: TitleEpisode; open: boolean; onToggle(): v
   const panelId = () => `title-episode-${e().id}`;
   const sub = () =>
     [e().durationS > 0 ? runtimeText(e().durationS) : "", addedText(e().addedAt, serverNow())].filter(Boolean).join(" · ");
-  const quality = () => qualityLabels(mainFile(e().files)?.video ?? null).join(" ");
+  const quality = () => qualityLabels(mainFile(e().files)?.video ?? null);
   return (
     <li class="title-episode-item">
       <div class="title-episode-row">
@@ -79,10 +80,12 @@ function EpisodeRow(props: { episode: TitleEpisode; open: boolean; onToggle(): v
             <span class="title-episode-sub">{sub()}</span>
           </span>
         </button>
-        <span class="title-episode-subs">{subtitleChips(e())}</span>
-        <Show when={quality()}>
-          <span class="title-badge title-badge-soft">{quality()}</span>
-        </Show>
+        <span class="title-episode-subs">
+          <For each={subtitleLanguages(e())}>{(l) => <span class="media-lang">{l}</span>}</For>
+        </span>
+        <span class="title-episode-quality">
+          <For each={quality()}>{(q) => <span class="media-badge">{q}</span>}</For>
+        </span>
       </div>
       <Show when={props.open}>
         <EpisodePanel episode={e()} id={panelId()} />

@@ -69,8 +69,9 @@ function FileCard(props: { file: TitleFile; open: boolean }) {
   const id = createUniqueId();
   const f = () => props.file;
   const path = () => splitPath(f().path);
+  const audioLanguages = () => [...new Set(f().audio.map((a) => languageName(a.language)))].join(", ");
   const summary = () =>
-    [formatPicture(f().video), videoCodecName(f().videoCodec), f().durationS > 0 ? formatDuration(f().durationS) : "", formatSize(f().size)]
+    [formatPicture(f().video), videoCodecName(f().videoCodec), f().durationS > 0 ? formatDuration(f().durationS) : "", formatSize(f().size), audioLanguages()]
       .filter(Boolean)
       .join(" · ");
   return (

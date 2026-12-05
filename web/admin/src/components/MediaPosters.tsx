@@ -6,7 +6,7 @@ import { t } from "../i18n";
 import { qualityLabels } from "../mediaFormat";
 import Icon from "./Icon";
 import type { MediaViewProps } from "./mediaView";
-import { titleMenuItems } from "./mediaView";
+import { fileName, titleMenuItems } from "./mediaView";
 import MenuButton from "./MenuButton";
 
 /** "2021 · 4K · HDR10"; a series adds its episode count. */
@@ -31,7 +31,7 @@ export default function MediaPosters(props: MediaViewProps) {
                   fallback={
                     <span class="media-poster-none">
                       <Icon name="film" size={32} strokeWidth={1.8} />
-                      <span class="media-poster-file">{item.title}</span>
+                      <span class="media-poster-file">{item.status === "unrecognized" ? fileName(item.path) : item.title}</span>
                     </span>
                   }
                 >
@@ -43,7 +43,7 @@ export default function MediaPosters(props: MediaViewProps) {
               </span>
               <span class="media-poster-text">
                 <span class="media-poster-title" title={item.title}>{item.title}</span>
-                <span class="media-poster-sub">{subText(item, props.kind)}</span>
+                <span class="media-poster-sub">{item.status === "unrecognized" ? t("media.unrecognized") : subText(item, props.kind)}</span>
               </span>
             </A>
             <MenuButton

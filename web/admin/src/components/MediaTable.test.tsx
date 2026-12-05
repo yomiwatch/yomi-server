@@ -91,6 +91,12 @@ describe("MediaTable", () => {
     expect(onEdit).toHaveBeenCalledTimes(1);
   });
 
+  it("shows a dash for the age of an unrecognized row instead of Fill in", () => {
+    show("movie", [item(8, { status: "unrecognized", path: "/media/films/x.mkv" })]);
+    expect(screen.queryByRole("button", { name: "Fill in" })).toBeNull();
+    expect(screen.getAllByText("–").length).toBe(3);
+  });
+
   it("shows a dash without quality or subtitles", () => {
     show("movie", [item(1)]);
     expect(screen.getAllByText("–").length).toBe(2);

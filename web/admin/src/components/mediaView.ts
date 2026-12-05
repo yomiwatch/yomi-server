@@ -3,12 +3,20 @@ import type { BrowseItem, ItemKind } from "../api/types";
 import { t } from "../i18n";
 import type { MenuItem } from "./MenuButton";
 
-/** The options menu of a title: the actions a grid tile, a table row and the detail page share. */
-export function titleMenuItems(actions: { onEdit: () => void; onScan: () => void }): MenuItem[] {
-  return [
-    { label: t("media.editTitle"), onSelect: actions.onEdit },
-    { label: t("media.scanLibrary"), onSelect: actions.onScan },
-  ];
+/** The file name of a path ("/media/films/a.mkv" gives "a.mkv"). */
+export function fileName(path: string): string {
+  return path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+}
+
+/**
+ * The options menu of a title: Edit title and Scan library. Without `onEdit`
+ * (the detail page, whose hero has an Edit title button) only Scan library.
+ */
+export function titleMenuItems(actions: { onEdit?: () => void; onScan: () => void }): MenuItem[] {
+  const items: MenuItem[] = [];
+  if (actions.onEdit) items.push({ label: t("media.editTitle"), onSelect: actions.onEdit });
+  items.push({ label: t("media.scanLibrary"), onSelect: actions.onScan });
+  return items;
 }
 
 /** What a view of the titles (grid or list) gets from the page shell. */

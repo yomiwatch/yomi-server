@@ -565,7 +565,7 @@ export interface BrowsePage {
   items: BrowseItem[];
   total: number;
   /** Totals of the whole kind/library, whatever the filter. */
-  counts: { all: number; unrecognized: number; unrated: number };
+  counts: { all: number; unrecognized: number; unrated: number; kindTotal: number };
 }
 
 export interface AudioTrack {

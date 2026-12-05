@@ -3599,11 +3599,6 @@
   font-size: 12px;
 }
 
-.title-badge-soft {
-  color: var(--soft);
-  border-color: #3a404c;
-}
-
 .title-body-seasons {
   flex-direction: column;
   flex-wrap: nowrap;
@@ -3741,10 +3736,21 @@
 }
 
 .title-episode-subs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
   min-width: 80px;
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--soft);
+}
+
+.title-episode-quality {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.title-no-episodes {
+  padding: 24px clamp(20px, 4vw, 56px) 56px;
+  color: var(--muted);
 }
 
 .title-episode-panel {
@@ -3784,6 +3790,7 @@
 /* --- media list view (table) --- */
 
 .media-table-card {
+  position: relative;
   margin-top: 24px;
   overflow-x: auto;
   border-radius: var(--radius-card);

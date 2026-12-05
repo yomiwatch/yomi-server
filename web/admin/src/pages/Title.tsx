@@ -1,7 +1,7 @@
 // The title detail page (/titles/:id): the hero (backdrop, poster, title, meta
 // line, badges, Edit title and a ⋯ menu), then for a movie its files next to
-// a Details list, or the seasons and episodes of a series (a collapsible
-// section per season, season 0 as "Specials" last).
+// a Details list, or the seasons and episodes of a series (season tabs with
+// the selected season's episodes, season 0 as "Specials" last).
 import { A, useParams, useSearchParams } from "@solidjs/router";
 import { createEffect, createSignal, For, on, Show } from "solid-js";
 import { api, ApiError, toApiError } from "../api/client";
@@ -9,7 +9,8 @@ import type { Library, TitleDetail, TitleSeason } from "../api/types";
 import EpisodeList from "../components/EpisodeList";
 import ErrorText from "../components/ErrorText";
 import LoadError from "../components/LoadError";
-import { createScanAction, titleMenuItems } from "../components/MediaGrid";
+import { createScanAction } from "../components/MediaGrid";
+import { titleMenuItems } from "../components/mediaView";
 import PageLoading from "../components/PageLoading";
 import TitleFiles from "../components/TitleFiles";
 import TitleHero from "../components/TitleHero";
@@ -46,7 +47,7 @@ function Seasons(props: { seasons: TitleSeason[] }) {
   };
   const name = (s: TitleSeason) => (s.season === 0 ? t("title.specials") : t("title.season", { n: s.season }));
   return (
-    <Show when={current()}>
+    <Show when={current()} fallback={<p class="title-no-episodes">{t("media.noEpisodes")}</p>}>
       <div class="title-body title-body-seasons">
         <div class="title-seasons-bar">
           <div class="title-tabs" role="tablist" aria-label={t("title.seasons")}>
@@ -70,7 +71,7 @@ function Seasons(props: { seasons: TitleSeason[] }) {
             </For>
           </div>
           <span class="title-seasons-count">
-            {t("title.episodeCount", { count: current()!.episodes.length, n: current()!.episodes.length })}
+            {t("media.episodes", { count: current()!.episodes.length, n: current()!.episodes.length })}
           </span>
         </div>
         <div id="title-season-panel" role="tabpanel" aria-labelledby={`title-tab-${current()!.season}`} class="title-seasons-panel">
@@ -90,9 +91,12 @@ function tmdbUrl(d: TitleDetail): string {
 /** The "Details" list next to the files: TMDB match, age, library, added. */
 function Details(props: { item: TitleDetail }) {
   const d = () => props.item;
+  const system = useRatingSystem();
   const age = () => {
     if (d().rating === null) return "–";
-    const text = t("editTitle.rating.age", { age: d().rating! });
+    // The same label as the hero badge (the nearest rating at or below), so a rating of 0 is no "0 years".
+    const label = ratingLabel(system(), d().rating!);
+    const text = label ? (label.age > 0 ? t("editTitle.rating.age", { age: label.age }) : label.label) : d().rating! > 0 ? t("editTitle.rating.age", { age: d().rating! }) : "–";
     return d().ratingSource ? `${text} · ${t(`title.ageSource.${d().ratingSource}`)}` : text;
   };
   const added = () => (d().addedAt > 0 ? longDate(new Date(d().addedAt * 1000).toISOString()) : "–");
@@ -165,7 +169,7 @@ export default function Title() {
     if (d.kind === "series") {
       const regular = (d.seasons ?? []).filter((x) => x.season > 0);
       const episodes = regular.reduce((n, x) => n + x.episodes.length, 0);
-      parts.push(t("title.seasonCount", { count: regular.length, n: regular.length }), t("title.episodeCount", { count: episodes, n: episodes }));
+      parts.push(t("media.seasons", { count: regular.length, n: regular.length }), t("media.episodes", { count: episodes, n: episodes }));
     } else if (d.durationS > 0) {
       parts.push(runtimeText(d.durationS));
     }
@@ -193,7 +197,7 @@ export default function Title() {
               meta={heroMeta(d())}
               badges={heroBadges(d())}
               onEdit={() => setEditing(d())}
-              menu={titleMenuItems({ onEdit: () => setEditing(d()), onScan: () => void scan.run(d()) })}
+              menu={titleMenuItems({ onScan: () => void scan.run(d()) })}
             />
             <Show when={d().kind === "movie"}>
               <div class="title-body">

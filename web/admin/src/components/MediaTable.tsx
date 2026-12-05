@@ -12,13 +12,8 @@ import { ratingLabel, useRatingSystem } from "../ratings";
 import { languageShort } from "../titleFormat";
 import Icon from "./Icon";
 import type { MediaViewProps } from "./mediaView";
-import { titleMenuItems } from "./mediaView";
+import { fileName, titleMenuItems } from "./mediaView";
 import MenuButton from "./MenuButton";
-
-/** The file name of a path ("/media/films/a.mkv" gives "a.mkv"). */
-function fileName(path: string): string {
-  return path.split(/[\\/]/).filter(Boolean).pop() ?? path;
-}
 
 export default function MediaTable(props: MediaViewProps) {
   const system = useRatingSystem();
@@ -107,9 +102,14 @@ export default function MediaTable(props: MediaViewProps) {
                   <Show
                     when={item.rating !== null}
                     fallback={
-                      <button type="button" class="link-button media-row-link media-fill-in" onClick={() => props.onEdit(item)}>
-                        {t("media.fillIn")}
-                      </button>
+                      <Show
+                        when={item.status !== "unrecognized"}
+                        fallback={<span class="media-none">–</span>}
+                      >
+                        <button type="button" class="link-button media-row-link media-fill-in" onClick={() => props.onEdit(item)}>
+                          {t("media.fillIn")}
+                        </button>
+                      </Show>
                     }
                   >
                     <span class="media-age">{ratingLabel(system(), item.rating!)?.label ?? String(item.rating)}</span>

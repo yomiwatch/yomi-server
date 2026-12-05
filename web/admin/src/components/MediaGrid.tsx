@@ -1,4 +1,4 @@
-// The Movies and Series pages: a grid of posters, 60 at a time (GET /items?kind=…),
+// The Movies and Series pages: a list or a grid of titles, 60 at a time (GET /items?kind=…),
 // with a debounced search, a sort, a library filter when the kind has more than
 // one library, and a ⋯ menu per tile (Edit title, Scan library). More pages load
 // when a sentinel below the grid scrolls into view; without IntersectionObserver
@@ -60,8 +60,6 @@ export function createScanAction(libraries: () => Library[], onStarted: (message
     onStarted(t("media.scanStarted", { library: libraryNamer(libraries())(item.libraryId) }));
   });
 }
-
-export { titleMenuItems } from "./mediaView";
 
 const viewKey = "yomi.admin.mediaView";
 
@@ -201,6 +199,11 @@ export default function MediaGrid(props: MediaGridProps) {
 
   // Re-reads an edited item and patches it into the loaded pages, keeping the list and its scroll.
   async function refreshItem(id: number) {
+    // The chips' counts may have changed (recognized, rated); a failure keeps the old ones.
+    void api<BrowsePage>("GET", browsePath(kind, q(), sort(), 0, 1, library(), filter())).then(
+      (fresh) => setPage((p) => p && { ...p, counts: fresh.counts }),
+      () => {},
+    );
     try {
       const d = await api<TitleDetail>("GET", `/items/${id}`);
       const patch = (b: BrowseItem): BrowseItem => {
@@ -244,7 +247,10 @@ export default function MediaGrid(props: MediaGridProps) {
         <div class="media-header-text">
           <h1>{t(`nav.${nav}`)}</h1>
           <Show when={page() && librariesKnown()}>
-            <p class="media-count">{t(kind === "movie" ? "media.countMovies" : "media.countSeries", { count: page()!.counts.all, libs: ofKind().length })}</p>
+            <p class="media-count">
+              {t(kind === "movie" ? "media.countMovies" : "media.countSeries", { count: page()!.counts.kindTotal })} ·{" "}
+              {t("media.libraryCount", { count: ofKind().length })}
+            </p>
           </Show>
         </div>
         <div class="media-views" role="group" aria-label={t("media.view")}>
@@ -261,8 +267,8 @@ export default function MediaGrid(props: MediaGridProps) {
       <div class="media-toolbar">
         <label class="media-search">
           <Icon name="search" size={18} />
-          <span class="sr-only">{t("media.search")}</span>
-          <input type="search" autocomplete="off" value={text()} onInput={(e) => onSearch(e.currentTarget.value)} />
+          <span class="sr-only">{t(kind === "movie" ? "media.searchMovies" : "media.searchSeries")}</span>
+          <input type="search" autocomplete="off" placeholder={t(kind === "movie" ? "media.searchMovies" : "media.searchSeries")} value={text()} onInput={(e) => onSearch(e.currentTarget.value)} />
         </label>
         <label class="media-select">
           {t("media.sort")}

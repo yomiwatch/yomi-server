@@ -21,8 +21,11 @@ describe("runtimeText", () => {
   it("writes hours and minutes in the language", () => {
     expect(runtimeText(9060)).toBe("2 h 31 min");
     expect(runtimeText(2700)).toBe("45 min");
+    expect(runtimeText(7500)).toBe("2 h 05 min");
+    expect(runtimeText(3600)).toBe("1 h 00 min");
     setLang("nl");
     expect(runtimeText(9060)).toBe("2 u 31 min");
+    expect(runtimeText(7500)).toBe("2 u 05 min");
   });
 });
 
