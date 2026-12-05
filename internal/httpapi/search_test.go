@@ -208,3 +208,22 @@ func TestAdminItemYearNullable(t *testing.T) {
 	wantStatus(t, w, http.StatusOK)
 	check("/items/{id}", []map[string]any{decodeBody[map[string]any](t, w), {"id": float64(known), "year": float64(2019)}})
 }
+
+// The manual search puts an exact title (and year) first, like the
+// automatic match, instead of TMDB's popularity order.
+func TestSearchExactTitleFirst(t *testing.T) {
+	fs := &fakeSearcher{movies: []tmdb.Result{
+		{ID: 1, Title: "Spring Breakers", Year: 2013},
+		{ID: 2, Title: "Spring", Year: 2019},
+	}}
+	e := newEnv(t, withSearch(fs))
+	w := e.adminDo("GET", "/tmdb/search?kind=movie&q=Spring", nil)
+	wantStatus(t, w, http.StatusOK)
+	var got []searchHit
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].TMDBID != 2 || got[1].TMDBID != 1 {
+		t.Fatalf("order = %+v, want Spring before Spring Breakers", got)
+	}
+}

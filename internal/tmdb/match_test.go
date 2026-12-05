@@ -1,6 +1,9 @@
 package tmdb
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+)
 
 func TestPick(t *testing.T) {
 	res := []Result{
@@ -76,5 +79,46 @@ func TestSortTitle(t *testing.T) {
 		if got := SortTitle(c.in, c.lang); got != c.want {
 			t.Errorf("SortTitle(%q, %q) = %q, want %q", c.in, c.lang, got, c.want)
 		}
+	}
+}
+
+func TestRank(t *testing.T) {
+	// TMDB's own order: the popular, loosely matching titles first.
+	res := []Result{
+		{ID: 1, Title: "Spring Breakers", Year: 2013},
+		{ID: 2, Title: "Spring", Year: 2014},
+		{ID: 3, Title: "Silent Spring", Year: 2019},
+		{ID: 4, Title: "Spring", Year: 2019},
+		{ID: 5, Title: "Lente", OriginalTitle: "Spring", Year: 2020},
+	}
+	ids := func(rs []Result) []int64 {
+		var out []int64
+		for _, r := range rs {
+			out = append(out, r.ID)
+		}
+		return out
+	}
+	cases := []struct {
+		name  string
+		title string
+		year  int
+		want  []int64
+	}{
+		// Exact title and year, then title with year ±1, then the other
+		// title matches; the rest keeps TMDB's order.
+		{"title and year", "Spring", 2019, []int64{4, 5, 2, 1, 3}},
+		{"title without year", "spring!", 0, []int64{2, 4, 5, 1, 3}},
+		{"no title match keeps TMDB's order", "Breakers", 0, []int64{1, 2, 3, 4, 5}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ids(Rank(res, tc.title, tc.year))
+			if fmt.Sprint(got) != fmt.Sprint(tc.want) {
+				t.Fatalf("Rank(%q, %d) = %v, want %v", tc.title, tc.year, got, tc.want)
+			}
+		})
+	}
+	if ids(res)[0] != 1 {
+		t.Fatal("Rank changed its input")
 	}
 }

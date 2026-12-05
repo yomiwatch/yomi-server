@@ -756,6 +756,8 @@ func (a *API) searchTMDB(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, apierr.CodeTMDBFailed, "TMDB search failed; TMDB may be unreachable")
 		return
 	}
+	// An exact title (and year) first, by the rules of the automatic match.
+	res = tmdb.Rank(res, title, year)
 	out := make([]searchResultJSON, 0, min(len(res), maxSearchResults))
 	for _, t := range res[:min(len(res), maxSearchResults)] {
 		it := searchResultJSON{TMDBID: t.ID, Title: t.Title, Overview: t.Overview}
