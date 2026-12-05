@@ -13,3 +13,6 @@ internal/webapp/dist/*
 !internal/webapp/dist/index.html
 # Superpowers specs and plans stay local; lasting decisions go in docs/design.md.
 docs/superpowers/
+
+# Local git worktrees
+.worktrees/
