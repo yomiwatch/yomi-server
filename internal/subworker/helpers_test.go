@@ -100,6 +100,7 @@ type fakeClient struct {
 	remaining int
 	searchErr error
 	loginErr  error
+	onSearch  func()
 	searches  []search
 	downloads []int64
 	logins    []string
@@ -121,6 +122,13 @@ func (f *fakeClient) Search(ctx context.Context, q opensubtitles.Query) ([]opens
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.searches = append(f.searches, search{q.MovieHash, q.TMDBID, q.ParentTMDBID, q.Season, q.Episode, strings.Join(q.Languages, ",")})
+	if f.onSearch != nil {
+		hook := f.onSearch
+		f.onSearch = nil
+		f.mu.Unlock()
+		hook()
+		f.mu.Lock()
+	}
 	if f.searchErr != nil {
 		return nil, f.searchErr
 	}
@@ -315,4 +323,13 @@ func one(t *testing.T, l []subs.Subtitle, kind string) subs.Subtitle {
 		t.Fatalf("want one %s subtitle, got %+v", kind, l)
 	}
 	return out[0]
+}
+
+func (e *env) orphans() int {
+	e.t.Helper()
+	var n int
+	if err := e.db.QueryRow(`SELECT COUNT(*) FROM subtitle_orphans`).Scan(&n); err != nil {
+		e.t.Fatal(err)
+	}
+	return n
 }

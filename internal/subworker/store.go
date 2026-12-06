@@ -9,8 +9,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-
-	"github.com/yomiwatch/yomi-server/internal/subs"
 )
 
 // record is a new row of the subtitles table, written by Yomi.
@@ -39,137 +37,211 @@ func nullInt(v int64) any {
 	return v
 }
 
-func (w *Worker) insert(ctx context.Context, r record) (int64, error) {
-	res, err := w.db.ExecContext(ctx, `INSERT INTO subtitles(file_id, kind, path, language, forced, written_by_yomi,
-		origin_id, opensubtitles_file_id, status, correction, score, checked_mtime, created_at)
-		VALUES(?, ?, ?, ?, 0, 1, ?, ?, ?, ?, ?, ?, ?)`,
+// fingerprint identifies a version of a file: size and modification time.
+// "" when the file cannot be read.
+func fingerprint(path string) string {
+	fi, err := os.Stat(path)
+	if err != nil || !fi.Mode().IsRegular() {
+		return ""
+	}
+	return fmt.Sprintf("%d:%d", fi.Size(), fi.ModTime().UnixNano())
+}
+
+// ours reports whether the file at path is still the one Yomi wrote (fp
+// is the fingerprint recorded then; "" never matches).
+func ours(path, fp string) bool { return fp != "" && fingerprint(path) == fp }
+
+// insertTx adds the row of a file Yomi wrote; fp is its fingerprint.
+func (w *Worker) insertTx(ctx context.Context, tx *sql.Tx, r record, fp string) (int64, error) {
+	res, err := tx.ExecContext(ctx, `INSERT INTO subtitles(file_id, kind, path, language, forced, written_by_yomi,
+		origin_id, opensubtitles_file_id, status, correction, score, checked_mtime, created_at, fingerprint)
+		VALUES(?, ?, ?, ?, 0, 1, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.fileID, r.kind, r.path, r.language, nullInt(r.originID), nullInt(r.osFileID), r.status, r.correction,
-		r.score, r.checked, w.now().Unix())
+		r.score, r.checked, w.now().Unix(), fp)
 	if err != nil {
 		return 0, err
 	}
 	return res.LastInsertId()
 }
 
-// pathOwner is the row that has path, if any.
-func (w *Worker) pathOwner(ctx context.Context, path string) (subs.Subtitle, bool, error) {
-	var s subs.Subtitle
-	var byYomi int
-	err := w.db.QueryRowContext(ctx, `SELECT id, file_id, kind, written_by_yomi FROM subtitles WHERE path = ?`, path).
-		Scan(&s.ID, &s.FileID, &s.Kind, &byYomi)
-	if errors.Is(err, sql.ErrNoRows) {
-		return s, false, nil
-	}
-	s.Path, s.WrittenByYomi = path, byYomi != 0
-	return s, err == nil, err
-}
-
-// deleteOwn deletes a row and, when Yomi wrote it, its file. A foreign
-// file is never touched.
-func (w *Worker) deleteOwn(ctx context.Context, s subs.Subtitle) error {
-	if _, err := w.db.ExecContext(ctx, `DELETE FROM subtitles WHERE id = ?`, s.ID); err != nil {
+// forgetTx deletes a row without listing its file as an orphan: the file
+// is left as it is (it is not Yomi's, or Yomi takes care of it itself).
+func forgetTx(ctx context.Context, tx *sql.Tx, id int64) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE subtitles SET written_by_yomi = 0 WHERE id = ?`, id); err != nil {
 		return err
 	}
-	if s.WrittenByYomi {
-		if err := os.Remove(s.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			w.log.Warn("removing a subtitle file failed", "path", s.Path, "err", err)
-		}
+	_, err := tx.ExecContext(ctx, `DELETE FROM subtitles WHERE id = ?`, id)
+	return err
+}
+
+// inTx runs f in a transaction on the writer.
+func (w *Worker) inTx(ctx context.Context, f func(tx *sql.Tx) error) error {
+	tx, err := w.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
 	}
-	return nil
+	defer tx.Rollback()
+	if err := f(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// owned is what deleting or replacing a row needs to know.
+type owned struct {
+	id, fileID int64
+	path, fp   string
+	byYomi     bool
+	kind       string
+}
+
+func (w *Worker) ownedBy(ctx context.Context, where string, arg any) ([]owned, error) {
+	rows, err := w.db.QueryContext(ctx, `SELECT id, file_id, path, fingerprint, written_by_yomi, kind FROM subtitles WHERE `+where, arg)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []owned
+	for rows.Next() {
+		var o owned
+		if err := rows.Scan(&o.id, &o.fileID, &o.path, &o.fp, &o.byYomi, &o.kind); err != nil {
+			return nil, err
+		}
+		out = append(out, o)
+	}
+	return out, rows.Err()
+}
+
+// deleteOwn deletes a row and, when Yomi wrote the file and it is unchanged
+// since, the file. A file that is not (or no longer) Yomi's is never
+// touched; its row is just forgotten.
+func (w *Worker) deleteOwn(ctx context.Context, id int64) error {
+	l, err := w.ownedBy(ctx, `id = ?`, id)
+	if err != nil || len(l) == 0 {
+		return err
+	}
+	o := l[0]
+	remove := o.byYomi && ours(o.path, o.fp)
+	if remove {
+		if err := os.Remove(o.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err // row kept: tried again later
+		}
+	} else if o.byYomi {
+		w.log.Info("a subtitle file Yomi wrote was changed by someone else; leaving it", "path", o.path)
+	}
+	return w.inTx(ctx, func(tx *sql.Tx) error { return forgetTx(ctx, tx, o.id) })
 }
 
 // deleteCopies deletes the corrected copies of a sidecar.
 func (w *Worker) deleteCopies(ctx context.Context, originID int64) error {
-	rows, err := w.db.QueryContext(ctx, `SELECT id, path, written_by_yomi FROM subtitles WHERE origin_id = ? AND kind = 'corrected'`, originID)
+	l, err := w.ownedBy(ctx, `kind = 'corrected' AND origin_id = ?`, originID)
 	if err != nil {
 		return err
 	}
-	var list []subs.Subtitle
-	for rows.Next() {
-		var s subs.Subtitle
-		var by int
-		if err := rows.Scan(&s.ID, &s.Path, &by); err != nil {
-			rows.Close()
-			return err
-		}
-		s.WrittenByYomi = by != 0
-		list = append(list, s)
-	}
-	rows.Close()
-	for _, s := range list {
-		if err := w.deleteOwn(ctx, s); err != nil {
+	for _, o := range l {
+		if err := w.deleteOwn(ctx, o.id); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// writeOwn writes data to path in Yomi's own folder (temporary file and
-// rename: a reader never sees half a file).
-func writeOwn(path string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*.srt")
+// writeTemp writes data to a temporary file in dir (a dot file: the
+// scanner skips it) and returns its path.
+func writeTemp(dir string, data []byte) (string, error) {
+	tmp, err := os.CreateTemp(dir, ".yomi-tmp-*.srt")
 	if err != nil {
-		return err
+		return "", err
 	}
-	defer os.Remove(tmp.Name()) // no-op after rename
 	_, err = tmp.Write(data)
 	if cerr := tmp.Close(); err == nil {
 		err = cerr
 	}
-	if err != nil {
-		return err
+	if err == nil {
+		err = os.Chmod(tmp.Name(), 0o644)
 	}
-	return os.Rename(tmp.Name(), path)
+	if err != nil {
+		os.Remove(tmp.Name())
+		return "", err
+	}
+	return tmp.Name(), nil
 }
 
-// writeNew creates path and writes data; it fails when path exists, so a
-// file Yomi did not write is never replaced.
-func writeNew(path string, data []byte) error {
+// placeNew writes data to path only when path does not exist, so a file
+// Yomi did not write is never replaced, and returns its fingerprint. The
+// data goes to a temporary file first and is hard-linked to its name
+// (nobody sees half a file); where hard links are not supported it is
+// created with O_EXCL and written in place.
+func placeNew(path string, data []byte) (string, error) {
+	tmp, err := writeTemp(filepath.Dir(path), data)
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(tmp)
+	fp := fingerprint(tmp)
+	err = os.Link(tmp, path)
+	if err == nil || errors.Is(err, os.ErrExist) {
+		return fp, err
+	}
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
-		return err
+		return "", err
 	}
 	_, err = f.Write(data)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
 	if err != nil {
-		os.Remove(path) // ours: created above
+		os.Remove(path) // created above: ours
+		return "", err
 	}
-	return err
+	return fingerprint(path), nil
 }
 
-// storeOwn records r at r.path (which must be in Yomi's folder) and writes
-// data there, replacing an earlier file of Yomi's at that path.
+// storeOwn writes data to r.path in Yomi's folder (temporary file and
+// rename), replacing an earlier file of Yomi's at that path, and records
+// it with its fingerprint.
 func (w *Worker) storeOwn(ctx context.Context, r record, data []byte) (int64, error) {
-	if old, ok, err := w.pathOwner(ctx, r.path); err != nil {
-		return 0, err
-	} else if ok {
-		if !old.WrittenByYomi {
-			return 0, fmt.Errorf("%s belongs to another subtitle", r.path)
-		}
-		if _, err := w.db.ExecContext(ctx, `DELETE FROM subtitles WHERE id = ?`, old.ID); err != nil {
-			return 0, err
-		}
-	}
-	id, err := w.insert(ctx, r)
+	l, err := w.ownedBy(ctx, `path = ?`, r.path)
 	if err != nil {
 		return 0, err
 	}
-	if err := writeOwn(r.path, data); err != nil {
-		w.db.ExecContext(ctx, `DELETE FROM subtitles WHERE id = ?`, id)
+	if len(l) > 0 && !l[0].byYomi {
+		return 0, fmt.Errorf("%s belongs to another subtitle", r.path)
+	}
+	if err := os.MkdirAll(filepath.Dir(r.path), 0o755); err != nil {
+		return 0, err
+	}
+	tmp, err := writeTemp(filepath.Dir(r.path), data)
+	if err != nil {
+		return 0, err
+	}
+	defer os.Remove(tmp)   // no-op after rename
+	fp := fingerprint(tmp) // a rename keeps size and mtime
+	if err := os.Rename(tmp, r.path); err != nil {
+		return 0, err
+	}
+	var id int64
+	err = w.inTx(ctx, func(tx *sql.Tx) error {
+		if len(l) > 0 {
+			if err := forgetTx(ctx, tx, l[0].id); err != nil { // its file was just replaced
+				return err
+			}
+		}
+		var err error
+		id, err = w.insertTx(ctx, tx, r, fp)
+		return err
+	})
+	if err != nil {
+		os.Remove(r.path) // ours, unrecorded
 		return 0, err
 	}
 	return id, nil
 }
 
 // storeDownload stores a downloaded subtitle: next to the video as
-// Name.<lang>.srt when that name is free (or Yomi's own) and the folder is
-// writable, else in Yomi's folder. The row is written before the file, so
-// the scanner never mistakes the file for a sidecar.
+// Name.<lang>.srt when that name is free (or Yomi's own, unchanged) and
+// the folder is writable, else in Yomi's folder.
 func (w *Worker) storeDownload(ctx context.Context, t target, r record, data []byte) (int64, error) {
 	video := t.file.Path
 	stem := strings.TrimSuffix(filepath.Base(video), filepath.Ext(video))
@@ -182,51 +254,63 @@ func (w *Worker) storeDownload(ctx context.Context, t target, r record, data []b
 	return w.storeOwn(ctx, r, data)
 }
 
+// tryNextToVideo writes the file first (under a temporary name, then
+// linked to its name only if that is free) and records it after: no row
+// ever points at a name Yomi has not written, so a crash in between
+// cannot make Yomi claim someone else's file later.
 func (w *Worker) tryNextToVideo(ctx context.Context, path string, r record, data []byte) (int64, bool) {
-	old, ok, err := w.pathOwner(ctx, path)
+	l, err := w.ownedBy(ctx, `path = ?`, path)
 	if err != nil {
 		return 0, false
 	}
-	if ok {
-		// Yomi's own file of this video may be replaced; anything else
-		// (a sidecar, another video's file) is left alone.
-		if !old.WrittenByYomi || old.FileID != r.fileID {
+	if len(l) > 0 {
+		// Yomi's own unchanged file of this video may be replaced; anything
+		// else (a sidecar, another video's file, a changed file) stays.
+		o := l[0]
+		if !o.byYomi || o.fileID != r.fileID || !ours(o.path, o.fp) {
 			return 0, false
 		}
-		if err := w.deleteOwn(ctx, old); err != nil {
+		if err := w.deleteOwn(ctx, o.id); err != nil {
 			return 0, false
 		}
+	}
+	fp, err := placeNew(path, data)
+	if err != nil {
+		return 0, false // read-only folder, or the name is taken (a file the scanner has not seen yet)
 	}
 	r.path = path
-	id, err := w.insert(ctx, r)
+	var id int64
+	err = w.inTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		id, err = w.insertTx(ctx, tx, r, fp)
+		return err
+	})
 	if err != nil {
-		return 0, false
-	}
-	if err := writeNew(path, data); err != nil {
-		// Exists (a file the scanner has not seen yet), read-only, ...
-		w.db.ExecContext(ctx, `DELETE FROM subtitles WHERE id = ?`, id)
-		return 0, false
+		// The scanner recorded the new file as a sidecar in between: it
+		// stays one (it gets checked like any sidecar).
+		w.log.Info("a downloaded subtitle was taken up as a sidecar", "path", path, "err", err)
+		return 0, true
 	}
 	return id, true
 }
 
 // sweepOrphans removes the files Yomi wrote whose record is gone (the
-// subtitle_orphans trigger lists them, also when the media file's record
-// was deleted). A path that has a record again (Yomi replaced its own
-// file, or the scanner found it) is left alone.
+// subtitle_orphans trigger lists them with their fingerprint, also when
+// the media file's record was deleted). A file that changed since Yomi
+// wrote it, or whose path has a record again, is left alone.
 func (w *Worker) sweepOrphans(ctx context.Context) error {
-	rows, err := w.db.QueryContext(ctx, `SELECT o.path, EXISTS (SELECT 1 FROM subtitles s WHERE s.path = o.path) FROM subtitle_orphans o`)
+	rows, err := w.db.QueryContext(ctx, `SELECT o.path, o.fingerprint, EXISTS (SELECT 1 FROM subtitles s WHERE s.path = o.path) FROM subtitle_orphans o`)
 	if err != nil {
 		return err
 	}
 	type orphan struct {
-		path string
-		used bool
+		path, fp string
+		used     bool
 	}
 	var list []orphan
 	for rows.Next() {
 		var o orphan
-		if err := rows.Scan(&o.path, &o.used); err != nil {
+		if err := rows.Scan(&o.path, &o.fp, &o.used); err != nil {
 			rows.Close()
 			return err
 		}
@@ -234,13 +318,49 @@ func (w *Worker) sweepOrphans(ctx context.Context) error {
 	}
 	rows.Close()
 	for _, o := range list {
-		if !o.used {
+		if !o.used && ours(o.path, o.fp) {
 			if err := os.Remove(o.path); err != nil && !errors.Is(err, os.ErrNotExist) {
 				w.log.Warn("removing a subtitle file failed", "path", o.path, "err", err)
 				continue // tried again later
 			}
 		}
 		if _, err := w.db.ExecContext(ctx, `DELETE FROM subtitle_orphans WHERE path = ?`, o.path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// verifyOwn looks at every file Yomi wrote: one that someone else replaced
+// is no longer Yomi's. A download becomes a sidecar that still has to be
+// checked; a corrected copy is forgotten (left on disk).
+func (w *Worker) verifyOwn(ctx context.Context) error {
+	l, err := w.ownedBy(ctx, `written_by_yomi = ?`, 1)
+	if err != nil {
+		return err
+	}
+	for _, o := range l {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		cur := fingerprint(o.path)
+		if o.fp == "" || cur == o.fp {
+			continue
+		}
+		if cur == "" { // gone: nothing to offer
+			if err := w.inTx(ctx, func(tx *sql.Tx) error { return forgetTx(ctx, tx, o.id) }); err != nil {
+				return err
+			}
+			continue
+		}
+		w.log.Info("a subtitle file Yomi wrote was replaced by someone else; treating it as a sidecar", "path", o.path)
+		if o.kind == "download" {
+			_, err = w.db.ExecContext(ctx, `UPDATE subtitles SET kind = 'sidecar', written_by_yomi = 0, fingerprint = '',
+				status = 'unchecked', correction = '', score = NULL, checked_mtime = 0, origin_id = NULL WHERE id = ?`, o.id)
+		} else {
+			err = w.inTx(ctx, func(tx *sql.Tx) error { return forgetTx(ctx, tx, o.id) })
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -254,22 +374,25 @@ func (w *Worker) cleanup(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	var orphans []subs.Subtitle
+	var orphans []int64
 	for rows.Next() {
-		var s subs.Subtitle
+		var id int64
+		var path string
 		var by int
-		if err := rows.Scan(&s.ID, &s.Path, &by); err != nil {
+		if err := rows.Scan(&id, &path, &by); err != nil {
 			rows.Close()
 			return err
 		}
-		s.WrittenByYomi = by != 0
-		orphans = append(orphans, s)
+		orphans = append(orphans, id)
 	}
 	rows.Close()
-	for _, s := range orphans {
-		if err := w.deleteOwn(ctx, s); err != nil {
+	for _, id := range orphans {
+		if err := w.deleteOwn(ctx, id); err != nil {
 			return err
 		}
+	}
+	if err := w.verifyOwn(ctx); err != nil {
+		return err
 	}
 	if err := w.sweepOrphans(ctx); err != nil {
 		return err
