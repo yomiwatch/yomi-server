@@ -45,6 +45,8 @@ type Catalog struct {
 	now func() time.Time
 	// ImageURL turns an image key into a URL ("" stays "").
 	ImageURL func(key string) string
+	// onNewEpisodeCandidate (tests) runs for every series newEpisodes loads.
+	onNewEpisodeCandidate func()
 }
 
 // New creates a Catalog. now is the clock (time.Now in production).

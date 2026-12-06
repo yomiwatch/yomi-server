@@ -381,3 +381,51 @@ func TestHomeEmptyRowsAreArrays(t *testing.T) {
 		}
 	}
 }
+
+// New episodes looks at a bounded number of series: it stops once the row
+// is full, and examines at most newEpisodeCandidates series.
+func TestHomeNewEpisodesBounded(t *testing.T) {
+	c, s := newSeed(t)
+	ctx := t.Context()
+	pid := s.profile("Anna")
+	loads := 0
+	c.onNewEpisodeCandidate = func() { loads++ }
+	var shows []int64
+	for i := range rowLimit + 5 { // caught up, then a new episode each
+		show, eps := s.series(fmt.Sprintf("Caught %d", i), 1)
+		s.progress(c, pid, eps[0], 2000, 2000)
+		shows = append(shows, show)
+	}
+	at := s.clock.Unix() + 30
+	for i, show := range shows {
+		s.addedAt(at+int64(i), s.episode(show, fmt.Sprintf("Caught %d", i), 2))
+	}
+	h, err := c.Home(ctx, pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(h.NewEpisodes) != rowLimit || loads != rowLimit {
+		t.Fatalf("newEpisodes %d, series loaded %d; want %d and %d", len(h.NewEpisodes), loads, rowLimit, rowLimit)
+	}
+	if h.NewEpisodes[0].SeriesID != shows[len(shows)-1] {
+		t.Fatalf("newest addition not first: %+v", h.NewEpisodes[0])
+	}
+
+	// Viewers behind in many series: candidates that never qualify.
+	c2, s2 := newSeed(t)
+	pid2 := s2.profile("Bob")
+	loads = 0
+	c2.onNewEpisodeCandidate = func() { loads++ }
+	for i := range newEpisodeCandidates + 5 {
+		show, eps := s2.series(fmt.Sprintf("Behind %d", i), 2)
+		s2.progress(c2, pid2, eps[0], 2000, 2000)
+		s2.addedAt(s2.clock.Unix()+30, s2.episode(show, fmt.Sprintf("Behind %d", i), 3))
+	}
+	h, err = c2.Home(ctx, pid2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(h.NewEpisodes) != 0 || loads != newEpisodeCandidates {
+		t.Fatalf("newEpisodes %d, series loaded %d; want 0 and %d", len(h.NewEpisodes), loads, newEpisodeCandidates)
+	}
+}
