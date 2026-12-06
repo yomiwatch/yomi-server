@@ -341,7 +341,13 @@ func (s *Scanner) addFile(ctx context.Context, lib int64, libKind string, f foun
 
 	var itemID int64
 	if pl.kind == "movie" {
-		itemID, err = insertItem(ctx, tx, "movie", nil, lib, pl.title, nullInt(pl.year), nil, nil, statusFor(pl.baseStatus, problem), now)
+		if pl.baseStatus == "ok" {
+			// A version of a movie that already has a file in this folder.
+			itemID, err = findMovieInDir(ctx, tx, lib, pl, filepath.Dir(f.path))
+		}
+		if err == nil && itemID == 0 {
+			itemID, err = insertItem(ctx, tx, "movie", nil, lib, pl.title, nullInt(pl.year), nil, nil, statusFor(pl.baseStatus, problem), now)
+		}
 	} else {
 		itemID, err = s.episodeItem(ctx, tx, lib, pl, problem, now)
 	}
@@ -356,6 +362,28 @@ func (s *Scanner) addFile(ctx context.Context, lib int64, libKind string, f foun
 		return err
 	}
 	return tx.Commit()
+}
+
+// findMovieInDir returns the movie of the library with the same title and
+// year (NULL-safe) that already has a file in dir, or 0.
+func findMovieInDir(ctx context.Context, tx *sql.Tx, lib int64, pl placement, dir string) (int64, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT i.id, f.path FROM items i JOIN files f ON f.item_id = i.id
+		WHERE i.library_id = ? AND i.kind = 'movie' AND i.title = ? AND i.year IS ? ORDER BY i.id`, lib, pl.title, nullInt(pl.year))
+	if err != nil {
+		return 0, fmt.Errorf("find movie: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var p string
+		if err := rows.Scan(&id, &p); err != nil {
+			return 0, err
+		}
+		if filepath.Dir(p) == dir {
+			return id, nil
+		}
+	}
+	return 0, rows.Err()
 }
 
 func (s *Scanner) episodeItem(ctx context.Context, tx *sql.Tx, lib int64, pl placement, problem string, now int64) (int64, error) {
