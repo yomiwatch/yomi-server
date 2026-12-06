@@ -4,6 +4,10 @@
 // another language, so only timing and signals that survive translation
 // (digits, names, ?/!, music marks, italics) are compared. Pure code on cue
 // lists; no I/O besides the reader and writer handed in.
+//
+// Limits: offsets, jumps and extra or missing scenes beyond ±120 s are not
+// synced; such a subtitle is rejected (ErrNoMatch). Subtitles with fewer than
+// 150 cues are not checked (ErrSubtitleTooSparse).
 package subsync
 
 import (

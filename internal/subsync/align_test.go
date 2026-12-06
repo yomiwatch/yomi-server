@@ -245,12 +245,19 @@ func TestAlignPartlyWrong(t *testing.T) {
 // near chance, not just below a raw overlap threshold.
 func TestAlignOtherTitleSameRhythm(t *testing.T) {
 	for seed := range uint64(8) {
-		for _, d := range []float64{22 * 60, 3 * 60} {
+		for _, d := range []float64{22 * 60, 450, 3 * 60} {
 			ref := genDense(500+seed, d)
 			sub := release(translateCues(700+seed, genDense(600+seed, d), cleanTrans), 1, 0)
 			res, err := Align(ref, sub, Options{})
-			if !errors.Is(err, ErrNoMatch) {
-				t.Errorf("dense %vs, seed %d: err = %v (score %.3f, %d cues)", d, seed, err, res.Score, len(sub))
+			wantErr := ErrNoMatch
+			if len(sub) < minSubCues {
+				wantErr = ErrSubtitleTooSparse
+			}
+			if d == 450 && (len(sub) < minSubCues || len(sub) > 200) {
+				t.Fatalf("%vs clip has %d cues; meant to sit just above %d", d, len(sub), minSubCues)
+			}
+			if !errors.Is(err, wantErr) {
+				t.Errorf("dense %vs, seed %d: err = %v, want %v (score %.3f, %d cues)", d, seed, err, wantErr, res.Score, len(sub))
 			}
 			t.Logf("dense other title %4.0fs: score %.3f", d, res.Score)
 		}
@@ -261,9 +268,33 @@ func TestAlignDenseCorrect(t *testing.T) {
 	ref := genDense(130, 22*60)
 	gs := translateCues(131, ref, cleanTrans)
 	check(t, ref, gs, 1, 1.5, want{1, []float64{1.5}})
+	ref = genDense(134, 22*60)
+	gs = translateCues(135, ref, cleanTrans)
+	check(t, ref, gs, 24/ntsc, -0.5, want{24 / ntsc, []float64{-0.5}})
+	// A short clip is too few cues for a reliable check: unchecked, not guessed.
 	ref = genDense(132, 3*60)
-	gs = translateCues(133, ref, cleanTrans)
-	check(t, ref, gs, 25/ntsc, -0.5, want{25 / ntsc, []float64{-0.5}})
+	sub := release(translateCues(133, ref, cleanTrans), 25/ntsc, -0.5)
+	if _, err := Align(ref, sub, Options{}); !errors.Is(err, ErrSubtitleTooSparse) {
+		t.Errorf("3-min clip: %v", err)
+	}
+}
+
+func TestSnapRatio(t *testing.T) {
+	cases := []struct {
+		fitted, tmax, want float64
+	}{
+		{25/ntsc + 1e-5, 7200, 25 / ntsc},    // film: snaps
+		{1 - 2e-5, 7200, 1},                  // film: snaps to 1
+		{24/ntsc - 2e-5, 22 * 60, 24 / ntsc}, // episode, 24/23.976
+		{1.0009, 200, 24 / ntsc},             // short clip: the nearest, not the first within reach
+		{1.0005, 200, 1.0005},                // halfway between 1 and 24/23.976: ambiguous, keep
+		{1.0004, 7200, 1.0004},               // film: 2.9 s from 1 at the end, no snap
+	}
+	for _, c := range cases {
+		if got := snapRatio(c.fitted, c.tmax); math.Abs(got-c.want) > 1e-9 {
+			t.Errorf("snapRatio(%.6f, %v) = %.6f, want %.6f", c.fitted, c.tmax, got, c.want)
+		}
+	}
 }
 
 // A translation retimed to other reading-speed rules: starts and ends move

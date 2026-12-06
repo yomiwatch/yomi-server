@@ -17,9 +17,10 @@ var (
 	// fewer than 0.3× the subtitle's, like a forced track) to check against.
 	// Treat the subtitle as unchecked rather than wrong.
 	ErrReferenceTooSparse = errors.New("subsync: reference has too few cues")
-	// ErrSubtitleTooSparse: the subtitle has too few cues (fewer than 30, or
-	// fewer than 0.3× the reference's) for a reliable check: a match by
-	// chance would be likely. Treat it as unchecked.
+	// ErrSubtitleTooSparse: the subtitle has too few cues (fewer than 150,
+	// as in short clips and forced tracks, or fewer than 0.3× the
+	// reference's) for a reliable check: a match by chance would be likely.
+	// Treat it as unchecked.
 	ErrSubtitleTooSparse = errors.New("subsync: subtitle has too few cues")
 )
 
@@ -96,7 +97,8 @@ const ntsc = 24000.0 / 1001
 var ratios = []float64{1, 25 / ntsc, ntsc / 25, 24 / ntsc, ntsc / 24, 25.0 / 24, 24.0 / 25}
 
 const (
-	minCues         = 30          // fewer cues: a chance match is too likely
+	minCues         = 30          // reference cues needed; also the smallest score window
+	minSubCues      = 150         // subtitle cues needed: below, a chance match is too likely (short clips)
 	minCueShare     = 0.3         // each side needs this share of the other's cues
 	maxCueLen       = 60.0        // s, longer cues are malformed and ignored
 	maxTime         = 12 * 3600.0 // s, cues starting later are malformed
@@ -305,7 +307,8 @@ type window struct{ x, off, q float64 }
 // ErrReferenceTooSparse or ErrSubtitleTooSparse when a side has too few
 // cues to tell a match from chance, and ErrNoMatch (with the best attempt)
 // when Score is below MinScore, WorstWindow below MinWindowScore, or Score
-// not significant for the number of cues (Score·√cues < 4).
+// not significant for the number of cues (Score·√cues < 4). Offsets and
+// jumps beyond ±120 s are not synced: such a subtitle is rejected.
 func Align(ref, sub []Cue, o Options) (Result, error) {
 	res, _, err := align(ref, sub, o)
 	return res, err
@@ -326,7 +329,7 @@ func align(ref, subIn []Cue, o Options) (Result, []bool, error) {
 	switch {
 	case len(rx.cues) < minCues || float64(len(rx.cues)) < minCueShare*float64(n):
 		return Result{}, nil, ErrReferenceTooSparse
-	case n < minCues || float64(n) < minCueShare*float64(len(rx.cues)):
+	case n < minSubCues || float64(n) < minCueShare*float64(len(rx.cues)):
 		return Result{}, nil, ErrSubtitleTooSparse
 	}
 	ts := make([]iv, n) // subtitle times, seconds
@@ -433,24 +436,22 @@ func align(ref, subIn []Cue, o Options) (Result, []bool, error) {
 		alpha = a
 	}
 	ratio := r0 * (1 + alpha)
-	// Snap to a known ratio when that changes the end by less than snapTol.
+	// Snap to the nearest known ratio when that is unambiguous; then refit
+	// the offsets with it.
 	tmax := ts[n-1].e
-	for _, rs := range ratios {
-		if math.Abs(rs-ratio)*tmax < snapTol {
-			ratio = rs
-			for g := range bs {
-				var sw, sum float64
-				for i := range ax {
-					if ag[i] == g && fw[i] > 0 {
-						sw += fw[i]
-						sum += fw[i] * (ay[i] - rs*ax[i]/r0)
-					}
-				}
-				if sw > 0 {
-					bs[g] = sum / sw
+	if rs := snapRatio(ratio, tmax); rs != ratio {
+		ratio = rs
+		for g := range bs {
+			var sw, sum float64
+			for i := range ax {
+				if ag[i] == g && fw[i] > 0 {
+					sw += fw[i]
+					sum += fw[i] * (ay[i] - rs*ax[i]/r0)
 				}
 			}
-			break
+			if sw > 0 {
+				bs[g] = sum / sw
+			}
 		}
 	}
 
@@ -492,6 +493,29 @@ func align(ref, subIn []Cue, o Options) (Result, []bool, error) {
 		return res, keepIn, ErrNoMatch
 	}
 	return res, keepIn, nil
+}
+
+// snapRatio returns the known ratio nearest the fitted one if using it moves
+// the subtitle's end (at tmax seconds) by less than snapTol and by less than
+// a quarter of the distance to the next known ratio there; else the fitted
+// ratio. On short clips neighbouring ratios are too close to tell apart.
+func snapRatio(fitted, tmax float64) float64 {
+	best := -1
+	for i, r := range ratios {
+		if best < 0 || math.Abs(r-fitted) < math.Abs(ratios[best]-fitted) {
+			best = i
+		}
+	}
+	gap := math.Inf(1)
+	for i, r := range ratios {
+		if i != best {
+			gap = math.Min(gap, math.Abs(r-ratios[best]))
+		}
+	}
+	if d := math.Abs(ratios[best]-fitted) * tmax; d < snapTol && d < gap*tmax/4 {
+		return ratios[best]
+	}
+	return fitted
 }
 
 // sane rejects malformed cues (hours long, or starting days in), which would
