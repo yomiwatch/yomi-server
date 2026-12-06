@@ -430,6 +430,7 @@
   "events.subtitlesStopped.unavailable": "OpenSubtitles could not be reached",
   "events.subtitlesStopped.unauthorized": "OpenSubtitles refused the key or login",
   "events.subtitlesStopped.storage": "a subtitle could not be saved",
+  "events.subtitlesStopped.time": "time limit reached; the next run continues",
   "events.unknown": "Event: {kind}",
   "events.someLibrary": "a library",
   "events.libraryWithFolder": "{kind} ({folder})",

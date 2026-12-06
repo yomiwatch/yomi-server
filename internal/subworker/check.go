@@ -72,14 +72,17 @@ func (r *runState) reference(ctx context.Context, f catalog.File) ([]cue, error)
 	return cues, err
 }
 
-// checkSidecars checks each sidecar of the played file in a wanted
-// language once per file version (status unchecked and never checked):
-// in sync, corrected (copy in Yomi's folder), out of sync, or unchecked
-// without a reference. It reports whether anything changed.
-func (w *Worker) checkSidecars(ctx context.Context, r *runState, t target, langs []string) bool {
+// checkSubs checks each sidecar of the played file in a wanted language
+// once per file version (status unchecked and never checked): in sync,
+// corrected (copy in Yomi's folder), out of sync, or unchecked without a
+// reference. A download not checked yet (its video was replaced, or the
+// reference could not be read) is aligned again too, without using the
+// quota. It reports whether anything changed.
+func (w *Worker) checkSubs(ctx context.Context, r *runState, t target, langs []string) bool {
 	changed := false
 	for _, s := range t.subs {
-		if s.Kind != "sidecar" || s.Forced || s.Status != "unchecked" || s.CheckedMtime != 0 || !slices.Contains(langs, s.Language) {
+		if (s.Kind != "sidecar" && s.Kind != "download") || s.Forced || s.Status != "unchecked" || s.CheckedMtime != 0 ||
+			!slices.Contains(langs, s.Language) || (s.Kind == "download" && !s.WrittenByYomi) {
 			continue
 		}
 		if ctx.Err() != nil {
@@ -87,7 +90,7 @@ func (w *Worker) checkSidecars(ctx context.Context, r *runState, t target, langs
 		}
 		fi, err := os.Stat(s.Path)
 		if err != nil {
-			continue // gone: the next scan removes it
+			continue // gone: the next scan (or cleanup) removes it
 		}
 		mtime := fi.ModTime().Unix()
 		j := r.jobs[jobKey{t.file.ID, s.Language}]
@@ -116,7 +119,7 @@ func (w *Worker) checkSidecars(ctx context.Context, r *runState, t target, langs
 		} else {
 			raw, err := os.ReadFile(s.Path)
 			if err != nil {
-				w.log.Warn("subtitle check: reading a sidecar failed", "path", s.Path, "err", err)
+				w.log.Warn("subtitle check: reading a subtitle failed", "path", s.Path, "err", err)
 				continue
 			}
 			cues, err := parseCues(subs.ToUTF8(raw), formatOf(s.Path))
@@ -125,7 +128,13 @@ func (w *Worker) checkSidecars(ctx context.Context, r *runState, t target, langs
 			}
 			o = w.sync.sync(ref, cues)
 		}
-		if err := w.applyCheck(ctx, t, s, o, mtime); err != nil {
+		apply := w.applyCheck
+		if s.Kind == "download" {
+			apply = func(ctx context.Context, t target, s subs.Subtitle, o outcome, _ int64) error {
+				return w.applyDownloadCheck(ctx, r, t, s, o)
+			}
+		}
+		if err := apply(ctx, t, s, o, mtime); err != nil {
 			w.log.Warn("subtitle check failed", "file", t.file.ID, "subtitle", s.ID, "err", err)
 			continue
 		}
@@ -139,6 +148,50 @@ func (w *Worker) checkSidecars(ctx context.Context, r *runState, t target, langs
 		}
 	}
 	return changed
+}
+
+// applyDownloadCheck records the outcome of aligning a download (a file
+// Yomi wrote) again: in sync as it is, rewritten corrected, or ruled out
+// (deleted, its candidate not tried again, the next one fetched now). One
+// the check cannot judge stays unchecked.
+func (w *Worker) applyDownloadCheck(ctx context.Context, r *runState, t target, s subs.Subtitle, o outcome) error {
+	now := w.now().Unix()
+	switch o.kind {
+	case corrected:
+		rec := record{kind: "download", language: s.Language, status: "in_sync", correction: o.correction,
+			score: &o.score, checked: now}
+		if s.OpenSubtitlesFileID != nil {
+			rec.osFileID = *s.OpenSubtitlesFileID
+		}
+		if err := w.deleteOwn(ctx, s.ID); err != nil {
+			return err
+		}
+		_, err := w.storeDownload(ctx, t, rec, srtBytes(o.cues))
+		return err
+	case noMatch:
+		k := jobKey{t.file.ID, s.Language}
+		j := r.jobs[k]
+		if j == nil {
+			j = &job{fileID: t.file.ID, language: s.Language}
+			r.jobs[k] = j
+		}
+		if s.OpenSubtitlesFileID != nil {
+			j.reject(*s.OpenSubtitlesFileID)
+		}
+		j.result, j.nextTry = "no_match", 0
+		if err := w.saveJob(ctx, j); err != nil {
+			return err
+		}
+		return w.deleteOwn(ctx, s.ID)
+	}
+	var score *float64
+	status := "unchecked"
+	if o.kind == inSync {
+		status, score = "in_sync", &o.score
+	}
+	_, err := w.db.ExecContext(ctx, `UPDATE subtitles SET status = ?, correction = ?, score = ?, checked_mtime = ?
+		WHERE id = ? AND status = 'unchecked'`, status, o.correction, score, now, s.ID)
+	return err
 }
 
 // applyCheck records the outcome of checking sidecar s. The sidecar itself

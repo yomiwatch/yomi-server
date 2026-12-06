@@ -419,19 +419,6 @@ func TestReferencePreference(t *testing.T) {
 	}
 }
 
-func TestReferenceFailureRetriesLater(t *testing.T) {
-	e := newEnv(t)
-	_, f, _ := e.movie("Dune", 1, probeRef, 1)
-	e.extErr = errors.New("ffmpeg failed")
-	e.run()
-	if j := e.job(f, "nl"); j == nil || j.result != "reference_failed" || j.nextTry != e.now.Add(retryLater).Unix() {
-		t.Errorf("job %+v", j)
-	}
-	if len(e.client.searched()) != 0 {
-		t.Error("searched without a reference")
-	}
-}
-
 func TestEpisodesSearchBySeries(t *testing.T) {
 	e := newEnv(t)
 	r := e.exec(`INSERT INTO items(kind, library_id, title, tmdb_id) VALUES('series', ?, 'Show', 900)`, e.lib)
@@ -1069,5 +1056,212 @@ func TestLinkFailureCountsTheQuota(t *testing.T) {
 	e.run()
 	if d := one(t, e.subsOf(f), "download"); *d.OpenSubtitlesFileID != 1 {
 		t.Errorf("stored %+v", d)
+	}
+}
+
+// A download the check cannot judge (too few cues, an alignment error) is
+// kept as unchecked, not ruled out; a later candidate that aligns wins.
+func TestUnjudgedDownloadIsAFallback(t *testing.T) {
+	e := newEnv(t)
+	_, fA, _ := e.movie("A", 1, probeRef, 2)
+	_, fB, _ := e.movie("B", 2, probeRef, 1)
+	e.client.byHash["h:A.mkv"] = []opensubtitles.Candidate{cand(1, "nl"), cand(2, "nl")}
+	e.client.files[1] = srt("SPARSE", 30)
+	e.client.files[2] = srt("SYNC", 30)
+	e.client.byHash["h:B.mkv"] = []opensubtitles.Candidate{cand(3, "nl"), cand(4, "nl")}
+	e.client.files[3] = srt("SPARSE", 30)
+	e.client.files[4] = srt("WRONG", 30)
+	st := e.run()
+	if st.Found != 2 {
+		t.Fatalf("stats %+v", st)
+	}
+	if d := one(t, e.subsOf(fA), "download"); *d.OpenSubtitlesFileID != 2 || d.Status != "in_sync" {
+		t.Errorf("A stored %+v", d)
+	}
+	if j := e.job(fA, "nl"); slices.Contains(j.rejected, 1) {
+		t.Errorf("A job %+v", j)
+	}
+	if d := one(t, e.subsOf(fB), "download"); *d.OpenSubtitlesFileID != 3 || d.Status != "unchecked" || d.Score != nil {
+		t.Errorf("B stored %+v", d)
+	}
+	if j := e.job(fB, "nl"); slices.Contains(j.rejected, 3) || !slices.Contains(j.rejected, 4) || j.result != "found" {
+		t.Errorf("B job %+v", j)
+	}
+}
+
+// An unjudged download is kept when the run stops before a better one.
+func TestFallbackKeptWhenTheRunStops(t *testing.T) {
+	e := newEnv(t)
+	_, f, _ := e.movie("A", 1, probeRef, 1)
+	e.client.byHash["h:A.mkv"] = []opensubtitles.Candidate{cand(1, "nl"), cand(2, "nl")}
+	e.client.files[1] = srt("SPARSE", 30)
+	e.client.linkErr = map[int64]error{2: opensubtitles.ErrUnavailable}
+	if st := e.run(); st.Stopped != stopUnavailable {
+		t.Fatalf("stats %+v", st)
+	}
+	if d := one(t, e.subsOf(f), "download"); *d.OpenSubtitlesFileID != 1 || d.Status != "unchecked" {
+		t.Errorf("stored %+v", d)
+	}
+}
+
+// A big first run checks the sidecars of each title in turn, so what the
+// admin asks for meanwhile is served before the remaining titles.
+func TestAskedForItemServedBeforeTheRemainingSidecarChecks(t *testing.T) {
+	e := newEnv(t)
+	var asked int64
+	for i, name := range []string{"A", "B", "C"} {
+		item, f, p := e.movie(name, int64(i+1), probeRef, int64(10-i))
+		data := []byte(strings.ReplaceAll(string(srt("SYNC", 30)), "line", name))
+		e.sidecar(f, filepath.Join(filepath.Dir(p), name+".nl.srt"), "nl", false, data)
+		asked = item
+	}
+	e.syncer.onSync = func() { e.w.queue([]int64{asked}) } // while A is checked
+	e.run()
+	var order []string
+	for _, s := range e.syncer.texts {
+		order = append(order, strings.Fields(s)[1])
+	}
+	if want := []string{"A", "C", "B"}; !reflect.DeepEqual(order, want) {
+		t.Errorf("checked %v, want %v", order, want)
+	}
+}
+
+// The reference is only extracted when there is something to align.
+func TestNoReferenceExtractionWithoutCandidates(t *testing.T) {
+	e := newEnv(t)
+	_, f, _ := e.movie("Dune", 1, probeRef, 1)
+	st := e.run()
+	if e.extracts != 0 || st.NotFound != 1 {
+		t.Fatalf("extracts %d stats %+v", e.extracts, st)
+	}
+	if j := e.job(f, "nl"); j.result != "not_found" {
+		t.Errorf("job %+v", j)
+	}
+}
+
+// A reference that fails after a download: the download is kept unchecked
+// and checked once the reference can be read.
+func TestReferenceFailureAfterADownload(t *testing.T) {
+	e := newEnv(t)
+	_, f, _ := e.movie("Dune", 1, probeRef, 1)
+	e.client.byHash["h:Dune.mkv"] = []opensubtitles.Candidate{cand(1, "nl")}
+	e.client.files[1] = srt("SYNC", 30)
+	e.extErr = errors.New("ffmpeg failed")
+	e.run()
+	if d := one(t, e.subsOf(f), "download"); d.Status != "unchecked" || d.CheckedMtime != 0 {
+		t.Fatalf("stored %+v", d)
+	}
+	if j := e.job(f, "nl"); j.result != "reference_failed" || j.nextTry != e.now.Add(retryLater).Unix() {
+		t.Fatalf("job %+v", j)
+	}
+	e.extErr = nil
+	e.now = e.now.Add(25 * time.Hour)
+	e.run()
+	if d := one(t, e.subsOf(f), "download"); d.Status != "in_sync" || d.CheckedMtime == 0 {
+		t.Errorf("after the back-off %+v", d)
+	}
+	if n := len(e.client.downloaded()); n != 1 {
+		t.Errorf("downloaded %d times", n)
+	}
+}
+
+// replaceVideo does what the scanner does when the video at the same path
+// changes.
+func (e *env) replaceVideo(fileID int64) {
+	e.t.Helper()
+	tx, err := e.db.Begin()
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	if err := subs.VideoReplaced(e.ctx, tx, fileID); err != nil {
+		e.t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// After the video is replaced, a download is aligned again against the
+// new reference, without using the quota.
+func TestDownloadRecheckedAfterTheVideoChanged(t *testing.T) {
+	e := newEnv(t)
+	_, f, d := e.downloaded("Dune")
+	extracts := e.extracts
+	e.replaceVideo(f)
+	e.w.cfg.Extract = func(ctx context.Context, fileID int64, path string, index int) ([]byte, error) {
+		e.extracts++
+		return []byte("WEBVTT\n\n" + strings.ReplaceAll(string(srt("REF", 30)), ",", ".")), nil
+	}
+	st := e.run()
+	if st.Checked != 1 || e.extracts != extracts+1 || len(e.client.downloaded()) != 1 {
+		t.Fatalf("stats %+v extracts %d downloads %v", st, e.extracts, e.client.downloaded())
+	}
+	if n := one(t, e.subsOf(f), "download"); n.ID != d.ID || n.Status != "in_sync" || n.CheckedMtime == 0 {
+		t.Errorf("record %+v", n)
+	}
+	// Checked once.
+	calls := e.syncer.calls
+	e.run()
+	if e.syncer.calls != calls {
+		t.Error("checked again")
+	}
+}
+
+// A download that does not fit the new video is ruled out and the next
+// candidate is fetched in the same run; one that now needs a correction is
+// rewritten corrected.
+func TestDownloadThatNoLongerFitsIsReplaced(t *testing.T) {
+	e := newEnv(t)
+	_, f, d := e.downloaded("Dune")
+	osID := *d.OpenSubtitlesFileID
+	e.client.byHash["h:Dune.mkv"] = append(e.client.byHash["h:Dune.mkv"], cand(500, "nl"))
+	e.client.files[500] = srt("SHIFT", 30)
+	e.replaceVideo(f)
+	e.syncer.override = func(sub []cue) (outcome, bool) {
+		if strings.HasPrefix(sub[0].Text, "SYNC") {
+			return outcome{kind: noMatch, score: 0.1}, true
+		}
+		return outcome{}, false
+	}
+	st := e.run()
+	if st.Found != 1 || st.OutOfSync != 1 {
+		t.Fatalf("stats %+v", st)
+	}
+	n := one(t, e.subsOf(f), "download")
+	if *n.OpenSubtitlesFileID != 500 || n.Status != "in_sync" || n.Path != d.Path {
+		t.Errorf("record %+v", n)
+	}
+	if j := e.job(f, "nl"); !slices.Contains(j.rejected, osID) {
+		t.Errorf("job %+v", j)
+	}
+
+	// Replaced again; now it needs a correction: rewritten in place.
+	e.replaceVideo(f)
+	e.syncer.override = nil
+	e.run()
+	c := one(t, e.subsOf(f), "download")
+	b, _ := os.ReadFile(c.Path)
+	if *c.OpenSubtitlesFileID != 500 || c.Status != "in_sync" || !strings.Contains(string(b), "00:00:02,000 --> 00:00:02,500") {
+		t.Errorf("record %+v file %q", c, b)
+	}
+	if n := e.orphans(); n != 0 {
+		t.Errorf("%d orphans", n)
+	}
+}
+
+// A run stops when its time budget is used up; the next run continues.
+func TestRunTimeBudget(t *testing.T) {
+	e := newEnv(t)
+	e.w.cfg.RunBudget = time.Minute
+	e.movie("A", 1, probeRef, 2)
+	e.movie("B", 2, probeRef, 1)
+	e.client.onSearch = func() { e.now = e.now.Add(2 * time.Minute) }
+	st := e.run()
+	if st.Stopped != stopTime || len(e.client.searched()) != 2 { // hash and TMDB of A
+		t.Fatalf("stats %+v searches %+v", st, e.client.searched())
+	}
+	e.run()
+	if s := e.client.searched(); len(s) != 4 || s[2].hash != "h:B.mkv" {
+		t.Errorf("searches %+v", s)
 	}
 }

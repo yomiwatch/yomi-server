@@ -272,6 +272,8 @@ func run(cfg config.Config, log *slog.Logger) error {
 		UserAgent:        "Yomi v" + version,
 		MetadataLanguage: func(context.Context) string { return api.MetadataLanguage() },
 		Events:           eventLog, Logger: log,
+		// A big library's first run goes on at the next run time.
+		RunBudget: 2 * time.Hour,
 	})
 
 	api = httpapi.New(httpapi.Config{

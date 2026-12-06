@@ -52,6 +52,9 @@ type Config struct {
 	Now              func() time.Time
 	Location         *time.Location                    // of the run times; nil: time.Local
 	Hash             func(path string) (string, error) // nil: opensubtitles.MovieHash
+	// RunBudget ends a scheduled run after this long (between two titles);
+	// the next run goes on where it stopped. 0: no limit.
+	RunBudget time.Duration
 }
 
 // Worker runs subtitle runs, one at a time.

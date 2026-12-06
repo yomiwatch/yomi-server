@@ -29,16 +29,17 @@ const (
 	stopUnavailable  = "unavailable"
 	stopUnauthorized = "unauthorized"
 	stopStorage      = "storage"
+	stopTime         = "time" // the run's time budget (Config.RunBudget) is used up
 )
 
 // Stats are the counts of one run (the subtitles_run event).
 type Stats struct {
 	Found     int    `json:"found"`     // subtitles downloaded and stored
 	NotFound  int    `json:"notFound"`  // file/language pairs that got nothing usable
-	Checked   int    `json:"checked"`   // sidecars checked
+	Checked   int    `json:"checked"`   // sidecars (and downloads of a replaced video) checked
 	Corrected int    `json:"corrected"` // of which a corrected copy was made
 	OutOfSync int    `json:"outOfSync"` // of which could not be fixed
-	Stopped   string `json:"stopped"`   // "", quota, unavailable, unauthorized, storage
+	Stopped   string `json:"stopped"`   // "", quota, unavailable, unauthorized, storage, time
 }
 
 type refResult struct {
@@ -116,22 +117,17 @@ func (w *Worker) run(ctx context.Context, scope []int64) (Stats, error) {
 	}
 	r.jobs, r.scoped = jobs, scope != nil
 	defer r.logReferenceFailures()
-	// Sidecars first: a checked sidecar decides whether a download is needed.
-	for i := range ts {
+	start := w.now()
+	served := map[int64]bool{} // items an asked-for run took care of meanwhile
+	// One title at a time: its subtitles are checked (a checked sidecar
+	// decides whether a download is needed), then the missing languages
+	// are fetched. On a big first run what the admin asks for meanwhile
+	// goes first, between two titles.
+	for i, t := range ts {
 		if ctx.Err() != nil {
 			return r.stats, ctx.Err()
 		}
-		if w.checkSidecars(ctx, r, ts[i], langs) {
-			if ts[i].subs, err = w.store.ForFile(ctx, ts[i].file.ID); err != nil {
-				return r.stats, err
-			}
-		}
-	}
-	now := w.now().Unix()
-	served := map[int64]bool{} // items an asked-for run took care of meanwhile
-	for _, t := range ts {
 		if scope == nil {
-			// The admin asked for these meanwhile: they go first.
 			if items := w.takePendingItems(); len(items) > 0 {
 				st, err := w.run(ctx, items)
 				r.stats.add(st)
@@ -145,7 +141,17 @@ func (w *Worker) run(ctx context.Context, scope []int64) (Stats, error) {
 			if served[t.itemID] {
 				continue
 			}
+			if b := w.cfg.RunBudget; b > 0 && i > 0 && w.now().Sub(start) >= b {
+				r.stats.Stopped = stopTime
+				return r.stats, nil
+			}
 		}
+		if w.checkSubs(ctx, r, t, langs) {
+			if t.subs, err = w.store.ForFile(ctx, t.file.ID); err != nil {
+				return r.stats, err
+			}
+		}
+		now := w.now().Unix()
 		for _, lang := range langs {
 			if covered(t, lang) {
 				continue
@@ -261,15 +267,11 @@ func candLang(l string) string {
 // and login trouble stop the run (errStop) without a back-off; a file and
 // language that got nothing usable is searched again after backOff.
 func (w *Worker) fetch(ctx context.Context, r *runState, t target, lang string, j *job) error {
-	ref, refErr := r.reference(ctx, t.file)
-	if ctx.Err() != nil {
-		return errStop{stopUnavailable, ctx.Err()}
-	}
-	if refErr != nil {
-		r.referenceFailed(t.file.ID, refErr)
-		j.result, j.lastTry, j.nextTry = "reference_failed", w.now().Unix(), w.now().Add(retryLater).Unix()
-		return w.saveJob(ctx, j)
-	}
+	// The reference is read once there is something to align (the first
+	// usable download), not for titles OpenSubtitles has nothing for.
+	var ref []cue
+	var refErr error
+	refRead := false
 	downloads, tried := 0, false
 	seen := map[int64]bool{}
 	finish := func(result string, next time.Duration) error {
@@ -283,8 +285,38 @@ func (w *Worker) fetch(ctx context.Context, r *runState, t target, lang string, 
 		}
 		return w.saveJob(ctx, j)
 	}
+	// pending is a download to store; fallback the first one the check
+	// could not judge.
+	type pending struct {
+		rec  record
+		data []byte
+	}
+	var fallback *pending
+	keep := func(p pending) error {
+		// Not cancelled halfway: the download is paid for.
+		if _, err := w.storeDownload(context.WithoutCancel(ctx), t, p.rec, p.data); err != nil {
+			w.log.Warn("storing a subtitle failed", "file", t.file.ID, "err", err)
+			j.result, j.lastTry, j.nextTry = "write_failed", w.now().Unix(), w.now().Add(retryLater).Unix()
+			if serr := w.saveJob(context.WithoutCancel(ctx), j); serr != nil {
+				w.log.Warn("saving a subtitle job failed", "err", serr)
+			}
+			return errStop{stopStorage, err}
+		}
+		r.stats.Found++
+		if refErr != nil { // kept unchecked; checked once the reference reads
+			j.result, j.lastTry, j.nextTry = "reference_failed", w.now().Unix(), w.now().Add(retryLater).Unix()
+			return w.saveJob(ctx, j)
+		}
+		return finish("found", 0)
+	}
 	stop := func(err error) error {
 		reason, _ := stopFor(err)
+		if fallback != nil { // already downloaded: kept before stopping
+			if kerr := keep(*fallback); kerr != nil {
+				return kerr
+			}
+			return errStop{reason, err}
+		}
 		j.lastTry = w.now().Unix()
 		if reason == stopQuota {
 			j.result = "waiting_for_quota"
@@ -348,11 +380,30 @@ func (w *Worker) fetch(ctx context.Context, r *runState, t target, lang string, 
 			if format != "srt" {
 				out = srtBytes(cues)
 			}
+			if !refRead {
+				ref, refErr = r.reference(ctx, t.file)
+				if ctx.Err() != nil {
+					return stop(ctx.Err())
+				}
+				refRead = true
+				if refErr != nil {
+					r.referenceFailed(t.file.ID, refErr)
+					return keep(pending{rec, out}) // checked_mtime 0: checked later
+				}
+			}
+			rec.checked = w.now().Unix() // judged now (or nothing to judge against)
 			if ref != nil {
 				o := w.sync.sync(ref, cues)
 				switch {
-				case o.kind == noMatch, o.kind == unchecked && o.reason != reasonReferenceSparse:
+				case o.kind == noMatch:
 					j.reject(c.FileID)
+					continue
+				case o.kind == unchecked && o.reason != reasonReferenceSparse:
+					// Not judged (too few cues, an alignment error): kept as
+					// unchecked unless a later candidate aligns.
+					if fallback == nil {
+						fallback = &pending{rec, out}
+					}
 					continue
 				case o.kind == inSync:
 					rec.status, rec.correction, rec.score = "in_sync", o.correction, &o.score
@@ -361,17 +412,11 @@ func (w *Worker) fetch(ctx context.Context, r *runState, t target, lang string, 
 					out = srtBytes(o.cues)
 				}
 			}
-			if _, err := w.storeDownload(ctx, t, rec, out); err != nil {
-				w.log.Warn("storing a subtitle failed", "file", t.file.ID, "err", err)
-				j.result, j.lastTry, j.nextTry = "write_failed", w.now().Unix(), w.now().Add(retryLater).Unix()
-				if serr := w.saveJob(context.WithoutCancel(ctx), j); serr != nil {
-					w.log.Warn("saving a subtitle job failed", "err", serr)
-				}
-				return errStop{stopStorage, err}
-			}
-			r.stats.Found++
-			return finish("found", 0)
+			return keep(pending{rec, out})
 		}
+	}
+	if fallback != nil {
+		return keep(*fallback)
 	}
 	r.stats.NotFound++
 	if tried {

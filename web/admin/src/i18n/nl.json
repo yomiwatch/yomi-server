@@ -430,6 +430,7 @@
   "events.subtitlesStopped.unavailable": "OpenSubtitles was niet bereikbaar",
   "events.subtitlesStopped.unauthorized": "OpenSubtitles weigerde de sleutel of het inloggen",
   "events.subtitlesStopped.storage": "een ondertitel kon niet worden opgeslagen",
+  "events.subtitlesStopped.time": "tijdslimiet bereikt; de volgende ronde gaat verder",
   "events.unknown": "Gebeurtenis: {kind}",
   "events.someLibrary": "een bibliotheek",
   "events.libraryWithFolder": "{kind} ({folder})",
