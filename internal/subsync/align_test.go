@@ -3,6 +3,7 @@ package subsync
 import (
 	"errors"
 	"math"
+	"slices"
 	"testing"
 	"time"
 )
@@ -68,10 +69,10 @@ func check(t *testing.T, ref []Cue, gs []gcue, ratio, offset float64, w want) Re
 	if res.Dropped != len(gs)-len(res.Cues) {
 		t.Errorf("Dropped = %d, but %d of %d cues returned", res.Dropped, len(res.Cues), len(gs))
 	}
-	if res.Score < 0.8 {
-		t.Errorf("score = %.3f, want ≥ 0.8", res.Score)
+	if res.Score < 0.8 || res.WorstWindow < 0.4 {
+		t.Errorf("score = %.3f, worst window %.3f", res.Score, res.WorstWindow)
 	}
-	t.Logf("ratio %.6f segments %+v score %.3f dropped %d (extra %d)", res.Ratio, res.Segments, res.Score, res.Dropped, extra)
+	t.Logf("ratio %.6f segments %+v score %.3f worst %.3f dropped %d (extra %d)", res.Ratio, res.Segments, res.Score, res.WorstWindow, res.Dropped, extra)
 	return res
 }
 
@@ -197,16 +198,169 @@ func TestAlignMaxSegmentsOne(t *testing.T) {
 	}
 }
 
-func TestAlignTooFewCues(t *testing.T) {
+func TestAlignSparse(t *testing.T) {
 	ref := genReference(24, film)
-	if _, err := Align(nil, ref, Options{}); !errors.Is(err, ErrTooFewCues) {
-		t.Errorf("empty reference: %v", err)
+	sub := release(translateCues(25, ref, cleanTrans), 1, 3)
+	cases := []struct {
+		name     string
+		ref, sub []Cue
+		want     error
+	}{
+		{"empty reference", nil, sub, ErrReferenceTooSparse},
+		{"empty subtitle", ref, nil, ErrSubtitleTooSparse},
+		{"forced reference", sparse(ref, 0.03, 1), sub, ErrReferenceTooSparse},
+		{"forced subtitle, right film", ref, sparse(sub, 15.0/float64(len(sub)), 2), ErrSubtitleTooSparse},
+		{"forced subtitle, other film", ref, sparse(genReference(26, film), 15.0/1500, 3), ErrSubtitleTooSparse},
+		{"29 cues", ref[:29], ref[:29], ErrReferenceTooSparse},
 	}
-	if _, err := Align(ref, nil, Options{}); !errors.Is(err, ErrTooFewCues) {
-		t.Errorf("empty subtitle: %v", err)
+	for _, c := range cases {
+		if _, err := Align(c.ref, c.sub, Options{}); !errors.Is(err, c.want) {
+			t.Errorf("%s: err = %v, want %v", c.name, err, c.want)
+		}
 	}
-	if _, err := Align(ref[:3], ref, Options{}); !errors.Is(err, ErrTooFewCues) {
-		t.Errorf("three cues: %v", err)
+}
+
+// Subtitles that are right for part of the film only must not pass.
+func TestAlignPartlyWrong(t *testing.T) {
+	ref := genReference(80, film)
+	sub := release(translateCues(81, ref, cleanTrans), 1, 0)
+	other := release(translateCues(83, genReference(82, film), cleanTrans), 1, 0)
+	for _, share := range []float64{0.5, 0.4} {
+		res, err := Align(ref, splice(sub, other, share*film), Options{})
+		if !errors.Is(err, ErrNoMatch) {
+			t.Errorf("%.0f%% from another film: err = %v (score %.3f worst %.3f)", 100*(1-share), err, res.Score, res.WorstWindow)
+		}
+		t.Logf("%.0f%% other film: score %.3f worst window %.3f", 100*(1-share), res.Score, res.WorstWindow)
+	}
+	for _, shift := range []float64{150, 300, 1000} {
+		res, err := Align(ref, shiftAfter(sub, film/2, shift), Options{})
+		if !errors.Is(err, ErrNoMatch) {
+			t.Errorf("second half %vs off: err = %v (score %.3f worst %.3f)", shift, err, res.Score, res.WorstWindow)
+		}
+		t.Logf("second half %vs off: score %.3f worst window %.3f", shift, res.Score, res.WorstWindow)
+	}
+}
+
+// Another title with the same rhythm (sitcom episodes, shorts) must score
+// near chance, not just below a raw overlap threshold.
+func TestAlignOtherTitleSameRhythm(t *testing.T) {
+	for seed := range uint64(8) {
+		for _, d := range []float64{22 * 60, 450, 3 * 60} {
+			ref := genDense(500+seed, d)
+			sub := release(translateCues(700+seed, genDense(600+seed, d), cleanTrans), 1, 0)
+			res, err := Align(ref, sub, Options{})
+			wantErr := ErrNoMatch
+			if len(sub) < minSubCues {
+				wantErr = ErrSubtitleTooSparse
+			}
+			if d == 450 && (len(sub) < minSubCues || len(sub) > 200) {
+				t.Fatalf("%vs clip has %d cues; meant to sit just above %d", d, len(sub), minSubCues)
+			}
+			if !errors.Is(err, wantErr) {
+				t.Errorf("dense %vs, seed %d: err = %v, want %v (score %.3f, %d cues)", d, seed, err, wantErr, res.Score, len(sub))
+			}
+			t.Logf("dense other title %4.0fs: score %.3f", d, res.Score)
+		}
+	}
+}
+
+func TestAlignDenseCorrect(t *testing.T) {
+	ref := genDense(130, 22*60)
+	gs := translateCues(131, ref, cleanTrans)
+	check(t, ref, gs, 1, 1.5, want{1, []float64{1.5}})
+	ref = genDense(134, 22*60)
+	gs = translateCues(135, ref, cleanTrans)
+	check(t, ref, gs, 24/ntsc, -0.5, want{24 / ntsc, []float64{-0.5}})
+	// A short clip is too few cues for a reliable check: unchecked, not guessed.
+	ref = genDense(132, 3*60)
+	sub := release(translateCues(133, ref, cleanTrans), 25/ntsc, -0.5)
+	if _, err := Align(ref, sub, Options{}); !errors.Is(err, ErrSubtitleTooSparse) {
+		t.Errorf("3-min clip: %v", err)
+	}
+}
+
+func TestSnapRatio(t *testing.T) {
+	cases := []struct {
+		fitted, tmax, want float64
+	}{
+		{25/ntsc + 1e-5, 7200, 25 / ntsc},    // film: snaps
+		{1 - 2e-5, 7200, 1},                  // film: snaps to 1
+		{24/ntsc - 2e-5, 22 * 60, 24 / ntsc}, // episode, 24/23.976
+		{1.0009, 200, 24 / ntsc},             // short clip: the nearest, not the first within reach
+		{1.0005, 200, 1.0005},                // halfway between 1 and 24/23.976: ambiguous, keep
+		{1.0004, 7200, 1.0004},               // film: 2.9 s from 1 at the end, no snap
+	}
+	for _, c := range cases {
+		if got := snapRatio(c.fitted, c.tmax); math.Abs(got-c.want) > 1e-9 {
+			t.Errorf("snapRatio(%.6f, %v) = %.6f, want %.6f", c.fitted, c.tmax, got, c.want)
+		}
+	}
+}
+
+// A translation retimed to other reading-speed rules: starts and ends move
+// by up to ±0.3–0.8 s, many cues merged or split. The correction must still
+// be found and accepted with margin.
+func TestAlignRealisticRetime(t *testing.T) {
+	d := DefaultOptions()
+	for i, js := range []float64{0.3, 0.5, 0.8} {
+		ref := genReference(140+uint64(i), film)
+		gs := translateCues(150+uint64(i), ref, transOpts{merge: 0.3, split: 0.15, omit: 0.1, add: 0.08})
+		sub := retime(release(gs, ntsc/25, 2), js, uint64(i))
+		res, err := Align(ref, sub, Options{})
+		if err != nil {
+			t.Errorf("±%vs: %v (score %.3f worst %.3f)", js, err, res.Score, res.WorstWindow)
+			continue
+		}
+		if math.Abs(res.Ratio-ntsc/25) > 1e-5 || len(res.Segments) != 1 || (res.Segments[0].Offset-sec(2)).Abs() > 250*time.Millisecond {
+			t.Errorf("±%vs: ratio %.6f segments %+v", js, res.Ratio, res.Segments)
+		}
+		if js <= 0.5 && (res.Score < d.MinScore+0.15 || res.WorstWindow < d.MinWindowScore+0.15) {
+			t.Errorf("±%vs: accepted without margin: score %.3f worst %.3f", js, res.Score, res.WorstWindow)
+		}
+		t.Logf("retimed ±%vs: score %.3f worst window %.3f", js, res.Score, res.WorstWindow)
+	}
+}
+
+func TestAlignMalformedCue(t *testing.T) {
+	ref := genReference(160, film)
+	sub := release(translateCues(161, ref, cleanTrans), 1, 1.5)
+	sub = append(sub, Cue{sec(100), 9999 * time.Hour, "kapot"}, Cue{200 * time.Hour, 201 * time.Hour, "ook kapot"})
+	ref = append(slices.Clone(ref), Cue{sec(50), 9999 * time.Hour, "broken"})
+	t0 := time.Now()
+	res, err := Align(ref, sub, Options{})
+	if took := time.Since(t0); took > time.Second {
+		t.Errorf("took %v", took)
+	}
+	if err != nil || len(res.Segments) != 1 || (res.Segments[0].Offset-sec(1.5)).Abs() > tolerance {
+		t.Errorf("err %v, segments %+v", err, res.Segments)
+	}
+	if res.Dropped != 2 {
+		t.Errorf("dropped %d, want the 2 malformed cues", res.Dropped)
+	}
+}
+
+func TestAlignExtraBeyondReference(t *testing.T) {
+	ref := genReference(170, 42*60)
+	gs := translateCues(172, ref, cleanTrans)
+	end := gs[len(gs)-1].us
+	gs = addToRelease(173, gs, end+40, 60, 20) // after the film's last line
+	gs = addToRelease(171, gs, 0, 60, 20)      // a recap at the start
+	check(t, ref, gs, 1, 0, want{1, []float64{-60}})
+}
+
+func TestIsIdentity(t *testing.T) {
+	r := Result{Ratio: 1, Segments: []Segment{{0, 30 * time.Millisecond}}}
+	if !r.IsIdentity(50*time.Millisecond) || r.IsIdentity(10*time.Millisecond) {
+		t.Error("offset tolerance")
+	}
+	for _, other := range []Result{
+		{Ratio: 25 / ntsc, Segments: r.Segments},
+		{Ratio: 1, Segments: []Segment{{0, 0}, {time.Hour, 0}}},
+		{Ratio: 1, Segments: r.Segments, Dropped: 1},
+	} {
+		if other.IsIdentity(time.Second) {
+			t.Errorf("%+v is no identity", other)
+		}
 	}
 }
 

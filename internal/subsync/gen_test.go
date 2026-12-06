@@ -3,6 +3,7 @@ package subsync
 import (
 	"math"
 	"math/rand/v2"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -226,6 +227,75 @@ func release(cs []gcue, ratio, offset float64) []Cue {
 	out := make([]Cue, len(cs))
 	for i, c := range cs {
 		out[i] = Cue{sec((c.us - offset) / ratio), sec((c.ue - offset) / ratio), c.text}
+	}
+	return out
+}
+
+// genDense is sitcom-like: nearly continuous dialogue, few pauses.
+func genDense(seed uint64, dur float64) []Cue {
+	r := rand.New(rand.NewPCG(seed, 99))
+	var cues []Cue
+	t := 1.0
+	for t < dur {
+		d := 1 + r.Float64()*2.5
+		cues = append(cues, Cue{sec(t), sec(t + d), genText(r, enWords)})
+		t += d + 0.1 + r.ExpFloat64()*0.3
+		if r.Float64() < 0.02 {
+			t += 2 + r.Float64()*6
+		}
+	}
+	return cues
+}
+
+// sparse keeps about share of the cues, like a forced track.
+func sparse(cs []Cue, share float64, seed uint64) []Cue {
+	r := rand.New(rand.NewPCG(seed, 17))
+	var out []Cue
+	for _, c := range cs {
+		if r.Float64() < share {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// splice takes a's cues before at and b's from at on.
+func splice(a, b []Cue, at float64) []Cue {
+	var out []Cue
+	for _, c := range a {
+		if c.Start < sec(at) {
+			out = append(out, c)
+		}
+	}
+	for _, c := range b {
+		if c.Start >= sec(at) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// shiftAfter moves the cues from at on by d seconds.
+func shiftAfter(cs []Cue, at, d float64) []Cue {
+	out := slices.Clone(cs)
+	for i := range out {
+		if out[i].Start > sec(at) {
+			out[i].Start += sec(d)
+			out[i].End += sec(d)
+		}
+	}
+	return out
+}
+
+// retime moves starts by up to ±js and ends by up to ±2·js, like a
+// translator re-timing for reading speed.
+func retime(cs []Cue, js float64, seed uint64) []Cue {
+	r := rand.New(rand.NewPCG(seed, 19))
+	out := slices.Clone(cs)
+	for i := range out {
+		out[i].Start += sec((r.Float64()*2 - 1) * js)
+		out[i].End += sec((r.Float64()*2 - 1) * js * 2)
+		out[i].End = max(out[i].End, out[i].Start+sec(0.3))
 	}
 	return out
 }

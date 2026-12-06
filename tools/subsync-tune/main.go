@@ -1,12 +1,18 @@
 // Command subsync-tune runs the subtitle sync over a local folder of pairs,
 // to tune the subsync options on real material (which stays out of the repo):
 //
-//	go run ./tools/subsync-tune [-min-score 0.5] [-max-segments 4] [-split-penalty 6] [-out DIR] FOLDER
+//	go run ./tools/subsync-tune [-min-score S] [-min-window W] [-max-segments N] [-split-penalty P] [-cross] [-out DIR] FOLDER
 //
 // FOLDER holds pairs <name>.ref.<ext> (the reference, e.g. the embedded
 // English subtitle) and <name>.sub.<ext> (the subtitle to sync), ext one of
-// srt, vtt, ass, ssa. Per pair it prints the correction, score and time.
-// With -out it writes the corrected subtitle as DIR/<name>.synced.srt.
+// srt, vtt, ass, ssa. Per pair it prints the correction, score, worst window
+// and time. An optional <name>.want holds the known correction as
+// "<ratio> <offset s> [<offset s> …]" (one offset per segment); the result
+// is then marked as matching it or not.
+//
+// -cross also aligns every reference with every other pair's subtitle: these
+// must all be rejected, so it shows how close wrong subtitles get.
+// With -out it writes each accepted corrected subtitle as DIR/<name>.synced.srt.
 package main
 
 import (
@@ -14,9 +20,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -34,14 +42,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	d := subsync.DefaultOptions()
 	minScore := fs.Float64("min-score", d.MinScore, "accept at or above this score")
+	minWindow := fs.Float64("min-window", d.MinWindowScore, "and with the worst window at or above this")
 	maxSeg := fs.Int("max-segments", d.MaxSegments, "at most this many segments")
 	split := fs.Float64("split-penalty", d.SplitPenalty, "cost of a jump")
+	cross := fs.Bool("cross", false, "also align each reference with the other pairs' subtitles (all must be rejected)")
 	out := fs.String("out", "", "write corrected subtitles to this folder")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 1 {
 		fmt.Fprintln(stderr, "usage: subsync-tune [flags] FOLDER")
 		return 2
 	}
-	o := subsync.Options{MinScore: *minScore, MaxSegments: *maxSeg, SplitPenalty: *split}
+	o := subsync.Options{MinScore: *minScore, MinWindowScore: *minWindow, MaxSegments: *maxSeg, SplitPenalty: *split}
 	pairs, err := findPairs(fs.Arg(0))
 	if err != nil {
 		fmt.Fprintln(stderr, "subsync-tune:", err)
@@ -51,7 +61,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "subsync-tune: no <name>.ref.<ext> + <name>.sub.<ext> pairs found")
 		return 1
 	}
-	fmt.Fprintf(stdout, "%-30s %5s %5s %9s %6s %4s %7s  %s\n", "name", "ref", "sub", "ratio", "score", "drop", "ms", "segments / result")
+	refs, subs := map[string][]subsync.Cue{}, map[string][]subsync.Cue{}
 	failed := 0
 	for _, p := range pairs {
 		ref, err1 := load(p.ref)
@@ -61,23 +71,29 @@ func run(args []string, stdout, stderr io.Writer) int {
 			failed++
 			continue
 		}
-		t0 := time.Now()
-		res, err := subsync.Align(ref, sub, o)
-		took := time.Since(t0)
-		status := "ok"
-		switch {
-		case errors.Is(err, subsync.ErrNoMatch):
-			status = "REJECTED"
-		case err != nil:
-			status = err.Error()
+		refs[p.name], subs[p.name] = ref, sub
+	}
+	fmt.Fprintf(stdout, "%-30s %5s %5s %9s %6s %6s %4s %6s  %s\n", "name", "ref", "sub", "ratio", "score", "worst", "drop", "ms", "segments / result")
+	mismatched := 0
+	for _, p := range pairs {
+		ref, sub := refs[p.name], subs[p.name]
+		if ref == nil {
+			continue
+		}
+		res, err := line(stdout, p.name, ref, sub, o)
+		if err != nil && !errors.Is(err, subsync.ErrNoMatch) && !isSparse(err) {
 			failed++
 		}
-		var segs []string
-		for _, s := range res.Segments {
-			segs = append(segs, fmt.Sprintf("%s:%+.3fs", s.From.Truncate(time.Second), s.Offset.Seconds()))
+		if w, ok, werr := readWant(filepath.Join(fs.Arg(0), p.name+".want")); werr != nil {
+			fmt.Fprintf(stdout, "%-30s want: %v\n", "", werr)
+		} else if ok {
+			verdict := "matches .want"
+			if err != nil || !w.matches(res) {
+				verdict = "DIFFERS from .want " + w.String()
+				mismatched++
+			}
+			fmt.Fprintf(stdout, "%-30s %s\n", "", verdict)
 		}
-		fmt.Fprintf(stdout, "%-30s %5d %5d %9.6f %6.3f %4d %7d  %s %s\n", p.name, len(ref), len(sub),
-			res.Ratio, res.Score, res.Dropped, took.Milliseconds(), strings.Join(segs, " "), status)
 		if *out != "" && err == nil {
 			if err := write(filepath.Join(*out, p.name+".synced.srt"), res.Cues); err != nil {
 				fmt.Fprintln(stderr, "subsync-tune:", err)
@@ -85,10 +101,102 @@ func run(args []string, stdout, stderr io.Writer) int {
 			}
 		}
 	}
-	if failed > 0 {
+	if *cross {
+		fmt.Fprintln(stdout, "\ncross pairs (reference ← other subtitle), all should be rejected:")
+		accepted, total := 0, 0
+		for _, a := range pairs {
+			for _, b := range pairs {
+				if a.name == b.name || refs[a.name] == nil || subs[b.name] == nil {
+					continue
+				}
+				total++
+				if _, err := line(stdout, a.name+" ← "+b.name, refs[a.name], subs[b.name], o); err == nil {
+					accepted++
+				}
+			}
+		}
+		fmt.Fprintf(stdout, "%d of %d cross pairs accepted\n", accepted, total)
+		if accepted > 0 {
+			failed++
+		}
+	}
+	if failed > 0 || mismatched > 0 {
 		return 1
 	}
 	return 0
+}
+
+func isSparse(err error) bool {
+	return errors.Is(err, subsync.ErrReferenceTooSparse) || errors.Is(err, subsync.ErrSubtitleTooSparse)
+}
+
+// line aligns one pair and prints its row.
+func line(w io.Writer, name string, ref, sub []subsync.Cue, o subsync.Options) (subsync.Result, error) {
+	t0 := time.Now()
+	res, err := subsync.Align(ref, sub, o)
+	took := time.Since(t0)
+	status := "ok"
+	switch {
+	case errors.Is(err, subsync.ErrNoMatch):
+		status = "REJECTED"
+	case err != nil:
+		status = err.Error()
+	case res.IsIdentity(50 * time.Millisecond):
+		status = "ok (already in sync)"
+	}
+	var segs []string
+	for _, s := range res.Segments {
+		segs = append(segs, fmt.Sprintf("%s:%+.3fs", s.From.Truncate(time.Second), s.Offset.Seconds()))
+	}
+	fmt.Fprintf(w, "%-30s %5d %5d %9.6f %6.3f %6.3f %4d %6d  %s %s\n", name, len(ref), len(sub),
+		res.Ratio, res.Score, res.WorstWindow, res.Dropped, took.Milliseconds(), strings.Join(segs, " "), status)
+	return res, err
+}
+
+type want struct {
+	ratio   float64
+	offsets []float64
+}
+
+func (w want) String() string {
+	return fmt.Sprintf("(ratio %.6f, offsets %v)", w.ratio, w.offsets)
+}
+
+// matches: same ratio (1e-4), same number of segments, offsets within 100 ms.
+func (w want) matches(r subsync.Result) bool {
+	if math.Abs(r.Ratio-w.ratio) > 1e-4 || len(r.Segments) != len(w.offsets) {
+		return false
+	}
+	for i, s := range r.Segments {
+		if math.Abs(s.Offset.Seconds()-w.offsets[i]) > 0.1 {
+			return false
+		}
+	}
+	return true
+}
+
+// readWant reads <name>.want; ok is false when there is none.
+func readWant(path string) (want, bool, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return want{}, false, nil
+	}
+	if err != nil {
+		return want{}, false, err
+	}
+	f := strings.Fields(string(data))
+	if len(f) < 2 {
+		return want{}, false, fmt.Errorf("%s: want \"<ratio> <offset> […]\"", path)
+	}
+	var nums []float64
+	for _, x := range f {
+		v, err := strconv.ParseFloat(x, 64)
+		if err != nil {
+			return want{}, false, fmt.Errorf("%s: %v", path, err)
+		}
+		nums = append(nums, v)
+	}
+	return want{nums[0], nums[1:]}, true, nil
 }
 
 type pair struct{ name, ref, sub string }
@@ -104,7 +212,11 @@ func findPairs(dir string) ([]pair, error) {
 		if e.IsDir() || !contains(exts, strings.ToLower(ext)) {
 			continue
 		}
-		files[strings.TrimSuffix(e.Name(), "."+ext)] = filepath.Join(dir, e.Name())
+		key := strings.TrimSuffix(e.Name(), "."+ext)
+		if prev, ok := files[key]; ok {
+			return nil, fmt.Errorf("both %s and %s: keep one", filepath.Base(prev), e.Name())
+		}
+		files[key] = filepath.Join(dir, e.Name())
 	}
 	var pairs []pair
 	for key, refPath := range files {

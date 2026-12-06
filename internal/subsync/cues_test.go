@@ -2,6 +2,7 @@ package subsync
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -114,5 +115,70 @@ func TestWriteSRTRoundTrip(t *testing.T) {
 	back, err := Parse(&buf, "srt")
 	if err != nil || len(back) != 2 || back[1].Start != ms(3723400) {
 		t.Fatalf("round trip: %v %#v", err, back)
+	}
+}
+
+func utf16Bytes(s string, bigEndian bool) []byte {
+	b := []byte{0xff, 0xfe}
+	if bigEndian {
+		b = []byte{0xfe, 0xff}
+	}
+	for _, r := range s { // ASCII and BMP only in these tests
+		hi, lo := byte(r>>8), byte(r)
+		if bigEndian {
+			b = append(b, hi, lo)
+		} else {
+			b = append(b, lo, hi)
+		}
+	}
+	return b
+}
+
+func TestParseUTF16(t *testing.T) {
+	src := "1\r\n00:00:01,000 --> 00:00:02,000\r\nCafé\r\n"
+	for _, be := range []bool{false, true} {
+		cues, err := Parse(bytes.NewReader(utf16Bytes(src, be)), "srt")
+		if err != nil || len(cues) != 1 || cues[0].Text != "Café" {
+			t.Errorf("big endian %v: %v %#v", be, err, cues)
+		}
+	}
+}
+
+func TestParseNoCues(t *testing.T) {
+	if _, err := Parse(strings.NewReader("this is not a subtitle\n"), "srt"); !errors.Is(err, ErrNoCues) {
+		t.Errorf("garbage: %v", err)
+	}
+	if cues, err := Parse(strings.NewReader(""), "srt"); err != nil || len(cues) != 0 {
+		t.Errorf("empty file: %v %v", err, cues)
+	}
+	if cues, err := Parse(strings.NewReader("WEBVTT\n\n"), "vtt"); err != nil || len(cues) != 0 {
+		t.Errorf("empty vtt: %v %v", err, cues)
+	}
+}
+
+func TestParseOddities(t *testing.T) {
+	cues, err := Parse(strings.NewReader("WEBVTT\n\n00:01.000 --> 00:02.000\nHello\n\nNOTE a note\nmore\n\nSTYLE\n::cue {}\n\n00:03.000 --> 00:04.000\nWorld\n"), "vtt")
+	if err != nil || len(cues) != 2 || cues[0].Text != "Hello" || cues[1].Text != "World" {
+		t.Errorf("vtt blocks between cues: %v %#v", err, cues)
+	}
+	cues, err = Parse(strings.NewReader("1\n00:00:01,0005 --> 00:00:02,1234\nA\n"), "srt")
+	if err != nil || len(cues) != 1 || cues[0].Start != ms(1000) || cues[0].End != ms(2123) {
+		t.Errorf("4-digit fractions: %v %#v", err, cues)
+	}
+	ass := "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n" +
+		"Dialogue: 0,0:00:01.00,0:00:02.00,Sign,,0,0,0,,{\\p1}m 0 0 l 100 0 100 100{\\p0}\n" +
+		"Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,Before{\\p2}m 1 1{\\p0} after\n"
+	cues, err = Parse(strings.NewReader(ass), "ass")
+	if err != nil || len(cues) != 1 || cues[0].Text != "Before after" {
+		t.Errorf("ass drawings: %v %#v", err, cues)
+	}
+}
+
+func TestWriteSRTArrowInText(t *testing.T) {
+	var buf bytes.Buffer
+	WriteSRT(&buf, []Cue{{ms(1000), ms(2000), "a --> b\n\n2\n00:00:05,000 --> 00:00:06,000"}})
+	back, err := Parse(&buf, "srt")
+	if err != nil || len(back) != 1 {
+		t.Fatalf("text with an arrow split the cue: %v %#v", err, back)
 	}
 }
