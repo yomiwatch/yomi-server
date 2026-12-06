@@ -206,9 +206,12 @@ type Config struct {
 	Hardware       hw.Hardware
 	RetestHardware func(ctx context.Context) hw.Hardware // "Test hardware again"
 	Subtitles      SubtitleFunc                          // default ffmpeg
-	SubtitleDir    string                                // cache for WebVTT, e.g. <TranscodeDir>/subs
-	AdminHosts     []string                              // extra allowed Host names for the admin API
-	TrustedProxies []netip.Prefix                        // reverse proxies whose X-Forwarded-For counts
+	// SubtitleService is the subtitle worker; nil: not configured, and the
+	// subtitle endpoints answer 409 subtitles_off.
+	SubtitleService SubtitleService
+	SubtitleDir     string         // cache for WebVTT, e.g. <TranscodeDir>/subs
+	AdminHosts      []string       // extra allowed Host names for the admin API
+	TrustedProxies  []netip.Prefix // reverse proxies whose X-Forwarded-For counts
 
 	// HardwarePending: the first hardware test still runs; Hardware is
 	// then the stored result of an earlier start (or zero) and /status
