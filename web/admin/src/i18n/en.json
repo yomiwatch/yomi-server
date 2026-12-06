@@ -880,5 +880,6 @@
   "settings.osToday": "Downloaded today: {n} / {max}",
   "settings.osTodayUnknown": "Downloaded today: {n}",
   "settings.osNextRun": "Next search: {when}",
-  "settings.osRunning": "Searching now…"
+  "settings.osRunning": "Searching now…",
+  "settings.osPasswordRemove": "Remove password"
 }

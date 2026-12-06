@@ -880,5 +880,6 @@
   "settings.osToday": "Vandaag gedownload: {n} / {max}",
   "settings.osTodayUnknown": "Vandaag gedownload: {n}",
   "settings.osNextRun": "Volgende zoekronde: {when}",
-  "settings.osRunning": "Bezig met zoeken…"
+  "settings.osRunning": "Bezig met zoeken…",
+  "settings.osPasswordRemove": "Wachtwoord verwijderen"
 }

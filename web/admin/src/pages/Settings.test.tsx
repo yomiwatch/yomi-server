@@ -999,6 +999,42 @@ describe("Settings: subtitles", () => {
     expect(await screen.findByText(/OpenSubtitles refused the login/)).toBeTruthy();
   });
 
+  it("clears the user name and removes the password", async () => {
+    withSubs({ openSubtitlesUser: "me", openSubtitlesPasswordSet: true });
+    start();
+    await loaded();
+    fireEvent.input(screen.getByLabelText("Username"), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(bodies["PUT /settings"]).toEqual({ openSubtitlesUser: "" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Remove password" }));
+    await waitFor(() => expect(bodies["PUT /settings"]).toEqual({ openSubtitlesPassword: "" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Remove password" })).toBeNull());
+  });
+
+  it("adds a time with Enter, without saving the form", async () => {
+    withSubs();
+    start();
+    await loaded();
+    const input = screen.getByLabelText("Add a time");
+    fireEvent.input(input, { target: { value: "22:30" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.getByText("22:30")).toBeTruthy();
+    expect(calls).not.toContain("PUT /settings");
+    expect(screen.getByRole("group", { name: "Search at" })).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Languages" })).toBeTruthy();
+  });
+
+  it("loads the status once a key is saved", async () => {
+    withSubs();
+    routes["GET /subtitles/status"] = () => [200, { enabled: true, downloadedToday: 1, remaining: 4, nextRun: 0, running: false }];
+    start();
+    await loaded();
+    expect(calls).not.toContain("GET /subtitles/status");
+    fireEvent.input(screen.getByLabelText("OpenSubtitles API key"), { target: { value: "k" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Downloaded today: 1 / 5")).toBeTruthy();
+  });
+
   it("does not ask for the status without a key", async () => {
     withSubs();
     start();

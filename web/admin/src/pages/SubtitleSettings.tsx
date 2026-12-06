@@ -3,7 +3,7 @@
 // times. The values and their Save belong to Settings (one Save for the
 // page); this card adds the Test button and the day's download count, which
 // use the saved settings, so they only appear once a key is saved.
-import { createSignal, createUniqueId, For, onMount, Show } from "solid-js";
+import { createEffect, createSignal, createUniqueId, For, on, Show } from "solid-js";
 import { api } from "../api/client";
 import type { Settings, SubtitleQuota, SubtitleStatus } from "../api/types";
 import Button from "../components/Button";
@@ -70,7 +70,8 @@ export default function SubtitleSettings(props: SubtitleSettingsProps) {
       setStatus(undefined); // subtitles_off or no worker: the line stays away
     }
   }
-  onMount(() => void loadStatus());
+  // Also when a key gets saved (or removed) after the page loaded.
+  createEffect(on(keySaved, () => void loadStatus()));
 
   const test = createAction(async () => {
     setQuota(undefined);
@@ -85,6 +86,12 @@ export default function SubtitleSettings(props: SubtitleSettingsProps) {
     props.onSettings(s);
     setStatus(undefined);
     setQuota(undefined);
+    return s;
+  });
+
+  const removePassword = createAction(async () => {
+    const s = await api<Settings>("PUT", "/settings", { openSubtitlesPassword: "" });
+    props.onSettings(s);
     return s;
   });
 
@@ -156,6 +163,14 @@ export default function SubtitleSettings(props: SubtitleSettingsProps) {
           onInput={(e) => props.setPassword(e.currentTarget.value)}
         />
       </div>
+      <Show when={props.settings.openSubtitlesPasswordSet}>
+        <div>
+          <Button size="sm" variant="danger" busy={removePassword.pending()} onClick={() => void removePassword.run()}>
+            {t("settings.osPasswordRemove")}
+          </Button>
+          <ErrorText>{removePassword.error() && errorText(removePassword.error()!)}</ErrorText>
+        </div>
+      </Show>
       <div class="form-actions">
         <Button size="sm" busy={test.pending()} disabled={!keySaved() || props.dirty} onClick={() => void test.run()}>
           {t("settings.osTest")}
@@ -173,8 +188,10 @@ export default function SubtitleSettings(props: SubtitleSettingsProps) {
         <ErrorText>{test.error() && errorText(test.error()!)}</ErrorText>
       </div>
 
-      <div class="field">
-        <span class="field-label">{t("settings.osLanguages")}</span>
+      <div class="field" role="group" aria-labelledby={`${headingId}-languages`}>
+        <span class="field-label" id={`${headingId}-languages`}>
+          {t("settings.osLanguages")}
+        </span>
         <div class="chip-row">
           <For each={props.languages} fallback={<span class="field-hint">{t("settings.osLanguagesNone")}</span>}>
             {(code) => (
@@ -209,8 +226,10 @@ export default function SubtitleSettings(props: SubtitleSettingsProps) {
         <ErrorText>{props.languagesError}</ErrorText>
       </div>
 
-      <div class="field">
-        <span class="field-label">{t("settings.osTimes")}</span>
+      <div class="field" role="group" aria-labelledby={`${headingId}-times`}>
+        <span class="field-label" id={`${headingId}-times`}>
+          {t("settings.osTimes")}
+        </span>
         <div class="chip-row">
           <For each={props.times}>
             {(time) => (
@@ -233,15 +252,23 @@ export default function SubtitleSettings(props: SubtitleSettingsProps) {
             class="input"
             type="time"
             aria-label={t("settings.osAddTime")}
-            aria-invalid={timeInvalid() ? "true" : undefined}
+            aria-invalid={timeInvalid() || props.timesError ? "true" : undefined}
+            aria-describedby={timeInvalid() || props.timesError ? `${headingId}-times-error` : undefined}
             value={newTime()}
             onInput={(e) => setNewTime(e.currentTarget.value)}
+            onKeyDown={(e) => {
+              // Enter adds the time instead of saving the whole form.
+              if (e.key === "Enter") {
+                e.preventDefault();
+                addTime();
+              }
+            }}
           />
           <Button size="sm" onClick={addTime}>
             {t("settings.osAddTimeButton")}
           </Button>
         </div>
-        <ErrorText>{timeInvalid() ? t("errors.invalid_subtitle_times") : props.timesError}</ErrorText>
+        <ErrorText id={`${headingId}-times-error`}>{timeInvalid() ? t("errors.invalid_subtitle_times") : props.timesError}</ErrorText>
       </div>
 
       <Show when={todayText()}>
