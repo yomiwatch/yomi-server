@@ -318,9 +318,15 @@ func (w *Worker) fetch(ctx context.Context, r *runState, t target, lang string, 
 			tried = true
 			data, q, err := r.client.Download(ctx, c.FileID)
 			if err != nil {
-				if errors.Is(err, opensubtitles.ErrQuota) {
+				switch {
+				case q.Counted: // the file host failed after /download counted it
+					w.noteQuota(ctx, q, true)
+					r.quotaOut = q.Remaining <= 0
+				case errors.Is(err, opensubtitles.ErrQuota):
 					w.noteQuota(ctx, q, false)
 				}
+				// Transient trouble stops the run; the candidate stays
+				// eligible.
 				if _, ok := stopFor(err); ok {
 					return stop(err)
 				}

@@ -180,7 +180,7 @@ func TestDownloadFollowsLinkAndParsesQuota(t *testing.T) {
 	if err != nil || string(data) != "1\n00:00:01,000 --> 00:00:02,000\nhi\n" {
 		t.Fatalf("%q %v", data, err)
 	}
-	if q.Remaining != 17 || !q.ResetAt.Equal(time.Date(2026, 12, 7, 1, 2, 3, 0, time.UTC)) {
+	if q.Remaining != 17 || !q.Counted || !q.ResetAt.Equal(time.Date(2026, 12, 7, 1, 2, 3, 0, time.UTC)) {
 		t.Fatalf("quota %+v", q)
 	}
 	if linkAuth != "" || linkKey != "" {
@@ -204,6 +204,29 @@ func TestDownloadQuotaAndErrors(t *testing.T) {
 		if tc.want == ErrQuota && q.ResetAt.IsZero() {
 			t.Fatalf("%d: no reset time", tc.status)
 		}
+	}
+}
+
+// A link that fails after /download answered: the download counted, the
+// quota says so.
+func TestDownloadLinkFailureCountsTheDownload(t *testing.T) {
+	mux := http.NewServeMux()
+	var srv *httptest.Server
+	mux.HandleFunc("/download", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"link":"%s/files/x.srt","remaining":4}`, srv.URL)
+	})
+	mux.HandleFunc("/files/x.srt", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(502) })
+	srv = httptest.NewServer(mux)
+	defer srv.Close()
+	c := New("KEY", "Yomi v1.0", WithBaseURL(srv.URL), WithMinInterval(0))
+	_, q, err := c.Download(context.Background(), 22)
+	if !errors.Is(err, ErrUnavailable) || !q.Counted || q.Remaining != 4 {
+		t.Fatalf("%+v %v", q, err)
+	}
+	// A refused /download did not count.
+	c = newTest(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(500) }))
+	if _, q, _ := c.Download(context.Background(), 1); q.Counted {
+		t.Fatalf("%+v", q)
 	}
 }
 

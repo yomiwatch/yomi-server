@@ -441,6 +441,9 @@ func (c *Client) Search(ctx context.Context, q Query) ([]Candidate, error) {
 type Quota struct {
 	Remaining int
 	ResetAt   time.Time
+	// Counted: /download handed out a link, so the download counts against
+	// the quota even when fetching the file then fails.
+	Counted bool
 }
 
 type downloadResp struct {
@@ -463,6 +466,7 @@ func (d downloadResp) quota() Quota {
 // Download fetches a subtitle file (raw bytes, at most 5 MiB; charset
 // handling is the caller's). ErrQuota (with the quota) when none are left;
 // a successful download with remaining 0 returns the data and Quota{0}.
+// An error after /download answered comes with the quota (Counted).
 func (c *Client) Download(ctx context.Context, fileID int64) ([]byte, Quota, error) {
 	rp, err := c.call(ctx, http.MethodPost, "/download", map[string]int64{"file_id": fileID})
 	if err != nil {
@@ -478,6 +482,7 @@ func (c *Client) Download(ctx context.Context, fileID int64) ([]byte, Quota, err
 		return nil, Quota{}, statusErr(rp.status, "/download")
 	}
 	q := d.quota()
+	q.Counted = true
 	if d.Link == "" {
 		return nil, q, errors.New("opensubtitles: download response without link")
 	}

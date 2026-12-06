@@ -1046,3 +1046,28 @@ func TestRemainingQuotaExpiresAtTheReset(t *testing.T) {
 		t.Fatalf("after the reset: %+v", st)
 	}
 }
+
+// A file host failing after /download counted: the quota records the
+// download; a transient failure does not rule the candidate out.
+func TestLinkFailureCountsTheQuota(t *testing.T) {
+	e := newEnv(t)
+	_, f, _ := e.movie("Dune", 1, probeRef, 1)
+	e.client.byHash["h:Dune.mkv"] = []opensubtitles.Candidate{cand(1, "nl"), cand(2, "nl")}
+	e.client.linkErr = map[int64]error{1: opensubtitles.ErrUnavailable}
+	e.client.files[1] = srt("SYNC", 30)
+	st := e.run()
+	if st.Stopped != stopUnavailable {
+		t.Fatalf("stats %+v", st)
+	}
+	if q := e.w.quota(e.ctx); q.Downloaded != 1 || q.Remaining == nil || *q.Remaining != 19 {
+		t.Fatalf("quota %+v", q)
+	}
+	if j := e.job(f, "nl"); j != nil && slices.Contains(j.rejected, 1) {
+		t.Fatalf("a transient failure rejected the candidate: %+v", j)
+	}
+	e.client.linkErr = nil
+	e.run()
+	if d := one(t, e.subsOf(f), "download"); *d.OpenSubtitlesFileID != 1 {
+		t.Errorf("stored %+v", d)
+	}
+}

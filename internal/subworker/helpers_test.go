@@ -103,6 +103,7 @@ type fakeClient struct {
 	byTMDB    map[int64][]opensubtitles.Candidate
 	byParent  map[string][]opensubtitles.Candidate // "series/season/episode"
 	files     map[int64][]byte
+	linkErr   map[int64]error // the file host fails after /download counted
 	remaining int
 	searchErr error
 	loginErr  error
@@ -155,11 +156,15 @@ func (f *fakeClient) Download(ctx context.Context, id int64) ([]byte, opensubtit
 	}
 	f.downloads = append(f.downloads, id)
 	f.remaining--
+	q := opensubtitles.Quota{Remaining: f.remaining, Counted: true}
+	if err := f.linkErr[id]; err != nil {
+		return nil, q, err
+	}
 	b, ok := f.files[id]
 	if !ok {
-		return nil, opensubtitles.Quota{Remaining: f.remaining}, fmt.Errorf("opensubtitles: /download status 404")
+		return nil, q, fmt.Errorf("opensubtitles: download link status 404")
 	}
-	return b, opensubtitles.Quota{Remaining: f.remaining}, nil
+	return b, q, nil
 }
 
 func (f *fakeClient) UserInfo(ctx context.Context) (opensubtitles.Quota, error) {
