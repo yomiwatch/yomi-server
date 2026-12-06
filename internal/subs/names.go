@@ -25,6 +25,9 @@ var sidecarExts = map[string]bool{".srt": true, ".ass": true, ".ssa": true, ".vt
 // terminologic) of common languages to the 2-letter code.
 var iso1 = map[string]string{}
 
+// iso3 maps a 2-letter code to its ISO 639-2/T code.
+var iso3 = map[string]string{}
+
 func init() {
 	for _, l := range []string{
 		"ar ara", "bg bul", "cs ces cze", "da dan", "de deu ger", "el ell gre", "en eng", "es spa",
@@ -34,6 +37,7 @@ func init() {
 		"sr srp", "sv swe", "th tha", "tr tur", "uk ukr", "vi vie", "zh zho chi", "ca cat",
 	} {
 		f := strings.Fields(l)
+		iso3[f[0]] = f[1]
 		for _, c := range f {
 			iso1[c] = f[0]
 		}
@@ -42,6 +46,10 @@ func init() {
 
 // IsSubtitleExt reports whether ext (lower case, with dot) is a subtitle extension.
 func IsSubtitleExt(ext string) bool { return sidecarExts[ext] }
+
+// ISO3 returns the 3-letter ISO 639-2/T code (nld, eng, ...) of a 2- or
+// 3-letter language code, or "" when the code is unknown.
+func ISO3(code string) string { return iso3[ISO1(code)] }
 
 // ISO1 returns the 2-letter code of a 2- or 3-letter language code, or ""
 // when the code is unknown.

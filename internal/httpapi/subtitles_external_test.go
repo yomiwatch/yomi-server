@@ -186,3 +186,28 @@ func TestFFmpegConvertsExternalSRT(t *testing.T) {
 		t.Fatalf("vtt = %q", out.String())
 	}
 }
+
+func TestFFmpegConvertsLatin1SRT(t *testing.T) {
+	ffmpeg, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg not installed")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "a.nl.srt")
+	if err := os.WriteFile(path, []byte("1\n00:00:01,000 --> 00:00:02,000\nCaf\xe9 \xeb\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	if err := ffmpegSubtitles(ffmpeg)(t.Context(), path, 0, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "Café ë") {
+		t.Fatalf("vtt = %q", out.String())
+	}
+	// A file without cues is a failure, not an empty track.
+	empty := filepath.Join(dir, "empty.srt")
+	os.WriteFile(empty, []byte("garbage\n"), 0o644)
+	if err := ffmpegSubtitles(ffmpeg)(t.Context(), empty, 0, io.Discard); err == nil {
+		t.Fatal("no error for a file without cues")
+	}
+}

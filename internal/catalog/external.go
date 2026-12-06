@@ -95,8 +95,11 @@ func (c *Catalog) ExternalTracks(ctx context.Context, fileID int64, embedded []S
 	var out []ExternalTrack
 	for _, s := range OfferedSubtitles(all) {
 		lang := s.Language
+		if l3 := subs.ISO3(lang); l3 != "" {
+			lang = l3 // the form probes give, so a remembered language matches
+		}
 		for _, e := range embedded {
-			if lang != "" && e.Language != "" && subs.ISO1(e.Language) == lang {
+			if s.Language != "" && subs.ISO1(e.Language) == s.Language {
 				lang = e.Language
 				break
 			}

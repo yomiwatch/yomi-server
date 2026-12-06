@@ -79,8 +79,12 @@ func (a *API) startSubtitle(fileID int64, index int, src string, stream int) *su
 		return j
 	}
 	j := &subtitleJob{done: make(chan struct{})}
-	if index >= catalog.ExternalBase && staleCache(key, src) {
-		os.Remove(key) // Yomi replaced its own subtitle file
+	sig := ""
+	if index >= catalog.ExternalBase {
+		sig = sourceSig(src)
+		if b, _ := os.ReadFile(key + ".src"); string(b) != sig {
+			os.Remove(key) // the subtitle file changed (Yomi replaced its own)
+		}
 	}
 	if exists(key) {
 		close(j.done)
@@ -104,6 +108,9 @@ func (a *API) startSubtitle(fileID int64, index int, src string, stream int) *su
 		ctx, cancel := context.WithTimeout(base, subtitleTimeout)
 		defer cancel()
 		j.err = c.extract(ctx, src, stream, key)
+		if j.err == nil && sig != "" {
+			os.WriteFile(key+".src", []byte(sig), 0o644)
+		}
 		if j.err != nil {
 			a.log.Warn("converting subtitle failed", "file", fileID, "track", index, "err", j.err)
 		}
@@ -247,12 +254,11 @@ func subtitleSource(f catalog.File, external []catalog.ExternalTrack, index int)
 	return "", 0, false
 }
 
-// staleCache: the cached conversion is older than its source file.
-func staleCache(cached, src string) bool {
-	c, err := os.Stat(cached)
+// sourceSig identifies a version of a source file by size and mtime.
+func sourceSig(src string) string {
+	fi, err := os.Stat(src)
 	if err != nil {
-		return false
+		return "missing"
 	}
-	s, err := os.Stat(src)
-	return err == nil && s.ModTime().After(c.ModTime())
+	return fmt.Sprintf("%d:%d", fi.Size(), fi.ModTime().UnixNano())
 }
