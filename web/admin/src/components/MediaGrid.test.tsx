@@ -163,7 +163,7 @@ describe("MediaGrid", () => {
   });
 
   it("opens Edit title from the options menu without navigating", async () => {
-    routes["GET /tmdb/search?kind=movie&q=Film%207&year=2007"] = () => [200, []];
+    routes["GET /tmdb/search?kind=movie&q=Film%207&year=2007&item=7"] = () => [200, []];
     start();
     await screen.findByRole("link", { name: /Film 7/ });
     await userEvent.click(screen.getByRole("button", { name: "Options for Film 7" }));
@@ -177,19 +177,41 @@ describe("MediaGrid", () => {
       200,
       { items: [item(8, { title: "Some.Movie.2019.1080p", year: null, status: "unrecognized", suggestedQuery: "Some Movie", suggestedYear: 2019 })], total: 1, counts },
     ];
-    routes["GET /tmdb/search?kind=movie&q=Some%20Movie&year=2019"] = () => [200, []];
+    routes["GET /tmdb/search?kind=movie&q=Some%20Movie&year=2019&item=8"] = () => [200, []];
     start();
     await screen.findByRole("link", { name: /Some.Movie.2019.1080p/ });
     await userEvent.click(screen.getByRole("button", { name: "Options for Some.Movie.2019.1080p" }));
     await userEvent.click(screen.getByRole("menuitem", { name: "Edit title" }));
-    await waitFor(() => expect(calls).toContain("GET /tmdb/search?kind=movie&q=Some%20Movie&year=2019"));
+    await waitFor(() => expect(calls).toContain("GET /tmdb/search?kind=movie&q=Some%20Movie&year=2019&item=8"));
     expect((screen.getByRole("dialog").querySelector("input[type=search], input") as HTMLInputElement).value).toBe("Some Movie");
+  });
+
+  it("drops a movie that became a version of another one and refreshes that one", async () => {
+    routes[first] = () => [200, { items: [item(7), item(5)], total: 2, counts }];
+    routes["GET /tmdb/search?kind=movie&q=Film%207&year=2007&item=7"] = () => [
+      200,
+      [{ tmdbId: 5, title: "Film 5", year: 2005, overview: "", posterUrl: null, inLibrary: { itemId: 5, title: "Film 5", year: 2005 } }],
+    ];
+    routes["POST /items/7/assign"] = () => [200, { itemId: 5 }];
+    routes["GET /items/5"] = () => [200, { ...item(5, { title: "Film 5 merged" }), overview: "", poster: "", backdrop: "" }];
+    routes["GET /items?kind=movie&sort=recent&offset=0&limit=1"] = () => [200, { items: [], total: 1, counts }];
+    start();
+    await screen.findByRole("link", { name: /Film 7/ });
+    await userEvent.click(screen.getByRole("button", { name: "Options for Film 7" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Edit title" }));
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.click(await within(dialog).findByRole("button", { name: /Film 5/ }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await userEvent.click(within(await screen.findByRole("dialog", { name: "Extra version" })).getByRole("button", { name: "Continue" }));
+    await waitFor(() => expect(screen.queryByRole("link", { name: /Film 7/ })).toBeNull());
+    expect(await screen.findByRole("link", { name: /Film 5 merged/ })).toBeTruthy();
+    expect(screen.getByText("1 of 1")).toBeTruthy();
   });
 
   it("patches an edited item in place without resetting the list", async () => {
     routes[first] = () => [200, { items: Array.from({ length: 60 }, (_, i) => item(i + 100)).concat(item(7)).slice(-60), total: 61, counts }];
     routes["GET /items?kind=movie&sort=recent&offset=60&limit=60"] = () => [200, { items: [item(70, { title: "Page two" })], total: 61, counts }];
-    routes["GET /tmdb/search?kind=movie&q=Film%207&year=2007"] = () => [200, []];
+    routes["GET /tmdb/search?kind=movie&q=Film%207&year=2007&item=7"] = () => [200, []];
     routes["PUT /items/7/rating"] = () => [200, item(7)];
     routes["GET /items/7"] = () => [200, { ...item(7, { title: "Renamed" }), overview: "", poster: "", backdrop: "" }];
     routes["GET /items?kind=movie&sort=recent&offset=0&limit=1"] = () => [200, { items: [], total: 61, counts: { ...counts, unrated: 4 } }];

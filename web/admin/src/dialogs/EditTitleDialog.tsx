@@ -4,6 +4,10 @@
 // GET /items/{id}) and runs 400 ms after typing stops, or with Search; the
 // kind is the item's. Picking a result only chooses it: Save sends what
 // changed, POST /items/{id}/assign first, then PUT /items/{id}/rating.
+// A movie result that another movie of the library already has as its match
+// (inLibrary, from the search with ?item=) asks first: the item becomes a
+// version of that movie and is merged into it; the assign answers with the
+// surviving id, which the rating and onChanged then use.
 // The search is always shown and runs when the dialog opens; the current
 // match stays named above it. Closing it with a picked match or
 // rating that is not saved asks first. The ratings carry the rating
@@ -12,8 +16,9 @@
 import { A } from "@solidjs/router";
 import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { api, toApiError, type ApiError } from "../api/client";
-import type { Item, Rating, TmdbResult, UnmatchedItem } from "../api/types";
+import type { AssignResult, Item, Rating, TmdbResult, UnmatchedItem } from "../api/types";
 import Button from "../components/Button";
+import ConfirmDialog from "../components/ConfirmDialog";
 import Dialog from "../components/Dialog";
 import { createDiscardGuard } from "../components/DiscardGuard";
 import ErrorText from "../components/ErrorText";
@@ -47,8 +52,12 @@ function ratingText(age: number): string {
 export interface EditTitleDialogProps {
   item: Item | UnmatchedItem;
   onClose(): void;
-  /** Something was saved (also when a later part of Save failed): refresh the lists. */
-  onChanged(): void;
+  /**
+   * Something was saved (also when a later part of Save failed): refresh the
+   * lists. itemId is the movie or series that now holds the item: another id
+   * when the movie became a version of another movie (and is gone).
+   */
+  onChanged(itemId: number): void;
 }
 
 /** An API error, with a link to Settings when TMDB has no key. */
@@ -134,6 +143,7 @@ export default function EditTitleDialog(props: EditTitleDialogProps) {
     setSearchError(undefined);
     let path = `/tmdb/search?kind=${item.kind}&q=${encodeURIComponent(q.slice(0, 200))}`;
     if (y !== null) path += `&year=${y}`;
+    if (item.kind === "movie") path += `&item=${item.id}`;
     try {
       const found = await api<TmdbResult[]>("GET", path);
       if (n === seq) setResults((found ?? []).slice(0, maxResults));
@@ -155,6 +165,11 @@ export default function EditTitleDialog(props: EditTitleDialogProps) {
   // when Save is retried after a later part failed.
   const [assigned, setAssigned] = createSignal<number>();
   const [savedRating, setSavedRating] = createSignal(initialRating);
+  // The item's id on the server: the surviving movie's after a merge.
+  const [target, setTarget] = createSignal(item.id);
+  // The movie the picked match would make the item a version of, while
+  // that question is open.
+  const [versionOf, setVersionOf] = createSignal<NonNullable<TmdbResult["inLibrary"]>>();
   let changed = false;
   // The step of Save that failed last; with a saved match, a failed rating
   // says so in its error.
@@ -165,27 +180,41 @@ export default function EditTitleDialog(props: EditTitleDialogProps) {
       failedStep = "assign";
       const p = picked();
       if (p && p.tmdbId !== assigned()) {
-        await api("POST", `/items/${item.id}/assign`, { tmdbId: p.tmdbId });
+        const res = await api<AssignResult>("POST", `/items/${item.id}/assign`, { tmdbId: p.tmdbId });
         setAssigned(p.tmdbId);
         setTmdbId(p.tmdbId);
+        if (res?.itemId) setTarget(res.itemId);
         changed = true;
       }
       const r = rating();
       failedStep = "rating";
       if (r !== savedRating()) {
-        await api<Item>("PUT", `/items/${item.id}/rating`, { rating: r === "" ? null : Number(r) });
+        await api<Item>("PUT", `/items/${target()}/rating`, { rating: r === "" ? null : Number(r) });
         setSavedRating(r);
         changed = true;
       }
     } finally {
-      if (changed) props.onChanged();
+      if (changed) props.onChanged(target());
     }
     return true;
   });
 
   async function submit() {
+    const p = picked();
+    if (p?.inLibrary && p.tmdbId !== assigned() && versionOf() === undefined) {
+      setVersionOf(p.inLibrary);
+      return;
+    }
+    setVersionOf(undefined);
     if (await save.run()) props.onClose();
   }
+
+  const versionText = () => {
+    const v = versionOf();
+    if (!v) return "";
+    const title = v.year === null ? v.title : t("libraries.titleYear", { title: v.title, year: v.year });
+    return t("editTitle.versionMessage", { title });
+  };
 
   // A picked match or rating that Save would still send (typing a search
   // is not input worth keeping).
@@ -353,6 +382,14 @@ export default function EditTitleDialog(props: EditTitleDialogProps) {
             ? t("editTitle.ratingFailedAfterMatch", { reason: errorText(e) })
             : errorText(e)
         }
+      />
+      <ConfirmDialog
+        open={versionOf() !== undefined}
+        title={t("editTitle.versionTitle")}
+        message={versionText()}
+        confirmLabel={t("editTitle.versionConfirm")}
+        onConfirm={() => void submit()}
+        onClose={() => setVersionOf(undefined)}
       />
       {guard.confirm}
     </Dialog>

@@ -128,6 +128,13 @@ export interface TmdbResult {
   year: number | null;
   overview: string;
   posterUrl: string | null;
+  /** Movies, with ?item=: the movie of the item's library already matched with this result (the item would become a version of it). */
+  inLibrary?: { itemId: number; title: string; year: number | null };
+}
+
+/** POST /items/{id}/assign answer: the movie or series that now holds the item (another id when it became a version of a movie). */
+export interface AssignResult {
+  itemId: number;
 }
 
 // --- households, profiles, devices ---

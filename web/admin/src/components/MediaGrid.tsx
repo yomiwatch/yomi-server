@@ -198,7 +198,14 @@ export default function MediaGrid(props: MediaGridProps) {
   const scan = createScanAction(libraries, setNotice);
 
   // Re-reads an edited item and patches it into the loaded pages, keeping the list and its scroll.
-  async function refreshItem(id: number) {
+  // A movie that became a version of another one (survivor) leaves the list; the survivor is re-read.
+  async function refreshItem(edited: number, survivor = edited) {
+    const id = survivor;
+    if (survivor !== edited) {
+      const keep = (b: BrowseItem) => b.id !== edited;
+      setPage((p) => p && { ...p, items: p.items.filter(keep), total: Math.max(0, p.total - 1) });
+      setMore((m) => m.filter(keep));
+    }
     // The chips' counts may have changed (recognized, rated); a failure keeps the old ones.
     void api<BrowsePage>("GET", browsePath(kind, q(), sort(), 0, 1, library(), filter())).then(
       (fresh) => setPage((p) => p && { ...p, counts: fresh.counts }),
@@ -346,7 +353,7 @@ export default function MediaGrid(props: MediaGridProps) {
         </Show>
       </Show>
       <Show when={editing()} keyed>
-        {(item) => <EditTitleDialog item={item} onClose={() => setEditing(undefined)} onChanged={() => void refreshItem(item.id)} />}
+        {(item) => <EditTitleDialog item={item} onClose={() => setEditing(undefined)} onChanged={(id) => void refreshItem(item.id, id)} />}
       </Show>
     </AppPage>
   );

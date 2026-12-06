@@ -2,7 +2,7 @@
 // line, badges, Edit title and a ⋯ menu), then for a movie its files next to
 // a Details list, or the seasons and episodes of a series (season tabs with
 // the selected season's episodes, season 0 as "Specials" last).
-import { A, useParams, useSearchParams } from "@solidjs/router";
+import { A, useNavigate, useParams, useSearchParams } from "@solidjs/router";
 import { createEffect, createSignal, For, on, Show } from "solid-js";
 import { api, ApiError, toApiError } from "../api/client";
 import type { Library, TitleDetail, TitleSeason } from "../api/types";
@@ -132,6 +132,7 @@ function Details(props: { item: TitleDetail }) {
 
 export default function Title() {
   const params = useParams();
+  const navigate = useNavigate();
   const ratingSystem = useRatingSystem();
   const [item, setItem] = createSignal<TitleDetail>();
   const [error, setError] = createSignal<ApiError>();
@@ -218,7 +219,7 @@ export default function Title() {
         )}
       </Show>
       <Show when={editing()} keyed>
-        {(d) => <EditTitleDialog item={d} onClose={() => setEditing(undefined)} onChanged={() => setReload((n) => n + 1)} />}
+        {(d) => <EditTitleDialog item={d} onClose={() => setEditing(undefined)} onChanged={(id) => (id !== d.id ? navigate(`/titles/${id}`, { replace: true }) : setReload((n) => n + 1))} />}
       </Show>
     </AppPage>
   );

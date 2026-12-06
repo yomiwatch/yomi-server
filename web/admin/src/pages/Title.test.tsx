@@ -302,7 +302,7 @@ describe("Title", () => {
   });
 
   it("opens Edit title from the hero button and reloads after a change", async () => {
-    routes["GET /tmdb/search?kind=movie&q=Dune&year=2021"] = () => [200, []];
+    routes["GET /tmdb/search?kind=movie&q=Dune&year=2021&item=7"] = () => [200, []];
     routes["PUT /items/7/rating"] = () => [200, detail({ rating: 16 })];
     start();
     await screen.findByRole("heading", { level: 1, name: "Dune" });
@@ -313,6 +313,24 @@ describe("Title", () => {
     await userEvent.selectOptions(within(dialog).getByRole("combobox", { name: /rating/i }), "16");
     await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(calls.filter((c) => c === "GET /items/7").length).toBeGreaterThan(before));
+  });
+
+  it("goes to the surviving movie when the title became a version of it", async () => {
+    routes["GET /tmdb/search?kind=movie&q=Dune&year=2021&item=7"] = () => [
+      200,
+      [{ tmdbId: 438631, title: "Dune", year: 2021, overview: "", posterUrl: null, inLibrary: { itemId: 5, title: "Dune", year: 2021 } }],
+    ];
+    routes["POST /items/7/assign"] = () => [200, { itemId: 5 }];
+    routes["GET /items/5"] = () => [200, detail({ id: 5, title: "Dune (merged)" })];
+    start();
+    await screen.findByRole("heading", { level: 1, name: "Dune" });
+    await userEvent.click(screen.getByRole("button", { name: "Edit title" }));
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.click(await within(dialog).findByRole("button", { name: /Dune \(2021\)/ }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await userEvent.click(within(await screen.findByRole("dialog", { name: "Extra version" })).getByRole("button", { name: "Continue" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Dune (merged)" })).toBeTruthy();
+    expect(window.location.pathname).toBe("/admin/titles/5");
   });
 
   it("starts a library scan from the header menu", async () => {
