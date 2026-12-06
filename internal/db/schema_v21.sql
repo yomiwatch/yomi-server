@@ -1,5 +1,21 @@
--- Version 21: subtitles per media file (sidecar, downloaded, corrected) and
--- the per file/language work list of the subtitle worker.
+-- Version 21: subtitles.
+--
+-- subtitles: the subtitle files of a media file (sidecar, downloaded,
+-- corrected). fingerprint is the size and mtime of a file Yomi wrote, so a
+-- file someone else replaced since is never removed.
+--
+-- subtitle_jobs: the per file/language work list of the subtitle worker.
+--
+-- subtitle_orphans: files Yomi wrote for subtitles whose record is gone
+-- (also when the record went with its media file: cascades fire triggers),
+-- with their fingerprint. The subtitle worker removes these files and
+-- empties the list.
+--
+-- files.sub_langs: the languages of the embedded non-forced text subtitle
+-- tracks, ",nl,en," (ISO 639-1; "" for none), NULL until the scanner or the
+-- upgrade task "file_sub_langs" has read the probe. files.video_width: the
+-- width of the video, to find the played file (the widest) in SQL. Both are
+-- for the admin list, which finds titles without subtitles in SQL.
 CREATE TABLE subtitles (
     id                    INTEGER PRIMARY KEY AUTOINCREMENT,
     file_id               INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
@@ -14,7 +30,8 @@ CREATE TABLE subtitles (
     correction            TEXT NOT NULL DEFAULT '',
     score                 REAL,
     checked_mtime         INTEGER NOT NULL DEFAULT 0,
-    created_at            INTEGER NOT NULL DEFAULT 0
+    created_at            INTEGER NOT NULL DEFAULT 0,
+    fingerprint           TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX subtitles_file_language ON subtitles(file_id, language);
 CREATE INDEX subtitles_kind_status ON subtitles(kind, status);
@@ -31,3 +48,17 @@ CREATE TABLE subtitle_jobs (
     PRIMARY KEY (file_id, language)
 );
 CREATE INDEX subtitle_jobs_next_try ON subtitle_jobs(next_try);
+
+CREATE TABLE subtitle_orphans (
+    path        TEXT PRIMARY KEY,
+    fingerprint TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TRIGGER subtitles_orphan AFTER DELETE ON subtitles
+WHEN OLD.written_by_yomi = 1
+BEGIN
+    INSERT OR REPLACE INTO subtitle_orphans(path, fingerprint) VALUES (OLD.path, OLD.fingerprint);
+END;
+
+ALTER TABLE files ADD COLUMN sub_langs TEXT;
+ALTER TABLE files ADD COLUMN video_width INTEGER;
