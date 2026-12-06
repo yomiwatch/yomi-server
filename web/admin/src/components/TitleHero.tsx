@@ -15,6 +15,9 @@ export interface TitleHeroProps {
   /** Outline badges after the meta line (age label, quality). */
   badges: string[];
   onEdit(): void;
+  /** Searches subtitles for the movie or series; absent while subtitles are off. */
+  onSearchSubtitles?: () => void;
+  subtitlesBusy?: boolean;
   menu: MenuItem[];
 }
 
@@ -58,6 +61,13 @@ export default function TitleHero(props: TitleHeroProps) {
               <button type="button" class="title-hero-btn" onClick={() => props.onEdit()}>
                 {t("media.editTitle")}
               </button>
+              <Show when={props.onSearchSubtitles}>
+                {(search) => (
+                  <button type="button" class="title-hero-btn" disabled={props.subtitlesBusy} onClick={() => search()()}>
+                    {t("title.searchSubtitles")}
+                  </button>
+                )}
+              </Show>
               <MenuButton
                 class="title-hero-menu"
                 label={t("media.options", { title: props.item.title })}

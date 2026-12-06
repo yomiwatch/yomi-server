@@ -19,12 +19,14 @@ import { errorText, t } from "../i18n";
 import { longDate } from "../events";
 import { qualityLabels, runtimeText } from "../mediaFormat";
 import { fetchQuery } from "../queries";
+import { createSubtitleActions, type SubtitleActions } from "../subtitleActions";
+import MenuButton from "../components/MenuButton";
 import { ratingLabel, useRatingSystem } from "../ratings";
 import { mainFile } from "../titleFormat";
 import AppPage from "./AppPage";
 
 /** The season tabs (WAI-ARIA tabs: arrows, Home and End move between them), the episode count and the selected season's episodes. */
-function Seasons(props: { seasons: TitleSeason[] }) {
+function Seasons(props: { seasons: TitleSeason[]; wanted: string[]; actions?: SubtitleActions; busy?: boolean }) {
   const [params, setParams] = useSearchParams<{ season?: string }>();
   // Regular seasons in order, specials (season 0) last.
   const ordered = () => [...props.seasons].sort((a, b) => (a.season || Infinity) - (b.season || Infinity));
@@ -73,10 +75,19 @@ function Seasons(props: { seasons: TitleSeason[] }) {
           <span class="title-seasons-count">
             {t("media.episodes", { count: current()!.episodes.length, n: current()!.episodes.length })}
           </span>
+          <Show when={props.actions}>
+            {(actions) => (
+              <MenuButton
+                class="title-season-menu"
+                label={t("title.seasonOptions")}
+                items={[{ label: t("title.searchSubtitles"), onSelect: () => actions().search(current()!.id), disabled: props.busy }]}
+              />
+            )}
+          </Show>
         </div>
         <div id="title-season-panel" role="tabpanel" aria-labelledby={`title-tab-${current()!.season}`} class="title-seasons-panel">
           <Show when={current()} keyed>
-            {(s) => <EpisodeList season={s} />}
+            {(s) => <EpisodeList season={s} wanted={props.wanted} actions={props.actions} busy={props.busy} />}
           </Show>
         </div>
       </div>
@@ -160,6 +171,13 @@ export default function Title() {
   );
 
   const scan = createScanAction(libraries, setNotice);
+  const subs = createSubtitleActions(
+    () => setNotice(t("sub.searching")),
+    () => {
+      setNotice(undefined);
+      setReload((n) => n + 1);
+    },
+  );
 
   const notFound = () => error()?.code === "item_not_found";
   const nav = () => (item()?.kind === "series" ? "series" : "movies");
@@ -183,6 +201,7 @@ export default function Title() {
     <AppPage nav={nav()}>
       <Show when={notice()}>{(n) => <p class="media-notice" role="status">{n()}</p>}</Show>
       <ErrorText>{scan.error() ? errorText(scan.error()!) : undefined}</ErrorText>
+      <ErrorText>{subs.error() ? errorText(subs.error()!) : undefined}</ErrorText>
       <Show when={notFound()}>
         <p class="media-empty">{t("title.notFound")}</p>
         <A class="title-back" href="/movies">{t("title.back.movie")}</A>
@@ -198,6 +217,8 @@ export default function Title() {
               meta={heroMeta(d())}
               badges={heroBadges(d())}
               onEdit={() => setEditing(d())}
+              onSearchSubtitles={subs.actions() ? () => subs.actions()!.search(d().id) : undefined}
+              subtitlesBusy={subs.busy()}
               menu={titleMenuItems({ onScan: () => void scan.run(d()) })}
             />
             <Show when={d().kind === "movie"}>
@@ -207,13 +228,13 @@ export default function Title() {
                     <h2>{t("title.files")}</h2>
                     <span>{t("title.versions", { count: (d().files ?? []).length, n: (d().files ?? []).length })}</span>
                   </div>
-                  <TitleFiles files={d().files ?? []} />
+                  <TitleFiles files={d().files ?? []} wanted={d().subtitleLanguages ?? []} actions={subs.actions()} busy={subs.busy()} />
                 </section>
                 <Details item={d()} />
               </div>
             </Show>
             <Show when={d().kind === "series"}>
-              <Seasons seasons={d().seasons ?? []} />
+              <Seasons seasons={d().seasons ?? []} wanted={d().subtitleLanguages ?? []} actions={subs.actions()} busy={subs.busy()} />
             </Show>
           </>
         )}

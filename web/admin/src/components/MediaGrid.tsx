@@ -10,6 +10,7 @@ import { useSearchParams } from "@solidjs/router";
 import { Dynamic } from "solid-js/web";
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
 import { api, ApiError, toApiError } from "../api/client";
+import { languageShort } from "../titleFormat";
 import type { BrowseItem, BrowsePage, ItemKind, Library, MediaFilter, MediaView, TitleDetail } from "../api/types";
 import EditTitleDialog from "../dialogs/EditTitleDialog";
 import { libraryNamer } from "../events";
@@ -61,6 +62,16 @@ export function createScanAction(libraries: () => Library[], onStarted: (message
   });
 }
 
+/** The filter chips: "Without NL subtitles" only while a subtitle language is wanted (or the filter is on). */
+function filters(p: BrowsePage): MediaFilter[] {
+  const all: MediaFilter[] = ["all", "unrecognized", "unrated"];
+  return (p.subtitleLanguages ?? []).length > 0 ? [...all, "nosubs"] : all;
+}
+
+function count(p: BrowsePage, f: MediaFilter): number {
+  return f === "nosubs" ? (p.counts.noSubs ?? 0) : p.counts[f === "all" ? "all" : f];
+}
+
 const viewKey = "yomi.admin.mediaView";
 
 function savedView(): MediaView {
@@ -85,7 +96,7 @@ export default function MediaGrid(props: MediaGridProps) {
     const n = Number(params.library);
     return params.library && Number.isInteger(n) ? n : undefined;
   };
-  const filter = (): MediaFilter => (params.filter === "unrecognized" || params.filter === "unrated" ? params.filter : "all");
+  const filter = (): MediaFilter => (params.filter === "unrecognized" || params.filter === "unrated" || params.filter === "nosubs" ? params.filter : "all");
   const view = (): MediaView => (params.view === "grid" || params.view === "list" ? params.view : savedView());
   function chooseView(v: MediaView) {
     try {
@@ -295,11 +306,11 @@ export default function MediaGrid(props: MediaGridProps) {
       <Show when={page()}>
         {(p) => (
           <div class="media-chips" role="group" aria-label={t("media.filter")}>
-            <For each={["all", "unrecognized", "unrated"] as const}>
+            <For each={filters(p())}>
               {(f) => (
                 <button type="button" class="media-chip" aria-pressed={filter() === f} onClick={() => setParams({ filter: f === "all" ? undefined : f }, { replace: true })}>
-                  {t(`media.filter.${f}`)}{" "}
-                  <span class={f === "unrecognized" && p().counts[f] > 0 ? "media-chip-count media-chip-alert" : "media-chip-count"}>{p().counts[f]}</span>
+                  {f === "nosubs" ? t("media.filter.nosubs", { lang: languageShort(p().subtitleLanguages![0]) }) : t(`media.filter.${f}`)}{" "}
+                  <span class={f === "unrecognized" && count(p(), f) > 0 ? "media-chip-count media-chip-alert" : "media-chip-count"}>{count(p(), f)}</span>
                 </button>
               )}
             </For>

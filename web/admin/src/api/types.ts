@@ -588,6 +588,8 @@ export interface BrowseItem extends Item {
   quality: VideoInfo | null;
   /** Language codes of the subtitles of the title. */
   subtitleLanguages: string[];
+  /** Per wanted language the state of the played file (a series folds its episodes); absent on older servers. */
+  subtitleStatus?: Record<string, SubtitleState>;
   seasonCount: number;
   /** Pre-filled TMDB search; only for items with status "unrecognized". */
   suggestedQuery?: string;
@@ -599,7 +601,40 @@ export interface BrowsePage {
   items: BrowseItem[];
   total: number;
   /** Totals of the whole kind/library, whatever the filter. */
-  counts: { all: number; unrecognized: number; unrated: number; kindTotal: number };
+  counts: { all: number; unrecognized: number; unrated: number; kindTotal: number; noSubs?: number };
+  /** The wanted subtitle languages (ISO 639-1); the first one drives the "without subtitles" filter. */
+  subtitleLanguages?: string[];
+}
+
+/** ok: an embedded track or a synced file; pending: only files still to be checked; none. */
+export type SubtitleState = "ok" | "pending" | "none";
+
+/** A subtitle file next to a media file (not an embedded track). */
+export interface SubtitleFile {
+  id: number;
+  /** ISO 639-1; "" when unknown. */
+  language: string;
+  forced: boolean;
+  kind: "sidecar" | "download" | "corrected";
+  status: "unchecked" | "in_sync" | "corrected" | "rejected" | "out_of_sync";
+  /** {ratio, offsetMs, segments, dropped, …} of a sync; null when none. */
+  correction: SubtitleCorrection | null;
+  score: number | null;
+}
+
+export interface SubtitleCorrection {
+  ratio?: number;
+  offsetMs?: number;
+  segments?: { fromMs: number; offsetMs: number }[];
+  dropped?: number;
+}
+
+/** The outcome of the last search for a file and language. */
+export interface SubtitleJob {
+  language: string;
+  lastResult: string;
+  /** Unix seconds; 0 = none planned. */
+  nextTry: number;
 }
 
 export interface AudioTrack {
@@ -628,7 +663,7 @@ export interface VideoInfo {
   hdr?: string;
 }
 
-export type MediaFilter = "all" | "unrecognized" | "unrated";
+export type MediaFilter = "all" | "unrecognized" | "unrated" | "nosubs";
 export type MediaView = "list" | "grid";
 
 export interface TitleFile {
@@ -645,6 +680,9 @@ export interface TitleFile {
   videoCodec: string;
   /** Container ("matroska,webm", "mov,mp4,..."). */
   container: string;
+  /** Sidecar, downloaded and corrected subtitle files (the embedded tracks are in `subtitles`). Absent on older servers. */
+  subtitleFiles?: SubtitleFile[];
+  subtitleJobs?: SubtitleJob[];
 }
 
 export interface TitleEpisode {
@@ -658,6 +696,7 @@ export interface TitleEpisode {
   durationS: number;
   /** Unix seconds. */
   addedAt: number;
+  subtitleStatus?: Record<string, SubtitleState>;
 }
 
 export interface TitleSeason {
@@ -684,4 +723,7 @@ export interface TitleDetail extends Item {
   files?: TitleFile[];
   /** Series; omitted when empty. */
   seasons?: TitleSeason[];
+  /** The wanted subtitle languages and, for a movie, the state of its played file per language. */
+  subtitleLanguages?: string[];
+  subtitleStatus?: Record<string, SubtitleState>;
 }

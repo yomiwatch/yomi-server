@@ -9,11 +9,13 @@ import { serverNow } from "../clock";
 import { t } from "../i18n";
 import { addedText, qualityLabels, runtimeText } from "../mediaFormat";
 import { ratingLabel, useRatingSystem } from "../ratings";
+import { iso1 } from "../subtitleFormat";
 import { languageShort } from "../titleFormat";
 import Icon from "./Icon";
 import type { MediaViewProps } from "./mediaView";
 import { fileName, titleMenuItems } from "./mediaView";
 import MenuButton from "./MenuButton";
+import SubtitleChip from "./SubtitleChip";
 
 export default function MediaTable(props: MediaViewProps) {
   const system = useRatingSystem();
@@ -26,6 +28,10 @@ export default function MediaTable(props: MediaViewProps) {
     if (movies() && item.durationS > 0) parts.push(runtimeText(item.durationS));
     return parts.join(" · ");
   }
+
+  /** The embedded languages nobody asked for, after the wanted ones. */
+  const otherLanguages = (item: BrowseItem) =>
+    item.subtitleLanguages.filter((l) => item.subtitleStatus?.[iso1(l)] === undefined);
 
   const episodes = (item: BrowseItem) =>
     [t("media.seasons", { count: item.seasonCount, n: item.seasonCount }), t("media.episodes", { count: item.episodeCount, n: item.episodeCount })].join(" · ");
@@ -91,9 +97,13 @@ export default function MediaTable(props: MediaViewProps) {
                     </Show>
                   </td>
                   <td>
-                    <Show when={item.subtitleLanguages.length > 0} fallback={<span class="media-none">–</span>}>
+                    <Show
+                      when={Object.keys(item.subtitleStatus ?? {}).length > 0 || item.subtitleLanguages.length > 0}
+                      fallback={<span class="media-none">–</span>}
+                    >
                       <span class="media-cell-list">
-                        <For each={item.subtitleLanguages}>{(l) => <span class="media-lang">{languageShort(l)}</span>}</For>
+                        <For each={Object.entries(item.subtitleStatus ?? {})}>{([l, state]) => <SubtitleChip language={l} state={state} />}</For>
+                        <For each={otherLanguages(item)}>{(l) => <span class="media-lang">{languageShort(l)}</span>}</For>
                       </span>
                     </Show>
                   </td>

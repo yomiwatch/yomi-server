@@ -306,6 +306,27 @@ describe("MediaGrid page shell", () => {
     expect(screen.getByRole("button", { name: "Not recognized 3" }).getAttribute("aria-pressed")).toBe("true");
   });
 
+  it("offers a filter for titles without subtitles in the first wanted language", async () => {
+    routes[first] = () => [200, { items: [item(7)], total: 5, counts: { all: 5, unrecognized: 0, unrated: 0, kindTotal: 5, noSubs: 2 }, subtitleLanguages: ["nl", "en"] }];
+    routes["GET /items?kind=movie&sort=recent&offset=0&limit=60&filter=nosubs"] = () => [
+      200,
+      { items: [item(9, { title: "Stil" })], total: 2, counts: { all: 5, unrecognized: 0, unrated: 0, kindTotal: 5, noSubs: 2 }, subtitleLanguages: ["nl", "en"] },
+    ];
+    start();
+    await userEvent.click(await screen.findByRole("button", { name: "Without NL subtitles 2" }));
+    expect(await screen.findByRole("link", { name: /Stil/ })).toBeTruthy();
+    expect(window.location.search).toBe("?filter=nosubs");
+    setLang("nl");
+    expect(await screen.findByRole("button", { name: "Zonder NL-ondertitels 2" })).toBeTruthy();
+  });
+
+  it("has no subtitle filter when no language is wanted", async () => {
+    routes[first] = () => [200, { items: [item(7)], total: 1, counts, subtitleLanguages: [] }];
+    start();
+    await screen.findByRole("button", { name: "All 1" });
+    expect(screen.queryByRole("button", { name: /subtitles/ })).toBeNull();
+  });
+
   it("shows the library count line", async () => {
     routes[first] = () => [200, { items: [item(7)], total: 412, counts: { all: 3, unrecognized: 0, unrated: 0, kindTotal: 412 } }];
     routes["GET /libraries"] = () => [200, [lib(3, "movies", "/media/films"), lib(4, "movies", "/media/kids"), lib(5, "series", "/media/tv")]];

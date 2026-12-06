@@ -46,6 +46,27 @@ function show(kind: "movie" | "series", items: BrowseItem[], onEdit = vi.fn(), o
 
 const headers = () => screen.getAllByRole("columnheader").map((h) => h.textContent);
 
+describe("MediaTable subtitle chips", () => {
+  it("shows the state of each wanted language, then other embedded languages", () => {
+    show("movie", [item(1, { subtitleLanguages: ["eng", "fra"], subtitleStatus: { nl: "ok", en: "pending", de: "none" } })]);
+    const cell = screen.getByText("NL").closest("td")!;
+    const chips = [...cell.querySelectorAll(".media-lang")];
+    expect(chips.map((c) => [c.textContent, c.className])).toEqual([
+      ["NL (synced)", "media-lang media-lang-ok"],
+      ["EN (not checked)", "media-lang media-lang-pending"],
+      ["DE (none)", "media-lang media-lang-none"],
+      ["FR", "media-lang"],
+    ]);
+    expect(chips[0].querySelector("svg")).toBeTruthy();
+    expect(chips[1].querySelector("svg")).toBeNull();
+  });
+
+  it("falls back to the embedded languages without a status", () => {
+    show("movie", [item(1, { subtitleLanguages: ["eng"] })]);
+    expect(screen.getByText("EN").className).toBe("media-lang");
+  });
+});
+
 describe("MediaTable", () => {
   it("has the movie columns", () => {
     show("movie", [item(1)]);

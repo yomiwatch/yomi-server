@@ -3986,3 +3986,93 @@
   font-size: 12px;
   font-weight: 700;
 }
+
+/* Subtitle states: chips in the media list and the episode rows, rows in the file cards. */
+.media-lang {
+  gap: 4px;
+}
+
+.media-lang-ok {
+  background: rgba(74, 222, 128, 0.12);
+  color: var(--ok);
+}
+
+.media-lang-pending {
+  background: var(--accent-tint);
+  color: var(--accent);
+}
+
+.media-lang-none {
+  background: var(--line);
+  color: var(--muted);
+}
+
+.title-subs .title-sub {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  column-gap: 12px;
+}
+
+.title-sub-source {
+  margin-left: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.title-sub[data-tone="ok"] .title-sub-status {
+  color: var(--ok);
+}
+
+.title-sub[data-tone="pending"] .title-sub-status {
+  color: var(--accent);
+}
+
+.title-sub[data-tone="bad"] .title-sub-status {
+  color: var(--danger);
+}
+
+.title-sub-status {
+  grid-column: 1;
+}
+
+.title-sub-btn {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  background: transparent;
+  color: var(--soft);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 6px 12px;
+  cursor: pointer;
+}
+
+.title-sub-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.title-sub-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.title-hero-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.title-season-menu {
+  margin-left: auto;
+}
+
+@media (hover: hover) {
+  .title-sub-btn:not(:disabled):hover {
+    border-color: var(--text);
+    color: var(--text);
+  }
+}
