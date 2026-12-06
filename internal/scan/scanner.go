@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/yomiwatch/yomi-server/internal/probe"
+	"github.com/yomiwatch/yomi-server/internal/subs"
 )
 
 // Prober probes a file; in production a wrapper around probe.Run.
@@ -27,6 +28,7 @@ type Result struct {
 // Scanner walks library folders and keeps items and files up to date.
 type Scanner struct {
 	db     *sql.DB
+	subs   *subs.Store
 	prober Prober
 	now    func() time.Time
 	// mediaDir: library roots and the targets of symlinked files must be
@@ -63,7 +65,7 @@ func IsVideoFile(name string) bool { return videoExts[strings.ToLower(filepath.E
 
 // New creates a Scanner.
 func New(db *sql.DB, prober func(ctx context.Context, path string) (probe.Info, []byte, error), now func() time.Time) *Scanner {
-	return &Scanner{db: db, prober: prober, now: now, progress: map[int64]Progress{}}
+	return &Scanner{db: db, subs: subs.NewStore(db), prober: prober, now: now, progress: map[int64]Progress{}}
 }
 
 // SetMediaDir confines scans to dir (the container's media folder): a
@@ -146,6 +148,10 @@ func (s *Scanner) ScanLibrary(ctx context.Context, libraryID int64) (Result, err
 		k, exists := known[f.path]
 		delete(known, f.path)
 		if exists && !k.problem && k.size == f.size && k.mtime == f.mtime {
+			// Sidecars can appear after the video.
+			if err := s.syncSidecars(ctx, k.id, f.path); err != nil {
+				return res, err
+			}
 			s.setProgress(libraryID, Progress{Phase: PhaseProbing, Done: i + 1, Total: len(found)})
 			continue
 		}
@@ -153,14 +159,21 @@ func (s *Scanner) ScanLibrary(ctx context.Context, libraryID int64) (Result, err
 		if problem != "" {
 			res.Problems++
 		}
+		fileID := k.id
 		if exists {
 			err = s.updateFile(ctx, kind, k, f, probeJSON, problem)
 			res.Updated++
 		} else {
 			err = s.addFile(ctx, libraryID, kind, f, probeJSON, problem)
 			res.Added++
+			if err == nil {
+				err = s.db.QueryRowContext(ctx, `SELECT id FROM files WHERE path = ?`, f.path).Scan(&fileID)
+			}
 		}
 		if err != nil {
+			return res, err
+		}
+		if err := s.syncSidecars(ctx, fileID, f.path); err != nil {
 			return res, err
 		}
 		s.setProgress(libraryID, Progress{Phase: PhaseProbing, Done: i + 1, Total: len(found)})
@@ -184,6 +197,20 @@ func (s *Scanner) ScanLibrary(ctx context.Context, libraryID int64) (Result, err
 		return res, err
 	}
 	return res, nil
+}
+
+// syncSidecars records the subtitle files next to a video. A folder that
+// cannot be listed is skipped (the video was just read from it, so this is a
+// race with a removal at worst); database errors are returned.
+func (s *Scanner) syncSidecars(ctx context.Context, fileID int64, videoPath string) error {
+	found, err := subs.DiscoverSidecars(videoPath)
+	if err != nil {
+		return nil
+	}
+	if err := s.subs.SyncSidecars(ctx, fileID, found); err != nil {
+		return fmt.Errorf("store subtitles: %w", err)
+	}
+	return nil
 }
 
 // walk collects all video files under root, skipping hidden files and

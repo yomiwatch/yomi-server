@@ -894,3 +894,38 @@ func TestVersionFolderMatchIsExact(t *testing.T) {
 		t.Fatalf("files per movie = %v, want [2 1 1]", got)
 	}
 }
+
+func TestScanDiscoversSidecars(t *testing.T) {
+	e := newEnv(t)
+	lib := e.library("movies", "m")
+	video := e.write("m/Alien (1979)/Alien (1979).mkv", "v")
+	e.write("m/Alien (1979)/Alien (1979).nl.srt", "s")
+	e.write("m/Alien (1979)/Alien (1979) Extended.en.srt", "s")
+	e.scan(lib)
+	if n := e.count(`SELECT COUNT(*) FROM subtitles WHERE kind = 'sidecar' AND language = 'nl'`); n != 1 {
+		t.Fatalf("sidecars after the first scan = %d, want 1", n)
+	}
+	if n := e.count(`SELECT COUNT(*) FROM subtitles`); n != 1 {
+		t.Fatalf("subtitles = %d, want 1 (the other video's sidecar must not match)", n)
+	}
+
+	// A sidecar that appears later is found while the video is unchanged.
+	probes := e.fp.count()
+	e.write("m/Alien (1979)/Alien (1979).en.forced.srt", "s")
+	e.scan(lib)
+	if e.fp.count() != probes {
+		t.Fatal("the video was probed again")
+	}
+	if n := e.count(`SELECT COUNT(*) FROM subtitles WHERE forced = 1 AND language = 'en'`); n != 1 {
+		t.Fatalf("late sidecar not found")
+	}
+
+	// And a removed one disappears.
+	if err := os.Remove(filepath.Join(filepath.Dir(video), "Alien (1979).nl.srt")); err != nil {
+		t.Fatal(err)
+	}
+	e.scan(lib)
+	if n := e.count(`SELECT COUNT(*) FROM subtitles`); n != 1 {
+		t.Fatalf("subtitles after removal = %d, want 1", n)
+	}
+}

@@ -1,0 +1,31 @@
+-- Version 21: subtitles per media file (sidecar, downloaded, corrected) and
+-- the per file/language work list of the subtitle worker.
+CREATE TABLE subtitles (
+    id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+    file_id               INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    kind                  TEXT NOT NULL CHECK (kind IN ('sidecar', 'download', 'corrected')),
+    path                  TEXT NOT NULL UNIQUE,
+    language              TEXT NOT NULL DEFAULT '',
+    forced                INTEGER NOT NULL DEFAULT 0,
+    written_by_yomi       INTEGER NOT NULL DEFAULT 0,
+    origin_id             INTEGER REFERENCES subtitles(id) ON DELETE SET NULL,
+    opensubtitles_file_id INTEGER,
+    status                TEXT NOT NULL DEFAULT 'unchecked' CHECK (status IN ('unchecked', 'in_sync', 'corrected', 'rejected', 'out_of_sync')),
+    correction            TEXT NOT NULL DEFAULT '',
+    score                 REAL,
+    checked_mtime         INTEGER NOT NULL DEFAULT 0,
+    created_at            INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX subtitles_file_id ON subtitles(file_id);
+
+CREATE TABLE subtitle_jobs (
+    file_id     INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    language    TEXT NOT NULL,
+    tries       INTEGER NOT NULL DEFAULT 0,
+    last_try    INTEGER NOT NULL DEFAULT 0,
+    next_try    INTEGER NOT NULL DEFAULT 0,
+    last_result TEXT NOT NULL DEFAULT '',
+    rejected    TEXT NOT NULL DEFAULT '[]',
+    PRIMARY KEY (file_id, language)
+);
+CREATE INDEX subtitle_jobs_next_try ON subtitle_jobs(next_try);
