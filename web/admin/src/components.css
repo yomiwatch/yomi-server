@@ -971,6 +971,22 @@
   font-size: 13px;
 }
 
+/* Removable chips (settings: subtitle languages and times). */
+.chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.chip-remove {
+  border: 0;
+  padding: 0 2px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
 /* Amber pill, e.g. "You". */
 .badge {
   display: inline-flex;
