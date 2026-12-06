@@ -1,0 +1,260 @@
+package subsync
+
+import (
+	"errors"
+	"math"
+	"testing"
+	"time"
+)
+
+const tolerance = 80 * time.Millisecond
+
+type want struct {
+	ratio   float64
+	offsets []float64 // seconds, per segment
+}
+
+// check aligns the release of gs against ref and verifies the recovered
+// correction: every kept cue's start maps to where it belongs within 80 ms,
+// extra-scene cues are dropped and real cues are kept.
+func check(t *testing.T, ref []Cue, gs []gcue, ratio, offset float64, w want) Result {
+	t.Helper()
+	sub := release(gs, ratio, offset)
+	res, keep, err := align(ref, sub, Options{})
+	if err != nil {
+		t.Fatalf("align: %v (score %.3f)", err, res.Score)
+	}
+	if math.Abs(res.Ratio-w.ratio) > 1e-5 {
+		t.Errorf("ratio = %.6f, want %.6f", res.Ratio, w.ratio)
+	}
+	if len(res.Segments) != len(w.offsets) {
+		t.Errorf("segments = %+v, want offsets %v", res.Segments, w.offsets)
+	} else {
+		for i, s := range res.Segments {
+			if d := s.Offset - sec(w.offsets[i]); d.Abs() > tolerance {
+				t.Errorf("segment %d offset = %v, want %.3fs", i, s.Offset, w.offsets[i])
+			}
+		}
+	}
+	var bad, extra, extraKept, lost int
+	for i, g := range gs {
+		if g.extra {
+			extra++
+			if keep[i] {
+				extraKept++
+			}
+			continue
+		}
+		if !keep[i] {
+			lost++
+			continue
+		}
+		if d := res.mapTime(sub[i].Start) - sec(g.want); d.Abs() > tolerance {
+			bad++
+			if bad <= 3 {
+				t.Logf("cue %d at %v maps to %v, want %v", i, sub[i].Start, res.mapTime(sub[i].Start), sec(g.want))
+			}
+		}
+	}
+	if bad > 0 {
+		t.Errorf("%d of %d cues off by more than %v", bad, len(gs), tolerance)
+	}
+	if lost > len(gs)/100 {
+		t.Errorf("%d real cues dropped", lost)
+	}
+	if extraKept > extra/5 {
+		t.Errorf("%d of %d extra-scene cues kept", extraKept, extra)
+	}
+	if res.Dropped != len(gs)-len(res.Cues) {
+		t.Errorf("Dropped = %d, but %d of %d cues returned", res.Dropped, len(res.Cues), len(gs))
+	}
+	if res.Score < 0.8 {
+		t.Errorf("score = %.3f, want ≥ 0.8", res.Score)
+	}
+	t.Logf("ratio %.6f segments %+v score %.3f dropped %d (extra %d)", res.Ratio, res.Segments, res.Score, res.Dropped, extra)
+	return res
+}
+
+const film = 7200.0
+
+func TestAlignOffsetOnly(t *testing.T) {
+	ref := genReference(1, film)
+	gs := translateCues(2, ref, cleanTrans)
+	check(t, ref, gs, 1, 2.4, want{1, []float64{2.4}})
+	check(t, ref, gs, 1, -1.35, want{1, []float64{-1.35}})
+}
+
+func TestAlignEpisode(t *testing.T) {
+	ref := genReference(3, 22*60)
+	gs := translateCues(4, ref, cleanTrans)
+	check(t, ref, gs, 1, -0.6, want{1, []float64{-0.6}})
+}
+
+func TestAlignDrift(t *testing.T) {
+	ref := genReference(5, film)
+	gs := translateCues(6, ref, cleanTrans)
+	r := 25 / ntsc
+	check(t, ref, gs, r, 0, want{r, []float64{0}})
+	check(t, ref, gs, 1/r, 0, want{1 / r, []float64{0}})
+}
+
+func TestAlignDriftAndOffset(t *testing.T) {
+	ref := genReference(7, film)
+	gs := translateCues(8, ref, cleanTrans)
+	r := ntsc / 25
+	check(t, ref, gs, r, -7.3, want{r, []float64{-7.3}})
+	r = 24 / ntsc
+	check(t, ref, gs, r, 3.1, want{r, []float64{3.1}})
+}
+
+func TestAlignOneJump(t *testing.T) {
+	ref := genReference(9, film)
+	gs := cutFromRelease(translateCues(10, ref, cleanTrans), 3000, 45)
+	res := check(t, ref, gs, 1, 1.2, want{1, []float64{1.2, 46.2}})
+	// The jump sits between the last cue before the cut and the first after.
+	var before, after float64
+	for _, g := range gs {
+		if g.us < 3000 {
+			before = g.us
+		} else if after == 0 {
+			after = g.us
+		}
+	}
+	if len(res.Segments) == 2 {
+		if from := res.Segments[1].From.Seconds() + 1.2; from <= before || from > after+0.01 {
+			t.Errorf("jump at %v, want between %.1fs and %.1fs", res.Segments[1].From, before-1.2, after-1.2)
+		}
+	}
+}
+
+func TestAlignTwoJumpsWithDrift(t *testing.T) {
+	ref := genReference(11, film)
+	gs := translateCues(12, ref, cleanTrans)
+	gs = cutFromRelease(gs, 5000, 12)
+	gs = cutFromRelease(gs, 2000, 30)
+	r := 25 / ntsc
+	check(t, ref, gs, r, -2, want{r, []float64{-2, 28, 40}})
+}
+
+func TestAlignCutScene(t *testing.T) {
+	ref := genReference(13, film)
+	gs := addToRelease(14, translateCues(14, ref, cleanTrans), 3500, 60, 15)
+	check(t, ref, gs, 1, 0.8, want{1, []float64{0.8, -59.2}})
+}
+
+func TestAlignNoisy(t *testing.T) {
+	ref := genReference(15, film)
+	noisy := transOpts{jitter: 0.15, merge: 0.12, split: 0.12, omit: 0.06, add: 0.04}
+	gs := translateCues(16, ref, noisy)
+	r := ntsc / 25
+	check(t, ref, gs, r, 4.5, want{r, []float64{4.5}})
+}
+
+func TestAlignOddDrift(t *testing.T) {
+	// A drift that is no frame-rate change (3 s over the film): a free fit.
+	ref := genReference(30, film)
+	gs := translateCues(31, ref, transOpts{jitter: 0.1, merge: 0.08, split: 0.08, omit: 0.04, add: 0.02})
+	check(t, ref, gs, 1.0004, -0.9, want{1.0004, []float64{-0.9}})
+}
+
+func TestAlignSmallJump(t *testing.T) {
+	ref := genReference(32, film)
+	gs := cutFromRelease(translateCues(33, ref, cleanTrans), 4100, 3)
+	check(t, ref, gs, 1, 0, want{1, []float64{0, 3}})
+}
+
+func TestAlignWrongSubtitle(t *testing.T) {
+	ref := genReference(17, film)
+	for seed := range uint64(6) {
+		other := genReference(100+seed, film*(0.7+0.1*float64(seed)))
+		sub := release(translateCues(200+seed, other, cleanTrans), 1, float64(seed))
+		res, err := Align(ref, sub, Options{})
+		if !errors.Is(err, ErrNoMatch) {
+			t.Errorf("seed %d: err = %v, want ErrNoMatch (score %.3f)", seed, err, res.Score)
+		}
+		t.Logf("unrelated subtitle: score %.3f segments %d", res.Score, len(res.Segments))
+	}
+}
+
+func TestAlignScoreThreshold(t *testing.T) {
+	ref := genReference(20, film)
+	sub := release(translateCues(21, ref, cleanTrans), 1, 1)
+	res, err := Align(ref, sub, Options{MinScore: 0.999})
+	if !errors.Is(err, ErrNoMatch) {
+		t.Fatalf("err = %v, want ErrNoMatch", err)
+	}
+	if res.Score < 0.8 || len(res.Cues) == 0 {
+		t.Errorf("rejected result still carries its correction: %+v", res.Score)
+	}
+}
+
+func TestAlignMaxSegmentsOne(t *testing.T) {
+	ref := genReference(22, film)
+	gs := cutFromRelease(translateCues(23, ref, cleanTrans), 3600, 20)
+	res, _ := Align(ref, release(gs, 1, 0), Options{MaxSegments: 1, MinScore: 0.01})
+	if len(res.Segments) != 1 {
+		t.Errorf("segments = %+v", res.Segments)
+	}
+}
+
+func TestAlignTooFewCues(t *testing.T) {
+	ref := genReference(24, film)
+	if _, err := Align(nil, ref, Options{}); !errors.Is(err, ErrTooFewCues) {
+		t.Errorf("empty reference: %v", err)
+	}
+	if _, err := Align(ref, nil, Options{}); !errors.Is(err, ErrTooFewCues) {
+		t.Errorf("empty subtitle: %v", err)
+	}
+	if _, err := Align(ref[:3], ref, Options{}); !errors.Is(err, ErrTooFewCues) {
+		t.Errorf("three cues: %v", err)
+	}
+}
+
+func TestAlignDoesNotModifyInput(t *testing.T) {
+	ref := genReference(25, 1800)
+	sub := release(translateCues(26, ref, cleanTrans), 1, 2)
+	before := append([]Cue(nil), sub...)
+	if _, err := Align(ref, sub, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	for i := range sub {
+		if sub[i] != before[i] {
+			t.Fatalf("cue %d modified", i)
+		}
+	}
+}
+
+func BenchmarkAlign(b *testing.B) {
+	ref := genReference(27, film)
+	gs := translateCues(28, ref, cleanTrans)
+	gs = cutFromRelease(gs, 4000, 30)
+	sub := release(gs, 25/ntsc, 2.5)
+	b.Logf("%d reference cues, %d subtitle cues", len(ref), len(sub))
+	b.ResetTimer()
+	for b.Loop() {
+		if _, err := Align(ref, sub, Options{}); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func TestSignals(t *testing.T) {
+	s := extractSignals("<i>Waar is Anna?</i>\n- Ze is in Rotterdam, 1984.")
+	if !s.italic || !s.question || s.lines != 2 || s.exclaim {
+		t.Errorf("flags: %+v", s)
+	}
+	if len(s.digits) != 1 || s.digits[0] != "1984" {
+		t.Errorf("digits: %v", s.digits)
+	}
+	if len(s.names) != 2 || s.names[0] != "anna" || s.names[1] != "rotterdam" {
+		t.Errorf("names: %v (sentence starts must not count)", s.names)
+	}
+	en := extractSignals("Where's Anna? It was 1984!")
+	if f := similarity(&s, &en); f >= 0.5*0.6 {
+		t.Errorf("similarity = %.2f, want shared digits and name to count", f)
+	}
+	none := extractSignals("Okay.")
+	if f := similarity(&s, &none); f != 1 {
+		t.Errorf("unrelated similarity = %.2f", f)
+	}
+}
