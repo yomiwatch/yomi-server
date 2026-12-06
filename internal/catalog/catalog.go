@@ -195,9 +195,14 @@ const goodFile = `fl.problem = '' AND fl.probe_json != ''`
 // profileMaxAge: the age limit of profile @pid (NULL: no limit).
 const profileMaxAge = `(SELECT pa.max_age FROM profiles pa WHERE pa.id = @pid)`
 
-// libraryOK: item alias x is in a library of profile @pid's household.
+// libraryOK: item alias x is in a library of profile @pid's household. The
+// unary + keeps SQLite from looking items up through items_library_id
+// (without statistics it prefers that index): a library holds nearly every
+// item, so the episodes of a series (episodesOf) were found by scanning the
+// whole library per series instead of through items_parent_id (seconds on
+// the home screen with a few hundred series).
 func libraryOK(x string) string {
-	return x + `.library_id IN (SELECT hl.library_id FROM household_libraries hl
+	return `+` + x + `.library_id IN (SELECT hl.library_id FROM household_libraries hl
 		WHERE hl.household_id = (SELECT pl.household_id FROM profiles pl WHERE pl.id = @pid))`
 }
 
