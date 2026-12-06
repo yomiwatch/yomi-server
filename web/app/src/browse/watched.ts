@@ -33,9 +33,37 @@ export function spoilerHidden(ep: Item, hide: boolean): boolean {
 const [version, setVersion] = createSignal(0);
 export const watchedVersion = version;
 
+// The quiet reloads (load.ts) that a change started and that have not ended yet,
+// and who waits for them all to end (answered, failed or aborted).
+let reloading = 0;
+let waiting: (() => void)[] = [];
+
+/** load.ts: a quiet reload starts; call the result when it ends (more calls are ignored). */
+export function reloadStarted(): () => void {
+  reloading++;
+  let ended = false;
+  return () => {
+    if (ended) return;
+    ended = true;
+    reloading--;
+    if (reloading === 0) {
+      const all = waiting;
+      waiting = [];
+      for (const f of all) f();
+    }
+  };
+}
+
+/** Runs `f` once the reloads after the last change have ended; now if there are none. */
+export function whenReloadsEnd(f: () => void): void {
+  if (reloading === 0) f();
+  else waiting.push(f);
+}
+
 /** Marks `id` (a movie, episode, season or series) watched or not, then has the pages reload. */
 export async function markWatched(tv: WebTv, id: number, watched: boolean): Promise<void> {
   await tv.setWatched(id, watched);
+  // The loads on screen start their reloads synchronously here.
   setVersion((v) => v + 1);
 }
 

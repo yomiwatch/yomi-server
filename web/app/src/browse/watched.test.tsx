@@ -126,6 +126,53 @@ describe("card menu", () => {
     expect(within(again.menu).getByRole("menuitem").textContent).toBe("Mark as unwatched");
   });
 
+  it("does not pull the focus back when it was moved during the reload", async () => {
+    let release: (() => void) | undefined;
+    let homes = 0;
+    mountApp("/", (c) => {
+      if (c.path === "/api/v1/home") {
+        homes++;
+        const body = { continueWatching: [], recentlyAdded: [item(1), item(2)] };
+        return homes === 1 ? body : new Promise((r) => (release = () => r(body)));
+      }
+      return watchedRoute(c);
+    });
+    const { user, menu } = await openMenu("Options for Title 1");
+    await user.click(within(menu).getByRole("menuitem", { name: "Mark as watched" }));
+    await waitFor(() => expect(release).toBeDefined());
+    const elsewhere = screen.getByRole("button", { name: "Options for Title 2" });
+    elsewhere.focus();
+    release!();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Options for Title 2" })).not.toBe(elsewhere));
+    expect(document.activeElement?.getAttribute("aria-label")).not.toBe("Options for Title 1");
+  });
+
+  it("after a failed reload, a later card of that title does not take the focus", async () => {
+    const user = userEvent.setup();
+    let homes = 0;
+    mountApp("/", (c) => {
+      if (c.path === "/api/v1/home") {
+        homes++;
+        return homes === 1 ? { continueWatching: [], recentlyAdded: [item(1)] } : json(500, { code: "internal_error" });
+      }
+      if (c.path.startsWith("/api/v1/items?")) {
+        // The grid arrives with nothing focused: only a leftover refocus could move the focus.
+        (document.activeElement as HTMLElement | null)?.blur();
+        return { total: 1, items: [item(1)] };
+      }
+      return watchedRoute(c);
+    });
+    await user.click(await screen.findByRole("button", { name: "Options for Title 1" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Mark as watched" }));
+    await waitFor(() => expect(homes).toBe(2));
+    await new Promise((r) => setTimeout(r, 20));
+    await user.click(screen.getAllByRole("link", { name: "Movies" })[0]);
+    await screen.findByRole("heading", { name: "Movies" });
+    await screen.findByRole("button", { name: "Options for Title 1" });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(document.activeElement?.getAttribute("aria-label")).not.toBe("Options for Title 1");
+  });
+
   it("marks a series unwatched", async () => {
     const calls = mountApp("/", (c) =>
       c.path === "/api/v1/home" ? { continueWatching: [], recentlyAdded: [series(3, 4, 4)] } : watchedRoute(c),
@@ -195,6 +242,28 @@ describe("card menu", () => {
     expect(new Set(names).size).toBe(61);
     expect(names).not.toContain("Title 61");
     expect(calls.filter((c) => c.path.includes("filter=unwatched") && c.path.includes("offset=60")).length).toBe(2);
+  });
+
+  it("All grid: a change keeps the later pages (and the scroll)", async () => {
+    const user = userEvent.setup();
+    const all = Array.from({ length: 62 }, (_, i) => item(i + 1));
+    const calls = mountApp("/movies", (c) => {
+      const r = watchedRoute(c);
+      if (r) return r;
+      if (!c.path.startsWith("/api/v1/items?")) return undefined;
+      const q = new URLSearchParams(c.path.split("?")[1]);
+      const offset = Number(q.get("offset"));
+      return { total: all.length, items: all.slice(offset, offset + Number(q.get("limit"))) };
+    });
+    await screen.findByRole("link", { name: /^Title 1 / });
+    await user.click(await screen.findByRole("button", { name: "Load more" }));
+    await screen.findByRole("link", { name: /^Title 61 / });
+    await user.click(screen.getByRole("button", { name: "Options for Title 61" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Mark as watched" }));
+    await waitFor(() => expect(calls.filter((c) => c.path.includes("offset=0"))).toHaveLength(2));
+    expect(await screen.findByRole("link", { name: /^Title 61 .*Watched/ })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /^Title 62 / })).toBeTruthy();
+    expect(calls.filter((c) => c.path.includes("offset=60"))).toHaveLength(1);
   });
 
   it("is in the Movies grid too", async () => {

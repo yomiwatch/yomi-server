@@ -2,33 +2,37 @@
 // or not. Keyboard: the button opens it with focus on the first entry, arrows
 // move, Escape closes and returns to the button, Tab or a click outside closes.
 // After a change the list reloads with new cards; the new card of the same
-// title takes the focus back (see refocusAfterReload).
+// title takes the focus back (see claimFocus).
 import { createEffect, createSignal, createUniqueId, onCleanup, onMount, Show, type JSX } from "solid-js";
 import type { Item } from "@yomiwatch/sdk/api/types";
 import { t } from "../i18n";
-import { createWatchedAction } from "./watched";
+import { createWatchedAction, whenReloadsEnd } from "./watched";
 
-// The title whose "⋯" had the focus when it was marked. The first card menus to
-// mount after that (the reloaded list) settle it: the one of that title takes
-// the focus, and it is cleared either way.
+// The title whose "⋯" menu was used to mark it, while the lists reload. Its new
+// card takes the focus back, but only when the focus was lost with the old card
+// (nothing, or a removed element, has it) and the user has not moved it since
+// (any focus elsewhere cancels). It is cleared as soon as the reloads have
+// ended, so no later card of that title takes it.
 let refocus: number | null = null;
-let settling = false;
-function refocusAfterReload(id: number) {
-  refocus = id;
+let stopWatching = () => {};
+function settle() {
+  refocus = null;
+  stopWatching();
+  stopWatching = () => {};
+}
+/** After the old card's button has the focus again: any other focus cancels. */
+function watchFocus(from: Element | null) {
+  const moved = (e: FocusEvent) => {
+    if (e.target !== from) settle();
+  };
+  document.addEventListener("focusin", moved, true);
+  stopWatching = () => document.removeEventListener("focusin", moved, true);
 }
 function claimFocus(id: number, button: HTMLButtonElement | undefined) {
-  if (refocus === null) return;
-  if (refocus === id) {
-    refocus = null;
-    button?.focus();
-  }
-  if (!settling) {
-    settling = true;
-    queueMicrotask(() => {
-      refocus = null;
-      settling = false;
-    });
-  }
+  if (refocus !== id) return;
+  settle();
+  const at = document.activeElement;
+  if (!at || at === document.body || !at.isConnected) button?.focus();
 }
 
 export function CardMenu(props: {
@@ -87,11 +91,22 @@ export function CardMenu(props: {
 
   async function toggleWatched() {
     const next = !props.watched;
-    if (await action.set(props.item.id, next)) {
-      close(true);
-      refocusAfterReload(props.item.id);
-      props.onChanged(next);
+    const id = props.item.id;
+    // Set before the request: the reload can be quicker than this function's next step.
+    settle();
+    refocus = id;
+    if (!(await action.set(id, next))) {
+      if (refocus === id) settle();
+      return;
     }
+    close(true);
+    if (refocus === id) {
+      watchFocus(button ?? null);
+      whenReloadsEnd(() => {
+        if (refocus === id) settle();
+      });
+    }
+    props.onChanged(next);
   }
 
   return (

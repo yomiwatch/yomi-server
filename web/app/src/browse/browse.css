@@ -683,7 +683,8 @@
   outline: 3px solid #fff;
   outline-offset: 2px;
 }
-/* The small round controls get a 44px hit area around them for touch. */
+/* The small round controls get a 44px hit area around them for touch: the inset counts from the
+   padding box, so 36px "⋯" (no border) needs 4px, the 32px check (2px border, 28px inside) 8px. */
 .card-more::before,
 .episode-mark::before {
   content: "";
@@ -691,7 +692,7 @@
   inset: -4px;
 }
 .episode-mark::before {
-  inset: -6px;
+  inset: -8px;
 }
 /* The menu opens over the card's picture, under the button. It stays inside the card, so the
    scrolling row (overflow) never clips it: at most the card's height below the button, scrolling

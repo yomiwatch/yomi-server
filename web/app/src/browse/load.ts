@@ -2,7 +2,7 @@
 import { createEffect, createSignal, on, onCleanup, untrack } from "solid-js";
 import type { Item } from "@yomiwatch/sdk/api/types";
 import { useSession } from "../state/session";
-import { watchedVersion } from "./watched";
+import { reloadStarted, watchedVersion } from "./watched";
 
 export interface Load<T> {
   /** The answer; undefined while loading or after a failure. */
@@ -40,6 +40,8 @@ export function createLoad<T>(fetch: (signal: AbortSignal) => Promise<T>): Load<
     onCleanup(() => ctl.abort());
     const quiet = keep && untrack(data) !== undefined;
     keep = false;
+    const ended = quiet ? reloadStarted() : () => {};
+    onCleanup(ended);
     if (!quiet) {
       setData(undefined);
       setError(undefined);
@@ -55,8 +57,10 @@ export function createLoad<T>(fetch: (signal: AbortSignal) => Promise<T>): Load<
         if (ctl.signal.aborted) return;
         setStaleError(undefined);
         setData(() => v);
+        ended();
       },
       (e: unknown) => {
+        ended();
         if (ctl.signal.aborted || session.handleAuthError(e)) return;
         if (quiet) {
           setStaleError(() => e ?? new Error("load failed"));
