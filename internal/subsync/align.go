@@ -67,10 +67,17 @@ type Options struct {
 	SplitPenalty   float64 // cost of a jump, in "badly placed cues"
 }
 
-// DefaultOptions are first guesses from synthetic material, to be tuned on
-// real subtitle pairs with tools/subsync-tune.
+// DefaultOptions are the thresholds tuned on real subtitle pairs with
+// tools/subsync-tune (see below).
 func DefaultOptions() Options {
-	return Options{MinScore: 0.25, MinWindowScore: 0.15, MaxSegments: 4, SplitPenalty: 6}
+	// Tuned on real English/Dutch pairs (25 episodes and films; embedded
+	// tracks of one release, plus shifted and 25↔23.976 variants, and 600
+	// cross pairs): wrong pairs scored at most 0.115 with a worst window of
+	// at most −0.014; right pairs at least 0.535 and 0.172. MinScore stays
+	// at 0.25 (over twice the best wrong pair) so very loosely timed right
+	// subtitles (±0.8 s, ~0.28) still pass; MinWindowScore sits in the
+	// middle of its gap.
+	return Options{MinScore: 0.25, MinWindowScore: 0.07, MaxSegments: 4, SplitPenalty: 6}
 }
 
 func (o Options) withDefaults() Options {
