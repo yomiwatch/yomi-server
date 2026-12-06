@@ -159,10 +159,10 @@ long. The apps show them in this order:
 | Row | Holds |
 |-----|-------|
 | `continueWatching` | movies in progress, and per series the episode to go on with (the one in progress, else the next unwatched one), most recent activity first. A series in `newEpisodes` is left out |
-| `newEpisodes` | episodes (like `continueWatching` entries): per series the profile has watched something of, the first unwatched episode added after the profile's last activity in that series; newest addition first |
+| `newEpisodes` | episodes (like `continueWatching` entries): per series, the episode continue watching would offer next, when the profile has not started it and it was added after the profile's last activity in that series (the viewer was caught up); newest addition first. A series with an episode in progress, or whose viewer is behind, stays in `continueWatching` |
 | `collections` | `{id, name, images: {poster, backdrop}, count}`: TMDB collections with at least two movies the profile may see (`count`), the one with the most recently added movie first. Image URLs as for items, `""` when none |
 | `favorites` | favourite movies and series, newest favourite first |
-| `discover` | movies and series the profile has not started, a random selection that changes once a day per profile |
+| `discover` | movies and series the profile has not started, a random selection per profile that changes at midnight in the server's time zone |
 | `recentlyAdded` | movies and series, newest first |
 
 Collections come from TMDB (`belongs_to_collection` of a movie) when a movie is matched; movies

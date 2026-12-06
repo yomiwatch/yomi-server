@@ -60,36 +60,30 @@ func TestHomeNewEpisodes(t *testing.T) {
 	c, s := newSeed(t)
 	ctx := t.Context()
 	pid := s.profile("Anna")
-	show, eps := s.series("Show", 3)
-	other, otherEps := s.series("Other", 2)
+	show, eps := s.series("Show", 2)
+	other, otherEps := s.series("Other", 1)
 	untouched, _ := s.series("Untouched", 1)
 
-	s.progress(c, pid, eps[0], 2000, 2000) // watched
-	s.tick()
-	s.progress(c, pid, otherEps[0], 100, 2000) // started
-	s.tick()
+	// Caught up on both series.
+	s.progress(c, pid, eps[0], 2000, 2000)
+	s.progress(c, pid, eps[1], 2000, 2000)
+	s.progress(c, pid, otherEps[0], 2000, 2000)
 	last := s.clock.Unix()
-
-	// Before anything new: both series are in continue watching.
 	h, err := c.Home(ctx, pid)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(h.NewEpisodes) != 0 {
-		t.Fatalf("newEpisodes before additions = %v", ids(h.NewEpisodes))
-	}
-	if got := ids(h.ContinueWatching); !slices.Equal(got, []int64{otherEps[0], eps[1]}) {
-		t.Fatalf("continueWatching = %v", got)
+	if len(h.NewEpisodes) != 0 || len(h.ContinueWatching) != 0 {
+		t.Fatalf("caught up: newEpisodes = %v, continueWatching = %v", ids(h.NewEpisodes), ids(h.ContinueWatching))
 	}
 
-	// Show gets episodes 4 and 5 after the profile's last activity, Other
-	// gets episode 3 later still; Untouched gets one too, but the profile
-	// never watched it.
+	// Show gets episodes 3 and 4, Other gets episode 2 later still;
+	// Untouched gets one too, but the profile never watched it.
+	ep3 := s.episode(show, "Show", 3)
 	ep4 := s.episode(show, "Show", 4)
-	ep5 := s.episode(show, "Show", 5)
-	s.addedAt(last+30, ep4, ep5)
-	o3 := s.episode(other, "Other", 3)
-	s.addedAt(last+60, o3)
+	s.addedAt(last+30, ep3, ep4)
+	o2 := s.episode(other, "Other", 2)
+	s.addedAt(last+60, o2)
 	u2 := s.episode(untouched, "Untouched", 2)
 	s.addedAt(last+90, u2)
 
@@ -97,39 +91,70 @@ func TestHomeNewEpisodes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Newest addition first; the card is the first new episode.
-	if got := ids(h.NewEpisodes); !slices.Equal(got, []int64{o3, ep4}) {
-		t.Fatalf("newEpisodes = %v, want [%d %d]", got, o3, ep4)
+	// Newest addition first; the card is the next episode.
+	if got := ids(h.NewEpisodes); !slices.Equal(got, []int64{o2, ep3}) {
+		t.Fatalf("newEpisodes = %v, want [%d %d]", got, o2, ep3)
 	}
 	e := h.NewEpisodes[1]
-	if e.Kind != "episode" || e.SeriesID != show || e.SeriesTitle != "Show" || *e.Episode != 4 {
+	if e.Kind != "episode" || e.SeriesID != show || e.SeriesTitle != "Show" || *e.Episode != 3 {
 		t.Fatalf("new episode card = %+v", e)
 	}
-	// No duplicates: those series leave continue watching.
+	// No duplicates: those series are not in continue watching.
 	if len(h.ContinueWatching) != 0 {
 		t.Fatalf("continueWatching = %v, want none", ids(h.ContinueWatching))
 	}
 
-	// Watching the new episode makes it activity after the additions: the
-	// series is back in continue watching with the next one.
+	// Starting the new episode makes it continue watching again.
 	*s.clock = time.Unix(last+120, 0)
-	s.progress(c, pid, ep4, 2000, 2000)
+	s.progress(c, pid, ep3, 100, 2000)
 	h, _ = c.Home(ctx, pid)
-	if got := ids(h.NewEpisodes); !slices.Equal(got, []int64{o3}) {
-		t.Fatalf("newEpisodes after watching = %v", got)
+	if got := ids(h.NewEpisodes); !slices.Equal(got, []int64{o2}) {
+		t.Fatalf("newEpisodes after starting = %v", got)
 	}
-	if got := ids(h.ContinueWatching); !slices.Equal(got, []int64{ep5}) {
-		t.Fatalf("continueWatching after watching = %v, want [%d]", got, ep5)
+	if got := ids(h.ContinueWatching); !slices.Equal(got, []int64{ep3}) {
+		t.Fatalf("continueWatching after starting = %v, want [%d]", got, ep3)
 	}
+}
 
-	// A watched new episode does not count.
-	if err := c.SetWatched(ctx, pid, o3, true); err != nil {
+// An episode in progress is never hidden by a newer addition.
+func TestHomeNewEpisodesKeepInProgress(t *testing.T) {
+	c, s := newSeed(t)
+	ctx := t.Context()
+	pid := s.profile("Anna")
+	show, eps := s.series("Show", 2)
+	s.progress(c, pid, eps[0], 100, 2000) // in progress
+	ep3 := s.episode(show, "Show", 3)
+	s.addedAt(s.clock.Unix()+30, ep3)
+	h, err := c.Home(ctx, pid)
+	if err != nil {
 		t.Fatal(err)
 	}
-	// (SetWatched is activity too, so Other is no longer new either way.)
-	h, _ = c.Home(ctx, pid)
 	if len(h.NewEpisodes) != 0 {
 		t.Fatalf("newEpisodes = %v, want none", ids(h.NewEpisodes))
+	}
+	if got := ids(h.ContinueWatching); !slices.Equal(got, []int64{eps[0]}) {
+		t.Fatalf("continueWatching = %v, want [%d]", got, eps[0])
+	}
+}
+
+// A viewer who is behind is not jumped ahead to the new episode.
+func TestHomeNewEpisodesViewerBehind(t *testing.T) {
+	c, s := newSeed(t)
+	ctx := t.Context()
+	pid := s.profile("Anna")
+	show, eps := s.series("Show", 3)
+	s.progress(c, pid, eps[0], 2000, 2000) // watched E1 of 3
+	ep4 := s.episode(show, "Show", 4)
+	s.addedAt(s.clock.Unix()+30, ep4)
+	h, err := c.Home(ctx, pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(h.NewEpisodes) != 0 {
+		t.Fatalf("newEpisodes = %v, want none", ids(h.NewEpisodes))
+	}
+	if got := ids(h.ContinueWatching); !slices.Equal(got, []int64{eps[1]}) {
+		t.Fatalf("continueWatching = %v, want [%d]", got, eps[1])
 	}
 }
 
