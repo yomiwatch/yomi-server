@@ -350,6 +350,8 @@ export interface SubtitleStatus {
   /** Unix seconds; 0 = none planned. */
   nextRun: number;
   running: boolean;
+  /** Items still waiting for the worker; absent on servers that do not say. */
+  queued?: number;
 }
 
 /** A label of an age rating system and the age (0–18) it stands for. */
@@ -590,6 +592,8 @@ export interface BrowseItem extends Item {
   subtitleLanguages: string[];
   /** Per wanted language the state of the played file (a series folds its episodes); absent on older servers. */
   subtitleStatus?: Record<string, SubtitleState>;
+  /** Series only: per wanted language how many episodes have a subtitle. */
+  subtitleCoverage?: Record<string, SubtitleCoverage>;
   seasonCount: number;
   /** Pre-filled TMDB search; only for items with status "unrecognized". */
   suggestedQuery?: string;
@@ -606,8 +610,15 @@ export interface BrowsePage {
   subtitleLanguages?: string[];
 }
 
-/** ok: an embedded track or a synced file; pending: only files still to be checked; none. */
-export type SubtitleState = "ok" | "pending" | "none";
+/** ok: an embedded track or a synced file (a series: every episode); pending: files still to be checked; partial: some episodes have one; none. */
+export type SubtitleState = "ok" | "pending" | "partial" | "none";
+
+/** Episodes of a series with a synced subtitle (`ok`) or only an unchecked one (`pending`), of `total` with a playable file. */
+export interface SubtitleCoverage {
+  ok: number;
+  pending: number;
+  total: number;
+}
 
 /** A subtitle file next to a media file (not an embedded track). */
 export interface SubtitleFile {

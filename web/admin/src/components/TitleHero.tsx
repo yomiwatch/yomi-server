@@ -63,7 +63,7 @@ export default function TitleHero(props: TitleHeroProps) {
               </button>
               <Show when={props.onSearchSubtitles}>
                 {(search) => (
-                  <button type="button" class="title-hero-btn" disabled={props.subtitlesBusy} onClick={() => search()()}>
+                  <button type="button" class="title-hero-btn" aria-disabled={props.subtitlesBusy ? "true" : undefined} onClick={() => !props.subtitlesBusy && search()()}>
                     {t("title.searchSubtitles")}
                   </button>
                 )}

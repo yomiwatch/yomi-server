@@ -340,6 +340,7 @@ export default function MediaGrid(props: MediaGridProps) {
               component={view() === "grid" ? MediaPosters : MediaTable}
               kind={kind}
               items={items()}
+              languages={page()?.subtitleLanguages ?? []}
               busy={loadingFirst()}
               onEdit={setEditing}
               onScan={(item: BrowseItem) => void scan.run(item)}

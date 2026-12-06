@@ -34,10 +34,10 @@ function item(id: number, over: Partial<BrowseItem> = {}): BrowseItem {
   };
 }
 
-function show(kind: "movie" | "series", items: BrowseItem[], onEdit = vi.fn(), onScan = vi.fn()) {
+function show(kind: "movie" | "series", items: BrowseItem[], onEdit = vi.fn(), onScan = vi.fn(), languages: string[] = []) {
   vi.stubGlobal("fetch", async () => new Response("{}", { status: 404, headers: { "Content-Type": "application/json" } }));
   render(() => (
-    <MemoryRouter root={() => <MediaTable kind={kind} items={items} onEdit={onEdit} onScan={onScan} />}>
+    <MemoryRouter root={() => <MediaTable kind={kind} items={items} languages={languages} onEdit={onEdit} onScan={onScan} />}>
       <Route path="/" component={() => null} />
     </MemoryRouter>
   ));
@@ -48,7 +48,7 @@ const headers = () => screen.getAllByRole("columnheader").map((h) => h.textConte
 
 describe("MediaTable subtitle chips", () => {
   it("shows the state of each wanted language, then other embedded languages", () => {
-    show("movie", [item(1, { subtitleLanguages: ["eng", "fra"], subtitleStatus: { nl: "ok", en: "pending", de: "none" } })]);
+    show("movie", [item(1, { subtitleLanguages: ["en", "fr"], subtitleStatus: { nl: "ok", en: "pending", de: "none" } })], vi.fn(), vi.fn(), ["nl", "en", "de"]);
     const cell = screen.getByText("NL").closest("td")!;
     const chips = [...cell.querySelectorAll(".media-lang")];
     expect(chips.map((c) => [c.textContent, c.className])).toEqual([
@@ -61,8 +61,29 @@ describe("MediaTable subtitle chips", () => {
     expect(chips[1].querySelector("svg")).toBeNull();
   });
 
+  it("follows the configured language order, not the order of the answer", () => {
+    show("movie", [item(1, { subtitleStatus: { en: "ok", nl: "none" } })], vi.fn(), vi.fn(), ["nl", "en"]);
+    expect([...document.querySelectorAll(".media-lang")].map((c) => c.textContent)).toEqual(["NL (none)", "EN (synced)"]);
+  });
+
+  it("shows the coverage of a series per language", () => {
+    show(
+      "series",
+      [item(1, { kind: "series", subtitleStatus: { nl: "partial", en: "ok" }, subtitleCoverage: { nl: { ok: 14, pending: 0, total: 16 }, en: { ok: 16, pending: 0, total: 16 } } })],
+      vi.fn(),
+      vi.fn(),
+      ["nl", "en"],
+    );
+    expect(headers()).toEqual(["Title", "Episodes", "Subtitles", "Age", "Added", "Options"]);
+    const chips = [...document.querySelectorAll(".media-lang")];
+    expect(chips.map((c) => [c.className, c.textContent])).toEqual([
+      ["media-lang media-lang-partial", "NL14/16 (some episodes)"],
+      ["media-lang media-lang-ok", "EN16/16 (synced)"],
+    ]);
+  });
+
   it("falls back to the embedded languages without a status", () => {
-    show("movie", [item(1, { subtitleLanguages: ["eng"] })]);
+    show("movie", [item(1, { subtitleLanguages: ["en"] })]);
     expect(screen.getByText("EN").className).toBe("media-lang");
   });
 });

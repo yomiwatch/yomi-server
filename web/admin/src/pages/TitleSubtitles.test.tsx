@@ -20,7 +20,7 @@ function file(id: number, over: Partial<TitleFile> = {}): TitleFile {
   return {
     id, path: `/media/films/f${id}.mkv`, size: 1024 ** 3, playable: true, problem: "", durationS: 9064, videoCodec: "hevc", container: "matroska",
     video: { width: 1920, height: 1080 }, audio: [],
-    subtitles: [{ index: 2, codec: "subrip", language: "eng", image: false, default: false, forced: false }],
+    subtitles: [{ index: 2, codec: "subrip", language: "en", image: false, default: false, forced: false }],
     subtitleFiles: [], subtitleJobs: [],
     ...over,
   };
@@ -40,6 +40,8 @@ const ep = (id: number, n: number, f: TitleFile): TitleEpisode => ({
 
 beforeEach(() => {
   subtitlePoll.ms = 5;
+  subtitlePoll.graceTries = 2;
+  subtitlePoll.maxTries = 80;
   calls = [];
   forgetQueries();
   routes = {
@@ -125,6 +127,51 @@ describe("subtitles on the movie page", () => {
     expect(screen.getByRole("status").textContent).toBe("Searching for subtitles…");
     await waitFor(() => expect(calls.filter((c) => c === "GET /items/7").length).toBe(2));
     await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+  });
+
+  it("waits until a queued job has run before reloading", async () => {
+    routes["POST /items/7/subtitles/search"] = () => [202];
+    let n = 0;
+    routes["GET /subtitles/status"] = () => {
+      n++;
+      // queued, then running, then idle
+      return [200, { enabled: true, downloadedToday: 0, remaining: 1, nextRun: 0, running: n === 3 || n === 4, queued: n === 2 ? 1 : 0 }];
+    };
+    start();
+    await userEvent.click(await screen.findByRole("button", { name: "Search subtitles" }));
+    await waitFor(() => expect(calls.filter((c) => c === "GET /items/7").length).toBe(2));
+    expect(n).toBeGreaterThanOrEqual(5);
+  });
+
+  it("says it is still busy when the worker does not finish", async () => {
+    subtitlePoll.maxTries = 3;
+    routes["POST /items/7/subtitles/search"] = () => [202];
+    routes["GET /subtitles/status"] = () => [200, { enabled: true, downloadedToday: 0, remaining: 1, nextRun: 0, running: true, queued: 2 }];
+    start();
+    await userEvent.click(await screen.findByRole("button", { name: "Search subtitles" }));
+    expect((await screen.findByText(/Still working in the background/)).getAttribute("role")).toBe("status");
+  });
+
+  it("keeps the hero button reachable but inert while working", async () => {
+    routes["POST /items/7/subtitles/search"] = () => [202];
+    routes["GET /subtitles/status"] = () => [200, { enabled: true, downloadedToday: 0, remaining: 1, nextRun: 0, running: true }];
+    subtitlePoll.maxTries = 3;
+    start();
+    const btn = await screen.findByRole("button", { name: "Search subtitles" });
+    await userEvent.click(btn);
+    await waitFor(() => expect(btn.getAttribute("aria-disabled")).toBe("true"));
+    expect(btn.hasAttribute("disabled")).toBe(false);
+  });
+
+  it("shows the buttons after subtitles get switched on in another tab", async () => {
+    routes["GET /subtitles/status"] = () => [409, { error: "off", code: "subtitles_off" }];
+    start();
+    await screen.findByRole("heading", { level: 1, name: "Dune" });
+    await waitFor(() => expect(calls).toContain("GET /subtitles/status"));
+    expect(screen.queryByRole("button", { name: "Search subtitles" })).toBeNull();
+    routes["GET /subtitles/status"] = () => [200, { enabled: true, downloadedToday: 0, remaining: 1, nextRun: 0, running: false }];
+    window.dispatchEvent(new Event("focus"));
+    expect(await screen.findByRole("button", { name: "Search subtitles" })).toBeTruthy();
   });
 
   it("rejects a downloaded subtitle with Try another", async () => {

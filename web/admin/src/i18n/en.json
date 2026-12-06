@@ -896,7 +896,6 @@
   "title.seasonOptions": "Options for this season",
   "title.episodeOptions": "Options for {title}",
   "sub.searching": "Searching for subtitles…",
-  "sub.searchFailed": "Could not start the subtitle search.",
   "sub.tryAnother": "Try another",
   "sub.tryAnotherFor": "Try another {language} subtitle",
   "sub.source.embedded": "embedded",
@@ -920,5 +919,7 @@
   "sub.state.none": "none",
   "sub.listHeading": "Subtitles",
   "sub.jumps.one": "{n} jump",
-  "sub.jumps.other": "{n} jumps"
+  "sub.jumps.other": "{n} jumps",
+  "sub.stillBusy": "Still working in the background; reload this page later to see the result.",
+  "sub.state.partial": "some episodes"
 }

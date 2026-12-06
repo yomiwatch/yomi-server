@@ -4061,7 +4061,7 @@
   cursor: default;
 }
 
-.title-hero-btn:disabled {
+.title-hero-btn[aria-disabled="true"] {
   opacity: 0.6;
   cursor: default;
 }
@@ -4075,4 +4075,15 @@
     border-color: var(--text);
     color: var(--text);
   }
+}
+
+.media-lang-partial {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--accent);
+  color: var(--soft);
+}
+
+.media-lang-count {
+  font-weight: 600;
+  opacity: 0.85;
 }

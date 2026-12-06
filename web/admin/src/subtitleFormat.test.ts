@@ -24,7 +24,7 @@ describe("subtitle texts", () => {
     expect(correctionText({ ratio: 1, offsetMs: 2400 })).toBe("+2.4 s");
     expect(correctionText({ ratio: 25 / 23.976, offsetMs: 1200 })).toBe("25→23.976 and +1.2 s");
     expect(correctionText({ ratio: 1, offsetMs: 10 })).toBe("");
-    expect(correctionText({ offsetMs: -500, segments: [{ fromMs: 0, offsetMs: -500 }, { fromMs: 9000, offsetMs: 100 }] })).toBe("-0.5 s and 1 jump");
+    expect(correctionText({ offsetMs: -500, segments: [{ fromMs: 0, offsetMs: -500 }, { fromMs: 9000, offsetMs: 100 }] })).toBe("−0.5 s and 1 jump");
     setLang("nl");
     expect(correctionText({ ratio: 25 / 23.976, offsetMs: 1200 })).toBe("25→23,976 en +1,2 s");
   });

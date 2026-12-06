@@ -173,8 +173,8 @@ export default function Title() {
   const scan = createScanAction(libraries, setNotice);
   const subs = createSubtitleActions(
     () => setNotice(t("sub.searching")),
-    () => {
-      setNotice(undefined);
+    (stillBusy) => {
+      setNotice(stillBusy ? t("sub.stillBusy") : undefined);
       setReload((n) => n + 1);
     },
   );

@@ -9,7 +9,6 @@ import { serverNow } from "../clock";
 import { t } from "../i18n";
 import { addedText, qualityLabels, runtimeText } from "../mediaFormat";
 import { ratingLabel, useRatingSystem } from "../ratings";
-import { iso1 } from "../subtitleFormat";
 import { languageShort } from "../titleFormat";
 import Icon from "./Icon";
 import type { MediaViewProps } from "./mediaView";
@@ -30,8 +29,8 @@ export default function MediaTable(props: MediaViewProps) {
   }
 
   /** The embedded languages nobody asked for, after the wanted ones. */
-  const otherLanguages = (item: BrowseItem) =>
-    item.subtitleLanguages.filter((l) => item.subtitleStatus?.[iso1(l)] === undefined);
+  const languages = () => props.languages ?? [];
+  const otherLanguages = (item: BrowseItem) => item.subtitleLanguages.filter((l) => !languages().includes(l));
 
   const episodes = (item: BrowseItem) =>
     [t("media.seasons", { count: item.seasonCount, n: item.seasonCount }), t("media.episodes", { count: item.episodeCount, n: item.episodeCount })].join(" · ");
@@ -44,7 +43,14 @@ export default function MediaTable(props: MediaViewProps) {
             <th scope="col" class="media-th-title">{t("media.col.title")}</th>
             <Show
               when={movies()}
-              fallback={<th scope="col">{t("media.col.episodes")}</th>}
+              fallback={
+                <>
+                  <th scope="col">{t("media.col.episodes")}</th>
+                  <Show when={languages().length > 0}>
+                    <th scope="col">{t("media.col.subtitles")}</th>
+                  </Show>
+                </>
+              }
             >
               <th scope="col">{t("media.col.quality")}</th>
               <th scope="col">{t("media.col.subtitles")}</th>
@@ -87,7 +93,20 @@ export default function MediaTable(props: MediaViewProps) {
                 </td>
                 <Show
                   when={movies()}
-                  fallback={<td class="media-td-plain">{episodes(item)}</td>}
+                  fallback={
+                    <>
+                      <td class="media-td-plain">{episodes(item)}</td>
+                      <Show when={languages().length > 0}>
+                        <td>
+                          <span class="media-cell-list">
+                            <For each={languages()}>
+                              {(l) => <SubtitleChip language={l} state={item.subtitleStatus?.[l] ?? "none"} coverage={item.subtitleCoverage?.[l]} />}
+                            </For>
+                          </span>
+                        </td>
+                      </Show>
+                    </>
+                  }
                 >
                   <td>
                     <Show when={qualityLabels(item.quality).length > 0} fallback={<span class="media-none">–</span>}>
@@ -98,11 +117,11 @@ export default function MediaTable(props: MediaViewProps) {
                   </td>
                   <td>
                     <Show
-                      when={Object.keys(item.subtitleStatus ?? {}).length > 0 || item.subtitleLanguages.length > 0}
+                      when={languages().length > 0 || item.subtitleLanguages.length > 0}
                       fallback={<span class="media-none">–</span>}
                     >
                       <span class="media-cell-list">
-                        <For each={Object.entries(item.subtitleStatus ?? {})}>{([l, state]) => <SubtitleChip language={l} state={state} />}</For>
+                        <For each={languages()}>{(l) => <SubtitleChip language={l} state={item.subtitleStatus?.[l] ?? "none"} />}</For>
                         <For each={otherLanguages(item)}>{(l) => <span class="media-lang">{languageShort(l)}</span>}</For>
                       </span>
                     </Show>

@@ -4,20 +4,13 @@ import type { SubtitleCorrection, SubtitleFile, SubtitleJob, SubtitleState, Titl
 import { lang, t } from "./i18n";
 import { languageName, subtitleDetail } from "./titleFormat";
 
-const twoLetter: Record<string, string> = { eng: "en", nld: "nl", dut: "nl", deu: "de", ger: "de", fra: "fr", fre: "fr", spa: "es", ita: "it", por: "pt" };
-/** "eng" and "en" both give "en". */
-export function iso1(code: string | undefined): string {
-  const c = (code ?? "").toLowerCase();
-  return twoLetter[c] ?? c;
-}
-
 function num(n: number, digits: number): string {
   return n.toLocaleString(lang(), { maximumFractionDigits: digits });
 }
 
 /** "+2.4 s", "-0.5 s" (decimal comma in Dutch). */
 export function offsetText(ms: number): string {
-  const sign = ms < 0 ? "-" : "+";
+  const sign = ms < 0 ? "−" : "+";
   return `${sign}${num(Math.abs(ms) / 1000, 1)} s`;
 }
 
@@ -83,7 +76,7 @@ export interface SubtitleRow {
 
 /** Whether the file has a usable subtitle in the language: a text track or a synced file. */
 export function fileHasGood(f: TitleFile, language: string): boolean {
-  if (f.subtitles.some((s) => !s.image && !s.forced && iso1(s.language) === language)) return true;
+  if (f.subtitles.some((s) => !s.image && !s.forced && s.language === language)) return true;
   return (f.subtitleFiles ?? []).some((s) => !s.forced && s.language === language && (s.status === "in_sync" || s.status === "corrected"));
 }
 

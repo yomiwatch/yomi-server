@@ -896,7 +896,6 @@
   "title.seasonOptions": "Opties voor dit seizoen",
   "title.episodeOptions": "Opties voor {title}",
   "sub.searching": "Ondertitels worden gezocht…",
-  "sub.searchFailed": "De ondertitelzoekactie kon niet worden gestart.",
   "sub.tryAnother": "Probeer een andere",
   "sub.tryAnotherFor": "Probeer een andere {language} ondertitel",
   "sub.source.embedded": "ingebouwd",
@@ -920,5 +919,7 @@
   "sub.state.none": "geen",
   "sub.listHeading": "Ondertitels",
   "sub.jumps.one": "{n} sprong",
-  "sub.jumps.other": "{n} sprongen"
+  "sub.jumps.other": "{n} sprongen",
+  "sub.stillBusy": "Nog bezig op de achtergrond; laad deze pagina later opnieuw om het resultaat te zien.",
+  "sub.state.partial": "sommige afleveringen"
 }
