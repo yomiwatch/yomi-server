@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"testing"
 )
 
@@ -244,5 +245,58 @@ func TestBackfillCollectionsWithoutKey(t *testing.T) {
 	e.db.Exec(`UPDATE items SET tmdb_id = 348 WHERE id = ?`, id)
 	if err := e.m.BackfillCollections(context.Background()); !errors.Is(err, ErrNoKey) {
 		t.Fatalf("err = %v, want ErrNoKey", err)
+	}
+}
+
+// A pending movie enrichment adds while the backfill runs is not lost.
+func TestBackfillCollectionsKeepsConcurrentPending(t *testing.T) {
+	e := newMenv(t)
+	e.setAlien()
+	other := e.insert("movie", nil, "Other", 2000, nil, nil, "ok")
+	a := e.insert("movie", nil, "Alien", 1979, nil, nil, "ok")
+	e.db.Exec(`UPDATE items SET tmdb_id = 348 WHERE id = ?`, a)
+	added := false
+	e.fake.hook = func(r *http.Request) {
+		if r.URL.Path == "/movie/348" && !added {
+			added = true
+			// What applyDetails does (under the Matcher's lock, which the
+			// backfill holds now) when a collection lookup fails.
+			if err := e.m.setCollectionPending(context.Background(), other, true); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	e.m.BackfillCollections(context.Background())
+	st, err := e.m.loadCollState(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(st.Pending, other) || st.After != a {
+		t.Fatalf("state %+v: pending %d lost", st, other)
+	}
+}
+
+// Movies that keep failing go to the end of the pending list, so the
+// others get their turn in the next round.
+func TestRetryPendingCollectionsRotates(t *testing.T) {
+	e := newMenv(t)
+	var pending []int64
+	for i := range 6 {
+		id := e.insert("movie", nil, fmt.Sprintf("M%d", i), nil, nil, nil, "ok")
+		e.db.Exec(`UPDATE items SET tmdb_id = ? WHERE id = ?`, 200+i, id)
+		if i < 5 {
+			e.fake.status[fmt.Sprintf("/movie/%d", 200+i)] = []int{500, 500, 500, 500}
+		}
+		pending = append(pending, id)
+	}
+	e.fake.set("/movie/205", "nl-NL", map[string]any{"id": 205, "title": "M5"})
+	if err := e.m.saveCollState(context.Background(), collState{Pending: pending}); err != nil {
+		t.Fatal(err)
+	}
+	e.enrich(false)
+	e.enrich(false)
+	st, _ := e.m.loadCollState(context.Background())
+	if e.fake.count("/movie/205") != 1 || slices.Contains(st.Pending, pending[5]) {
+		t.Fatalf("M5 looked up %d times, pending %v", e.fake.count("/movie/205"), st.Pending)
 	}
 }
