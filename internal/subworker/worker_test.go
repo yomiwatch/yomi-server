@@ -452,7 +452,13 @@ func TestEpisodesSearchBySeries(t *testing.T) {
 	if err := e.w.SearchNow(e.ctx, series); err != nil {
 		t.Fatal(err)
 	}
+	if st, err := e.w.Status(e.ctx); err != nil || st.Queued != 1 {
+		t.Fatalf("queued = %d, %v", st.Queued, err)
+	}
 	e.w.drain(e.ctx)
+	if st, _ := e.w.Status(e.ctx); st.Queued != 0 {
+		t.Fatalf("queued after the run = %d", st.Queued)
+	}
 	s := e.client.searched()
 	if len(s) != 2 || s[1].parent != 900 || s[1].season != 2 || s[1].ep != 5 || s[1].tmdb != 0 {
 		t.Fatalf("searches %+v", s)

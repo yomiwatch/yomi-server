@@ -42,6 +42,7 @@ type Status struct {
 	Remaining       *int  `json:"remaining"` // nil: unknown
 	NextRun         int64 `json:"nextRun"`   // Unix seconds, 0 when none planned
 	Running         bool  `json:"running"`
+	Queued          int   `json:"queued"` // items waiting for SearchNow or Reject work
 }
 
 var (

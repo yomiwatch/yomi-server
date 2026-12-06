@@ -2,7 +2,10 @@ package httpapi
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
+	"sync/atomic"
 	"testing"
 
 	"github.com/yomiwatch/yomi-server/internal/subs"
@@ -215,5 +218,86 @@ func TestBackfillProbeColumns(t *testing.T) {
 	}
 	if langs != ",en,nl," || w == 0 {
 		t.Fatalf("sub_langs %q width %d", langs, w)
+	}
+}
+
+// countingDB opens path through a driver that counts the queries.
+func countingDB(t *testing.T, path string, n *atomic.Int64) *sql.DB {
+	t.Helper()
+	probe, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	drv := probe.Driver()
+	probe.Close()
+	d := sql.OpenDB(countConnector{dsn: path + "?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)", drv: countDriver{drv, n}})
+	t.Cleanup(func() { d.Close() })
+	return d
+}
+
+type countConnector struct {
+	dsn string
+	drv driver.Driver
+}
+
+func (c countConnector) Connect(context.Context) (driver.Conn, error) { return c.drv.Open(c.dsn) }
+func (c countConnector) Driver() driver.Driver                        { return c.drv }
+
+type countDriver struct {
+	driver.Driver
+	n *atomic.Int64
+}
+
+func (d countDriver) Open(name string) (driver.Conn, error) {
+	c, err := d.Driver.Open(name)
+	return countConn{c, d.n}, err
+}
+
+type countConn struct {
+	driver.Conn
+	n *atomic.Int64
+}
+
+func (c countConn) QueryContext(ctx context.Context, q string, args []driver.NamedValue) (driver.Rows, error) {
+	c.n.Add(1)
+	return c.Conn.(driver.QueryerContext).QueryContext(ctx, q, args)
+}
+
+// The number of queries of a browse page does not depend on the number of
+// items on it (nor on the number of items in the library).
+func TestBrowseQueryCountIsBounded(t *testing.T) {
+	var n atomic.Int64
+	e := newEnv(t, func(c *Config) {
+		var path string
+		var seq int
+		var name string
+		if err := c.DB.QueryRow(`PRAGMA database_list`).Scan(&seq, &name, &path); err != nil {
+			t.Fatal(err)
+		}
+		c.DB, c.ReadDB = countingDB(t, path, &n), countingDB(t, path, &n)
+	})
+	e.subsOn()
+	for i := 0; i < 90; i++ {
+		_, f := e.movie("Movie "+itoa(int64(1000+i)), probeH264, "")
+		e.addSubRow(f, "download", "en", "in_sync", "")
+	}
+	for i := 0; i < 70; i++ {
+		s, s1, _ := e.series("Show " + itoa(int64(100+i)))
+		e.addEpisode(s1, 1, 1, "S"+itoa(s)+"E1", probeH264, "")
+		e.addEpisode(s1, 1, 2, "S"+itoa(s)+"E2", probeH264, "")
+	}
+	queries := func(q string) int64 {
+		n.Store(0)
+		e.browse(q)
+		return n.Load()
+	}
+	for _, kind := range []string{"movie", "series"} {
+		small, big := queries("kind="+kind+"&limit=5"), queries("kind="+kind+"&limit=60")
+		if small != big || big < 3 || big > 25 {
+			t.Fatalf("%s: %d queries for 5 items, %d for 60", kind, small, big)
+		}
+		if f := queries("kind=" + kind + "&limit=60&filter=nosubs"); f > 25 {
+			t.Fatalf("%s nosubs: %d queries", kind, f)
+		}
 	}
 }

@@ -346,6 +346,7 @@ func (w *Worker) Status(ctx context.Context) (subsettings.Status, error) {
 	}
 	w.mu.Lock()
 	st.Running = w.running
+	st.Queued = len(w.pendingItems)
 	w.mu.Unlock()
 	return st, nil
 }
