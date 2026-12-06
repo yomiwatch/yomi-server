@@ -439,8 +439,6 @@ Base path `/admin/api/v1`.
 | `POST /subtitles/test` | | `{remaining}`: logs in at OpenSubtitles and reads today's remaining downloads (`null` = unknown) | `subtitles_off`, `subtitles_failed` |
 | `GET /subtitles/status` | | `{enabled, downloadedToday, remaining, nextRun, running}`: `nextRun` is Unix seconds, `0` = none planned | `subtitles_off` |
 | `POST /subtitles/{id}/reject` | | `204`: rejects this subtitle and queues the next candidate | `subtitle_not_found`, `subtitles_off` |
-| `subtitles_failed` | 502 | OpenSubtitles refused the login or could not be reached; the message says why |
-| `subtitles_off` | 409 | subtitle downloads are not set up: no OpenSubtitles key is stored, or the server runs without the subtitle worker |
 
 <a id="movie-versions"></a>
 
@@ -539,9 +537,9 @@ Fields marked **ro** can only be read; leave a field out of `PUT` to keep its va
 | `ratingCountry` | a country from `GET /rating-systems` (default `US`). Changing it looks up all ratings again in the background |
 | `metadataLanguage` | `xx-YY`, e.g. `nl-NL` (default `en-US`). Changing it fetches all titles again in the background |
 | `updateCheck` | `false` = never contact the update server (default `true`) |
-| `openSubtitlesKey`, `openSubtitlesPassword` (write) / `openSubtitlesKeySet`, `openSubtitlesPasswordSet` (ro) | OpenSubtitles API key and account password; stored like the TMDB key and never returned, only whether they are set. `""` clears. The key is at most 512 characters without spaces, the password at most 256 |
-| `openSubtitlesUser` | OpenSubtitles user name (returned); `""` clears |
-| `subtitleLanguages` | up to 6 ISO 639-1 codes like `["nl", "en"]`, lower-cased and without duplicates; `[]` (default) = none |
+| `openSubtitlesKey`, `openSubtitlesPassword` (write) / `openSubtitlesKeySet`, `openSubtitlesPasswordSet` (ro) | OpenSubtitles API key and account password; stored like the TMDB key and never returned, only whether they are set. `""` clears. The key is at most 512 characters without white space, the password at most 256 (spaces allowed) |
+| `openSubtitlesUser` | OpenSubtitles user name (returned), at most 128 characters without white space; `""` clears |
+| `subtitleLanguages` | up to 6 ISO 639-1 codes like `["nl", "en"]`, lower-cased and without duplicates. Default: the language of `metadataLanguage` (`nl-NL` gives `nl`); `[]` = none |
 | `subtitleTimes` | 1–6 times of day `HH:MM` (24 hours, server local time) at which subtitles are searched, sorted; default `["03:00", "15:00"]` |
 
 #### Internet
@@ -773,6 +771,8 @@ that this table matches that file.
 | `subtitle_conversion_failed` | 502 | converting the subtitle to WebVTT failed |
 | `subtitle_is_image` | 404 | an image subtitle (PGS, VobSub) can only be burned in |
 | `subtitle_not_found` | 404 | unknown file or subtitle track, or (rejecting) an unknown subtitle id |
+| `subtitles_failed` | 502 | OpenSubtitles refused the login or could not be reached; the message says why |
+| `subtitles_off` | 409 | subtitle downloads are not set up: no OpenSubtitles key is stored, or the server runs without the subtitle worker |
 | `tmdb_failed` | 502 | matching failed; TMDB may be unreachable |
 | `tmdb_id_not_found` | 404 | this id does not exist at TMDB |
 | `tmdb_no_key` | 503 | no TMDB key configured |

@@ -1,0 +1,175 @@
+// Package subsettings holds the subtitle feature's settings keys, readers
+// and the plain types shared by the admin API and the subtitle worker, so
+// the worker does not need to import httpapi.
+package subsettings
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"sort"
+	"strings"
+)
+
+// Settings keys (the settings table).
+const (
+	KeyAPIKey    = "opensubtitles_api_key"
+	KeyUsername  = "opensubtitles_username"
+	KeyPassword  = "opensubtitles_password"
+	KeyLanguages = "subtitle_languages" // comma list; "" (present) = none
+	KeyTimes     = "subtitle_times"     // comma list of HH:MM
+)
+
+// DefaultTimes are the run times when none are set.
+const DefaultTimes = "03:00,15:00"
+
+// Limits of the lists.
+const (
+	MaxLanguages = 6
+	MaxTimes     = 6
+)
+
+// Quota is what OpenSubtitles says is left of today's downloads.
+// Remaining is nil while unknown.
+type Quota struct {
+	Remaining *int `json:"remaining"`
+}
+
+// Status is the state of the subtitle worker.
+type Status struct {
+	Enabled         bool  `json:"enabled"` // a key is set and the worker is active
+	DownloadedToday int   `json:"downloadedToday"`
+	Remaining       *int  `json:"remaining"` // nil: unknown
+	NextRun         int64 `json:"nextRun"`   // Unix seconds, 0 when none planned
+	Running         bool  `json:"running"`
+}
+
+var (
+	// ErrOff: no key is set (409 subtitles_off).
+	ErrOff = errors.New("subtitles are off")
+	// ErrNotFound: no such subtitle (404 subtitle_not_found).
+	ErrNotFound = errors.New("subtitle not found")
+)
+
+// Service is the subtitle worker as the admin API sees it.
+type Service interface {
+	// Test logs in and reads the quota ("Test" button).
+	Test(ctx context.Context) (Quota, error)
+	Status(ctx context.Context) (Status, error)
+	// SearchNow queues the played files of a movie, episode, season or series.
+	SearchNow(ctx context.Context, itemID int64) error
+	// Reject drops a subtitle and queues the next candidate.
+	Reject(ctx context.Context, subtitleID int64) error
+}
+
+// Getter reads a setting; ok is false when the key is not stored.
+type Getter func(key string) (value string, ok bool)
+
+// DBGetter reads settings from db.
+func DBGetter(ctx context.Context, db *sql.DB) Getter {
+	return func(key string) (string, bool) {
+		var v string
+		if err := db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, key).Scan(&v); err != nil {
+			return "", false
+		}
+		return v, true
+	}
+}
+
+// iso6391 are the ISO 639-1 language codes.
+var iso6391 = func() map[string]bool {
+	m := map[string]bool{}
+	for _, c := range strings.Fields(`aa ab ae af ak am an ar as av ay az ba be bg bh bi bm bn bo br bs ca ce ch co cr cs cu cv cy da de dv dz ee el en eo es et eu fa ff fi fj fo fr fy ga gd gl gn gu gv ha he hi ho hr ht hu hy hz ia id ie ig ii ik io is it iu ja jv ka kg ki kj kk kl km kn ko kr ks ku kv kw ky la lb lg li ln lo lt lu lv mg mh mi mk ml mn mr ms mt my na nb nd ne ng nl nn no nr nv ny oc oj om or os pa pi pl ps pt qu rm rn ro ru rw sa sc sd se sg si sk sl sm sn so sq sr ss st su sv sw ta te tg th ti tk tl tn to tr ts tt tw ty ug uk ur uz ve vi vo wa wo xh yi yo za zh zu`) {
+		m[c] = true
+	}
+	return m
+}()
+
+// ParseLanguages normalises language codes (lower case, no duplicates,
+// order kept); ok is false for an unknown code or too many.
+func ParseLanguages(in []string) ([]string, bool) {
+	out := []string{}
+	seen := map[string]bool{}
+	for _, l := range in {
+		l = strings.ToLower(strings.TrimSpace(l))
+		if !iso6391[l] {
+			return nil, false
+		}
+		if !seen[l] {
+			seen[l] = true
+			out = append(out, l)
+		}
+	}
+	return out, len(out) <= MaxLanguages
+}
+
+// ParseTimes validates HH:MM times (24 hours); sorted, without duplicates.
+func ParseTimes(in []string) ([]string, bool) {
+	if len(in) == 0 {
+		return nil, false
+	}
+	seen := map[string]bool{}
+	out := []string{}
+	for _, t := range in {
+		t = strings.TrimSpace(t)
+		if len(t) != 5 || t[2] != ':' || t[0] < '0' || t[0] > '2' || t[1] < '0' || t[1] > '9' ||
+			t[3] < '0' || t[3] > '5' || t[4] < '0' || t[4] > '9' || t[:2] > "23" {
+			return nil, false
+		}
+		if !seen[t] {
+			seen[t] = true
+			out = append(out, t)
+		}
+	}
+	sort.Strings(out)
+	return out, len(out) <= MaxTimes
+}
+
+// Languages are the wanted languages (ISO 639-1; never nil). Not stored:
+// the language part of metadataLanguage ("nl-NL" gives "nl"), when valid.
+// Stored "" means none. Invalid stored codes are dropped.
+func Languages(get Getter, metadataLanguage string) []string {
+	v, ok := get(KeyLanguages)
+	if !ok {
+		base, _, _ := strings.Cut(metadataLanguage, "-")
+		if l, ok := ParseLanguages([]string{base}); ok && base != "" {
+			return l
+		}
+		return []string{}
+	}
+	out := []string{}
+	for _, c := range strings.Split(v, ",") {
+		if l, ok := ParseLanguages([]string{c}); ok && !contains(out, l[0]) && len(out) < MaxLanguages {
+			out = append(out, l[0])
+		}
+	}
+	return out
+}
+
+func contains(l []string, s string) bool {
+	for _, x := range l {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// Times are the times of day (HH:MM, server local time) the worker runs.
+func Times(get Getter) []string {
+	v, _ := get(KeyTimes)
+	if t, ok := ParseTimes(strings.Split(v, ",")); ok && v != "" {
+		return t
+	}
+	t, _ := ParseTimes(strings.Split(DefaultTimes, ","))
+	return t
+}
+
+// Credentials are the stored OpenSubtitles API key, user name and password
+// ("" when not set).
+func Credentials(get Getter) (key, user, password string) {
+	key, _ = get(KeyAPIKey)
+	user, _ = get(KeyUsername)
+	password, _ = get(KeyPassword)
+	return
+}

@@ -21,6 +21,7 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/connect"
 	"github.com/yomiwatch/yomi-server/internal/events"
 	"github.com/yomiwatch/yomi-server/internal/hw"
+	"github.com/yomiwatch/yomi-server/internal/subsettings"
 	"github.com/yomiwatch/yomi-server/internal/tmdb"
 	"github.com/yomiwatch/yomi-server/internal/updates"
 )
@@ -783,9 +784,9 @@ func (a *API) currentSettings(r *http.Request) settingsJSON {
 	s.RatingCountry = a.ratingCountry(ctx)
 	s.MetadataLanguage = a.metadataLanguage(ctx)
 	s.UpdateCheck = a.setting(ctx, settingUpdateCheck) != "off"
-	s.OpenSubtitlesKeySet = a.setting(ctx, settingOSKey) != ""
-	s.OpenSubtitlesUser = a.setting(ctx, settingOSUser)
-	s.OpenSubtitlesPasswordSet = a.setting(ctx, settingOSPassword) != ""
+	s.OpenSubtitlesKeySet = a.setting(ctx, subsettings.KeyAPIKey) != ""
+	s.OpenSubtitlesUser = a.setting(ctx, subsettings.KeyUsername)
+	s.OpenSubtitlesPasswordSet = a.setting(ctx, subsettings.KeyPassword) != ""
 	s.SubtitleLanguages = a.SubtitleLanguages(ctx)
 	s.SubtitleTimes = a.SubtitleTimes(ctx)
 	switch {

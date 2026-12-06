@@ -5,145 +5,60 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
-	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/yomiwatch/yomi-server/internal/apierr"
+	"github.com/yomiwatch/yomi-server/internal/subsettings"
 )
 
-// Quota is what OpenSubtitles says is left of today's downloads.
-// Remaining is nil while unknown (no response read yet).
-type Quota struct {
-	Remaining *int `json:"remaining"`
-}
-
-// SubtitleStatus is the state of the subtitle worker, for the Settings page.
-type SubtitleStatus struct {
-	Enabled         bool  `json:"enabled"` // a key is set and the worker is active
-	DownloadedToday int   `json:"downloadedToday"`
-	Remaining       *int  `json:"remaining"` // nil: unknown
-	NextRun         int64 `json:"nextRun"`   // Unix seconds, 0 when none planned
-	Running         bool  `json:"running"`
-}
+// The plain types live in subsettings, so the subtitle worker can
+// implement the service without importing httpapi.
+type (
+	// Quota is what OpenSubtitles says is left of today's downloads.
+	Quota = subsettings.Quota
+	// SubtitleStatus is the state of the subtitle worker.
+	SubtitleStatus = subsettings.Status
+	// SubtitleService is the subtitle worker as the admin API sees it. A
+	// nil Config.SubtitleService means the feature is not configured: the
+	// endpoints answer 409 subtitles_off.
+	SubtitleService = subsettings.Service
+)
 
 // Errors a SubtitleService can return for the admin endpoints to map.
 var (
-	// ErrSubtitlesOff: no key is set (409 subtitles_off).
-	ErrSubtitlesOff = errors.New("subtitles are off")
-	// ErrSubtitleNotFound: no such subtitle (404 subtitle_not_found).
-	ErrSubtitleNotFound = errors.New("subtitle not found")
+	ErrSubtitlesOff     = subsettings.ErrOff      // 409 subtitles_off
+	ErrSubtitleNotFound = subsettings.ErrNotFound // 404 subtitle_not_found
 )
 
-// SubtitleService is the subtitle worker as the admin API sees it. A nil
-// Config.SubtitleService means the feature is not configured: the
-// endpoints answer 409 subtitles_off.
-type SubtitleService interface {
-	// Test logs in and reads the quota ("Test" button).
-	Test(ctx context.Context) (Quota, error)
-	Status(ctx context.Context) (SubtitleStatus, error)
-	// SearchNow queues the played files of a movie, episode, season or
-	// series.
-	SearchNow(ctx context.Context, itemID int64) error
-	// Reject drops a subtitle and queues the next candidate.
-	Reject(ctx context.Context, subtitleID int64) error
+// getter reads settings for the subsettings readers.
+func (a *API) subGetter(ctx context.Context) subsettings.Getter {
+	return subsettings.DBGetter(ctx, a.rd)
 }
 
-// --- settings ---
-
-const (
-	settingOSKey      = "opensubtitles_api_key"
-	settingOSUser     = "opensubtitles_username"
-	settingOSPassword = "opensubtitles_password"
-	settingSubLangs   = "subtitle_languages"
-	settingSubTimes   = "subtitle_times"
-	defaultSubTimes   = "03:00,15:00"
-	maxSubtitleLangs  = 6
-	maxSubtitleTimes  = 6
-)
-
-// iso6391 are the ISO 639-1 language codes.
-var iso6391 = func() map[string]bool {
-	m := map[string]bool{}
-	for _, c := range strings.Fields(`aa ab ae af ak am an ar as av ay az ba be bg bh bi bm bn bo br bs ca ce ch co cr cs cu cv cy da de dv dz ee el en eo es et eu fa ff fi fj fo fr fy ga gd gl gn gu gv ha he hi ho hr ht hu hy hz ia id ie ig ii ik io is it iu ja jv ka kg ki kj kk kl km kn ko kr ks ku kv kw ky la lb lg li ln lo lt lu lv mg mh mi mk ml mn mr ms mt my na nb nd ne ng nl nn no nr nv ny oc oj om or os pa pi pl ps pt qu rm rn ro ru rw sa sc sd se sg si sk sl sm sn so sq sr ss st su sv sw ta te tg th ti tk tl tn to tr ts tt tw ty ug uk ur uz ve vi vo wa wo xh yi yo za zh zu`) {
-		m[c] = true
-	}
-	return m
-}()
-
-// subtitleLanguages normalises a list of language codes (lower case, no
-// duplicates, order kept); ok is false for an unknown code or too many.
-func subtitleLanguages(in []string) ([]string, bool) {
-	out := []string{}
-	seen := map[string]bool{}
-	for _, l := range in {
-		l = strings.ToLower(strings.TrimSpace(l))
-		if !iso6391[l] {
-			return nil, false
-		}
-		if !seen[l] {
-			seen[l] = true
-			out = append(out, l)
-		}
-	}
-	return out, len(out) <= maxSubtitleLangs
-}
-
-// subtitleTimes validates HH:MM times (24 hours), sorted without duplicates.
-func subtitleTimes(in []string) ([]string, bool) {
-	if len(in) == 0 {
-		return nil, false
-	}
-	seen := map[string]bool{}
-	out := []string{}
-	for _, t := range in {
-		t = strings.TrimSpace(t)
-		if len(t) != 5 || t[2] != ':' || t[0] < '0' || t[0] > '2' || t[1] < '0' || t[1] > '9' ||
-			t[3] < '0' || t[3] > '5' || t[4] < '0' || t[4] > '9' || t[:2] > "23" {
-			return nil, false
-		}
-		if !seen[t] {
-			seen[t] = true
-			out = append(out, t)
-		}
-	}
-	sort.Strings(out)
-	return out, len(out) <= maxSubtitleTimes
-}
-
-func splitList(s string) []string {
-	if s == "" {
-		return []string{}
-	}
-	return strings.Split(s, ",")
-}
-
-// SubtitleLanguages are the wanted subtitle languages (ISO 639-1), as set.
+// SubtitleLanguages are the wanted subtitle languages (ISO 639-1).
 func (a *API) SubtitleLanguages(ctx context.Context) []string {
-	l, _ := subtitleLanguages(splitList(a.setting(ctx, settingSubLangs)))
-	return l
+	return subsettings.Languages(a.subGetter(ctx), a.metadataLanguage(ctx))
 }
 
 // SubtitleTimes are the times of day the worker runs (HH:MM, local time).
 func (a *API) SubtitleTimes(ctx context.Context) []string {
-	v := a.setting(ctx, settingSubTimes)
-	if v == "" {
-		v = defaultSubTimes
-	}
-	t, ok := subtitleTimes(splitList(v))
-	if !ok {
-		t, _ = subtitleTimes(splitList(defaultSubTimes))
-	}
-	return t
+	return subsettings.Times(a.subGetter(ctx))
 }
 
 // validCredential checks a stored OpenSubtitles value: at most max
-// characters and no control characters; spaces only when allowSpace.
+// characters (runes) and no control characters; spaces only when
+// allowSpace, and then no other white space either.
 func validCredential(s string, max int, allowSpace bool) bool {
-	if len(s) > max {
+	if utf8.RuneCountInString(s) > max {
 		return false
 	}
 	for _, r := range s {
-		if r < 0x20 || r == 0x7f || (!allowSpace && r == ' ') {
+		if unicode.IsControl(r) {
+			return false
+		}
+		if unicode.IsSpace(r) && !(allowSpace && r == ' ') {
 			return false
 		}
 	}
@@ -175,27 +90,24 @@ func (a *API) subtitleSettings(w http.ResponseWriter, key, user, password *strin
 		}
 		return true
 	}
-	if !store(settingOSKey, key, 512, false, true) || !store(settingOSUser, user, 128, false, true) ||
-		!store(settingOSPassword, password, 256, true, false) {
+	if !store(subsettings.KeyAPIKey, key, 512, false, true) || !store(subsettings.KeyUsername, user, 128, false, true) ||
+		!store(subsettings.KeyPassword, password, 256, true, false) {
 		return false
 	}
 	if langs != nil {
-		l, ok := subtitleLanguages(*langs)
+		l, ok := subsettings.ParseLanguages(*langs)
 		if !ok {
 			return bad(apierr.CodeInvalidSubtitleLanguages, "subtitleLanguages must be at most 6 ISO 639-1 codes like nl or en")
 		}
-		if len(l) == 0 {
-			*clear = append(*clear, settingSubLangs)
-		} else {
-			set[settingSubLangs] = strings.Join(l, ",")
-		}
+		// An empty list is stored as an empty value: "none", not "default".
+		set[subsettings.KeyLanguages] = strings.Join(l, ",")
 	}
 	if times != nil {
-		t, ok := subtitleTimes(*times)
+		t, ok := subsettings.ParseTimes(*times)
 		if !ok {
 			return bad(apierr.CodeInvalidSubtitleTimes, "subtitleTimes must be 1 to 6 times like 03:00")
 		}
-		set[settingSubTimes] = strings.Join(t, ",")
+		set[subsettings.KeyTimes] = strings.Join(t, ",")
 	}
 	return true
 }

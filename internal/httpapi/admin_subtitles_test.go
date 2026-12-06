@@ -36,7 +36,7 @@ func TestSubtitleSettingsDefaultsAndRoundTrip(t *testing.T) {
 	e := newEnv(t)
 	s := decodeBody[settingsJSON](t, e.adminDo("GET", "/settings", nil))
 	if s.OpenSubtitlesKeySet || s.OpenSubtitlesPasswordSet || s.OpenSubtitlesUser != "" ||
-		len(s.SubtitleLanguages) != 0 || strings.Join(s.SubtitleTimes, ",") != "03:00,15:00" {
+		strings.Join(s.SubtitleLanguages, ",") != "en" || strings.Join(s.SubtitleTimes, ",") != "03:00,15:00" {
 		t.Fatalf("defaults = %+v", s)
 	}
 	w := e.adminDo("PUT", "/settings", map[string]any{
@@ -63,8 +63,17 @@ func TestSubtitleSettingsDefaultsAndRoundTrip(t *testing.T) {
 	}
 	wantStatus(t, e.adminDo("PUT", "/settings", map[string]any{"subtitleLanguages": []string{}}), 200)
 	s = decodeBody[settingsJSON](t, e.adminDo("GET", "/settings", nil))
-	if len(s.SubtitleLanguages) != 0 || len(s.SubtitleTimes) != 2 {
+	if s.SubtitleLanguages == nil || len(s.SubtitleLanguages) != 0 || len(s.SubtitleTimes) != 2 {
 		t.Fatalf("after empty languages = %+v", s)
+	}
+	if !strings.Contains(e.adminDo("GET", "/settings", nil).Body.String(), `"subtitleLanguages":[]`) {
+		t.Fatal("explicit empty list must stay empty, not fall back to the default")
+	}
+	// The default follows the metadata language.
+	wantStatus(t, e.adminDo("PUT", "/settings", map[string]any{"metadataLanguage": "nl-NL"}), 200)
+	s = decodeBody[settingsJSON](t, e.adminDo("GET", "/settings", nil))
+	if len(s.SubtitleLanguages) != 0 {
+		t.Fatalf("explicit empty list changed: %+v", s)
 	}
 }
 
@@ -82,6 +91,8 @@ func TestSubtitleSettingsInvalid(t *testing.T) {
 		{map[string]any{"subtitleTimes": []string{"12:60"}}, "invalid_subtitle_times"},
 		{map[string]any{"subtitleTimes": []string{}}, "invalid_subtitle_times"},
 		{map[string]any{"openSubtitlesKey": "a b"}, "invalid_opensubtitles_credentials"},
+		{map[string]any{"openSubtitlesKey": "a\u00a0b"}, "invalid_opensubtitles_credentials"},
+		{map[string]any{"openSubtitlesUser": "a\tb"}, "invalid_opensubtitles_credentials"},
 		{map[string]any{"openSubtitlesKey": strings.Repeat("x", 513)}, "invalid_opensubtitles_credentials"},
 		{map[string]any{"openSubtitlesUser": "a\nb"}, "invalid_opensubtitles_credentials"},
 		{map[string]any{"openSubtitlesPassword": strings.Repeat("x", 257)}, "invalid_opensubtitles_credentials"},
@@ -89,6 +100,22 @@ func TestSubtitleSettingsInvalid(t *testing.T) {
 		w := e.adminDo("PUT", "/settings", c.body)
 		wantStatus(t, w, http.StatusBadRequest)
 		wantError(t, w, c.code)
+	}
+}
+
+func TestSubtitleLanguagesDefaultFollowsMetadata(t *testing.T) {
+	e := newEnv(t)
+	wantStatus(t, e.adminDo("PUT", "/settings", map[string]any{"metadataLanguage": "nl-NL"}), 200)
+	s := decodeBody[settingsJSON](t, e.adminDo("GET", "/settings", nil))
+	if strings.Join(s.SubtitleLanguages, ",") != "nl" {
+		t.Fatalf("languages = %v", s.SubtitleLanguages)
+	}
+	if _, err := e.db.Exec(`INSERT INTO settings(key, value) VALUES('subtitle_languages', 'zzz,en')`); err != nil {
+		t.Fatal(err)
+	}
+	s = decodeBody[settingsJSON](t, e.adminDo("GET", "/settings", nil))
+	if strings.Join(s.SubtitleLanguages, ",") != "en" {
+		t.Fatalf("corrupt languages = %v", s.SubtitleLanguages)
 	}
 }
 
