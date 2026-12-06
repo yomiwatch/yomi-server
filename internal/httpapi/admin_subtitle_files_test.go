@@ -1,0 +1,136 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"testing"
+)
+
+type subFileResp struct {
+	ID         int64           `json:"id"`
+	Language   string          `json:"language"`
+	Kind       string          `json:"kind"`
+	Status     string          `json:"status"`
+	Correction json.RawMessage `json:"correction"`
+	Score      *float64        `json:"score"`
+}
+
+func (e *env) addSubRow(fileID int64, kind, lang, status, corr string) int64 {
+	e.t.Helper()
+	r, err := e.db.Exec(`INSERT INTO subtitles(file_id, kind, path, language, status, correction, score)
+		VALUES(?, ?, ?, ?, ?, ?, 0.97)`, fileID, kind, "/s/"+itoa(fileID)+kind+lang+status+".srt", lang, status, corr)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	id, _ := r.LastInsertId()
+	return id
+}
+
+func TestBrowseSubtitleStatusFilterAndCounts(t *testing.T) {
+	e := newEnv(t) // wanted language defaults to "en"
+	emb, _ := e.movie("Embedded", probeWithSubs(t, "eng"), "")
+	synced, sf := e.movie("Synced", probeH264, "")
+	pend, pf := e.movie("Pending", probeH264, "")
+	none, nf := e.movie("Nothing", probeH264, "")
+	bad, bf := e.movie("Bad", probeH264, "")
+	e.addSubRow(sf, "download", "en", "in_sync", `{"offsetMs":2400}`)
+	e.addSubRow(pf, "sidecar", "en", "unchecked", "")
+	e.addSubRow(nf, "sidecar", "nl", "in_sync", "") // other language
+	e.addSubRow(bf, "sidecar", "en", "out_of_sync", "")
+	e.addSubRow(bf, "download", "en", "rejected", "")
+	_ = nf
+	r := e.browse("kind=movie")
+	want := map[int64]string{emb: "ok", synced: "ok", pend: "pending", none: "none", bad: "none"}
+	for _, it := range r.Items {
+		if raw := it.SubtitleStatus; raw["en"] != want[it.ID] {
+			t.Errorf("item %d status = %v, want %s", it.ID, raw, want[it.ID])
+		}
+	}
+	if r.Counts.NoSubs != 2 {
+		t.Fatalf("noSubs = %d, want 2", r.Counts.NoSubs)
+	}
+	f := e.browse("kind=movie&filter=nosubs")
+	if f.Total != 2 || len(f.Items) != 2 || f.Counts.All != 5 {
+		t.Fatalf("filter = %d items, total %d, counts %+v", len(f.Items), f.Total, f.Counts)
+	}
+	for _, it := range f.Items {
+		if it.ID != none && it.ID != bad {
+			t.Fatalf("unexpected item %d in nosubs", it.ID)
+		}
+	}
+	// Nothing wanted: no chips, nothing missing.
+	wantStatus(t, e.adminDo("PUT", "/settings", map[string]any{"subtitleLanguages": []string{}}), 200)
+	if r := e.browse("kind=movie&filter=nosubs"); r.Total != 0 || r.Counts.NoSubs != 0 {
+		t.Fatalf("no languages: %+v", r.Counts)
+	}
+}
+
+func TestDetailSubtitleFiles(t *testing.T) {
+	e := newEnv(t)
+	id, fid := e.movie("Film", probeH264, "")
+	orig := e.addSubRow(fid, "sidecar", "en", "corrected", `{"ratio":1.042709,"offsetMs":0}`)
+	cp := e.addSubRow(fid, "corrected", "en", "in_sync", `{"ratio":1.042709,"offsetMs":0}`)
+	e.mustExec(`UPDATE subtitles SET origin_id = ? WHERE id = ?`, orig, cp)
+	e.mustExec(`INSERT INTO subtitle_jobs(file_id, language, last_result, next_try) VALUES(?, 'nl', 'not_found', 99)`, fid)
+	w := e.adminDo("GET", "/items/"+itoa(id), nil)
+	wantStatus(t, w, 200)
+	d := decodeBody[struct {
+		SubtitleLanguages []string          `json:"subtitleLanguages"`
+		SubtitleStatus    map[string]string `json:"subtitleStatus"`
+		Files             []struct {
+			SubtitleFiles []subFileResp `json:"subtitleFiles"`
+			SubtitleJobs  []struct {
+				Language   string `json:"language"`
+				LastResult string `json:"lastResult"`
+				NextTry    int64  `json:"nextTry"`
+			} `json:"subtitleJobs"`
+		} `json:"files"`
+	}](t, w)
+	f := d.Files[0]
+	if len(f.SubtitleFiles) != 2 || f.SubtitleFiles[1].Kind != "corrected" || f.SubtitleFiles[1].Status != "in_sync" ||
+		f.SubtitleFiles[0].Status != "corrected" || string(f.SubtitleFiles[1].Correction) == "null" || f.SubtitleFiles[1].Score == nil {
+		t.Fatalf("subtitleFiles = %+v", f.SubtitleFiles)
+	}
+	if len(f.SubtitleJobs) != 1 || f.SubtitleJobs[0].LastResult != "not_found" || f.SubtitleJobs[0].NextTry != 99 {
+		t.Fatalf("jobs = %+v", f.SubtitleJobs)
+	}
+	if d.SubtitleStatus["en"] != "ok" || len(d.SubtitleLanguages) != 1 {
+		t.Fatalf("status = %v %v", d.SubtitleStatus, d.SubtitleLanguages)
+	}
+}
+
+func TestSeriesSubtitleStatusAndEpisodes(t *testing.T) {
+	e := newEnv(t)
+	s, s1, _ := e.series("Show")
+	e.mustExec(`DELETE FROM items WHERE kind = 'episode'`)
+	_, f1 := e.addEpisode(s1, 1, 1, "E1", probeH264, "")
+	e2, f2 := e.addEpisode(s1, 1, 2, "E2", probeH264, "")
+	e.addSubRow(f1, "download", "en", "in_sync", "")
+	r := e.browse("kind=series")
+	if r.Items[0].SubtitleStatus["en"] != "pending" || r.Counts.NoSubs != 1 {
+		t.Fatalf("series = %v, counts %+v", r.Items[0].SubtitleStatus, r.Counts)
+	}
+	e.addSubRow(f2, "download", "en", "in_sync", "")
+	if r := e.browse("kind=series"); r.Items[0].SubtitleStatus["en"] != "ok" || r.Counts.NoSubs != 0 {
+		t.Fatalf("series = %v", r.Items[0].SubtitleStatus)
+	}
+	w := e.adminDo("GET", "/items/"+itoa(s), nil)
+	var d struct {
+		Seasons []struct {
+			Episodes []struct {
+				ID             int64             `json:"id"`
+				SubtitleStatus map[string]string `json:"subtitleStatus"`
+				Files          []struct {
+					SubtitleFiles []subFileResp `json:"subtitleFiles"`
+				} `json:"files"`
+			} `json:"episodes"`
+		} `json:"seasons"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &d); err != nil {
+		t.Fatal(err)
+	}
+	for _, ep := range d.Seasons[0].Episodes {
+		if ep.SubtitleStatus["en"] != "ok" || len(ep.Files[0].SubtitleFiles) != 1 {
+			t.Fatalf("episode %d = %+v (e2=%d)", ep.ID, ep, e2)
+		}
+	}
+}

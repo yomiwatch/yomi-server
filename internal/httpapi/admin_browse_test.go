@@ -27,6 +27,8 @@ type browseItemResp struct {
 	} `json:"quality"`
 	SubtitleLanguages []string `json:"subtitleLanguages"`
 	SeasonCount       int      `json:"seasonCount"`
+
+	SubtitleStatus map[string]string `json:"subtitleStatus"`
 }
 
 type browseResp struct {
@@ -37,6 +39,7 @@ type browseResp struct {
 		All          int `json:"all"`
 		Unrecognized int `json:"unrecognized"`
 		Unrated      int `json:"unrated"`
+		NoSubs       int `json:"noSubs"`
 	} `json:"counts"`
 }
 
