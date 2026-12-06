@@ -519,13 +519,15 @@ Base path `/admin/api/v1`.
   - Subtitles in `GET /items/{id}`: `subtitleLanguages` (the wanted languages; `[]` without an
     OpenSubtitles key), `subtitleStatus` per wanted language (a movie's played file; each episode
     has its own), and per file:
-    - `subtitleFiles: [{id, language, forced, kind, status, correction, score, location}]`: `kind`
+    - `subtitleFiles: [{id, language, forced, kind, status, correction, score, location, locationReason}]`: `kind`
       is `sidecar` (found next to the video), `download` or `corrected` (a corrected copy of a
       sidecar); `status` is `unchecked`, `in_sync`, `corrected` (a sidecar replaced by its
       corrected copy), `rejected` or `out_of_sync`; `correction` is `{ratio, offsetMs, segments:
       [{fromMs, offsetMs}], dropped, score, worstWindow}` or `null`; `score` is the sync score
       (`null` when not checked); `location` is `media` (next to the video) or `data` (in the
-      server's data folder: the media folder is read-only, or the name next to the video is taken).
+      server's data folder); `locationReason` says why a download is in the data folder:
+      `not_writable` (the media folder cannot be written) or `name_taken` (a file next to the
+      video has the name), `""` otherwise.
     - `subtitleJobs: [{language, lastResult, nextTry}]`: the last search per language.
       `lastResult` is `found`, `not_found` (OpenSubtitles had nothing), `no_match` (nothing that
       fits this video), `waiting_for_quota`, `reference_failed` (the embedded track to check

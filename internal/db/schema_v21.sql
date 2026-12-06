@@ -2,7 +2,9 @@
 --
 -- subtitles: the subtitle files of a media file (sidecar, downloaded,
 -- corrected). fingerprint is the size and mtime of a file Yomi wrote, so a
--- file someone else replaced since is never removed.
+-- file someone else replaced since is never removed. stored_reason says why
+-- a download is in Yomi's data folder instead of next to the video:
+-- name_taken or not_writable ("" otherwise).
 --
 -- subtitle_jobs: the per file/language work list of the subtitle worker.
 --
@@ -31,7 +33,8 @@ CREATE TABLE subtitles (
     score                 REAL,
     checked_mtime         INTEGER NOT NULL DEFAULT 0,
     created_at            INTEGER NOT NULL DEFAULT 0,
-    fingerprint           TEXT NOT NULL DEFAULT ''
+    fingerprint           TEXT NOT NULL DEFAULT '',
+    stored_reason         TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX subtitles_file_language ON subtitles(file_id, language);
 CREATE INDEX subtitles_kind_status ON subtitles(kind, status);

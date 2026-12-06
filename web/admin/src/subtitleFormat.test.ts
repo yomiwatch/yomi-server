@@ -60,12 +60,19 @@ describe("subtitleRows", () => {
     expect(fileHasGood(f, "nl")).toBe(false);
   });
 
-  it("says when a download is in the data folder", () => {
-    const f = file({ subtitleFiles: [sub({ id: 5, location: "data" }), sub({ id: 6, language: "en", location: "data" }), sub({ id: 7, kind: "sidecar", language: "en", status: "out_of_sync", location: "media" }), sub({ id: 8, language: "de", location: "media" })] });
+  it("says when a download is in the data folder, and why", () => {
+    const f = file({
+      subtitleFiles: [
+        sub({ id: 5, location: "data", locationReason: "not_writable" }),
+        sub({ id: 6, language: "en", location: "data", locationReason: "name_taken" }),
+        sub({ id: 7, language: "de", location: "data", locationReason: "" }),
+        sub({ id: 8, language: "fr", location: "media", locationReason: "" }),
+      ],
+    });
     expect(subtitleRows(f, [], false).map((r) => r.source)).toEqual([
       "downloaded, in the data folder (the media folder is read-only)",
       "downloaded, in the data folder (a file next to the video has the name)",
-      "separate file",
+      "downloaded, in the data folder",
       "downloaded",
     ]);
     setLang("nl");

@@ -633,6 +633,8 @@ export interface SubtitleFile {
   score: number | null;
   /** "media": next to the video; "data": in Yomi's data folder (the media folder is read-only, or the name next to the video is taken). */
   location?: "media" | "data";
+  /** Why a download is in the data folder, as the server recorded it; "" when not known. */
+  locationReason?: "name_taken" | "not_writable" | "";
 }
 
 export interface SubtitleCorrection {

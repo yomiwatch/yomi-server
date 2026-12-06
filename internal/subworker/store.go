@@ -23,6 +23,7 @@ type record struct {
 	correction string
 	score      *float64
 	checked    int64
+	reason     string // download in the data folder: name_taken | not_writable
 }
 
 // subtitleDir is Yomi's folder for the subtitles of one file.
@@ -54,10 +55,10 @@ func ours(path, fp string) bool { return fp != "" && fingerprint(path) == fp }
 // insertTx adds the row of a file Yomi wrote; fp is its fingerprint.
 func (w *Worker) insertTx(ctx context.Context, tx *sql.Tx, r record, fp string) (int64, error) {
 	res, err := tx.ExecContext(ctx, `INSERT INTO subtitles(file_id, kind, path, language, forced, written_by_yomi,
-		origin_id, opensubtitles_file_id, status, correction, score, checked_mtime, created_at, fingerprint)
-		VALUES(?, ?, ?, ?, 0, 1, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		origin_id, opensubtitles_file_id, status, correction, score, checked_mtime, created_at, fingerprint, stored_reason)
+		VALUES(?, ?, ?, ?, 0, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.fileID, r.kind, r.path, r.language, nullInt(r.originID), nullInt(r.osFileID), r.status, r.correction,
-		r.score, r.checked, w.now().Unix(), fp)
+		r.score, r.checked, w.now().Unix(), fp, r.reason)
 	if err != nil {
 		return 0, err
 	}
@@ -247,9 +248,11 @@ func (w *Worker) storeDownload(ctx context.Context, t target, r record, data []b
 	stem := strings.TrimSuffix(filepath.Base(video), filepath.Ext(video))
 	next := filepath.Join(filepath.Dir(video), stem+"."+r.language+".srt")
 	r.fileID = t.file.ID
-	if id, ok := w.tryNextToVideo(ctx, next, r, data); ok {
+	id, ok, reason := w.tryNextToVideo(ctx, next, r, data)
+	if ok {
 		return id, nil
 	}
+	r.reason = reason
 	r.path = filepath.Join(w.subtitleDir(t.file.ID), r.language+".srt")
 	return w.storeOwn(ctx, r, data)
 }
@@ -258,25 +261,34 @@ func (w *Worker) storeDownload(ctx context.Context, t target, r record, data []b
 // linked to its name only if that is free) and records it after: no row
 // ever points at a name Yomi has not written, so a crash in between
 // cannot make Yomi claim someone else's file later.
-func (w *Worker) tryNextToVideo(ctx context.Context, path string, r record, data []byte) (int64, bool) {
+// Why a download is stored in Yomi's data folder (subtitles.stored_reason).
+const (
+	reasonNameTaken   = "name_taken"   // a file next to the video has the name
+	reasonNotWritable = "not_writable" // the media folder cannot be written
+)
+
+func (w *Worker) tryNextToVideo(ctx context.Context, path string, r record, data []byte) (int64, bool, string) {
 	l, err := w.ownedBy(ctx, `path = ?`, path)
 	if err != nil {
-		return 0, false
+		return 0, false, reasonNotWritable
 	}
 	if len(l) > 0 {
 		// Yomi's own unchanged file of this video may be replaced; anything
 		// else (a sidecar, another video's file, a changed file) stays.
 		o := l[0]
 		if !o.byYomi || o.fileID != r.fileID || !ours(o.path, o.fp) {
-			return 0, false
+			return 0, false, reasonNameTaken
 		}
 		if err := w.deleteOwn(ctx, o.id); err != nil {
-			return 0, false
+			return 0, false, reasonNotWritable
 		}
 	}
 	fp, err := placeNew(path, data)
+	if errors.Is(err, os.ErrExist) {
+		return 0, false, reasonNameTaken // a file the scanner has not seen yet
+	}
 	if err != nil {
-		return 0, false // read-only folder, or the name is taken (a file the scanner has not seen yet)
+		return 0, false, reasonNotWritable
 	}
 	r.path = path
 	var id int64
@@ -289,9 +301,9 @@ func (w *Worker) tryNextToVideo(ctx context.Context, path string, r record, data
 		// The scanner recorded the new file as a sidecar in between: it
 		// stays one (it gets checked like any sidecar).
 		w.log.Info("a downloaded subtitle was taken up as a sidecar", "path", path, "err", err)
-		return 0, true
+		return 0, true, ""
 	}
-	return id, true
+	return id, true, ""
 }
 
 // sweepOrphans removes the files Yomi wrote whose record is gone (the

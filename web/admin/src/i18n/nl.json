@@ -903,6 +903,7 @@
   "sub.source.sidecar": "los bestand",
   "sub.source.download": "gedownload",
   "sub.source.corrected": "gecorrigeerd",
+  "sub.location.data": "in de datamap",
   "sub.location.dataReadOnly": "in de datamap (mediamap is alleen-lezen)",
   "sub.location.dataTaken": "in de datamap (een bestand naast de video heeft de naam al)",
   "sub.status.unchecked": "niet gecontroleerd",

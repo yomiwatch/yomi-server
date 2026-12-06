@@ -97,9 +97,8 @@ export function subtitleRows(f: TitleFile, wanted: string[], embedded: boolean):
     const tone: RowTone = s.status === "in_sync" ? "ok" : s.status === "unchecked" ? "pending" : s.status === "corrected" ? "plain" : "bad";
     let source = t(`sub.source.${s.kind}`);
     if (s.kind === "download" && s.location === "data") {
-      // A sidecar in its language usually has the name next to the video.
-      const taken = files.some((o) => o.kind === "sidecar" && o.language === s.language);
-      source = `${source}, ${t(taken ? "sub.location.dataTaken" : "sub.location.dataReadOnly")}`;
+      const why = s.locationReason === "name_taken" ? "sub.location.dataTaken" : s.locationReason === "not_writable" ? "sub.location.dataReadOnly" : "sub.location.data";
+      source = `${source}, ${t(why)}`;
     }
     rows.push({
       key: `s${s.id}`,

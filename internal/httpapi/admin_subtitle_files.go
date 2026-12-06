@@ -36,6 +36,9 @@ type adminSubtitleJSON struct {
 	// Location: "media" (next to the video) or "data" (Yomi's data folder:
 	// the media folder is read-only, or the name next to the video is taken).
 	Location string `json:"location"`
+	// LocationReason: why a download is in the data folder: name_taken |
+	// not_writable; "" otherwise (or not known).
+	LocationReason string `json:"locationReason"`
 }
 
 // adminSubtitleJobJSON is the outcome of the last search for a file and
@@ -69,7 +72,7 @@ func (a *API) loadFileSubs(ctx context.Context, fileIDs []int64) (map[int64]*fil
 			args[j] = id
 		}
 		rows, err := a.rd.QueryContext(ctx, `SELECT s.file_id, s.id, s.language, s.forced, s.kind, s.status, s.correction, s.score,
-			s.path, f.path FROM subtitles s JOIN files f ON f.id = s.file_id
+			s.path, f.path, s.stored_reason FROM subtitles s JOIN files f ON f.id = s.file_id
 			WHERE s.file_id IN (`+placeholders(len(chunk))+`) ORDER BY s.id`, args...)
 		if err != nil {
 			return nil, err
@@ -78,7 +81,7 @@ func (a *API) loadFileSubs(ctx context.Context, fileIDs []int64) (map[int64]*fil
 			var fid int64
 			var s adminSubtitleJSON
 			var corr, path, video string
-			if err := rows.Scan(&fid, &s.ID, &s.Language, &s.Forced, &s.Kind, &s.Status, &corr, &s.Score, &path, &video); err != nil {
+			if err := rows.Scan(&fid, &s.ID, &s.Language, &s.Forced, &s.Kind, &s.Status, &corr, &s.Score, &path, &video, &s.LocationReason); err != nil {
 				rows.Close()
 				return nil, err
 			}

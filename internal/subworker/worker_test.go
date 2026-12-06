@@ -1376,3 +1376,41 @@ func TestTestQuotaWithoutResetExpires(t *testing.T) {
 		t.Errorf("remaining kept: %v", *st.Remaining)
 	}
 }
+
+func (e *env) storedReason(id int64) string {
+	e.t.Helper()
+	var r string
+	if err := e.db.QueryRow(`SELECT stored_reason FROM subtitles WHERE id = ?`, id).Scan(&r); err != nil {
+		e.t.Fatal(err)
+	}
+	return r
+}
+
+// Why a download went to the data folder is recorded.
+func TestStoredReason(t *testing.T) {
+	e := newEnv(t)
+	_, f, p := e.movie("Dune", 1, probeRef, 1)
+	e.sidecar(f, filepath.Join(filepath.Dir(p), "Dune.nl.srt"), "nl", false, srt("WRONG", 30))
+	e.client.byHash["h:Dune.mkv"] = []opensubtitles.Candidate{cand(12, "nl")}
+	e.client.files[12] = srt("SYNC", 30)
+	e.run()
+	if r := e.storedReason(one(t, e.subsOf(f), "download").ID); r != "name_taken" {
+		t.Errorf("reason %q", r)
+	}
+	_, _, d := e.downloaded("Arrival")
+	if r := e.storedReason(d.ID); r != "" {
+		t.Errorf("next to the video: reason %q", r)
+	}
+	if os.Geteuid() == 0 {
+		return
+	}
+	_, f3, _ := e.movie("Heat", 3, probeRef, 1)
+	e.client.byHash["h:Heat.mkv"] = []opensubtitles.Candidate{cand(13, "nl")}
+	e.client.files[13] = srt("SYNC", 30)
+	os.Chmod(e.media, 0o555)
+	t.Cleanup(func() { os.Chmod(e.media, 0o755) })
+	e.run()
+	if r := e.storedReason(one(t, e.subsOf(f3), "download").ID); r != "not_writable" {
+		t.Errorf("reason %q", r)
+	}
+}

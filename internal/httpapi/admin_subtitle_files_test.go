@@ -20,6 +20,7 @@ type subFileResp struct {
 	Correction json.RawMessage `json:"correction"`
 	Score      *float64        `json:"score"`
 	Location   string          `json:"location"`
+	Reason     string          `json:"locationReason"`
 }
 
 func (e *env) addSubRow(fileID int64, kind, lang, status, corr string) int64 {
@@ -273,7 +274,13 @@ func TestDetailSubtitleLocation(t *testing.T) {
 		} `json:"files"`
 	}](t, w)
 	l := d.Files[0].SubtitleFiles
-	if len(l) != 2 || l[0].Location != "media" || l[1].Location != "data" {
+	e.mustExec(`UPDATE subtitles SET stored_reason = 'not_writable' WHERE language = 'en'`)
+	l = decodeBody[struct {
+		Files []struct {
+			SubtitleFiles []subFileResp `json:"subtitleFiles"`
+		} `json:"files"`
+	}](t, e.adminDo("GET", "/items/"+itoa(id), nil)).Files[0].SubtitleFiles
+	if len(l) != 2 || l[0].Location != "media" || l[1].Location != "data" || l[1].Reason != "not_writable" || l[0].Reason != "" {
 		t.Fatalf("subtitleFiles = %+v", l)
 	}
 }
