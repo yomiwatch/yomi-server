@@ -43,14 +43,19 @@ func TestAlignSyncerOutcomes(t *testing.T) {
 		t.Fatalf("shifted: kind %v", o.kind)
 	}
 	var c struct {
-		Ratio    float64 `json:"ratio"`
-		OffsetMs int64   `json:"offsetMs"`
-		Segments []struct {
+		Ratio       float64 `json:"ratio"`
+		OffsetMs    int64   `json:"offsetMs"`
+		Score       float64 `json:"score"`
+		WorstWindow float64 `json:"worstWindow"`
+		Segments    []struct {
 			FromMs, OffsetMs int64
 		} `json:"segments"`
 	}
 	if err := json.Unmarshal([]byte(o.correction), &c); err != nil {
 		t.Fatal(err)
+	}
+	if c.Score <= 0 || c.WorstWindow <= 0 || c.Score != float64(int(o.score*1e4+0.5))/1e4 {
+		t.Errorf("score in correction %s (score %v)", o.correction, o.score)
 	}
 	if c.Ratio != 1 || c.OffsetMs < 2320 || c.OffsetMs > 2480 || len(c.Segments) != 1 {
 		t.Errorf("correction %s", o.correction)
@@ -62,11 +67,15 @@ func TestAlignSyncerOutcomes(t *testing.T) {
 	if o := s.sync(ref, genCues(99, 300, "Other")); o.kind != noMatch {
 		t.Errorf("another film: %v", o.kind)
 	}
-	if o := s.sync(ref, shift(ref[:5], 0)); o.kind != unchecked || o.reason != reasonSubtitleSparse {
+	// Judged only from 150 cues on, and from 0.3x the other side.
+	if o := s.sync(ref, shift(ref[:140], 0)); o.kind != unchecked || o.reason != reasonSubtitleSparse {
 		t.Errorf("sparse subtitle: %+v", o)
 	}
-	if o := s.sync(ref[:5], shift(ref, 0)); o.kind != unchecked || o.reason != reasonReferenceSparse {
+	if o := s.sync(ref[:60], shift(ref[:250], 0)); o.kind != unchecked || o.reason != reasonReferenceSparse {
 		t.Errorf("sparse reference: %+v", o)
+	}
+	if o := s.sync(ref[:160], shift(ref[:160], 0)); o.kind != inSync {
+		t.Errorf("160 cues: %v", o.kind)
 	}
 }
 

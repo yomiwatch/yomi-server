@@ -137,6 +137,11 @@ func (w *Worker) Run(ctx context.Context) {
 		case <-t.C:
 		case <-w.wake:
 		}
+		// Soon after a media file's record is deleted, so the name is
+		// not taken by someone else's file in between.
+		if err := w.sweepOrphans(ctx); err != nil && ctx.Err() == nil {
+			w.log.Warn("removing orphaned subtitle files failed", "err", err)
+		}
 		now := w.now()
 		if w.due(w.times(ctx), prev, now) {
 			w.mu.Lock()

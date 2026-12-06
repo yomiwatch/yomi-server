@@ -1512,3 +1512,40 @@ func TestMigrationV21Subtitles(t *testing.T) {
 		t.Fatalf("rows left after deleting the file: %d, %v", n, err)
 	}
 }
+
+// Version 22: a deleted record of a file Yomi wrote leaves its path in
+// subtitle_orphans, also when the media file's delete cascades.
+func TestMigrationV22SubtitleOrphans(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "yomi.db")
+	old := openAt(t, path, 21)
+	if _, err := old.Exec(`INSERT INTO libraries(id,kind,path) VALUES(1,'movies','/m');
+		INSERT INTO items(id,kind,library_id,title) VALUES(7,'movie',1,'Alien');
+		INSERT INTO files(id,item_id,path,size,mtime) VALUES(9,7,'/m/Alien.mkv',1,1);
+		INSERT INTO subtitles(file_id,kind,path,language,written_by_yomi) VALUES(9,'download','/m/Alien.nl.srt','nl',1);
+		INSERT INTO subtitles(file_id,kind,path,language) VALUES(9,'sidecar','/m/Alien.en.srt','en')`); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	d, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if _, err := d.Exec(`DELETE FROM files WHERE id = 9`); err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	rows, err := d.Query(`SELECT path FROM subtitle_orphans`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var p string
+		rows.Scan(&p)
+		paths = append(paths, p)
+	}
+	if len(paths) != 1 || paths[0] != "/m/Alien.nl.srt" {
+		t.Fatalf("orphans %v (only Yomi's file)", paths)
+	}
+}

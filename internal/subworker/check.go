@@ -58,7 +58,9 @@ func (r *runState) reference(ctx context.Context, f catalog.File) ([]cue, error)
 		var vtt []byte
 		vtt, err = r.w.cfg.Extract(ctx, f.ID, f.Path, tr.Index)
 		if err == nil {
-			cues, err = parseCues(vtt, "vtt")
+			if cues, err = parseCues(vtt, "vtt"); isNoCues(err) {
+				cues, err = nil, nil // an empty track: no reference
+			}
 		}
 		if err != nil {
 			err = fmt.Errorf("reference subtitle (track %d): %w", tr.Index, err)

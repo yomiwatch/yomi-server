@@ -633,3 +633,70 @@ func TestOneRunAtATime(t *testing.T) {
 		t.Error("state left behind")
 	}
 }
+
+func TestDownloadNextToVideoGoesWithItsFile(t *testing.T) {
+	e := newEnv(t)
+	item, f, p := e.movie("Dune", 1, probeRef, 1)
+	foreign := filepath.Join(filepath.Dir(p), "Dune.en.srt")
+	e.sidecar(f, foreign, "en", false, srt("SYNC", 30))
+	before := sum(t, foreign)
+	e.client.byHash["h:Dune.mkv"] = []opensubtitles.Candidate{cand(1, "nl")}
+	e.client.files[1] = srt("SYNC", 30)
+	e.run()
+	d := one(t, e.subsOf(f), "download")
+	if filepath.Dir(d.Path) != filepath.Dir(p) {
+		t.Fatalf("stored at %s", d.Path)
+	}
+	// The scanner removes the movie: its records cascade away.
+	e.exec(`DELETE FROM items WHERE id = ?`, item)
+	if err := e.w.sweepOrphans(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(d.Path); !os.IsNotExist(err) {
+		t.Errorf("Yomi's download still there: %v", err)
+	}
+	if sum(t, foreign) != before {
+		t.Fatal("foreign sidecar touched")
+	}
+	var n int
+	e.db.QueryRow(`SELECT COUNT(*) FROM subtitle_orphans`).Scan(&n)
+	if n != 0 {
+		t.Errorf("%d orphans left", n)
+	}
+}
+
+func TestReplacedOwnFileIsNotSwept(t *testing.T) {
+	e := newEnv(t)
+	_, f, _ := e.movie("Dune", 1, probeRef, 1)
+	os.Chmod(e.media, 0o555)
+	t.Cleanup(func() { os.Chmod(e.media, 0o755) })
+	r := record{fileID: f, kind: "download", language: "nl", status: "in_sync",
+		path: filepath.Join(e.w.subtitleDir(f), "nl.srt")}
+	if _, err := e.w.storeOwn(e.ctx, r, []byte("one")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.w.storeOwn(e.ctx, r, []byte("two")); err != nil { // replaces its own
+		t.Fatal(err)
+	}
+	if err := e.w.sweepOrphans(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(r.path); err != nil || string(b) != "two" {
+		t.Errorf("replaced file: %q %v", b, err)
+	}
+}
+
+func TestBrokenDownloadTriesTheNext(t *testing.T) {
+	e := newEnv(t)
+	_, f, _ := e.movie("Dune", 1, probeRef, 1)
+	e.client.byHash["h:Dune.mkv"] = []opensubtitles.Candidate{cand(1, "nl"), cand(2, "nl")}
+	e.client.files[1] = []byte("<html>not a subtitle</html>") // subsync.ErrNoCues
+	e.client.files[2] = srt("SYNC", 30)
+	e.run()
+	if d := one(t, e.subsOf(f), "download"); *d.OpenSubtitlesFileID != 2 {
+		t.Errorf("stored %+v", d)
+	}
+	if j := e.job(f, "nl"); !slices.Contains(j.rejected, 1) {
+		t.Errorf("job %+v", j)
+	}
+}

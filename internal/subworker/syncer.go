@@ -1,8 +1,7 @@
 package subworker
 
 // Every use of internal/subsync goes through this file, so a change of its
-// API (Result.IsIdentity, ErrReferenceTooSparse, ErrSubtitleTooSparse) is
-// a few lines here.
+// API is a few lines here.
 
 import (
 	"bytes"
@@ -55,10 +54,6 @@ type syncer interface {
 // identityTol: a correction this small everywhere counts as in sync.
 const identityTol = 100 * time.Millisecond
 
-// minCues mirrors subsync's minimum; it tells which side was too sparse
-// while subsync reports one error for both.
-const minCues = 10
-
 // alignSyncer is the real syncer: subsync.Align.
 type alignSyncer struct{ opts subsync.Options }
 
@@ -67,18 +62,17 @@ func newAlignSyncer() alignSyncer { return alignSyncer{opts: subsync.DefaultOpti
 func (s alignSyncer) sync(ref, sub []cue) outcome {
 	res, err := subsync.Align(ref, sub, s.opts)
 	switch {
-	case errors.Is(err, subsync.ErrTooFewCues):
-		if len(sub) < minCues {
-			return outcome{kind: unchecked, reason: reasonSubtitleSparse}
-		}
+	case errors.Is(err, subsync.ErrReferenceTooSparse):
 		return outcome{kind: unchecked, reason: reasonReferenceSparse}
+	case errors.Is(err, subsync.ErrSubtitleTooSparse):
+		return outcome{kind: unchecked, reason: reasonSubtitleSparse}
 	case errors.Is(err, subsync.ErrNoMatch):
 		return outcome{kind: noMatch, score: res.Score, correction: correctionJSON(res)}
 	case err != nil:
 		return outcome{kind: unchecked, reason: "error"}
 	}
 	o := outcome{score: res.Score, correction: correctionJSON(res)}
-	if isIdentity(res, identityTol) {
+	if res.IsIdentity(identityTol) {
 		o.kind = inSync
 		return o
 	}
@@ -86,33 +80,22 @@ func (s alignSyncer) sync(ref, sub []cue) outcome {
 	return o
 }
 
-// isIdentity approximates subsync's Result.IsIdentity: no ratio, no cue
-// dropped and every segment's offset within tol.
-func isIdentity(r subsync.Result, tol time.Duration) bool {
-	if math.Abs(r.Ratio-1) > 1e-6 || r.Dropped > 0 {
-		return false
-	}
-	for _, s := range r.Segments {
-		if s.Offset > tol || s.Offset < -tol {
-			return false
-		}
-	}
-	return true
-}
-
 // correctionJSON is the stored correction: {ratio, offsetMs (the first
-// segment's), segments: [{fromMs, offsetMs}], dropped}.
+// segment's), segments: [{fromMs, offsetMs}], dropped, score, worstWindow}.
 func correctionJSON(r subsync.Result) string {
 	type seg struct {
 		FromMs   int64 `json:"fromMs"`
 		OffsetMs int64 `json:"offsetMs"`
 	}
 	c := struct {
-		Ratio    float64 `json:"ratio"`
-		OffsetMs int64   `json:"offsetMs"`
-		Segments []seg   `json:"segments"`
-		Dropped  int     `json:"dropped"`
-	}{Ratio: math.Round(r.Ratio*1e6) / 1e6, Segments: []seg{}, Dropped: r.Dropped}
+		Ratio       float64 `json:"ratio"`
+		OffsetMs    int64   `json:"offsetMs"`
+		Segments    []seg   `json:"segments"`
+		Dropped     int     `json:"dropped"`
+		Score       float64 `json:"score"`
+		WorstWindow float64 `json:"worstWindow"`
+	}{Ratio: math.Round(r.Ratio*1e6) / 1e6, Segments: []seg{}, Dropped: r.Dropped,
+		Score: math.Round(r.Score*1e4) / 1e4, WorstWindow: math.Round(r.WorstWindow*1e4) / 1e4}
 	for i, s := range r.Segments {
 		if i == 0 {
 			c.OffsetMs = s.Offset.Milliseconds()
@@ -145,6 +128,9 @@ func formatOf(path string) string {
 	}
 	return "srt"
 }
+
+// isNoCues: a file with content but no readable cue (broken or wrong format).
+func isNoCues(err error) bool { return errors.Is(err, subsync.ErrNoCues) }
 
 // parseCues reads subtitle text (UTF-8) in the given format.
 func parseCues(b []byte, format string) ([]cue, error) {

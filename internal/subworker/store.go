@@ -210,6 +210,43 @@ func (w *Worker) tryNextToVideo(ctx context.Context, path string, r record, data
 	return id, true
 }
 
+// sweepOrphans removes the files Yomi wrote whose record is gone (the
+// subtitle_orphans trigger lists them, also when the media file's record
+// was deleted). A path that has a record again (Yomi replaced its own
+// file, or the scanner found it) is left alone.
+func (w *Worker) sweepOrphans(ctx context.Context) error {
+	rows, err := w.db.QueryContext(ctx, `SELECT o.path, EXISTS (SELECT 1 FROM subtitles s WHERE s.path = o.path) FROM subtitle_orphans o`)
+	if err != nil {
+		return err
+	}
+	type orphan struct {
+		path string
+		used bool
+	}
+	var list []orphan
+	for rows.Next() {
+		var o orphan
+		if err := rows.Scan(&o.path, &o.used); err != nil {
+			rows.Close()
+			return err
+		}
+		list = append(list, o)
+	}
+	rows.Close()
+	for _, o := range list {
+		if !o.used {
+			if err := os.Remove(o.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				w.log.Warn("removing a subtitle file failed", "path", o.path, "err", err)
+				continue // tried again later
+			}
+		}
+		if _, err := w.db.ExecContext(ctx, `DELETE FROM subtitle_orphans WHERE path = ?`, o.path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // cleanup removes what Yomi wrote for subtitles that are gone: corrected
 // copies whose original was deleted, and the folders of deleted files.
 func (w *Worker) cleanup(ctx context.Context) error {
@@ -233,6 +270,9 @@ func (w *Worker) cleanup(ctx context.Context) error {
 		if err := w.deleteOwn(ctx, s); err != nil {
 			return err
 		}
+	}
+	if err := w.sweepOrphans(ctx); err != nil {
+		return err
 	}
 	root := filepath.Join(w.cfg.ConfigDir, "subtitles")
 	entries, err := os.ReadDir(root)
