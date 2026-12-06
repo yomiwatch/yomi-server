@@ -1549,3 +1549,31 @@ func TestMigrationV22SubtitleOrphans(t *testing.T) {
 		t.Fatalf("orphans %v (only Yomi's file)", paths)
 	}
 }
+
+// Version 23: the fingerprint of a deleted Yomi file goes along to
+// subtitle_orphans.
+func TestMigrationV23Fingerprint(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "yomi.db")
+	old := openAt(t, path, 22)
+	if _, err := old.Exec(`INSERT INTO libraries(id,kind,path) VALUES(1,'movies','/m');
+		INSERT INTO items(id,kind,library_id,title) VALUES(7,'movie',1,'Alien');
+		INSERT INTO files(id,item_id,path,size,mtime) VALUES(9,7,'/m/Alien.mkv',1,1)`); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	d, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if _, err := d.Exec(`INSERT INTO subtitles(file_id,kind,path,language,written_by_yomi,fingerprint) VALUES(9,'download','/m/Alien.nl.srt','nl',1,'3:5')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`DELETE FROM files WHERE id = 9`); err != nil {
+		t.Fatal(err)
+	}
+	var fp string
+	if err := d.QueryRow(`SELECT fingerprint FROM subtitle_orphans WHERE path = '/m/Alien.nl.srt'`).Scan(&fp); err != nil || fp != "3:5" {
+		t.Fatalf("fingerprint %q %v", fp, err)
+	}
+}

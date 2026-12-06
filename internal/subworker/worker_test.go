@@ -1,6 +1,7 @@
 package subworker
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -146,6 +147,18 @@ func TestNeverOverwriteAForeignFile(t *testing.T) {
 	e.run()
 	if sum(t, foreign) != before {
 		t.Fatal("foreign file changed")
+	}
+	// The failed attempt next to the video must not leave an orphan
+	// that a sweep would remove.
+	if err := e.w.sweepOrphans(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	e.run()
+	if sum(t, foreign) != before {
+		t.Fatal("foreign file removed or changed by the sweep")
+	}
+	if n := e.orphans(); n != 0 {
+		t.Errorf("%d orphans", n)
 	}
 	s := one(t, e.subsOf(f), "download")
 	if filepath.Dir(s.Path) != filepath.Join(e.config, "subtitles", strconv.FormatInt(f, 10)) {
@@ -698,5 +711,242 @@ func TestBrokenDownloadTriesTheNext(t *testing.T) {
 	}
 	if j := e.job(f, "nl"); !slices.Contains(j.rejected, 1) {
 		t.Errorf("job %+v", j)
+	}
+}
+
+// overwrite replaces a file like another tool would: new content, new mtime.
+func overwrite(t *testing.T, path string, data []byte) [32]byte {
+	t.Helper()
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	later := time.Now().Add(time.Hour)
+	os.Chtimes(path, later, later)
+	return sum(t, path)
+}
+
+// downloaded stores a SYNC download for a new movie next to its video.
+func (e *env) downloaded(name string) (item, file int64, d subs.Subtitle) {
+	e.t.Helper()
+	item, file, _ = e.movie(name, 1, probeRef, 1)
+	id := int64(len(e.client.files) + 100)
+	e.client.byHash["h:"+name+".mkv"] = []opensubtitles.Candidate{cand(id, "nl")}
+	e.client.files[id] = srt("SYNC", 30)
+	e.run()
+	d = one(e.t, e.subsOf(file), "download")
+	if d.Path != filepath.Join(e.media, name+".nl.srt") {
+		e.t.Fatalf("stored at %s", d.Path)
+	}
+	return
+}
+
+func TestRejectLeavesAFileSomeoneElseReplaced(t *testing.T) {
+	e := newEnv(t)
+	_, f, d := e.downloaded("Dune")
+	bazarr := overwrite(t, d.Path, []byte("bazarr\n"))
+	if err := e.w.Reject(e.ctx, d.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.w.sweepOrphans(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if sum(t, d.Path) != bazarr {
+		t.Fatal("Bazarr's file removed")
+	}
+	for _, s := range e.subsOf(f) {
+		if s.ID == d.ID {
+			t.Errorf("rejected record kept: %+v", s)
+		}
+	}
+	if n := e.orphans(); n != 0 {
+		t.Errorf("%d orphans", n)
+	}
+}
+
+func TestRejectRemovesAnUnchangedFileWithoutOrphan(t *testing.T) {
+	e := newEnv(t)
+	_, _, d := e.downloaded("Dune")
+	if err := e.w.Reject(e.ctx, d.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(d.Path); !os.IsNotExist(err) {
+		t.Error("Yomi's file kept")
+	}
+	if n := e.orphans(); n != 0 {
+		t.Errorf("%d orphans", n)
+	}
+}
+
+func TestReplacedDownloadBecomesASidecar(t *testing.T) {
+	e := newEnv(t)
+	_, f, d := e.downloaded("Dune")
+	bazarr := overwrite(t, d.Path, srt("SHIFT", 30))
+	e.run()
+	l := e.subsOf(f)
+	s := one(t, l, "sidecar")
+	if s.ID != d.ID || s.WrittenByYomi || s.Status != "corrected" {
+		t.Errorf("record %+v (must be checked like a sidecar)", s)
+	}
+	one(t, l, "corrected") // the check made a copy in Yomi's folder
+	if sum(t, d.Path) != bazarr {
+		t.Fatal("Bazarr's file changed")
+	}
+}
+
+func TestSweepLeavesAReplacedFileOfADeletedVideo(t *testing.T) {
+	e := newEnv(t)
+	item, _, d := e.downloaded("Dune")
+	bazarr := overwrite(t, d.Path, []byte("bazarr\n"))
+	e.exec(`DELETE FROM items WHERE id = ?`, item)
+	if err := e.w.sweepOrphans(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if sum(t, d.Path) != bazarr {
+		t.Fatal("Bazarr's file removed")
+	}
+	if n := e.orphans(); n != 0 {
+		t.Errorf("%d orphans", n)
+	}
+}
+
+func TestChangedOwnFileIsNotReplaced(t *testing.T) {
+	e := newEnv(t)
+	_, f, d := e.downloaded("Dune")
+	bazarr := overwrite(t, d.Path, []byte("bazarr\n"))
+	ts, err := e.w.targets(e.ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := record{kind: "download", language: "nl", status: "in_sync"}
+	if _, err := e.w.storeDownload(e.ctx, ts[0], rec, srt("SYNC", 30)); err != nil {
+		t.Fatal(err)
+	}
+	if sum(t, d.Path) != bazarr {
+		t.Fatal("Bazarr's file replaced")
+	}
+	var inConfig bool
+	for _, s := range e.subsOf(f) {
+		inConfig = inConfig || filepath.Dir(s.Path) == e.w.subtitleDir(f)
+	}
+	if !inConfig {
+		t.Error("the new download did not go to Yomi's folder")
+	}
+}
+
+func TestReplacingOwnUnchangedFile(t *testing.T) {
+	e := newEnv(t)
+	_, f, d := e.downloaded("Dune")
+	ts, _ := e.w.targets(e.ctx, nil)
+	rec := record{kind: "download", language: "nl", status: "in_sync"}
+	if _, err := e.w.storeDownload(e.ctx, ts[0], rec, srt("SYNC", 31)); err != nil {
+		t.Fatal(err)
+	}
+	n := one(t, e.subsOf(f), "download")
+	if n.Path != d.Path || n.ID == d.ID {
+		t.Errorf("record %+v", n)
+	}
+	if b, _ := os.ReadFile(d.Path); string(b) != string(srt("SYNC", 31)) {
+		t.Error("not replaced")
+	}
+	if err := e.w.sweepOrphans(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(d.Path); err != nil {
+		t.Error("the sweep removed the new file")
+	}
+}
+
+func TestShutdownIsNotReported(t *testing.T) {
+	e := newEnv(t)
+	e.movie("Dune", 1, probeRef, 1)
+	ctx, cancel := context.WithCancel(e.ctx)
+	e.client.onSearch = cancel
+	e.client.searchErr = context.Canceled
+	st, _ := e.w.runAndRecord(ctx, nil)
+	if st.Stopped != "" {
+		t.Errorf("stats %+v", st)
+	}
+	if evs, _ := e.events.List(e.ctx, 10); len(evs) != 0 {
+		t.Errorf("events %+v", evs)
+	}
+}
+
+func TestAskedForItemsGoFirstDuringAFullRun(t *testing.T) {
+	e := newEnv(t)
+	e.movie("A", 1, probeRef, 3)
+	e.movie("B", 2, probeRef, 2)
+	asked, _, _ := e.movie("C", 3, probeRef, 1)
+	e.client.onSearch = func() { e.w.queue([]int64{asked}) } // while A is searched
+	e.run()
+	var hashes []string
+	for _, s := range e.client.searched() {
+		if s.hash != "" {
+			hashes = append(hashes, s.hash)
+		}
+	}
+	if want := []string{"h:A.mkv", "h:C.mkv", "h:B.mkv"}; !reflect.DeepEqual(hashes, want) {
+		t.Errorf("order %v, want %v", hashes, want)
+	}
+	if len(e.w.takePendingItems()) != 0 {
+		t.Error("still pending")
+	}
+}
+
+func TestLastDownloadOfTheQuotaStopsTheRun(t *testing.T) {
+	e := newEnv(t)
+	_, fA, _ := e.movie("A", 1, probeRef, 2)
+	e.movie("B", 2, probeRef, 1)
+	e.client.byHash["h:A.mkv"] = []opensubtitles.Candidate{cand(1, "nl")}
+	e.client.byHash["h:B.mkv"] = []opensubtitles.Candidate{cand(2, "nl")}
+	e.client.files[1] = srt("SYNC", 30)
+	e.client.files[2] = srt("SYNC", 30)
+	e.client.remaining = 1
+	st := e.run()
+	if st.Found != 1 || st.Stopped != stopQuota || len(e.client.searched()) != 1 {
+		t.Fatalf("stats %+v searches %v", st, e.client.searched())
+	}
+	one(t, e.subsOf(fA), "download")
+}
+
+func TestQuotaDayIsUTC(t *testing.T) {
+	e := newEnv(t)
+	ams, err := time.LoadLocation("Europe/Amsterdam")
+	if err != nil {
+		t.Skip(err)
+	}
+	e.w.loc = ams
+	e.now = time.Date(2026, 12, 6, 23, 30, 0, 0, time.UTC) // 00:30 on the 7th in Amsterdam
+	e.w.noteQuota(e.ctx, opensubtitles.Quota{Remaining: 5}, true)
+	if q := e.w.quota(e.ctx); q.Day != "2026-12-06" || q.Downloaded != 1 {
+		t.Errorf("%+v", q)
+	}
+	e.now = time.Date(2026, 12, 7, 0, 30, 0, 0, time.UTC)
+	if q := e.w.quota(e.ctx); q.Downloaded != 0 {
+		t.Errorf("new UTC day: %+v", q)
+	}
+}
+
+func TestSidecarCheckBacksOffWhenTheReferenceFails(t *testing.T) {
+	e := newEnv(t)
+	_, f, p := e.movie("Dune", 1, probeRef, 1)
+	e.sidecar(f, filepath.Join(filepath.Dir(p), "Dune.nl.srt"), "nl", false, srt("SYNC", 30))
+	e.extErr = errors.New("ffmpeg failed")
+	e.run()
+	if e.extracts != 1 {
+		t.Fatalf("extracts %d", e.extracts)
+	}
+	if j := e.job(f, "nl"); j == nil || j.result != "reference_failed" || j.nextTry != e.now.Add(retryLater).Unix() {
+		t.Fatalf("job %+v", j)
+	}
+	e.now = e.now.Add(12 * time.Hour)
+	e.run()
+	if e.extracts != 1 {
+		t.Error("tried again during the back-off")
+	}
+	e.extErr = nil
+	e.now = e.now.Add(13 * time.Hour)
+	e.run()
+	if s := one(t, e.subsOf(f), "sidecar"); s.Status != "in_sync" {
+		t.Errorf("after the back-off: %+v", s)
 	}
 }

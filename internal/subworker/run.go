@@ -56,6 +56,11 @@ type runState struct {
 	refs   map[int64]refResult
 	hashes map[int64]string
 	stats  Stats
+	jobs   map[jobKey]*job
+	scoped bool // asked for by the admin: back-offs do not apply
+	// quotaOut: the last download said none are left.
+	quotaOut    bool
+	refFailures map[int64]bool
 }
 
 // errStop ends a run: quota, network or login trouble.
@@ -101,6 +106,16 @@ func (w *Worker) run(ctx context.Context, scope []int64) (Stats, error) {
 	if err != nil {
 		return r.stats, err
 	}
+	fileIDs := make([]int64, len(ts))
+	for i, t := range ts {
+		fileIDs[i] = t.file.ID
+	}
+	jobs, err := w.jobs(ctx, fileIDs)
+	if err != nil {
+		return r.stats, err
+	}
+	r.jobs, r.scoped = jobs, scope != nil
+	defer r.logReferenceFailures()
 	// Sidecars first: a checked sidecar decides whether a download is needed.
 	for i := range ts {
 		if ctx.Err() != nil {
@@ -112,16 +127,25 @@ func (w *Worker) run(ctx context.Context, scope []int64) (Stats, error) {
 			}
 		}
 	}
-	fileIDs := make([]int64, len(ts))
-	for i, t := range ts {
-		fileIDs[i] = t.file.ID
-	}
-	jobs, err := w.jobs(ctx, fileIDs)
-	if err != nil {
-		return r.stats, err
-	}
 	now := w.now().Unix()
+	served := map[int64]bool{} // items an asked-for run took care of meanwhile
 	for _, t := range ts {
+		if scope == nil {
+			// The admin asked for these meanwhile: they go first.
+			if items := w.takePendingItems(); len(items) > 0 {
+				st, err := w.run(ctx, items)
+				r.stats.add(st)
+				for _, id := range items {
+					served[id] = true
+				}
+				if st.Stopped != "" || err != nil {
+					return r.stats, err
+				}
+			}
+			if served[t.itemID] {
+				continue
+			}
+		}
 		for _, lang := range langs {
 			if covered(t, lang) {
 				continue
@@ -133,12 +157,19 @@ func (w *Worker) run(ctx context.Context, scope []int64) (Stats, error) {
 			if scope == nil && j.nextTry > now {
 				continue
 			}
+			if r.quotaOut {
+				r.stats.Stopped = stopQuota
+				return r.stats, nil
+			}
 			if r.client == nil {
 				r.client = w.cfg.NewClient(key)
 			}
 			err := w.fetch(ctx, r, t, lang, j)
 			var stop errStop
 			if errors.As(err, &stop) {
+				if ctx.Err() != nil { // shutting down: not a reason to report
+					return r.stats, ctx.Err()
+				}
 				r.stats.Stopped = stop.reason
 				w.log.Info("subtitle run stopped", "reason", stop.reason, "err", stop.err)
 				return r.stats, nil
@@ -149,6 +180,35 @@ func (w *Worker) run(ctx context.Context, scope []int64) (Stats, error) {
 		}
 	}
 	return r.stats, nil
+}
+
+func (s *Stats) add(o Stats) {
+	s.Found += o.Found
+	s.NotFound += o.NotFound
+	s.Checked += o.Checked
+	s.Corrected += o.Corrected
+	s.OutOfSync += o.OutOfSync
+	if o.Stopped != "" {
+		s.Stopped = o.Stopped
+	}
+}
+
+// referenceFailed notes a file whose reference could not be extracted;
+// the first is logged, the rest are counted (logReferenceFailures).
+func (r *runState) referenceFailed(fileID int64, err error) {
+	if r.refFailures == nil {
+		r.refFailures = map[int64]bool{}
+	}
+	if len(r.refFailures) == 0 {
+		r.w.log.Warn("subtitle reference could not be extracted; tried again in a day", "file", fileID, "err", err)
+	}
+	r.refFailures[fileID] = true
+}
+
+func (r *runState) logReferenceFailures() {
+	if len(r.refFailures) > 1 {
+		r.w.log.Warn("subtitle references could not be extracted", "files", len(r.refFailures))
+	}
 }
 
 // candidates returns the next search's candidates for lang: by hash first,
@@ -206,7 +266,7 @@ func (w *Worker) fetch(ctx context.Context, r *runState, t target, lang string, 
 		return errStop{stopUnavailable, ctx.Err()}
 	}
 	if refErr != nil {
-		w.log.Warn("subtitle search: no reference this run", "file", t.file.ID, "err", refErr)
+		r.referenceFailed(t.file.ID, refErr)
 		j.result, j.lastTry, j.nextTry = "reference_failed", w.now().Unix(), w.now().Add(retryLater).Unix()
 		return w.saveJob(ctx, j)
 	}
@@ -247,6 +307,9 @@ func (w *Worker) fetch(ctx context.Context, r *runState, t target, lang string, 
 			if downloads >= maxDownloads {
 				break
 			}
+			if r.quotaOut {
+				return stop(opensubtitles.ErrQuota)
+			}
 			if seen[c.FileID] || j.isRejected(c.FileID) || candLang(c.Language) != lang {
 				continue
 			}
@@ -266,6 +329,7 @@ func (w *Worker) fetch(ctx context.Context, r *runState, t target, lang string, 
 				continue
 			}
 			w.noteQuota(ctx, q, true)
+			r.quotaOut = q.Remaining <= 0
 			text := subs.ToUTF8(data)
 			format := sniffFormat(text)
 			cues, err := parseCues(text, format)

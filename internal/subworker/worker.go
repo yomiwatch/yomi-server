@@ -236,8 +236,8 @@ func (w *Worker) drain(ctx context.Context) {
 // runAndRecord does one run and writes its event when it did something.
 func (w *Worker) runAndRecord(ctx context.Context, scope []int64) (Stats, error) {
 	st, err := w.run(ctx, scope)
-	if errors.Is(err, subsettings.ErrOff) {
-		return st, err
+	if errors.Is(err, subsettings.ErrOff) || ctx.Err() != nil {
+		return st, err // off, or shutting down: nothing to report
 	}
 	if err != nil && ctx.Err() == nil {
 		w.log.Warn("subtitle run failed", "err", err)
@@ -278,7 +278,8 @@ func (w *Worker) quota(ctx context.Context) quotaState {
 	if v, ok := w.getter(ctx)(quotaKey); ok {
 		_ = json.Unmarshal([]byte(v), &st)
 	}
-	if today := w.now().In(w.loc).Format(time.DateOnly); st.Day != today {
+	// OpenSubtitles counts downloads per UTC day.
+	if today := w.now().UTC().Format(time.DateOnly); st.Day != today {
 		st = quotaState{Day: today, Remaining: st.Remaining}
 	}
 	return st
@@ -363,6 +364,18 @@ func (w *Worker) SearchNow(ctx context.Context, itemID int64) error {
 	return nil
 }
 
+// takePendingItems takes the items the admin asked for.
+func (w *Worker) takePendingItems() []int64 {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	var out []int64
+	for id := range w.pendingItems {
+		out = append(out, id)
+	}
+	w.pendingItems = map[int64]bool{}
+	return out
+}
+
 func (w *Worker) queue(ids []int64) {
 	if len(ids) == 0 {
 		return
@@ -435,11 +448,11 @@ func (w *Worker) Reject(ctx context.Context, subtitleID int64) error {
 				return err
 			}
 		}
-		if err := w.deleteOwn(ctx, s); err != nil {
+		if err := w.deleteOwn(ctx, s.ID); err != nil {
 			return err
 		}
 	case "corrected":
-		if err := w.deleteOwn(ctx, s); err != nil {
+		if err := w.deleteOwn(ctx, s.ID); err != nil {
 			return err
 		}
 		if origin.Valid {

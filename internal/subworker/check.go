@@ -90,10 +90,25 @@ func (w *Worker) checkSidecars(ctx context.Context, r *runState, t target, langs
 			continue // gone: the next scan removes it
 		}
 		mtime := fi.ModTime().Unix()
+		j := r.jobs[jobKey{t.file.ID, s.Language}]
+		if j != nil && j.result == "reference_failed" && j.nextTry > w.now().Unix() && !r.scoped {
+			continue // backed off
+		}
 		ref, err := r.reference(ctx, t.file)
 		if err != nil {
-			w.log.Warn("subtitle check: no reference this run", "file", t.file.ID, "err", err)
-			return changed // tried again next run
+			if ctx.Err() != nil {
+				return changed
+			}
+			r.referenceFailed(t.file.ID, err)
+			if j == nil {
+				j = &job{fileID: t.file.ID, language: s.Language}
+				r.jobs[jobKey{t.file.ID, s.Language}] = j
+			}
+			j.result, j.lastTry, j.nextTry = "reference_failed", w.now().Unix(), w.now().Add(retryLater).Unix()
+			if err := w.saveJob(ctx, j); err != nil {
+				w.log.Warn("saving a subtitle job failed", "err", err)
+			}
+			continue
 		}
 		var o outcome
 		if ref == nil {
