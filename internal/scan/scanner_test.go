@@ -816,3 +816,19 @@ func TestMovieWithoutYearGroupsByFolder(t *testing.T) {
 		t.Fatalf("files per movie = %v, want [2]", got)
 	}
 }
+
+// Enrichment rewrites items.title; grouping must not depend on it.
+func TestGroupingSurvivesEnrichedTitle(t *testing.T) {
+	e := newEnv(t)
+	movies := e.library("movies", "movies")
+	e.write("movies/Big Buck Bunny (2008)/Big Buck Bunny (2008) 1080p.mkv", "a")
+	e.scan(movies)
+	if _, err := e.db.Exec(`UPDATE items SET title = 'Grote Konijn', year = 2009 WHERE kind = 'movie'`); err != nil {
+		t.Fatal(err)
+	}
+	e.write("movies/Big Buck Bunny (2008)/Big Buck Bunny (2008) 2160p HDR.mkv", "b")
+	e.scan(movies)
+	if got := e.filesPerMovie(); len(got) != 1 || got[0] != 2 {
+		t.Fatalf("files per movie = %v, want [2]", got)
+	}
+}

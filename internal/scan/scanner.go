@@ -364,11 +364,16 @@ func (s *Scanner) addFile(ctx context.Context, lib int64, libKind string, f foun
 	return tx.Commit()
 }
 
-// findMovieInDir returns the movie of the library with the same title and
-// year (NULL-safe) that already has a file in dir, or 0.
+// findMovieInDir returns the movie of the library that already has a file in
+// dir whose parsed title and year equal the new file's, or 0. It compares
+// parsed file paths, not items.title/year, which enrichment rewrites.
 func findMovieInDir(ctx context.Context, tx *sql.Tx, lib int64, pl placement, dir string) (int64, error) {
+	var root string
+	if err := tx.QueryRowContext(ctx, `SELECT path FROM libraries WHERE id = ?`, lib).Scan(&root); err != nil {
+		return 0, fmt.Errorf("find movie: %w", err)
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT i.id, f.path FROM items i JOIN files f ON f.item_id = i.id
-		WHERE i.library_id = ? AND i.kind = 'movie' AND i.title = ? AND i.year IS ? ORDER BY i.id`, lib, pl.title, nullInt(pl.year))
+		WHERE i.library_id = ? AND i.kind = 'movie' ORDER BY i.id`, lib)
 	if err != nil {
 		return 0, fmt.Errorf("find movie: %w", err)
 	}
@@ -379,7 +384,14 @@ func findMovieInDir(ctx context.Context, tx *sql.Tx, lib int64, pl placement, di
 		if err := rows.Scan(&id, &p); err != nil {
 			return 0, err
 		}
-		if filepath.Dir(p) == dir {
+		if filepath.Dir(p) != dir {
+			continue
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			continue
+		}
+		if q := ParseMoviePath(filepath.ToSlash(rel)); q.Title == pl.title && q.Year == pl.year {
 			return id, nil
 		}
 	}
