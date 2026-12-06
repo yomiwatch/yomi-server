@@ -16,7 +16,9 @@ CREATE TABLE subtitles (
     checked_mtime         INTEGER NOT NULL DEFAULT 0,
     created_at            INTEGER NOT NULL DEFAULT 0
 );
-CREATE INDEX subtitles_file_id ON subtitles(file_id);
+CREATE INDEX subtitles_file_language ON subtitles(file_id, language);
+CREATE INDEX subtitles_kind_status ON subtitles(kind, status);
+CREATE INDEX subtitles_origin_id ON subtitles(origin_id);
 
 CREATE TABLE subtitle_jobs (
     file_id     INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,

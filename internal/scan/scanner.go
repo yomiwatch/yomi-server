@@ -101,6 +101,7 @@ func (s *Scanner) clearProgress(lib int64) {
 type foundFile struct {
 	path, rel   string
 	size, mtime int64
+	sidecars    []subs.Sidecar // subtitle files next to the video, from the walk
 }
 
 type knownFile struct {
@@ -149,7 +150,7 @@ func (s *Scanner) ScanLibrary(ctx context.Context, libraryID int64) (Result, err
 		delete(known, f.path)
 		if exists && !k.problem && k.size == f.size && k.mtime == f.mtime {
 			// Sidecars can appear after the video.
-			if err := s.syncSidecars(ctx, k.id, f.path); err != nil {
+			if err := s.syncSidecars(ctx, k.id, f.sidecars); err != nil {
 				return res, err
 			}
 			s.setProgress(libraryID, Progress{Phase: PhaseProbing, Done: i + 1, Total: len(found)})
@@ -173,7 +174,7 @@ func (s *Scanner) ScanLibrary(ctx context.Context, libraryID int64) (Result, err
 		if err != nil {
 			return res, err
 		}
-		if err := s.syncSidecars(ctx, fileID, f.path); err != nil {
+		if err := s.syncSidecars(ctx, fileID, f.sidecars); err != nil {
 			return res, err
 		}
 		s.setProgress(libraryID, Progress{Phase: PhaseProbing, Done: i + 1, Total: len(found)})
@@ -199,14 +200,8 @@ func (s *Scanner) ScanLibrary(ctx context.Context, libraryID int64) (Result, err
 	return res, nil
 }
 
-// syncSidecars records the subtitle files next to a video. A folder that
-// cannot be listed is skipped (the video was just read from it, so this is a
-// race with a removal at worst); database errors are returned.
-func (s *Scanner) syncSidecars(ctx context.Context, fileID int64, videoPath string) error {
-	found, err := subs.DiscoverSidecars(videoPath)
-	if err != nil {
-		return nil
-	}
+// syncSidecars records the subtitle files the walk found next to a video.
+func (s *Scanner) syncSidecars(ctx context.Context, fileID int64, found []subs.Sidecar) error {
 	if err := s.subs.SyncSidecars(ctx, fileID, found); err != nil {
 		return fmt.Errorf("store subtitles: %w", err)
 	}
@@ -240,6 +235,9 @@ func walk(root, mediaDir string, onFile func(n int)) ([]foundFile, error) {
 		return nil, fmt.Errorf("%s is not a folder", root)
 	}
 	var out []foundFile
+	// Subtitle files per folder (paths under root), matched to videos once
+	// the walk is done: the walk reads every folder anyway.
+	subFiles := map[string][]subs.Sidecar{}
 	err = filepath.WalkDir(resolved, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -253,7 +251,11 @@ func walk(root, mediaDir string, onFile func(n int)) ([]foundFile, error) {
 		if d.IsDir() || !d.Type().IsRegular() && d.Type()&fs.ModeSymlink == 0 {
 			return nil
 		}
-		if !videoExts[strings.ToLower(filepath.Ext(p))] {
+		ext := strings.ToLower(filepath.Ext(p))
+		if !videoExts[ext] {
+			if subs.IsSubtitleExt(ext) {
+				addSubtitle(subFiles, root, resolved, boundary, p, d)
+			}
 			return nil
 		}
 		info, err := d.Info()
@@ -282,7 +284,49 @@ func walk(root, mediaDir string, onFile func(n int)) ([]foundFile, error) {
 	if err != nil {
 		return nil, fmt.Errorf("folder %s could not be read: %w", root, err)
 	}
+	for i := range out {
+		var cands []string
+		for _, c := range subFiles[filepath.Dir(out[i].path)] {
+			cands = append(cands, c.Path)
+		}
+		for _, sc := range subs.MatchSidecars(out[i].path, cands) {
+			for _, c := range subFiles[filepath.Dir(out[i].path)] {
+				if c.Path == sc.Path {
+					sc.Mtime = c.Mtime
+				}
+			}
+			out[i].sidecars = append(out[i].sidecars, sc)
+		}
+	}
 	return out, nil
+}
+
+// addSubtitle records a subtitle file found by the walk. A symlink must
+// point to a regular file inside the boundary, like a symlinked video; a
+// file that cannot be stat'ed is skipped.
+func addSubtitle(into map[string][]subs.Sidecar, root, resolved, boundary, p string, d fs.DirEntry) {
+	info, err := d.Info()
+	if err != nil {
+		return
+	}
+	if d.Type()&fs.ModeSymlink != 0 {
+		target, err := filepath.EvalSymlinks(p)
+		if err != nil || !within(boundary, target) {
+			return
+		}
+		if info, err = os.Stat(target); err != nil {
+			return
+		}
+	}
+	if !info.Mode().IsRegular() {
+		return
+	}
+	rel, err := filepath.Rel(resolved, p)
+	if err != nil {
+		return
+	}
+	out := filepath.Join(root, rel)
+	into[filepath.Dir(out)] = append(into[filepath.Dir(out)], subs.Sidecar{Path: out, Mtime: info.ModTime().Unix()})
 }
 
 func (s *Scanner) knownFiles(ctx context.Context, lib int64) (map[string]knownFile, error) {

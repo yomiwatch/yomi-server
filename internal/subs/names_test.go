@@ -35,6 +35,14 @@ func TestParseSidecar(t *testing.T) {
 		{"Aliens (1986).nl.srt", Sidecar{}, false},
 		{"Alien (1979).xx.nl.srt", Sidecar{}, false},
 		{"Alien (1979).mkv", Sidecar{}, false},
+		{"Alien (1979).pt-BR.srt", Sidecar{Path: d + "Alien (1979).pt-BR.srt", Language: "pt"}, true},
+		{"Alien (1979).en_US.forced.srt", Sidecar{Path: d + "Alien (1979).en_US.forced.srt", Language: "en", Forced: true}, true},
+		{"Alien (1979).zh-Hans.srt", Sidecar{Path: d + "Alien (1979).zh-Hans.srt", Language: "zh"}, true},
+		{"Alien (1979).en.sdh.srt", Sidecar{Path: d + "Alien (1979).en.sdh.srt", Language: "en"}, true},
+		{"Alien (1979).nl.hi.srt", Sidecar{Path: d + "Alien (1979).nl.hi.srt", Language: "nl"}, true},
+		{"Alien (1979).cc.srt", Sidecar{Path: d + "Alien (1979).cc.srt"}, true},
+		{"Alien (1979).hi.srt", Sidecar{Path: d + "Alien (1979).hi.srt", Language: "hi"}, true},
+		{"ALIEN (1979).nl.srt", Sidecar{Path: d + "ALIEN (1979).nl.srt", Language: "nl"}, true},
 	}
 	for _, c := range cases {
 		got, ok := ParseSidecar(v, d+c.cand)
