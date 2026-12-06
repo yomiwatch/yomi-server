@@ -1,14 +1,56 @@
 import { For, Show, type JSX } from "solid-js";
+import type { Item } from "@yomiwatch/sdk/api/types";
+import type { WebHome } from "../api/types";
 import { t } from "../i18n";
 import { useSession } from "../state/session";
 import { PageLoading } from "../ui/PageLoading";
 import { Banner } from "./Banner";
+import { CollectionCard } from "./CollectionCard";
 import { createLoad } from "./load";
 import { LoadError } from "./LoadError";
 import { PosterCard } from "./PosterCard";
 import { Row } from "./Row";
 import { WideCard } from "./WideCard";
 
+/** A row of poster cards, left out when it has none. */
+function PosterRow(props: { title: string; items: Item[] }): JSX.Element {
+  return (
+    <Show when={props.items.length > 0}>
+      <Row title={props.title}>
+        <For each={props.items}>
+          {(it) => (
+            <li>
+              <PosterCard item={it} />
+            </li>
+          )}
+        </For>
+      </Row>
+    </Show>
+  );
+}
+
+/** A row of wide cards (continue watching, new episodes), left out when it has none. */
+function WideRow(props: { title: string; items: Item[]; fresh?: boolean }): JSX.Element {
+  return (
+    <Show when={props.items.length > 0}>
+      <Row title={props.title} wide>
+        <For each={props.items}>
+          {(it) => (
+            <li>
+              <WideCard item={it} fresh={props.fresh} />
+            </li>
+          )}
+        </For>
+      </Row>
+    </Show>
+  );
+}
+
+/**
+ * Start: the banner, then the rows in this order: continue watching, new episodes, collections,
+ * favorites, discover, recently added; empty rows are left out. Rows an older server does not
+ * send (or sends as null) count as empty.
+ */
 export default function Home(): JSX.Element {
   const session = useSession();
   const load = createLoad(() => session.tv.home());
@@ -18,40 +60,48 @@ export default function Home(): JSX.Element {
       fallback={<LoadError error={load.error()} retry={load.retry} />}
     >
       <Show when={load.data()} fallback={<PageLoading />}>
-        {(home) => (
-          <Show
-            when={home().continueWatching.length > 0 || home().recentlyAdded.length > 0}
-            fallback={<p class="empty">{t("home.empty")}</p>}
-          >
-            <Show when={home().continueWatching[0] ?? home().recentlyAdded[0]}>
-              {(first) => <Banner item={first()} resuming={home().continueWatching.length > 0} />}
+        {(data) => {
+          const home = (): Required<WebHome> => {
+            const d = data();
+            return {
+              continueWatching: d.continueWatching ?? [],
+              newEpisodes: d.newEpisodes ?? [],
+              collections: d.collections ?? [],
+              favorites: d.favorites ?? [],
+              discover: d.discover ?? [],
+              recentlyAdded: d.recentlyAdded ?? [],
+            };
+          };
+          const anything = () => {
+            const h = home();
+            return [h.continueWatching, h.newEpisodes, h.collections, h.favorites, h.discover, h.recentlyAdded].some((r) => r.length > 0);
+          };
+          return (
+            <Show when={anything()} fallback={<p class="empty">{t("home.empty")}</p>}>
+              <Show when={home().continueWatching[0] ?? home().newEpisodes[0] ?? home().recentlyAdded[0]}>
+                {(first) => <Banner item={first()} resuming={home().continueWatching.length > 0} />}
+              </Show>
+              <div class="rows">
+                <WideRow title={t("home.continueWatching")} items={home().continueWatching} />
+                <WideRow title={t("home.newEpisodes")} items={home().newEpisodes} fresh />
+                <Show when={home().collections.length > 0}>
+                  <Row title={t("home.collections")}>
+                    <For each={home().collections}>
+                      {(c) => (
+                        <li>
+                          <CollectionCard collection={c} />
+                        </li>
+                      )}
+                    </For>
+                  </Row>
+                </Show>
+                <PosterRow title={t("home.favorites")} items={home().favorites} />
+                <PosterRow title={t("home.discover")} items={home().discover} />
+                <PosterRow title={t("home.recentlyAdded")} items={home().recentlyAdded} />
+              </div>
             </Show>
-            <div class="rows">
-              <Show when={home().continueWatching.length > 0}>
-                <Row title={t("home.continueWatching")} wide>
-                  <For each={home().continueWatching}>
-                    {(it) => (
-                      <li>
-                        <WideCard item={it} />
-                      </li>
-                    )}
-                  </For>
-                </Row>
-              </Show>
-              <Show when={home().recentlyAdded.length > 0}>
-                <Row title={t("home.recentlyAdded")}>
-                  <For each={home().recentlyAdded}>
-                    {(it) => (
-                      <li>
-                        <PosterCard item={it} />
-                      </li>
-                    )}
-                  </For>
-                </Row>
-              </Show>
-            </div>
-          </Show>
-        )}
+          );
+        }}
       </Show>
     </Show>
   );

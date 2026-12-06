@@ -105,10 +105,11 @@ Base path `/api/v1`. **Auth:** `–` none · `device` device token, user cookie 
 | `GET /server?client=tv/<version>` | device | server info and profiles ([below](#get-server)) |
 | `POST /profiles/{id}/select` `{pin}` | device | `{sessionToken}` |
 | `PUT /capabilities` | device | stores what the device can play |
-| `GET /home` | session | `{continueWatching, recentlyAdded}` |
+| `GET /home` | session | `{continueWatching, newEpisodes, collections, favorites, discover, recentlyAdded}` ([Home](#home)) |
 | `GET /items?kind=movie\|series&filter=all\|unwatched&sort=recent\|title&offset=&limit=` | session | `{total, items}` |
 | `GET /items/{id}` | session | movie, series, season or episode ([below](#items)) |
 | `GET /search?q=` | session | `{items}`, matched by title |
+| `GET /collections/{id}` | session | `{id, name, overview, images: {poster, backdrop}, items}`: a TMDB collection with the movies the profile may see, by year (unknown last) then title. `404 item_not_found` when it sees none |
 | `GET /favorites`, `PUT`/`DELETE /favorites/{id}` | session | favourites (movies and series only) |
 | `PUT /progress/{itemId}` `{positionS, durationS, sessionId?}` | session | saves progress; counts as watched from 90 %. With `sessionId` it also works as a keepalive |
 | `PUT /watched/{itemId}` `{watched: true|false}` | session | marks a movie, episode, season or series (every playable episode the profile may see, specials included) watched or not for this profile; answers 204. `true` keeps a known duration, puts the position at its end and sets watched, so the item leaves continue watching and next-episode skips it; `false` deletes the progress (not started). A hidden or unknown item is 404 `item_not_found`; a missing `watched` is 400 `invalid_json` |
@@ -149,6 +150,23 @@ Base path `/api/v1`. **Auth:** `–` none · `device` device token, user cookie 
 - A device locked to another profile gets `403 profile_locked`.
 - After a lock, the right PIN or a newly set PIN resets the counter, and every lock writes a
   `pin_locked` event. For the limits, see [Rate limits](#rate-limits).
+
+### Home
+
+Every row is an array (empty when there is nothing to show; apps hide empty rows), at most 20
+long. The apps show them in this order:
+
+| Row | Holds |
+|-----|-------|
+| `continueWatching` | movies in progress, and per series the episode to go on with (the one in progress, else the next unwatched one), most recent activity first. A series in `newEpisodes` is left out |
+| `newEpisodes` | episodes (like `continueWatching` entries): per series, the episode continue watching would offer next, when the profile has not started it and it was added after the profile's last activity in that series (the viewer was caught up); newest addition first. A series with an episode in progress, or whose viewer is behind, stays in `continueWatching` |
+| `collections` | `{id, name, images: {poster, backdrop}, count}`: TMDB collections with at least two movies the profile may see (`count`), the one with the most recently added movie first. Image URLs as for items, `""` when none |
+| `favorites` | favourite movies and series, newest favourite first |
+| `discover` | movies and series the profile has not started, a random selection per profile that changes at midnight in the server's time zone |
+| `recentlyAdded` | movies and series, newest first |
+
+Collections come from TMDB (`belongs_to_collection` of a movie) when a movie is matched; movies
+matched before this feature get theirs once, in the background after the upgrade.
 
 ### Items
 

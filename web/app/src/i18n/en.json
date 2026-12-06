@@ -118,6 +118,13 @@
   "home.seasonEpisode": "Season {season}, episode {episode}",
   "home.episodeLeft": "S{season} · E{episode} · {min} min left",
   "home.movieLeft": "Movie · {min} min left",
+  "home.newEpisodes": "New episodes",
+  "home.collections": "Collections",
+  "home.favorites": "Favorites",
+  "home.discover": "Discover",
+  "home.newEpisode": "S{season} · E{episode} · New",
+  "home.collectionCount.one": "{count} film",
+  "home.collectionCount.other": "{count} films",
   "detail.hoursMinutes": "{h} h {m} min",
   "detail.minutes": "{m} min",
   "detail.seasons.one": "{count} season",
@@ -397,5 +404,7 @@
   "shell.admin": "Admin",
   "newpw.title": "Choose a new password",
   "newpw.intro": "Your password was reset. Choose your own to continue.",
-  "newpw.current": "Temporary password"
+  "newpw.current": "Temporary password",
+  "collection.movies": "Movies",
+  "collection.notFound": "This collection isn't available"
 }

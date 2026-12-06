@@ -105,6 +105,21 @@ func (a *API) search(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
+// collection: GET /api/v1/collections/{id}, a TMDB collection with the
+// movies the profile may see (404 item_not_found when there are none).
+func (a *API) collection(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	c, err := a.catalog.Collection(r.Context(), profileID(r), id)
+	if err != nil {
+		a.catalogError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, c)
+}
+
 func (a *API) favorites(w http.ResponseWriter, r *http.Request) {
 	items, err := a.catalog.Favorites(r.Context(), profileID(r))
 	if err != nil {

@@ -12,6 +12,7 @@ import AccountLayout from "./account/AccountLayout";
 import Devices from "./account/Devices";
 import Password from "./account/Password";
 import Household from "./household/Household";
+import Collection from "./browse/Collection";
 import Detail from "./browse/Detail";
 import Favorites from "./browse/Favorites";
 import Grid from "./browse/Grid";
@@ -159,6 +160,7 @@ export function AppRouter(): JSX.Element {
         <Route path="/favorites" component={Favorites} />
         <Route path="/search" component={Search} />
         <Route path="/title/:id" component={Detail} />
+        <Route path="/collection/:id" component={Collection} />
       </Route>
       <Route path="/pair" component={PairLanding} />
       <Route path="/watch/:id" component={() => <PlayerPage />} />

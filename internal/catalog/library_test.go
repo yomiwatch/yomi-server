@@ -67,7 +67,7 @@ func TestHiddenLibraryNotInHome(t *testing.T) {
 
 func TestHiddenLibraryNotInContinueWatching(t *testing.T) {
 	f := newLibFixture(t)
-	got, err := f.c.continueWatching(t.Context(), f.pid)
+	got, err := f.c.continueWatching(t.Context(), f.pid, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

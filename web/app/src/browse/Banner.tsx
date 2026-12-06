@@ -10,7 +10,7 @@ import { hidesSpoilers, safeBackdropPath, spoilerHidden } from "./watched";
 
 const PLAY_ICON = "M7 4.5v15l12-7.5z";
 
-/** The big picture at the top of Start: continue-watching item if there is one, else the newest title. */
+/** The big picture at the top of Start: the first continue-watching item, else the first new episode, else the newest title. */
 export function Banner(props: { item: Item; resuming: boolean }): JSX.Element {
   const session = useSession();
   const item = () => props.item;
