@@ -517,3 +517,24 @@ func (c *Client) Download(ctx context.Context, fileID int64) ([]byte, Quota, err
 	}
 	return data, q, nil
 }
+
+// UserInfo reads the logged-in account's remaining downloads (GET
+// /infos/user). Without Login it fails with ErrUnauthorized.
+func (c *Client) UserInfo(ctx context.Context) (Quota, error) {
+	rp, err := c.call(ctx, http.MethodGet, "/infos/user", nil)
+	if err != nil {
+		return Quota{}, err
+	}
+	if rp.status != http.StatusOK {
+		return Quota{}, statusErr(rp.status, "/infos/user")
+	}
+	var r struct {
+		Data struct {
+			Remaining *int `json:"remaining_downloads"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(rp.body, &r) != nil || r.Data.Remaining == nil {
+		return Quota{}, errors.New("opensubtitles: bad user info response")
+	}
+	return Quota{Remaining: *r.Data.Remaining}, nil
+}

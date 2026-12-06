@@ -525,3 +525,30 @@ func TestLoginSpacing(t *testing.T) {
 		t.Fatal("logins not spaced")
 	}
 }
+
+func TestUserInfo(t *testing.T) {
+	c := newTest(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/login":
+			fmt.Fprint(w, `{"token":"T"}`)
+		case "/infos/user":
+			if r.Method != http.MethodGet || r.Header.Get("Authorization") != "Bearer T" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			fmt.Fprint(w, `{"data":{"allowed_downloads":20,"remaining_downloads":17,"level":"Sub leecher"}}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	if _, err := c.UserInfo(context.Background()); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("without login: %v", err)
+	}
+	if err := c.Login(context.Background(), "u", "p"); err != nil {
+		t.Fatal(err)
+	}
+	q, err := c.UserInfo(context.Background())
+	if err != nil || q.Remaining != 17 {
+		t.Fatalf("got %+v %v", q, err)
+	}
+}

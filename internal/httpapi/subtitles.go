@@ -262,3 +262,22 @@ func sourceSig(src string) string {
 	}
 	return fmt.Sprintf("%d:%d", fi.Size(), fi.ModTime().UnixNano())
 }
+
+// SubtitleVTT converts embedded text track index of a file to WebVTT
+// through the cache playback uses (the same files and worker limit) and
+// returns it: the subtitle worker's reference.
+func (a *API) SubtitleVTT(ctx context.Context, fileID int64, path string, index int) ([]byte, error) {
+	if index < 0 || index >= catalog.ExternalBase {
+		return nil, errors.New("not an embedded track")
+	}
+	j := a.startSubtitle(fileID, index, path, index)
+	select {
+	case <-j.done:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if j.err != nil {
+		return nil, j.err
+	}
+	return os.ReadFile(a.subs.path(fileID, index))
+}
