@@ -903,6 +903,8 @@
   "sub.source.sidecar": "separate file",
   "sub.source.download": "downloaded",
   "sub.source.corrected": "corrected",
+  "sub.location.dataReadOnly": "in the data folder (the media folder is read-only)",
+  "sub.location.dataTaken": "in the data folder (a file next to the video has the name)",
   "sub.status.unchecked": "not checked",
   "sub.status.in_sync": "synced",
   "sub.status.corrected": "replaced by a corrected copy",

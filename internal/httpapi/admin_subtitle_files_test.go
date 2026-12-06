@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"encoding/json"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 
@@ -18,6 +19,7 @@ type subFileResp struct {
 	Status     string          `json:"status"`
 	Correction json.RawMessage `json:"correction"`
 	Score      *float64        `json:"score"`
+	Location   string          `json:"location"`
 }
 
 func (e *env) addSubRow(fileID int64, kind, lang, status, corr string) int64 {
@@ -249,6 +251,30 @@ func TestNoSubsSkipsUnreadFiles(t *testing.T) {
 	e.mustExec(`UPDATE files SET sub_langs = NULL`)
 	if r := e.browse("kind=movie"); r.Counts.NoSubs != 0 {
 		t.Fatalf("noSubs = %d", r.Counts.NoSubs)
+	}
+}
+
+// Where a subtitle file is: next to the video, or in Yomi's data folder.
+func TestDetailSubtitleLocation(t *testing.T) {
+	e := newEnv(t)
+	e.subsOn()
+	id, fid := e.movie("Film", probeH264, "")
+	var video string
+	if err := e.db.QueryRow(`SELECT path FROM files WHERE id = ?`, fid).Scan(&video); err != nil {
+		t.Fatal(err)
+	}
+	e.mustExec(`INSERT INTO subtitles(file_id, kind, path, language, status) VALUES(?, 'download', ?, 'nl', 'in_sync'),
+		(?, 'download', '/config/subtitles/1/en.srt', 'en', 'in_sync')`, fid, filepath.Join(filepath.Dir(video), "Film.nl.srt"), fid)
+	w := e.adminDo("GET", "/items/"+itoa(id), nil)
+	wantStatus(t, w, 200)
+	d := decodeBody[struct {
+		Files []struct {
+			SubtitleFiles []subFileResp `json:"subtitleFiles"`
+		} `json:"files"`
+	}](t, w)
+	l := d.Files[0].SubtitleFiles
+	if len(l) != 2 || l[0].Location != "media" || l[1].Location != "data" {
+		t.Fatalf("subtitleFiles = %+v", l)
 	}
 }
 

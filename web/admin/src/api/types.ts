@@ -631,6 +631,8 @@ export interface SubtitleFile {
   /** {ratio, offsetMs, segments, dropped, …} of a sync; null when none. */
   correction: SubtitleCorrection | null;
   score: number | null;
+  /** "media": next to the video; "data": in Yomi's data folder (the media folder is read-only, or the name next to the video is taken). */
+  location?: "media" | "data";
 }
 
 export interface SubtitleCorrection {

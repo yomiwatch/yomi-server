@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -32,6 +33,9 @@ type adminSubtitleJSON struct {
 	Status     string          `json:"status"` // unchecked | in_sync | corrected | rejected | out_of_sync
 	Correction json.RawMessage `json:"correction"`
 	Score      *float64        `json:"score"`
+	// Location: "media" (next to the video) or "data" (Yomi's data folder:
+	// the media folder is read-only, or the name next to the video is taken).
+	Location string `json:"location"`
 }
 
 // adminSubtitleJobJSON is the outcome of the last search for a file and
@@ -64,18 +68,23 @@ func (a *API) loadFileSubs(ctx context.Context, fileIDs []int64) (map[int64]*fil
 		for j, id := range chunk {
 			args[j] = id
 		}
-		rows, err := a.rd.QueryContext(ctx, `SELECT file_id, id, language, forced, kind, status, correction, score
-			FROM subtitles WHERE file_id IN (`+placeholders(len(chunk))+`) ORDER BY id`, args...)
+		rows, err := a.rd.QueryContext(ctx, `SELECT s.file_id, s.id, s.language, s.forced, s.kind, s.status, s.correction, s.score,
+			s.path, f.path FROM subtitles s JOIN files f ON f.id = s.file_id
+			WHERE s.file_id IN (`+placeholders(len(chunk))+`) ORDER BY s.id`, args...)
 		if err != nil {
 			return nil, err
 		}
 		for rows.Next() {
 			var fid int64
 			var s adminSubtitleJSON
-			var corr string
-			if err := rows.Scan(&fid, &s.ID, &s.Language, &s.Forced, &s.Kind, &s.Status, &corr, &s.Score); err != nil {
+			var corr, path, video string
+			if err := rows.Scan(&fid, &s.ID, &s.Language, &s.Forced, &s.Kind, &s.Status, &corr, &s.Score, &path, &video); err != nil {
 				rows.Close()
 				return nil, err
+			}
+			s.Location = "data"
+			if s.Kind == "sidecar" || filepath.Dir(path) == filepath.Dir(video) { // a sidecar may be in a Subs folder
+				s.Location = "media"
 			}
 			s.Correction = json.RawMessage("null")
 			var obj map[string]json.RawMessage // only a JSON object counts
