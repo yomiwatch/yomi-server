@@ -224,9 +224,6 @@ function ProfileMenu(props: { name: string; color: string }): JSX.Element {
               <A href="/account/household">{t("shell.household")}</A>
             </li>
           </Show>
-          <li>
-            <A href="/account/password">{t("shell.password")}</A>
-          </li>
           <Show when={session.me()?.user.isAdmin}>
             <li>
               <a href="/admin/">{t("shell.admin")}</a>
