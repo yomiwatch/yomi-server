@@ -152,15 +152,24 @@ func (w *Worker) applyCheck(ctx context.Context, t target, s subs.Subtitle, o ou
 	if o.kind != unchecked {
 		score = &o.score
 	}
+	var copyID int64
 	if o.kind == corrected {
 		r := record{fileID: t.file.ID, kind: "corrected", language: s.Language, originID: s.ID, status: "in_sync",
 			correction: o.correction, score: score, checked: mtime,
 			path: filepath.Join(w.subtitleDir(t.file.ID), fmt.Sprintf("%s.corrected-%d.srt", s.Language, s.ID))}
-		if _, err := w.storeOwn(ctx, r, srtBytes(o.cues)); err != nil {
+		var err error
+		if copyID, err = w.storeOwn(ctx, r, srtBytes(o.cues)); err != nil {
 			return err // the sidecar stays unchecked: tried again next run
 		}
 	}
-	_, err := w.db.ExecContext(ctx, `UPDATE subtitles SET status = ?, correction = ?, score = ?, checked_mtime = ? WHERE id = ?`,
-		status, o.correction, score, mtime, s.ID)
-	return err
+	// Only while it is still unchecked: a Reject meanwhile wins.
+	res, err := w.db.ExecContext(ctx, `UPDATE subtitles SET status = ?, correction = ?, score = ?, checked_mtime = ?
+		WHERE id = ? AND status = 'unchecked'`, status, o.correction, score, mtime, s.ID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 && copyID != 0 {
+		return w.deleteOwn(ctx, copyID)
+	}
+	return nil
 }

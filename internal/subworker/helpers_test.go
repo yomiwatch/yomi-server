@@ -55,14 +55,20 @@ func srt(mark string, n int) []byte {
 // fakeSyncer judges a subtitle by the mark of its first cue: SYNC in
 // sync, SHIFT corrected (+1 s), WRONG no match, SPARSE unchecked.
 type fakeSyncer struct {
-	mu    sync.Mutex
-	calls int
+	mu     sync.Mutex
+	calls  int
+	onSync func() // once, before judging
 }
 
 func (f *fakeSyncer) sync(ref, sub []cue) outcome {
 	f.mu.Lock()
 	f.calls++
+	hook := f.onSync
+	f.onSync = nil
 	f.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	mark := ""
 	if len(sub) > 0 {
 		mark, _, _ = strings.Cut(sub[0].Text, " ")

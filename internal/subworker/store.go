@@ -331,8 +331,16 @@ func (w *Worker) sweepOrphans(ctx context.Context) error {
 	return nil
 }
 
+// inOwnFolder reports whether path lies in Yomi's subtitle folder
+// (<ConfigDir>/subtitles), where only Yomi writes.
+func (w *Worker) inOwnFolder(path string) bool {
+	rel, err := filepath.Rel(filepath.Join(w.cfg.ConfigDir, "subtitles"), path)
+	return err == nil && rel != "." && !strings.HasPrefix(rel, "..")
+}
+
 // verifyOwn looks at every file Yomi wrote: one that someone else replaced
-// is no longer Yomi's. A download becomes a sidecar that still has to be
+// is no longer Yomi's, except in Yomi's own folder, where a changed file
+// only gets its fingerprint refreshed. A download becomes a sidecar that still has to be
 // checked; a corrected copy is forgotten (left on disk).
 func (w *Worker) verifyOwn(ctx context.Context) error {
 	l, err := w.ownedBy(ctx, `written_by_yomi = ?`, 1)
@@ -349,6 +357,13 @@ func (w *Worker) verifyOwn(ctx context.Context) error {
 		}
 		if cur == "" { // gone: nothing to offer
 			if err := w.inTx(ctx, func(tx *sql.Tx) error { return forgetTx(ctx, tx, o.id) }); err != nil {
+				return err
+			}
+			continue
+		}
+		if w.inOwnFolder(o.path) {
+			// Nobody else writes there: still Yomi's (a restore, a touch).
+			if _, err := w.db.ExecContext(ctx, `UPDATE subtitles SET fingerprint = ? WHERE id = ?`, cur, o.id); err != nil {
 				return err
 			}
 			continue

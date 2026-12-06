@@ -956,3 +956,54 @@ func TestSidecarCheckBacksOffWhenTheReferenceFails(t *testing.T) {
 		t.Errorf("after the back-off: %+v", s)
 	}
 }
+
+// A sidecar the admin rejects while the run checks it stays rejected, and
+// the copy made for it goes.
+func TestRejectDuringTheCheckWins(t *testing.T) {
+	e := newEnv(t)
+	_, f, p := e.movie("Dune", 1, probeRef, 1)
+	e.sidecar(f, filepath.Join(filepath.Dir(p), "Dune.nl.srt"), "nl", false, srt("SHIFT", 30))
+	id := one(t, e.subsOf(f), "sidecar").ID
+	e.syncer.onSync = func() { e.exec(`UPDATE subtitles SET status = 'rejected' WHERE id = ?`, id) }
+	e.run()
+	l := e.subsOf(f)
+	if s := one(t, l, "sidecar"); s.Status != "rejected" {
+		t.Errorf("sidecar %+v", s)
+	}
+	if slices.ContainsFunc(l, func(s subs.Subtitle) bool { return s.Kind == "corrected" }) {
+		t.Errorf("copy kept: %+v", l)
+	}
+	if entries, _ := os.ReadDir(e.w.subtitleDir(f)); len(entries) != 0 {
+		t.Errorf("copy file kept: %v", entries)
+	}
+}
+
+// A file in Yomi's own folder is Yomi's whatever happened to it (a backup
+// restore, a touch): its fingerprint is refreshed, it is not demoted.
+func TestOwnFolderFileStaysYomis(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores permissions")
+	}
+	e := newEnv(t)
+	_, f, _ := e.movie("Dune", 1, probeRef, 1)
+	e.client.byHash["h:Dune.mkv"] = []opensubtitles.Candidate{cand(12, "nl")}
+	e.client.files[12] = srt("SYNC", 30)
+	os.Chmod(e.media, 0o555)
+	t.Cleanup(func() { os.Chmod(e.media, 0o755) })
+	e.run()
+	d := one(t, e.subsOf(f), "download")
+	overwrite(t, d.Path, srt("SYNC", 30))
+	if err := e.w.verifyOwn(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	n := one(t, e.subsOf(f), "download")
+	if n.ID != d.ID || !n.WrittenByYomi || n.Status != "in_sync" {
+		t.Fatalf("record %+v", n)
+	}
+	if err := e.w.Reject(e.ctx, n.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(d.Path); !os.IsNotExist(err) {
+		t.Error("Yomi's own file kept after a reject")
+	}
+}
