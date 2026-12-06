@@ -1,6 +1,7 @@
 // "Audio & subtitles" on the title page: the panel of its button. On a wide screen a panel fixed
 // next to the button, below it or above it (where it fits), as high as the room there and
-// scrolling inside, audio and subtitles side by side. On a phone a bottom sheet (Dialog).
+// scrolling inside, audio and subtitles side by side; it flips upward only when the room below is
+// small, and never over the page header. On a phone a bottom sheet (Dialog).
 // Keyboard: focus starts on the chosen track, Escape and the close button close and return to the
 // button, Tab out of the panel closes it. The player has its own menu (TrackMenu); the labels are
 // shared.
@@ -23,19 +24,25 @@ export interface Placement {
   maxHeight: number;
 }
 
+/** Below this much room under the button the panel may flip upward (if it doesn't fit below). */
+const ENOUGH_BELOW = 240;
+
 /**
- * Where the panel goes: below the button when it fits there or when there is no more room above;
- * else above it. Its height is limited to the room on that side (it scrolls inside), and it is
- * moved left as far as needed to stay inside the viewport.
+ * Where the panel goes: below the button, unless the room there is under ENOUGH_BELOW and too
+ * small for the panel while there is more room above; then above it, but never higher than
+ * `headerBottom` (the page header's bottom edge in the viewport, 0 when it is out of view). Its
+ * height is limited to the room on the chosen side (it scrolls inside), and it is moved left as
+ * far as needed to stay inside the viewport.
  */
 export function placePanel(
   button: { top: number; bottom: number; left: number },
   panel: { width: number; height: number },
   view: { width: number; height: number },
+  headerBottom = 0,
 ): Placement {
   const below = view.height - button.bottom - GAP - MARGIN;
-  const above = button.top - GAP - MARGIN;
-  const up = panel.height > below && above > below;
+  const above = button.top - GAP - Math.max(MARGIN, headerBottom);
+  const up = below < Math.min(panel.height, ENOUGH_BELOW) && above > below;
   const width = Math.min(panel.width, view.width - 2 * MARGIN);
   const left = Math.max(MARGIN, Math.min(button.left, view.width - MARGIN - width));
   return up
@@ -87,7 +94,9 @@ function Popover(props: TracksPanelProps): JSX.Element {
   function place() {
     // The natural height: the panel's own height with the lists at full length.
     const natural = pop.offsetHeight + (lists ? lists.scrollHeight - lists.clientHeight : 0);
-    const p = placePanel(props.anchor.getBoundingClientRect(), { width: pop.offsetWidth, height: natural }, { width: window.innerWidth, height: window.innerHeight });
+    const header = Math.max(0, document.querySelector(".shell-top")?.getBoundingClientRect().bottom ?? 0);
+    const view = { width: window.innerWidth, height: window.innerHeight };
+    const p = placePanel(props.anchor.getBoundingClientRect(), { width: pop.offsetWidth, height: natural }, view, header);
     // CSSOM custom properties, not a style attribute: allowed by the CSP (style-src 'self').
     pop.style.setProperty("--tracks-top", p.top === null ? "auto" : `${p.top}px`);
     pop.style.setProperty("--tracks-bottom", p.bottom === null ? "auto" : `${p.bottom}px`);
@@ -103,12 +112,16 @@ function Popover(props: TracksPanelProps): JSX.Element {
       const target = e.target as Node;
       if (!pop.contains(target) && !props.anchor.contains(target)) props.onClose(false);
     };
+    // Scrolling the lists inside the panel doesn't move it.
+    const scrolled = (e: Event) => {
+      if (!(e.target instanceof Node && pop.contains(e.target))) place();
+    };
     window.addEventListener("resize", place);
-    window.addEventListener("scroll", place, { capture: true, passive: true });
+    window.addEventListener("scroll", scrolled, { capture: true, passive: true });
     document.addEventListener("pointerdown", outside);
     onCleanup(() => {
       window.removeEventListener("resize", place);
-      window.removeEventListener("scroll", place, { capture: true });
+      window.removeEventListener("scroll", scrolled, { capture: true });
       document.removeEventListener("pointerdown", outside);
     });
   });

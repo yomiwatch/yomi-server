@@ -32,8 +32,9 @@ export function WideCard(props: { item: Item }): JSX.Element {
   const name = () => (isEpisode() ? `${displayTitle(item())}, ${line1()}` : line1());
   const label = () => `${name()}, ${line2()}`;
   const [changed, setChanged] = createSignal<boolean>();
+  const [menuOpen, setMenuOpen] = createSignal(false);
   return (
-    <div class="tile">
+    <div class="tile" classList={{ "tile-menu-open": menuOpen() }}>
       <A class="wide" href={playHref(item(), resumeAt(item().progress))} aria-label={label()}>
         <span class="wide-image">
           <Show when={backdrop()}>{(s) => <img src={s()} alt="" loading="lazy" decoding="async" />}</Show>
@@ -54,7 +55,7 @@ export function WideCard(props: { item: Item }): JSX.Element {
           <span class="wide-line2">{line2()}</span>
         </span>
       </A>
-      <CardMenu item={item()} title={name()} watched={changed() ?? isWatched(item())} onChanged={setChanged} />
+      <CardMenu item={item()} title={name()} watched={changed() ?? isWatched(item())} onChanged={setChanged} onOpenChange={setMenuOpen} />
     </div>
   );
 }

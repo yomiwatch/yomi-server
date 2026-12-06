@@ -20,8 +20,9 @@ describe("card hover styles", () => {
   });
 
   it("keep the card's look while its menu is open", () => {
-    expect(browse).toMatch(/\.tile:has\(> \.card-menu\.open\) \.poster-image/);
-    expect(browse).toMatch(/\.tile:has\(> \.card-menu\.open\) \.wide-image/);
+    expect(browse).toMatch(/\.tile\.tile-menu-open \.poster-image/);
+    expect(browse).toMatch(/\.tile\.tile-menu-open \.wide-image/);
+    expect(browse).toMatch(/\.tile\.tile-menu-open \.wide-play/);
   });
 });
 

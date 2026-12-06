@@ -13,29 +13,42 @@ afterEach(() => {
 
 describe("placePanel", () => {
   const view = { width: 1280, height: 800 };
+  const header = 84;
   const button = (top: number, left = 100) => ({ top, bottom: top + 44, left, right: left + 180 });
 
   it("opens below the button when the panel fits there", () => {
-    expect(placePanel(button(200), { width: 560, height: 300 }, view)).toEqual({ up: false, top: 252, bottom: null, left: 100, maxHeight: 536 });
+    expect(placePanel(button(200), { width: 560, height: 300 }, view, header)).toEqual({ up: false, top: 252, bottom: null, left: 100, maxHeight: 536 });
   });
 
-  it("opens upward when there is no room below and more room above", () => {
-    expect(placePanel(button(600), { width: 560, height: 300 }, view)).toEqual({ up: true, top: null, bottom: 208, left: 100, maxHeight: 580 });
+  it("prefers below with reasonable room (260px), scrolling inside, even when the panel is taller", () => {
+    // bottom 520: 800 - 520 - 8 - 12 = 260 below, far more above.
+    expect(placePanel(button(476), { width: 560, height: 452 }, view, header)).toEqual({ up: false, top: 528, bottom: null, left: 100, maxHeight: 260 });
   });
 
-  it("stays below when above has even less room, and scrolls inside", () => {
-    const p = placePanel(button(300), { width: 560, height: 900 }, view);
+  it("flips upward only when below is under the threshold and above is larger", () => {
+    // 800 - 644 - 20 = 136 below; above down to the header: 600 - 8 - 84 = 508.
+    expect(placePanel(button(600), { width: 560, height: 300 }, view, header)).toEqual({ up: true, top: null, bottom: 208, left: 100, maxHeight: 508 });
+    // 220 below is under 240 but the small panel fits: stays below.
+    expect(placePanel(button(516), { width: 560, height: 200 }, view, header).up).toBe(false);
+  });
+
+  it("never reaches above the header when opening upward", () => {
+    const p = placePanel(button(600), { width: 560, height: 2000 }, view, header);
+    expect(p.up).toBe(true);
+    expect(view.height - p.bottom! - p.maxHeight).toBeGreaterThanOrEqual(header);
+    // Without a header in view the viewport margin is kept.
+    expect(placePanel(button(600), { width: 560, height: 2000 }, view, 0).maxHeight).toBe(580);
+  });
+
+  it("stays below when above has less room", () => {
+    const p = placePanel(button(240), { width: 560, height: 900 }, view, header);
     expect(p.up).toBe(false);
-    expect(p.maxHeight).toBe(436);
-  });
-
-  it("limits the height to the room on the chosen side", () => {
-    expect(placePanel(button(600), { width: 560, height: 2000 }, view).maxHeight).toBe(580);
+    expect(p.maxHeight).toBe(496);
   });
 
   it("keeps the panel inside the viewport horizontally", () => {
-    expect(placePanel(button(200, 1100), { width: 560, height: 300 }, view).left).toBe(1280 - 12 - 560);
-    expect(placePanel(button(200, 1100), { width: 2000, height: 300 }, view).left).toBe(12);
+    expect(placePanel(button(200, 1100), { width: 560, height: 300 }, view, header).left).toBe(1280 - 12 - 560);
+    expect(placePanel(button(200, 1100), { width: 2000, height: 300 }, view, header).left).toBe(12);
   });
 });
 
@@ -76,6 +89,16 @@ describe("audio & subtitles on the title page", () => {
     expect(within(panel).getByRole("button", { name: /Dutch 5\.1/, pressed: true })).toBeTruthy();
     expect(within(subs).getByRole("button", { name: "Dutch", pressed: true })).toBeTruthy();
     expect(within(subs).getByRole("button", { name: "Off", pressed: false })).toBeTruthy();
+  });
+
+  it("scrolling inside the panel does not place it again; scrolling the page does", async () => {
+    const { panel } = await open();
+    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
+    panel.querySelector(".tracks-lists")!.dispatchEvent(new Event("scroll"));
+    expect(rect).not.toHaveBeenCalled();
+    document.dispatchEvent(new Event("scroll"));
+    expect(rect).toHaveBeenCalled();
+    rect.mockRestore();
   });
 
   it("Escape closes it and returns the focus to the button", async () => {
