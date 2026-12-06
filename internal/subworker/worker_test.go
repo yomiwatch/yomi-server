@@ -1265,3 +1265,27 @@ func TestRunTimeBudget(t *testing.T) {
 		t.Errorf("searches %+v", s)
 	}
 }
+
+// A run time missed while Yomi was down is caught up once at start.
+func TestMissedRunIsCaughtUp(t *testing.T) {
+	e := newEnv(t) // run times 03:00 and 15:00 (UTC)
+	at := func(d, h, m int) time.Time { return time.Date(2026, 12, d, h, m, 0, 0, time.UTC) }
+	e.now = at(6, 16, 0)
+	if e.w.missedRun(e.ctx) {
+		t.Error("caught up without a previous run")
+	}
+	e.now = at(6, 15, 30)
+	e.run() // a full run records its time
+	e.now = at(7, 2, 0)
+	if e.w.missedRun(e.ctx) {
+		t.Error("nothing was missed")
+	}
+	e.now = at(7, 16, 0) // 03:00 and 15:00 on the 7th were missed: one run
+	if !e.w.missedRun(e.ctx) {
+		t.Error("missed run not caught up")
+	}
+	e.now = at(20, 16, 0) // down for two weeks: still one run
+	if !e.w.missedRun(e.ctx) {
+		t.Error("missed run not caught up after a long break")
+	}
+}

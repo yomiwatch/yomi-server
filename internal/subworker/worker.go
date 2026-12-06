@@ -11,6 +11,7 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 
@@ -133,6 +134,12 @@ func (w *Worker) Run(ctx context.Context) {
 	t := time.NewTicker(tick)
 	defer t.Stop()
 	prev := w.now()
+	if w.missedRun(ctx) { // Yomi was down at a run time: one run now
+		w.mu.Lock()
+		w.pendingAll = true
+		w.mu.Unlock()
+		w.nudge()
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -192,6 +199,38 @@ func (w *Worker) due(times []string, prev, now time.Time) bool {
 	return false
 }
 
+// lastRunKey keeps when the last full run started (Unix seconds).
+const lastRunKey = "subtitle_last_run"
+
+// missedRun reports whether the last run time before now came after the
+// last full run (Yomi was down then). Without a recorded run nothing was
+// missed.
+func (w *Worker) missedRun(ctx context.Context) bool {
+	v, ok := w.getter(ctx)(lastRunKey)
+	if !ok {
+		return false
+	}
+	last, err := strconv.ParseInt(v, 10, 64)
+	if err != nil {
+		return false
+	}
+	now := w.now()
+	var prev time.Time
+	for _, o := range w.occurrences(w.times(ctx), now.AddDate(0, 0, -1), now) {
+		if !o.After(now) {
+			prev = o
+		}
+	}
+	return !prev.IsZero() && prev.Unix() > last
+}
+
+func (w *Worker) noteFullRun(ctx context.Context, at time.Time) {
+	if _, err := w.db.ExecContext(context.WithoutCancel(ctx), `INSERT INTO settings(key, value) VALUES(?, ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, lastRunKey, strconv.FormatInt(at.Unix(), 10)); err != nil {
+		w.log.Warn("storing the subtitle run time failed", "err", err)
+	}
+}
+
 // nextRun is the first run time after now.
 func (w *Worker) nextRun(times []string, now time.Time) time.Time {
 	for _, o := range w.occurrences(times, now, now.AddDate(0, 0, 1)) {
@@ -238,9 +277,13 @@ func (w *Worker) drain(ctx context.Context) {
 
 // runAndRecord does one run and writes its event when it did something.
 func (w *Worker) runAndRecord(ctx context.Context, scope []int64) (Stats, error) {
+	started := w.now()
 	st, err := w.run(ctx, scope)
 	if errors.Is(err, subsettings.ErrOff) || ctx.Err() != nil {
 		return st, err // off, or shutting down: nothing to report
+	}
+	if scope == nil {
+		w.noteFullRun(ctx, started)
 	}
 	if err != nil && ctx.Err() == nil {
 		w.log.Warn("subtitle run failed", "err", err)
