@@ -291,9 +291,16 @@ func (m *Matcher) applyDetails(ctx context.Context, id int64, kind string, tmdbI
 	if err != nil {
 		return err
 	}
+	var coll sql.NullInt64
+	if kind == "movie" {
+		if coll, err = m.ensureCollection(ctx, d.Collection); err != nil {
+			return err
+		}
+	}
 	return m.save(ctx, id, meta{
 		title: d.Title, overview: d.Overview, year: d.Year, tmdbID: d.ID,
 		rating: rating, setRating: true,
+		collection: coll, setCollection: kind == "movie",
 		images: map[string]string{
 			"poster":   m.c.ImageURL(sizePoster, d.PosterPath),
 			"backdrop": m.c.ImageURL(sizeBackdrop, d.BackdropPath),
@@ -480,6 +487,9 @@ type meta struct {
 
 	rating    *int // TMDB age rating (nil = unknown); stored only with setRating
 	setRating bool // movies and series; seasons and episodes keep NULL (they inherit)
+
+	collection    sql.NullInt64 // collections.id (NULL = none); stored only with setCollection
+	setCollection bool          // movies
 }
 
 var imageColumns = map[string]bool{"poster": true, "backdrop": true, "logo": true, "still": true}
@@ -535,6 +545,10 @@ func (m *Matcher) save(ctx context.Context, id int64, md meta) error {
 	if md.setRating {
 		q += ", rating = ?"
 		args = append(args, nullRating(md.rating))
+	}
+	if md.setCollection {
+		q += ", collection_id = ?"
+		args = append(args, md.collection)
 	}
 	for _, col := range imageColumnList {
 		if g, ok := got[col]; ok {

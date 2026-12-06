@@ -72,8 +72,8 @@ func (w *VariantWorker) Run(ctx context.Context, delay time.Duration) {
 	}
 }
 
-// Sweep resizes the images of all items whose versions are missing and
-// returns how many images it did.
+// Sweep resizes the images of all items and collections whose versions are
+// missing and returns how many images it did.
 func (w *VariantWorker) Sweep(ctx context.Context) int {
 	if w.img.Resizer == nil {
 		return 0
@@ -89,17 +89,44 @@ func (w *VariantWorker) Sweep(ctx context.Context) int {
 		w.webpOK = true
 	}
 	made := 0
+	for _, src := range imageSources {
+		n, done := w.sweep(ctx, src)
+		made += n
+		if done {
+			return made
+		}
+	}
+	return made
+}
+
+// imageSource is a table with images: the query for a batch after an id
+// (one ? for the id, one for the limit; columns id, poster, backdrop,
+// logo, still) and what its ids are called in the log.
+type imageSource struct{ query, label string }
+
+var imageSources = []imageSource{
+	{`SELECT id, poster, backdrop, logo, still FROM items
+		WHERE id > ? AND (poster != '' OR backdrop != '' OR logo != '' OR still != '')
+		ORDER BY id LIMIT ?`, "item"},
+	{`SELECT id, poster, backdrop, '', '' FROM collections
+		WHERE id > ? AND (poster != '' OR backdrop != '')
+		ORDER BY id LIMIT ?`, "collection"},
+}
+
+// sweep resizes the missing versions of the images of src; stop is true
+// when the sweep must end (ctx done or a lookup failed).
+func (w *VariantWorker) sweep(ctx context.Context, src imageSource) (made int, stop bool) {
 	var after int64
 	for {
-		ids, imgs, err := w.batch(ctx, after)
+		ids, imgs, err := w.batch(ctx, src.query, after)
 		if err != nil {
 			if ctx.Err() == nil {
 				w.log.Warn("looking up images to resize failed", "err", err)
 			}
-			return made
+			return made, true
 		}
 		if len(ids) == 0 {
-			return made
+			return made, false
 		}
 		for i, row := range imgs {
 			for _, kind := range []string{"poster", "backdrop", "logo", "still"} {
@@ -112,21 +139,21 @@ func (w *VariantWorker) Sweep(ctx context.Context) int {
 				}
 				if err := w.img.MakeVariants(ctx, key, kind); err != nil {
 					if ctx.Err() != nil {
-						return made
+						return made, true
 					}
 					if errors.Is(err, images.ErrRemoved) {
 						continue // replaced meanwhile; its successor gets a turn
 					}
 					w.failed[key] = true
 					w.log.Warn("resizing image failed; the original is served instead",
-						"item", ids[i], "kind", kind, "key", key, "err", err)
+						src.label, ids[i], "kind", kind, "key", key, "err", err)
 				} else {
 					made++
 				}
 				if w.pause > 0 {
 					select {
 					case <-ctx.Done():
-						return made
+						return made, true
 					case <-time.After(w.pause):
 					}
 				}
@@ -136,12 +163,10 @@ func (w *VariantWorker) Sweep(ctx context.Context) int {
 	}
 }
 
-// batch returns the next items after id with images: their ids and per
-// item a map of kind → key.
-func (w *VariantWorker) batch(ctx context.Context, after int64) ([]int64, []map[string]string, error) {
-	rows, err := w.db.QueryContext(ctx, `SELECT id, poster, backdrop, logo, still FROM items
-		WHERE id > ? AND (poster != '' OR backdrop != '' OR logo != '' OR still != '')
-		ORDER BY id LIMIT ?`, after, variantBatch)
+// batch returns the next rows of query after id: their ids and per row a
+// map of kind → key.
+func (w *VariantWorker) batch(ctx context.Context, query string, after int64) ([]int64, []map[string]string, error) {
+	rows, err := w.db.QueryContext(ctx, query, after, variantBatch)
 	if err != nil {
 		return nil, nil, fmt.Errorf("look up images: %w", err)
 	}

@@ -166,7 +166,7 @@ long. The apps show them in this order:
 | `recentlyAdded` | movies and series, newest first |
 
 Collections come from TMDB (`belongs_to_collection` of a movie) when a movie is matched; movies
-matched before version 20 of the database get theirs once after the upgrade.
+matched before this feature get theirs once, in the background after the upgrade.
 
 ### Items
 

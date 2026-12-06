@@ -362,3 +362,23 @@ func TestTooLargeImageKeepsExistingOnSameTitle(t *testing.T) {
 		t.Fatalf("logo of another title kept: %q", got)
 	}
 }
+
+// Collection posters and backdrops get their versions too.
+func TestVariantSweepCollections(t *testing.T) {
+	e := newMenv(t)
+	e.store.Resizer = &countingResizer{}
+	poster, backdrop := e.storedImage("cp", ".jpg"), e.storedImage("cbb", ".jpg")
+	if _, err := e.db.Exec(`INSERT INTO collections(tmdb_id, name, poster, backdrop) VALUES(1, 'C', ?, ?)`, poster, backdrop); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := newWorker(e)
+	if n := w.Sweep(context.Background()); n != 2 {
+		t.Fatalf("sweep made %d, want 2 images", n)
+	}
+	if got := fmt.Sprint(e.variants(poster)); got != "[w248.webp]" {
+		t.Errorf("poster variants = %s", got)
+	}
+	if got := fmt.Sprint(e.variants(backdrop)); got != "[w1920.webp w960.webp]" {
+		t.Errorf("backdrop variants = %s", got)
+	}
+}
