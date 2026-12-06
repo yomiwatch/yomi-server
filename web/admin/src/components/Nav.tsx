@@ -8,7 +8,7 @@ import Icon, { type IconName } from "./Icon";
 import { webAccount } from "../webApp";
 import logoUrl from "../brand/yomi-logo.svg";
 
-export type NavKey = "overview" | "libraries" | "profiles" | "users" | "devices" | "settings";
+export type NavKey = "overview" | "movies" | "series" | "libraries" | "profiles" | "users" | "devices" | "settings";
 
 export interface NavItem {
   key: NavKey;
@@ -19,6 +19,8 @@ export interface NavItem {
 /** The sections in the navigation, in order. */
 export const navItems: NavItem[] = [
   { key: "overview", href: "/admin/", icon: "overview" },
+  { key: "movies", href: "/admin/movies", icon: "film" },
+  { key: "series", href: "/admin/series", icon: "series" },
   { key: "libraries", href: "/admin/libraries", icon: "folder" },
   { key: "profiles", href: "/admin/profiles", icon: "profiles" },
   { key: "users", href: "/admin/users", icon: "key" },

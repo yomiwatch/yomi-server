@@ -20,6 +20,8 @@
 //	user_removed        {username}
 //	invitation_created  {label, household} household is the name of the new household when the invitation makes one
 //	pin_locked          {profile, device} deviceId; repeated wrong PINs locked a profile on a device
+//	versions_merged     {title, versions, merged} itemId, libraryId; movies with the same TMDB match became one movie with versions;
+//	                                     merged lists each merged-away movie as {itemId, fileIds} (its old id, the files that moved)
 package events
 
 import (
@@ -31,6 +33,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/yomiwatch/yomi-server/internal/library"
 	"github.com/yomiwatch/yomi-server/internal/scan"
 )
 
@@ -50,6 +53,7 @@ const (
 	KindUserAdded          = "user_added"
 	KindUserRemoved        = "user_removed"
 	KindInvitationCreated  = "invitation_created"
+	KindVersionsMerged     = "versions_merged"
 )
 
 const (
@@ -124,6 +128,17 @@ func (l *Log) Add(ctx context.Context, e Event) error {
 		return fmt.Errorf("prune events: %w", err)
 	}
 	return tx.Commit()
+}
+
+// RecordVersionsMerged writes a versions_merged event for the movie that
+// took over the files of others (m).
+func (l *Log) RecordVersionsMerged(ctx context.Context, m library.Merged) error {
+	from := make([]map[string]any, 0, len(m.From))
+	for _, f := range m.From {
+		from = append(from, map[string]any{"itemId": f.ItemID, "fileIds": f.FileIDs})
+	}
+	return l.Add(ctx, Event{Kind: KindVersionsMerged, ItemID: &m.ItemID, LibraryID: &m.LibraryID,
+		Data: map[string]any{"title": m.Title, "versions": m.Versions, "merged": from}})
 }
 
 // List returns the newest events first; limit is clamped to 1..MaxList.

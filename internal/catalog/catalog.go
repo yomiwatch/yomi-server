@@ -177,6 +177,7 @@ type File struct {
 	ID      int64
 	ItemID  int64
 	Path    string
+	Size    int64
 	Problem string
 	Info    probe.Info
 }
@@ -231,8 +232,8 @@ var playableEp = ageOK("e") + ` AND EXISTS (SELECT 1 FROM files fl WHERE fl.item
 // within the profile's age limit.
 var visibleCond = `(` + ageOK("i") + ` AND (CASE WHEN i.kind IN ('series', 'season') THEN EXISTS (SELECT 1 ` + episodesOf + `) ELSE ` + playableCond + ` END))`
 
-// sortAdded: for a series the newest episode counts.
-const sortAdded = `(CASE WHEN i.kind = 'series' THEN COALESCE((SELECT MAX(e.added_at) FROM items e
+// SortAdded: for a series the newest episode counts.
+const SortAdded = `(CASE WHEN i.kind = 'series' THEN COALESCE((SELECT MAX(e.added_at) FROM items e
 	JOIN items s2 ON e.parent_id = s2.id WHERE s2.parent_id = i.id), i.added_at) ELSE i.added_at END)`
 
 // episodesOf: playable episodes of series or season i (for profile @pid).
@@ -336,7 +337,7 @@ func (c *Catalog) Home(ctx context.Context, profileID int64) (Home, error) {
 		return Home{}, err
 	}
 	h.RecentlyAdded, err = c.query(ctx, profileID,
-		`WHERE i.kind IN ('movie', 'series') AND `+visibleCond+` ORDER BY `+sortAdded+` DESC, i.id DESC LIMIT ?`, rowLimit)
+		`WHERE i.kind IN ('movie', 'series') AND `+visibleCond+` ORDER BY `+SortAdded+` DESC, i.id DESC LIMIT ?`, rowLimit)
 	if err != nil {
 		return Home{}, err
 	}
@@ -360,7 +361,7 @@ func listClauses(q ListQuery) (where, order string, err error) {
 	}
 	switch q.Sort {
 	case "", "recent":
-		order = ` ORDER BY ` + sortAdded + ` DESC, i.id DESC`
+		order = ` ORDER BY ` + SortAdded + ` DESC, i.id DESC`
 	case "title":
 		order = ` ORDER BY i.sort_title, i.id`
 	default:
@@ -434,8 +435,8 @@ func (c *Catalog) Detail(ctx context.Context, profileID, id int64) (Detail, erro
 		}
 		if err == nil && f.Problem == "" {
 			d.DurationS = f.Info.DurationS
-			d.Audio, d.Subtitles = tracks(f.Info)
-			d.Video = videoInfo(f.Info)
+			d.Audio, d.Subtitles = Tracks(f.Info)
+			d.Video = VideoOf(f.Info)
 		}
 		if d.Kind == "episode" {
 			eps, err := c.seriesEpisodes(ctx, profileID, d.SeriesID)
@@ -469,7 +470,7 @@ func (c *Catalog) Detail(ctx context.Context, profileID, id int64) (Detail, erro
 				return Detail{}, err
 			}
 			if err == nil && f.Problem == "" {
-				d.Video = videoInfo(f.Info)
+				d.Video = VideoOf(f.Info)
 			}
 		}
 	case "season":
@@ -510,8 +511,8 @@ func (c *Catalog) rootRating(ctx context.Context, it Item) (*int, error) {
 	return &n, nil
 }
 
-// videoInfo is the picture of info, or nil when it has no size.
-func videoInfo(info probe.Info) *VideoInfo {
+// VideoOf is the picture of info, or nil when it has no size.
+func VideoOf(info probe.Info) *VideoInfo {
 	if info.Video.Width == 0 || info.Video.Height == 0 {
 		return nil
 	}
@@ -577,7 +578,8 @@ func (c *Catalog) continueWatching(ctx context.Context, profileID int64) ([]Item
 	return out, nil
 }
 
-func tracks(info probe.Info) ([]AudioTrack, []SubtitleTrack) {
+// Tracks lists the audio and subtitle tracks of info.
+func Tracks(info probe.Info) ([]AudioTrack, []SubtitleTrack) {
 	audio := []AudioTrack{}
 	for _, a := range info.Audio {
 		audio = append(audio, AudioTrack{Index: a.Index, Codec: a.Codec, Language: a.Language, Title: a.Title,
@@ -754,39 +756,39 @@ func (c *Catalog) Favorites(ctx context.Context, profileID int64) ([]Item, error
 // returned (with Problem set). A file without readable ffprobe data or
 // without video counts as a problem.
 func (c *Catalog) PlayableFile(ctx context.Context, itemID int64) (File, error) {
-	rows, err := c.rd.QueryContext(ctx, `SELECT id, path, probe_json, problem FROM files WHERE item_id = ? ORDER BY id`, itemID)
+	files, err := c.ItemFiles(ctx, itemID)
 	if err != nil {
-		return File{}, fmt.Errorf("query files: %w", err)
-	}
-	defer rows.Close()
-	var best, bad *File
-	for rows.Next() {
-		f := File{ItemID: itemID}
-		var pj string
-		if err := rows.Scan(&f.ID, &f.Path, &pj, &f.Problem); err != nil {
-			return File{}, err
-		}
-		fillInfo(&f, pj)
-		if f.Problem != "" {
-			if bad == nil {
-				bad = &f
-			}
-			continue
-		}
-		if best == nil || f.Info.Video.Width > best.Info.Video.Width {
-			best = &f
-		}
-	}
-	if err := rows.Err(); err != nil {
 		return File{}, err
+	}
+	if f, ok := PickPlayable(files); ok {
+		return f, nil
+	}
+	return File{}, ErrNotFound
+}
+
+// PickPlayable is the choice PlayableFile makes, on files that are already
+// loaded: the good file with the widest video (the first of equals), else the
+// first file with a problem; false when there are no files.
+func PickPlayable(files []File) (File, bool) {
+	var best, bad *File
+	for i := range files {
+		f := &files[i]
+		switch {
+		case f.Problem != "":
+			if bad == nil {
+				bad = f
+			}
+		case best == nil || f.Info.Video.Width > best.Info.Video.Width:
+			best = f
+		}
 	}
 	switch {
 	case best != nil:
-		return *best, nil
+		return *best, true
 	case bad != nil:
-		return *bad, nil
+		return *bad, true
 	}
-	return File{}, ErrNotFound
+	return File{}, false
 }
 
 // FileByID returns a file by id (for subtitles).
@@ -850,4 +852,62 @@ func (c *Catalog) Counts(ctx context.Context) (Counts, error) {
 	var n Counts
 	err := c.rd.QueryRowContext(ctx, countsQuery).Scan(&n.Movies, &n.Series, &n.Episodes)
 	return n, err
+}
+
+// ItemFiles returns all files of a movie or episode, ordered by id, with
+// Info filled.
+func (c *Catalog) ItemFiles(ctx context.Context, itemID int64) ([]File, error) {
+	rows, err := c.rd.QueryContext(ctx, `SELECT id, path, size, probe_json, problem FROM files WHERE item_id = ? ORDER BY id`, itemID)
+	if err != nil {
+		return nil, fmt.Errorf("query files: %w", err)
+	}
+	defer rows.Close()
+	var out []File
+	for rows.Next() {
+		f := File{ItemID: itemID}
+		var pj string
+		if err := rows.Scan(&f.ID, &f.Path, &f.Size, &pj, &f.Problem); err != nil {
+			return nil, err
+		}
+		fillInfo(&f, pj)
+		out = append(out, f)
+	}
+	return out, rows.Err()
+}
+
+// filesOfChunk keeps FilesOf well below SQLite's bound-variable limit.
+const filesOfChunk = 500
+
+// FilesOf returns the files of the given items in one query per chunk of ids,
+// with Info filled and ordered by id per item. Items without files are absent.
+func (c *Catalog) FilesOf(ctx context.Context, ids []int64) (map[int64][]File, error) {
+	out := map[int64][]File{}
+	for start := 0; start < len(ids); start += filesOfChunk {
+		chunk := ids[start:min(start+filesOfChunk, len(ids))]
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			args[i] = id
+		}
+		rows, err := c.rd.QueryContext(ctx, `SELECT id, item_id, path, size, probe_json, problem FROM files
+			WHERE item_id IN (?`+strings.Repeat(`,?`, len(chunk)-1)+`) ORDER BY id`, args...)
+		if err != nil {
+			return nil, fmt.Errorf("query files: %w", err)
+		}
+		for rows.Next() {
+			var f File
+			var pj string
+			if err := rows.Scan(&f.ID, &f.ItemID, &f.Path, &f.Size, &pj, &f.Problem); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			fillInfo(&f, pj)
+			out[f.ItemID] = append(out[f.ItemID], f)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }

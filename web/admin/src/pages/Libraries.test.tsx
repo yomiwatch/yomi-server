@@ -102,10 +102,10 @@ beforeEach(() => {
     "GET /libraries": () => [200, libraries],
     "GET /unmatched": () => [200, unmatched],
     "GET /items?unrated=true&offset=0&limit=50": () => [200, { items: unrated, total: 1 }],
-    "GET /tmdb/search?kind=movie&q=film&year=2019": () => [200, results],
+    "GET /tmdb/search?kind=movie&q=film&year=2019&item=12": () => [200, results],
     "POST /libraries/3/scan/stop": () => [204],
     "DELETE /libraries/1": () => [204],
-    "POST /items/12/assign": () => [204],
+    "POST /items/12/assign": () => [200, { itemId: 12 }],
     "PUT /items/12/rating": () => [200, { ...unmatched[0], tmdbId: 550, rating: 12, ratingSource: "manual", status: "ok" }],
     "GET /items/12": () => [200, { ...unmatched[0], tmdbId: 550, title: "Fight Club", year: 1999, status: "ok" }],
   };
@@ -232,7 +232,7 @@ describe("Libraries", () => {
     const dialog = await screen.findByRole("dialog", { name: "Edit title" });
     expect((within(dialog).getByLabelText("Title") as HTMLInputElement).value).toBe("film");
     expect((within(dialog).getByLabelText("Year (optional)") as HTMLInputElement).value).toBe("2019");
-    await waitFor(() => expect(calls).toContain("GET /tmdb/search?kind=movie&q=film&year=2019"));
+    await waitFor(() => expect(calls).toContain("GET /tmdb/search?kind=movie&q=film&year=2019&item=12"));
 
     const pick = await within(dialog).findByRole("button", { name: /Fight Club/ });
     await user.click(pick);
@@ -250,8 +250,53 @@ describe("Libraries", () => {
     await waitFor(() => expect(calls.filter((c) => c === "GET /unmatched").length).toBeGreaterThan(before));
   });
 
+  it("asks before a match makes the movie a version of another one, and rates the surviving movie", async () => {
+    routes["GET /tmdb/search?kind=movie&q=film&year=2019&item=12"] = () => [
+      200,
+      [{ ...results[0], inLibrary: { itemId: 5, title: "Fight Club", year: 1999 } }, results[1]],
+    ];
+    routes["POST /items/12/assign"] = () => [200, { itemId: 5 }];
+    routes["PUT /items/5/rating"] = () => [200, { ...unmatched[0], id: 5, tmdbId: 550, rating: 12, ratingSource: "manual", status: "ok" }];
+    const user = userEvent.setup();
+    start();
+    const unrec = await screen.findByRole("region", { name: "Unrecognized" });
+    await user.click(await within(unrec).findByRole("button", { name: "Match manually" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit title" });
+    await user.click(await within(dialog).findByRole("button", { name: /Fight Club/ }));
+    await user.selectOptions(within(dialog).getByLabelText("Age rating"), "12");
+
+    // Cancel: nothing is sent.
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    const confirm = await screen.findByRole("dialog", { name: "Extra version" });
+    expect(within(confirm).getByText("This becomes an extra version of Fight Club (1999). Continue?")).toBeTruthy();
+    await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Extra version" })).toBeNull());
+    expect(calls).not.toContain("POST /items/12/assign");
+
+    // Continue: the match, then the rating of the movie that holds it now.
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await user.click(within(await screen.findByRole("dialog", { name: "Extra version" })).getByRole("button", { name: "Continue" }));
+    await waitFor(() => expect(bodies["PUT /items/5/rating"]).toEqual({ rating: 12 }));
+    expect(bodies["POST /items/12/assign"]).toEqual({ tmdbId: 550 });
+    expect(calls).not.toContain("PUT /items/12/rating");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("asks in Dutch too", async () => {
+    setLang("nl");
+    routes["GET /tmdb/search?kind=movie&q=film&year=2019&item=12"] = () => [200, [{ ...results[0], inLibrary: { itemId: 5, title: "Fight Club", year: 1999 } }]];
+    const user = userEvent.setup();
+    start();
+    const unrec = await screen.findByRole("region", { name: "Niet herkend" });
+    await user.click(await within(unrec).findByRole("button", { name: "Zelf koppelen" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(await within(dialog).findByRole("button", { name: /Fight Club/ }));
+    await user.click(within(dialog).getByRole("button", { name: "Opslaan" }));
+    expect(await screen.findByText("Dit wordt een extra versie van Fight Club (1999). Doorgaan?")).toBeTruthy();
+  });
+
   it("shows tmdb_no_key with a link to Settings", async () => {
-    routes["GET /tmdb/search?kind=movie&q=film&year=2019"] = () => [503, { error: "no TMDB key", code: "tmdb_no_key" }];
+    routes["GET /tmdb/search?kind=movie&q=film&year=2019&item=12"] = () => [503, { error: "no TMDB key", code: "tmdb_no_key" }];
     start();
     const unrec = await screen.findByRole("region", { name: "Unrecognized" });
     fireEvent.click(await within(unrec).findByRole("button", { name: "Match manually" }));
@@ -262,7 +307,7 @@ describe("Libraries", () => {
   });
 
   it("searches again 400 ms after typing", async () => {
-    routes["GET /tmdb/search?kind=movie&q=fight&year=2019"] = () => [200, results.slice(0, 1)];
+    routes["GET /tmdb/search?kind=movie&q=fight&year=2019&item=12"] = () => [200, results.slice(0, 1)];
     const user = userEvent.setup();
     start();
     const unrec = await screen.findByRole("region", { name: "Unrecognized" });
@@ -273,8 +318,8 @@ describe("Libraries", () => {
     const q = within(dialog).getByLabelText("Title");
     await user.clear(q);
     await user.type(q, "fight");
-    expect(calls).not.toContain("GET /tmdb/search?kind=movie&q=fight&year=2019");
-    await waitFor(() => expect(calls).toContain("GET /tmdb/search?kind=movie&q=fight&year=2019"));
+    expect(calls).not.toContain("GET /tmdb/search?kind=movie&q=fight&year=2019&item=12");
+    await waitFor(() => expect(calls).toContain("GET /tmdb/search?kind=movie&q=fight&year=2019&item=12"));
     await waitFor(() => expect(within(dialog).queryByRole("button", { name: /Film Two/ })).toBeNull());
     // Only the full word was searched, not every keystroke.
     expect(calls.filter((c) => c.startsWith("GET /tmdb/search?kind=movie&q=f")).length).toBe(2);
@@ -282,7 +327,7 @@ describe("Libraries", () => {
 
   it("sets the rating of an unrated title without matching", async () => {
     routes["PUT /items/20/rating"] = () => [200, { ...unrated[0], rating: 6, ratingSource: "manual" }];
-    routes["GET /tmdb/search?kind=movie&q=De%20Noorderlingen&year=1992"] = () => [200, []];
+    routes["GET /tmdb/search?kind=movie&q=De%20Noorderlingen&year=1992&item=20"] = () => [200, []];
     const user = userEvent.setup();
     start();
     const noRating = await screen.findByRole("region", { name: "Without age rating" });
@@ -294,7 +339,7 @@ describe("Libraries", () => {
     expect(within(dialog).queryByRole("button", { name: "Change match" })).toBeNull();
     // The rating keeps the focus (the title is matched already).
     expect(document.activeElement).toBe(within(dialog).getByLabelText("Age rating"));
-    await waitFor(() => expect(calls).toContain("GET /tmdb/search?kind=movie&q=De%20Noorderlingen&year=1992"));
+    await waitFor(() => expect(calls).toContain("GET /tmdb/search?kind=movie&q=De%20Noorderlingen&year=1992&item=20"));
     await user.selectOptions(within(dialog).getByLabelText("Age rating"), "6");
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(bodies["PUT /items/20/rating"]).toEqual({ rating: 6 }));
@@ -312,7 +357,7 @@ describe("Libraries", () => {
       200,
       { ...unrated[0], id: 99, title: "Old Film", year: null, path: "/media/films/old.mkv", tmdbId: null, status: "unrecognized" },
     ];
-    routes["GET /tmdb/search?kind=movie&q=Old%20Film"] = () => [200, []];
+    routes["GET /tmdb/search?kind=movie&q=Old%20Film&item=99"] = () => [200, []];
     start("/admin/libraries?item=99#unmatched");
     const dialog = await screen.findByRole("dialog", { name: "Edit title" });
     expect(within(dialog).getByText("/media/films/old.mkv")).toBeTruthy();

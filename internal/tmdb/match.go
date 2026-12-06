@@ -14,17 +14,7 @@ func Pick(results []Result, title string, year int) (Result, bool) {
 	if len(results) == 0 {
 		return Result{}, false
 	}
-	want := normalize(title)
-	titleMatch := func(r Result) bool {
-		return want != "" && (normalize(r.Title) == want || normalize(r.OriginalTitle) == want)
-	}
-	tiers := []func(Result) bool{
-		func(r Result) bool { return year > 0 && titleMatch(r) && r.Year == year },
-		func(r Result) bool { return year > 0 && titleMatch(r) && r.Year != 0 && abs(r.Year-year) <= 1 },
-		titleMatch,
-		func(Result) bool { return true },
-	}
-	for _, ok := range tiers {
+	for _, ok := range matchTiers(title, year) {
 		var best Result
 		found := false
 		for _, r := range results {
@@ -37,6 +27,38 @@ func Pick(results []Result, title string, year int) (Result, bool) {
 		}
 	}
 	return Result{}, false
+}
+
+// matchTiers are the rules Pick and Rank apply in order: exact title and
+// year, title with year ±1, title alone, anything.
+func matchTiers(title string, year int) []func(Result) bool {
+	want := normalize(title)
+	titleMatch := func(r Result) bool {
+		return want != "" && (normalize(r.Title) == want || normalize(r.OriginalTitle) == want)
+	}
+	return []func(Result) bool{
+		func(r Result) bool { return year > 0 && titleMatch(r) && r.Year == year },
+		func(r Result) bool { return year > 0 && titleMatch(r) && r.Year != 0 && abs(r.Year-year) <= 1 },
+		titleMatch,
+		func(Result) bool { return true },
+	}
+}
+
+// Rank orders search results for someone choosing by hand: by the same
+// tiers as Pick, so an exact title (and year) comes first, and within a
+// tier in TMDB's order. It returns a new slice.
+func Rank(results []Result, title string, year int) []Result {
+	out := make([]Result, 0, len(results))
+	used := make([]bool, len(results))
+	for _, ok := range matchTiers(title, year) {
+		for i, r := range results {
+			if !used[i] && ok(r) {
+				out = append(out, r)
+				used[i] = true
+			}
+		}
+	}
+	return out
 }
 
 func normalize(s string) string {

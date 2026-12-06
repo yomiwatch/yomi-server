@@ -509,3 +509,75 @@ func TestDetailVideoAndRating(t *testing.T) {
 		t.Fatalf("unrated movie rating = %v", *d.Rating)
 	}
 }
+
+func TestItemFiles(t *testing.T) {
+	c, s := newSeed(t)
+	m := s.item("movie", 0, "Two", nil, nil)
+	good := s.file(m, "/m/good.mkv", probeH264, "")
+	bad := s.file(m, "/m/bad.mkv", "", "ffprobe failed")
+	if _, err := s.d.Exec(`UPDATE files SET size = 1234 WHERE id = ?`, good); err != nil {
+		t.Fatal(err)
+	}
+	files, err := c.ItemFiles(t.Context(), m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 2 || files[0].ID != good || files[1].ID != bad {
+		t.Fatalf("files = %+v", files)
+	}
+	if files[0].Size != 1234 || files[0].Problem != "" || files[0].Info.Video.Width != 1920 || files[0].Path != "/m/good.mkv" {
+		t.Fatalf("good = %+v", files[0])
+	}
+	if files[1].Problem != "ffprobe failed" || files[1].Info.Video.Width != 0 {
+		t.Fatalf("bad = %+v", files[1])
+	}
+	if none, err := c.ItemFiles(t.Context(), 9999); err != nil || len(none) != 0 {
+		t.Fatalf("unknown = %v, %v", none, err)
+	}
+}
+
+func TestPickPlayable(t *testing.T) {
+	good := func(id int64, w int) File {
+		f := File{ID: id}
+		f.Info.Video.Width = w
+		return f
+	}
+	bad := func(id int64) File { return File{ID: id, Problem: "broken"} }
+	for _, tc := range []struct {
+		name  string
+		files []File
+		want  int64
+		ok    bool
+	}{
+		{"widest good", []File{good(1, 1920), good(2, 3840)}, 2, true},
+		{"good beats bad", []File{bad(1), good(2, 1280)}, 2, true},
+		{"first bad", []File{bad(1), bad(2)}, 1, true},
+		{"none", nil, 0, false},
+	} {
+		f, ok := PickPlayable(tc.files)
+		if ok != tc.ok || f.ID != tc.want {
+			t.Errorf("%s: got %d, %v", tc.name, f.ID, ok)
+		}
+	}
+}
+
+func TestFilesOf(t *testing.T) {
+	c, s := newSeed(t)
+	a := s.item("movie", 0, "A", nil, nil)
+	b := s.item("movie", 0, "B", nil, nil)
+	none := s.item("movie", 0, "C", nil, nil)
+	a1 := s.file(a, "/m/a1.mkv", probeH264, "")
+	a2 := s.file(a, "/m/a2.mkv", probe4K, "")
+	s.file(b, "/m/b.mkv", "", "broken")
+	got, err := c.FilesOf(t.Context(), []int64{a, b, none})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got[a]) != 2 || got[a][0].ID != a1 || got[a][1].ID != a2 || got[a][1].Info.Video.Width != 3840 ||
+		len(got[b]) != 1 || got[b][0].Problem == "" || len(got[none]) != 0 {
+		t.Fatalf("got %+v", got)
+	}
+	if m, err := c.FilesOf(t.Context(), nil); err != nil || len(m) != 0 {
+		t.Fatalf("empty: %v %v", m, err)
+	}
+}

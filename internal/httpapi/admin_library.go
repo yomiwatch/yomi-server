@@ -16,6 +16,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/yomiwatch/yomi-server/internal/apierr"
+	"github.com/yomiwatch/yomi-server/internal/catalog"
+	"github.com/yomiwatch/yomi-server/internal/library"
 	"github.com/yomiwatch/yomi-server/internal/scan"
 	"github.com/yomiwatch/yomi-server/internal/tmdb"
 )
@@ -520,8 +522,16 @@ func (a *API) libraryExists(w http.ResponseWriter, ctx context.Context, id int64
 	return true
 }
 
-// enrichAfterScan matches new items with TMDB and looks up age ratings.
+// enrichAfterScan matches new items with TMDB, looks up age ratings and
+// then merges movie versions.
 func (a *API) enrichAfterScan(ctx context.Context) {
+	a.enrich(ctx)
+	if ctx.Err() == nil {
+		a.MergeVersions(ctx, 0)
+	}
+}
+
+func (a *API) enrich(ctx context.Context) {
 	if a.cfg.Matcher == nil {
 		return
 	}
@@ -552,23 +562,32 @@ type adminItemJSON struct {
 	libPath, file string // for suggestions; not shown
 }
 
-// adminItemSelect selects the columns scanAdminItem reads, from items i
-// joined with its library l.
-const adminItemSelect = `SELECT i.id, i.kind, i.title, COALESCE(i.year, 0), i.library_id, i.tmdb_id,
+// adminItemColumns are the columns scanAdminItem reads; adminItemFrom is
+// the FROM clause they need (items i joined with its library l).
+const adminItemColumns = `SELECT i.id, i.kind, i.title, COALESCE(i.year, 0), i.library_id, i.tmdb_id,
 	i.rating, i.rating_override, i.status, l.path,
 	COALESCE(CASE i.kind
 		WHEN 'movie' THEN (SELECT f.path FROM files f WHERE f.item_id = i.id ORDER BY f.id LIMIT 1)
 		WHEN 'series' THEN (SELECT f.path FROM files f JOIN items ep ON ep.id = f.item_id
 			JOIN items z ON z.id = ep.parent_id WHERE z.parent_id = i.id ORDER BY f.id LIMIT 1)
-	END, '')
+	END, '')`
+
+const adminItemFrom = `
 	FROM items i JOIN libraries l ON l.id = i.library_id`
 
-func scanAdminItem(rows interface{ Scan(...any) error }) (adminItemJSON, error) {
+// adminItemSelect selects the columns scanAdminItem reads, from items i
+// joined with its library l.
+const adminItemSelect = adminItemColumns + adminItemFrom
+
+// scanAdminItem reads the adminItemSelect columns; extra receives columns
+// that follow them.
+func scanAdminItem(rows interface{ Scan(...any) error }, extra ...any) (adminItemJSON, error) {
 	var it adminItemJSON
 	var tmdbID, rating, override sql.NullInt64
 	var libPath, file string
-	if err := rows.Scan(&it.ID, &it.Kind, &it.Title, &it.year, &it.LibraryID, &tmdbID,
-		&rating, &override, &it.Status, &libPath, &file); err != nil {
+	dest := append([]any{&it.ID, &it.Kind, &it.Title, &it.year, &it.LibraryID, &tmdbID,
+		&rating, &override, &it.Status, &libPath, &file}, extra...)
+	if err := rows.Scan(dest...); err != nil {
 		return it, err
 	}
 	if it.year > 0 {
@@ -696,15 +715,27 @@ const (
 )
 
 type searchResultJSON struct {
-	TMDBID    int64   `json:"tmdbId"`
-	Title     string  `json:"title"`
-	Year      *int    `json:"year"`
-	Overview  string  `json:"overview"`
-	PosterURL *string `json:"posterUrl"`
+	TMDBID    int64          `json:"tmdbId"`
+	Title     string         `json:"title"`
+	Year      *int           `json:"year"`
+	Overview  string         `json:"overview"`
+	PosterURL *string        `json:"posterUrl"`
+	InLibrary *inLibraryJSON `json:"inLibrary,omitempty"`
 }
 
-// searchTMDB: GET /admin/api/v1/tmdb/search?kind=movie|series&q=&year=
-// searches TMDB by title for the "Match manually" dialog.
+// inLibraryJSON is the movie of the library that already has a search
+// result as its match: matching the item with it makes the item a version
+// of that movie.
+type inLibraryJSON struct {
+	ItemID int64  `json:"itemId"`
+	Title  string `json:"title"`
+	Year   *int   `json:"year"`
+}
+
+// searchTMDB: GET /admin/api/v1/tmdb/search?kind=movie|series&q=&year=&item=
+// searches TMDB by title for the "Match manually" dialog. With item (the
+// movie being matched) a movie result that another movie of its library
+// already has as its match carries inLibrary.
 func (a *API) searchTMDB(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	kind := q.Get("kind")
@@ -726,6 +757,15 @@ func (a *API) searchTMDB(w http.ResponseWriter, r *http.Request) {
 		}
 		year = y
 	}
+	var item int64
+	if s := q.Get("item"); s != "" {
+		n, err := strconv.ParseInt(s, 10, 64)
+		if err != nil || n <= 0 {
+			writeError(w, http.StatusBadRequest, apierr.CodeInvalidQuery, "item must be the id of a movie")
+			return
+		}
+		item = n
+	}
 	if a.cfg.Search == nil {
 		writeError(w, http.StatusServiceUnavailable, apierr.CodeTMDBNoKey, tmdb.ErrNoKey.Error())
 		return
@@ -746,6 +786,8 @@ func (a *API) searchTMDB(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, apierr.CodeTMDBFailed, "TMDB search failed; TMDB may be unreachable")
 		return
 	}
+	// An exact title (and year) first, by the rules of the automatic match.
+	res = tmdb.Rank(res, title, year)
 	out := make([]searchResultJSON, 0, min(len(res), maxSearchResults))
 	for _, t := range res[:min(len(res), maxSearchResults)] {
 		it := searchResultJSON{TMDBID: t.ID, Title: t.Title, Overview: t.Overview}
@@ -759,23 +801,209 @@ func (a *API) searchTMDB(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, it)
 	}
+	if kind == "movie" && item > 0 {
+		if err := a.markInLibrary(r.Context(), item, out); err != nil {
+			a.internal(w, err)
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, out)
 }
 
+// markInLibrary sets InLibrary on the results that another movie of item's
+// library has as its match (the oldest one: the one a merge keeps).
+func (a *API) markInLibrary(ctx context.Context, item int64, out []searchResultJSON) error {
+	for i := range out {
+		var in inLibraryJSON
+		var year sql.NullInt64
+		err := a.rd.QueryRowContext(ctx, `SELECT o.id, o.title, o.year FROM items o JOIN items i ON i.id = ?
+			WHERE o.library_id = i.library_id AND o.kind = 'movie' AND o.id <> i.id AND o.tmdb_id = ?
+			AND o.status <> 'unrecognized' ORDER BY o.id LIMIT 1`, item, out[i].TMDBID).Scan(&in.ItemID, &in.Title, &year)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if year.Valid && year.Int64 > 0 {
+			y := int(year.Int64)
+			in.Year = &y
+		}
+		out[i].InLibrary = &in
+	}
+	return nil
+}
+
 const (
-	defaultAdminLimit = 50
-	maxAdminLimit     = 200
+	defaultAdminLimit  = 50
+	defaultBrowseLimit = 60
+	maxAdminLimit      = 200
 )
 
-// listAdminItems: GET /admin/api/v1/items?unrated=true&offset=&limit= lists
-// movies and series without an (effective) age rating, by title. unrated
-// is the only filter so far and is required.
-func (a *API) listAdminItems(w http.ResponseWriter, r *http.Request) {
+// adminBrowseItemJSON is a movie or series in the media browser list.
+type adminBrowseItemJSON struct {
+	adminItemJSON
+	Poster       string `json:"poster"`       // image URL or ""
+	AddedAt      int64  `json:"addedAt"`      // for a series: newest episode
+	EpisodeCount int    `json:"episodeCount"` // series only, specials excluded, 0 for movies
+
+	// Of the played file (movies); zero values for a series or a movie
+	// without a usable file.
+	DurationS         float64            `json:"durationS"`
+	Quality           *catalog.VideoInfo `json:"quality"`
+	SubtitleLanguages []string           `json:"subtitleLanguages"` // track order, deduplicated, unknown dropped
+	SeasonCount       int                `json:"seasonCount"`       // series: seasons (not specials) with episodes; 0 for movies
+
+	// Pre-filled TMDB search of an unrecognized item (see suggestSearch).
+	SuggestedQuery *string `json:"suggestedQuery,omitempty"`
+	SuggestedYear  *int    `json:"suggestedYear,omitempty"`
+}
+
+// suggestionFor is the pre-filled TMDB search of an unrecognized item; nil, nil otherwise.
+func suggestionFor(it adminItemJSON) (*string, *int) {
+	if it.Status != "unrecognized" {
+		return nil, nil
+	}
+	q, y := suggestSearch(it)
+	return &q, y
+}
+
+// browseItems answers GET /admin/api/v1/items?kind=movie|series&q=&sort=
+// &library=&offset=&limit= for the media browser: every movie or series,
+// recognized or not, without age filtering.
+func (a *API) browseItems(w http.ResponseWriter, r *http.Request, off, lim int) {
 	q := r.URL.Query()
-	if q.Get("unrated") != "true" {
-		writeError(w, http.StatusBadRequest, apierr.CodeInvalidQuery, "give unrated=true")
+	kind := q.Get("kind")
+	if kind != "movie" && kind != "series" {
+		writeError(w, http.StatusBadRequest, apierr.CodeInvalidQuery, "kind must be movie or series")
 		return
 	}
+	var order string
+	switch q.Get("sort") {
+	case "", "recent":
+		order = catalog.SortAdded + ` DESC, i.id DESC`
+	case "title":
+		order = `i.sort_title, i.id`
+	case "year":
+		order = `i.year IS NULL, i.year DESC, i.sort_title, i.id`
+	default:
+		writeError(w, http.StatusBadRequest, apierr.CodeInvalidQuery, "sort must be recent, title or year")
+		return
+	}
+	where := ` WHERE i.kind = ?`
+	args := []any{kind}
+	if s := q.Get("library"); s != "" {
+		id, err := strconv.ParseInt(s, 10, 64)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, apierr.CodeInvalidQuery, "library must be a library id")
+			return
+		}
+		where += ` AND i.library_id = ?`
+		args = append(args, id)
+	}
+	if s := strings.TrimSpace(q.Get("q")); s != "" {
+		esc := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+		like := "%" + esc.Replace(strings.ToLower(s)) + "%"
+		where += ` AND (lower(i.title) LIKE ? ESCAPE '\' OR i.sort_title LIKE ? ESCAPE '\')`
+		args = append(args, like, like)
+	}
+	// counts ignore the filter; the filter narrows the list only.
+	const unratedCond = `i.rating_override IS NULL AND i.rating IS NULL`
+	var counts struct {
+		KindTotal    int `json:"kindTotal"` // every item of the kind, ignoring q, library and filter
+		All          int `json:"all"`
+		Unrecognized int `json:"unrecognized"`
+		Unrated      int `json:"unrated"`
+	}
+	if err := a.rd.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM items WHERE kind = ?`, kind).Scan(&counts.KindTotal); err != nil {
+		a.internal(w, err)
+		return
+	}
+	if err := a.rd.QueryRowContext(r.Context(), `SELECT COUNT(*),
+		COALESCE(SUM(i.status = 'unrecognized'), 0), COALESCE(SUM(`+unratedCond+`), 0) FROM items i`+where, args...).
+		Scan(&counts.All, &counts.Unrecognized, &counts.Unrated); err != nil {
+		a.internal(w, err)
+		return
+	}
+	total := counts.All
+	switch q.Get("filter") {
+	case "", "all":
+	case "unrecognized":
+		where += ` AND i.status = 'unrecognized'`
+		total = counts.Unrecognized
+	case "unrated":
+		where += ` AND ` + unratedCond
+		total = counts.Unrated
+	default:
+		writeError(w, http.StatusBadRequest, apierr.CodeInvalidQuery, "filter must be all, unrecognized or unrated")
+		return
+	}
+	sel := adminItemColumns + `,
+	i.poster, ` + catalog.SortAdded + `,
+	CASE WHEN i.kind = 'series' THEN (SELECT COUNT(*) FROM items e JOIN items s ON e.parent_id = s.id
+		WHERE s.parent_id = i.id AND s.season > 0 AND e.kind = 'episode') ELSE 0 END,
+	CASE WHEN i.kind = 'series' THEN (SELECT COUNT(*) FROM items s WHERE s.parent_id = i.id AND s.kind = 'season' AND s.season > 0
+		AND EXISTS (SELECT 1 FROM items e WHERE e.parent_id = s.id AND e.kind = 'episode')) ELSE 0 END` + adminItemFrom
+	rows, err := a.rd.QueryContext(r.Context(), sel+where+` ORDER BY `+order+` LIMIT ? OFFSET ?`, append(args, lim, off)...)
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	defer rows.Close()
+	items := []adminBrowseItemJSON{}
+	for rows.Next() {
+		var b adminBrowseItemJSON
+		var poster string
+		it, err := scanAdminItem(rows, &poster, &b.AddedAt, &b.EpisodeCount, &b.SeasonCount)
+		if err != nil {
+			a.internal(w, err)
+			return
+		}
+		b.adminItemJSON = it
+		b.SuggestedQuery, b.SuggestedYear = suggestionFor(it)
+		b.SubtitleLanguages = []string{}
+		if poster != "" {
+			b.Poster = a.catalog.ImageURL(poster)
+		}
+		items = append(items, b)
+	}
+	if err := rows.Err(); err != nil {
+		a.internal(w, err)
+		return
+	}
+	rows.Close()
+	var movieIDs []int64
+	for _, b := range items {
+		if b.Kind == "movie" {
+			movieIDs = append(movieIDs, b.ID)
+		}
+	}
+	files, err := a.catalog.FilesOf(r.Context(), movieIDs)
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	for i := range items {
+		pf, ok := catalog.PickPlayable(files[items[i].ID])
+		if !ok || pf.Problem != "" {
+			continue
+		}
+		items[i].DurationS = pf.Info.DurationS
+		items[i].Quality = catalog.VideoOf(pf.Info)
+		for _, st := range pf.Info.Subtitles {
+			if st.Language != "" && !slices.Contains(items[i].SubtitleLanguages, st.Language) {
+				items[i].SubtitleLanguages = append(items[i].SubtitleLanguages, st.Language)
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total, "counts": counts})
+}
+
+// listAdminItems: GET /admin/api/v1/items?unrated=true&offset=&limit= lists
+// movies and series without an (effective) age rating, by title. Without
+// unrated=true it is the media browser list (see browseItems).
+func (a *API) listAdminItems(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
 	num := func(k string) (int, bool) {
 		s := q.Get(k)
 		if s == "" {
@@ -788,6 +1016,13 @@ func (a *API) listAdminItems(w http.ResponseWriter, r *http.Request) {
 	lim, ok2 := num("limit")
 	if !ok1 || !ok2 {
 		writeError(w, http.StatusBadRequest, apierr.CodeInvalidPaging, "offset and limit must be non-negative numbers")
+		return
+	}
+	if q.Get("unrated") != "true" {
+		if lim == 0 {
+			lim = defaultBrowseLimit
+		}
+		a.browseItems(w, r, off, min(lim, maxAdminLimit))
 		return
 	}
 	if lim == 0 {
@@ -823,15 +1058,202 @@ func (a *API) adminItem(w http.ResponseWriter, ctx context.Context, id int64) (a
 	return it, true
 }
 
-// getAdminItem: GET /admin/api/v1/items/{id} shows a movie or series.
+// adminDetailJSON is GET /admin/api/v1/items/{id}: the list fields plus
+// the text, artwork and, per kind, the files or the seasons with episodes.
+type adminDetailJSON struct {
+	adminItemJSON
+	Overview    string            `json:"overview"`
+	LibraryName string            `json:"libraryName"` // folder name of the library
+	AddedAt     int64             `json:"addedAt"`     // series: newest episode
+	DurationS   float64           `json:"durationS"`   // movie: the played file; 0 otherwise
+	Poster      string            `json:"poster"`
+	Backdrop    string            `json:"backdrop"`
+	Files       []adminFileJSON   `json:"files,omitempty"`   // movie
+	Seasons     []adminSeasonJSON `json:"seasons,omitempty"` // series
+
+	SuggestedQuery *string `json:"suggestedQuery,omitempty"` // unrecognized only
+	SuggestedYear  *int    `json:"suggestedYear,omitempty"`
+}
+
+type adminFileJSON struct {
+	ID         int64                   `json:"id"`
+	Path       string                  `json:"path"`
+	Size       int64                   `json:"size"`
+	Playable   bool                    `json:"playable"` // the file catalog.PlayableFile picks
+	Problem    string                  `json:"problem"`
+	DurationS  float64                 `json:"durationS"`
+	VideoCodec string                  `json:"videoCodec"` // e.g. "hevc"; "" when unknown or problem
+	Container  string                  `json:"container"`  // e.g. "matroska,webm"
+	Video      *catalog.VideoInfo      `json:"video"`
+	Audio      []catalog.AudioTrack    `json:"audio"`
+	Subtitles  []catalog.SubtitleTrack `json:"subtitles"`
+}
+
+type adminSeasonJSON struct {
+	ID       int64              `json:"id"`
+	Season   int                `json:"season"` // 0 = specials / unrecognised
+	Episodes []adminEpisodeJSON `json:"episodes"`
+}
+
+type adminEpisodeJSON struct {
+	ID        int64           `json:"id"`
+	Episode   *int            `json:"episode"`
+	Title     string          `json:"title"`
+	Still     string          `json:"still"`
+	Status    string          `json:"status"`
+	DurationS float64         `json:"durationS"` // the played file; 0 when none
+	AddedAt   int64           `json:"addedAt"`
+	Files     []adminFileJSON `json:"files"`
+}
+
+// adminImageURL is the URL of an image key, "" for no image.
+func (a *API) adminImageURL(key string) string {
+	if key == "" {
+		return ""
+	}
+	return a.catalog.ImageURL(key)
+}
+
+// adminFiles lists the given files of a movie or episode; the one
+// catalog.PickPlayable picks is marked playable.
+func adminFiles(files []catalog.File) []adminFileJSON {
+	var playable int64
+	if pf, ok := catalog.PickPlayable(files); ok && pf.Problem == "" {
+		playable = pf.ID
+	}
+	out := make([]adminFileJSON, 0, len(files))
+	for _, f := range files {
+		j := adminFileJSON{ID: f.ID, Path: f.Path, Size: f.Size, Problem: f.Problem, Playable: f.ID == playable,
+			Audio: []catalog.AudioTrack{}, Subtitles: []catalog.SubtitleTrack{}}
+		if f.Problem == "" {
+			j.DurationS = f.Info.DurationS
+			j.VideoCodec, j.Container = f.Info.Video.Codec, f.Info.Container
+			j.Video = catalog.VideoOf(f.Info)
+			j.Audio, j.Subtitles = catalog.Tracks(f.Info)
+		}
+		out = append(out, j)
+	}
+	return out
+}
+
+// playedDuration is the runtime of the file catalog.PickPlayable picks; 0
+// without a usable file.
+func playedDuration(files []catalog.File) float64 {
+	if pf, ok := catalog.PickPlayable(files); ok && pf.Problem == "" {
+		return pf.Info.DurationS
+	}
+	return 0
+}
+
+// adminSeasons lists the seasons of a series with their episodes: regular
+// seasons ascending, season 0 (specials) last; episodes by number, those
+// without a number last.
+func (a *API) adminSeasons(ctx context.Context, seriesID int64) ([]adminSeasonJSON, error) {
+	srows, err := a.rd.QueryContext(ctx, `SELECT id, COALESCE(season, 0) FROM items
+		WHERE kind = 'season' AND parent_id = ?
+		ORDER BY COALESCE(season, 0) = 0, COALESCE(season, 0), id`, seriesID)
+	if err != nil {
+		return nil, err
+	}
+	defer srows.Close()
+	seasons := []adminSeasonJSON{}
+	idx := map[int64]int{}
+	for srows.Next() {
+		s := adminSeasonJSON{Episodes: []adminEpisodeJSON{}}
+		if err := srows.Scan(&s.ID, &s.Season); err != nil {
+			return nil, err
+		}
+		idx[s.ID] = len(seasons)
+		seasons = append(seasons, s)
+	}
+	if err := srows.Err(); err != nil {
+		return nil, err
+	}
+	erows, err := a.rd.QueryContext(ctx, `SELECT e.parent_id, e.id, e.episode, e.title, e.still, e.status, e.added_at
+		FROM items e JOIN items s ON s.id = e.parent_id
+		WHERE e.kind = 'episode' AND s.parent_id = ?
+		ORDER BY e.episode IS NULL, e.episode, e.id`, seriesID)
+	if err != nil {
+		return nil, err
+	}
+	defer erows.Close()
+	for erows.Next() {
+		var parent int64
+		var ep adminEpisodeJSON
+		var still string
+		if err := erows.Scan(&parent, &ep.ID, &ep.Episode, &ep.Title, &still, &ep.Status, &ep.AddedAt); err != nil {
+			return nil, err
+		}
+		ep.Still = a.adminImageURL(still)
+		i, ok := idx[parent]
+		if !ok {
+			continue
+		}
+		seasons[i].Episodes = append(seasons[i].Episodes, ep)
+	}
+	if err := erows.Err(); err != nil {
+		return nil, err
+	}
+	var epIDs []int64
+	for i := range seasons {
+		for _, ep := range seasons[i].Episodes {
+			epIDs = append(epIDs, ep.ID)
+		}
+	}
+	files, err := a.catalog.FilesOf(ctx, epIDs)
+	if err != nil {
+		return nil, err
+	}
+	for i := range seasons {
+		for j := range seasons[i].Episodes {
+			ep := &seasons[i].Episodes[j]
+			ep.Files = adminFiles(files[ep.ID])
+			ep.DurationS = playedDuration(files[ep.ID])
+		}
+	}
+	return seasons, nil
+}
+
+// getAdminItem: GET /admin/api/v1/items/{id} shows a movie or series with
+// its files (movie) or seasons and episodes (series).
 func (a *API) getAdminItem(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r, "id")
 	if !ok {
 		return
 	}
-	if it, ok := a.adminItem(w, r.Context(), id); ok {
-		writeJSON(w, http.StatusOK, it)
+	ctx := r.Context()
+	it, ok := a.adminItem(w, ctx, id)
+	if !ok {
+		return
 	}
+	d := adminDetailJSON{adminItemJSON: it}
+	d.SuggestedQuery, d.SuggestedYear = suggestionFor(it)
+	var poster, backdrop, libPath string
+	if err := a.rd.QueryRowContext(ctx, `SELECT i.overview, i.poster, i.backdrop, COALESCE(l.path, ''), `+catalog.SortAdded+`
+		FROM items i LEFT JOIN libraries l ON l.id = i.library_id WHERE i.id = ?`, id).
+		Scan(&d.Overview, &poster, &backdrop, &libPath, &d.AddedAt); err != nil {
+		a.internal(w, err)
+		return
+	}
+	if libPath != "" {
+		d.LibraryName = filepath.Base(libPath)
+	}
+	d.Poster, d.Backdrop = a.adminImageURL(poster), a.adminImageURL(backdrop)
+	var err error
+	if it.Kind == "movie" {
+		var files map[int64][]catalog.File
+		if files, err = a.catalog.FilesOf(ctx, []int64{id}); err == nil {
+			d.Files = adminFiles(files[id])
+			d.DurationS = playedDuration(files[id])
+		}
+	} else {
+		d.Seasons, err = a.adminSeasons(ctx, id)
+	}
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, d)
 }
 
 // setItemRating: PUT /admin/api/v1/items/{id}/rating {rating} sets the
@@ -893,7 +1315,10 @@ func parseAge(raw json.RawMessage, allowed []int) (*int, bool) {
 }
 
 // assignItem: POST /admin/api/v1/items/{id}/assign {tmdbId} manually
-// matches a movie or series.
+// matches a movie or series and answers {itemId}: the movie or series that
+// now holds it. That is id itself, unless the movie became a version of a
+// movie of the library with the same match (the admin UI asked first) and
+// was merged into it.
 func (a *API) assignItem(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r, "id")
 	if !ok {
@@ -926,7 +1351,13 @@ func (a *API) assignItem(w http.ResponseWriter, r *http.Request) {
 	err = a.cfg.Matcher.Assign(r.Context(), id, b.TMDBID)
 	switch {
 	case err == nil:
-		w.WriteHeader(http.StatusNoContent)
+		// The match is stored: the merge and its events finish even when
+		// the admin closes the page.
+		survivor := id
+		if to, ok := a.MergeVersions(context.WithoutCancel(r.Context()), id)[id]; ok {
+			survivor = to
+		}
+		writeJSON(w, http.StatusOK, map[string]int64{"itemId": survivor})
 	case tmdb.IsNotFound(err):
 		writeError(w, http.StatusNotFound, apierr.CodeTMDBIDNotFound, "this id does not exist at TMDB")
 	case errors.Is(err, tmdb.ErrNoKey):
@@ -935,4 +1366,39 @@ func (a *API) assignItem(w http.ResponseWriter, r *http.Request) {
 		a.log.Warn("manual match failed", "item", id, "err", err)
 		writeError(w, http.StatusBadGateway, apierr.CodeTMDBFailed, "matching failed; TMDB may be unreachable")
 	}
+}
+
+// MergeVersions merges movies with the same TMDB match into one movie with
+// versions (library.MergeMovieVersions): item 0 is the automatic merge
+// after a scan, item > 0 follows the manual match of that movie and merges
+// only its group. It records a versions_merged event for each merge and
+// points running sessions of merged-away movies to their survivor. It
+// returns the merged-away ids with their survivor; a failure is only
+// logged.
+func (a *API) MergeVersions(ctx context.Context, item int64) map[int64]int64 {
+	merged, err := library.MergeMovieVersions(ctx, a.db, item)
+	if err != nil && ctx.Err() == nil {
+		a.log.Warn("merging movie versions failed", "err", err)
+	}
+	moved := library.Moved(merged)
+	if len(moved) > 0 {
+		a.mu.Lock()
+		for sid, rec := range a.plays {
+			if to, ok := moved[rec.itemID]; ok {
+				// A copy: readers use records outside a.mu.
+				cp := *rec
+				cp.itemID = to
+				a.plays[sid] = &cp
+			}
+		}
+		a.mu.Unlock()
+		a.counts.invalidate()
+	}
+	for _, m := range merged {
+		a.log.Info("movie versions merged", "item", m.ItemID, "title", m.Title, "versions", m.Versions)
+		if err := a.events.RecordVersionsMerged(ctx, m); err != nil {
+			a.log.Warn("writing versions_merged event failed", "err", err)
+		}
+	}
+	return moved
 }

@@ -128,6 +128,13 @@ export interface TmdbResult {
   year: number | null;
   overview: string;
   posterUrl: string | null;
+  /** Movies, with ?item=: the movie of the item's library already matched with this result (the item would become a version of it). */
+  inLibrary?: { itemId: number; title: string; year: number | null };
+}
+
+/** POST /items/{id}/assign answer: the movie or series that now holds the item (another id when it became a version of a movie). */
+export interface AssignResult {
+  itemId: number;
 }
 
 // --- households, profiles, devices ---
@@ -474,6 +481,7 @@ export type EventKind =
   | "admin_granted"
   | "admin_revoked"
   | "pin_locked"
+  | "versions_merged"
   | "user_added"
   | "user_removed"
   | "invitation_created";
@@ -538,4 +546,116 @@ export interface InternetCheck {
   outside: string;
   /** ok, failed, other_device, skipped. */
   loopback: string;
+}
+
+// --- media browser ---
+
+/** GET /items entry: an Item plus what a poster grid needs. */
+export interface BrowseItem extends Item {
+  /** Poster URL, "" when none. */
+  poster: string;
+  addedAt: number;
+  episodeCount: number;
+  /** Runtime in seconds (0 when unknown). */
+  durationS: number;
+  /** Best video of the title; null when unknown. */
+  quality: VideoInfo | null;
+  /** Language codes of the subtitles of the title. */
+  subtitleLanguages: string[];
+  seasonCount: number;
+  /** Pre-filled TMDB search; only for items with status "unrecognized". */
+  suggestedQuery?: string;
+  suggestedYear?: number | null;
+}
+
+/** GET /items?kind=… */
+export interface BrowsePage {
+  items: BrowseItem[];
+  total: number;
+  /** Totals of the whole kind/library, whatever the filter. */
+  counts: { all: number; unrecognized: number; unrated: number; kindTotal: number };
+}
+
+export interface AudioTrack {
+  index: number;
+  codec: string;
+  language?: string;
+  title?: string;
+  channels: number;
+  default: boolean;
+}
+
+export interface SubtitleTrack {
+  index: number;
+  codec: string;
+  language?: string;
+  title?: string;
+  image: boolean;
+  default: boolean;
+  forced: boolean;
+}
+
+/** Resolution and HDR format of a video stream. */
+export interface VideoInfo {
+  width: number;
+  height: number;
+  hdr?: string;
+}
+
+export type MediaFilter = "all" | "unrecognized" | "unrated";
+export type MediaView = "list" | "grid";
+
+export interface TitleFile {
+  id: number;
+  path: string;
+  size: number;
+  playable: boolean;
+  problem: string;
+  durationS: number;
+  video: VideoInfo | null;
+  audio: AudioTrack[];
+  subtitles: SubtitleTrack[];
+  /** Video codec as ffprobe names it ("hevc"); "" without video. */
+  videoCodec: string;
+  /** Container ("matroska,webm", "mov,mp4,..."). */
+  container: string;
+}
+
+export interface TitleEpisode {
+  id: number;
+  episode: number | null;
+  title: string;
+  still: string;
+  status: string;
+  files: TitleFile[];
+  /** Runtime in seconds (0 = unknown). */
+  durationS: number;
+  /** Unix seconds. */
+  addedAt: number;
+}
+
+export interface TitleSeason {
+  id: number;
+  /** 0 = specials. */
+  season: number;
+  episodes: TitleEpisode[];
+}
+
+/** GET /items/{id} */
+export interface TitleDetail extends Item {
+  overview: string;
+  poster: string;
+  backdrop: string;
+  libraryName: string;
+  /** Unix seconds. */
+  addedAt: number;
+  /** Runtime in seconds (0 = unknown). */
+  durationS: number;
+  /** Pre-filled TMDB search; only for items with status "unrecognized". */
+  suggestedQuery?: string;
+  suggestedYear?: number | null;
+  /** Movies; omitted when empty. */
+  files?: TitleFile[];
+  /** Series; omitted when empty. */
+  seasons?: TitleSeason[];
 }

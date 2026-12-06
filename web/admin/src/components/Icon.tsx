@@ -19,9 +19,13 @@ export type IconName =
   | "alert"
   | "film"
   | "series"
+  | "more"
   | "checkCircle"
   | "key"
-  | "qr";
+  | "qr"
+  | "search"
+  | "list"
+  | "grid";
 
 // Stroke icons draw with currentColor strokes.
 const paths: Record<IconName, () => JSX.Element> = {
@@ -86,6 +90,13 @@ const paths: Record<IconName, () => JSX.Element> = {
       <path d="M8 21h8M8 2l4 3 4-3" />
     </>
   ),
+  more: () => (
+    <>
+      <circle cx="5" cy="12" r="1" />
+      <circle cx="12" cy="12" r="1" />
+      <circle cx="19" cy="12" r="1" />
+    </>
+  ),
   key: () => (
     <>
       <circle cx="8" cy="15" r="4.5" />
@@ -98,6 +109,28 @@ const paths: Record<IconName, () => JSX.Element> = {
       <rect x="14" y="3" width="7" height="7" rx="1" />
       <rect x="3" y="14" width="7" height="7" rx="1" />
       <path d="M14 14h3v3M21 14v.5M14 21h3M21 18v3h-2" />
+    </>
+  ),
+  search: () => (
+    <>
+      <circle cx="11" cy="11" r="7" />
+      <path d="M20 20l-3.5-3.5" />
+    </>
+  ),
+  list: () => (
+    <>
+      <path d="M8 6h13M8 12h13M8 18h13" />
+      <rect x="3" y="4.5" width="2.5" height="3" rx="0.5" />
+      <rect x="3" y="10.5" width="2.5" height="3" rx="0.5" />
+      <rect x="3" y="16.5" width="2.5" height="3" rx="0.5" />
+    </>
+  ),
+  grid: () => (
+    <>
+      <rect x="3" y="3" width="7" height="9" rx="1.5" />
+      <rect x="14" y="3" width="7" height="9" rx="1.5" />
+      <rect x="3" y="15" width="7" height="6" rx="1.5" />
+      <rect x="14" y="15" width="7" height="6" rx="1.5" />
     </>
   ),
   checkCircle: () => (

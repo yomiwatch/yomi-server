@@ -56,7 +56,7 @@ const (
 
 	// CodeItemNotFound (404): the item does not exist (or has no playable file).
 	CodeItemNotFound = "item_not_found"
-	// CodeInvalidQuery (400): invalid kind, filter, sort, q or year (admin item list: unrated=true missing; TMDB search), or the nonce of GET /api/v1/connect-proof.
+	// CodeInvalidQuery (400): invalid kind, filter, sort, q or year (admin item list: bad kind, sort or library; TMDB search), or the nonce of GET /api/v1/connect-proof.
 	CodeInvalidQuery = "invalid_query"
 	// CodeInvalidPaging (400): offset or limit is not a non-negative number.
 	CodeInvalidPaging = "invalid_paging"

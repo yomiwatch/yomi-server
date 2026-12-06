@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { setLang } from "../i18n";
 import Layout from "./Layout";
 
 afterEach(cleanup);
@@ -14,7 +15,7 @@ describe("Layout and Nav", () => {
     ));
     const nav = screen.getByRole("navigation", { name: "Administration" });
     const hrefs = within(nav).getAllByRole("link").map((a) => a.getAttribute("href"));
-    expect(hrefs).toEqual(["/admin/", "/admin/libraries", "/admin/profiles", "/admin/users", "/admin/devices", "/admin/settings", "/web/account"]);
+    expect(hrefs).toEqual(["/admin/", "/admin/movies", "/admin/series", "/admin/libraries", "/admin/profiles", "/admin/users", "/admin/devices", "/admin/settings", "/web/account"]);
     expect(screen.queryByRole("link", { name: "Administrators" })).toBeNull();
     expect(screen.getByRole("link", { name: "Devices" }).getAttribute("aria-current")).toBe("page");
     expect(screen.getByRole("link", { name: "Overview" }).getAttribute("aria-current")).toBeNull();
@@ -29,5 +30,22 @@ describe("Layout and Nav", () => {
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
     expect(onSignOut).toHaveBeenCalledTimes(1);
     expect(screen.getByText("content")).toBeTruthy();
+  });
+
+  it("lists Movies and Series after Overview", () => {
+    render(() => (
+      <Layout current="overview" user="jesse" serverName="Home" version="1" onSignOut={() => {}}>
+        <p>x</p>
+      </Layout>
+    ));
+    const nav = screen.getByRole("navigation", { name: "Administration" });
+    const names = () => within(nav).getAllByRole("link").map((a) => a.textContent);
+    expect(names().slice(0, 5)).toEqual(["Overview", "Movies", "Series", "Libraries", "Profiles"]);
+    setLang("nl");
+    try {
+      expect(names()[1]).toBe("Films");
+    } finally {
+      setLang("en");
+    }
   });
 });

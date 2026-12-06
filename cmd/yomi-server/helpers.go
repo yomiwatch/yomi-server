@@ -134,6 +134,12 @@ type refetchResumer interface {
 	ResumeRefetches()
 }
 
+// versionMerger is implemented by httpapi.API: it merges movies with the
+// same TMDB match into one movie with versions, with events.
+type versionMerger interface {
+	MergeVersions(ctx context.Context, item int64) map[int64]int64
+}
+
 type enricher interface {
 	EnrichPending(ctx context.Context, force bool) (tmdb.EnrichResult, error)
 	BackfillRatings(ctx context.Context, limit int) (int, error)
@@ -207,6 +213,9 @@ func scanAll(ctx context.Context, d *sql.DB, sc libraryScanner, m enricher, ev *
 	}
 	if r, ok := sc.(refetchResumer); ok {
 		r.ResumeRefetches()
+	}
+	if mv, ok := sc.(versionMerger); ok {
+		mv.MergeVersions(ctx, 0)
 	}
 	// After the enrichment, so titles TMDB could not match count too.
 	for _, f := range follow {

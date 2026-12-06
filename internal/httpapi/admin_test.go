@@ -166,7 +166,7 @@ func TestUnmatchedAndAssign(t *testing.T) {
 		!strings.Contains(w.Body.String(), `"kind":"movie"`) {
 		t.Fatalf("unrecognized = %s", w.Body)
 	}
-	wantStatus(t, e.adminDo("POST", "/items/"+itoa(item)+"/assign", map[string]int{"tmdbId": 603}), http.StatusNoContent)
+	wantStatus(t, e.adminDo("POST", "/items/"+itoa(item)+"/assign", map[string]int{"tmdbId": 603}), http.StatusOK)
 	if len(e.matcher.assigned) != 1 || e.matcher.assigned[0] != [2]int64{item, 603} {
 		t.Fatalf("assign = %v", e.matcher.assigned)
 	}
@@ -424,5 +424,26 @@ func TestSetupCreatesProfile(t *testing.T) {
 	wantStatus(t, e.do(e.h, "POST", "/admin/api/v1/setup", setupBody("another-password")), http.StatusConflict)
 	if ps := decodeBody[[]adminProfileJSON](t, e.adminDo("GET", "/profiles", nil)); len(ps) != 1 {
 		t.Fatalf("profiles after a second setup = %+v", ps)
+	}
+}
+
+// A manual match that makes two movies share a TMDB id merges them in the
+// same request.
+func TestAssignMergesVersions(t *testing.T) {
+	e := newEnv(t)
+	a, _ := e.movie("Alpha", probeH264, "")
+	b, _ := e.movie("Alpha 4K", probeH264, "")
+	e.db.Exec(`UPDATE items SET tmdb_id = 5, status = 'ok' WHERE id IN (?, ?)`, a, b)
+	wantStatus(t, e.adminDo("POST", "/items/"+itoa(b)+"/assign", map[string]int{"tmdbId": 5}), http.StatusOK)
+	var items, files int
+	e.db.QueryRow(`SELECT COUNT(*) FROM items WHERE kind = 'movie'`).Scan(&items)
+	e.db.QueryRow(`SELECT COUNT(*) FROM files WHERE item_id = ?`, a).Scan(&files)
+	if items != 1 || files != 2 {
+		t.Fatalf("items = %d, files on survivor = %d", items, files)
+	}
+	var n int
+	e.db.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = 'versions_merged' AND item_id = ?`, a).Scan(&n)
+	if n != 1 {
+		t.Fatalf("versions_merged events = %d", n)
 	}
 }

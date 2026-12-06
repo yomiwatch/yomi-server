@@ -1,0 +1,129 @@
+import { MemoryRouter, Route } from "@solidjs/router";
+import { cleanup, fireEvent, render, screen, within } from "@solidjs/testing-library";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { BrowseItem } from "../api/types";
+import { setLang } from "../i18n";
+import MediaTable from "./MediaTable";
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  setLang("en");
+});
+
+function item(id: number, over: Partial<BrowseItem> = {}): BrowseItem {
+  return {
+    id,
+    kind: "movie",
+    title: `Film ${id}`,
+    year: 2000 + id,
+    libraryId: 3,
+    path: `/media/films/${id}.mkv`,
+    tmdbId: id,
+    rating: null,
+    ratingSource: null,
+    status: "ok",
+    poster: "",
+    addedAt: 0,
+    episodeCount: 0,
+    durationS: 0,
+    quality: null,
+    subtitleLanguages: [],
+    seasonCount: 0,
+    ...over,
+  };
+}
+
+function show(kind: "movie" | "series", items: BrowseItem[], onEdit = vi.fn(), onScan = vi.fn()) {
+  vi.stubGlobal("fetch", async () => new Response("{}", { status: 404, headers: { "Content-Type": "application/json" } }));
+  render(() => (
+    <MemoryRouter root={() => <MediaTable kind={kind} items={items} onEdit={onEdit} onScan={onScan} />}>
+      <Route path="/" component={() => null} />
+    </MemoryRouter>
+  ));
+  return { onEdit, onScan };
+}
+
+const headers = () => screen.getAllByRole("columnheader").map((h) => h.textContent);
+
+describe("MediaTable", () => {
+  it("has the movie columns", () => {
+    show("movie", [item(1)]);
+    expect(headers()).toEqual(["Title", "Quality", "Subtitles", "Age", "Added", "Options"]);
+  });
+
+  it("has the series columns and the season and episode counts", () => {
+    show("series", [item(1, { kind: "series", seasonCount: 2, episodeCount: 16 }), item(2, { kind: "series", seasonCount: 1, episodeCount: 1 })]);
+    expect(headers()).toEqual(["Title", "Episodes", "Age", "Added", "Options"]);
+    expect(screen.getByText("2 seasons · 16 episodes")).toBeTruthy();
+    expect(screen.getByText("1 season · 1 episode")).toBeTruthy();
+  });
+
+  it("shows a movie row with quality, subtitles, age, added and a link", () => {
+    const added = Math.floor(Date.now() / 1000) - 3 * 86_400;
+    show("movie", [
+      item(7, {
+        title: "Dune",
+        year: 2021,
+        durationS: 9060,
+        quality: { width: 3840, height: 2160, hdr: "hdr10" },
+        subtitleLanguages: ["eng", "nl"],
+        rating: 12,
+        addedAt: added,
+      }),
+    ]);
+    const link = screen.getAllByRole("link", { name: /Dune/ })[0];
+    expect(link.getAttribute("href")).toBe("/titles/7");
+    expect(screen.getByText("2021 · 2 h 31 min")).toBeTruthy();
+    expect(screen.getByText("4K")).toBeTruthy();
+    expect(screen.getByText("HDR10")).toBeTruthy();
+    expect(screen.getByText("EN")).toBeTruthy();
+    expect(screen.getByText("NL")).toBeTruthy();
+    expect(screen.getByText("12")).toBeTruthy();
+    expect(screen.getByText("3 days ago")).toBeTruthy();
+  });
+
+  it("shows the file name and a way to match an unrecognized row", () => {
+    const { onEdit } = show("movie", [item(8, { title: "film 2019 final", year: null, status: "unrecognized", path: "/media/films/film.2019.final.mkv" })]);
+    expect(screen.getByText("film.2019.final.mkv")).toBeTruthy();
+    expect(screen.getByText(/Not recognized/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Match yourself" }));
+    expect(onEdit).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a dash for the age of an unrecognized row instead of Fill in", () => {
+    show("movie", [item(8, { status: "unrecognized", path: "/media/films/x.mkv" })]);
+    expect(screen.queryByRole("button", { name: "Fill in" })).toBeNull();
+    expect(screen.getAllByText("–").length).toBe(3);
+  });
+
+  it("shows a dash without quality or subtitles", () => {
+    show("movie", [item(1)]);
+    expect(screen.getAllByText("–").length).toBe(2);
+  });
+
+  it("opens Edit title from Fill in when the age is missing", () => {
+    const { onEdit } = show("movie", [item(1)]);
+    fireEvent.click(screen.getByRole("button", { name: "Fill in" }));
+    expect(onEdit).toHaveBeenCalledWith(expect.objectContaining({ id: 1 }));
+  });
+
+  it("offers Edit title and Scan library in the options menu", () => {
+    const { onEdit, onScan } = show("movie", [item(1, { title: "Dune" })]);
+    fireEvent.click(screen.getByRole("button", { name: "Options for Dune" }));
+    const menu = screen.getByRole("menu");
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Scan library" }));
+    expect(onScan).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Options for Dune" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Edit title" }));
+    expect(onEdit).toHaveBeenCalledTimes(1);
+  });
+
+  it("speaks Dutch", () => {
+    setLang("nl");
+    show("movie", [item(1, { title: "Dune" })]);
+    expect(headers()).toEqual(["Titel", "Kwaliteit", "Ondertitels", "Leeftijd", "Toegevoegd", "Opties"]);
+    expect(screen.getByRole("button", { name: "Invullen" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Opties voor Dune" })).toBeTruthy();
+  });
+});

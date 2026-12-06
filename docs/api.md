@@ -410,11 +410,60 @@ Base path `/admin/api/v1`.
 | `POST /libraries/{id}/scan/stop` | | `204` | `library_not_found`, `scan_not_running` |
 | `GET /folders?path=&q=` | | `{path, parent, folders: [{name, path, hasSubfolders, inUse}], videoFiles, subfolders, truncated}` | `path_outside_media`, `path_not_folder`, `folder_not_found`, `folder_not_readable` |
 | `GET /unmatched` | | `[{id, kind, title, year, libraryId, path, tmdbId, rating, ratingSource, status, suggestedQuery, suggestedYear}]` | |
-| `POST /items/{id}/assign` | `{tmdbId}` | `204`: matches the item by hand | `invalid_tmdb_id`, `item_not_found`, `tmdb_id_not_found`, `tmdb_no_key`, `tmdb_unavailable`, `tmdb_failed` |
-| `GET /tmdb/search?kind=movie\|series&q=&year=` | | up to 20 `[{tmdbId, title, year, overview, posterUrl}]` | `invalid_query`, `tmdb_no_key`, `tmdb_failed` |
+| `POST /items/{id}/assign` | `{tmdbId}` | `{itemId}`: matches the item by hand ([versions](#movie-versions)) | `invalid_tmdb_id`, `item_not_found`, `tmdb_id_not_found`, `tmdb_no_key`, `tmdb_unavailable`, `tmdb_failed` |
+| `GET /tmdb/search?kind=movie\|series&q=&year=&item=` | | up to 20 `[{tmdbId, title, year, overview, posterUrl, inLibrary?}]` ([versions](#movie-versions)) | `invalid_query`, `tmdb_no_key`, `tmdb_failed` |
 | `GET /items?unrated=true&offset=&limit=` | | `{items, total}`: movies and series without an age rating (limit 50, at most 200) | `invalid_query`, `invalid_paging` |
-| `GET /items/{id}` | | one movie or series | `item_not_found` |
+| `GET /items?kind=movie\|series&q=&sort=recent\|title\|year&library=&filter=all\|unrecognized\|unrated&offset=&limit=` | | `{items, total, counts}`: the media browser list ([below](#media-browser)) | `invalid_query`, `invalid_paging` |
+| `GET /items/{id}` | | one movie or series, with text, artwork and files or seasons ([below](#media-browser)) | `item_not_found` |
 | `PUT /items/{id}/rating` | `{rating}` (`null` clears it) | the item | `item_not_found`, `not_rateable`, `invalid_rating` |
+
+<a id="movie-versions"></a>
+
+- **Movie versions:** movies of one library with the same TMDB match become one movie with several
+  files (versions); the one with the lowest id is kept and takes over the files, watch progress,
+  favorites and a manual age rating of the others.
+  - After a scan (the scan loop and `POST /libraries/{id}/scan`) this happens only for movies whose
+    file names all carry the same, known year, so a remake TMDB mixed up stays separate.
+  - A manual match merges the item with the other movies of its library that have the same match,
+    whatever the years. `POST /items/{id}/assign` answers `{itemId}`: the movie that now holds the
+    item. That is `id` itself, unless the item was merged into another movie (its `id` is gone).
+  - With `item` (the id of the movie being matched) a movie result that another movie of the item's
+    library already has as its match carries `inLibrary: {itemId, title, year}`, so the admin UI can
+    ask first. Without `item`, or for series, results have no `inLibrary`.
+  - A movie is a problem (`status: "problem"`) only while none of its files plays; a broken version
+    next to a good one does not keep it from being matched.
+
+<a id="media-browser"></a>
+
+- **Media browser:**
+  - `GET /items?kind=` lists one kind, `movie` or `series`. `q` matches part of the title (case
+    insensitive), `library` limits the list to one library id. `sort` is `recent` (the default:
+    newest added first), `title` (A–Z) or `year` (newest first, unknown years last).
+  - `limit` defaults to 60 and is at most 200 (more is capped); `offset` defaults to 0. Anything
+    that is not a non-negative number answers `400 invalid_paging`; a missing or unknown `kind`,
+    an unknown `sort` or `filter`, or a `library` that is not a number answers `400 invalid_query`.
+    `unrated=true` keeps its own list (see above) and ignores these parameters.
+  - `filter` is `all` (the default), `unrecognized` (no TMDB match yet) or `unrated` (no age
+    rating). `counts` is `{kindTotal, all, unrecognized, unrated}`: `all`, `unrecognized` and `unrated`
+    are for the same `kind`, `q` and `library`, ignoring `filter`; `kindTotal` is every movie or
+    series of the `kind`, ignoring `q`, `library` and `filter` (for the page header).
+  - Each item has the fields of the other item routes (`id`, `kind`, `title`, `year`, `libraryId`,
+    `path`, `tmdbId`, `rating`, `ratingSource`, `status`) plus `poster` (image URL, `""` for
+    none), `addedAt` (for a series, when its newest episode was added), `episodeCount` (episodes
+    of a series, specials (season 0) left out, `0` for a movie), `seasonCount` (seasons with
+    episodes of a series, specials left out, `0` for a movie), `durationS` (runtime of the played file, `0` for a series or a movie without a usable
+    file), `quality` (`{width, height, hdr?}` of the played file, `null` when there is none) and
+    `subtitleLanguages` (the played file's subtitle languages in track order, deduplicated,
+    unknown ones left out; `[]` for a series). `total` counts all matches of the chosen `filter`,
+    not just the page.
+  - `GET /items/{id}` also returns `overview`, `poster`, `backdrop` (image URLs, `""` for none),
+    `libraryName` (the folder name of the library), `addedAt` (unix seconds; for a series, its
+    newest episode) and `durationS` (for a movie, the played file; `0` otherwise). For a movie,
+    `files: [{id, path, size, playable, problem, durationS, videoCodec, container, video, audio,
+    subtitles}]`; for a series, `seasons: [{id, season, episodes: [{id, episode, title, still,
+    status, durationS, addedAt, files}]}]` (`season` 0 holds specials; `episode` is `null` when
+    unknown). `playable` marks the file the server would play. `videoCodec` and `container` are
+    `""` for a problem file.
 
 - **Scanning:**
   - The scan loop runs every 15 minutes, and one scan runs at a time.
@@ -575,6 +624,7 @@ apply or the thing it points to is gone. `limit` defaults to 50, with a maximum 
 | `certificate_failed` | `{code}` | |
 | `admin_granted` / `admin_revoked` | `{username, byUser}` | |
 | `pin_locked` | `{profile, device}` | `deviceId` |
+| `versions_merged` | `{title, versions, merged}`: movies with the same TMDB match became one movie with that many versions; `merged` is `[{itemId, fileIds}]`, each merged-away movie's old id and the files that moved | `itemId`, `libraryId` |
 | `user_added` | `{username, household}` | |
 | `user_removed` | `{username, byUser?}` | |
 | `invitation_created` | `{label, household, byUser?}` | |

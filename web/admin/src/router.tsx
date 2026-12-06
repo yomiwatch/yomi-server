@@ -8,6 +8,9 @@ import ErrorText from "./components/ErrorText";
 import Spinner from "./components/Spinner";
 import { errorText, t } from "./i18n";
 import { prefetchPage } from "./queries";
+import Movies from "./pages/Movies";
+import Series from "./pages/Series";
+import Title from "./pages/Title";
 import Devices from "./pages/Devices";
 import Libraries from "./pages/Libraries";
 import NoAccess from "./pages/NoAccess";
@@ -117,6 +120,9 @@ export default function AppRouter() {
       <Route path="/setup/library" component={SetupLibrary} />
       <Route path="/setup/address" component={SetupAddress} />
       <Route path="/" component={Overview} />
+      <Route path="/movies" component={Movies} />
+      <Route path="/series" component={Series} />
+      <Route path="/titles/:id" component={Title} />
       <Route path="/libraries" component={Libraries} />
       <Route path="/profiles" component={Profiles} />
       <Route path="/users" component={Users} />

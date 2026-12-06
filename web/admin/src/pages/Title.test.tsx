@@ -1,0 +1,344 @@
+import { cleanup, render, screen, waitFor, within } from "@solidjs/testing-library";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import App from "../App";
+import type { TitleDetail, TitleEpisode, TitleFile } from "../api/types";
+import { forgetServerInfo } from "../auth";
+import { setLang, t } from "../i18n";
+import { forgetQueries } from "../queries";
+
+type Reply = [number, unknown?];
+
+let routes: Record<string, (body: unknown) => Reply | Promise<Reply>>;
+let calls: string[];
+
+function file(id: number, over: Partial<TitleFile> = {}): TitleFile {
+  return {
+    id,
+    path: `/media/films/f${id}.mkv`,
+    size: 58.2 * 1024 ** 3,
+    playable: false,
+    problem: "",
+    durationS: 9064,
+    videoCodec: "hevc",
+    container: "matroska,webm",
+    video: { width: 3840, height: 2160, hdr: "hdr10" },
+    audio: [
+      { index: 1, codec: "eac3", language: "eng", channels: 6, default: true },
+      { index: 4, codec: "aac", language: "nld", channels: 2, default: false },
+    ],
+    subtitles: [
+      { index: 2, codec: "subrip", language: "eng", image: false, default: false, forced: false },
+      { index: 3, codec: "hdmv_pgs_subtitle", language: "nld", image: true, default: false, forced: false },
+    ],
+    ...over,
+  };
+}
+
+function detail(over: Partial<TitleDetail> = {}): TitleDetail {
+  return {
+    id: 7,
+    kind: "movie",
+    title: "Dune",
+    year: 2021,
+    libraryId: 3,
+    path: "/media/films/f1.mkv",
+    tmdbId: 1,
+    rating: 12,
+    ratingSource: "tmdb",
+    status: "ok",
+    overview: "Sand.",
+    libraryName: "Films 4K",
+    addedAt: 1_800_000_000,
+    durationS: 9060,
+    poster: "/api/v1/images/p1",
+    backdrop: "/api/v1/images/b1",
+    ...over,
+  };
+}
+
+function ep(id: number, n: number | null, files: TitleFile[] = [file(id * 10, { playable: true })]): TitleEpisode {
+  return { id, episode: n, title: `Ep ${id}`, still: "", status: "ok", files, durationS: 3600, addedAt: 1_800_000_000 };
+}
+
+beforeEach(() => {
+  calls = [];
+  forgetQueries();
+  routes = {
+    "GET /session": () => [200, { setUp: true, onboardingDone: true, user: { id: 1, username: "jesse", isAdmin: true, mustChangePassword: false } }],
+    "GET /settings": () => [200, { serverName: "Home server", customUrl: "", onboardingDone: true }],
+    "GET /status": () => [200, { ok: true, problems: [], version: "1", counts: { movies: 1, series: 0, episodes: 0 }, watching: [], hardware: { kind: "cpu", h264: true, hevc: true, speed4K: 0, mode: "auto" }, connect: null, scans: [], enrichment: { running: false, done: 0, total: 0 } }],
+    "GET /libraries": () => [200, []],
+    "GET /rating-systems": () => [200, []],
+    "GET /items/7": () => [200, detail({ files: [file(1), file(2, { playable: true })] })],
+  };
+  vi.stubGlobal("scrollTo", () => {});
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    const key = `${init.method ?? "GET"} ${url.replace("/admin/api/v1", "")}`;
+    calls.push(key);
+    const body = typeof init.body === "string" ? JSON.parse(init.body) : undefined;
+    const handler = routes[key];
+    const [code, data] = handler ? await handler(body) : [404, { error: "not found", code: "not_found" }];
+    return new Response(code === 204 ? null : JSON.stringify(data), { status: code, headers: { "Content-Type": "application/json" } });
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  forgetServerInfo();
+  vi.unstubAllGlobals();
+  setLang("en");
+  localStorage.clear();
+});
+
+function start(path = "/admin/titles/7") {
+  window.history.replaceState(null, "", path);
+  render(() => <App />);
+}
+
+describe("Title", () => {
+  it("shows a movie's hero", async () => {
+    start();
+    expect(await screen.findByRole("heading", { level: 1, name: "Dune" })).toBeTruthy();
+    expect(document.querySelector('img[src="/api/v1/images/b1?w=1280"]')).toBeTruthy();
+    expect(document.querySelector('img[src="/api/v1/images/p1?w=300"]')).toBeTruthy();
+    expect(document.querySelector(".title-hero-meta")!.textContent).toBe("Movie·2021·2 h 31 min124KHDR10");
+    expect([...document.querySelectorAll(".title-hero .title-badge")].map((b) => b.textContent)).toEqual(["12", "4K", "HDR10"]);
+    expect(document.querySelector<HTMLAnchorElement>(".title-back")!.getAttribute("href")).toBe("/admin/movies");
+  });
+
+  it("opens the played file and collapses the others", async () => {
+    start();
+    await screen.findByRole("heading", { level: 1, name: "Dune" });
+    expect(screen.getByText("2 versions")).toBeTruthy();
+    expect(screen.getAllByText(t("title.playable"))).toHaveLength(1);
+    expect(screen.getByText("Plays on TV")).toBeTruthy();
+    const open = screen.getByText("f2.mkv").closest("li")!;
+    expect(within(open).getByText("/media/films/")).toBeTruthy();
+    expect(within(open).getByText("3840 × 2160 · HDR10")).toBeTruthy();
+    expect(within(open).getByText("HEVC")).toBeTruthy();
+    expect(within(open).getByText("58.2 GB")).toBeTruthy();
+    expect(within(open).getByText("E-AC-3 5.1")).toBeTruthy();
+    expect(within(open).getAllByText("English").length).toBe(2);
+    expect(within(open).getByText(t("title.default"))).toBeTruthy();
+    expect(within(open).queryByRole("button", { name: /tracks/ })).toBeNull();
+
+    const closed = screen.getByText("f1.mkv").closest("li")!;
+    expect(within(closed).queryByText("E-AC-3 5.1")).toBeNull();
+    expect(within(closed).getByText(/58\.2 GB · English, Dutch$/)).toBeTruthy();
+    const toggle = within(closed).getByRole("button", { name: "Show tracks" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    await userEvent.click(toggle);
+    expect(within(closed).getByRole("button", { name: "Hide tracks" }).getAttribute("aria-expanded")).toBe("true");
+    expect(within(closed).getByText("E-AC-3 5.1")).toBeTruthy();
+    expect(within(closed).getByText("PGS (image)")).toBeTruthy();
+  });
+
+  it("shows a problem file instead of facts and tracks", async () => {
+    routes["GET /items/7"] = () => [200, detail({ files: [file(1, { problem: "no video stream", video: null, audio: [], subtitles: [] })] })];
+    start();
+    expect(await screen.findByText("File cannot be played: no video stream")).toBeTruthy();
+    expect(screen.queryByText(t("title.facts.picture"))).toBeNull();
+    expect(screen.queryByText(t("title.audio"))).toBeNull();
+  });
+
+  it("lists the details of a matched movie", async () => {
+    start();
+    await screen.findByRole("heading", { level: 1, name: "Dune" });
+    const details = document.querySelector(".title-details")!;
+    expect(within(details as HTMLElement).getByText("Dune (2021) ·", { exact: false })).toBeTruthy();
+    expect(within(details as HTMLElement).getByRole("link", { name: "TMDB" }).getAttribute("href")).toBe("https://www.themoviedb.org/movie/1");
+    expect(within(details as HTMLElement).getByText("12 years · from TMDB")).toBeTruthy();
+    expect(within(details as HTMLElement).getByText("Films 4K")).toBeTruthy();
+    expect(within(details as HTMLElement).getByText("January 15, 2027")).toBeTruthy();
+  });
+
+  it("says when a title is not recognized", async () => {
+    routes["GET /items/7"] = () => [200, detail({ tmdbId: null, rating: null, ratingSource: null, files: [file(1, { playable: true })] })];
+    start();
+    expect(await screen.findByText(t("title.notMatched"))).toBeTruthy();
+    expect(document.querySelector(".title-details a")).toBeNull();
+  });
+
+  function series(over: Partial<TitleDetail> = {}) {
+    routes["GET /items/7"] = () => [
+      200,
+      detail({
+        kind: "series",
+        files: undefined,
+        seasons: [
+          { id: 1, season: 1, episodes: [ep(1, 1), ep(2, 2, [file(20, { playable: true, subtitles: [] })])] },
+          { id: 3, season: 0, episodes: [ep(4, null)] },
+          { id: 2, season: 2, episodes: [ep(3, 1)] },
+        ],
+        ...over,
+      }),
+    ];
+  }
+
+  it("shows the series hero meta without specials in the counts", async () => {
+    series();
+    start();
+    await screen.findByRole("heading", { level: 1, name: "Dune" });
+    expect(document.querySelector(".title-hero-meta")!.textContent).toBe("Series·2021·2 seasons·3 episodes12");
+    expect(document.querySelector(".title-back")!.getAttribute("href")).toBe("/admin/series");
+  });
+
+  it("shows season tabs with the first season selected and specials last", async () => {
+    series();
+    start();
+    await screen.findByRole("heading", { level: 1, name: "Dune" });
+    const tabs = screen.getAllByRole("tab");
+    expect(tabs.map((x) => x.textContent)).toEqual(["Season 1", "Season 2", "Specials"]);
+    expect(tabs.map((x) => x.getAttribute("aria-selected"))).toEqual(["true", "false", "false"]);
+    expect(screen.getByText("2 episodes")).toBeTruthy();
+    expect(screen.getByText("E1 · Ep 1")).toBeTruthy();
+    expect(screen.queryByText("E1 · Ep 3")).toBeNull();
+  });
+
+  it("switches season with a click and keeps it in the URL", async () => {
+    series();
+    start();
+    await screen.findByRole("heading", { level: 1, name: "Dune" });
+    await userEvent.click(screen.getByRole("tab", { name: "Season 2" }));
+    expect(screen.getByRole("tab", { name: "Season 2" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByText("E1 · Ep 3")).toBeTruthy();
+    expect(screen.getByText("1 episode")).toBeTruthy();
+    expect(window.location.search).toBe("?season=2");
+  });
+
+  it("restores the season from the URL", async () => {
+    series();
+    start("/admin/titles/7?season=0");
+    await screen.findByRole("heading", { level: 1, name: "Dune" });
+    expect(screen.getByRole("tab", { name: "Specials" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByText("Ep 4")).toBeTruthy();
+  });
+
+  it("moves between tabs with the arrow keys", async () => {
+    series();
+    start();
+    await screen.findByRole("heading", { level: 1, name: "Dune" });
+    screen.getByRole("tab", { name: "Season 1" }).focus();
+    await userEvent.keyboard("{ArrowRight}");
+    const next = screen.getByRole("tab", { name: "Season 2" });
+    expect(next.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(next);
+    await userEvent.keyboard("{ArrowLeft}{ArrowLeft}");
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Specials" }));
+  });
+
+  it("expands an episode row to its file", async () => {
+    series();
+    start();
+    const row = (await screen.findByRole("button", { name: /E1 · Ep 1/ }));
+    expect(row.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("Plays on TV")).toBeNull();
+    await userEvent.click(row);
+    expect(row.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("/media/films/f10.mkv")).toBeTruthy();
+    expect(screen.getByText("Plays on TV")).toBeTruthy();
+    expect(screen.getByText("3840 × 2160 · HDR10")).toBeTruthy();
+    expect(screen.getByText("58.2 GB", { exact: false })).toBeTruthy();
+    expect(screen.getByText("English · E-AC-3 5.1, Dutch · AAC 2.0")).toBeTruthy();
+    await userEvent.click(row);
+    expect(row.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("shows a problem episode file as its problem line", async () => {
+    series({ seasons: [{ id: 1, season: 1, episodes: [ep(1, 1, [file(10, { problem: "no video stream", video: null })])] }] });
+    start();
+    await userEvent.click(await screen.findByRole("button", { name: /E1 · Ep 1/ }));
+    expect(screen.getByText("File cannot be played: no video stream")).toBeTruthy();
+  });
+
+  it("shows episode runtime, quality and subtitle chips; no E without a number", async () => {
+    series();
+    start("/admin/titles/7?season=0");
+    expect(await screen.findByText("Ep 4")).toBeTruthy();
+    expect(screen.queryByText(/^E\d/)).toBeNull();
+    await userEvent.click(screen.getByRole("tab", { name: "Season 1" }));
+    const first = screen.getByRole("button", { name: /E1 · Ep 1/ }).closest("li")!;
+    expect(within(first).getByText(/^1 h 0 min|^60 min|^1 h/)).toBeTruthy();
+    expect(within(first).getByText("EN").className).toBe("media-lang");
+    expect(within(first).getByText("NL").className).toBe("media-lang");
+    expect(within(first).getByText("4K").className).toBe("media-badge");
+    expect(within(first).getByText("HDR10").className).toBe("media-badge");
+    const second = screen.getByRole("button", { name: /E2 · Ep 2/ }).closest("li")!;
+    expect(within(second).queryByText("EN")).toBeNull();
+  });
+
+  it("says so when a series has no episodes yet", async () => {
+    series({ seasons: [] });
+    start();
+    expect(await screen.findByText("No episodes yet.")).toBeTruthy();
+  });
+
+  it("offers only Scan library in the detail menu", async () => {
+    start();
+    await screen.findByRole("heading", { level: 1, name: "Dune" });
+    await userEvent.click(screen.getByRole("button", { name: "Options for Dune" }));
+    expect(screen.getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Scan library"]);
+  });
+
+  it("shows a rating of 0 in the details like the hero, not as 0 years", async () => {
+    routes["GET /items/7"] = () => [200, detail({ rating: 0, files: [file(1, { playable: true })] })];
+    start();
+    await screen.findByRole("heading", { level: 1, name: "Dune" });
+    expect(within(document.querySelector(".title-details") as HTMLElement).queryByText(/0 years/)).toBeNull();
+  });
+
+  it("shows not found with a link back", async () => {
+    routes["GET /items/7"] = () => [404, { error: "gone", code: "item_not_found" }];
+    start();
+    expect(await screen.findByText(t("title.notFound"))).toBeTruthy();
+    expect(document.querySelector(".title-back")!.getAttribute("href")).toBe("/admin/movies");
+  });
+
+  it("shows a retry for other errors", async () => {
+    routes["GET /items/7"] = () => [500, { error: "boom", code: "internal" }];
+    start();
+    expect(await screen.findByRole("button", { name: "Try again" })).toBeTruthy();
+  });
+
+  it("opens Edit title from the hero button and reloads after a change", async () => {
+    routes["GET /tmdb/search?kind=movie&q=Dune&year=2021&item=7"] = () => [200, []];
+    routes["PUT /items/7/rating"] = () => [200, detail({ rating: 16 })];
+    start();
+    await screen.findByRole("heading", { level: 1, name: "Dune" });
+    await userEvent.click(screen.getByRole("button", { name: "Edit title" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toBeTruthy();
+    const before = calls.filter((c) => c === "GET /items/7").length;
+    await userEvent.selectOptions(within(dialog).getByRole("combobox", { name: /rating/i }), "16");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(calls.filter((c) => c === "GET /items/7").length).toBeGreaterThan(before));
+  });
+
+  it("goes to the surviving movie when the title became a version of it", async () => {
+    routes["GET /tmdb/search?kind=movie&q=Dune&year=2021&item=7"] = () => [
+      200,
+      [{ tmdbId: 438631, title: "Dune", year: 2021, overview: "", posterUrl: null, inLibrary: { itemId: 5, title: "Dune", year: 2021 } }],
+    ];
+    routes["POST /items/7/assign"] = () => [200, { itemId: 5 }];
+    routes["GET /items/5"] = () => [200, detail({ id: 5, title: "Dune (merged)" })];
+    start();
+    await screen.findByRole("heading", { level: 1, name: "Dune" });
+    await userEvent.click(screen.getByRole("button", { name: "Edit title" }));
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.click(await within(dialog).findByRole("button", { name: /Dune \(2021\)/ }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await userEvent.click(within(await screen.findByRole("dialog", { name: "Extra version" })).getByRole("button", { name: "Continue" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Dune (merged)" })).toBeTruthy();
+    expect(window.location.pathname).toBe("/admin/titles/5");
+  });
+
+  it("starts a library scan from the header menu", async () => {
+    routes["POST /libraries/3/scan"] = () => [204];
+    start();
+    await screen.findByRole("heading", { level: 1, name: "Dune" });
+    await userEvent.click(screen.getByRole("button", { name: "Options for Dune" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Scan library" }));
+    await waitFor(() => expect(calls).toContain("POST /libraries/3/scan"));
+  });
+});
