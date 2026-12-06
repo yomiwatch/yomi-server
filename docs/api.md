@@ -211,6 +211,23 @@ matched before this feature get theirs once, in the background after the upgrade
 - `bandwidthKbps` is the viewer's measured speed, used only outside the home (see
   [Viewers outside the home](https://yomi.watch/docs/remote-access#viewers-outside-the-home)).
 
+**Subtitle tracks**
+
+- The `subtitles` of a movie or episode (`GET /items/{id}`: `{index, codec, language, title,
+  image, default, forced}`) list the embedded tracks of the played file, with their stream index
+  as `index`, followed by the subtitle files next to it or downloaded by the server (external
+  tracks). An external track has `index` = 1000 + its subtitle id, so it never collides with a
+  stream index; pass that `index` as `subtitleIndex` to `POST /play`. The `subtitles` of
+  `POST /play` (`{index, language, title, url}`) are the text tracks, embedded and external, each
+  with its `GET /stream/{key}/{session}/subtitles/{index}.vtt` URL (WebVTT).
+- There is at most one external track per language (and forced-ness): the best one the server
+  has (a synced or corrected file over one it has not checked). Its `language` is the code of an
+  embedded track in that language when there is one, else the ISO 639-2 code (`nld`), so a
+  language the app remembers matches both.
+- A track the server could not check against the video, or found out of sync and could not
+  correct, has the `title` "Not checked" ("Niet gecontroleerd" when the metadata language is
+  Dutch). An out-of-sync one is only offered while nothing else exists in its language.
+
 **Start position**
 
 - `actualStartSeconds` is the title time at which stream time 0 really starts (never negative). The
@@ -432,13 +449,13 @@ Base path `/admin/api/v1`.
 | `POST /items/{id}/assign` | `{tmdbId}` | `{itemId}`: matches the item by hand ([versions](#movie-versions)) | `invalid_tmdb_id`, `item_not_found`, `tmdb_id_not_found`, `tmdb_no_key`, `tmdb_unavailable`, `tmdb_failed` |
 | `GET /tmdb/search?kind=movie\|series&q=&year=&item=` | | up to 20 `[{tmdbId, title, year, overview, posterUrl, inLibrary?}]` ([versions](#movie-versions)) | `invalid_query`, `tmdb_no_key`, `tmdb_failed` |
 | `GET /items?unrated=true&offset=&limit=` | | `{items, total}`: movies and series without an age rating (limit 50, at most 200) | `invalid_query`, `invalid_paging` |
-| `GET /items?kind=movie\|series&q=&sort=recent\|title\|year&library=&filter=all\|unrecognized\|unrated&offset=&limit=` | | `{items, total, counts}`: the media browser list ([below](#media-browser)) | `invalid_query`, `invalid_paging` |
+| `GET /items?kind=movie\|series&q=&sort=recent\|title\|year&library=&filter=all\|unrecognized\|unrated\|nosubs&offset=&limit=` | | `{items, total, counts}`: the media browser list ([below](#media-browser)) | `invalid_query`, `invalid_paging` |
 | `GET /items/{id}` | | one movie or series, with text, artwork and files or seasons ([below](#media-browser)) | `item_not_found` |
 | `PUT /items/{id}/rating` | `{rating}` (`null` clears it) | the item | `item_not_found`, `not_rateable`, `invalid_rating` |
-| `POST /items/{id}/subtitles/search` | | `202`: queues the played files of a movie, episode, season or series for a subtitle search | `item_not_found`, `subtitles_off`, `subtitles_failed` |
+| `POST /items/{id}/subtitles/search` | | `202`: queues the played files of a movie, episode, season or series for a subtitle search (the back-off does not apply; the limits do) | `item_not_found`, `subtitles_off` |
 | `POST /subtitles/test` | | `{remaining}`: logs in at OpenSubtitles and reads today's remaining downloads (`null` = unknown) | `subtitles_off`, `subtitles_failed` |
-| `GET /subtitles/status` | | `{enabled, downloadedToday, remaining, nextRun, running}`: `nextRun` is Unix seconds, `0` = none planned | `subtitles_off` |
-| `POST /subtitles/{id}/reject` | | `204`: rejects this subtitle and queues the next candidate | `subtitle_not_found`, `subtitles_off` |
+| `GET /subtitles/status` | | `{enabled, downloadedToday, remaining, nextRun, running, queued}`: `remaining` is `null` while unknown (also once OpenSubtitles' daily reset has passed), `nextRun` is Unix seconds (`0` = none planned), `queued` counts the movies and episodes waiting for a search asked for with `subtitles/search` or `reject` | `subtitles_off` |
+| `POST /subtitles/{id}/reject` | | `204`: rejects this subtitle (a downloaded or corrected file of the server is deleted, a sidecar is only marked rejected) and queues the next candidate. Works without an OpenSubtitles key too (then nothing is queued) | `subtitle_not_found` |
 
 <a id="movie-versions"></a>
 
@@ -466,10 +483,17 @@ Base path `/admin/api/v1`.
     that is not a non-negative number answers `400 invalid_paging`; a missing or unknown `kind`,
     an unknown `sort` or `filter`, or a `library` that is not a number answers `400 invalid_query`.
     `unrated=true` keeps its own list (see above) and ignores these parameters.
-  - `filter` is `all` (the default), `unrecognized` (no TMDB match yet) or `unrated` (no age
-    rating). `counts` is `{kindTotal, all, unrecognized, unrated}`: `all`, `unrecognized` and `unrated`
+  - `filter` is `all` (the default), `unrecognized` (no TMDB match yet), `unrated` (no age
+    rating) or `nosubs` (no good subtitle in the first wanted subtitle language: for a movie its
+    played file, for a series any episode's; see below). Another value answers
+    `400 invalid_query` ("filter must be all, unrecognized, unrated or nosubs"). `counts` is
+    `{kindTotal, all, unrecognized, unrated, noSubs}`: `all`, `unrecognized`, `unrated` and `noSubs`
     are for the same `kind`, `q` and `library`, ignoring `filter`; `kindTotal` is every movie or
-    series of the `kind`, ignoring `q`, `library` and `filter` (for the page header).
+    series of the `kind`, ignoring `q`, `library` and `filter` (for the page header). Without an
+    OpenSubtitles key, or without wanted languages, `noSubs` is `0` and `nosubs` matches nothing.
+    A good subtitle is an embedded non-forced text track, or a subtitle file that is not forced,
+    rejected or out of sync; a file whose tracks the server has not read yet (just after an
+    upgrade) is not counted.
   - Each item has the fields of the other item routes (`id`, `kind`, `title`, `year`, `libraryId`,
     `path`, `tmdbId`, `rating`, `ratingSource`, `status`) plus `poster` (image URL, `""` for
     none), `addedAt` (for a series, when its newest episode was added), `episodeCount` (episodes
@@ -479,6 +503,11 @@ Base path `/admin/api/v1`.
     `subtitleLanguages` (the played file's subtitle languages in track order, deduplicated,
     unknown ones left out; `[]` for a series). `total` counts all matches of the chosen `filter`,
     not just the page.
+  - With an OpenSubtitles key, each item also has `subtitleStatus`: per wanted subtitle language
+    `ok` (an embedded text track or a synced file), `pending` (only files not checked yet),
+    `none`, and for a series `partial` (some episodes have one). A series also has
+    `subtitleCoverage`: per language `{ok, pending, total}`, counting its episodes with a played
+    file. Without a key `subtitleStatus` is `{}`.
   - `GET /items/{id}` also returns `overview`, `poster`, `backdrop` (image URLs, `""` for none),
     `libraryName` (the folder name of the library), `addedAt` (unix seconds; for a series, its
     newest episode) and `durationS` (for a movie, the played file; `0` otherwise). For a movie,
@@ -487,6 +516,27 @@ Base path `/admin/api/v1`.
     status, durationS, addedAt, files}]}]` (`season` 0 holds specials; `episode` is `null` when
     unknown). `playable` marks the file the server would play. `videoCodec` and `container` are
     `""` for a problem file.
+  - Subtitles in `GET /items/{id}`: `subtitleLanguages` (the wanted languages; `[]` without an
+    OpenSubtitles key), `subtitleStatus` per wanted language (a movie's played file; each episode
+    has its own), and per file:
+    - `subtitleFiles: [{id, language, forced, kind, status, correction, score, location}]`: `kind`
+      is `sidecar` (found next to the video), `download` or `corrected` (a corrected copy of a
+      sidecar); `status` is `unchecked`, `in_sync`, `corrected` (a sidecar replaced by its
+      corrected copy), `rejected` or `out_of_sync`; `correction` is `{ratio, offsetMs, segments:
+      [{fromMs, offsetMs}], dropped, score, worstWindow}` or `null`; `score` is the sync score
+      (`null` when not checked); `location` is `media` (next to the video) or `data` (in the
+      server's data folder: the media folder is read-only, or the name next to the video is taken).
+    - `subtitleJobs: [{language, lastResult, nextTry}]`: the last search per language.
+      `lastResult` is `found`, `not_found` (OpenSubtitles had nothing), `no_match` (nothing that
+      fits this video), `waiting_for_quota`, `reference_failed` (the embedded track to check
+      against could not be read; tried again in a day), `write_failed` (the file could not be
+      saved; tried again in a day) or `rejected`. `nextTry` is Unix seconds, `0` = none planned.
+  - **Subtitle limits:** a run downloads at most 3 candidates per file and language (so a title
+    without a fitting subtitle cannot use up the daily quota); a file and language that got
+    nothing usable is searched again after 7 days. A download the server cannot judge (too few
+    lines, or the check failed) is kept as not checked unless a later candidate fits. A scheduled
+    run stops after 2 hours and the next run goes on; a run time missed while the server was down
+    is caught up once at start.
 
 - **Scanning:**
   - The scan loop runs every 15 minutes, and one scan runs at a time.
@@ -652,7 +702,7 @@ apply or the thing it points to is gone. `limit` defaults to 50, with a maximum 
 | `admin_granted` / `admin_revoked` | `{username, byUser}` | |
 | `pin_locked` | `{profile, device}` | `deviceId` |
 | `versions_merged` | `{title, versions, merged}`: movies with the same TMDB match became one movie with that many versions; `merged` is `[{itemId, fileIds}]`, each merged-away movie's old id and the files that moved | `itemId`, `libraryId` |
-| `subtitles_run` | `{found, notFound, checked, corrected, outOfSync, stopped?}`: a subtitle run that did something: subtitles downloaded, file/language pairs without a usable one, sidecars checked (of which corrected or out of sync); `stopped` is `quota`, `unavailable`, `unauthorized` or `storage` when the run ended early | none |
+| `subtitles_run` | `{found, notFound, checked, corrected, outOfSync, stopped?}`: a subtitle run that did something: subtitles downloaded, file/language pairs without a usable one, sidecars (and downloads of a replaced video) checked, of which corrected or out of sync; `stopped` is `quota`, `unavailable`, `unauthorized`, `storage` or `time` (the run's time budget) when the run ended early | none |
 | `user_added` | `{username, household}` | |
 | `user_removed` | `{username, byUser?}` | |
 | `invitation_created` | `{label, household, byUser?}` | |
@@ -772,7 +822,7 @@ that this table matches that file.
 | `subtitle_conversion_failed` | 502 | converting the subtitle to WebVTT failed |
 | `subtitle_is_image` | 404 | an image subtitle (PGS, VobSub) can only be burned in |
 | `subtitle_not_found` | 404 | unknown file or subtitle track, or (rejecting) an unknown subtitle id |
-| `subtitles_failed` | 502 | OpenSubtitles refused the login or could not be reached; the message says why |
+| `subtitles_failed` | 502 | OpenSubtitles refused the login or could not be reached (`POST /subtitles/test`); the message says why. Other failures are `500 internal` |
 | `subtitles_off` | 409 | subtitle downloads are not set up: no OpenSubtitles key is stored, or the server runs without the subtitle worker |
 | `tmdb_failed` | 502 | matching failed; TMDB may be unreachable |
 | `tmdb_id_not_found` | 404 | this id does not exist at TMDB |
