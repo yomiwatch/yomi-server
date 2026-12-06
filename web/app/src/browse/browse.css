@@ -35,11 +35,13 @@
   font-weight: 600;
   white-space: nowrap;
 }
-.btn-light:hover {
-  color: var(--on-accent);
-}
-.btn-glass:hover {
-  color: #fff;
+@media (hover: hover) {
+  .btn-light:hover {
+    color: var(--on-accent);
+  }
+  .btn-glass:hover {
+    color: #fff;
+  }
 }
 .btn-light:active:not(:disabled) {
   background: #cfd2d9;
@@ -218,8 +220,10 @@
   color: var(--text);
   text-decoration: none;
 }
-.poster:hover {
-  color: var(--text);
+@media (hover: hover) {
+  .poster:hover {
+    color: var(--text);
+  }
 }
 .poster-image {
   position: relative;
@@ -323,8 +327,10 @@
   color: var(--text);
   text-decoration: none;
 }
-.wide:hover {
-  color: var(--text);
+@media (hover: hover) {
+  .wide:hover {
+    color: var(--text);
+  }
 }
 .wide-text {
   display: flex;
@@ -346,9 +352,13 @@
   background: #fff;
   color: var(--on-accent);
 }
-.wide:hover .wide-play,
 .wide:focus-visible .wide-play {
   display: flex;
+}
+@media (hover: hover) {
+  .wide:hover .wide-play {
+    display: flex;
+  }
 }
 .wide-image {
   position: relative;
@@ -590,8 +600,10 @@
   color: var(--text);
   text-decoration: none;
 }
-.episode:hover {
-  color: var(--text);
+@media (hover: hover) {
+  .episode:hover {
+    color: var(--text);
+  }
 }
 .episode-text {
   display: flex;

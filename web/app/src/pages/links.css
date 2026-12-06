@@ -126,8 +126,10 @@
 .link-foot a {
   color: var(--accent);
 }
-.link-foot a:hover {
-  color: #ffd27a;
+@media (hover: hover) {
+  .link-foot a:hover {
+    color: #ffd27a;
+  }
 }
 .link-invalid {
   text-align: left;

@@ -62,8 +62,10 @@
   font-weight: 600;
   text-decoration: none;
 }
-.menu-link:hover {
-  color: #fff;
+@media (hover: hover) {
+  .menu-link:hover {
+    color: #fff;
+  }
 }
 .menu-link.active {
   background: rgba(255, 255, 255, 0.12);
@@ -171,9 +173,11 @@
   text-decoration: none;
   cursor: pointer;
 }
-.menu-pop a:hover,
-.menu-pop button:hover {
-  background: rgba(255, 255, 255, 0.08);
+@media (hover: hover) {
+  .menu-pop a:hover,
+  .menu-pop button:hover {
+    background: rgba(255, 255, 255, 0.08);
+  }
 }
 .menu-pop a:active,
 .menu-pop button:active {

@@ -8,7 +8,8 @@
  * open, a block opened inside a style rule (no CSS nesting here). At-rule
  * blocks (@media, @supports, @keyframes …) may contain anything. Warning: a
  * comment between selector parts. Each problem has the 1-based line of the
- * block (or comment) it is about.
+ * block (or comment) it is about. Error too: a style rule with :hover that is
+ * not inside @media (hover: hover) (sticky hover after a tap).
  * @param {string} css
  * @returns {{ level: "error" | "warning", line: number, message: string }[]}
  */
@@ -40,7 +41,7 @@ export function blockProblems(css) {
     }
   }
 
-  /** @type {{ at: boolean, line: number, reported?: boolean }[]} */
+  /** @type {{ at: boolean, line: number, hover: boolean, reported?: boolean }[]} */
   const stack = [];
   let preludeStart = 0;
   for (let i = 0; i < text.length; i++) {
@@ -52,7 +53,11 @@ export function blockProblems(css) {
         parent.reported = true;
         problems.push({ level: "error", line: parent.line, message: "block not closed before the next rule starts" });
       }
-      stack.push({ at: prelude.startsWith("@"), line: lineAt(i) });
+      const at = prelude.startsWith("@");
+      if (!at && /:hover\b/.test(prelude) && !stack.some((b) => b.hover)) {
+        problems.push({ level: "error", line: lineAt(i), message: ":hover outside @media (hover: hover)" });
+      }
+      stack.push({ at, line: lineAt(i), hover: at && /^@media\b.*\(\s*hover\s*:\s*hover\s*\)/.test(prelude) });
       preludeStart = i + 1;
     } else if (c === "}") {
       if (stack.length === 0) problems.push({ level: "error", line: lineAt(i), message: "extra }" });

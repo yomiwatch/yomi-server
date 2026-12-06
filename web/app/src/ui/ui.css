@@ -16,8 +16,10 @@
 a {
   color: var(--accent);
 }
-a:hover {
-  color: #ffd27a;
+@media (hover: hover) {
+  a:hover {
+    color: #ffd27a;
+  }
 }
 
 .page {
@@ -412,17 +414,22 @@ select.input,
   align-items: center;
   gap: 16px;
 }
-.profile:hover,
 .profile:focus-visible {
   color: #fff;
-}
-.profile:focus-visible {
   outline: none;
 }
-.profile:focus-visible .avatar,
-.profile:hover .avatar {
+.profile:focus-visible .avatar {
   outline: 4px solid #fff;
   outline-offset: 5px;
+}
+@media (hover: hover) {
+  .profile:hover {
+    color: #fff;
+  }
+  .profile:hover .avatar {
+    outline: 4px solid #fff;
+    outline-offset: 5px;
+  }
 }
 .profile-avatar {
   position: relative;

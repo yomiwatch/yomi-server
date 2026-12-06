@@ -57,4 +57,24 @@ describe("blockProblems", () => {
 }`;
     expect(blockProblems(css)).toEqual([]);
   });
+  it("reports :hover outside @media (hover: hover), also inside another @media", () => {
+    const css = `.a:hover { color: red; }
+@media (max-width: 10px) {
+  .b, .b:hover { color: blue; }
+}
+@media (hover: hover) {
+  .c:hover { color: green; }
+}
+@media (max-width: 10px) {
+  @media (hover: hover) {
+    .d:hover { color: green; }
+  }
+}
+/* .e:hover { } in a comment */
+.f::before { content: ":hover"; }`;
+    expect(errors(css)).toEqual([
+      { level: "error", line: 1, message: ":hover outside @media (hover: hover)" },
+      { level: "error", line: 3, message: ":hover outside @media (hover: hover)" },
+    ]);
+  });
 });

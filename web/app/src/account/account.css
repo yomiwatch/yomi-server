@@ -67,9 +67,11 @@
 .account-nav a[aria-current="page"] svg {
   color: var(--accent);
 }
-.account-nav a:hover,
-.account-nav button:hover {
-  background: rgba(255, 255, 255, 0.08);
+@media (hover: hover) {
+  .account-nav a:hover,
+  .account-nav button:hover {
+    background: rgba(255, 255, 255, 0.08);
+  }
 }
 .account-nav a:focus-visible,
 .account-nav button:focus-visible,
