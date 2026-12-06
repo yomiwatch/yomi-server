@@ -166,11 +166,19 @@ func (s *Scanner) ScanLibrary(ctx context.Context, libraryID int64) (Result, err
 		s.setProgress(libraryID, Progress{Phase: PhaseProbing, Done: i + 1, Total: len(found)})
 	}
 
+	touched := map[int64]bool{}
 	for _, k := range known {
 		if _, err := s.db.ExecContext(ctx, `DELETE FROM files WHERE id = ?`, k.id); err != nil {
 			return res, fmt.Errorf("remove file: %w", err)
 		}
+		touched[k.itemID] = true
 		res.Removed++
+	}
+	// A removed version can change whether the movie plays.
+	for id := range touched {
+		if err := s.refreshAfterRemoval(ctx, kind, root, id); err != nil {
+			return res, err
+		}
 	}
 	if err := s.pruneItems(ctx, libraryID); err != nil {
 		return res, err
@@ -364,16 +372,20 @@ func (s *Scanner) addFile(ctx context.Context, lib int64, libKind string, f foun
 	return tx.Commit()
 }
 
-// findMovieInDir returns the movie of the library that already has a file in
-// dir whose parsed title and year equal the new file's, or 0. It compares
-// parsed file paths, not items.title/year, which enrichment rewrites.
+// findMovieInDir returns the movie of the library that already has a file
+// directly in dir whose parsed title (case-insensitive) and year equal the
+// new file's, or 0. It compares parsed file paths, not items.title/year,
+// which enrichment rewrites.
 func findMovieInDir(ctx context.Context, tx *sql.Tx, lib int64, pl placement, dir string) (int64, error) {
 	var root string
 	if err := tx.QueryRowContext(ctx, `SELECT path FROM libraries WHERE id = ?`, lib).Scan(&root); err != nil {
 		return 0, fmt.Errorf("find movie: %w", err)
 	}
+	// A plain prefix compare (no LIKE: folder names may hold % and _);
+	// files in subfolders are skipped below.
+	prefix := dir + string(filepath.Separator)
 	rows, err := tx.QueryContext(ctx, `SELECT i.id, f.path FROM items i JOIN files f ON f.item_id = i.id
-		WHERE i.library_id = ? AND i.kind = 'movie' ORDER BY i.id`, lib)
+		WHERE i.library_id = ? AND i.kind = 'movie' AND substr(f.path, 1, length(?2)) = ?2 ORDER BY i.id`, lib, prefix)
 	if err != nil {
 		return 0, fmt.Errorf("find movie: %w", err)
 	}
@@ -391,7 +403,7 @@ func findMovieInDir(ctx context.Context, tx *sql.Tx, lib int64, pl placement, di
 		if err != nil {
 			continue
 		}
-		if q := ParseMoviePath(filepath.ToSlash(rel)); q.Title == pl.title && q.Year == pl.year {
+		if q := ParseMoviePath(filepath.ToSlash(rel)); strings.EqualFold(q.Title, pl.title) && q.Year == pl.year {
 			return id, nil
 		}
 	}
@@ -481,19 +493,46 @@ func (s *Scanner) updateFile(ctx context.Context, libKind string, k knownFile, f
 	return tx.Commit()
 }
 
-// refreshStatus sets an item's status to 'problem' while one of its files
-// has a problem, and to base otherwise. A base of 'unrecognized' (the file
-// name was not understood) does not apply to an item that has been matched
-// since (it has a tmdb_id): that stays 'ok'.
+// refreshStatus sets an item's status to 'problem' while none of its files
+// plays (each has a problem; a broken version next to a good one is no
+// problem of the movie), and to base otherwise. A base of 'unrecognized'
+// (the file name was not understood) does not apply to an item that has
+// been matched since (it has a tmdb_id): that stays 'ok'.
 func refreshStatus(ctx context.Context, tx *sql.Tx, itemID int64, base string) error {
 	_, err := tx.ExecContext(ctx, `UPDATE items SET status = CASE
-		WHEN EXISTS (SELECT 1 FROM files WHERE item_id = ? AND problem != '') THEN 'problem'
-		WHEN ? = 'unrecognized' AND tmdb_id IS NOT NULL THEN 'ok'
-		ELSE ? END WHERE id = ?`, itemID, base, base, itemID)
+		WHEN NOT EXISTS (SELECT 1 FROM files WHERE item_id = ?1 AND problem = '') THEN 'problem'
+		WHEN ?2 = 'unrecognized' AND tmdb_id IS NOT NULL THEN 'ok'
+		ELSE ?2 END WHERE id = ?1`, itemID, base)
 	if err != nil {
 		return fmt.Errorf("update status: %w", err)
 	}
 	return nil
+}
+
+// refreshAfterRemoval recomputes the status of an item that lost files, by
+// one of the files it keeps (none: pruneItems removes it).
+func (s *Scanner) refreshAfterRemoval(ctx context.Context, libKind, root string, itemID int64) error {
+	var p string
+	err := s.db.QueryRowContext(ctx, `SELECT path FROM files WHERE item_id = ? ORDER BY id LIMIT 1`, itemID).Scan(&p)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read file: %w", err)
+	}
+	rel, err := filepath.Rel(root, p)
+	if err != nil {
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := refreshStatus(ctx, tx, itemID, place(libKind, filepath.ToSlash(rel)).baseStatus); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // pruneItems removes items without files and without children, from the

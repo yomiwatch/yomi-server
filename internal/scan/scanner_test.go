@@ -832,3 +832,65 @@ func TestGroupingSurvivesEnrichedTitle(t *testing.T) {
 		t.Fatalf("files per movie = %v, want [2]", got)
 	}
 }
+
+// movieStatus returns the status of the only movie.
+func (e *env) movieStatus() string {
+	e.t.Helper()
+	ms := find(e.items(), "movie")
+	if len(ms) != 1 {
+		e.t.Fatalf("movies = %+v, want one", ms)
+	}
+	return ms[0].status
+}
+
+// A broken version does not make the movie a problem while another version
+// plays: it stays 'ok', so enrichment (which skips 'problem') matches it.
+// Only when no version plays is the movie a problem.
+func TestBrokenVersionDoesNotBlockMatching(t *testing.T) {
+	e := newEnv(t)
+	movies := e.library("movies", "movies")
+	e.write("movies/Film (2001)/Film (2001) 1080p broken.mkv", "a") // scanned first
+	good := e.write("movies/Film (2001)/Film (2001) 2160p.mkv", "b")
+	e.scan(movies)
+	if got := e.filesPerMovie(); len(got) != 1 || got[0] != 2 {
+		t.Fatalf("files per movie = %v, want [2]", got)
+	}
+	if st := e.movieStatus(); st != "ok" {
+		t.Fatalf("status = %q, want ok", st)
+	}
+	// The good version gone: nothing plays.
+	if err := os.Remove(good); err != nil {
+		t.Fatal(err)
+	}
+	e.scan(movies)
+	if st := e.movieStatus(); st != "problem" {
+		t.Fatalf("status with only the broken version = %q, want problem", st)
+	}
+}
+
+// Versions group whatever the case of the title in their names.
+func TestVersionTitlesCompareCaseInsensitively(t *testing.T) {
+	e := newEnv(t)
+	movies := e.library("movies", "movies")
+	e.write("movies/Dune (2021)/Dune (2021) 1080p.mkv", "a")
+	e.write("movies/Dune (2021)/DUNE (2021) 2160p.mkv", "b")
+	e.scan(movies)
+	if got := e.filesPerMovie(); len(got) != 1 || got[0] != 2 {
+		t.Fatalf("files per movie = %v, want [2]", got)
+	}
+}
+
+// Only files directly in the same folder are versions; LIKE wildcards in
+// a folder name match nothing else, and a subfolder is another folder.
+func TestVersionFolderMatchIsExact(t *testing.T) {
+	e := newEnv(t)
+	movies := e.library("movies", "movies")
+	e.write("movies/100%_Film (2001)/Film (2001) 1080p.mkv", "a")
+	e.write("movies/100%_Film (2001)/Film (2001) 2160p.mkv", "b")
+	e.write("movies/100%_Film (2001)/extra/Film (2001).mkv", "c")
+	e.write("movies/100xxFilm (2001)/Film (2001).mkv", "d")
+	e.scan(movies)
+	if got := e.filesPerMovie(); len(got) != 3 || got[0] != 2 || got[1] != 1 || got[2] != 1 {
+		t.Fatalf("files per movie = %v, want [2 1 1]", got)
+	}
+}
