@@ -16,8 +16,10 @@
 a {
   color: var(--accent);
 }
-a:hover {
-  color: #ffd27a;
+@media (hover: hover) {
+  a:hover {
+    color: #ffd27a;
+  }
 }
 
 .page {
@@ -72,6 +74,27 @@ h1 {
   background: transparent;
   color: var(--text-soft);
 }
+.btn-primary:active:not(:disabled) {
+  background: #d99f30;
+}
+.btn-outline:active:not(:disabled) {
+  background: rgba(255, 255, 255, 0.16);
+}
+.btn-quiet:active:not(:disabled) {
+  background: rgba(255, 255, 255, 0.18);
+}
+.btn-danger:active:not(:disabled) {
+  background: #e67a6f;
+}
+.link-button:active:not(:disabled) {
+  background: rgba(255, 255, 255, 0.16);
+}
+.key:active:not(:disabled) {
+  background: #2a2f3a;
+}
+.dialog-close:active {
+  background: rgba(255, 255, 255, 0.18);
+}
 .btn:focus-visible,
 .link-button:focus-visible,
 .profile:focus-visible,
@@ -102,6 +125,10 @@ h1 {
   padding: 0 14px;
 }
 /* A field shows focus with its yellow border only, without the white focus ring. */
+.input::placeholder {
+  color: #b4b9c4;
+  opacity: 1;
+}
 .input:focus {
   border-color: var(--accent);
   outline: none;
@@ -153,6 +180,28 @@ select.input,
   height: 20px;
   margin: 0;
   accent-color: var(--accent);
+}
+/* A checkbox with role="switch" looks like an on/off switch: a track with a knob that moves right when on. */
+.check input[role="switch"] {
+  flex: none;
+  width: 42px;
+  height: 24px;
+  border-radius: 12px;
+  appearance: none;
+  background:
+    radial-gradient(circle, #fff 0 8px, transparent 9px) left 2px center / 20px 20px no-repeat,
+    #3a404d;
+  cursor: pointer;
+  transition: background-position 0.15s ease-out;
+}
+.check input[role="switch"]:checked {
+  background-color: var(--accent);
+  background-position: right 2px center;
+}
+@media (prefers-reduced-motion: reduce) {
+  .check input[role="switch"] {
+    transition: none;
+  }
 }
 
 .error-text {
@@ -387,17 +436,22 @@ select.input,
   align-items: center;
   gap: 16px;
 }
-.profile:hover,
 .profile:focus-visible {
   color: #fff;
-}
-.profile:focus-visible {
   outline: none;
 }
-.profile:focus-visible .avatar,
-.profile:hover .avatar {
+.profile:focus-visible .avatar {
   outline: 4px solid #fff;
   outline-offset: 5px;
+}
+@media (hover: hover) {
+  .profile:hover {
+    color: #fff;
+  }
+  .profile:hover .avatar {
+    outline: 4px solid #fff;
+    outline-offset: 5px;
+  }
 }
 .profile-avatar {
   position: relative;
@@ -689,4 +743,42 @@ body.dialog-open {
   gap: 12px;
   flex-wrap: wrap;
   justify-content: center;
+}
+
+/* Hover only where there is a real pointer: no sticky hover after a tap. */
+@media (hover: hover) {
+  .btn-primary:hover:not(:disabled) {
+    background: #ffc55f;
+  }
+  .btn-outline:hover:not(:disabled) {
+    border-color: #5a6173;
+    background: rgba(255, 255, 255, 0.08);
+    color: #fff;
+  }
+  .btn-quiet:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.1);
+    color: #fff;
+  }
+  .btn-danger:hover:not(:disabled) {
+    background: #ffaaa2;
+  }
+  .link-button:hover:not(:disabled) {
+    color: #fff;
+    background: rgba(255, 255, 255, 0.08);
+    border-radius: 8px;
+  }
+  .key:hover:not(:disabled) {
+    background: #1f242d;
+  }
+  .dialog-close:hover {
+    background: rgba(255, 255, 255, 0.1);
+    color: #fff;
+  }
+  .avatar-button:hover,
+  .shell-brand:hover {
+    background: rgba(255, 255, 255, 0.1);
+  }
+  .input:hover:not(:focus) {
+    border-color: #4b5160;
+  }
 }

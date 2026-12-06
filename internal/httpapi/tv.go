@@ -87,6 +87,7 @@ func (a *API) apiHandler() http.Handler {
 	mux.Handle("PUT /api/v1/favorites/{id}", ses(a.addFavorite))
 	mux.Handle("DELETE /api/v1/favorites/{id}", ses(a.removeFavorite))
 	mux.Handle("PUT /api/v1/progress/{itemId}", ses(a.putProgress))
+	mux.Handle("PUT /api/v1/watched/{itemId}", ses(a.putWatched))
 
 	mux.Handle("POST /api/v1/play", ses(a.startPlay))
 	mux.Handle("POST /api/v1/play/{session}/failed", ses(a.playFailed))
@@ -181,13 +182,15 @@ type profileJSON struct {
 	Color  string `json:"color"`
 	HasPin bool   `json:"hasPin"`
 	MaxAge *int   `json:"maxAge"` // age limit (an age of the rating systems, 0-18); null: no limit
+	// HideSpoilers: episodes not watched yet show no image or description.
+	HideSpoilers bool `json:"hideSpoilers"`
 }
 
 // profiles returns the profiles of a household, as the TV sees them.
 // A device locked to a profile sees only that profile (lockedID != 0); a
 // lock never falls back to the whole household.
 func (a *API) profiles(ctx context.Context, householdID, lockedID int64) ([]profileJSON, error) {
-	rows, err := a.rd.QueryContext(ctx, `SELECT id, name, color, pin_hash IS NOT NULL, max_age FROM profiles
+	rows, err := a.rd.QueryContext(ctx, `SELECT id, name, color, pin_hash IS NOT NULL, max_age, hide_spoilers FROM profiles
 		WHERE household_id = ? AND (? = 0 OR id = ?) ORDER BY id`, householdID, lockedID, lockedID)
 	if err != nil {
 		return nil, err
@@ -197,7 +200,7 @@ func (a *API) profiles(ctx context.Context, householdID, lockedID int64) ([]prof
 	for rows.Next() {
 		var p profileJSON
 		var maxAge sql.NullInt64
-		if err := rows.Scan(&p.ID, &p.Name, &p.Color, &p.HasPin, &maxAge); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Color, &p.HasPin, &maxAge, &p.HideSpoilers); err != nil {
 			return nil, err
 		}
 		if maxAge.Valid {

@@ -1,11 +1,12 @@
 import { A } from "@solidjs/router";
 import { For, Show, type JSX } from "solid-js";
-import { backdropPath, displayTitle, minutesLeft, resumeAt } from "@yomiwatch/sdk/api/items";
+import { displayTitle, minutesLeft, resumeAt } from "@yomiwatch/sdk/api/items";
 import { imageUrl } from "@yomiwatch/sdk/api/images";
 import type { Item } from "@yomiwatch/sdk/api/types";
 import { t } from "../i18n";
 import { useSession } from "../state/session";
 import { playHref } from "./load";
+import { hidesSpoilers, safeBackdropPath, spoilerHidden } from "./watched";
 
 const PLAY_ICON = "M7 4.5v15l12-7.5z";
 
@@ -13,7 +14,9 @@ const PLAY_ICON = "M7 4.5v15l12-7.5z";
 export function Banner(props: { item: Item; resuming: boolean }): JSX.Element {
   const session = useSession();
   const item = () => props.item;
-  const backdrop = () => imageUrl(session.tv, backdropPath(item()), 1920);
+  const backdrop = () => imageUrl(session.tv, safeBackdropPath(item(), session.profile()), 1920);
+  // The next episode, not started yet, with "hide spoilers" on: no description.
+  const overview = () => (item().kind === "episode" && spoilerHidden(item(), hidesSpoilers(session.profile())) ? undefined : item().overview);
   const logo = () => imageUrl(session.tv, item().images.logo, 640);
   const title = () => displayTitle(item());
   // Series can't be played themselves; their page chooses the episode.
@@ -50,7 +53,7 @@ export function Banner(props: { item: Item; resuming: boolean }): JSX.Element {
             )}
           </For>
         </p>
-        <Show when={item().overview}>{(o) => <p class="banner-overview">{o()}</p>}</Show>
+        <Show when={overview()}>{(o) => <p class="banner-overview">{o()}</p>}</Show>
         <div class="banner-actions">
           <Show when={playable()}>
             <A class="btn btn-light" href={playHref(item(), props.resuming ? resumeAt(item().progress) : 0)}>

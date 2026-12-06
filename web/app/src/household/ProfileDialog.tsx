@@ -1,6 +1,6 @@
-// Add or edit a profile: name, colour, age limit and PIN; an existing profile
+// Add or edit a profile: name, colour, age limit, hide spoilers and PIN; an existing profile
 // can also be deleted, after a question that lists what goes with it.
-import { createResource, createSignal, For, Show, type JSX } from "solid-js";
+import { createResource, createSignal, createUniqueId, For, Show, type JSX } from "solid-js";
 import type { ManagedProfile, RatingSystem } from "../api/types";
 import { lang, t } from "../i18n";
 import { useSession } from "../state/session";
@@ -48,6 +48,8 @@ export function ProfileDialog(props: ProfileDialogProps): JSX.Element {
   const [name, setName] = createSignal(profile?.name ?? "");
   const [color, setColor] = createSignal(profile?.color ?? "amber");
   const [maxAge, setMaxAge] = createSignal(profile?.maxAge ?? null);
+  const [hideSpoilers, setHideSpoilers] = createSignal(profile?.hideSpoilers ?? true);
+  const spoilerHint = createUniqueId();
   const [pin, setPin] = createSignal("");
   const [removePin, setRemovePin] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
@@ -71,13 +73,14 @@ export function ProfileDialog(props: ProfileDialogProps): JSX.Element {
     setBusy(true);
     try {
       if (profile) {
-        await session.web.updateProfile(profile.id, { name: name().trim(), color: color(), maxAge: maxAge() });
+        await session.web.updateProfile(profile.id, { name: name().trim(), color: color(), maxAge: maxAge(), hideSpoilers: hideSpoilers() });
         if (removePin()) await session.web.clearPin(profile.id);
         else if (pin() !== "") await session.web.setPin(profile.id, pin());
       } else {
         await session.web.createProfile({
           name: name().trim(),
           color: color(),
+          hideSpoilers: hideSpoilers(),
           ...(pin() !== "" ? { pin: pin() } : {}),
           ...(maxAge() !== null ? { maxAge: maxAge() } : {}),
         });
@@ -140,6 +143,21 @@ export function ProfileDialog(props: ProfileDialogProps): JSX.Element {
             </select>
             <span id="hh-age-hint" class="hh-hint">
               {t("hh.ageHint", { system: props.ratingSystem.name, country: countryName(props.ratingSystem.country) })}
+            </span>
+          </div>
+          <div class="hh-switch">
+            <label class="check">
+              <input
+                type="checkbox"
+                role="switch"
+                checked={hideSpoilers()}
+                aria-describedby={spoilerHint}
+                onChange={(e) => setHideSpoilers(e.currentTarget.checked)}
+              />
+              {t("hh.hideSpoilers")}
+            </label>
+            <span id={spoilerHint} class="hh-hint">
+              {t("hh.hideSpoilersHint")}
             </span>
           </div>
           <Field

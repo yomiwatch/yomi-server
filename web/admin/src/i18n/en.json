@@ -507,6 +507,8 @@
   "profileDialog.maxAgeHint": "This profile doesn't see titles above this age, nor titles without a rating.",
   "profileDialog.maxAgeHintSystem": "Uses the {system} age ratings ({country}). This profile doesn't see titles above this age, nor titles without a rating.",
   "profileDialog.color": "Color",
+  "profileDialog.hideSpoilers": "Hide spoilers",
+  "profileDialog.hideSpoilersHint": "Episodes you have not watched show no image or description",
   "profileDialog.pin": "PIN",
   "profileDialog.pinHint": "Asks for 4 digits when this profile is chosen on the TV.",
   "profileDialog.pinSet": "PIN is set",

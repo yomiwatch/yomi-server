@@ -13,8 +13,8 @@ afterEach(() => {
 
 const expiresAt = new Date(Date.now() + 5 * 86_400_000).toISOString();
 
-const grandma = { id: 3, name: "Grandma", color: "pink", hasPin: false, maxAge: null };
-const kid = { id: 4, name: "Kees", color: "blue", hasPin: true, maxAge: 12 };
+const grandma = { id: 3, name: "Grandma", color: "pink", hasPin: false, maxAge: null, hideSpoilers: true };
+const kid = { id: 4, name: "Kees", color: "blue", hasPin: true, maxAge: 12, hideSpoilers: false };
 
 function user(id: number, username: string, over: Partial<ManagedUser> = {}): ManagedUser {
   return { id, username, profileId: null, canManage: false, lastLoginAt: null, locked: false, self: false, isAdmin: false, ...over };
@@ -115,11 +115,39 @@ describe("household", () => {
     await user.selectOptions(age, "12");
     await user.type(within(dialog).getByLabelText("PIN (4 digits)"), "1234");
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(s.calls.find((c) => c.method === "POST")?.body).toEqual({ name: "Nina", color: "blue", pin: "1234", maxAge: 12 }));
+    await waitFor(() =>
+      expect(s.calls.find((c) => c.method === "POST")?.body).toEqual({ name: "Nina", color: "blue", hideSpoilers: true, pin: "1234", maxAge: 12 }),
+    );
     expect(s.calls.find((c) => c.method === "POST")?.path).toBe("/api/v1/web/household/profiles");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     // The profile choice learns of the new profile without a reload.
     await waitFor(() => expect(s.all.filter((c) => c.path === "/api/v1/server")).toHaveLength(2));
+  });
+
+  it("edits a profile's hide-spoilers switch, saved with the profile", async () => {
+    const user = userEvent.setup();
+    const s = open((c) => (c.method === "PUT" ? json(204, null) : undefined));
+    await user.click(await screen.findByRole("button", { name: "Edit Grandma" }));
+    const dialog = await screen.findByRole("dialog");
+    const toggle = within(dialog).getByRole("switch", { name: "Hide spoilers" }) as HTMLInputElement;
+    expect(toggle.checked).toBe(true);
+    expect(toggle.getAttribute("aria-describedby")).toBeTruthy();
+    expect(document.getElementById(toggle.getAttribute("aria-describedby")!)?.textContent).toBe(
+      "Episodes you have not watched show no image or description",
+    );
+    await user.click(toggle);
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(s.calls.find((c) => c.method === "PUT")?.body).toEqual({ name: "Grandma", color: "pink", maxAge: null, hideSpoilers: false }),
+    );
+    expect(s.calls.find((c) => c.method === "PUT")?.path).toBe("/api/v1/web/household/profiles/3");
+  });
+
+  it("shows the switch off for a profile that shows spoilers", async () => {
+    const user = userEvent.setup();
+    open();
+    await user.click(await screen.findByRole("button", { name: "Edit Kees" }));
+    expect((within(await screen.findByRole("dialog")).getByRole("switch", { name: "Hide spoilers" }) as HTMLInputElement).checked).toBe(false);
   });
 
   it("delete confirmation lists the users and TVs that go with the profile", async () => {

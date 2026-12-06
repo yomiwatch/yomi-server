@@ -143,3 +143,16 @@
   font-size: 12px;
   color: #a3a8b3;
 }
+.scanner-manual:active {
+  background: rgba(255, 255, 255, 0.32);
+}
+
+/* Hover only where there is a real pointer: no sticky hover after a tap. */
+@media (hover: hover) {
+  .scanner-close:hover {
+    background: rgba(11, 13, 16, 0.85);
+  }
+  .scanner-manual:hover {
+    background: rgba(255, 255, 255, 0.24);
+  }
+}

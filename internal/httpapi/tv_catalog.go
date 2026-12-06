@@ -221,3 +221,28 @@ func (a *API) image(w http.ResponseWriter, r *http.Request) {
 	h.Set("Cache-Control", cache)
 	http.ServeContent(w, r, "", fi.ModTime(), f)
 }
+
+// putWatched: PUT /api/v1/watched/{itemId} {watched: true|false} marks a
+// movie, episode, season or series (all its episodes) watched or not for
+// the profile.
+func (a *API) putWatched(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "itemId")
+	if !ok {
+		return
+	}
+	var body struct {
+		Watched *bool `json:"watched"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	if body.Watched == nil {
+		writeError(w, http.StatusBadRequest, apierr.CodeInvalidJSON, "watched must be true or false")
+		return
+	}
+	if err := a.catalog.SetWatched(r.Context(), profileID(r), id, *body.Watched); err != nil {
+		a.catalogError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

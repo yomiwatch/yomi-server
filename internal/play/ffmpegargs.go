@@ -31,6 +31,14 @@ func BuildArgs(path string, d Decision, startS float64, hwInfo hw.Hardware, outD
 		}
 	}
 	if startS > 0 {
+		if !transcode {
+			// A copied video starts on the keyframe before -ss; converted
+			// audio would start exactly at -ss, up to a GOP later. hls.js
+			// closes that gap by pulling the audio forward, so it ran seconds
+			// ahead for the whole session. Let the audio start at the
+			// keyframe too.
+			a = append(a, "-noaccurate_seek")
+		}
 		a = append(a, "-ss", strconv.FormatFloat(math.Round(startS*1000)/1000, 'f', -1, 64))
 	}
 	// Read no faster than 2x realtime (after a first minute in one go): this

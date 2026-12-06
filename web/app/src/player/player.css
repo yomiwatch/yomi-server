@@ -137,8 +137,10 @@
   cursor: pointer;
 }
 
-.pl-btn:hover {
-  background: rgba(255, 255, 255, 0.12);
+@media (hover: hover) {
+  .pl-btn:hover {
+    background: rgba(255, 255, 255, 0.12);
+  }
 }
 
 .pl-btn:focus-visible,
@@ -152,10 +154,15 @@
   background: rgba(255, 255, 255, 0.12);
 }
 
-.pl-btn-on,
-.pl-btn-on:hover {
+.pl-btn-on {
   background: rgba(242, 181, 68, 0.2);
   color: var(--accent);
+}
+
+@media (hover: hover) {
+  .pl-btn-on:hover {
+    background: rgba(242, 181, 68, 0.2);
+  }
 }
 
 /* Casting does not exist yet: a phone shows the button, disabled. */
@@ -165,8 +172,10 @@
   cursor: default;
 }
 
-.pl-cast:hover {
-  background: transparent;
+@media (hover: hover) {
+  .pl-cast:hover {
+    background: transparent;
+  }
 }
 
 .pl-transport {
@@ -184,8 +193,10 @@
   color: #0b0d10;
 }
 
-.pl-play:hover {
-  background: #e6e7ea;
+@media (hover: hover) {
+  .pl-play:hover {
+    background: #e6e7ea;
+  }
 }
 
 .pl-volume {
@@ -340,13 +351,20 @@
   cursor: pointer;
 }
 
-.pl-option:hover {
-  background: rgba(255, 255, 255, 0.06);
+@media (hover: hover) {
+  .pl-option:hover {
+    background: rgba(255, 255, 255, 0.06);
+  }
 }
 
-.pl-option-on,
-.pl-option-on:hover {
+.pl-option-on {
   background: rgba(242, 181, 68, 0.12);
+}
+
+@media (hover: hover) {
+  .pl-option-on:hover {
+    background: rgba(242, 181, 68, 0.12);
+  }
 }
 
 .pl-check {
@@ -402,9 +420,14 @@
     gap: 12px;
   }
 
-  .pl-back,
-  .pl-back:hover {
+  .pl-back {
     background: transparent;
+  }
+
+  @media (hover: hover) {
+    .pl-back:hover {
+      background: transparent;
+    }
   }
 
   .pl-title {
@@ -467,5 +490,15 @@
     right: max(52px, env(safe-area-inset-right));
     width: min(320px, calc(100% - 32px));
     max-height: calc(100% - 84px);
+  }
+}
+
+/* Hover only where there is a real pointer: no sticky hover after a tap. */
+@media (hover: hover) {
+  .pl-next:hover {
+    background: rgba(255, 255, 255, 0.22);
+  }
+  .pl-tracks:hover {
+    background: rgba(255, 255, 255, 0.08);
   }
 }

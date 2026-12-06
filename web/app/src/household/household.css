@@ -218,6 +218,12 @@
   font-size: 14px;
   color: var(--text-secondary);
 }
+/* The "Hide spoilers" switch with its hint under it. */
+.hh-switch {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
 .hh-card {
   display: flex;
   flex-wrap: wrap;
@@ -429,5 +435,19 @@
   }
   .share-actions .btn {
     flex: 1 1 auto;
+  }
+}
+
+/* Hover only where there is a real pointer: no sticky hover after a tap. */
+@media (hover: hover) {
+  .hh-card:hover:not(.selected) {
+    border-color: #4b5160;
+    background: rgba(255, 255, 255, 0.04);
+  }
+  .hh-option:hover .hh-option-text {
+    color: #fff;
+  }
+  .hh-color:hover .hh-swatch {
+    border-color: rgba(255, 255, 255, 0.6);
   }
 }
