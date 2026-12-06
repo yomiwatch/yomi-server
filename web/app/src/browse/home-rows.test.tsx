@@ -62,6 +62,12 @@ describe("home rows", () => {
     expect(rowTitles()).toEqual(["Recently added"]);
   });
 
+  it("without continue watching the banner shows the first new episode", async () => {
+    mountApp("/", homeOnly({ newEpisodes: [episode(23, 2, 3)], recentlyAdded: [item(6)] }));
+    const banner = await screen.findByRole("region", { name: "Rings" });
+    expect(within(banner).getByRole("link", { name: "More info" }).getAttribute("href")).toBe("/web/title/9");
+  });
+
   it("shows the empty message only when every row is empty", async () => {
     mountApp("/", homeOnly({}));
     await screen.findByText(/no titles yet/);
@@ -190,6 +196,17 @@ describe("collection page", () => {
     mountApp("/collection/4", (c) => (c.path === "/api/v1/collections/4" ? json(404, { code: "item_not_found" }) : undefined));
     expect((await screen.findByRole("alert")).textContent).toBe("This collection isn't available");
     expect(screen.getByRole("link", { name: "Back to home" }).getAttribute("href")).toBe("/web");
+  });
+
+  it("a not_found error shows the message, not the generic error", async () => {
+    mountApp("/collection/4", (c) => (c.path === "/api/v1/collections/4" ? json(404, { code: "not_found" }) : undefined));
+    expect((await screen.findByRole("alert")).textContent).toBe("This collection isn't available");
+  });
+
+  it("a collection id that is not a number shows the message without asking the server", async () => {
+    const calls = mountApp("/collection/abc", () => undefined);
+    expect((await screen.findByRole("alert")).textContent).toBe("This collection isn't available");
+    expect(calls.some((c) => c.path.startsWith("/api/v1/collections/"))).toBe(false);
   });
 
   it("Back on a directly opened collection goes home", async () => {

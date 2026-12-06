@@ -78,7 +78,7 @@ export default function Home(): JSX.Element {
           };
           return (
             <Show when={anything()} fallback={<p class="empty">{t("home.empty")}</p>}>
-              <Show when={home().continueWatching[0] ?? home().recentlyAdded[0]}>
+              <Show when={home().continueWatching[0] ?? home().newEpisodes[0] ?? home().recentlyAdded[0]}>
                 {(first) => <Banner item={first()} resuming={home().continueWatching.length > 0} />}
               </Show>
               <div class="rows">

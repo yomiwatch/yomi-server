@@ -15,28 +15,34 @@ import { createLoad } from "./load";
 import { LoadError } from "./LoadError";
 import { PosterCard } from "./PosterCard";
 
+/** Codes that mean the collection is not there for this profile: a message, not an error. */
+const NOT_FOUND = new Set(["item_not_found", "not_found"]);
+
 export default function CollectionPage(): JSX.Element {
   const params = useParams();
+  // An id that is not a number cannot be a collection: no request.
+  const id = () => (/^[1-9]\d*$/.test(params.id ?? "") ? Number(params.id) : undefined);
+  return (
+    <Show when={id()} keyed fallback={<CollectionNotFound />}>
+      {(n) => <CollectionLoad id={n} />}
+    </Show>
+  );
+}
+
+function CollectionLoad(props: { id: number }): JSX.Element {
   const session = useSession();
-  const load = createLoad((signal) => session.tv.collection(Number(params.id), signal));
+  const load = createLoad((signal) => session.tv.collection(props.id, signal));
   // None of its movies is visible to this profile (or it does not exist): a message, not an error.
   const notFound = () => {
     const e = load.error();
-    return e instanceof ApiError && e.code === "item_not_found";
+    return e instanceof ApiError && NOT_FOUND.has(e.code);
   };
   return (
     <Show
       when={load.error() === undefined}
       fallback={
         <Show when={notFound()} fallback={<LoadError error={load.error()} retry={load.retry} />}>
-          <div class="unavailable">
-            <p class="error-text" role="alert">
-              {t("collection.notFound")}
-            </p>
-            <A class="btn btn-outline" href="/">
-              {t("detail.toHome")}
-            </A>
-          </div>
+          <CollectionNotFound />
         </Show>
       }
     >
@@ -44,6 +50,19 @@ export default function CollectionPage(): JSX.Element {
         {(c) => <CollectionView collection={c()} staleError={load.staleError()} />}
       </Show>
     </Show>
+  );
+}
+
+function CollectionNotFound(): JSX.Element {
+  return (
+    <div class="unavailable">
+      <p class="error-text" role="alert">
+        {t("collection.notFound")}
+      </p>
+      <A class="btn btn-outline" href="/">
+        {t("detail.toHome")}
+      </A>
+    </div>
   );
 }
 
