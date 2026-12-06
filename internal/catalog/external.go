@@ -21,8 +21,13 @@ type ExternalTrack struct {
 }
 
 // rank orders the candidates of one language: a corrected copy over a
-// download over a sidecar, and a checked one over an unchecked one.
+// download over a sidecar, and a checked one over an unchecked one. One
+// found out of sync comes last: it is only offered while there is nothing
+// else in its language.
 func rank(s subs.Subtitle) int {
+	if s.Status == "out_of_sync" {
+		return 0
+	}
 	r := map[string]int{"corrected": 3, "download": 2, "sidecar": 1}[s.Kind]
 	if s.Status == "in_sync" || s.Status == "corrected" {
 		r += 10
@@ -30,9 +35,11 @@ func rank(s subs.Subtitle) int {
 	return r
 }
 
-// OfferedSubtitles picks the records clients get: nothing rejected or out
-// of sync, nothing that a corrected copy replaced, and per language (and
-// forced-ness) the best one. Records without a language are all offered.
+// OfferedSubtitles picks the records clients get: nothing rejected,
+// nothing that a corrected copy replaced, and per language (and
+// forced-ness) the best one. One out of sync (the check could not fix it)
+// is offered as unchecked until anything else in its language exists.
+// Records without a language are all offered.
 func OfferedSubtitles(all []subs.Subtitle) []subs.Subtitle {
 	replaced := map[int64]bool{}
 	for _, s := range all {
@@ -47,7 +54,7 @@ func OfferedSubtitles(all []subs.Subtitle) []subs.Subtitle {
 	best := map[key]subs.Subtitle{}
 	var out []subs.Subtitle
 	for _, s := range all {
-		if s.Status == "rejected" || s.Status == "out_of_sync" || replaced[s.ID] {
+		if s.Status == "rejected" || replaced[s.ID] {
 			continue
 		}
 		if s.Language == "" {
@@ -81,8 +88,9 @@ func externalCodec(path string) string {
 // ExternalTracks lists the external subtitle tracks of a file as clients
 // see them. embedded are the file's own tracks: an external track in the
 // same language reuses their language code, so a language remembered by
-// the client matches both. A record the server could not check is titled
-// "Niet gecontroleerd" (Dutch metadata language) or "Not checked".
+// the client matches both. A record the server could not check, or found
+// out of sync, is titled "Niet gecontroleerd" (Dutch metadata language) or
+// "Not checked".
 func (c *Catalog) ExternalTracks(ctx context.Context, fileID int64, embedded []SubtitleTrack) ([]ExternalTrack, error) {
 	all, err := subs.NewStore(c.rd).ForFile(ctx, fileID)
 	if err != nil || len(all) == 0 {
@@ -105,7 +113,7 @@ func (c *Catalog) ExternalTracks(ctx context.Context, fileID int64, embedded []S
 			}
 		}
 		t := SubtitleTrack{Index: ExternalBase + int(s.ID), Codec: externalCodec(s.Path), Language: lang, Forced: s.Forced}
-		if s.Status == "unchecked" {
+		if s.Status == "unchecked" || s.Status == "out_of_sync" {
 			t.Title = notChecked
 		}
 		out = append(out, ExternalTrack{Track: t, Sub: s})

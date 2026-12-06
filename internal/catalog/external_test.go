@@ -3,6 +3,8 @@ package catalog
 import (
 	"context"
 	"testing"
+
+	"github.com/yomiwatch/yomi-server/internal/subs"
 )
 
 func (s *seed) sub(file int64, kind, path, lang, status string, origin int64) int64 {
@@ -85,17 +87,45 @@ func TestOfferedSubtitlesRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := indexes(d)
-	for _, id := range []int64{fixed, dl, fixed2} {
+	for _, id := range []int64{fixed, dl, fixed2, oos} {
 		if _, ok := got[ExternalBase+int(id)]; !ok {
 			t.Errorf("record %d not offered", id)
 		}
 	}
-	for _, id := range []int64{orig, rej, oos, side, orig2} {
+	for _, id := range []int64{orig, rej, side, orig2} {
 		if _, ok := got[ExternalBase+int(id)]; ok {
 			t.Errorf("record %d offered", id)
 		}
 	}
-	if len(d.Subtitles) != 3 {
+	if len(d.Subtitles) != 4 {
 		t.Fatalf("tracks = %+v", d.Subtitles)
+	}
+	// An out-of-sync sidecar without anything better is still offered,
+	// labelled as not checked.
+	if x := got[ExternalBase+int(oos)]; x.Title != "Not checked" {
+		t.Errorf("out of sync = %+v", x)
+	}
+	// Once a download in its language passes, it is hidden.
+	dlDE := s.sub(f, "download", "/m/c.de.dl.srt", "de", "in_sync", 0)
+	d, _ = c.Detail(ctx, pid, m)
+	got = indexes(d)
+	if _, ok := got[ExternalBase+int(oos)]; ok {
+		t.Error("out of sync sidecar offered next to a passing download")
+	}
+	if _, ok := got[ExternalBase+int(dlDE)]; !ok {
+		t.Error("passing download not offered")
+	}
+}
+
+// An out-of-sync sidecar loses to anything else in its language, also to
+// an unchecked download: one track per language.
+func TestOutOfSyncSidecarIsTheLastResort(t *testing.T) {
+	oos := subs.Subtitle{ID: 1, Kind: "sidecar", Language: "de", Status: "out_of_sync"}
+	dl := subs.Subtitle{ID: 2, Kind: "download", Language: "de", Status: "unchecked"}
+	if got := OfferedSubtitles([]subs.Subtitle{oos, dl}); len(got) != 1 || got[0].ID != 2 {
+		t.Fatalf("offered %+v", got)
+	}
+	if got := OfferedSubtitles([]subs.Subtitle{oos}); len(got) != 1 || got[0].ID != 1 {
+		t.Fatalf("offered %+v", got)
 	}
 }
