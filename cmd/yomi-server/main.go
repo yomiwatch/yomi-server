@@ -31,6 +31,7 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/play"
 	"github.com/yomiwatch/yomi-server/internal/probe"
 	"github.com/yomiwatch/yomi-server/internal/scan"
+	"github.com/yomiwatch/yomi-server/internal/subworker"
 	"github.com/yomiwatch/yomi-server/internal/tmdb"
 	"github.com/yomiwatch/yomi-server/internal/updates"
 	"github.com/yomiwatch/yomi-server/internal/upgrade"
@@ -259,6 +260,19 @@ func run(cfg config.Config, log *slog.Logger) error {
 		deprecated = append(deprecated, httpapi.DeprecatedEnv{Old: old, New: config.Renamed(old)})
 	}
 
+	// Subtitles from OpenSubtitles, at the configured times and on demand.
+	// Always wired: without an API key it answers subtitles_off, and a key
+	// saved later takes effect without a restart.
+	subWorker := subworker.New(subworker.Config{
+		DB: database, ReadDB: readDB, ConfigDir: cfg.ConfigDir,
+		Extract: func(ctx context.Context, fileID int64, path string, index int) ([]byte, error) {
+			return api.SubtitleVTT(ctx, fileID, path, index)
+		},
+		UserAgent:        "Yomi v" + version,
+		MetadataLanguage: func(context.Context) string { return api.MetadataLanguage() },
+		Events:           eventLog, Logger: log,
+	})
+
 	api = httpapi.New(httpapi.Config{
 		Updates: checker, Install: cfg.Install, Deprecated: deprecated,
 		DB: database, ReadDB: readDB, Auth: authSvc, Player: httpapi.NewManagerPlayer(mgr), Connect: addr,
@@ -268,10 +282,11 @@ func run(cfg config.Config, log *slog.Logger) error {
 		RetestHardware: func(ctx context.Context) hw.Hardware {
 			return hw.Detect(ctx, cfg.FFmpeg, hw.DefaultRunner)
 		},
-		SubtitleDir:    filepath.Join(cfg.TranscodeDir, "subs"),
-		AdminHosts:     cfg.AdminHosts,
-		TrustedProxies: cfg.TrustedProxies,
-		MediaDir:       cfg.MediaDir, CustomURL: cfg.CustomURL, CustomURLSource: customURLSource, CustomURLRejected: customURLRejected, BuiltinTMDBKey: cfg.BuiltinTMDBKey,
+		SubtitleDir:     filepath.Join(cfg.TranscodeDir, "subs"),
+		SubtitleService: subWorker,
+		AdminHosts:      cfg.AdminHosts,
+		TrustedProxies:  cfg.TrustedProxies,
+		MediaDir:        cfg.MediaDir, CustomURL: cfg.CustomURL, CustomURLSource: customURLSource, CustomURLRejected: customURLRejected, BuiltinTMDBKey: cfg.BuiltinTMDBKey,
 		AddressMode: addressMode, Address: addr,
 		WebURL: func() string { return webURL(api.CustomURL(), addr.Hostname(), cfg.Port, addr.Internet()) },
 		LANURL: func() string {
@@ -371,6 +386,8 @@ func run(cfg config.Config, log *slog.Logger) error {
 	bg.Go(func() { scanLoop(ctx, database, api, matcher, eventLog, scanInterval, log) })
 
 	bg.Go(func() { checker.Run(ctx) })
+
+	bg.Go(func() { subWorker.Run(ctx) })
 
 	var runErr error
 	select {

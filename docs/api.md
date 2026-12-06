@@ -652,6 +652,7 @@ apply or the thing it points to is gone. `limit` defaults to 50, with a maximum 
 | `admin_granted` / `admin_revoked` | `{username, byUser}` | |
 | `pin_locked` | `{profile, device}` | `deviceId` |
 | `versions_merged` | `{title, versions, merged}`: movies with the same TMDB match became one movie with that many versions; `merged` is `[{itemId, fileIds}]`, each merged-away movie's old id and the files that moved | `itemId`, `libraryId` |
+| `subtitles_run` | `{found, notFound, checked, corrected, outOfSync, stopped?}`: a subtitle run that did something: subtitles downloaded, file/language pairs without a usable one, sidecars checked (of which corrected or out of sync); `stopped` is `quota`, `unavailable`, `unauthorized` or `storage` when the run ended early | none |
 | `user_added` | `{username, household}` | |
 | `user_removed` | `{username, byUser?}` | |
 | `invitation_created` | `{label, household, byUser?}` | |

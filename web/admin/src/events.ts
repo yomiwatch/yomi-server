@@ -126,9 +126,26 @@ export function eventText(e: Event, ctx: EventContext): EventText {
       return { text: t("events.userRemoved", { username: str(d.username) }) };
     case "invitation_created":
       return { text: t("events.invitationCreated", { label: str(d.label), household: str(d.household) }) };
+    case "subtitles_run":
+      return { text: subtitlesRunText(d) };
     default:
       return { text: t("events.unknown", { kind: e.kind }) };
   }
+}
+
+/** "Subtitles: 14 found, 3 not found, quota reached". */
+function subtitlesRunText(d: Record<string, unknown>): string {
+  const found = num(d.found);
+  const notFound = num(d.notFound);
+  const checked = num(d.checked);
+  const parts: string[] = [];
+  if (found + notFound > 0) parts.push(t("events.subtitlesFound", { found, notFound }));
+  if (checked > 0) parts.push(t("events.subtitlesChecked", { count: checked }));
+  const stopped = str(d.stopped);
+  if (stopped) {
+    parts.push(hasKey(`events.subtitlesStopped.${stopped}`) ? t(`events.subtitlesStopped.${stopped}`) : t("events.subtitlesStopped"));
+  }
+  return t("events.subtitlesRun", { parts: parts.join(", ") });
 }
 
 /**

@@ -509,7 +509,8 @@ export type EventKind =
   | "versions_merged"
   | "user_added"
   | "user_removed"
-  | "invitation_created";
+  | "invitation_created"
+  | "subtitles_run";
 
 /**
  * GET /events: the list, or (servers that send their clock along) the list

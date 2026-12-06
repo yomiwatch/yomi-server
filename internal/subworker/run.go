@@ -1,0 +1,311 @@
+package subworker
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/yomiwatch/yomi-server/internal/opensubtitles"
+	"github.com/yomiwatch/yomi-server/internal/subs"
+	"github.com/yomiwatch/yomi-server/internal/subsettings"
+)
+
+const (
+	// maxDownloads is the most candidates downloaded per file and language
+	// in one run, so a hopeless title cannot drain the quota.
+	maxDownloads = 3
+	// backOff: a file and language without a usable subtitle is searched
+	// again after this.
+	backOff = 7 * 24 * time.Hour
+	// retryLater: a failure on Yomi's side (no reference, disk) is retried
+	// after this.
+	retryLater = 24 * time.Hour
+)
+
+// Why a run stopped early (the event's "stopped").
+const (
+	stopQuota        = "quota"
+	stopUnavailable  = "unavailable"
+	stopUnauthorized = "unauthorized"
+	stopStorage      = "storage"
+)
+
+// Stats are the counts of one run (the subtitles_run event).
+type Stats struct {
+	Found     int    `json:"found"`     // subtitles downloaded and stored
+	NotFound  int    `json:"notFound"`  // file/language pairs that got nothing usable
+	Checked   int    `json:"checked"`   // sidecars checked
+	Corrected int    `json:"corrected"` // of which a corrected copy was made
+	OutOfSync int    `json:"outOfSync"` // of which could not be fixed
+	Stopped   string `json:"stopped"`   // "", quota, unavailable, unauthorized, storage
+}
+
+type refResult struct {
+	cues []cue
+	err  error
+}
+
+// runState is what one run keeps.
+type runState struct {
+	w      *Worker
+	client Client
+	login  bool // logged in (or no account to log in with)
+	user   string
+	pass   string
+	refs   map[int64]refResult
+	hashes map[int64]string
+	stats  Stats
+}
+
+// errStop ends a run: quota, network or login trouble.
+type errStop struct {
+	reason string
+	err    error
+}
+
+func (e errStop) Error() string { return "subtitle run stopped (" + e.reason + "): " + e.err.Error() }
+
+// stopFor maps an OpenSubtitles error to a reason to stop the run; ok is
+// false for an error that concerns only this candidate.
+func stopFor(err error) (string, bool) {
+	switch {
+	case errors.Is(err, opensubtitles.ErrQuota):
+		return stopQuota, true
+	case errors.Is(err, opensubtitles.ErrUnauthorized):
+		return stopUnauthorized, true
+	case errors.Is(err, opensubtitles.ErrUnavailable), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return stopUnavailable, true
+	}
+	return "", false
+}
+
+// run does one run over all files (scope nil: those whose back-off is
+// over) or the played files of the given movies and episodes (back-off
+// ignored: the admin asked). It returns the counts.
+func (w *Worker) run(ctx context.Context, scope []int64) (Stats, error) {
+	get := subsettings.DBGetter(ctx, w.rd)
+	key, user, pass := subsettings.Credentials(get)
+	if key == "" {
+		return Stats{}, subsettings.ErrOff
+	}
+	langs := subsettings.Languages(get, w.metadataLanguage(ctx))
+	if err := w.cleanup(ctx); err != nil {
+		w.log.Warn("subtitle cleanup failed", "err", err)
+	}
+	r := &runState{w: w, refs: map[int64]refResult{}, hashes: map[int64]string{}, user: user, pass: pass}
+	if len(langs) == 0 {
+		return r.stats, nil
+	}
+	ts, err := w.targets(ctx, scope)
+	if err != nil {
+		return r.stats, err
+	}
+	// Sidecars first: a checked sidecar decides whether a download is needed.
+	for i := range ts {
+		if ctx.Err() != nil {
+			return r.stats, ctx.Err()
+		}
+		if w.checkSidecars(ctx, r, ts[i], langs) {
+			if ts[i].subs, err = w.store.ForFile(ctx, ts[i].file.ID); err != nil {
+				return r.stats, err
+			}
+		}
+	}
+	fileIDs := make([]int64, len(ts))
+	for i, t := range ts {
+		fileIDs[i] = t.file.ID
+	}
+	jobs, err := w.jobs(ctx, fileIDs)
+	if err != nil {
+		return r.stats, err
+	}
+	now := w.now().Unix()
+	for _, t := range ts {
+		for _, lang := range langs {
+			if covered(t, lang) {
+				continue
+			}
+			j := jobs[jobKey{t.file.ID, lang}]
+			if j == nil {
+				j = &job{fileID: t.file.ID, language: lang}
+			}
+			if scope == nil && j.nextTry > now {
+				continue
+			}
+			if r.client == nil {
+				r.client = w.cfg.NewClient(key)
+			}
+			err := w.fetch(ctx, r, t, lang, j)
+			var stop errStop
+			if errors.As(err, &stop) {
+				r.stats.Stopped = stop.reason
+				w.log.Info("subtitle run stopped", "reason", stop.reason, "err", stop.err)
+				return r.stats, nil
+			}
+			if err != nil {
+				return r.stats, err
+			}
+		}
+	}
+	return r.stats, nil
+}
+
+// candidates returns the next search's candidates for lang: by hash first,
+// then by TMDB ids; nil when both were used.
+func (w *Worker) search(ctx context.Context, r *runState, t target, lang string, step int) ([]opensubtitles.Candidate, error) {
+	q := opensubtitles.Query{Languages: []string{lang}}
+	switch step {
+	case 0:
+		h, ok := r.hashes[t.file.ID]
+		if !ok {
+			var err error
+			if h, err = w.cfg.Hash(t.file.Path); err != nil {
+				h = ""
+			}
+			r.hashes[t.file.ID] = h
+		}
+		if h == "" {
+			return nil, nil
+		}
+		q.MovieHash = h
+	case 1:
+		switch {
+		case t.kind == "movie" && t.tmdbID > 0:
+			q.TMDBID = t.tmdbID
+		case t.kind == "episode" && t.seriesTMDB > 0 && t.season > 0 && t.episode > 0:
+			q.ParentTMDBID, q.Season, q.Episode = t.seriesTMDB, t.season, t.episode
+		default:
+			return nil, nil
+		}
+	}
+	if !r.login {
+		if r.user != "" {
+			if err := r.client.Login(ctx, r.user, r.pass); err != nil {
+				return nil, err
+			}
+		}
+		r.login = true
+	}
+	return r.client.Search(ctx, q)
+}
+
+// candLang is the ISO 639-1 code of an OpenSubtitles language ("pt-BR").
+func candLang(l string) string {
+	base, _, _ := strings.Cut(l, "-")
+	return subs.ISO1(base)
+}
+
+// fetch searches, downloads and syncs subtitles for one file and language:
+// at most maxDownloads candidates, skipping rejected ones. Quota, network
+// and login trouble stop the run (errStop) without a back-off; a file and
+// language that got nothing usable is searched again after backOff.
+func (w *Worker) fetch(ctx context.Context, r *runState, t target, lang string, j *job) error {
+	ref, refErr := r.reference(ctx, t.file)
+	if ctx.Err() != nil {
+		return errStop{stopUnavailable, ctx.Err()}
+	}
+	if refErr != nil {
+		w.log.Warn("subtitle search: no reference this run", "file", t.file.ID, "err", refErr)
+		j.result, j.lastTry, j.nextTry = "reference_failed", w.now().Unix(), w.now().Add(retryLater).Unix()
+		return w.saveJob(ctx, j)
+	}
+	downloads, tried := 0, false
+	seen := map[int64]bool{}
+	finish := func(result string, next time.Duration) error {
+		j.lastTry, j.result = w.now().Unix(), result
+		j.nextTry = 0
+		if next > 0 {
+			j.tries++
+			j.nextTry = w.now().Add(next).Unix()
+		} else if result == "found" {
+			j.tries = 0
+		}
+		return w.saveJob(ctx, j)
+	}
+	stop := func(err error) error {
+		reason, _ := stopFor(err)
+		j.lastTry = w.now().Unix()
+		if reason == stopQuota {
+			j.result = "waiting_for_quota"
+		}
+		if serr := w.saveJob(context.WithoutCancel(ctx), j); serr != nil {
+			w.log.Warn("saving a subtitle job failed", "err", serr)
+		}
+		return errStop{reason, err}
+	}
+	for step := 0; step < 2 && downloads < maxDownloads; step++ {
+		cands, err := w.search(ctx, r, t, lang, step)
+		if err != nil {
+			if _, ok := stopFor(err); ok {
+				return stop(err)
+			}
+			w.log.Warn("subtitle search failed", "file", t.file.ID, "language", lang, "err", err)
+			continue
+		}
+		for _, c := range cands {
+			if downloads >= maxDownloads {
+				break
+			}
+			if seen[c.FileID] || j.isRejected(c.FileID) || candLang(c.Language) != lang {
+				continue
+			}
+			seen[c.FileID] = true
+			downloads++
+			tried = true
+			data, q, err := r.client.Download(ctx, c.FileID)
+			if err != nil {
+				if errors.Is(err, opensubtitles.ErrQuota) {
+					w.noteQuota(ctx, q, false)
+				}
+				if _, ok := stopFor(err); ok {
+					return stop(err)
+				}
+				w.log.Warn("subtitle download failed", "file", t.file.ID, "candidate", c.FileID, "err", err)
+				j.reject(c.FileID)
+				continue
+			}
+			w.noteQuota(ctx, q, true)
+			text := subs.ToUTF8(data)
+			format := sniffFormat(text)
+			cues, err := parseCues(text, format)
+			if err != nil || len(cues) == 0 {
+				j.reject(c.FileID)
+				continue
+			}
+			rec := record{kind: "download", language: lang, osFileID: c.FileID, status: "unchecked"}
+			out := text
+			if format != "srt" {
+				out = srtBytes(cues)
+			}
+			if ref != nil {
+				o := w.sync.sync(ref, cues)
+				switch {
+				case o.kind == noMatch, o.kind == unchecked && o.reason != reasonReferenceSparse:
+					j.reject(c.FileID)
+					continue
+				case o.kind == inSync:
+					rec.status, rec.correction, rec.score = "in_sync", o.correction, &o.score
+				case o.kind == corrected:
+					rec.status, rec.correction, rec.score = "in_sync", o.correction, &o.score
+					out = srtBytes(o.cues)
+				}
+			}
+			if _, err := w.storeDownload(ctx, t, rec, out); err != nil {
+				w.log.Warn("storing a subtitle failed", "file", t.file.ID, "err", err)
+				j.result, j.lastTry, j.nextTry = "write_failed", w.now().Unix(), w.now().Add(retryLater).Unix()
+				if serr := w.saveJob(context.WithoutCancel(ctx), j); serr != nil {
+					w.log.Warn("saving a subtitle job failed", "err", serr)
+				}
+				return errStop{stopStorage, err}
+			}
+			r.stats.Found++
+			return finish("found", 0)
+		}
+	}
+	r.stats.NotFound++
+	if tried {
+		return finish("no_match", backOff)
+	}
+	return finish("not_found", backOff)
+}

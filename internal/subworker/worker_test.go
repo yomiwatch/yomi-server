@@ -1,0 +1,635 @@
+package subworker
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/yomiwatch/yomi-server/internal/opensubtitles"
+	"github.com/yomiwatch/yomi-server/internal/subs"
+	"github.com/yomiwatch/yomi-server/internal/subsettings"
+)
+
+func TestWorkListRules(t *testing.T) {
+	e := newEnv(t)
+	_, _, _ = e.movie("Embedded", 1, probeNL, 100) // embedded Dutch text track: covered
+	_, fSide, pSide := e.movie("Sidecar", 2, probeRef, 200)
+	e.sidecar(fSide, filepath.Join(e.media, "Sidecar.nl.srt"), "nl", false, srt("SYNC", 30))
+	_, fForced, _ := e.movie("Forced", 3, probeRef, 300) // forced only: still searched
+	e.sidecar(fForced, filepath.Join(e.media, "Forced.nl.forced.srt"), "nl", true, srt("SYNC", 30))
+	_, _, pImage := e.movie("Image", 4, probeNLImage, 400) // a Dutch image track does not count
+	_, fBack, _ := e.movie("BackedOff", 5, probeRef, 500)
+	e.exec(`INSERT INTO subtitle_jobs(file_id, language, next_try) VALUES(?, 'nl', ?)`, fBack, e.now.Add(time.Hour).Unix())
+	_, fOut, pOut := e.movie("OutOfSync", 6, probeRef, 50)
+	e.sidecar(fOut, filepath.Join(e.media, "OutOfSync.nl.srt"), "nl", false, srt("WRONG", 30))
+	// Two versions: only the played (widest) file is searched.
+	vi, _, _ := e.movie("Versions", 7, probeRef, 600)
+	_, p4K := e.file(vi, "Versions.2160p.mkv", probe4K)
+
+	st := e.run()
+	var hashes []string
+	for _, s := range e.client.searched() {
+		if s.hash != "" {
+			hashes = append(hashes, s.hash)
+		}
+		if s.langs != "nl" {
+			t.Errorf("languages %q", s.langs)
+		}
+	}
+	want := []string{"h:" + filepath.Base(p4K), "h:" + filepath.Base(pImage), "h:Forced.mkv", "h:" + filepath.Base(pOut)}
+	if !reflect.DeepEqual(hashes, want) {
+		t.Errorf("searched %v, want %v (newest first; not %s)", hashes, want, pSide)
+	}
+	if st.Checked != 2 || st.OutOfSync != 1 || st.NotFound != 4 {
+		t.Errorf("stats %+v", st)
+	}
+	if s := one(t, e.subsOf(fSide), "sidecar"); s.Status != "in_sync" || s.CheckedMtime == 0 || s.Score == nil {
+		t.Errorf("sidecar %+v", s)
+	}
+	if s := one(t, e.subsOf(fForced), "sidecar"); s.Status != "unchecked" || s.CheckedMtime != 0 {
+		t.Errorf("forced sidecar is not checked: %+v", s)
+	}
+	// TMDB search after an empty hash search.
+	if !slices.ContainsFunc(e.client.searched(), func(s search) bool { return s.tmdb == 3 }) {
+		t.Error("no TMDB search for Forced")
+	}
+	// Back-off now set for the ones that got nothing.
+	if j := e.job(fForced, "nl"); j == nil || j.result != "not_found" || j.nextTry != e.now.Add(backOff).Unix() || j.tries != 1 {
+		t.Errorf("job %+v", j)
+	}
+}
+
+func TestDownloadNextToVideo(t *testing.T) {
+	e := newEnv(t)
+	_, f, p := e.movie("Dune", 438631, probeRef, 1)
+	e.client.byHash["h:Dune.mkv"] = []opensubtitles.Candidate{cand(11, "en"), cand(12, "nl")}
+	e.client.files[12] = srt("SYNC", 30)
+	st := e.run()
+	if st.Found != 1 || st.Stopped != "" {
+		t.Fatalf("stats %+v", st)
+	}
+	if d := e.client.downloaded(); !reflect.DeepEqual(d, []int64{12}) {
+		t.Errorf("downloaded %v (the English candidate must be skipped)", d)
+	}
+	s := one(t, e.subsOf(f), "download")
+	want := filepath.Join(filepath.Dir(p), "Dune.nl.srt")
+	if s.Path != want || !s.WrittenByYomi || s.Status != "in_sync" || s.OpenSubtitlesFileID == nil || *s.OpenSubtitlesFileID != 12 || s.Language != "nl" {
+		t.Errorf("record %+v", s)
+	}
+	if b, _ := os.ReadFile(want); string(b) != string(srt("SYNC", 30)) {
+		t.Errorf("file %q", b)
+	}
+	if j := e.job(f, "nl"); j.result != "found" || j.nextTry != 0 {
+		t.Errorf("job %+v", j)
+	}
+	// Covered now: the next run does not search.
+	n := len(e.client.searched())
+	e.run()
+	if len(e.client.searched()) != n {
+		t.Error("searched again")
+	}
+	// The run was recorded.
+	evs, _ := e.events.List(e.ctx, 10)
+	if len(evs) != 1 || evs[0].Kind != "subtitles_run" || evs[0].Data["found"] != float64(1) {
+		t.Errorf("events %+v", evs)
+	}
+}
+
+func TestCorrectedDownloadIsWrittenCorrected(t *testing.T) {
+	e := newEnv(t)
+	_, f, _ := e.movie("Dune", 1, probeRef, 1)
+	e.client.byHash["h:Dune.mkv"] = []opensubtitles.Candidate{cand(12, "nl")}
+	e.client.files[12] = srt("SHIFT", 30)
+	e.run()
+	s := one(t, e.subsOf(f), "download")
+	b, _ := os.ReadFile(s.Path)
+	if s.Status != "in_sync" || s.Correction == "" || !strings.Contains(string(b), "00:00:01,000 --> 00:00:01,500") {
+		t.Errorf("record %+v file %q", s, b)
+	}
+}
+
+func TestReadOnlyMediaGoesToConfigDir(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores permissions")
+	}
+	e := newEnv(t)
+	_, f, _ := e.movie("Dune", 1, probeRef, 1)
+	e.client.byHash["h:Dune.mkv"] = []opensubtitles.Candidate{cand(12, "nl")}
+	e.client.files[12] = srt("SYNC", 30)
+	os.Chmod(e.media, 0o555)
+	t.Cleanup(func() { os.Chmod(e.media, 0o755) })
+	e.run()
+	s := one(t, e.subsOf(f), "download")
+	if want := filepath.Join(e.config, "subtitles", strconv.FormatInt(f, 10), "nl.srt"); s.Path != want {
+		t.Errorf("path %s, want %s", s.Path, want)
+	}
+	if _, err := os.Stat(s.Path); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestNeverOverwriteAForeignFile(t *testing.T) {
+	e := newEnv(t)
+	_, f, p := e.movie("Dune", 1, probeRef, 1)
+	// Bazarr's file, not scanned yet (no record): must stay byte-identical.
+	foreign := filepath.Join(filepath.Dir(p), "Dune.nl.srt")
+	os.WriteFile(foreign, []byte("bazarr\n"), 0o644)
+	before := sum(t, foreign)
+	e.client.byHash["h:Dune.mkv"] = []opensubtitles.Candidate{cand(12, "nl")}
+	e.client.files[12] = srt("SYNC", 30)
+	e.run()
+	if sum(t, foreign) != before {
+		t.Fatal("foreign file changed")
+	}
+	s := one(t, e.subsOf(f), "download")
+	if filepath.Dir(s.Path) != filepath.Join(e.config, "subtitles", strconv.FormatInt(f, 10)) {
+		t.Errorf("stored at %s", s.Path)
+	}
+}
+
+func TestCorrectedCopyOfASidecar(t *testing.T) {
+	e := newEnv(t)
+	_, f, p := e.movie("Dune", 1, probeRef, 1)
+	side := filepath.Join(filepath.Dir(p), "Dune.nl.srt")
+	e.sidecar(f, side, "nl", false, srt("SHIFT", 30))
+	before := sum(t, side)
+	st := e.run()
+	if st.Checked != 1 || st.Corrected != 1 || len(e.client.searched()) != 0 {
+		t.Fatalf("stats %+v searches %v", st, e.client.searched())
+	}
+	if sum(t, side) != before {
+		t.Fatal("the sidecar was modified")
+	}
+	l := e.subsOf(f)
+	orig, cp := one(t, l, "sidecar"), one(t, l, "corrected")
+	if orig.Status != "corrected" || orig.CheckedMtime == 0 {
+		t.Errorf("origin %+v", orig)
+	}
+	if cp.OriginID == nil || *cp.OriginID != orig.ID || !cp.WrittenByYomi || cp.Status != "in_sync" ||
+		filepath.Dir(cp.Path) != filepath.Join(e.config, "subtitles", strconv.FormatInt(f, 10)) {
+		t.Errorf("copy %+v", cp)
+	}
+	// Checked once per file version.
+	calls := e.syncer.calls
+	e.run()
+	if e.syncer.calls != calls {
+		t.Error("checked again without a change")
+	}
+	// The sidecar is deleted: its copy is an orphan and goes in the next
+	// run's cleanup.
+	os.Remove(side)
+	if err := e.w.store.SyncSidecars(e.ctx, f, nil); err != nil {
+		t.Fatal(err)
+	}
+	e.run()
+	if _, err := os.Stat(cp.Path); !os.IsNotExist(err) {
+		t.Errorf("orphaned copy still there: %v", err)
+	}
+	if l := e.subsOf(f); len(l) != 0 {
+		t.Errorf("records %+v", l)
+	}
+}
+
+func TestSidecarRecheckedAfterChange(t *testing.T) {
+	e := newEnv(t)
+	_, f, p := e.movie("Dune", 1, probeRef, 1)
+	side := filepath.Join(filepath.Dir(p), "Dune.nl.srt")
+	write := func(data []byte, at time.Time) {
+		os.WriteFile(side, data, 0o644)
+		os.Chtimes(side, at, at)
+		if err := e.w.store.SyncSidecars(e.ctx, f, []subs.Sidecar{{Path: side, Language: "nl"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t0 := time.Unix(1_700_000_000, 0)
+	write(srt("SHIFT", 30), t0)
+	e.run()
+	cp := one(t, e.subsOf(f), "corrected")
+	if s := one(t, e.subsOf(f), "sidecar"); s.CheckedMtime != t0.Unix() {
+		t.Fatalf("checked_mtime %d", s.CheckedMtime)
+	}
+	// Changed on disk: the scan resets it, the next run checks it again
+	// and the old copy goes.
+	write(srt("SYNC", 30), t0.Add(time.Hour))
+	e.run()
+	l := e.subsOf(f)
+	if s := one(t, l, "sidecar"); s.Status != "in_sync" || s.CheckedMtime != t0.Add(time.Hour).Unix() {
+		t.Errorf("sidecar %+v", s)
+	}
+	if slices.ContainsFunc(l, func(s subs.Subtitle) bool { return s.Kind == "corrected" }) {
+		t.Errorf("old copy kept: %+v", l)
+	}
+	if _, err := os.Stat(cp.Path); !os.IsNotExist(err) {
+		t.Error("old copy file kept")
+	}
+}
+
+func TestOutOfSyncSidecarGetsADownload(t *testing.T) {
+	e := newEnv(t)
+	_, f, p := e.movie("Dune", 1, probeRef, 1)
+	side := filepath.Join(filepath.Dir(p), "Dune.nl.srt")
+	e.sidecar(f, side, "nl", false, srt("WRONG", 30))
+	before := sum(t, side)
+	e.client.byHash["h:Dune.mkv"] = []opensubtitles.Candidate{cand(12, "nl")}
+	e.client.files[12] = srt("SYNC", 30)
+	st := e.run()
+	if st.OutOfSync != 1 || st.Found != 1 {
+		t.Fatalf("stats %+v", st)
+	}
+	l := e.subsOf(f)
+	if s := one(t, l, "sidecar"); s.Status != "out_of_sync" {
+		t.Errorf("sidecar %+v", s)
+	}
+	// The sidecar has the name: the download goes to Yomi's folder.
+	if d := one(t, l, "download"); filepath.Dir(d.Path) != filepath.Join(e.config, "subtitles", strconv.FormatInt(f, 10)) {
+		t.Errorf("download at %s", d.Path)
+	}
+	if sum(t, side) != before {
+		t.Fatal("sidecar modified")
+	}
+}
+
+func TestNoReferenceStoresUnchecked(t *testing.T) {
+	e := newEnv(t)
+	_, f1, p1 := e.movie("A", 1, probeNoRef, 2)
+	e.sidecar(f1, filepath.Join(filepath.Dir(p1), "A.nl.srt"), "nl", false, srt("WRONG", 30))
+	_, f2, _ := e.movie("B", 2, probeNoRef, 1)
+	e.client.byHash["h:B.mkv"] = []opensubtitles.Candidate{cand(12, "nl")}
+	e.client.files[12] = srt("WRONG", 30) // not judged: no reference
+	e.run()
+	if s := one(t, e.subsOf(f1), "sidecar"); s.Status != "unchecked" || s.CheckedMtime == 0 {
+		t.Errorf("sidecar %+v", s)
+	}
+	if s := one(t, e.subsOf(f2), "download"); s.Status != "unchecked" || s.Score != nil {
+		t.Errorf("download %+v", s)
+	}
+	if e.syncer.calls != 0 || e.extracts != 0 {
+		t.Errorf("synced %d, extracted %d", e.syncer.calls, e.extracts)
+	}
+}
+
+func TestRejectedCandidateSkipped(t *testing.T) {
+	e := newEnv(t)
+	_, f, _ := e.movie("Dune", 1, probeRef, 1)
+	e.exec(`INSERT INTO subtitle_jobs(file_id, language, rejected) VALUES(?, 'nl', '[101]')`, f)
+	e.client.byHash["h:Dune.mkv"] = []opensubtitles.Candidate{cand(101, "nl"), cand(102, "nl")}
+	e.client.files[101] = srt("SYNC", 30)
+	e.client.files[102] = srt("SYNC", 30)
+	e.run()
+	if d := e.client.downloaded(); !reflect.DeepEqual(d, []int64{102}) {
+		t.Errorf("downloaded %v", d)
+	}
+}
+
+func TestThreeDownloadsPerItemThenBackOff(t *testing.T) {
+	e := newEnv(t)
+	_, f, _ := e.movie("Dune", 1, probeRef, 1)
+	e.client.byHash["h:Dune.mkv"] = []opensubtitles.Candidate{cand(1, "nl"), cand(2, "nl")}
+	e.client.byTMDB[1] = []opensubtitles.Candidate{cand(2, "nl"), cand(3, "nl"), cand(4, "nl"), cand(5, "nl")}
+	for i := int64(1); i <= 5; i++ {
+		e.client.files[i] = srt("WRONG", 30)
+	}
+	st := e.run()
+	if d := e.client.downloaded(); !reflect.DeepEqual(d, []int64{1, 2, 3}) {
+		t.Fatalf("downloaded %v", d)
+	}
+	j := e.job(f, "nl")
+	if st.NotFound != 1 || j.result != "no_match" || j.nextTry != e.now.Add(backOff).Unix() || !reflect.DeepEqual(j.rejected, []int64{1, 2, 3}) {
+		t.Fatalf("stats %+v job %+v", st, j)
+	}
+	if s := e.subsOf(f); len(s) != 0 {
+		t.Errorf("a rejected candidate was stored: %+v", s)
+	}
+	e.now = e.now.Add(24 * time.Hour)
+	e.run()
+	if len(e.client.downloaded()) != 3 {
+		t.Fatal("searched during the back-off")
+	}
+	e.now = e.now.Add(7 * 24 * time.Hour)
+	e.run()
+	if d := e.client.downloaded(); !reflect.DeepEqual(d, []int64{1, 2, 3, 4, 5}) {
+		t.Errorf("after the back-off: %v", d)
+	}
+}
+
+func TestQuotaStopsTheRunAndItResumes(t *testing.T) {
+	e := newEnv(t)
+	_, fA, _ := e.movie("A", 1, probeRef, 2)
+	_, fB, _ := e.movie("B", 2, probeRef, 1)
+	e.client.byHash["h:A.mkv"] = []opensubtitles.Candidate{cand(1, "nl")}
+	e.client.byHash["h:B.mkv"] = []opensubtitles.Candidate{cand(2, "nl")}
+	e.client.files[1] = srt("SYNC", 30)
+	e.client.files[2] = srt("SYNC", 30)
+	e.client.remaining = 0
+	st := e.run()
+	if st.Stopped != stopQuota || st.Found != 0 || len(e.client.searched()) != 1 {
+		t.Fatalf("stats %+v searches %v", st, e.client.searched())
+	}
+	if j := e.job(fA, "nl"); j.nextTry != 0 || j.result != "waiting_for_quota" {
+		t.Errorf("no back-off on quota: %+v", j)
+	}
+	evs, _ := e.events.List(e.ctx, 1)
+	if len(evs) == 0 || evs[0].Data["stopped"] != "quota" {
+		t.Errorf("events %+v", evs)
+	}
+	e.client.remaining = 20
+	e.now = e.now.Add(12 * time.Hour)
+	if st := e.run(); st.Found != 2 {
+		t.Fatalf("resume: %+v", st)
+	}
+	_ = fB
+	q := e.w.quota(e.ctx)
+	if q.Downloaded != 2 || q.Remaining == nil || *q.Remaining != 18 {
+		t.Errorf("quota %+v", q)
+	}
+}
+
+func TestNetworkAndLoginFailuresStopTheRun(t *testing.T) {
+	e := newEnv(t)
+	_, f, _ := e.movie("A", 1, probeRef, 2)
+	e.movie("B", 2, probeRef, 1)
+	e.client.searchErr = opensubtitles.ErrUnavailable
+	st := e.run()
+	if st.Stopped != stopUnavailable || len(e.client.searched()) != 1 {
+		t.Fatalf("stats %+v searches %d", st, len(e.client.searched()))
+	}
+	if j := e.job(f, "nl"); j.nextTry != 0 || j.tries != 0 {
+		t.Errorf("no back-off on network trouble: %+v", j)
+	}
+	e.client.searchErr = nil
+	e.set("opensubtitles_username", "anna")
+	e.set("opensubtitles_password", "secret")
+	e.client.loginErr = opensubtitles.ErrUnauthorized
+	if st := e.run(); st.Stopped != stopUnauthorized {
+		t.Fatalf("stats %+v", st)
+	}
+}
+
+func TestStorageFailureFailsTheJobNotTheServer(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores permissions")
+	}
+	e := newEnv(t)
+	_, f, _ := e.movie("Dune", 1, probeRef, 1)
+	e.client.byHash["h:Dune.mkv"] = []opensubtitles.Candidate{cand(12, "nl")}
+	e.client.files[12] = srt("SYNC", 30)
+	os.Chmod(e.media, 0o555)
+	os.Chmod(e.config, 0o555)
+	t.Cleanup(func() { os.Chmod(e.media, 0o755); os.Chmod(e.config, 0o755) })
+	st := e.run()
+	if st.Stopped != stopStorage {
+		t.Fatalf("stats %+v", st)
+	}
+	if j := e.job(f, "nl"); j.result != "write_failed" || j.nextTry != e.now.Add(retryLater).Unix() {
+		t.Errorf("job %+v", j)
+	}
+	if l := e.subsOf(f); len(l) != 0 {
+		t.Errorf("records left: %+v", l)
+	}
+}
+
+func TestReferencePreference(t *testing.T) {
+	e := newEnv(t)
+	_, _, _ = e.movie("X", 1, probeNLImage, 1)
+	ts, err := e.w.targets(e.ctx, nil)
+	if err != nil || len(ts) != 1 {
+		t.Fatal(ts, err)
+	}
+	if tr, ok := referenceTrack(ts[0].file.Info); !ok || tr.Index != 2 {
+		t.Errorf("reference %+v %v (the image track never is one)", tr, ok)
+	}
+}
+
+func TestReferenceFailureRetriesLater(t *testing.T) {
+	e := newEnv(t)
+	_, f, _ := e.movie("Dune", 1, probeRef, 1)
+	e.extErr = errors.New("ffmpeg failed")
+	e.run()
+	if j := e.job(f, "nl"); j == nil || j.result != "reference_failed" || j.nextTry != e.now.Add(retryLater).Unix() {
+		t.Errorf("job %+v", j)
+	}
+	if len(e.client.searched()) != 0 {
+		t.Error("searched without a reference")
+	}
+}
+
+func TestEpisodesSearchBySeries(t *testing.T) {
+	e := newEnv(t)
+	r := e.exec(`INSERT INTO items(kind, library_id, title, tmdb_id) VALUES('series', ?, 'Show', 900)`, e.lib)
+	series, _ := r.LastInsertId()
+	r = e.exec(`INSERT INTO items(kind, library_id, parent_id, season) VALUES('season', ?, ?, 2)`, e.lib, series)
+	season, _ := r.LastInsertId()
+	r = e.exec(`INSERT INTO items(kind, library_id, parent_id, season, episode, tmdb_id, added_at) VALUES('episode', ?, ?, 2, 5, 77, 1)`, e.lib, season)
+	ep, _ := r.LastInsertId()
+	f, _ := e.file(ep, "Show.S02E05.mkv", probeRef)
+	e.client.byParent["900/2/5"] = []opensubtitles.Candidate{cand(5, "nl")}
+	e.client.files[5] = srt("SYNC", 30)
+	// Backed off, but SearchNow on the series ignores that.
+	e.exec(`INSERT INTO subtitle_jobs(file_id, language, next_try) VALUES(?, 'nl', ?)`, f, e.now.Add(time.Hour).Unix())
+	e.run()
+	if len(e.client.searched()) != 0 {
+		t.Fatal("searched during the back-off")
+	}
+	if err := e.w.SearchNow(e.ctx, series); err != nil {
+		t.Fatal(err)
+	}
+	e.w.drain(e.ctx)
+	s := e.client.searched()
+	if len(s) != 2 || s[1].parent != 900 || s[1].season != 2 || s[1].ep != 5 || s[1].tmdb != 0 {
+		t.Fatalf("searches %+v", s)
+	}
+	one(t, e.subsOf(f), "download")
+}
+
+func TestRejectDownloadTakesTheNextCandidate(t *testing.T) {
+	e := newEnv(t)
+	_, f, p := e.movie("Dune", 1, probeRef, 1)
+	e.client.byHash["h:Dune.mkv"] = []opensubtitles.Candidate{cand(1, "nl"), cand(2, "nl")}
+	e.client.files[1] = srt("SYNC", 30)
+	e.client.files[2] = srt("SHIFT", 30)
+	e.run()
+	d := one(t, e.subsOf(f), "download")
+	if err := e.w.Reject(e.ctx, d.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(d.Path); !os.IsNotExist(err) {
+		t.Fatal("Yomi's file was not removed")
+	}
+	if j := e.job(f, "nl"); !slices.Contains(j.rejected, 1) {
+		t.Errorf("job %+v", j)
+	}
+	e.w.drain(e.ctx)
+	d2 := one(t, e.subsOf(f), "download")
+	if *d2.OpenSubtitlesFileID != 2 || d2.Path != filepath.Join(filepath.Dir(p), "Dune.nl.srt") {
+		t.Errorf("next %+v", d2)
+	}
+	if err := e.w.Reject(e.ctx, 99999); !errors.Is(err, subsettings.ErrNotFound) {
+		t.Errorf("unknown: %v", err)
+	}
+}
+
+func TestRejectSidecarLeavesTheFile(t *testing.T) {
+	e := newEnv(t)
+	_, f, p := e.movie("Dune", 1, probeRef, 1)
+	side := filepath.Join(filepath.Dir(p), "Dune.nl.srt")
+	e.sidecar(f, side, "nl", false, srt("SHIFT", 30))
+	before := sum(t, side)
+	e.run()
+	l := e.subsOf(f)
+	cp := one(t, l, "corrected")
+	// Rejecting the corrected copy: copy gone, the original rejected.
+	if err := e.w.Reject(e.ctx, cp.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(cp.Path); !os.IsNotExist(err) {
+		t.Error("copy not removed")
+	}
+	if s := one(t, e.subsOf(f), "sidecar"); s.Status != "rejected" {
+		t.Errorf("sidecar %+v", s)
+	}
+	if sum(t, side) != before {
+		t.Fatal("sidecar touched")
+	}
+	// Rejecting a sidecar directly.
+	_, f2, p2 := e.movie("Other", 2, probeRef, 1)
+	side2 := filepath.Join(filepath.Dir(p2), "Other.nl.srt")
+	e.sidecar(f2, side2, "nl", false, srt("SYNC", 30))
+	b2 := sum(t, side2)
+	if err := e.w.Reject(e.ctx, one(t, e.subsOf(f2), "sidecar").ID); err != nil {
+		t.Fatal(err)
+	}
+	if s := one(t, e.subsOf(f2), "sidecar"); s.Status != "rejected" || sum(t, side2) != b2 {
+		t.Errorf("sidecar %+v", s)
+	}
+}
+
+func TestCleanupOfDeletedFiles(t *testing.T) {
+	e := newEnv(t)
+	item, f, _ := e.movie("Dune", 1, probeRef, 1)
+	os.Chmod(e.media, 0o555) // so the download goes to the config dir
+	t.Cleanup(func() { os.Chmod(e.media, 0o755) })
+	e.client.byHash["h:Dune.mkv"] = []opensubtitles.Candidate{cand(1, "nl")}
+	e.client.files[1] = srt("SYNC", 30)
+	e.run()
+	dir := filepath.Join(e.config, "subtitles", strconv.FormatInt(f, 10))
+	if _, err := os.Stat(dir); err != nil {
+		t.Skip("download went next to the video (running as root)")
+	}
+	e.exec(`DELETE FROM items WHERE id = ?`, item)
+	e.run()
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Errorf("folder of a deleted file still there: %v", err)
+	}
+}
+
+func TestOffWithoutKey(t *testing.T) {
+	e := newEnv(t)
+	e.exec(`DELETE FROM settings WHERE key = 'opensubtitles_api_key'`)
+	if _, err := e.w.Status(e.ctx); !errors.Is(err, subsettings.ErrOff) {
+		t.Error(err)
+	}
+	if _, err := e.w.Test(e.ctx); !errors.Is(err, subsettings.ErrOff) {
+		t.Error(err)
+	}
+	if err := e.w.SearchNow(e.ctx, 1); !errors.Is(err, subsettings.ErrOff) {
+		t.Error(err)
+	}
+	if err := e.w.Reject(e.ctx, 1); !errors.Is(err, subsettings.ErrOff) {
+		t.Error(err)
+	}
+	if _, err := e.w.run(e.ctx, nil); !errors.Is(err, subsettings.ErrOff) {
+		t.Error(err)
+	}
+}
+
+func TestStatusAndTest(t *testing.T) {
+	e := newEnv(t)
+	st, err := e.w.Status(e.ctx)
+	if err != nil || !st.Enabled || st.Remaining != nil || st.NextRun != time.Date(2026, 12, 6, 15, 0, 0, 0, time.UTC).Unix() {
+		t.Fatalf("%+v %v", st, err)
+	}
+	// Without an account: the last known quota, no network.
+	if q, err := e.w.Test(e.ctx); err != nil || q.Remaining != nil || len(e.client.logins) != 0 {
+		t.Fatalf("%+v %v", q, err)
+	}
+	e.set("opensubtitles_username", "anna")
+	e.set("opensubtitles_password", "secret")
+	e.client.remaining = 17
+	q, err := e.w.Test(e.ctx)
+	if err != nil || q.Remaining == nil || *q.Remaining != 17 || !reflect.DeepEqual(e.client.logins, []string{"anna"}) {
+		t.Fatalf("%+v %v", q, err)
+	}
+	if st, _ := e.w.Status(e.ctx); st.Remaining == nil || *st.Remaining != 17 {
+		t.Errorf("%+v", st)
+	}
+	e.client.loginErr = opensubtitles.ErrUnauthorized
+	if _, err := e.w.Test(e.ctx); !errors.Is(err, opensubtitles.ErrUnauthorized) {
+		t.Error(err)
+	}
+}
+
+func TestSchedule(t *testing.T) {
+	e := newEnv(t)
+	times := []string{"03:00", "15:00"}
+	at := func(h, m int) time.Time { return time.Date(2026, 12, 6, h, m, 0, 0, time.UTC) }
+	for _, c := range []struct {
+		prev, now time.Time
+		want      bool
+	}{
+		{at(2, 59), at(3, 0), true},
+		{at(3, 0), at(3, 1), false},
+		{at(4, 0), at(14, 0), false},
+		{at(14, 59), at(15, 0), true},
+		{at(23, 59), at(23, 59).Add(2 * time.Minute), false},
+		{at(23, 0), at(23, 0).Add(5 * time.Hour), true}, // 03:00 the next day
+	} {
+		if got := e.w.due(times, c.prev, c.now); got != c.want {
+			t.Errorf("due(%v, %v) = %v", c.prev, c.now, got)
+		}
+	}
+	if n := e.w.nextRun(times, at(16, 0)); !n.Equal(at(3, 0).AddDate(0, 0, 1)) {
+		t.Errorf("next %v", n)
+	}
+	// A settings change counts from the next tick on.
+	e.set("subtitle_times", "04:30")
+	if !e.w.due(e.w.times(e.ctx), at(4, 29), at(4, 30)) || e.w.due(e.w.times(e.ctx), at(2, 59), at(3, 0)) {
+		t.Error("new times not used")
+	}
+	// Local time of the configured location.
+	ams, err := time.LoadLocation("Europe/Amsterdam")
+	if err != nil {
+		t.Skip(err)
+	}
+	e.w.loc = ams
+	if n := e.w.nextRun([]string{"03:00"}, time.Date(2026, 12, 6, 0, 0, 0, 0, time.UTC)); !n.Equal(time.Date(2026, 12, 6, 2, 0, 0, 0, time.UTC)) {
+		t.Errorf("Amsterdam 03:00 = %v", n.UTC())
+	}
+}
+
+func TestOneRunAtATime(t *testing.T) {
+	e := newEnv(t)
+	first, _, _ := e.movie("Dune", 1, probeRef, 1)
+	e.movie("Arrival", 2, probeRef, 2)
+	e.w.mu.Lock()
+	e.w.pendingAll = true
+	e.w.mu.Unlock()
+	e.w.queue([]int64{first})
+	e.w.drain(e.ctx)
+	// Both pending runs happened, one after the other: the asked-for
+	// movie first, then the full run (Dune is backed off by then).
+	s := e.client.searched()
+	if len(s) != 4 || s[0].hash != "h:Dune.mkv" || s[2].hash != "h:Arrival.mkv" {
+		t.Errorf("searches %+v", s)
+	}
+	e.w.mu.Lock()
+	defer e.w.mu.Unlock()
+	if e.w.running || e.w.pendingAll || len(e.w.pendingItems) != 0 {
+		t.Error("state left behind")
+	}
+}

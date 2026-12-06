@@ -83,6 +83,22 @@ describe("eventText", () => {
     );
   });
 
+  it("subtitles_run sums up a run", () => {
+    expect(eventText(ev("subtitles_run", { found: 14, notFound: 3, checked: 0, stopped: "quota" }), ctx).text).toBe(
+      "Subtitles: 14 found, 3 not found, quota reached",
+    );
+    expect(eventText(ev("subtitles_run", { found: 1, notFound: 0, checked: 2, corrected: 1 }), ctx).text).toBe(
+      "Subtitles: 1 found, 0 not found, 2 existing subtitles checked",
+    );
+    expect(eventText(ev("subtitles_run", { found: 0, notFound: 0, checked: 1 }), ctx).text).toBe(
+      "Subtitles: 1 existing subtitle checked",
+    );
+    expect(eventText(ev("subtitles_run", { found: 0, notFound: 0, checked: 0, stopped: "unavailable" }), ctx).text).toBe(
+      "Subtitles: OpenSubtitles could not be reached",
+    );
+    expect(eventText(ev("subtitles_run", { stopped: "something_new" }), ctx).text).toBe("Subtitles: stopped early");
+  });
+
   it("an unknown kind still says something", () => {
     expect(eventText(ev("new_kind", null), ctx).text).toBe("Event: new_kind");
   });
@@ -99,6 +115,9 @@ describe("eventText", () => {
     expect(eventText(ev("device_paired", { name: "Kitchen", byUser: "piet" }), ctx).text).toBe("Tv gekoppeld door piet: Kitchen");
     expect(eventText(ev("certificate_renewed", { expiresAt: "2027-02-21T10:00:00Z" }), ctx).text).toBe(
       "Certificaat vernieuwd, geldig tot 21 februari 2027",
+    );
+    expect(eventText(ev("subtitles_run", { found: 14, notFound: 3, checked: 1, stopped: "quota" }), ctx).text).toBe(
+      "Ondertitels: 14 gevonden, 3 niet gevonden, 1 bestaande ondertitel gecontroleerd, quotum bereikt",
     );
   });
 });
