@@ -1,6 +1,7 @@
 package tmdb
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -192,39 +193,50 @@ func (m *Matcher) matchedMovies(ctx context.Context, ids []int64) ([]unrated, er
 // call fails while movies are pending, so the upgrade task that runs it is
 // retried at the next start. A missing key or a cancelled ctx stops it.
 func (m *Matcher) BackfillCollections(ctx context.Context) error {
-	m.mu.Lock()
-	st, err := m.loadCollState(ctx)
-	m.mu.Unlock()
-	if err != nil {
-		return err
+	// update reloads, changes and saves the state; the caller holds m.mu,
+	// which enrichment also holds for its changes, so none get lost.
+	update := func(f func(st *collState)) (collState, error) {
+		st, err := m.loadCollState(ctx)
+		if err != nil {
+			return st, err
+		}
+		f(&st)
+		return st, m.saveCollState(ctx, st)
+	}
+	locked := func(f func(st *collState)) (collState, error) {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return update(f)
 	}
 	checked, linked := 0, 0
 	var lastErr error
-	update := func(f func(st *collState)) error {
-		f(&st)
-		return m.saveCollState(ctx, st)
-	}
 	done := func(it unrated, l bool) error {
 		checked++
 		if l {
 			linked++
 		}
-		return update(func(st *collState) {
+		_, err := update(func(st *collState) {
 			st.Pending = slices.DeleteFunc(st.Pending, func(p int64) bool { return p == it.id })
 			st.After = max(st.After, it.id)
 		})
+		return err
 	}
 	failed := func(it unrated, err error) error {
 		checked++
 		lastErr = err
-		return update(func(st *collState) {
+		_, uerr := update(func(st *collState) {
 			if !slices.Contains(st.Pending, it.id) {
 				st.Pending = append(st.Pending, it.id)
 			}
 			st.After = max(st.After, it.id)
 		})
+		return uerr
 	}
 	finish := func(err error) error {
+		st, lerr := locked(func(*collState) {})
+		if err == nil {
+			err = lerr
+		}
 		m.logger().Info("collections looked up", "movies", checked, "inCollection", linked,
 			"pending", len(st.Pending), "lastErr", lastErr)
 		if err == nil && len(st.Pending) > 0 {
@@ -233,16 +245,21 @@ func (m *Matcher) BackfillCollections(ctx context.Context) error {
 		return err
 	}
 
+	st, err := locked(func(*collState) {})
+	if err != nil {
+		return err
+	}
 	retry, err := m.matchedMovies(ctx, st.Pending)
 	if err != nil {
 		return err
 	}
-	if len(retry) < len(st.Pending) { // no longer matched movies: drop them
-		keep := make([]int64, 0, len(retry))
-		for _, it := range retry {
-			keep = append(keep, it.id)
-		}
-		if err := update(func(st *collState) { st.Pending = keep }); err != nil {
+	if len(retry) < len(st.Pending) { // drop the movies that are no longer matched
+		gone := slices.DeleteFunc(slices.Clone(st.Pending), func(p int64) bool {
+			return slices.ContainsFunc(retry, func(it unrated) bool { return it.id == p })
+		})
+		if st, err = locked(func(st *collState) {
+			st.Pending = slices.DeleteFunc(st.Pending, func(p int64) bool { return slices.Contains(gone, p) })
+		}); err != nil {
 			return err
 		}
 	}
@@ -250,6 +267,9 @@ func (m *Matcher) BackfillCollections(ctx context.Context) error {
 		return finish(err)
 	}
 	for {
+		if st, err = locked(func(*collState) {}); err != nil {
+			return finish(err)
+		}
 		page, err := m.matchedItems(ctx, `kind = 'movie' AND collection_id IS NULL AND id > ? ORDER BY id LIMIT ?`, st.After, refetchPageSize)
 		if err != nil {
 			return finish(err)
@@ -276,15 +296,21 @@ func (m *Matcher) retryPendingCollections(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	keep := []int64{}
+	// In the order of the list: movies that failed go to its end, so a few
+	// that keep failing do not starve the others.
+	slices.SortFunc(items, func(a, b unrated) int {
+		return cmp.Compare(slices.Index(st.Pending, a.id), slices.Index(st.Pending, b.id))
+	})
+	var failedIDs []int64
 	pos := 0
 	_, err = m.collectionPass(ctx, items, true,
 		func(unrated, bool) error { pos++; return nil },
-		func(it unrated, _ error) error { pos++; keep = append(keep, it.id); return nil })
-	for _, it := range items[pos:] { // not tried: stay pending
+		func(it unrated, _ error) error { pos++; failedIDs = append(failedIDs, it.id); return nil })
+	keep := []int64{}
+	for _, it := range items[pos:] { // not tried: stay pending, first
 		keep = append(keep, it.id)
 	}
-	st.Pending = keep
+	st.Pending = append(keep, failedIDs...)
 	if serr := m.saveCollState(ctx, st); err == nil {
 		err = serr
 	}

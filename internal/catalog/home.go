@@ -35,6 +35,9 @@ type Collection struct {
 	Items    []Item           `json:"items"`
 }
 
+// newEpisodeCandidates caps the series newEpisodes examines per request.
+const newEpisodeCandidates = 4 * rowLimit
+
 // newEpisodes: the series whose next episode (nextEpisode, as continue
 // watching picks it) the profile has not started and was added after its
 // last activity in the series (its newest progress update): a viewer who
@@ -43,7 +46,8 @@ type Collection struct {
 // stays in continue watching.
 func (c *Catalog) newEpisodes(ctx context.Context, profileID int64) ([]Item, error) {
 	// Candidates: series with an unwatched playable episode added after the
-	// last activity.
+	// last activity, newest such addition first, at most
+	// newEpisodeCandidates (each costs a load of its episodes).
 	rows, err := c.rd.QueryContext(ctx, `WITH act AS (
 			SELECT z.parent_id AS sid, MAX(p.updated_at) AS last FROM progress p
 			JOIN items e ON e.id = p.item_id AND e.kind = 'episode'
@@ -51,11 +55,13 @@ func (c *Catalog) newEpisodes(ctx context.Context, profileID int64) ([]Item, err
 			WHERE p.profile_id = @pid AND z.parent_id IS NOT NULL
 			GROUP BY z.parent_id)
 		SELECT act.sid, act.last FROM act
-		WHERE EXISTS (SELECT 1 FROM items z JOIN items e ON e.parent_id = z.id
-			WHERE z.parent_id = act.sid AND z.kind = 'season' AND +e.kind = 'episode' AND e.added_at > act.last
+		JOIN items z ON z.parent_id = act.sid AND z.kind = 'season'
+		JOIN items e ON e.parent_id = z.id
+		WHERE +e.kind = 'episode' AND e.added_at > act.last
 			AND NOT EXISTS (SELECT 1 FROM progress pw WHERE pw.item_id = e.id AND pw.profile_id = @pid AND pw.watched = 1)
-			AND `+playableEp+`)`,
-		sql.Named("pid", profileID))
+			AND `+playableEp+`
+		GROUP BY act.sid ORDER BY MAX(e.added_at) DESC, act.sid DESC LIMIT @cap`,
+		sql.Named("pid", profileID), sql.Named("cap", newEpisodeCandidates))
 	if err != nil {
 		return nil, fmt.Errorf("series with new episodes: %w", err)
 	}
@@ -75,6 +81,12 @@ func (c *Catalog) newEpisodes(ctx context.Context, profileID int64) ([]Item, err
 	}
 	out := []Item{}
 	for _, sl := range series {
+		if len(out) == rowLimit {
+			break
+		}
+		if c.onNewEpisodeCandidate != nil {
+			c.onNewEpisodeCandidate()
+		}
 		eps, err := c.seriesEpisodes(ctx, profileID, sl.id)
 		if err != nil {
 			return nil, err
@@ -86,7 +98,7 @@ func (c *Catalog) newEpisodes(ctx context.Context, profileID int64) ([]Item, err
 	slices.SortStableFunc(out, func(a, b Item) int {
 		return cmp.Or(cmp.Compare(b.AddedAt, a.AddedAt), cmp.Compare(b.SeriesID, a.SeriesID))
 	})
-	return out[:min(len(out), rowLimit)], nil
+	return out, nil
 }
 
 // collectionCards: the collections with at least two movies the profile may
