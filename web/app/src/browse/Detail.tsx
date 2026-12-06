@@ -14,6 +14,7 @@ import { ErrorText, failureText } from "../ui/ErrorText";
 import { PageLoading } from "../ui/PageLoading";
 import { Spinner } from "../ui/Spinner";
 import { TrackMenu } from "../player/TrackMenu";
+import { backFallback, canGoBack } from "./back";
 import { createLoad, playHref } from "./load";
 import { LoadError } from "./LoadError";
 
@@ -209,9 +210,20 @@ function Title(props: { data: Loaded }): JSX.Element {
 
   const epTitle = (ep: Item) => ep.title || t("detail.episodeN", { n: ep.episode ?? "" });
 
+  function goBack() {
+    if (canGoBack()) window.history.back();
+    else navigate(backFallback(item.kind));
+  }
+
   return (
     <article class="detail">
       <section class="banner banner-detail" aria-label={title}>
+        <button type="button" class="detail-back" onClick={goBack}>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
+            <path d="M19 12H5M11 6l-6 6 6 6" />
+          </svg>
+          {t("detail.back")}
+        </button>
         <Show when={backdrop}>{(s) => <img class="banner-bg" src={s()} alt="" fetchpriority="high" decoding="async" />}</Show>
         <div class="banner-shade" />
         <div class="banner-body">

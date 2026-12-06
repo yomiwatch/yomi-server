@@ -41,6 +41,48 @@
 .btn-glass:hover {
   color: #fff;
 }
+.btn-light:hover:not(:disabled) {
+  background: #e3e5ea;
+}
+.btn-glass:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.28);
+}
+.btn-light:active:not(:disabled) {
+  background: #cfd2d9;
+}
+.btn-glass:active:not(:disabled) {
+  background: rgba(255, 255, 255, 0.36);
+}
+/* "Back" at the top left of the title page, under the header. */
+.detail-back {
+  position: absolute;
+  z-index: 5;
+  top: 84px;
+  left: max(var(--pad), env(safe-area-inset-left));
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 14px 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: rgba(11, 13, 16, 0.6);
+  color: #fff;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.detail-back:hover {
+  background: rgba(11, 13, 16, 0.85);
+}
+.detail-back:active {
+  background: rgba(255, 255, 255, 0.2);
+}
+.detail-back:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 2px;
+}
 .btn-icon {
   width: 48px;
   padding: 0;
@@ -65,7 +107,7 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
-  object-position: 65% center;
+  object-position: 60% 20%;
 }
 .banner-shade {
   position: absolute;
@@ -152,11 +194,11 @@
 .rows {
   display: flex;
   flex-direction: column;
-  gap: 44px;
+  gap: 28px;
   padding: 8px 0 56px;
 }
 .row-title {
-  margin: 0 0 12px;
+  margin: 0;
   padding: 0 max(var(--pad), env(safe-area-inset-right)) 0 max(var(--pad), env(safe-area-inset-left));
   font-size: 20px;
   font-weight: 600;
@@ -165,7 +207,8 @@
   display: flex;
   gap: 20px;
   margin: 0;
-  padding: 4px max(var(--pad), env(safe-area-inset-right)) 8px max(var(--pad), env(safe-area-inset-left));
+  /* Room for the focus ring (3px + 3px offset) and the hover lift (4px), which the scrolling row would clip. */
+  padding: 16px max(var(--pad), env(safe-area-inset-right)) 20px max(var(--pad), env(safe-area-inset-left));
   list-style: none;
   overflow-x: auto;
   scroll-padding-inline: var(--pad);
@@ -231,11 +274,45 @@
   outline: none;
 }
 .poster:focus-visible .poster-image,
+.poster:hover .poster-image,
 .wide:focus-visible .wide-image,
 .wide:hover .wide-image,
-.episode:focus-visible .episode-image {
+.episode:focus-visible .episode-image,
+.episode:hover .episode-image {
   outline: 3px solid #fff;
   outline-offset: 3px;
+}
+/* Hover and focus lift the picture slightly and brighten it; not with reduced motion. */
+.poster-image,
+.wide-image,
+.episode-image {
+  transition:
+    transform 0.15s ease-out,
+    filter 0.15s ease-out;
+}
+.poster:hover .poster-image,
+.poster:focus-visible .poster-image,
+.wide:hover .wide-image,
+.wide:focus-visible .wide-image,
+.episode:hover .episode-image,
+.episode:focus-visible .episode-image {
+  transform: translateY(-4px);
+  filter: brightness(1.12);
+}
+@media (prefers-reduced-motion: reduce) {
+  .poster-image,
+  .wide-image,
+  .episode-image {
+    transition: none;
+  }
+  .poster:hover .poster-image,
+  .poster:focus-visible .poster-image,
+  .wide:hover .wide-image,
+  .wide:focus-visible .wide-image,
+  .episode:hover .episode-image,
+  .episode:focus-visible .episode-image {
+    transform: none;
+  }
 }
 .wide {
   display: flex;
@@ -399,6 +476,23 @@
   font-weight: 600;
   cursor: pointer;
 }
+.chip:hover:not([aria-pressed="true"]),
+.tab:hover:not([aria-selected="true"]),
+.select select:hover {
+  background-color: rgba(255, 255, 255, 0.1);
+  border-color: #4b5160;
+  color: #fff;
+}
+.chip:active:not([aria-pressed="true"]),
+.tab:active:not([aria-selected="true"]) {
+  background-color: rgba(255, 255, 255, 0.18);
+}
+.chip[aria-pressed="true"]:hover {
+  background: #ffc55f;
+}
+.tab[aria-selected="true"]:hover {
+  background: #e3e5ea;
+}
 .chip[aria-pressed="true"],
 .tab[aria-selected="true"] {
   background: var(--accent);
@@ -446,6 +540,8 @@
 }
 .search-input {
   width: 100%;
+  border-color: #4b5160;
+  background: var(--card);
 }
 
 /* Title page. Not clipped, so the "Audio & subtitles" menu can open over the episodes. */
@@ -477,7 +573,7 @@
   display: flex;
   gap: 8px;
   overflow-x: auto;
-  padding: 4px;
+  padding: 8px;
 }
 /* Season tabs: white with dark text when chosen, 40px high. */
 .tab {
@@ -572,6 +668,9 @@
   .banner,
   .banner-detail {
     min-height: 420px;
+  }
+  .detail-back {
+    top: 72px;
   }
   .banner-body,
   .banner-detail .banner-body {

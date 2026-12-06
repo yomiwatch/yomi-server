@@ -1,7 +1,8 @@
 // The web app's routes (Dutch paths) and the guard that sends a visitor to the
 // page their sign-in state allows. Later tasks replace the placeholders.
+import { noteNavigation, resetNavigationCount } from "./browse/back";
 import { Navigate, Route, Router, useNavigate, useSearchParams, type RouteSectionProps } from "@solidjs/router";
-import { createEffect, createMemo, Match, Switch, type JSX } from "solid-js";
+import { createEffect, createMemo, Match, on, Switch, type JSX } from "solid-js";
 import { ApiError } from "@yomiwatch/sdk/api/errors";
 import { normalizeCode } from "@yomiwatch/sdk/pairing/code";
 import { createStorage, type KeyValueStore } from "@yomiwatch/sdk/storage";
@@ -98,6 +99,19 @@ function Guard(props: RouteSectionProps): JSX.Element {
   const navigate = useNavigate();
   // A memo: guardTarget reads and clears the remembered page, so it must run once per change.
   const target = createMemo(() => guardTarget(session.status(), location.pathname + location.search));
+
+  // Count in-app page changes, so a title page knows whether "Back" stays in the app.
+  resetNavigationCount();
+  let first = true;
+  createEffect(
+    on(
+      () => location.pathname + location.search,
+      () => {
+        if (first) first = false;
+        else noteNavigation();
+      },
+    ),
+  );
 
   createEffect(() => {
     const to = target();

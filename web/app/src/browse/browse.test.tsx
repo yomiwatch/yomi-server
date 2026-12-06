@@ -96,6 +96,13 @@ describe("detail", () => {
     };
   }
 
+  it("Back on a directly opened series goes to the Series list", async () => {
+    const user = userEvent.setup();
+    mountApp("/title/9", server((c) => (c.path.startsWith("/api/v1/items?") ? { items: [], total: 0 } : undefined)));
+    await user.click(await screen.findByRole("button", { name: "Back" }));
+    await waitFor(() => expect(window.location.pathname).toBe("/web/series"));
+  });
+
   it("series detail lists the episodes of the chosen season and resumes the right episode", async () => {
     const user = userEvent.setup();
     mountApp("/title/9", server());

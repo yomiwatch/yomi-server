@@ -431,3 +431,15 @@
     flex: 1 1 auto;
   }
 }
+
+/* Hover states of the selectable cards, options and colours. */
+.hh-card:hover:not(.selected) {
+  border-color: #4b5160;
+  background: rgba(255, 255, 255, 0.04);
+}
+.hh-option:hover .hh-option-text {
+  color: #fff;
+}
+.hh-color:hover .hh-swatch {
+  border-color: rgba(255, 255, 255, 0.6);
+}

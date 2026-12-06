@@ -469,3 +469,10 @@
     max-height: calc(100% - 84px);
   }
 }
+
+.pl-next:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+.pl-tracks:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
