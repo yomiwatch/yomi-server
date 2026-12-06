@@ -21,6 +21,7 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/connect"
 	"github.com/yomiwatch/yomi-server/internal/events"
 	"github.com/yomiwatch/yomi-server/internal/hw"
+	"github.com/yomiwatch/yomi-server/internal/subsettings"
 	"github.com/yomiwatch/yomi-server/internal/tmdb"
 	"github.com/yomiwatch/yomi-server/internal/updates"
 )
@@ -703,6 +704,15 @@ type settingsJSON struct {
 	MetadataLanguage string `json:"metadataLanguage"`
 	// UpdateCheck: the server may look up the latest version (default on).
 	UpdateCheck bool `json:"updateCheck"`
+
+	// OpenSubtitles: the key and password are never returned, only whether
+	// they are set. The languages are ISO 639-1 codes, the times HH:MM
+	// (server local time) at which the worker searches.
+	OpenSubtitlesKeySet      bool     `json:"openSubtitlesKeySet"`
+	OpenSubtitlesUser        string   `json:"openSubtitlesUser"`
+	OpenSubtitlesPasswordSet bool     `json:"openSubtitlesPasswordSet"`
+	SubtitleLanguages        []string `json:"subtitleLanguages"`
+	SubtitleTimes            []string `json:"subtitleTimes"`
 }
 
 const (
@@ -774,6 +784,11 @@ func (a *API) currentSettings(r *http.Request) settingsJSON {
 	s.RatingCountry = a.ratingCountry(ctx)
 	s.MetadataLanguage = a.metadataLanguage(ctx)
 	s.UpdateCheck = a.setting(ctx, settingUpdateCheck) != "off"
+	s.OpenSubtitlesKeySet = a.setting(ctx, subsettings.KeyAPIKey) != ""
+	s.OpenSubtitlesUser = a.setting(ctx, subsettings.KeyUsername)
+	s.OpenSubtitlesPasswordSet = a.setting(ctx, subsettings.KeyPassword) != ""
+	s.SubtitleLanguages = a.SubtitleLanguages(ctx)
+	s.SubtitleTimes = a.SubtitleTimes(ctx)
 	switch {
 	case a.setting(ctx, "tmdb_key") != "":
 		s.HasOwnTMDBKey, s.TMDBKeySource = true, "own"
@@ -812,11 +827,22 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 
 		MetadataLanguage *string `json:"metadataLanguage"`
 		UpdateCheck      *bool   `json:"updateCheck"`
+
+		// Write-only secrets: "" clears. Languages and times replace the list.
+		OpenSubtitlesKey      *string   `json:"openSubtitlesKey"`
+		OpenSubtitlesUser     *string   `json:"openSubtitlesUser"`
+		OpenSubtitlesPassword *string   `json:"openSubtitlesPassword"`
+		SubtitleLanguages     *[]string `json:"subtitleLanguages"`
+		SubtitleTimes         *[]string `json:"subtitleTimes"`
 	}
 	if !decode(w, r, &b) {
 		return
 	}
 	set := map[string]string{}
+	var clearKeys []string
+	if !a.subtitleSettings(w, b.OpenSubtitlesKey, b.OpenSubtitlesUser, b.OpenSubtitlesPassword, b.SubtitleLanguages, b.SubtitleTimes, set, &clearKeys) {
+		return
+	}
 	refetch := false
 	if b.RatingCountry != nil {
 		c := strings.ToUpper(strings.TrimSpace(*b.RatingCountry))
@@ -891,7 +917,6 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 	if b.OnboardingDone != nil {
 		set[settingOnboardingDone] = strconv.FormatBool(*b.OnboardingDone)
 	}
-	var clearKeys []string
 	if b.UpdateCheck != nil {
 		if *b.UpdateCheck {
 			clearKeys = append(clearKeys, settingUpdateCheck)

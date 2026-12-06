@@ -100,7 +100,7 @@ const (
 	CodeStreamFileNotFound = "stream_file_not_found"
 	// CodeStreamFileNotReady (404): the segment does not exist (yet).
 	CodeStreamFileNotReady = "stream_file_not_ready"
-	// CodeSubtitleNotFound (404): unknown file or subtitle track.
+	// CodeSubtitleNotFound (404): unknown file or subtitle track, or (rejecting) an unknown subtitle id.
 	CodeSubtitleNotFound = "subtitle_not_found"
 	// CodeSubtitleIsImage (404): the track is an image subtitle (burn-in only, no WebVTT).
 	CodeSubtitleIsImage = "subtitle_is_image"
@@ -284,4 +284,14 @@ const (
 	CodeHardwareTestUnavailable = "hardware_test_unavailable"
 	// CodeHardwareTestTimeout (504): the hardware test took too long; the previous result stays.
 	CodeHardwareTestTimeout = "hardware_test_timeout"
+	// CodeInvalidSubtitleLanguages (400): subtitleLanguages must be at most 6 distinct ISO 639-1 codes like nl or en.
+	CodeInvalidSubtitleLanguages = "invalid_subtitle_languages"
+	// CodeInvalidSubtitleTimes (400): subtitleTimes must be 1 to 6 times of day as HH:MM (24 hours).
+	CodeInvalidSubtitleTimes = "invalid_subtitle_times"
+	// CodeInvalidOpenSubtitlesCredentials (400): the OpenSubtitles key, user name or password is too long or contains whitespace or control characters (a password may contain spaces).
+	CodeInvalidOpenSubtitlesCredentials = "invalid_opensubtitles_credentials"
+	// CodeSubtitlesOff (409): subtitle downloads are not set up: no OpenSubtitles key is stored, or the server runs without the subtitle worker.
+	CodeSubtitlesOff = "subtitles_off"
+	// CodeSubtitlesFailed (502): OpenSubtitles refused the login or could not be reached; the message says why.
+	CodeSubtitlesFailed = "subtitles_failed"
 )

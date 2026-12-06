@@ -30,6 +30,7 @@ import { cachedSettings, loadSettings } from "../settings";
 import { refreshStatus, useStatus } from "../status";
 import AppPage from "./AppPage";
 import InternetSection from "./InternetSection";
+import SubtitleSettings from "./SubtitleSettings";
 
 /** The PUT /settings body: only the fields that changed. */
 export interface SettingsChanges {
@@ -44,6 +45,11 @@ export interface SettingsChanges {
   hardwareMode?: string;
   maxTranscodes?: number | null;
   uploadMbps?: number | null;
+  openSubtitlesKey?: string;
+  openSubtitlesUser?: string;
+  openSubtitlesPassword?: string;
+  subtitleLanguages?: string[];
+  subtitleTimes?: string[];
 }
 
 /** Hardware test: allow its 2 minutes plus some slack before giving up. */
@@ -75,6 +81,12 @@ export default function Settings() {
   const [maxError, setMaxError] = createSignal("");
   const [tmdbKeyEmpty, setTmdbKeyEmpty] = createSignal(false);
   const [saved, setSaved] = createSignal(false);
+  // Subtitles: key and password are write-only (empty = unchanged).
+  const [osKey, setOsKey] = createSignal("");
+  const [osUser, setOsUser] = createSignal("");
+  const [osPassword, setOsPassword] = createSignal("");
+  const [subLanguages, setSubLanguages] = createSignal<string[]>([]);
+  const [subTimes, setSubTimes] = createSignal<string[]>([]);
 
   // TMDB own key removal.
   const [removeOpen, setRemoveOpen] = createSignal(false);
@@ -123,6 +135,11 @@ export default function Settings() {
     setUploadText(s.uploadMbps > 0 ? String(s.uploadMbps) : "");
     setUseDocker(false);
     setMaxError("");
+    setOsKey("");
+    setOsUser(s.openSubtitlesUser ?? "");
+    setOsPassword("");
+    setSubLanguages(s.subtitleLanguages ?? []);
+    setSubTimes(s.subtitleTimes ?? []);
   }
 
   /** Whether video may be converted (older servers don't say: yes). */
@@ -201,6 +218,11 @@ export default function Settings() {
       if (!/^[1-8]$/.test(v)) return undefined;
       c.maxTranscodes = Number(v);
     }
+    if (osKey().trim() !== "") c.openSubtitlesKey = osKey().trim();
+    if (osUser().trim() !== (s.openSubtitlesUser ?? "")) c.openSubtitlesUser = osUser().trim();
+    if (osPassword() !== "") c.openSubtitlesPassword = osPassword();
+    if (subLanguages().join() !== (s.subtitleLanguages ?? []).join()) c.subtitleLanguages = subLanguages();
+    if (subTimes().join() !== (s.subtitleTimes ?? []).join()) c.subtitleTimes = subTimes();
     const upload = uploadText().trim();
     if (upload !== (s.uploadMbps > 0 ? String(s.uploadMbps) : "")) {
       c.uploadMbps = upload === "" ? null : Number(upload);
@@ -320,6 +342,9 @@ export default function Settings() {
     invalid_upload_speed: "uploadMbps",
     invalid_custom_url: "customUrl",
     invalid_metadata_language: "metadataLanguage",
+    invalid_opensubtitles_credentials: "osKey",
+    invalid_subtitle_languages: "subLanguages",
+    invalid_subtitle_times: "subTimes",
   };
   const fieldError = (field: string) => {
     const e = save.error();
@@ -611,6 +636,25 @@ export default function Settings() {
                 </Show>
                 <p class="settings-attribution">{t("settings.tmdbAttribution")}</p>
               </section>
+
+              <SubtitleSettings
+                settings={s()}
+                key={osKey()}
+                setKey={setOsKey}
+                user={osUser()}
+                setUser={setOsUser}
+                password={osPassword()}
+                setPassword={setOsPassword}
+                languages={subLanguages()}
+                setLanguages={setSubLanguages}
+                times={subTimes()}
+                setTimes={setSubTimes}
+                keyError={fieldError("osKey")}
+                languagesError={fieldError("subLanguages")}
+                timesError={fieldError("subTimes")}
+                onSettings={setSettings}
+                dirty={dirty()}
+              />
 
               <section class="card" aria-labelledby="settings-transcoding">
                 <h2 id="settings-transcoding">{t("settings.transcodingTitle")}</h2>

@@ -327,6 +327,29 @@ export interface Settings {
   /** Read-only. */
   transcodeDir: string;
   onboardingDone: boolean;
+  /** OpenSubtitles: the key and password are never returned. Optional only for older servers. */
+  openSubtitlesKeySet?: boolean;
+  openSubtitlesUser?: string;
+  openSubtitlesPasswordSet?: boolean;
+  /** Wanted subtitle languages, ISO 639-1 ("nl", "en"). */
+  subtitleLanguages?: string[];
+  /** Times of day ("03:00") the server searches for subtitles. */
+  subtitleTimes?: string[];
+}
+
+/** POST /subtitles/test: what OpenSubtitles says is left of today's downloads (null: unknown). */
+export interface SubtitleQuota {
+  remaining: number | null;
+}
+
+/** GET /subtitles/status; 409 subtitles_off while no key is set. */
+export interface SubtitleStatus {
+  enabled: boolean;
+  downloadedToday: number;
+  remaining: number | null;
+  /** Unix seconds; 0 = none planned. */
+  nextRun: number;
+  running: boolean;
 }
 
 /** A label of an age rating system and the age (0–18) it stands for. */

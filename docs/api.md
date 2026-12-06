@@ -435,6 +435,10 @@ Base path `/admin/api/v1`.
 | `GET /items?kind=movie\|series&q=&sort=recent\|title\|year&library=&filter=all\|unrecognized\|unrated&offset=&limit=` | | `{items, total, counts}`: the media browser list ([below](#media-browser)) | `invalid_query`, `invalid_paging` |
 | `GET /items/{id}` | | one movie or series, with text, artwork and files or seasons ([below](#media-browser)) | `item_not_found` |
 | `PUT /items/{id}/rating` | `{rating}` (`null` clears it) | the item | `item_not_found`, `not_rateable`, `invalid_rating` |
+| `POST /items/{id}/subtitles/search` | | `202`: queues the played files of a movie, episode, season or series for a subtitle search | `item_not_found`, `subtitles_off`, `subtitles_failed` |
+| `POST /subtitles/test` | | `{remaining}`: logs in at OpenSubtitles and reads today's remaining downloads (`null` = unknown) | `subtitles_off`, `subtitles_failed` |
+| `GET /subtitles/status` | | `{enabled, downloadedToday, remaining, nextRun, running}`: `nextRun` is Unix seconds, `0` = none planned | `subtitles_off` |
+| `POST /subtitles/{id}/reject` | | `204`: rejects this subtitle and queues the next candidate | `subtitle_not_found`, `subtitles_off` |
 
 <a id="movie-versions"></a>
 
@@ -503,7 +507,7 @@ Base path `/admin/api/v1`.
 | Route | Body | Returns | Errors |
 |-------|------|---------|--------|
 | `GET /settings` | | the settings ([below](#settings)) | |
-| `PUT /settings` | any field you can set | like `GET` | `invalid_server_name`, `invalid_tmdb_key`, `invalid_custom_url`, `invalid_address_mode`, `invalid_hardware_mode`, `invalid_max_transcodes`, `invalid_upload_speed`, `invalid_rating_country`, `invalid_metadata_language` |
+| `PUT /settings` | any field you can set | like `GET` | `invalid_server_name`, `invalid_tmdb_key`, `invalid_custom_url`, `invalid_address_mode`, `invalid_hardware_mode`, `invalid_max_transcodes`, `invalid_upload_speed`, `invalid_rating_country`, `invalid_metadata_language`, `invalid_opensubtitles_credentials`, `invalid_subtitle_languages`, `invalid_subtitle_times` |
 | `GET /internet` | | internet access ([below](#internet)) | |
 | `PUT /internet` | `{enabled, port}` | like `GET` | `internet_unavailable`, `invalid_internet_port` |
 | `PUT /internet/admin` | `{enabled}` | like `GET` | `internet_admin_unavailable` |
@@ -533,6 +537,10 @@ Fields marked **ro** can only be read; leave a field out of `PUT` to keep its va
 | `ratingCountry` | a country from `GET /rating-systems` (default `US`). Changing it looks up all ratings again in the background |
 | `metadataLanguage` | `xx-YY`, e.g. `nl-NL` (default `en-US`). Changing it fetches all titles again in the background |
 | `updateCheck` | `false` = never contact the update server (default `true`) |
+| `openSubtitlesKey`, `openSubtitlesPassword` (write) / `openSubtitlesKeySet`, `openSubtitlesPasswordSet` (ro) | OpenSubtitles API key and account password; stored like the TMDB key and never returned, only whether they are set. `""` clears. The key is at most 512 characters without white space, the password at most 256 (spaces allowed) |
+| `openSubtitlesUser` | OpenSubtitles user name (returned), at most 128 characters without white space; `""` clears |
+| `subtitleLanguages` | up to 6 ISO 639-1 codes like `["nl", "en"]`, lower-cased and without duplicates. Default: the language of `metadataLanguage` (`nl-NL` gives `nl`); `[]` = none |
+| `subtitleTimes` | 1–6 times of day `HH:MM` (24 hours, server local time) at which subtitles are searched, sorted; default `["03:00", "15:00"]` |
 
 #### Internet
 
@@ -700,6 +708,7 @@ that this table matches that file.
 | `invalid_max_age` | 400 | `maxAge` must be a rating age other than 0 and 18, or `null` |
 | `invalid_max_transcodes` | 400 | `maxTranscodes` must be 1–8, or `null` |
 | `invalid_metadata_language` | 400 | not a TMDB language such as `nl-NL` |
+| `invalid_opensubtitles_credentials` | 400 | the OpenSubtitles key, user name or password is too long or contains whitespace or control characters (a password may contain spaces) |
 | `invalid_pairing_code` | 400 | the code is unknown, not approved yet, expired or used, or the secret is wrong |
 | `invalid_paging` | 400 | `offset` or `limit` is not a non-negative number |
 | `invalid_pin` | 400 | a PIN is exactly 4 digits |
@@ -711,6 +720,8 @@ that this table matches that file.
 | `invalid_secret_hash` | 400 | `secretHash` is not base64url SHA-256 |
 | `invalid_server_name` | 400 | a server name must have 1–64 characters |
 | `invalid_stage` | 400 | `stage` must be `video` or `audio` |
+| `invalid_subtitle_languages` | 400 | `subtitleLanguages` must be at most 6 distinct ISO 639-1 codes like `nl` |
+| `invalid_subtitle_times` | 400 | `subtitleTimes` must be 1–6 times like `03:00` |
 | `invalid_start_position` | 400 | `startSeconds` is negative or not a number |
 | `invalid_tmdb_id` | 400 | `tmdbId` is not a positive number |
 | `invalid_tmdb_key` | 400 | the TMDB key is too long or contains whitespace |
@@ -759,7 +770,9 @@ that this table matches that file.
 | `stream_not_ready` | 502 | ffmpeg delivered no playlist in time; try again |
 | `subtitle_conversion_failed` | 502 | converting the subtitle to WebVTT failed |
 | `subtitle_is_image` | 404 | an image subtitle (PGS, VobSub) can only be burned in |
-| `subtitle_not_found` | 404 | unknown file or subtitle track |
+| `subtitle_not_found` | 404 | unknown file or subtitle track, or (rejecting) an unknown subtitle id |
+| `subtitles_failed` | 502 | OpenSubtitles refused the login or could not be reached; the message says why |
+| `subtitles_off` | 409 | subtitle downloads are not set up: no OpenSubtitles key is stored, or the server runs without the subtitle worker |
 | `tmdb_failed` | 502 | matching failed; TMDB may be unreachable |
 | `tmdb_id_not_found` | 404 | this id does not exist at TMDB |
 | `tmdb_no_key` | 503 | no TMDB key configured |

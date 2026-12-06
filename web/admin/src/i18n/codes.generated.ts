@@ -119,4 +119,9 @@ export const apiCodes: string[] = [
   "invalid_upload_speed",
   "hardware_test_unavailable",
   "hardware_test_timeout",
+  "invalid_subtitle_languages",
+  "invalid_subtitle_times",
+  "invalid_opensubtitles_credentials",
+  "subtitles_off",
+  "subtitles_failed",
 ];
