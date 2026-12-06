@@ -64,7 +64,8 @@ export function mountApp(path: string, handler: Handler, opts: MountOpts = {}) {
   // A profile chosen earlier in this tab: the session starts ready.
   if (opts.stored)
     sessionStorage.setItem("yomi.profileSession", JSON.stringify({ userId: 8, profile: opts.stored, token: `ys_${opts.stored.id}` }));
-  window.history.replaceState({}, "", "/web" + path);
+  // A fresh first entry (index 0): an earlier test's in-app navigation must not make Back think there is a page before it.
+  window.history.replaceState({ yomiIdx: 0 }, "", "/web" + path);
   const profiles = opts.profiles ?? [anna];
   const calls: Call[] = [];
   let signedIn = !opts.signedOut;
