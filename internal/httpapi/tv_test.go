@@ -50,6 +50,7 @@ func TestWithoutTokenIs401(t *testing.T) {
 		{"GET", "/api/v1/search?q=a"},
 		{"GET", "/api/v1/favorites"},
 		{"PUT", "/api/v1/progress/1"},
+		{"PUT", "/api/v1/watched/1"},
 		{"POST", "/api/v1/play"},
 		{"DELETE", "/api/v1/play/sessa"},
 	} {

@@ -676,6 +676,64 @@ func (c *Catalog) SaveProgress(ctx context.Context, profileID, itemID int64, pos
 	return nil
 }
 
+// SetWatched marks a movie or episode watched or not for a profile; for a
+// season or series it does so for every playable episode the profile may
+// see (specials included). Watched keeps a known duration and puts the
+// position at its end, so the item leaves continue watching and counts as
+// watched for the next-episode pick; not watched deletes the progress
+// (not started). A hidden or unknown item is ErrNotFound.
+func (c *Catalog) SetWatched(ctx context.Context, profileID, itemID int64, watched bool) error {
+	kind, err := c.allowedKind(ctx, profileID, itemID)
+	if err != nil {
+		return err
+	}
+	ids := []int64{itemID}
+	if kind == "season" || kind == "series" {
+		rows, err := c.rd.QueryContext(ctx, `SELECT e.id FROM items e WHERE +e.kind = 'episode' AND (e.parent_id = @iid
+			OR e.parent_id IN (SELECT s3.id FROM items s3 WHERE s3.parent_id = @iid AND s3.kind = 'season')) AND `+playableEp,
+			sql.Named("pid", profileID), sql.Named("iid", itemID))
+		if err != nil {
+			return fmt.Errorf("list episodes: %w", err)
+		}
+		defer rows.Close()
+		ids = ids[:0]
+		for rows.Next() {
+			var id int64
+			if err := rows.Scan(&id); err != nil {
+				return fmt.Errorf("list episodes: %w", err)
+			}
+			ids = append(ids, id)
+		}
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("list episodes: %w", err)
+		}
+		rows.Close()
+	}
+	tx, err := c.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("mark watched: %w", err)
+	}
+	defer tx.Rollback()
+	now := c.now().Unix()
+	for _, id := range ids {
+		if watched {
+			_, err = tx.ExecContext(ctx, `INSERT INTO progress(profile_id, item_id, position_s, duration_s, watched, updated_at)
+				VALUES(?, ?, 0, 0, 1, ?)
+				ON CONFLICT(profile_id, item_id) DO UPDATE SET position_s = progress.duration_s,
+					watched = 1, updated_at = excluded.updated_at`, profileID, id, now)
+		} else {
+			_, err = tx.ExecContext(ctx, `DELETE FROM progress WHERE profile_id = ? AND item_id = ?`, profileID, id)
+		}
+		if err != nil {
+			return fmt.Errorf("mark watched: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("mark watched: %w", err)
+	}
+	return nil
+}
+
 func finite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
 
 // AddFavorite adds a movie or series to the favourites (idempotent).
