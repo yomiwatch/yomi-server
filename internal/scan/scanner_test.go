@@ -721,3 +721,114 @@ func TestLibraryRootRepointedOutsideMediaDir(t *testing.T) {
 		t.Fatal("a file outside the media folder was added")
 	}
 }
+
+func (e *env) filesPerMovie() []int {
+	e.t.Helper()
+	rows, err := e.db.Query(`SELECT (SELECT COUNT(*) FROM files f WHERE f.item_id = i.id) FROM items i WHERE kind = 'movie' ORDER BY id`)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []int
+	for rows.Next() {
+		var n int
+		if err := rows.Scan(&n); err != nil {
+			e.t.Fatal(err)
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
+func TestMovieFilesInOneFolderBecomeVersions(t *testing.T) {
+	e := newEnv(t)
+	movies := e.library("movies", "movies")
+	e.write("movies/Big Buck Bunny (2008)/Big Buck Bunny (2008) 1080p.mkv", "a")
+	p2 := e.write("movies/Big Buck Bunny (2008)/Big Buck Bunny (2008) 2160p HDR.mkv", "b")
+	e.scan(movies)
+	if got := e.filesPerMovie(); len(got) != 1 || got[0] != 2 {
+		t.Fatalf("files per movie = %v, want [2]", got)
+	}
+
+	// A rescan creates nothing and moves nothing.
+	before := e.count(`SELECT item_id FROM files WHERE path = ?`, p2)
+	if r := e.scan(movies); r != (Result{}) {
+		t.Fatalf("rescan: %+v", r)
+	}
+	if got := e.filesPerMovie(); len(got) != 1 || got[0] != 2 {
+		t.Fatalf("after rescan = %v, want [2]", got)
+	}
+	if after := e.count(`SELECT item_id FROM files WHERE path = ?`, p2); after != before {
+		t.Fatalf("file moved from item %d to %d", before, after)
+	}
+
+	// Removing one version keeps the item with the other file.
+	if err := os.Remove(p2); err != nil {
+		t.Fatal(err)
+	}
+	e.scan(movies)
+	if got := e.filesPerMovie(); len(got) != 1 || got[0] != 1 {
+		t.Fatalf("after removal = %v, want [1]", got)
+	}
+}
+
+func TestSameMovieInDifferentFoldersStaysSeparate(t *testing.T) {
+	e := newEnv(t)
+	movies := e.library("movies", "movies")
+	e.write("movies/A/Dune (2021).mkv", "a")
+	e.write("movies/B/Dune (2021).mkv", "b")
+	e.scan(movies)
+	if got := e.filesPerMovie(); len(got) != 2 {
+		t.Fatalf("files per movie = %v, want two items", got)
+	}
+}
+
+func TestDifferentMoviesInOneFolderStaySeparate(t *testing.T) {
+	e := newEnv(t)
+	movies := e.library("movies", "movies")
+	e.write("movies/All/Dune (2021).mkv", "a")
+	e.write("movies/All/Heat (1995).mkv", "b")
+	e.write("movies/All/Heat (2022).mkv", "c")
+	e.scan(movies)
+	if got := e.filesPerMovie(); len(got) != 3 {
+		t.Fatalf("files per movie = %v, want three items", got)
+	}
+}
+
+func TestUnrecognisedMovieFilesNeverGroup(t *testing.T) {
+	e := newEnv(t)
+	movies := e.library("movies", "movies")
+	e.write("movies/Misc/__.mkv", "a")
+	e.write("movies/Misc/_ _.mkv", "b")
+	e.scan(movies)
+	if got := e.filesPerMovie(); len(got) != 2 {
+		t.Fatalf("files per movie = %v, want two items", got)
+	}
+}
+
+func TestMovieWithoutYearGroupsByFolder(t *testing.T) {
+	e := newEnv(t)
+	movies := e.library("movies", "movies")
+	e.write("movies/Solaris/Solaris 1080p.mkv", "a")
+	e.write("movies/Solaris/Solaris 720p.mkv", "b")
+	e.scan(movies)
+	if got := e.filesPerMovie(); len(got) != 1 || got[0] != 2 {
+		t.Fatalf("files per movie = %v, want [2]", got)
+	}
+}
+
+// Enrichment rewrites items.title; grouping must not depend on it.
+func TestGroupingSurvivesEnrichedTitle(t *testing.T) {
+	e := newEnv(t)
+	movies := e.library("movies", "movies")
+	e.write("movies/Big Buck Bunny (2008)/Big Buck Bunny (2008) 1080p.mkv", "a")
+	e.scan(movies)
+	if _, err := e.db.Exec(`UPDATE items SET title = 'Grote Konijn', year = 2009 WHERE kind = 'movie'`); err != nil {
+		t.Fatal(err)
+	}
+	e.write("movies/Big Buck Bunny (2008)/Big Buck Bunny (2008) 2160p HDR.mkv", "b")
+	e.scan(movies)
+	if got := e.filesPerMovie(); len(got) != 1 || got[0] != 2 {
+		t.Fatalf("files per movie = %v, want [2]", got)
+	}
+}

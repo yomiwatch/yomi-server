@@ -341,7 +341,13 @@ func (s *Scanner) addFile(ctx context.Context, lib int64, libKind string, f foun
 
 	var itemID int64
 	if pl.kind == "movie" {
-		itemID, err = insertItem(ctx, tx, "movie", nil, lib, pl.title, nullInt(pl.year), nil, nil, statusFor(pl.baseStatus, problem), now)
+		if pl.baseStatus == "ok" {
+			// A version of a movie that already has a file in this folder.
+			itemID, err = findMovieInDir(ctx, tx, lib, pl, filepath.Dir(f.path))
+		}
+		if err == nil && itemID == 0 {
+			itemID, err = insertItem(ctx, tx, "movie", nil, lib, pl.title, nullInt(pl.year), nil, nil, statusFor(pl.baseStatus, problem), now)
+		}
 	} else {
 		itemID, err = s.episodeItem(ctx, tx, lib, pl, problem, now)
 	}
@@ -356,6 +362,40 @@ func (s *Scanner) addFile(ctx context.Context, lib int64, libKind string, f foun
 		return err
 	}
 	return tx.Commit()
+}
+
+// findMovieInDir returns the movie of the library that already has a file in
+// dir whose parsed title and year equal the new file's, or 0. It compares
+// parsed file paths, not items.title/year, which enrichment rewrites.
+func findMovieInDir(ctx context.Context, tx *sql.Tx, lib int64, pl placement, dir string) (int64, error) {
+	var root string
+	if err := tx.QueryRowContext(ctx, `SELECT path FROM libraries WHERE id = ?`, lib).Scan(&root); err != nil {
+		return 0, fmt.Errorf("find movie: %w", err)
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT i.id, f.path FROM items i JOIN files f ON f.item_id = i.id
+		WHERE i.library_id = ? AND i.kind = 'movie' ORDER BY i.id`, lib)
+	if err != nil {
+		return 0, fmt.Errorf("find movie: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var p string
+		if err := rows.Scan(&id, &p); err != nil {
+			return 0, err
+		}
+		if filepath.Dir(p) != dir {
+			continue
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			continue
+		}
+		if q := ParseMoviePath(filepath.ToSlash(rel)); q.Title == pl.title && q.Year == pl.year {
+			return id, nil
+		}
+	}
+	return 0, rows.Err()
 }
 
 func (s *Scanner) episodeItem(ctx context.Context, tx *sql.Tx, lib int64, pl placement, problem string, now int64) (int64, error) {
