@@ -31,6 +31,7 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/play"
 	"github.com/yomiwatch/yomi-server/internal/probe"
 	"github.com/yomiwatch/yomi-server/internal/scan"
+	"github.com/yomiwatch/yomi-server/internal/subs"
 	"github.com/yomiwatch/yomi-server/internal/subworker"
 	"github.com/yomiwatch/yomi-server/internal/tmdb"
 	"github.com/yomiwatch/yomi-server/internal/updates"
@@ -364,6 +365,8 @@ func run(cfg config.Config, log *slog.Logger) error {
 	upgradeTasks := []upgrade.Task{
 		// Version 20: the TMDB collections of movies matched before it.
 		{Name: "collections", Run: matcher.BackfillCollections},
+		// Version 24: the subtitle languages and width of files scanned before it.
+		{Name: "file_sub_langs", Run: func(ctx context.Context) error { return subs.BackfillProbeColumns(ctx, database) }},
 	}
 	bg.Go(func() {
 		if dbCreated {

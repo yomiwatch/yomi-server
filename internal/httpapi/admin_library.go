@@ -18,7 +18,9 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/apierr"
 	"github.com/yomiwatch/yomi-server/internal/catalog"
 	"github.com/yomiwatch/yomi-server/internal/library"
+	"github.com/yomiwatch/yomi-server/internal/play"
 	"github.com/yomiwatch/yomi-server/internal/scan"
+	"github.com/yomiwatch/yomi-server/internal/subs"
 	"github.com/yomiwatch/yomi-server/internal/tmdb"
 )
 
@@ -854,8 +856,10 @@ type adminBrowseItemJSON struct {
 	SubtitleLanguages []string           `json:"subtitleLanguages"` // track order, deduplicated, unknown dropped
 	SeasonCount       int                `json:"seasonCount"`       // series: seasons (not specials) with episodes; 0 for movies
 
-	// Per wanted language: ok | pending | none (a series folds its episodes).
-	SubtitleStatus map[string]string `json:"subtitleStatus"`
+	// Per wanted language: ok | pending | partial | none. A series folds its
+	// episodes; SubtitleCoverage counts them (series only).
+	SubtitleStatus   map[string]string               `json:"subtitleStatus"`
+	SubtitleCoverage map[string]subtitleCoverageJSON `json:"subtitleCoverage,omitempty"`
 
 	// Pre-filled TMDB search of an unrecognized item (see suggestSearch).
 	SuggestedQuery *string `json:"suggestedQuery,omitempty"`
@@ -919,20 +923,19 @@ func (a *API) browseItems(w http.ResponseWriter, r *http.Request, off, lim int) 
 		Unrated      int `json:"unrated"`
 		NoSubs       int `json:"noSubs"` // the played file lacks the first wanted language
 	}
-	langs := a.SubtitleLanguages(r.Context())
-	subStatus, noSubs, err := a.browseSubtitles(r.Context(), kind, where, args, langs)
-	if err != nil {
-		a.internal(w, err)
-		return
+	langs := a.subtitleLanguagesOn(r.Context())
+	first := ""
+	if len(langs) > 0 {
+		first = langs[0]
 	}
-	counts.NoSubs = len(noSubs)
+	noSubsSQL, noSubsArgs := noSubsCond(kind, first)
 	if err := a.rd.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM items WHERE kind = ?`, kind).Scan(&counts.KindTotal); err != nil {
 		a.internal(w, err)
 		return
 	}
 	if err := a.rd.QueryRowContext(r.Context(), `SELECT COUNT(*),
-		COALESCE(SUM(i.status = 'unrecognized'), 0), COALESCE(SUM(`+unratedCond+`), 0) FROM items i`+where, args...).
-		Scan(&counts.All, &counts.Unrecognized, &counts.Unrated); err != nil {
+		COALESCE(SUM(i.status = 'unrecognized'), 0), COALESCE(SUM(`+unratedCond+`), 0), COALESCE(SUM(`+noSubsSQL+`), 0) FROM items i`+where, append(noSubsArgs, args...)...).
+		Scan(&counts.All, &counts.Unrecognized, &counts.Unrated, &counts.NoSubs); err != nil {
 		a.internal(w, err)
 		return
 	}
@@ -946,15 +949,8 @@ func (a *API) browseItems(w http.ResponseWriter, r *http.Request, off, lim int) 
 		where += ` AND ` + unratedCond
 		total = counts.Unrated
 	case "nosubs":
-		if len(noSubs) == 0 {
-			where += ` AND 0`
-		} else {
-			ids := make([]string, 0, len(noSubs))
-			for id := range noSubs {
-				ids = append(ids, strconv.FormatInt(id, 10))
-			}
-			where += ` AND i.id IN (` + strings.Join(ids, ",") + `)`
-		}
+		where += ` AND ` + noSubsSQL
+		args = append(args, noSubsArgs...)
 		total = counts.NoSubs
 	default:
 		writeError(w, http.StatusBadRequest, apierr.CodeInvalidQuery, "filter must be all, unrecognized, unrated or nosubs")
@@ -1014,20 +1010,15 @@ func (a *API) browseItems(w http.ResponseWriter, r *http.Request, off, lim int) 
 		items[i].DurationS = pf.Info.DurationS
 		items[i].Quality = catalog.VideoOf(pf.Info)
 		for _, st := range pf.Info.Subtitles {
-			if st.Language != "" && !slices.Contains(items[i].SubtitleLanguages, st.Language) {
-				items[i].SubtitleLanguages = append(items[i].SubtitleLanguages, st.Language)
+			l := subs.ISO1(st.Language)
+			if l != "" && !st.Image && play.IsTextSubtitle(st.Codec) && !slices.Contains(items[i].SubtitleLanguages, l) {
+				items[i].SubtitleLanguages = append(items[i].SubtitleLanguages, l)
 			}
 		}
 	}
-	for i := range items {
-		for l, st := range subStatus[items[i].ID] {
-			items[i].SubtitleStatus[l] = st
-		}
-		if len(items[i].SubtitleStatus) == 0 {
-			for _, l := range langs {
-				items[i].SubtitleStatus[l] = subNone
-			}
-		}
+	if err := a.pageSubtitles(r.Context(), items, files, langs); err != nil {
+		a.internal(w, err)
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total, "counts": counts, "subtitleLanguages": langs})
 }
@@ -1171,6 +1162,11 @@ func adminFiles(files []catalog.File) []adminFileJSON {
 			j.VideoCodec, j.Container = f.Info.Video.Codec, f.Info.Container
 			j.Video = catalog.VideoOf(f.Info)
 			j.Audio, j.Subtitles = catalog.Tracks(f.Info)
+			for i, st := range j.Subtitles {
+				if l := subs.ISO1(st.Language); l != "" {
+					j.Subtitles[i].Language = l
+				}
+			}
 		}
 		out = append(out, j)
 	}
@@ -1287,7 +1283,10 @@ func (a *API) getAdminItem(w http.ResponseWriter, r *http.Request) {
 	}
 	d.Poster, d.Backdrop = a.adminImageURL(poster), a.adminImageURL(backdrop)
 	var err error
-	d.SubtitleLanguages = a.SubtitleLanguages(ctx)
+	d.SubtitleLanguages = a.subtitleLanguagesOn(ctx)
+	if d.SubtitleLanguages == nil {
+		d.SubtitleLanguages = []string{}
+	}
 	if it.Kind == "movie" {
 		var files map[int64][]catalog.File
 		if files, err = a.catalog.FilesOf(ctx, []int64{id}); err == nil {

@@ -433,8 +433,9 @@ func (s *Scanner) addFile(ctx context.Context, lib int64, libKind string, f foun
 	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO files(item_id, path, size, mtime, probe_json, problem) VALUES(?, ?, ?, ?, ?, ?)`,
-		itemID, f.path, f.size, f.mtime, probeJSON, problem); err != nil {
+	langs, width := subs.ProbeColumns(probeJSON)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO files(item_id, path, size, mtime, probe_json, problem, sub_langs, video_width) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
+		itemID, f.path, f.size, f.mtime, probeJSON, problem, langs, width); err != nil {
 		return fmt.Errorf("store file: %w", err)
 	}
 	if err := refreshStatus(ctx, tx, itemID, pl.baseStatus); err != nil {
@@ -554,8 +555,9 @@ func (s *Scanner) updateFile(ctx context.Context, libKind string, k knownFile, f
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `UPDATE files SET size = ?, mtime = ?, probe_json = ?, problem = ? WHERE id = ?`,
-		f.size, f.mtime, probeJSON, problem, k.id); err != nil {
+	langs, width := subs.ProbeColumns(probeJSON)
+	if _, err := tx.ExecContext(ctx, `UPDATE files SET size = ?, mtime = ?, probe_json = ?, problem = ?, sub_langs = ?, video_width = ? WHERE id = ?`,
+		f.size, f.mtime, probeJSON, problem, langs, width, k.id); err != nil {
 		return fmt.Errorf("update file: %w", err)
 	}
 	if err := refreshStatus(ctx, tx, k.itemID, place(libKind, f.rel).baseStatus); err != nil {

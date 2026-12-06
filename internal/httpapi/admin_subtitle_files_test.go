@@ -1,8 +1,11 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
+
+	"github.com/yomiwatch/yomi-server/internal/subs"
 )
 
 type subFileResp struct {
@@ -25,8 +28,27 @@ func (e *env) addSubRow(fileID int64, kind, lang, status, corr string) int64 {
 	return id
 }
 
+// subsOn sets an OpenSubtitles key: without one the subtitle work is skipped.
+func (e *env) subsOn() {
+	e.t.Helper()
+	wantStatus(e.t, e.adminDo("PUT", "/settings", map[string]any{"openSubtitlesKey": "k"}), 200)
+}
+
+func TestBrowseSubtitlesOffDoesNothing(t *testing.T) {
+	e := newEnv(t) // the default language "en" must not switch it on
+	e.movie("Plain", probeH264, "")
+	r := e.browse("kind=movie")
+	if len(r.Items[0].SubtitleStatus) != 0 || r.Counts.NoSubs != 0 {
+		t.Fatalf("subtitles off: %+v %+v", r.Items[0].SubtitleStatus, r.Counts)
+	}
+	if r := e.browse("kind=movie&filter=nosubs"); r.Total != 0 {
+		t.Fatalf("total = %d", r.Total)
+	}
+}
+
 func TestBrowseSubtitleStatusFilterAndCounts(t *testing.T) {
 	e := newEnv(t) // wanted language defaults to "en"
+	e.subsOn()
 	emb, _ := e.movie("Embedded", probeWithSubs(t, "eng"), "")
 	synced, sf := e.movie("Synced", probeH264, "")
 	pend, pf := e.movie("Pending", probeH264, "")
@@ -66,6 +88,7 @@ func TestBrowseSubtitleStatusFilterAndCounts(t *testing.T) {
 
 func TestDetailSubtitleFiles(t *testing.T) {
 	e := newEnv(t)
+	e.subsOn()
 	id, fid := e.movie("Film", probeH264, "")
 	orig := e.addSubRow(fid, "sidecar", "en", "corrected", `{"ratio":1.042709,"offsetMs":0}`)
 	cp := e.addSubRow(fid, "corrected", "en", "in_sync", `{"ratio":1.042709,"offsetMs":0}`)
@@ -100,18 +123,27 @@ func TestDetailSubtitleFiles(t *testing.T) {
 
 func TestSeriesSubtitleStatusAndEpisodes(t *testing.T) {
 	e := newEnv(t)
+	e.subsOn()
 	s, s1, _ := e.series("Show")
 	e.mustExec(`DELETE FROM items WHERE kind = 'episode'`)
 	_, f1 := e.addEpisode(s1, 1, 1, "E1", probeH264, "")
 	e2, f2 := e.addEpisode(s1, 1, 2, "E2", probeH264, "")
 	e.addSubRow(f1, "download", "en", "in_sync", "")
 	r := e.browse("kind=series")
-	if r.Items[0].SubtitleStatus["en"] != "pending" || r.Counts.NoSubs != 1 {
-		t.Fatalf("series = %v, counts %+v", r.Items[0].SubtitleStatus, r.Counts)
+	if c := r.Items[0].SubtitleCoverage["en"]; r.Items[0].SubtitleStatus["en"] != "partial" || c.OK != 1 || c.Total != 2 || c.Pending != 0 || r.Counts.NoSubs != 1 {
+		t.Fatalf("series = %v %+v, counts %+v", r.Items[0].SubtitleStatus, c, r.Counts)
 	}
+	e.addSubRow(f2, "sidecar", "en", "unchecked", "")
+	if r := e.browse("kind=series"); r.Items[0].SubtitleStatus["en"] != "pending" || r.Items[0].SubtitleCoverage["en"].Pending != 1 || r.Counts.NoSubs != 0 {
+		t.Fatalf("pending series = %v %+v", r.Items[0].SubtitleStatus, r.Counts)
+	}
+	e.mustExec(`UPDATE subtitles SET status = 'rejected' WHERE file_id = ? AND kind = 'sidecar'`, f2)
 	e.addSubRow(f2, "download", "en", "in_sync", "")
 	if r := e.browse("kind=series"); r.Items[0].SubtitleStatus["en"] != "ok" || r.Counts.NoSubs != 0 {
 		t.Fatalf("series = %v", r.Items[0].SubtitleStatus)
+	}
+	if r := e.browse("kind=series&filter=nosubs"); r.Total != 0 {
+		t.Fatalf("nosubs total = %d", r.Total)
 	}
 	w := e.adminDo("GET", "/items/"+itoa(s), nil)
 	var d struct {
@@ -129,8 +161,59 @@ func TestSeriesSubtitleStatusAndEpisodes(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, ep := range d.Seasons[0].Episodes {
-		if ep.SubtitleStatus["en"] != "ok" || len(ep.Files[0].SubtitleFiles) != 1 {
+		if ep.SubtitleStatus["en"] != "ok" || len(ep.Files[0].SubtitleFiles) == 0 {
 			t.Fatalf("episode %d = %+v (e2=%d)", ep.ID, ep, e2)
 		}
+	}
+}
+
+// Status is read for the items of the page only, and the filter and counts
+// run in SQL over everything.
+func TestBrowseSubtitlesBeyondOnePage(t *testing.T) {
+	e := newEnv(t)
+	e.subsOn()
+	var ids, files []int64
+	for i := 0; i < 130; i++ {
+		id, f := e.movie("Movie "+itoa(int64(1000+i)), probeH264, "")
+		ids, files = append(ids, id), append(files, f)
+	}
+	for i := 0; i < 130; i += 2 { // every other one has a synced subtitle
+		e.addSubRow(files[i], "download", "en", "in_sync", "")
+	}
+	r := e.browse("kind=movie&sort=title&limit=60")
+	if len(r.Items) != 60 || r.Counts.NoSubs != 65 || r.Counts.All != 130 {
+		t.Fatalf("items %d counts %+v", len(r.Items), r.Counts)
+	}
+	for i, it := range r.Items {
+		want := "none"
+		if i%2 == 0 {
+			want = "ok"
+		}
+		if it.SubtitleStatus["en"] != want {
+			t.Fatalf("item %d status %v, want %s", i, it.SubtitleStatus, want)
+		}
+	}
+	f := e.browse("kind=movie&sort=title&filter=nosubs&limit=60&offset=60")
+	if f.Total != 65 || len(f.Items) != 5 {
+		t.Fatalf("filter page 2: total %d items %d", f.Total, len(f.Items))
+	}
+	_ = ids
+}
+
+func TestBackfillProbeColumns(t *testing.T) {
+	e := newEnv(t)
+	id, f := e.movie("Old", probeWithSubs(t, "eng", "nld"), "")
+	_ = id
+	e.mustExec(`UPDATE files SET sub_langs = NULL, video_width = NULL WHERE id = ?`, f)
+	if err := subs.BackfillProbeColumns(context.Background(), e.db); err != nil {
+		t.Fatal(err)
+	}
+	var langs string
+	var w int
+	if err := e.db.QueryRow(`SELECT sub_langs, video_width FROM files WHERE id = ?`, f).Scan(&langs, &w); err != nil {
+		t.Fatal(err)
+	}
+	if langs != ",en,nl," || w == 0 {
+		t.Fatalf("sub_langs %q width %d", langs, w)
 	}
 }
