@@ -20,7 +20,6 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/connect"
 	"github.com/yomiwatch/yomi-server/internal/events"
 	"github.com/yomiwatch/yomi-server/internal/httpapi"
-	"github.com/yomiwatch/yomi-server/internal/library"
 	"github.com/yomiwatch/yomi-server/internal/scan"
 	"github.com/yomiwatch/yomi-server/internal/tmdb"
 )
@@ -135,6 +134,12 @@ type refetchResumer interface {
 	ResumeRefetches()
 }
 
+// versionMerger is implemented by httpapi.API: it merges movies with the
+// same TMDB match into one movie with versions, with events.
+type versionMerger interface {
+	MergeVersions(ctx context.Context, item int64) map[int64]int64
+}
+
 type enricher interface {
 	EnrichPending(ctx context.Context, force bool) (tmdb.EnrichResult, error)
 	BackfillRatings(ctx context.Context, limit int) (int, error)
@@ -209,29 +214,13 @@ func scanAll(ctx context.Context, d *sql.DB, sc libraryScanner, m enricher, ev *
 	if r, ok := sc.(refetchResumer); ok {
 		r.ResumeRefetches()
 	}
-	mergeVersions(ctx, d, ev, l)
+	if mv, ok := sc.(versionMerger); ok {
+		mv.MergeVersions(ctx, 0)
+	}
 	// After the enrichment, so titles TMDB could not match count too.
 	for _, f := range follow {
 		if err := ev.RecordUnrecognized(ctx, f); err != nil {
 			l.Warn("writing unrecognized events failed", "err", err)
-		}
-	}
-}
-
-// mergeVersions merges movies with the same TMDB match and records an event
-// for each (ev nil: none).
-func mergeVersions(ctx context.Context, d *sql.DB, ev *events.Log, l *slog.Logger) {
-	merged, err := library.MergeMovieVersions(ctx, d)
-	if err != nil && ctx.Err() == nil {
-		l.Warn("merging movie versions failed", "err", err)
-	}
-	for _, m := range merged {
-		l.Info("movie versions merged", "item", m.ItemID, "title", m.Title, "versions", m.Versions)
-		if ev == nil {
-			continue
-		}
-		if err := ev.RecordVersionsMerged(ctx, m.LibraryID, m.ItemID, m.Title, m.Versions); err != nil {
-			l.Warn("writing versions_merged event failed", "err", err)
 		}
 	}
 }

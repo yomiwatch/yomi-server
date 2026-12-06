@@ -464,21 +464,35 @@ func TestScanAllResumesRefetches(t *testing.T) {
 	}
 }
 
+// mergingScanner is a fakeScanner that merges versions through a real
+// httpapi.API, as the server's scan loop does.
+type mergingScanner struct {
+	*fakeScanner
+	api *httpapi.API
+}
+
+func (m mergingScanner) MergeVersions(ctx context.Context, item int64) map[int64]int64 {
+	return m.api.MergeVersions(ctx, item)
+}
+
 // Movies with the same TMDB match are merged after the enrichment, with an event.
 func TestScanAllMergesVersions(t *testing.T) {
 	d := testDB(t)
 	addLibraries(t, d)
-	for i, p := range []string{"/media/Movies/a.mkv", "/media/Movies/b.mkv"} {
+	for i, p := range []string{"/media/Movies/Film (2001) 1080p.mkv", "/media/Movies/Film (2001) 2160p.mkv"} {
 		r, err := d.Exec(`INSERT INTO items(kind, library_id, title, sort_title, tmdb_id, status, added_at)
 			VALUES('movie', 1, 'Film', 'film', 7, 'ok', ?)`, i+1)
 		if err != nil {
 			t.Fatal(err)
 		}
 		id, _ := r.LastInsertId()
-		d.Exec(`INSERT INTO files(item_id, path) VALUES(?, ?)`, id, p)
+		if _, err := d.Exec(`INSERT INTO files(item_id, path) VALUES(?, ?)`, id, p); err != nil {
+			t.Fatal(err)
+		}
 	}
 	ev := events.New(d, time.Now)
-	scanAll(context.Background(), d, &fakeScanner{}, &fakeMatcher{}, ev, slog.New(slog.DiscardHandler))
+	sc := mergingScanner{&fakeScanner{}, httpapi.New(httpapi.Config{DB: d, Events: ev, Logger: slog.New(slog.DiscardHandler)})}
+	scanAll(context.Background(), d, sc, &fakeMatcher{}, ev, slog.New(slog.DiscardHandler))
 	list, _ := ev.List(context.Background(), 10)
 	var got []events.Event
 	for _, e := range list {

@@ -522,8 +522,16 @@ func (a *API) libraryExists(w http.ResponseWriter, ctx context.Context, id int64
 	return true
 }
 
-// enrichAfterScan matches new items with TMDB and looks up age ratings.
+// enrichAfterScan matches new items with TMDB, looks up age ratings and
+// then merges movie versions.
 func (a *API) enrichAfterScan(ctx context.Context) {
+	a.enrich(ctx)
+	if ctx.Err() == nil {
+		a.MergeVersions(ctx, 0)
+	}
+}
+
+func (a *API) enrich(ctx context.Context) {
 	if a.cfg.Matcher == nil {
 		return
 	}
@@ -707,15 +715,27 @@ const (
 )
 
 type searchResultJSON struct {
-	TMDBID    int64   `json:"tmdbId"`
-	Title     string  `json:"title"`
-	Year      *int    `json:"year"`
-	Overview  string  `json:"overview"`
-	PosterURL *string `json:"posterUrl"`
+	TMDBID    int64          `json:"tmdbId"`
+	Title     string         `json:"title"`
+	Year      *int           `json:"year"`
+	Overview  string         `json:"overview"`
+	PosterURL *string        `json:"posterUrl"`
+	InLibrary *inLibraryJSON `json:"inLibrary,omitempty"`
 }
 
-// searchTMDB: GET /admin/api/v1/tmdb/search?kind=movie|series&q=&year=
-// searches TMDB by title for the "Match manually" dialog.
+// inLibraryJSON is the movie of the library that already has a search
+// result as its match: matching the item with it makes the item a version
+// of that movie.
+type inLibraryJSON struct {
+	ItemID int64  `json:"itemId"`
+	Title  string `json:"title"`
+	Year   *int   `json:"year"`
+}
+
+// searchTMDB: GET /admin/api/v1/tmdb/search?kind=movie|series&q=&year=&item=
+// searches TMDB by title for the "Match manually" dialog. With item (the
+// movie being matched) a movie result that another movie of its library
+// already has as its match carries inLibrary.
 func (a *API) searchTMDB(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	kind := q.Get("kind")
@@ -736,6 +756,15 @@ func (a *API) searchTMDB(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		year = y
+	}
+	var item int64
+	if s := q.Get("item"); s != "" {
+		n, err := strconv.ParseInt(s, 10, 64)
+		if err != nil || n <= 0 {
+			writeError(w, http.StatusBadRequest, apierr.CodeInvalidQuery, "item must be the id of a movie")
+			return
+		}
+		item = n
 	}
 	if a.cfg.Search == nil {
 		writeError(w, http.StatusServiceUnavailable, apierr.CodeTMDBNoKey, tmdb.ErrNoKey.Error())
@@ -772,7 +801,37 @@ func (a *API) searchTMDB(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, it)
 	}
+	if kind == "movie" && item > 0 {
+		if err := a.markInLibrary(r.Context(), item, out); err != nil {
+			a.internal(w, err)
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// markInLibrary sets InLibrary on the results that another movie of item's
+// library has as its match (the oldest one: the one a merge keeps).
+func (a *API) markInLibrary(ctx context.Context, item int64, out []searchResultJSON) error {
+	for i := range out {
+		var in inLibraryJSON
+		var year sql.NullInt64
+		err := a.rd.QueryRowContext(ctx, `SELECT o.id, o.title, o.year FROM items o JOIN items i ON i.id = ?
+			WHERE o.library_id = i.library_id AND o.kind = 'movie' AND o.id <> i.id AND o.tmdb_id = ?
+			AND o.status <> 'unrecognized' ORDER BY o.id LIMIT 1`, item, out[i].TMDBID).Scan(&in.ItemID, &in.Title, &year)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if year.Valid && year.Int64 > 0 {
+			y := int(year.Int64)
+			in.Year = &y
+		}
+		out[i].InLibrary = &in
+	}
+	return nil
 }
 
 const (
@@ -1256,7 +1315,10 @@ func parseAge(raw json.RawMessage, allowed []int) (*int, bool) {
 }
 
 // assignItem: POST /admin/api/v1/items/{id}/assign {tmdbId} manually
-// matches a movie or series.
+// matches a movie or series and answers {itemId}: the movie or series that
+// now holds it. That is id itself, unless the movie became a version of a
+// movie of the library with the same match (the admin UI asked first) and
+// was merged into it.
 func (a *API) assignItem(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r, "id")
 	if !ok {
@@ -1289,8 +1351,13 @@ func (a *API) assignItem(w http.ResponseWriter, r *http.Request) {
 	err = a.cfg.Matcher.Assign(r.Context(), id, b.TMDBID)
 	switch {
 	case err == nil:
-		a.mergeVersions(r.Context())
-		w.WriteHeader(http.StatusNoContent)
+		// The match is stored: the merge and its events finish even when
+		// the admin closes the page.
+		survivor := id
+		if to, ok := a.MergeVersions(context.WithoutCancel(r.Context()), id)[id]; ok {
+			survivor = to
+		}
+		writeJSON(w, http.StatusOK, map[string]int64{"itemId": survivor})
 	case tmdb.IsNotFound(err):
 		writeError(w, http.StatusNotFound, apierr.CodeTMDBIDNotFound, "this id does not exist at TMDB")
 	case errors.Is(err, tmdb.ErrNoKey):
@@ -1301,17 +1368,37 @@ func (a *API) assignItem(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// mergeVersions merges movies that now share a TMDB match (after a manual
-// match) and records an event for each; a failure is only logged, the
-// match itself succeeded.
-func (a *API) mergeVersions(ctx context.Context) {
-	merged, err := library.MergeMovieVersions(ctx, a.db)
-	if err != nil {
+// MergeVersions merges movies with the same TMDB match into one movie with
+// versions (library.MergeMovieVersions): item 0 is the automatic merge
+// after a scan, item > 0 follows the manual match of that movie and merges
+// only its group. It records a versions_merged event for each merge and
+// points running sessions of merged-away movies to their survivor. It
+// returns the merged-away ids with their survivor; a failure is only
+// logged.
+func (a *API) MergeVersions(ctx context.Context, item int64) map[int64]int64 {
+	merged, err := library.MergeMovieVersions(ctx, a.db, item)
+	if err != nil && ctx.Err() == nil {
 		a.log.Warn("merging movie versions failed", "err", err)
 	}
+	moved := library.Moved(merged)
+	if len(moved) > 0 {
+		a.mu.Lock()
+		for sid, rec := range a.plays {
+			if to, ok := moved[rec.itemID]; ok {
+				// A copy: readers use records outside a.mu.
+				cp := *rec
+				cp.itemID = to
+				a.plays[sid] = &cp
+			}
+		}
+		a.mu.Unlock()
+		a.counts.invalidate()
+	}
 	for _, m := range merged {
-		if err := a.events.RecordVersionsMerged(ctx, m.LibraryID, m.ItemID, m.Title, m.Versions); err != nil {
+		a.log.Info("movie versions merged", "item", m.ItemID, "title", m.Title, "versions", m.Versions)
+		if err := a.events.RecordVersionsMerged(ctx, m); err != nil {
 			a.log.Warn("writing versions_merged event failed", "err", err)
 		}
 	}
+	return moved
 }
