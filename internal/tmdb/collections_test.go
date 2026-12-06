@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
 	"testing"
 )
@@ -103,24 +104,73 @@ func TestCollectionFromMovieWhenLookupNotFound(t *testing.T) {
 	e.image(c.poster, "/w780/ref-poster.jpg")
 }
 
-// A collection lookup that fails without an answer fails the match, which
-// is retried next round.
-func TestCollectionLookupFailureRetriesMatch(t *testing.T) {
+// A collection lookup that fails without an answer does not fail the
+// match: the movie is matched without a collection, and the next round
+// looks the collection up again.
+func TestCollectionLookupFailureKeepsMatch(t *testing.T) {
 	e := newMenv(t)
 	e.setAlien()
-	e.fake.status["/collection/8091"] = []int{http.StatusInternalServerError}
+	e.fake.status["/collection/8091"] = []int{http.StatusInternalServerError, http.StatusInternalServerError} // the match and the retry after the round
 	a := e.insert("movie", nil, "Alien", 1979, nil, nil, "ok")
-	if r := e.enrich(false); r.Failed != 1 {
+	if r := e.enrich(false); r.Matched != 1 || r.Failed != 0 {
 		t.Fatalf("result %+v", r)
 	}
-	if it := e.item(a); it.tmdbID.Valid {
-		t.Fatalf("matched despite the failure: %+v", it)
+	if it := e.item(a); it.tmdbID.Int64 != 348 {
+		t.Fatalf("not matched: %+v", it)
 	}
-	if r := e.enrich(false); r.Matched != 1 {
-		t.Fatalf("second round %+v", r)
+	if _, ok := e.collectionOf(a); ok {
+		t.Fatal("collection stored despite the failure")
 	}
-	if _, ok := e.collectionOf(a); !ok {
-		t.Fatal("no collection after the retry")
+	e.enrich(false)
+	if c, ok := e.collectionOf(a); !ok || c.name != "Alien Collectie" {
+		t.Fatalf("after the next round: collection %+v, %v", c, ok)
+	}
+	// Done: later rounds do not look it up again.
+	before := e.fake.count("/movie/348")
+	e.enrich(false)
+	if e.fake.count("/movie/348") != before {
+		t.Fatal("looked up again")
+	}
+}
+
+// Five failures in a row stop the backfill.
+func TestBackfillCollectionsStopsAfterFiveFailures(t *testing.T) {
+	e := newMenv(t)
+	for i := range 7 {
+		id := e.insert("movie", nil, fmt.Sprintf("M%d", i), nil, nil, nil, "ok")
+		e.db.Exec(`UPDATE items SET tmdb_id = ? WHERE id = ?`, 100+i, id)
+		e.fake.status[fmt.Sprintf("/movie/%d", 100+i)] = []int{500, 500}
+	}
+	if err := e.m.BackfillCollections(context.Background()); err == nil {
+		t.Fatal("no error")
+	}
+	if n := e.fake.count("/movie/"); n != 5 {
+		t.Fatalf("%d lookups, want 5", n)
+	}
+}
+
+// RefetchMetadata (after the metadata language changed) also fetches the
+// texts of the collections again, once per collection.
+func TestRefetchMetadataRefreshesCollections(t *testing.T) {
+	e := newMenv(t)
+	e.setAlien()
+	a := e.insert("movie", nil, "Alien", 1979, nil, nil, "ok")
+	e.enrich(false)
+	if err := e.m.Assign(context.Background(), e.insert("movie", nil, "Aliens", 1986, nil, nil, "ok"), 679); err != nil {
+		t.Fatal(err)
+	}
+	e.m.c.SetLanguage(func() string { return "de-DE" })
+	e.fake.set("/collection/8091", "de-DE", map[string]any{"id": 8091, "name": "Alien Sammlung", "overview": "DE: Xenomorphe."})
+	before := e.fake.count("/collection/")
+	if _, err := e.m.RefetchMetadata(context.Background(), 0, nil, func(int64, []int64) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := e.collectionOf(a)
+	if c.name != "Alien Sammlung" || c.overview != "DE: Xenomorphe." {
+		t.Fatalf("collection %+v", c)
+	}
+	if n := e.fake.count("/collection/") - before; n != 1 {
+		t.Fatalf("%d collection lookups, want 1", n)
 	}
 }
 
@@ -167,6 +217,14 @@ func TestBackfillCollections(t *testing.T) {
 	}
 	if e.fake.count("/movie/348") != movieLookups {
 		t.Fatal("Alien looked up again")
+	}
+	// Movies without a collection (or unknown to TMDB) are not looked up
+	// again either.
+	if n := e.fake.count("/movie/2"); n != 1 {
+		t.Fatalf("Lone looked up %d times, want 1", n)
+	}
+	if n := e.fake.count("/movie/1"); n != 1 {
+		t.Fatalf("Gone looked up %d times, want 1", n)
 	}
 	var n int
 	e.db.QueryRow(`SELECT COUNT(*) FROM collections`).Scan(&n)

@@ -176,6 +176,10 @@ func (m *Matcher) EnrichPending(ctx context.Context, force bool) (EnrichResult, 
 		}
 	}
 
+	if err := m.retryPendingCollections(ctx); err != nil {
+		return res, err
+	}
+
 	series, err := m.seriesWithPendingChildren(ctx, force)
 	if err != nil {
 		return res, err
@@ -291,13 +295,22 @@ func (m *Matcher) applyDetails(ctx context.Context, id int64, kind string, tmdbI
 	if err != nil {
 		return err
 	}
+	// A collection that cannot be looked up now does not stop the match:
+	// the movie is matched without one and its lookup is retried later
+	// (retryPendingCollections, BackfillCollections).
 	var coll sql.NullInt64
+	collPending := false
 	if kind == "movie" {
-		if coll, err = m.ensureCollection(ctx, d.Collection); err != nil {
-			return err
+		var cerr error
+		if coll, cerr = m.ensureCollection(ctx, d.Collection); cerr != nil {
+			if !transient(ctx, cerr) {
+				return cerr
+			}
+			collPending = true
+			m.logger().Warn("looking up a movie's collection failed; retried later", "item", id, "err", cerr)
 		}
 	}
-	return m.save(ctx, id, meta{
+	if err := m.save(ctx, id, meta{
 		title: d.Title, overview: d.Overview, year: d.Year, tmdbID: d.ID,
 		rating: rating, setRating: true,
 		collection: coll, setCollection: kind == "movie",
@@ -306,7 +319,13 @@ func (m *Matcher) applyDetails(ctx context.Context, id int64, kind string, tmdbI
 			"backdrop": m.c.ImageURL(sizeBackdrop, d.BackdropPath),
 			"logo":     m.c.ImageURL(sizeLogo, im.Logo(m.c.Language())),
 		},
-	})
+	}); err != nil {
+		return err
+	}
+	if kind == "movie" {
+		return m.setCollectionPending(ctx, id, collPending)
+	}
+	return nil
 }
 
 // seriesWithPendingChildren returns [itemID, tmdbID] of matched series
