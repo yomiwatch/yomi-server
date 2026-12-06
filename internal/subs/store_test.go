@@ -158,3 +158,74 @@ func TestForFiles(t *testing.T) {
 		t.Errorf("empty: %+v, %v", m, err)
 	}
 }
+
+func totalChanges(t *testing.T, d *sql.DB) int {
+	t.Helper()
+	var n int
+	if err := d.QueryRow(`SELECT total_changes()`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestSyncSidecarsNoWritesWhenUnchanged(t *testing.T) {
+	ctx := context.Background()
+	s, d, dir := newStore(t)
+	addFile(t, d, 1, filepath.Join(dir, "A.mkv"))
+	p := filepath.Join(dir, "A.nl.srt")
+	touch(t, p, time.Unix(1_700_000_000, 0))
+	found := []Sidecar{{Path: p, Language: "nl"}}
+	if err := s.SyncSidecars(ctx, 1, found); err != nil {
+		t.Fatal(err)
+	}
+	before := totalChanges(t, d)
+	for i := 0; i < 3; i++ {
+		if err := s.SyncSidecars(ctx, 1, found); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if after := totalChanges(t, d); after != before {
+		t.Errorf("unchanged sync wrote %d rows", after-before)
+	}
+}
+
+func TestSyncSidecarsSkipsVanishedAndMovesOnReplace(t *testing.T) {
+	ctx := context.Background()
+	s, d, dir := newStore(t)
+	mkv, mp4 := filepath.Join(dir, "A.mkv"), filepath.Join(dir, "A.mp4")
+	addFile(t, d, 1, mkv)
+	p := filepath.Join(dir, "A.nl.srt")
+	touch(t, p, time.Unix(1_700_000_000, 0))
+	found := []Sidecar{{Path: p, Language: "nl"}, {Path: filepath.Join(dir, "gone.srt"), Language: "en"}}
+	if err := s.SyncSidecars(ctx, 1, found); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.ForFile(ctx, 1); len(got) != 1 {
+		t.Fatalf("vanished entry not skipped: %+v", got)
+	}
+
+	// Both videos exist: the first keeps the sidecar.
+	touch(t, mkv, time.Unix(1_700_000_000, 0))
+	addFile(t, d, 2, mp4)
+	if err := s.SyncSidecars(ctx, 2, found[:1]); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.ForFile(ctx, 2); len(got) != 0 {
+		t.Fatalf("second video with the same name took the sidecar: %+v", got)
+	}
+
+	// The mkv is replaced by the mp4: the sidecar (and its status) moves.
+	if _, err := d.Exec(`UPDATE subtitles SET status='in_sync', checked_mtime=1700000000`); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(mkv); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SyncSidecars(ctx, 2, found[:1]); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.ForFile(ctx, 2)
+	if len(got) != 1 || got[0].Status != "in_sync" {
+		t.Fatalf("sidecar did not move: %+v", got)
+	}
+}

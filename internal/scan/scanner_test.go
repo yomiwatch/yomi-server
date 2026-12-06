@@ -929,3 +929,40 @@ func TestScanDiscoversSidecars(t *testing.T) {
 		t.Fatalf("subtitles after removal = %d, want 1", n)
 	}
 }
+
+func TestScanSidecarsNoWritesWhenUnchanged(t *testing.T) {
+	e := newEnv(t)
+	lib := e.library("movies", "m")
+	e.write("m/Alien (1979)/Alien (1979).mkv", "v")
+	e.write("m/Alien (1979)/Alien (1979).nl.srt", "s")
+	e.scan(lib)
+	var before, after int
+	e.db.QueryRow(`SELECT total_changes()`).Scan(&before)
+	e.scan(lib)
+	e.db.QueryRow(`SELECT total_changes()`).Scan(&after)
+	if after != before {
+		t.Fatalf("rescan of an unchanged library wrote %d rows", after-before)
+	}
+}
+
+func TestScanSidecarSymlinkConfinement(t *testing.T) {
+	e := newEnv(t)
+	lib := e.library("movies", "media/m")
+	e.s.SetMediaDir(filepath.Join(e.root, "media"))
+	outside := e.write("secret/other.srt", "s")
+	inside := e.write("media/real.srt", "s")
+	e.write("media/m/A/A.mkv", "v")
+	if err := os.Symlink(outside, filepath.Join(e.root, "media/m/A/A.nl.srt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(inside, filepath.Join(e.root, "media/m/A/A.en.srt")); err != nil {
+		t.Fatal(err)
+	}
+	e.scan(lib)
+	if n := e.count(`SELECT COUNT(*) FROM subtitles WHERE language = 'nl'`); n != 0 {
+		t.Error("a sidecar symlinked outside the media folder was recorded")
+	}
+	if n := e.count(`SELECT COUNT(*) FROM subtitles WHERE language = 'en'`); n != 1 {
+		t.Error("a sidecar symlinked inside the media folder was not recorded")
+	}
+}

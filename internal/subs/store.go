@@ -3,6 +3,7 @@ package subs
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"strings"
 	"time"
@@ -35,68 +36,123 @@ const cols = `id, file_id, kind, path, language, forced, written_by_yomi, origin
 
 // SyncSidecars makes the sidecar rows of a file match found: new ones are
 // inserted, rows of sidecars that are gone are deleted, and a sidecar whose
-// file changed since it was checked goes back to 'unchecked'. Rows of other
-// kinds are never touched, and a path that already belongs to such a row is
-// not added as a sidecar.
+// file changed since it was checked goes back to 'unchecked'. Nothing is
+// written when nothing differs. Rows of other kinds are never touched, and a
+// path that belongs to such a row is not added as a sidecar.
+//
+// A sidecar row of another file moves to this one when that file's video no
+// longer exists (A.mkv replaced by A.mp4). When both videos exist (same name,
+// different extension) the first file that claimed the sidecar keeps it.
+// Entries that cannot be stat'ed are skipped.
 func (s *Store) SyncSidecars(ctx context.Context, fileID int64, found []Sidecar) error {
+	// Stat outside any transaction.
+	cur := make([]Sidecar, 0, len(found))
+	for _, sc := range found {
+		if sc.Mtime == 0 {
+			fi, err := os.Stat(sc.Path)
+			if err != nil {
+				continue
+			}
+			sc.Mtime = fi.ModTime().Unix()
+		}
+		cur = append(cur, sc)
+	}
+	type row struct {
+		id, checked int64
+		lang        string
+		forced      bool
+		kind        string
+	}
+	own := map[string]row{}
+	rows, err := s.db.QueryContext(ctx, `SELECT id, path, kind, language, forced, checked_mtime FROM subtitles WHERE file_id = ?`, fileID)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var r row
+		var p string
+		var f int
+		if err := rows.Scan(&r.id, &p, &r.kind, &r.lang, &f, &r.checked); err != nil {
+			rows.Close()
+			return err
+		}
+		r.forced = f != 0
+		own[p] = r
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+
+	type op struct {
+		q    string
+		args []any
+	}
+	var ops []op
+	keep := map[string]bool{}
+	for _, sc := range cur {
+		keep[sc.Path] = true
+		r, ok := own[sc.Path]
+		if ok {
+			if r.kind != "sidecar" {
+				continue
+			}
+			changed := r.checked != 0 && r.checked != sc.Mtime
+			if r.lang == sc.Language && r.forced == sc.Forced && !changed {
+				continue
+			}
+			ops = append(ops, op{`UPDATE subtitles SET language = ?, forced = ?,
+				status = CASE WHEN ?3 THEN 'unchecked' ELSE status END,
+				score = CASE WHEN ?3 THEN NULL ELSE score END,
+				correction = CASE WHEN ?3 THEN '' ELSE correction END,
+				checked_mtime = CASE WHEN ?3 THEN 0 ELSE checked_mtime END WHERE id = ?4`,
+				[]any{sc.Language, boolInt(sc.Forced), changed, r.id}})
+			continue
+		}
+		var id, owner int64
+		var kind, ownerPath string
+		err := s.db.QueryRowContext(ctx, `SELECT s.id, s.kind, s.file_id, f.path FROM subtitles s JOIN files f ON f.id = s.file_id WHERE s.path = ?`, sc.Path).Scan(&id, &kind, &owner, &ownerPath)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			ops = append(ops, op{`INSERT INTO subtitles(file_id, kind, path, language, forced, created_at) VALUES(?, 'sidecar', ?, ?, ?, ?)`,
+				[]any{fileID, sc.Path, sc.Language, boolInt(sc.Forced), time.Now().Unix()}})
+		case err != nil:
+			return err
+		case kind == "sidecar":
+			if _, statErr := os.Stat(ownerPath); statErr == nil {
+				continue // the other video still exists: it keeps its sidecar
+			}
+			ops = append(ops, op{`UPDATE subtitles SET file_id = ?, language = ?, forced = ? WHERE id = ?`,
+				[]any{fileID, sc.Language, boolInt(sc.Forced), id}})
+		}
+	}
+	for p, r := range own {
+		if r.kind == "sidecar" && !keep[p] {
+			ops = append(ops, op{`DELETE FROM subtitles WHERE id = ?`, []any{r.id}})
+		}
+	}
+	if len(ops) == 0 {
+		return nil
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	created := time.Now().Unix()
-	keep := map[string]bool{}
-	for _, sc := range found {
-		keep[sc.Path] = true
-		var mtime int64
-		if fi, err := os.Stat(sc.Path); err == nil {
-			mtime = fi.ModTime().Unix()
-		}
-		forced := 0
-		if sc.Forced {
-			forced = 1
-		}
-		// New row, or refresh a sidecar row: a changed file is checked again.
-		if _, err := tx.ExecContext(ctx, `INSERT INTO subtitles(file_id, kind, path, language, forced, created_at)
-			VALUES(?, 'sidecar', ?, ?, ?, ?)
-			ON CONFLICT(path) DO UPDATE SET
-				language = excluded.language, forced = excluded.forced,
-				status = CASE WHEN checked_mtime != 0 AND checked_mtime != ?6 THEN 'unchecked' ELSE status END,
-				score = CASE WHEN checked_mtime != 0 AND checked_mtime != ?6 THEN NULL ELSE score END,
-				correction = CASE WHEN checked_mtime != 0 AND checked_mtime != ?6 THEN '' ELSE correction END,
-				checked_mtime = CASE WHEN checked_mtime != 0 AND checked_mtime != ?6 THEN 0 ELSE checked_mtime END
-			WHERE kind = 'sidecar' AND file_id = excluded.file_id`,
-			fileID, sc.Path, sc.Language, forced, created, mtime); err != nil {
-			return err
-		}
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT id, path FROM subtitles WHERE file_id = ? AND kind = 'sidecar'`, fileID)
-	if err != nil {
-		return err
-	}
-	var gone []int64
-	for rows.Next() {
-		var id int64
-		var p string
-		if err := rows.Scan(&id, &p); err != nil {
-			rows.Close()
-			return err
-		}
-		if !keep[p] {
-			gone = append(gone, id)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	rows.Close()
-	for _, id := range gone {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM subtitles WHERE id = ?`, id); err != nil {
+	for _, o := range ops {
+		if _, err := tx.ExecContext(ctx, o.q, o.args...); err != nil {
 			return err
 		}
 	}
 	return tx.Commit()
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 // ForFile returns the subtitles of one file, in creation order.

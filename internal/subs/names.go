@@ -14,6 +14,9 @@ type Sidecar struct {
 	Path     string
 	Language string
 	Forced   bool
+	// Mtime is the file's modification time (unix seconds). The scanner
+	// fills it from its walk; when 0, SyncSidecars stats the file.
+	Mtime int64
 }
 
 var sidecarExts = map[string]bool{".srt": true, ".ass": true, ".ssa": true, ".vtt": true}
@@ -37,6 +40,9 @@ func init() {
 	}
 }
 
+// IsSubtitleExt reports whether ext (lower case, with dot) is a subtitle extension.
+func IsSubtitleExt(ext string) bool { return sidecarExts[ext] }
+
 // ISO1 returns the 2-letter code of a 2- or 3-letter language code, or ""
 // when the code is unknown.
 func ISO1(code string) string { return iso1[strings.ToLower(strings.TrimSpace(code))] }
@@ -44,8 +50,15 @@ func ISO1(code string) string { return iso1[strings.ToLower(strings.TrimSpace(co
 // ParseSidecar reports whether candidate (a path) is a subtitle file of the
 // video at videoPath: same folder, and Name.ext, Name.<lang>.ext,
 // Name.forced.ext or Name.<lang>.forced.ext with Name the video's name
-// without extension. ext is .srt, .ass, .ssa or .vtt, in any case. Only
-// names are compared; nothing is read.
+// without extension (compared case-insensitively). ext is .srt, .ass, .ssa
+// or .vtt, in any case. <lang> is a 2- or 3-letter code, optionally with a
+// region or script (pt-BR, en_US, zh-Hans), which maps to the base language.
+// A trailing .sdh, .cc or .hi marker (Name.en.sdh.srt) is ignored on
+// purpose: such a track counts as a normal track of its language. A lone
+// ".hi" is Hindi. Only names are compared; nothing is read.
+//
+// Two videos with the same name and different extensions (A.mkv, A.mp4)
+// share their sidecars; see Store.SyncSidecars.
 func ParseSidecar(videoPath, candidate string) (Sidecar, bool) {
 	if filepath.Dir(candidate) != filepath.Dir(videoPath) {
 		return Sidecar{}, false
@@ -54,7 +67,7 @@ func ParseSidecar(videoPath, candidate string) (Sidecar, bool) {
 	stem := strings.TrimSuffix(vb, filepath.Ext(vb))
 	cb := filepath.Base(candidate)
 	ext := strings.ToLower(filepath.Ext(cb))
-	if !sidecarExts[ext] || !strings.HasPrefix(cb, stem) {
+	if !sidecarExts[ext] || len(cb) < len(stem) || !strings.EqualFold(cb[:len(stem)], stem) {
 		return Sidecar{}, false
 	}
 	rest := strings.TrimSuffix(cb[len(stem):], cb[len(cb)-len(ext):])
@@ -70,10 +83,20 @@ func ParseSidecar(videoPath, candidate string) (Sidecar, bool) {
 		sc.Forced = true
 		parts = parts[:n-1]
 	}
+	if n := len(parts); n > 0 {
+		m := strings.ToLower(parts[n-1])
+		if m == "sdh" || m == "cc" || (m == "hi" && n > 1) {
+			parts = parts[:n-1]
+		}
+	}
 	switch len(parts) {
 	case 0:
 	case 1:
-		if sc.Language = ISO1(parts[0]); sc.Language == "" {
+		base := parts[0]
+		if i := strings.IndexAny(base, "-_"); i > 0 {
+			base = base[:i]
+		}
+		if sc.Language = ISO1(base); sc.Language == "" {
 			return Sidecar{}, false
 		}
 	default:
@@ -82,22 +105,36 @@ func ParseSidecar(videoPath, candidate string) (Sidecar, bool) {
 	return sc, true
 }
 
+// MatchSidecars returns the candidates (paths) that are subtitle files of
+// the video.
+func MatchSidecars(videoPath string, candidates []string) []Sidecar {
+	var out []Sidecar
+	for _, c := range candidates {
+		if sc, ok := ParseSidecar(videoPath, c); ok {
+			out = append(out, sc)
+		}
+	}
+	return out
+}
+
 // DiscoverSidecars lists the folder of videoPath and returns the subtitle
-// files that belong to the video. It does not open any of them.
+// regular files that belong to the video (symlinks are skipped: the
+// scanner's walk does the confined variant). It does not open any of them.
 func DiscoverSidecars(videoPath string) ([]Sidecar, error) {
 	dir := filepath.Dir(videoPath)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
 	}
-	var out []Sidecar
+	var cands []string
 	for _, e := range entries {
 		if e.IsDir() || strings.HasPrefix(e.Name(), ".") {
 			continue
 		}
-		if sc, ok := ParseSidecar(videoPath, filepath.Join(dir, e.Name())); ok {
-			out = append(out, sc)
+		if !e.Type().IsRegular() {
+			continue
 		}
+		cands = append(cands, filepath.Join(dir, e.Name()))
 	}
-	return out, nil
+	return MatchSidecars(videoPath, cands), nil
 }
