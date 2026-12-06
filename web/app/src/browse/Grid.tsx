@@ -9,6 +9,7 @@ import { Spinner } from "../ui/Spinner";
 import { createLoad } from "./load";
 import { LoadError } from "./LoadError";
 import { PosterCard } from "./PosterCard";
+import { watchedVersion } from "./watched";
 
 const PAGE = 60;
 
@@ -20,14 +21,16 @@ export default function Grid(props: { kind: "movie" | "series" }): JSX.Element {
 
   const first = createLoad(() => session.tv.items(query(0)));
 
-  // Pages after the first. A change of sort or filter starts over; an answer
-  // for an older list (generation) is dropped.
+  // Pages after the first. A change of sort or filter starts over, and so does
+  // marking something (un)watched: the first page reloads (load.ts) and later
+  // pages may have shifted (the Unwatched filter). An answer for an older list
+  // (generation) is dropped.
   const [more, setMore] = createSignal<Item[]>([]);
   const [moreError, setMoreError] = createSignal<unknown>();
   const [loadingMore, setLoadingMore] = createSignal(false);
   let generation = 0;
   createEffect(
-    on([sort, filter], () => {
+    on([sort, filter, watchedVersion], () => {
       generation++;
       setMore([]);
       setMoreError(undefined);

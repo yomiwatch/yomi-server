@@ -11,6 +11,8 @@ export interface Load<T> {
   error(): unknown;
   /** Asks again. */
   retry(): void;
+  /** Why the last quiet reload (after a watched change) failed; undefined after a success. The old answer stays in data(). */
+  staleError(): unknown;
 }
 
 /**
@@ -22,13 +24,14 @@ export interface Load<T> {
  *
  * After something was marked (un)watched it fetches again but keeps showing
  * the old answer until the new one is there (no spinner, no lost scroll); if
- * that fetch fails, the old answer stays.
+ * that fetch fails, the old answer stays and the failure is in staleError().
  */
 export function createLoad<T>(fetch: (signal: AbortSignal) => Promise<T>): Load<T> {
   const session = useSession();
   const [data, setData] = createSignal<T>();
   const [error, setError] = createSignal<unknown>();
   const [attempt, setAttempt] = createSignal(0);
+  const [staleError, setStaleError] = createSignal<unknown>();
   let keep = false;
 
   createEffect(() => {
@@ -49,10 +52,16 @@ export function createLoad<T>(fetch: (signal: AbortSignal) => Promise<T>): Load<
     }
     p.then(
       (v) => {
-        if (!ctl.signal.aborted) setData(() => v);
+        if (ctl.signal.aborted) return;
+        setStaleError(undefined);
+        setData(() => v);
       },
       (e: unknown) => {
-        if (ctl.signal.aborted || session.handleAuthError(e) || quiet) return;
+        if (ctl.signal.aborted || session.handleAuthError(e)) return;
+        if (quiet) {
+          setStaleError(() => e ?? new Error("load failed"));
+          return;
+        }
         setError(() => e ?? new Error("load failed"));
       },
     );
@@ -68,7 +77,7 @@ export function createLoad<T>(fetch: (signal: AbortSignal) => Promise<T>): Load<
     ),
   );
 
-  return { data, error, retry: () => setAttempt((n) => n + 1) };
+  return { data, error, staleError, retry: () => setAttempt((n) => n + 1) };
 }
 
 /** Where the player for `item` starts at `startSeconds`. */

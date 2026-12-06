@@ -683,13 +683,28 @@
   outline: 3px solid #fff;
   outline-offset: 2px;
 }
+/* The small round controls get a 44px hit area around them for touch. */
+.card-more::before,
+.episode-mark::before {
+  content: "";
+  position: absolute;
+  inset: -4px;
+}
+.episode-mark::before {
+  inset: -6px;
+}
+/* The menu opens over the card's picture, under the button. It stays inside the card, so the
+   scrolling row (overflow) never clips it: at most the card's height below the button, scrolling
+   beyond that. The smallest card is a phone's wide card (260x146 picture plus its text). */
 .tile .card-pop {
   z-index: 5;
-  top: 50px;
+  top: 48px;
   right: 8px;
   min-width: 0;
   width: max-content;
   max-width: calc(100% - 16px);
+  max-height: calc(100% - 56px);
+  overflow-y: auto;
 }
 .card-pop button {
   min-height: 40px;
@@ -729,8 +744,12 @@
   gap: 8px;
   font-size: 14px;
 }
-.season-mark[aria-disabled="true"] {
+/* While a mark is being saved, the other watched controls on the page wait. */
+.season-mark[aria-disabled="true"],
+.btn-icon[aria-disabled="true"],
+.episode-mark[aria-disabled="true"] {
   opacity: 0.6;
+  cursor: progress;
 }
 /* An episode card with its own "mark watched" check at the top left of the still. */
 .episode-item {

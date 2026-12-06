@@ -116,6 +116,12 @@ describe("card menu", () => {
     expect(screen.queryByRole("menu")).toBeNull();
     const card = await screen.findByRole("link", { name: /^Title 1 .*Watched/ });
     expect(card).toBeTruthy();
+    // The reloaded row has new cards: focus is back on this title's "⋯", not on the page.
+    await waitFor(() => {
+      const active = document.activeElement as HTMLElement;
+      expect(active.isConnected).toBe(true);
+      expect(active.getAttribute("aria-label")).toBe("Options for Title 1");
+    });
     const again = await openMenu("Options for Title 1");
     expect(within(again.menu).getByRole("menuitem").textContent).toBe("Mark as unwatched");
   });
@@ -135,7 +141,11 @@ describe("card menu", () => {
     );
     const { user, menu } = await openMenu("Options for Title 1");
     await user.click(within(menu).getByRole("menuitem", { name: "Mark as watched" }));
-    expect((await within(menu).findByRole("alert")).textContent).not.toBe("");
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).not.toBe("");
+    // A menu holds only menu items: the message is next to it, not in it.
+    expect(menu.contains(alert)).toBe(false);
+    expect(alert.closest(".tile")).toBe(menu.closest(".tile"));
     expect(within(menu).getByRole("menuitem").textContent).toBe("Mark as watched");
     expect(calls.filter((c) => c.path === "/api/v1/home")).toHaveLength(1);
   });
@@ -152,6 +162,39 @@ describe("card menu", () => {
     const { user, menu } = await openMenu("Options for Rings, Episode-3");
     await user.click(within(menu).getByRole("menuitem", { name: "Mark as watched" }));
     await waitFor(() => expect(screen.queryByRole("heading", { name: "Continue watching" })).toBeNull());
+  });
+
+  it("Unwatched grid: a change starts the list over, without duplicates or a skipped title", async () => {
+    const user = userEvent.setup();
+    const all = Array.from({ length: 62 }, (_, i) => item(i + 1));
+    const seen = new Set<number>();
+    const calls = mountApp("/movies", (c) => {
+      const r = watchedRoute(c);
+      if (r) {
+        seen.add(Number(c.path.split("/").pop()));
+        return r;
+      }
+      if (!c.path.startsWith("/api/v1/items?")) return undefined;
+      const q = new URLSearchParams(c.path.split("?")[1]);
+      const list = q.get("filter") === "unwatched" ? all.filter((x) => !seen.has(x.id)) : all;
+      const offset = Number(q.get("offset"));
+      return { total: list.length, items: list.slice(offset, offset + Number(q.get("limit"))) };
+    });
+    await screen.findByRole("link", { name: /^Title 1 / });
+    await user.selectOptions(screen.getByRole("combobox", { name: "Show" }), "unwatched");
+    await screen.findByRole("link", { name: /^Title 1 / });
+    await user.click(await screen.findByRole("button", { name: "Load more" }));
+    await screen.findByRole("link", { name: /^Title 61 / });
+    await user.click(screen.getByRole("button", { name: "Options for Title 61" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Mark as watched" }));
+    await waitFor(() => expect(screen.queryByRole("link", { name: /^Title 61 / })).toBeNull());
+    await user.click(await screen.findByRole("button", { name: "Load more" }));
+    await screen.findByRole("link", { name: /^Title 62 / });
+    const names = screen.getAllByRole("link", { name: /^Title \d+ / }).map((a) => a.querySelector(".poster-title")?.textContent);
+    expect(names).toHaveLength(61);
+    expect(new Set(names).size).toBe(61);
+    expect(names).not.toContain("Title 61");
+    expect(calls.filter((c) => c.path.includes("filter=unwatched") && c.path.includes("offset=60")).length).toBe(2);
   });
 
   it("is in the Movies grid too", async () => {
@@ -245,6 +288,38 @@ describe("detail: watched", () => {
     await user.click(await screen.findByRole("button", { name: "Mark 4. Episode-4 as watched" }));
     await waitFor(() => expect(calls.find((c) => c.path === "/api/v1/watched/24")?.body).toEqual({ watched: true }));
     expect(await screen.findByRole("button", { name: "Mark 4. Episode-4 as unwatched" })).toBeTruthy();
+  });
+
+  it("shows a message when the reload after marking fails, and keeps the page", async () => {
+    const user = userEvent.setup();
+    let marked = false;
+    mountApp("/title/4", (c) => {
+      if (c.path === "/api/v1/items/4") return marked ? json(500, { code: "internal_error" }) : { ...item(4), durationS: 3000 };
+      const r = watchedRoute(c);
+      if (r) marked = true;
+      return r;
+    });
+    await user.click(await screen.findByRole("button", { name: "Mark as watched" }));
+    expect((await screen.findByRole("alert")).textContent).not.toBe("");
+    expect(screen.getByRole("link", { name: "Play" })).toBeTruthy();
+  });
+
+  it("runs one mark at a time across the title, season and episode controls", async () => {
+    const user = userEvent.setup();
+    const puts: string[] = [];
+    mountApp("/title/9", (c) => {
+      if (c.path.startsWith("/api/v1/watched/")) {
+        puts.push(c.path);
+        return new Promise<never>(() => {}); // never answers
+      }
+      return seriesServer()(c);
+    });
+    await user.click(await screen.findByRole("button", { name: "Mark as watched" }));
+    await user.click(await screen.findByRole("button", { name: "Mark season as watched" }));
+    await user.click(screen.getByRole("button", { name: "Mark 4. Episode-4 as watched" }));
+    expect(puts).toEqual(["/api/v1/watched/9"]);
+    expect(screen.getByRole("button", { name: "Mark season as watched" }).getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByRole("button", { name: "Mark 4. Episode-4 as watched" }).getAttribute("aria-disabled")).toBe("true");
   });
 
   it("shows a message when marking fails", async () => {

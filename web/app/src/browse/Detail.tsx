@@ -80,7 +80,7 @@ export default function DetailPage(): JSX.Element {
       }
     >
       <Show when={load.data()} fallback={<PageLoading />}>
-        {(d) => <Title data={d()} />}
+        {(d) => <Title data={d()} staleError={load.staleError()} />}
       </Show>
     </Show>
   );
@@ -128,7 +128,7 @@ function CheckCircleIcon(props: { on: boolean }): JSX.Element {
  * The title page. It stays mounted when its data is fetched again (after marking something
  * watched), so what depends on progress reads `item()`; the season choice and favourite stay.
  */
-function Title(props: { data: Loaded }): JSX.Element {
+function Title(props: { data: Loaded; /** The quiet reload after a watched change failed. */ staleError?: unknown }): JSX.Element {
   const session = useSession();
   const navigate = useNavigate();
   const tv = session.tv;
@@ -229,10 +229,14 @@ function Title(props: { data: Loaded }): JSX.Element {
     }
   }
 
-  // Watched: the title (banner), the open season and single episodes. The page reloads after a change.
-  const titleWatched = createWatchedAction((m) => setActionError(m || null));
+  // Watched: the title (banner), the open season and single episodes, one request at a time.
+  // The page reloads after a change; if that reload fails, the old page stays with a message.
   const [episodeError, setEpisodeError] = createSignal<string | null>(null);
-  const episodeWatched = createWatchedAction((m) => setEpisodeError(m || null));
+  const showBanner = (m: string) => setActionError(m || null);
+  const showEpisodes = (m: string) => setEpisodeError(m || null);
+  const watchedAction = createWatchedAction(showBanner);
+  const bannerMessage = () => actionError() || (props.staleError !== undefined ? failureText(props.staleError) : null);
+  const episodesMessage = () => episodeError() || (episodes.staleError() !== undefined ? failureText(episodes.staleError()) : null);
 
   const epTitle = (ep: Item) => ep.title || t("detail.episodeN", { n: ep.episode ?? "" });
   const epName = (ep: Item) => `${ep.episode !== undefined ? `${ep.episode}. ` : ""}${epTitle(ep)}`;
@@ -323,8 +327,8 @@ function Title(props: { data: Loaded }): JSX.Element {
               class="btn btn-glass btn-icon"
               aria-label={isWatched(item()) ? t("browse.markUnwatched") : t("browse.markWatched")}
               title={isWatched(item()) ? t("browse.markUnwatched") : t("browse.markWatched")}
-              aria-disabled={titleWatched.busy() !== null}
-              onClick={() => void titleWatched.set(first.id, !isWatched(item()))}
+              aria-disabled={watchedAction.busy() !== null}
+              onClick={() => void watchedAction.set(first.id, !isWatched(item()))}
             >
               <CheckCircleIcon on={isWatched(item())} />
             </button>
@@ -348,7 +352,7 @@ function Title(props: { data: Loaded }): JSX.Element {
               </svg>
             </button>
           </div>
-          <ErrorText message={actionError()} />
+          <ErrorText message={bannerMessage()} />
         </div>
       </section>
 
@@ -362,8 +366,8 @@ function Title(props: { data: Loaded }): JSX.Element {
                   <button
                     type="button"
                     class="btn btn-outline season-mark"
-                    aria-disabled={episodeWatched.busy() !== null}
-                    onClick={() => void episodeWatched.set(s().id, !isWatched(s()))}
+                    aria-disabled={watchedAction.busy() !== null}
+                    onClick={() => void watchedAction.set(s().id, !isWatched(s()), showEpisodes)}
                   >
                     <CheckIcon size={16} />
                     {isWatched(s()) ? t("detail.markSeasonUnwatched") : t("detail.markSeasonWatched")}
@@ -372,7 +376,7 @@ function Title(props: { data: Loaded }): JSX.Element {
               </Show>
             </div>
           </Show>
-          <ErrorText message={episodeError()} />
+          <ErrorText message={episodesMessage()} />
           <Show when={episodes.error() === undefined} fallback={<LoadError error={episodes.error()} retry={episodes.retry} />}>
             <Show when={episodes.data()} fallback={<Spinner />}>
               {(list) => (
@@ -442,8 +446,8 @@ function Title(props: { data: Loaded }): JSX.Element {
                               classList={{ on: watched() }}
                               aria-label={t(watched() ? "detail.markEpisodeUnwatched" : "detail.markEpisodeWatched", { title: epName(ep()) })}
                               title={t(watched() ? "detail.markEpisodeUnwatched" : "detail.markEpisodeWatched", { title: epName(ep()) })}
-                              aria-disabled={episodeWatched.busy() !== null}
-                              onClick={() => void episodeWatched.set(ep().id, !watched())}
+                              aria-disabled={watchedAction.busy() !== null}
+                              onClick={() => void watchedAction.set(ep().id, !watched(), showEpisodes)}
                             >
                               <CheckIcon size={16} />
                             </button>

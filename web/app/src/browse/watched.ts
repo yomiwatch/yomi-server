@@ -41,20 +41,22 @@ export async function markWatched(tv: WebTv, id: number, watched: boolean): Prom
 
 /**
  * One (un)watched request at a time. `set` resolves true on success; a failure
- * goes to the session first (sign-out, profile choice), else to `fail` as a short text.
+ * goes to the session first (sign-out, profile choice), else to `fail` (or the
+ * call's own `onFail`, for a page with messages in more than one place) as a short text.
  */
 export function createWatchedAction(fail: (message: string) => void) {
   const session = useSession();
   const [busy, setBusy] = createSignal<number | null>(null);
-  async function set(id: number, watched: boolean): Promise<boolean> {
+  async function set(id: number, watched: boolean, onFail: (message: string) => void = fail): Promise<boolean> {
     if (busy() !== null) return false;
     setBusy(id);
     fail("");
+    if (onFail !== fail) onFail("");
     try {
       await markWatched(session.tv, id, watched);
       return true;
     } catch (e) {
-      if (!session.handleAuthError(e)) fail(failureText(e));
+      if (!session.handleAuthError(e)) onFail(failureText(e));
       return false;
     } finally {
       setBusy(null);
