@@ -79,12 +79,12 @@ func (a *API) startSubtitle(fileID int64, index int, src string, stream int) *su
 		return j
 	}
 	j := &subtitleJob{done: make(chan struct{})}
-	sig := ""
-	if index >= catalog.ExternalBase {
-		sig = sourceSig(src)
-		if b, _ := os.ReadFile(key + ".src"); string(b) != sig {
-			os.Remove(key) // the subtitle file changed (Yomi replaced its own)
-		}
+	// The source's size and mtime are part of the key: a subtitle file Yomi
+	// replaced, or a video replaced at the same path (same file id), is
+	// converted again.
+	sig := sourceSig(src)
+	if b, _ := os.ReadFile(key + ".src"); string(b) != sig {
+		os.Remove(key)
 	}
 	if exists(key) {
 		close(j.done)
@@ -108,7 +108,7 @@ func (a *API) startSubtitle(fileID int64, index int, src string, stream int) *su
 		ctx, cancel := context.WithTimeout(base, subtitleTimeout)
 		defer cancel()
 		j.err = c.extract(ctx, src, stream, key)
-		if j.err == nil && sig != "" {
+		if j.err == nil {
 			os.WriteFile(key+".src", []byte(sig), 0o644)
 		}
 		if j.err != nil {

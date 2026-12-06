@@ -930,6 +930,70 @@ func TestScanDiscoversSidecars(t *testing.T) {
 	}
 }
 
+// A video replaced at the same path keeps its file id, but every check of
+// its subtitles was against the old video: they are checked again, the
+// corrected copies go (through the orphan list: fingerprint-safe), and the
+// back-off ends.
+func TestReplacedVideoResetsItsSubtitleChecks(t *testing.T) {
+	e := newEnv(t)
+	lib := e.library("movies", "m")
+	e.write("m/Alien (1979)/Alien (1979).mkv", "v")
+	side := e.write("m/Alien (1979)/Alien (1979).nl.srt", "s")
+	sideDE := e.write("m/Alien (1979)/Alien (1979).de.srt", "s")
+	e.scan(lib)
+	mtime := func(p string) int64 {
+		fi, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fi.ModTime().Unix()
+	}
+	var fid, nl int64
+	e.db.QueryRow(`SELECT id FROM files`).Scan(&fid)
+	e.db.QueryRow(`SELECT id FROM subtitles WHERE language = 'nl'`).Scan(&nl)
+	mustExec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := e.db.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustExec(`UPDATE subtitles SET status = 'corrected', checked_mtime = ?, score = 0.9, correction = '{}' WHERE language = 'nl'`, mtime(side))
+	mustExec(`UPDATE subtitles SET status = 'rejected', checked_mtime = ? WHERE language = 'de'`, mtime(sideDE))
+	mustExec(`INSERT INTO subtitles(file_id, kind, path, language, written_by_yomi, origin_id, status, checked_mtime, fingerprint)
+		VALUES(?, 'corrected', '/cfg/subtitles/1/nl.corrected.srt', 'nl', 1, ?, 'in_sync', 5, '1:2')`, fid, nl)
+	mustExec(`INSERT INTO subtitles(file_id, kind, path, language, written_by_yomi, opensubtitles_file_id, status, score, checked_mtime, fingerprint)
+		VALUES(?, 'download', '/cfg/subtitles/1/en.srt', 'en', 1, 7, 'in_sync', 0.9, 5, '3:4')`, fid)
+	mustExec(`INSERT INTO subtitle_jobs(file_id, language, next_try, rejected) VALUES(?, 'fr', 999, '[1]')`, fid)
+
+	// Unchanged video: nothing is reset.
+	e.scan(lib)
+	if n := e.count(`SELECT COUNT(*) FROM subtitles WHERE checked_mtime = 0`); n != 0 {
+		t.Fatalf("%d reset without a change", n)
+	}
+
+	e.write("m/Alien (1979)/Alien (1979).mkv", "a new encode")
+	e.scan(lib)
+	if n := e.count(`SELECT COUNT(*) FROM subtitles WHERE kind IN ('sidecar', 'download') AND status = 'unchecked'
+		AND checked_mtime = 0 AND score IS NULL AND correction = ''`); n != 2 {
+		t.Errorf("reset subtitles = %d, want 2", n)
+	}
+	if n := e.count(`SELECT COUNT(*) FROM subtitles WHERE language = 'de' AND status = 'rejected'`); n != 1 {
+		t.Error("a rejected sidecar was un-rejected")
+	}
+	if n := e.count(`SELECT COUNT(*) FROM subtitles WHERE kind = 'corrected'`); n != 0 {
+		t.Error("corrected copy kept")
+	}
+	if n := e.count(`SELECT COUNT(*) FROM subtitle_orphans WHERE path = '/cfg/subtitles/1/nl.corrected.srt' AND fingerprint = '1:2'`); n != 1 {
+		t.Error("corrected copy not handed to the orphan sweep")
+	}
+	if n := e.count(`SELECT COUNT(*) FROM subtitle_jobs WHERE next_try = 0 AND rejected = '[1]'`); n != 1 {
+		t.Error("back-off not ended")
+	}
+	if n := e.count(`SELECT COUNT(*) FROM files WHERE id = ?`, fid); n != 1 {
+		t.Fatal("file id changed")
+	}
+}
+
 func TestScanSidecarsNoWritesWhenUnchanged(t *testing.T) {
 	e := newEnv(t)
 	lib := e.library("movies", "m")

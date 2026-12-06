@@ -205,3 +205,22 @@ func (s *Store) ForFiles(ctx context.Context, ids []int64) (map[int64][]Subtitle
 	}
 	return out, nil
 }
+
+// VideoReplaced resets what was checked against the old video of a file
+// whose video changed at the same path: its sidecars and downloads are
+// checked again (a rejected one stays rejected), its corrected copies go
+// (deleting the rows lists Yomi's files in subtitle_orphans, whose sweep
+// removes a file only when it is unchanged), and its back-off ends.
+func VideoReplaced(ctx context.Context, tx *sql.Tx, fileID int64) error {
+	for _, q := range []string{
+		`UPDATE subtitles SET status = 'unchecked', checked_mtime = 0, score = NULL, correction = ''
+			WHERE file_id = ? AND kind IN ('sidecar', 'download') AND status != 'rejected'`,
+		`DELETE FROM subtitles WHERE file_id = ? AND kind = 'corrected'`,
+		`UPDATE subtitle_jobs SET next_try = 0 WHERE file_id = ?`,
+	} {
+		if _, err := tx.ExecContext(ctx, q, fileID); err != nil {
+			return err
+		}
+	}
+	return nil
+}

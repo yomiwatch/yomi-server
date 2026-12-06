@@ -560,6 +560,11 @@ func (s *Scanner) updateFile(ctx context.Context, libKind string, k knownFile, f
 		f.size, f.mtime, probeJSON, problem, langs, width, k.id); err != nil {
 		return fmt.Errorf("update file: %w", err)
 	}
+	if k.size != f.size || k.mtime != f.mtime {
+		if err := subs.VideoReplaced(ctx, tx, k.id); err != nil {
+			return fmt.Errorf("reset subtitle checks: %w", err)
+		}
+	}
 	if err := refreshStatus(ctx, tx, k.itemID, place(libKind, f.rel).baseStatus); err != nil {
 		return err
 	}
