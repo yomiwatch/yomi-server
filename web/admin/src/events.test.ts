@@ -65,6 +65,9 @@ describe("eventText", () => {
     expect(eventText(ev("pin_locked", { profile: "Kids", device: "Tv" }), ctx).text).toBe(
       "Too many wrong PINs for Kids on Tv: locked for a while",
     );
+    expect(eventText(ev("versions_merged", { title: "Big Buck Bunny", versions: 2 }), ctx).text).toBe(
+      "Big Buck Bunny: 2 versions merged",
+    );
     expect(eventText(ev("user_added", { username: "anna", household: "Home" }), ctx).text).toBe("anna joined Home");
     expect(eventText(ev("user_removed", { username: "anna" }), ctx).text).toBe("User removed: anna");
     expect(eventText(ev("invitation_created", { label: "Grandma", household: "Home" }), ctx).text).toBe("Invitation “Grandma” made for Home");

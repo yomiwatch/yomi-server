@@ -17,6 +17,7 @@ import (
 
 	"github.com/yomiwatch/yomi-server/internal/apierr"
 	"github.com/yomiwatch/yomi-server/internal/catalog"
+	"github.com/yomiwatch/yomi-server/internal/library"
 	"github.com/yomiwatch/yomi-server/internal/scan"
 	"github.com/yomiwatch/yomi-server/internal/tmdb"
 )
@@ -1288,6 +1289,7 @@ func (a *API) assignItem(w http.ResponseWriter, r *http.Request) {
 	err = a.cfg.Matcher.Assign(r.Context(), id, b.TMDBID)
 	switch {
 	case err == nil:
+		a.mergeVersions(r.Context())
 		w.WriteHeader(http.StatusNoContent)
 	case tmdb.IsNotFound(err):
 		writeError(w, http.StatusNotFound, apierr.CodeTMDBIDNotFound, "this id does not exist at TMDB")
@@ -1296,5 +1298,20 @@ func (a *API) assignItem(w http.ResponseWriter, r *http.Request) {
 	default:
 		a.log.Warn("manual match failed", "item", id, "err", err)
 		writeError(w, http.StatusBadGateway, apierr.CodeTMDBFailed, "matching failed; TMDB may be unreachable")
+	}
+}
+
+// mergeVersions merges movies that now share a TMDB match (after a manual
+// match) and records an event for each; a failure is only logged, the
+// match itself succeeded.
+func (a *API) mergeVersions(ctx context.Context) {
+	merged, err := library.MergeMovieVersions(ctx, a.db)
+	if err != nil {
+		a.log.Warn("merging movie versions failed", "err", err)
+	}
+	for _, m := range merged {
+		if err := a.events.RecordVersionsMerged(ctx, m.LibraryID, m.ItemID, m.Title, m.Versions); err != nil {
+			a.log.Warn("writing versions_merged event failed", "err", err)
+		}
 	}
 }

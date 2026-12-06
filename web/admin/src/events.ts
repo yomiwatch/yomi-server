@@ -118,6 +118,8 @@ export function eventText(e: Event, ctx: EventContext): EventText {
       return { text: t("events.adminRevoked", { username: str(d.username), byUser: str(d.byUser) }) };
     case "pin_locked":
       return { text: t("events.pinLocked", { profile: str(d.profile), device: str(d.device) }) };
+    case "versions_merged":
+      return { text: t("events.versionsMerged", { title: str(d.title), n: num(d.versions) }) };
     case "user_added":
       return { text: t("events.userAdded", { username: str(d.username), household: str(d.household) }) };
     case "user_removed":

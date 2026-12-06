@@ -416,6 +416,7 @@
   "events.certificateFailed": "Het certificaat vernieuwen is mislukt. De tv's gebruiken het huidige tot het verloopt.",
   "events.adminGranted": "{username} is serverbeheerder geworden (door {byUser})",
   "events.adminRevoked": "{username} is geen serverbeheerder meer (door {byUser})",
+  "events.versionsMerged": "{title}: {n} versies samengevoegd",
   "events.pinLocked": "Te vaak een verkeerde pincode voor {profile} op {device}: tijdelijk geblokkeerd",
   "events.userAdded": "{username} doet mee bij {household}",
   "events.userRemoved": "Gebruiker verwijderd: {username}",

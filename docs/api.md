@@ -608,6 +608,7 @@ apply or the thing it points to is gone. `limit` defaults to 50, with a maximum 
 | `certificate_failed` | `{code}` | |
 | `admin_granted` / `admin_revoked` | `{username, byUser}` | |
 | `pin_locked` | `{profile, device}` | `deviceId` |
+| `versions_merged` | `{title, versions}`: movies with the same TMDB match became one movie with that many versions | `itemId`, `libraryId` |
 | `user_added` | `{username, household}` | |
 | `user_removed` | `{username, byUser?}` | |
 | `invitation_created` | `{label, household, byUser?}` | |

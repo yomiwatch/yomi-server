@@ -463,3 +463,30 @@ func TestScanAllResumesRefetches(t *testing.T) {
 		t.Fatalf("resumed %d times, want 1", sc.resumed)
 	}
 }
+
+// Movies with the same TMDB match are merged after the enrichment, with an event.
+func TestScanAllMergesVersions(t *testing.T) {
+	d := testDB(t)
+	addLibraries(t, d)
+	for i, p := range []string{"/media/Movies/a.mkv", "/media/Movies/b.mkv"} {
+		r, err := d.Exec(`INSERT INTO items(kind, library_id, title, sort_title, tmdb_id, status, added_at)
+			VALUES('movie', 1, 'Film', 'film', 7, 'ok', ?)`, i+1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, _ := r.LastInsertId()
+		d.Exec(`INSERT INTO files(item_id, path) VALUES(?, ?)`, id, p)
+	}
+	ev := events.New(d, time.Now)
+	scanAll(context.Background(), d, &fakeScanner{}, &fakeMatcher{}, ev, slog.New(slog.DiscardHandler))
+	list, _ := ev.List(context.Background(), 10)
+	var got []events.Event
+	for _, e := range list {
+		if e.Kind == "versions_merged" {
+			got = append(got, e)
+		}
+	}
+	if len(got) != 1 || got[0].Data["title"] != "Film" || got[0].Data["versions"] != float64(2) || got[0].LibraryID == nil || *got[0].LibraryID != 1 {
+		t.Fatalf("events = %+v", list)
+	}
+}

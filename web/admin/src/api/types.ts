@@ -474,6 +474,7 @@ export type EventKind =
   | "admin_granted"
   | "admin_revoked"
   | "pin_locked"
+  | "versions_merged"
   | "user_added"
   | "user_removed"
   | "invitation_created";

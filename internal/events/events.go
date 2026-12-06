@@ -20,6 +20,7 @@
 //	user_removed        {username}
 //	invitation_created  {label, household} household is the name of the new household when the invitation makes one
 //	pin_locked          {profile, device} deviceId; repeated wrong PINs locked a profile on a device
+//	versions_merged     {title, versions} itemId, libraryId; movies with the same TMDB match became one movie with versions
 package events
 
 import (
@@ -50,6 +51,7 @@ const (
 	KindUserAdded          = "user_added"
 	KindUserRemoved        = "user_removed"
 	KindInvitationCreated  = "invitation_created"
+	KindVersionsMerged     = "versions_merged"
 )
 
 const (
@@ -124,6 +126,13 @@ func (l *Log) Add(ctx context.Context, e Event) error {
 		return fmt.Errorf("prune events: %w", err)
 	}
 	return tx.Commit()
+}
+
+// RecordVersionsMerged writes a versions_merged event for the movie itemID
+// that now has the given number of versions.
+func (l *Log) RecordVersionsMerged(ctx context.Context, libraryID, itemID int64, title string, versions int) error {
+	return l.Add(ctx, Event{Kind: KindVersionsMerged, ItemID: &itemID, LibraryID: &libraryID,
+		Data: map[string]any{"title": title, "versions": versions}})
 }
 
 // List returns the newest events first; limit is clamped to 1..MaxList.
