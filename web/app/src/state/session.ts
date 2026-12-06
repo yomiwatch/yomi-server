@@ -4,6 +4,7 @@
 // and a new tab asks again.
 import { createContext, createSignal, useContext } from "solid-js";
 import { ApiError } from "@yomiwatch/sdk/api/errors";
+import { request } from "@yomiwatch/sdk/api/http";
 import type { createTvApi, TvApi } from "@yomiwatch/sdk/api/tv";
 import type { Capabilities, Profile, ServerInfo } from "@yomiwatch/sdk/api/types";
 import type { KeyValueStore } from "@yomiwatch/sdk/storage";
@@ -11,6 +12,12 @@ import type { Me } from "../api/types";
 import type { WebApi } from "../api/web";
 
 export type Status = "loading" | "signedOut" | "mustChange" | "chooseProfile" | "pin" | "ready" | "error";
+
+/** The SDK's TV client plus the routes it does not have yet. */
+export type WebTv = TvApi & {
+  /** PUT /watched/{id}: a movie, episode, season or series watched (true) or not started (false). */
+  setWatched(itemId: number, watched: boolean): Promise<void>;
+};
 
 export interface SessionDeps {
   web: WebApi;
@@ -26,7 +33,7 @@ export interface WebSession {
   profile(): Profile | null;
   /** The profile waiting for its PIN (status "pin"). */
   pinFor(): Profile | null;
-  tv: TvApi;
+  tv: WebTv;
   web: WebApi;
   error(): unknown;
   start(): Promise<void>;
@@ -106,8 +113,10 @@ export function createWebSession(deps: SessionDeps): WebSession {
         if (e instanceof Error) deviceErrors.add(e);
         throw e;
       });
-  const tv: TvApi = {
+  const tv: WebTv = {
     ...raw,
+    setWatched: (itemId, watched) =>
+      request<void>("", `/api/v1/watched/${itemId}`, { method: "PUT", body: { watched }, token }),
     server: viaCookie(raw.server),
     selectProfile: viaCookie(raw.selectProfile),
     putCapabilities: viaCookie(raw.putCapabilities),
@@ -283,7 +292,12 @@ export function createWebSession(deps: SessionDeps): WebSession {
       const mine = run;
       try {
         const info = await tv.server();
-        if (mine === run) setServer(info);
+        if (mine !== run) return;
+        setServer(info);
+        // The chosen profile's settings (hide spoilers) may have changed too.
+        const p = profile();
+        const fresh = p && info.profiles.find((x) => x.id === p.id);
+        if (fresh && token) activate(fresh, token);
       } catch (e) {
         if (mine === run) handleAuthError(e);
       }

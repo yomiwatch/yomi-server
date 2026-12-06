@@ -658,6 +658,125 @@
   font-weight: 600;
 }
 
+/* The "⋯" menu over a poster or wide card (CardMenu). The tile wraps the card's link and the menu: a button can't sit inside a link. */
+.tile {
+  position: relative;
+}
+.card-more {
+  position: absolute;
+  z-index: 4;
+  top: 8px;
+  right: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(11, 13, 16, 0.75);
+  color: #fff;
+  cursor: pointer;
+}
+.card-more:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 2px;
+}
+.tile .card-pop {
+  z-index: 5;
+  top: 50px;
+  right: 8px;
+  min-width: 0;
+  width: max-content;
+  max-width: calc(100% - 16px);
+}
+.card-pop button {
+  min-height: 40px;
+  font-size: 14px;
+}
+.card-pop button[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: default;
+}
+.card-error {
+  padding: 6px 8px 2px;
+  font-size: 13px;
+  text-align: left;
+}
+/* "Watched" on a poster: bottom left, the menu button has the top right. */
+.badge-bottom {
+  top: auto;
+  right: auto;
+  bottom: 10px;
+  left: 10px;
+}
+
+/* Season tabs with "Mark season as watched" next to them. */
+.episodes-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+.episodes-head .tabs {
+  min-width: 0;
+}
+.season-mark {
+  min-height: 40px;
+  padding: 0 16px;
+  gap: 8px;
+  font-size: 14px;
+}
+.season-mark[aria-disabled="true"] {
+  opacity: 0.6;
+}
+/* An episode card with its own "mark watched" check at the top left of the still. */
+.episode-item {
+  position: relative;
+}
+.episode-mark {
+  position: absolute;
+  z-index: 3;
+  top: 10px;
+  left: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  border-radius: 50%;
+  background: rgba(11, 13, 16, 0.6);
+  color: #fff;
+  cursor: pointer;
+}
+.episode-mark.on {
+  border-color: #fff;
+  background: #fff;
+  color: var(--on-accent);
+}
+.episode-mark:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+.episode-overview {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+/* Hide spoilers: the still of an episode not watched and not started is blurred, also on hover and focus. */
+.episode-spoiler .episode-image img {
+  filter: blur(18px);
+  transform: scale(1.15);
+}
+
 @media (max-width: 767px) {
   :root {
     --pad: 16px;
@@ -751,5 +870,24 @@
   }
   .tab[aria-selected="true"]:hover {
     background: #e3e5ea;
+  }
+  /* With a mouse the card's "⋯" and the episode's check show on hover and focus; on touch they always show. */
+  .card-more,
+  .episode-mark:not(.on) {
+    opacity: 0;
+    transition: opacity 0.15s ease-out;
+  }
+  .tile:hover .card-more,
+  .tile:focus-within .card-more,
+  .card-menu.open .card-more,
+  .episode-item:hover .episode-mark,
+  .episode-item:focus-within .episode-mark {
+    opacity: 1;
+  }
+  .card-more:hover {
+    background: rgba(11, 13, 16, 0.92);
+  }
+  .episode-mark:hover {
+    border-color: #fff;
   }
 }

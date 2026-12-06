@@ -238,6 +238,18 @@ describe("createWebSession", () => {
     expect(s.status()).toBe("chooseProfile");
   });
 
+  it("refreshProfiles also updates the chosen profile (its settings), here and in the tab", async () => {
+    const { s, tv, tabStore } = setup({ profiles: [anna] });
+    await s.start();
+    expect(s.profile()?.id).toBe(1);
+    const changed = { ...anna, hideSpoilers: false } as Profile;
+    tv.server.mockResolvedValueOnce({ name: "Yomi", version: "1", profiles: [changed] });
+    await s.refreshProfiles();
+    expect(s.profile()).toEqual(changed);
+    expect(JSON.parse(tabStore.get("profileSession") ?? "{}").profile).toEqual(changed);
+    expect(s.status()).toBe("ready");
+  });
+
   it("refreshProfiles signs out on unauthorized and otherwise keeps the old list", async () => {
     const { s, tv } = setup();
     await s.start();

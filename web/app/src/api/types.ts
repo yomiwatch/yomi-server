@@ -50,6 +50,8 @@ export interface WebDevice {
 
 export interface ManagedProfile extends Profile {
   maxAge: number | null;
+  /** Episodes this profile has not watched show no image or description (default on). */
+  hideSpoilers: boolean;
 }
 
 export interface ManagedUser {
@@ -92,6 +94,7 @@ export interface ProfileBody {
   name?: string;
   color?: string;
   maxAge?: number | null;
+  hideSpoilers?: boolean;
 }
 
 export interface NewProfileBody extends ProfileBody {

@@ -1,7 +1,8 @@
 // Loading helpers for the browse pages.
-import { createEffect, createSignal, onCleanup } from "solid-js";
+import { createEffect, createSignal, on, onCleanup, untrack } from "solid-js";
 import type { Item } from "@yomiwatch/sdk/api/types";
 import { useSession } from "../state/session";
+import { watchedVersion } from "./watched";
 
 export interface Load<T> {
   /** The answer; undefined while loading or after a failure. */
@@ -18,19 +19,28 @@ export interface Load<T> {
  * replaced or cleaned up is aborted and its answer dropped. A failure goes to
  * the session's `handleAuthError` first (sign-out, profile choice); only a
  * failure it did not handle shows up in `error()`.
+ *
+ * After something was marked (un)watched it fetches again but keeps showing
+ * the old answer until the new one is there (no spinner, no lost scroll); if
+ * that fetch fails, the old answer stays.
  */
 export function createLoad<T>(fetch: (signal: AbortSignal) => Promise<T>): Load<T> {
   const session = useSession();
   const [data, setData] = createSignal<T>();
   const [error, setError] = createSignal<unknown>();
   const [attempt, setAttempt] = createSignal(0);
+  let keep = false;
 
   createEffect(() => {
     attempt();
     const ctl = new AbortController();
     onCleanup(() => ctl.abort());
-    setData(undefined);
-    setError(undefined);
+    const quiet = keep && untrack(data) !== undefined;
+    keep = false;
+    if (!quiet) {
+      setData(undefined);
+      setError(undefined);
+    }
     let p: Promise<T>;
     try {
       p = fetch(ctl.signal);
@@ -42,11 +52,21 @@ export function createLoad<T>(fetch: (signal: AbortSignal) => Promise<T>): Load<
         if (!ctl.signal.aborted) setData(() => v);
       },
       (e: unknown) => {
-        if (ctl.signal.aborted || session.handleAuthError(e)) return;
+        if (ctl.signal.aborted || session.handleAuthError(e) || quiet) return;
         setError(() => e ?? new Error("load failed"));
       },
     );
   });
+  createEffect(
+    on(
+      watchedVersion,
+      () => {
+        keep = true;
+        setAttempt((n) => n + 1);
+      },
+      { defer: true },
+    ),
+  );
 
   return { data, error, retry: () => setAttempt((n) => n + 1) };
 }

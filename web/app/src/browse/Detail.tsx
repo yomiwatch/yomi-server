@@ -1,7 +1,7 @@
 // A movie or series. An episode or season id shows its series (as on the TV),
 // with that episode's season open.
 import { A, useNavigate, useParams } from "@solidjs/router";
-import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, createUniqueId, For, Index, onCleanup, Show, type JSX } from "solid-js";
 import { ApiError } from "@yomiwatch/sdk/api/errors";
 import { backdropPath, displayTitle, minutesLeft, resumeAt } from "@yomiwatch/sdk/api/items";
 import { imageUrl } from "@yomiwatch/sdk/api/images";
@@ -17,6 +17,8 @@ import { TrackMenu } from "../player/TrackMenu";
 import { backFallback, canGoBack } from "./back";
 import { createLoad, playHref } from "./load";
 import { LoadError } from "./LoadError";
+import { CheckIcon } from "./PosterCard";
+import { createWatchedAction, hidesSpoilers, isWatched, spoilerHidden } from "./watched";
 
 interface Loaded {
   item: Detail;
@@ -113,42 +115,61 @@ function PlayIcon(): JSX.Element {
   );
 }
 
+function CheckCircleIcon(props: { on: boolean }): JSX.Element {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+      <circle cx="12" cy="12" r="9" fill={props.on ? "currentColor" : "none"} />
+      <path d="M8 12.5l3 3 5-6" stroke={props.on ? "var(--on-accent)" : "currentColor"} />
+    </svg>
+  );
+}
+
+/**
+ * The title page. It stays mounted when its data is fetched again (after marking something
+ * watched), so what depends on progress reads `item()`; the season choice and favourite stay.
+ */
 function Title(props: { data: Loaded }): JSX.Element {
   const session = useSession();
   const navigate = useNavigate();
   const tv = session.tv;
-  const item = props.data.item;
-  const isSeries = item.kind === "series";
-  const seasons = item.seasons ?? [];
-  const bySeason = [...seasons].sort((a, b) => seasonRank(a) - seasonRank(b));
-  const title = displayTitle(item);
+  const item = () => props.data.item;
+  const first = props.data.item;
+  const isSeries = first.kind === "series";
+  const seasons = () => item().seasons ?? [];
+  const bySeason = createMemo(() => [...seasons()].sort((a, b) => seasonRank(a) - seasonRank(b)));
+  const title = displayTitle(first);
 
-  const backdrop = imageUrl(tv, backdropPath(item), 1920);
-  const logo = imageUrl(tv, item.images.logo, 640);
+  const backdrop = () => imageUrl(tv, backdropPath(item()), 1920);
+  const logo = () => imageUrl(tv, item().images.logo, 640);
 
-  const meta = [isSeries ? t("home.series") : t("home.movie")];
-  if (item.year) meta.push(String(item.year));
-  if (isSeries) {
-    const count = item.seasonCount ?? seasons.length;
-    if (count > 0) meta.push(t("detail.seasons", { count }));
-  } else if (item.durationS) {
-    meta.push(durationText(item.durationS));
-  }
-  const badges = qualityBadges(item.video);
-  const ageBadge = item.rating !== undefined ? item.ratingLabel || String(item.rating) : undefined;
+  const meta = () => {
+    const parts = [isSeries ? t("home.series") : t("home.movie")];
+    if (item().year) parts.push(String(item().year));
+    if (isSeries) {
+      const count = item().seasonCount ?? seasons().length;
+      if (count > 0) parts.push(t("detail.seasons", { count }));
+    } else if (item().durationS) {
+      parts.push(durationText(item().durationS!));
+    }
+    return parts;
+  };
+  const badges = () => qualityBadges(item().video);
+  const ageBadge = () => (item().rating !== undefined ? item().ratingLabel || String(item().rating) : undefined);
 
-  const next = item.nextEpisode;
+  const next = () => item().nextEpisode;
   const [actionError, setActionError] = createSignal<string | null>(null);
   const fail = (e: unknown) => {
     if (!session.handleAuthError(e)) setActionError(failureText(e));
   };
+  const hide = () => hidesSpoilers(session.profile());
 
   // The season to open: the opened one, that of the opened or next episode, else the first.
   const seasonOf = (ep: Item | undefined) =>
-    ep ? seasons.find((s) => (ep.parentId !== undefined ? s.id === ep.parentId : s.season === ep.season))?.id : undefined;
+    ep ? seasons().find((s) => (ep.parentId !== undefined ? s.id === ep.parentId : s.season === ep.season))?.id : undefined;
   const [seasonId, setSeasonId] = createSignal<number | undefined>(
-    props.data.targetSeason ?? seasonOf(props.data.target) ?? seasonOf(next) ?? bySeason[0]?.id,
+    props.data.targetSeason ?? seasonOf(props.data.target) ?? seasonOf(next()) ?? bySeason()[0]?.id,
   );
+  const season = () => seasons().find((s) => s.id === seasonId());
   const episodes = createLoad(() => {
     const id = seasonId();
     return id === undefined ? Promise.resolve<Item[]>([]) : tv.item(id).then((d) => d.episodes ?? []);
@@ -161,7 +182,7 @@ function Title(props: { data: Loaded }): JSX.Element {
     setStarting(true);
     setActionError(null);
     try {
-      for (const s of bySeason) {
+      for (const s of bySeason()) {
         const eps = (await tv.item(s.id)).episodes ?? [];
         if (eps.length > 0) {
           navigate(playHref(eps[0], 0));
@@ -190,7 +211,7 @@ function Title(props: { data: Loaded }): JSX.Element {
   );
 
   // Favourite: optimistic, one request at a time.
-  const [favorite, setFavorite] = createSignal(item.favorite);
+  const [favorite, setFavorite] = createSignal(first.favorite);
   let toggling = false;
   async function toggleFavorite() {
     if (toggling) return;
@@ -199,7 +220,7 @@ function Title(props: { data: Loaded }): JSX.Element {
     setFavorite(on);
     setActionError(null);
     try {
-      await (on ? tv.addFavorite(item.id) : tv.removeFavorite(item.id));
+      await (on ? tv.addFavorite(first.id) : tv.removeFavorite(first.id));
     } catch (e) {
       setFavorite(!on);
       fail(e);
@@ -208,11 +229,17 @@ function Title(props: { data: Loaded }): JSX.Element {
     }
   }
 
+  // Watched: the title (banner), the open season and single episodes. The page reloads after a change.
+  const titleWatched = createWatchedAction((m) => setActionError(m || null));
+  const [episodeError, setEpisodeError] = createSignal<string | null>(null);
+  const episodeWatched = createWatchedAction((m) => setEpisodeError(m || null));
+
   const epTitle = (ep: Item) => ep.title || t("detail.episodeN", { n: ep.episode ?? "" });
+  const epName = (ep: Item) => `${ep.episode !== undefined ? `${ep.episode}. ` : ""}${epTitle(ep)}`;
 
   function goBack() {
     if (canGoBack()) window.history.back();
-    else navigate(backFallback(item.kind));
+    else navigate(backFallback(first.kind));
   }
 
   return (
@@ -224,10 +251,10 @@ function Title(props: { data: Loaded }): JSX.Element {
           </svg>
           {t("detail.back")}
         </button>
-        <Show when={backdrop}>{(s) => <img class="banner-bg" src={s()} alt="" fetchpriority="high" decoding="async" />}</Show>
+        <Show when={backdrop()}>{(s) => <img class="banner-bg" src={s()} alt="" fetchpriority="high" decoding="async" />}</Show>
         <div class="banner-shade" />
         <div class="banner-body">
-          <Show when={logo} fallback={<h1 class="banner-title">{title}</h1>}>
+          <Show when={logo()} fallback={<h1 class="banner-title">{title}</h1>}>
             {(s) => (
               <h1 class="banner-logo-wrap">
                 <img class="banner-logo" src={s()} alt={title} decoding="async" />
@@ -235,7 +262,7 @@ function Title(props: { data: Loaded }): JSX.Element {
             )}
           </Show>
           <p class="banner-meta">
-            <For each={meta}>
+            <For each={meta()}>
               {(part, i) => (
                 <>
                   <Show when={i() > 0}>
@@ -245,8 +272,8 @@ function Title(props: { data: Loaded }): JSX.Element {
                 </>
               )}
             </For>
-            <For each={badges}>{(b) => <span class="meta-badge">{b}</span>}</For>
-            <Show when={ageBadge}>
+            <For each={badges()}>{(b) => <span class="meta-badge">{b}</span>}</For>
+            <Show when={ageBadge()}>
               {(a) => (
                 <span class="meta-badge" aria-label={t("detail.ageBadge", { label: a() })}>
                   {a()}
@@ -254,19 +281,19 @@ function Title(props: { data: Loaded }): JSX.Element {
               )}
             </Show>
           </p>
-          <Show when={item.overview}>{(o) => <p class="banner-overview">{o()}</p>}</Show>
+          <Show when={item().overview}>{(o) => <p class="banner-overview">{o()}</p>}</Show>
           <div class="banner-actions">
             <Show
               when={isSeries}
               fallback={
                 <>
-                  {playLink(item, resumeAt(item.progress) > 0 ? t("detail.continue") : t("detail.play"))}
-                  {fromStart(item)}
+                  {playLink(item(), resumeAt(item().progress) > 0 ? t("detail.continue") : t("detail.play"))}
+                  {fromStart(item())}
                 </>
               }
             >
               <Show
-                when={next}
+                when={next()}
                 fallback={
                   <button type="button" class="btn btn-light" onClick={() => void playFirst()} disabled={starting()}>
                     <PlayIcon />
@@ -288,9 +315,19 @@ function Title(props: { data: Loaded }): JSX.Element {
                 )}
               </Show>
             </Show>
-            <Show when={isSeries ? next?.id : item.audio?.length || item.subtitles?.length ? item.id : undefined}>
-              {(id) => <TracksButton itemId={id()} detail={isSeries ? undefined : item} />}
+            <Show when={isSeries ? next()?.id : first.audio?.length || first.subtitles?.length ? first.id : undefined}>
+              {(id) => <TracksButton itemId={id()} detail={isSeries ? undefined : first} />}
             </Show>
+            <button
+              type="button"
+              class="btn btn-glass btn-icon"
+              aria-label={isWatched(item()) ? t("browse.markUnwatched") : t("browse.markWatched")}
+              title={isWatched(item()) ? t("browse.markUnwatched") : t("browse.markWatched")}
+              aria-disabled={titleWatched.busy() !== null}
+              onClick={() => void titleWatched.set(first.id, !isWatched(item()))}
+            >
+              <CheckCircleIcon on={isWatched(item())} />
+            </button>
             <button
               type="button"
               class="btn btn-glass btn-icon"
@@ -317,80 +354,103 @@ function Title(props: { data: Loaded }): JSX.Element {
 
       <Show when={isSeries}>
         <section class="episodes">
-          <Show when={bySeason.length > 0}>
-            <SeasonTabs seasons={bySeason} selected={seasonId()} onSelect={setSeasonId} />
+          <Show when={bySeason().length > 0}>
+            <div class="episodes-head">
+              <SeasonTabs seasons={bySeason()} selected={seasonId()} onSelect={setSeasonId} />
+              <Show when={season()}>
+                {(s) => (
+                  <button
+                    type="button"
+                    class="btn btn-outline season-mark"
+                    aria-disabled={episodeWatched.busy() !== null}
+                    onClick={() => void episodeWatched.set(s().id, !isWatched(s()))}
+                  >
+                    <CheckIcon size={16} />
+                    {isWatched(s()) ? t("detail.markSeasonUnwatched") : t("detail.markSeasonWatched")}
+                  </button>
+                )}
+              </Show>
+            </div>
           </Show>
+          <ErrorText message={episodeError()} />
           <Show when={episodes.error() === undefined} fallback={<LoadError error={episodes.error()} retry={episodes.retry} />}>
             <Show when={episodes.data()} fallback={<Spinner />}>
               {(list) => (
                 <Show when={list().length > 0} fallback={<p class="empty">{t("detail.noEpisodes")}</p>}>
                   <ol class="episode-list" aria-label={t("detail.episodes")} id="episodes-panel">
-                    <For each={list()}>
-                      {(ep) => (
-                        <li>
-                          <A
-                            class="episode"
-                            classList={{
-                              "episode-watched": !!ep.progress?.watched,
-                              "episode-current": resumeAt(ep.progress) > 0 && !ep.progress?.watched,
-                            }}
-                            href={playHref(ep, resumeAt(ep.progress))}
-                          >
-                            <span class="episode-image">
-                              <Show when={imageUrl(tv, ep.images.still || ep.images.backdrop, 640)}>
-                                {(s) => <img src={s()} alt="" loading="lazy" decoding="async" />}
-                              </Show>
-                              <Show when={resumeAt(ep.progress) > 0}>
-                                <progress
-                                  class="bar"
-                                  max={ep.progress!.durationS}
-                                  value={ep.progress!.positionS}
-                                  aria-hidden="true"
-                                />
-                              </Show>
-                              <Show when={ep.progress?.watched}>
-                                <span class="badge">
-                                  <svg
-                                    width="14"
-                                    height="14"
-                                    viewBox="0 0 24 24"
-                                    fill="none"
-                                    stroke="currentColor"
-                                    stroke-width="2.5"
+                    {/* Index, not For: a reload after marking keeps each card (and the focus on its control). */}
+                    <Index each={list()}>
+                      {(ep) => {
+                        const hidden = () => spoilerHidden(ep(), hide());
+                        const watched = () => isWatched(ep());
+                        return (
+                          <li class="episode-item">
+                            <A
+                              class="episode"
+                              classList={{
+                                "episode-watched": watched(),
+                                "episode-current": resumeAt(ep().progress) > 0,
+                                "episode-spoiler": hidden(),
+                              }}
+                              href={playHref(ep(), resumeAt(ep().progress))}
+                            >
+                              <span class="episode-image">
+                                <Show when={imageUrl(tv, ep().images.still || ep().images.backdrop, 640)}>
+                                  {(s) => <img src={s()} alt="" loading="lazy" decoding="async" />}
+                                </Show>
+                                <Show when={resumeAt(ep().progress) > 0}>
+                                  <progress
+                                    class="bar"
+                                    max={ep().progress!.durationS}
+                                    value={ep().progress!.positionS}
                                     aria-hidden="true"
-                                  >
-                                    <path d="M5 12l5 5 9-10" />
-                                  </svg>
-                                  {t("detail.watched")}
-                                </span>
-                              </Show>
-                            </span>
-                            <span class="episode-text">
-                              <span class="episode-title">
-                                {ep.episode !== undefined ? `${ep.episode}. ` : ""}
-                                {epTitle(ep)}
-                              </span>
-                              <span class="episode-info">
-                                <Show
-                                  when={resumeAt(ep.progress) > 0}
-                                  fallback={
-                                    ep.progress && ep.progress.durationS > 0
-                                      ? t("detail.minutes", {
-                                          m: Math.round(ep.progress.durationS / 60),
-                                        })
-                                      : ""
-                                  }
-                                >
-                                  {t("detail.minLeft", {
-                                    min: minutesLeft(ep.progress!),
-                                  })}
+                                  />
+                                </Show>
+                                <Show when={watched()}>
+                                  <span class="badge">
+                                    <CheckIcon />
+                                    {t("detail.watched")}
+                                  </span>
                                 </Show>
                               </span>
-                            </span>
-                          </A>
-                        </li>
-                      )}
-                    </For>
+                              <span class="episode-text">
+                                <span class="episode-title">{epName(ep())}</span>
+                                <span class="episode-info">
+                                  <Show
+                                    when={resumeAt(ep().progress) > 0}
+                                    fallback={
+                                      ep().progress && ep().progress!.durationS > 0
+                                        ? t("detail.minutes", {
+                                            m: Math.round(ep().progress!.durationS / 60),
+                                          })
+                                        : ""
+                                    }
+                                  >
+                                    {t("detail.minLeft", {
+                                      min: minutesLeft(ep().progress!),
+                                    })}
+                                  </Show>
+                                </span>
+                                <Show when={!hidden() && ep().overview}>
+                                  {(o) => <span class="episode-overview">{o()}</span>}
+                                </Show>
+                              </span>
+                            </A>
+                            <button
+                              type="button"
+                              class="episode-mark"
+                              classList={{ on: watched() }}
+                              aria-label={t(watched() ? "detail.markEpisodeUnwatched" : "detail.markEpisodeWatched", { title: epName(ep()) })}
+                              title={t(watched() ? "detail.markEpisodeUnwatched" : "detail.markEpisodeWatched", { title: epName(ep()) })}
+                              aria-disabled={episodeWatched.busy() !== null}
+                              onClick={() => void episodeWatched.set(ep().id, !watched())}
+                            >
+                              <CheckIcon size={16} />
+                            </button>
+                          </li>
+                        );
+                      }}
+                    </Index>
                   </ol>
                 </Show>
               )}

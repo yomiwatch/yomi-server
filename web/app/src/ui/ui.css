@@ -181,6 +181,28 @@ select.input,
   margin: 0;
   accent-color: var(--accent);
 }
+/* A checkbox with role="switch" looks like an on/off switch: a track with a knob that moves right when on. */
+.check input[role="switch"] {
+  flex: none;
+  width: 42px;
+  height: 24px;
+  border-radius: 12px;
+  appearance: none;
+  background:
+    radial-gradient(circle, #fff 0 8px, transparent 9px) left 2px center / 20px 20px no-repeat,
+    #3a404d;
+  cursor: pointer;
+  transition: background-position 0.15s ease-out;
+}
+.check input[role="switch"]:checked {
+  background-color: var(--accent);
+  background-position: right 2px center;
+}
+@media (prefers-reduced-motion: reduce) {
+  .check input[role="switch"] {
+    transition: none;
+  }
+}
 
 .error-text {
   margin: 0;

@@ -218,6 +218,12 @@
   font-size: 14px;
   color: var(--text-secondary);
 }
+/* The "Hide spoilers" switch with its hint under it. */
+.hh-switch {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
 .hh-card {
   display: flex;
   flex-wrap: wrap;
