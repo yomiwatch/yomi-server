@@ -303,19 +303,34 @@
     transition: none;
   }
 }
+/* Hover counts on the whole card (its tile, or the episode's item), so pointing at the "⋯"
+   button or the check, which sit beside the link, keeps the ring. An open "⋯" menu keeps it too,
+   with a pointer or touch. */
+.tile:has(> .card-menu.open) .poster-image,
+.tile:has(> .card-menu.open) .wide-image {
+  outline: 3px solid #fff;
+  outline-offset: 3px;
+  filter: brightness(1.12);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tile:has(> .card-menu.open) .poster-image,
+  .tile:has(> .card-menu.open) .wide-image {
+    transform: translateY(-4px);
+  }
+}
 @media (hover: hover) {
-  .poster:hover .poster-image,
-  .wide:hover .wide-image,
-  .episode:hover .episode-image {
+  .tile:hover .poster-image,
+  .tile:hover .wide-image,
+  .episode-item:hover .episode-image {
     outline: 3px solid #fff;
     outline-offset: 3px;
     filter: brightness(1.12);
   }
 }
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
-  .poster:hover .poster-image,
-  .wide:hover .wide-image,
-  .episode:hover .episode-image {
+  .tile:hover .poster-image,
+  .tile:hover .wide-image,
+  .episode-item:hover .episode-image {
     transform: translateY(-4px);
   }
 }
@@ -355,8 +370,11 @@
 .wide:focus-visible .wide-play {
   display: flex;
 }
+.tile:has(> .card-menu.open) .wide-play {
+  display: flex;
+}
 @media (hover: hover) {
-  .wide:hover .wide-play {
+  .tile:hover .wide-play {
     display: flex;
   }
 }
