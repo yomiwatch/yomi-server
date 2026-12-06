@@ -118,6 +118,13 @@
   "home.seasonEpisode": "Seizoen {season}, aflevering {episode}",
   "home.episodeLeft": "S{season} · E{episode} · nog {min} min",
   "home.movieLeft": "Film · nog {min} min",
+  "home.newEpisodes": "Nieuwe afleveringen",
+  "home.collections": "Collecties",
+  "home.favorites": "Favorieten",
+  "home.discover": "Ontdekken",
+  "home.newEpisode": "S{season} · E{episode} · Nieuw",
+  "home.collectionCount.one": "{count} film",
+  "home.collectionCount.other": "{count} films",
   "detail.hoursMinutes": "{h} u {m} min",
   "detail.minutes": "{m} min",
   "detail.seasons.one": "{count} seizoen",
@@ -395,5 +402,7 @@
   "shell.admin": "Beheer",
   "newpw.title": "Kies een nieuw wachtwoord",
   "newpw.intro": "Je wachtwoord is opnieuw ingesteld. Kies een eigen wachtwoord om verder te gaan.",
-  "newpw.current": "Tijdelijk wachtwoord"
+  "newpw.current": "Tijdelijk wachtwoord",
+  "collection.movies": "Films",
+  "collection.notFound": "Deze collectie is niet beschikbaar"
 }

@@ -1,4 +1,4 @@
-import type { Profile } from "@yomiwatch/sdk/api/types";
+import type { Home, Item, Profile } from "@yomiwatch/sdk/api/types";
 
 export type { Profile };
 
@@ -104,4 +104,30 @@ export interface NewProfileBody extends ProfileBody {
 export interface ProfileDependents {
   users: { id: number; username: string }[];
   devices: { id: number; name: string }[];
+}
+
+/** A collection (TMDB "belongs to collection") on the home screen. Image paths are "" when there is none. */
+export interface CollectionCard {
+  id: number;
+  name: string;
+  images: { poster: string; backdrop: string };
+  /** The number of its movies the profile can see. */
+  count: number;
+}
+
+/** GET /collections/{id}: the collection and its visible movies, by release year then title. */
+export interface Collection {
+  id: number;
+  name: string;
+  overview: string;
+  images: { poster: string; backdrop: string };
+  items: Item[];
+}
+
+/** GET /home with the rows newer than the SDK's Home type (absent from an older server). */
+export interface WebHome extends Home {
+  newEpisodes?: Item[];
+  collections?: CollectionCard[];
+  favorites?: Item[];
+  discover?: Item[];
 }
