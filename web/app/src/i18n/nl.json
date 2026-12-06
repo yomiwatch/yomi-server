@@ -140,6 +140,8 @@
   "detail.favoriteRemove": "Verwijderen uit favorieten",
   "detail.toHome": "Naar start",
   "detail.back": "Terug",
+  "detail.tracksAudio": "Audio",
+  "detail.tracksSubtitles": "Ondertitels",
   "detail.markSeasonWatched": "Seizoen als gezien markeren",
   "detail.markSeasonUnwatched": "Seizoen als niet gezien markeren",
   "detail.markEpisodeWatched": "{title} als gezien markeren",

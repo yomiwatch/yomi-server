@@ -1,7 +1,7 @@
 // A movie or series. An episode or season id shows its series (as on the TV),
 // with that episode's season open.
 import { A, useNavigate, useParams } from "@solidjs/router";
-import { createEffect, createMemo, createSignal, createUniqueId, For, Index, onCleanup, Show, type JSX } from "solid-js";
+import { createMemo, createSignal, createUniqueId, For, Index, Show, type JSX } from "solid-js";
 import { ApiError } from "@yomiwatch/sdk/api/errors";
 import { backdropPath, displayTitle, minutesLeft, resumeAt } from "@yomiwatch/sdk/api/items";
 import { imageUrl } from "@yomiwatch/sdk/api/images";
@@ -13,10 +13,10 @@ import { useSession } from "../state/session";
 import { ErrorText, failureText } from "../ui/ErrorText";
 import { PageLoading } from "../ui/PageLoading";
 import { Spinner } from "../ui/Spinner";
-import { TrackMenu } from "../player/TrackMenu";
 import { backFallback, canGoBack } from "./back";
 import { createLoad, playHref } from "./load";
 import { LoadError } from "./LoadError";
+import { TracksPanel } from "./TracksPanel";
 import { CheckIcon } from "./PosterCard";
 import { createWatchedAction, hidesSpoilers, isWatched, spoilerHidden } from "./watched";
 
@@ -513,8 +513,7 @@ function TracksButton(props: { itemId: number; detail?: Detail }): JSX.Element {
   const [detail, setDetail] = createSignal<Detail | undefined>(props.detail);
   const [remembered, setRemembered] = createSignal(rememberedTracks(profileId));
   const id = createUniqueId();
-  let root: HTMLDivElement | undefined;
-  let button: HTMLButtonElement | undefined;
+  let button!: HTMLButtonElement;
 
   async function toggle() {
     if (open()) {
@@ -531,15 +530,10 @@ function TracksButton(props: { itemId: number; detail?: Detail }): JSX.Element {
     }
     setOpen(true);
   }
-
-  createEffect(() => {
-    if (!open()) return;
-    const outside = (e: Event) => {
-      if (root && !root.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener("pointerdown", outside);
-    onCleanup(() => document.removeEventListener("pointerdown", outside));
-  });
+  function close(refocus: boolean) {
+    setOpen(false);
+    if (refocus) button.focus();
+  }
 
   const choice = () => {
     const d = detail();
@@ -561,39 +555,31 @@ function TracksButton(props: { itemId: number; detail?: Detail }): JSX.Element {
   }
 
   return (
-    <div
-      class="detail-tracks"
-      ref={root}
-      onKeyDown={(e) => {
-        if (e.key === "Escape" && open()) {
-          setOpen(false);
-          button?.focus();
-        }
-      }}
-    >
+    <div class="detail-tracks">
       <button
         type="button"
         class="btn btn-glass"
         ref={button}
+        aria-haspopup="dialog"
         aria-expanded={open()}
-        aria-controls={id}
+        aria-controls={open() ? id : undefined}
         onClick={() => void toggle()}
       >
         {t("player.audioSubtitles")}
       </button>
       <Show when={open() && detail()}>
         {(d) => (
-          <div id={id}>
-            <TrackMenu
-              audio={d().audio ?? []}
-              subtitles={d().subtitles ?? []}
-              audioIndex={audioIndex()}
-              subtitleIndex={subtitleIndex()}
-              onAudio={(a) => remember(a, subtitleIndex())}
-              onSubtitle={(s) => remember(audioIndex(), s)}
-              quality={null}
-            />
-          </div>
+          <TracksPanel
+            id={id}
+            anchor={button}
+            audio={d().audio ?? []}
+            subtitles={d().subtitles ?? []}
+            audioIndex={audioIndex()}
+            subtitleIndex={subtitleIndex()}
+            onAudio={(a) => remember(a, subtitleIndex())}
+            onSubtitle={(s) => remember(audioIndex(), s)}
+            onClose={close}
+          />
         )}
       </Show>
     </div>

@@ -185,14 +185,14 @@ describe("detail", () => {
     const button = await screen.findByRole("button", { name: "Audio & subtitles" });
     await user.click(button);
     expect(calls.some((c) => c.path === "/api/v1/items/23")).toBe(true);
-    const menu = await screen.findByRole("group", { name: "Audio & subtitles" });
+    const menu = await screen.findByRole("dialog", { name: "Audio & subtitles" });
     expect(within(menu).getByRole("button", { name: /English/, pressed: true })).toBeTruthy();
     await user.click(within(menu).getByRole("button", { name: /Dutch 5\.1/ }));
     await user.click(within(menu).getAllByRole("button", { name: /^Dutch$/ })[0]);
     expect(within(menu).getByRole("button", { name: /Dutch 5\.1/, pressed: true })).toBeTruthy();
     expect(JSON.parse(localStorage.getItem(`yomi.tracks.${anna.id}`) ?? "{}")).toEqual({ audioLang: "nld", subtitleLang: "nld" });
     await user.keyboard("{Escape}");
-    expect(screen.queryByRole("group", { name: "Audio & subtitles" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Audio & subtitles" })).toBeNull();
   });
 
   it("marks watched episodes and the one in progress", async () => {
