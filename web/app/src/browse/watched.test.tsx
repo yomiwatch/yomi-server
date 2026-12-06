@@ -97,6 +97,18 @@ describe("card menu", () => {
     expect(document.activeElement).toBe(button);
   });
 
+  it("marks its card's tile while open, so the card keeps its hover look (also without :has)", async () => {
+    const user = userEvent.setup();
+    mountApp("/", (c) => (c.path === "/api/v1/home" ? { continueWatching: [], recentlyAdded: [item(1)] } : undefined));
+    const button = await screen.findByRole("button", { name: "Options for Title 1" });
+    const tile = button.closest(".tile")!;
+    expect(tile.classList.contains("tile-menu-open")).toBe(false);
+    await user.click(button);
+    expect(tile.classList.contains("tile-menu-open")).toBe(true);
+    await user.keyboard("{Escape}");
+    expect(tile.classList.contains("tile-menu-open")).toBe(false);
+  });
+
   it("marks a movie watched, then reloads home and shows it watched", async () => {
     let done = false;
     const calls = mountApp("/", (c) => {

@@ -1432,3 +1432,40 @@ func TestMigrationV19HideSpoilers(t *testing.T) {
 		t.Fatalf("new profile: hide_spoilers = %d, %v", v, err)
 	}
 }
+
+// Version 20: TMDB collections (collections) and items.collection_id; deleting
+// a collection unlinks its movies.
+func TestMigrationV20Collections(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "yomi.db")
+	old := openAt(t, path, 19)
+	if _, err := old.Exec(`INSERT INTO libraries(id,kind,path) VALUES(1,'movies','/m');
+		INSERT INTO items(id,kind,library_id,title) VALUES(7,'movie',1,'Alien')`); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	d, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	var cid sql.NullInt64
+	if err := d.QueryRow(`SELECT collection_id FROM items WHERE id = 7`).Scan(&cid); err != nil || cid.Valid {
+		t.Fatalf("existing movie: collection_id = %v, %v", cid, err)
+	}
+	if _, err := d.Exec(`INSERT INTO collections(id,tmdb_id,name,overview,poster,poster_src,backdrop,backdrop_src)
+		VALUES(3,8091,'Alien Collection','',' p','u','b','v')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`INSERT INTO collections(tmdb_id,name) VALUES(8091,'dup')`); err == nil {
+		t.Fatal("a second collection with the same tmdb_id was accepted")
+	}
+	if _, err := d.Exec(`UPDATE items SET collection_id = 3 WHERE id = 7`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`DELETE FROM collections WHERE id = 3`); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.QueryRow(`SELECT collection_id FROM items WHERE id = 7`).Scan(&cid); err != nil || cid.Valid {
+		t.Fatalf("after deleting the collection: collection_id = %v, %v", cid, err)
+	}
+}

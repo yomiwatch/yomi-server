@@ -774,8 +774,7 @@ body.dialog-open {
     background: rgba(255, 255, 255, 0.1);
     color: #fff;
   }
-  .avatar-button:hover,
-  .shell-brand:hover {
+  .avatar-button:hover {
     background: rgba(255, 255, 255, 0.1);
   }
   .input:hover:not(:focus) {

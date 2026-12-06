@@ -307,17 +307,29 @@ type Details struct {
 	Year         int
 	PosterPath   string
 	BackdropPath string
+	// Collection is the collection a movie belongs to (nil: none).
+	Collection *CollectionRef
+}
+
+// CollectionRef is a movie's belongs_to_collection: the collection's id,
+// name and images in the metadata language.
+type CollectionRef struct {
+	ID           int64  `json:"id"`
+	Name         string `json:"name"`
+	PosterPath   string `json:"poster_path"`
+	BackdropPath string `json:"backdrop_path"`
 }
 
 type detailsResponse struct {
-	ID           int64  `json:"id"`
-	Title        string `json:"title"`
-	Name         string `json:"name"`
-	Overview     string `json:"overview"`
-	ReleaseDate  string `json:"release_date"`
-	FirstAirDate string `json:"first_air_date"`
-	PosterPath   string `json:"poster_path"`
-	BackdropPath string `json:"backdrop_path"`
+	ID                  int64          `json:"id"`
+	Title               string         `json:"title"`
+	Name                string         `json:"name"`
+	Overview            string         `json:"overview"`
+	ReleaseDate         string         `json:"release_date"`
+	FirstAirDate        string         `json:"first_air_date"`
+	PosterPath          string         `json:"poster_path"`
+	BackdropPath        string         `json:"backdrop_path"`
+	BelongsToCollection *CollectionRef `json:"belongs_to_collection"`
 }
 
 func (c *Client) details(ctx context.Context, path string) (Details, error) {
@@ -330,6 +342,9 @@ func (c *Client) details(ctx context.Context, path string) (Details, error) {
 		ID: r.ID, Title: first(r.Title, r.Name), Overview: r.Overview,
 		Year:       yearOf(first(r.ReleaseDate, r.FirstAirDate)),
 		PosterPath: r.PosterPath, BackdropPath: r.BackdropPath,
+	}
+	if r.BelongsToCollection != nil && r.BelongsToCollection.ID != 0 {
+		d.Collection = r.BelongsToCollection
 	}
 	if lang != FallbackLanguage && (blank(d.Title) || blank(d.Overview)) {
 		var en detailsResponse
@@ -350,6 +365,52 @@ func (c *Client) details(ctx context.Context, path string) (Details, error) {
 // or overview comes from en-US.
 func (c *Client) Movie(ctx context.Context, id int64) (Details, error) {
 	return c.details(ctx, fmt.Sprintf("/movie/%d", id))
+}
+
+// MovieCollection fetches only the collection a movie belongs to (nil:
+// none), in one request in the metadata language.
+func (c *Client) MovieCollection(ctx context.Context, id int64) (*CollectionRef, error) {
+	var r detailsResponse
+	if err := c.get(ctx, fmt.Sprintf("/movie/%d", id), url.Values{"language": {c.Language()}}, &r); err != nil {
+		return nil, err
+	}
+	if r.BelongsToCollection == nil || r.BelongsToCollection.ID == 0 {
+		return nil, nil
+	}
+	return r.BelongsToCollection, nil
+}
+
+// CollectionDetails are the data of a collection.
+type CollectionDetails struct {
+	ID           int64  `json:"id"`
+	Name         string `json:"name"`
+	Overview     string `json:"overview"`
+	PosterPath   string `json:"poster_path"`
+	BackdropPath string `json:"backdrop_path"`
+}
+
+// Collection fetches a collection in the metadata language; a missing name
+// or overview comes from en-US.
+func (c *Client) Collection(ctx context.Context, id int64) (CollectionDetails, error) {
+	path := fmt.Sprintf("/collection/%d", id)
+	lang := c.Language()
+	var d CollectionDetails
+	if err := c.get(ctx, path, url.Values{"language": {lang}}, &d); err != nil {
+		return CollectionDetails{}, err
+	}
+	if lang != FallbackLanguage && (blank(d.Name) || blank(d.Overview)) {
+		var en CollectionDetails
+		if err := c.get(ctx, path, url.Values{"language": {FallbackLanguage}}, &en); err != nil {
+			return CollectionDetails{}, err
+		}
+		if blank(d.Name) {
+			d.Name = en.Name
+		}
+		if blank(d.Overview) {
+			d.Overview = en.Overview
+		}
+	}
+	return d, nil
 }
 
 // TV fetches series details in the metadata language; a missing title or

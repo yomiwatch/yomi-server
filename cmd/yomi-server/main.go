@@ -346,7 +346,10 @@ func run(cfg config.Config, log *slog.Logger) error {
 	// the start. New tasks go in this list (name never reused); a task that
 	// fails runs again at the next start. A new database has nothing to
 	// upgrade, so it records all of them as done.
-	upgradeTasks := []upgrade.Task{}
+	upgradeTasks := []upgrade.Task{
+		// Version 20: the TMDB collections of movies matched before it.
+		{Name: "collections", Run: matcher.BackfillCollections},
+	}
 	bg.Go(func() {
 		if dbCreated {
 			if err := upgrade.MarkAllDone(ctx, database, upgradeTasks); err != nil {

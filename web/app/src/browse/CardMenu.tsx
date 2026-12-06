@@ -42,6 +42,8 @@ export function CardMenu(props: {
   watched: boolean;
   /** After a successful change, with the new state. */
   onChanged: (watched: boolean) => void;
+  /** When the menu opens or closes: the card keeps its hover look while it is open. */
+  onOpenChange?: (open: boolean) => void;
 }): JSX.Element {
   const [open, setOpen] = createSignal(false);
   const [error, setError] = createSignal("");
@@ -64,6 +66,7 @@ export function CardMenu(props: {
     if (refocus) button?.focus();
   }
 
+  createEffect(() => props.onOpenChange?.(open()));
   createEffect(() => {
     if (!open()) return;
     const outside = (e: Event) => {

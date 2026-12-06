@@ -34,7 +34,8 @@ describe("shell", () => {
     mountApp("/", routes, { canManage: false });
     await user.click(await screen.findByRole("button", { name: "Profile Anna, open menu" }));
     expect(screen.getByRole("link", { name: "Devices" }).getAttribute("href")).toBe("/web/account/devices");
-    expect(screen.getByRole("link", { name: "Password" }).getAttribute("href")).toBe("/web/account/password");
+    // Password management stays on the account page, not in this menu.
+    expect(screen.queryByRole("link", { name: "Password" })).toBeNull();
     expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy();
     expect(screen.queryByRole("link", { name: "Manage household" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Other profile" })).toBeNull();

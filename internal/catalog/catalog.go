@@ -45,6 +45,8 @@ type Catalog struct {
 	now func() time.Time
 	// ImageURL turns an image key into a URL ("" stays "").
 	ImageURL func(key string) string
+	// onNewEpisodeCandidate (tests) runs for every series newEpisodes loads.
+	onNewEpisodeCandidate func()
 }
 
 // New creates a Catalog. now is the clock (time.Now in production).
@@ -149,10 +151,15 @@ type Detail struct {
 	NextEpisode *Item           `json:"nextEpisode,omitempty"`
 }
 
-// Home holds the rows of the home screen.
+// Home holds the rows of the home screen, in the order the apps show them
+// (see Catalog.Home).
 type Home struct {
-	ContinueWatching []Item `json:"continueWatching"`
-	RecentlyAdded    []Item `json:"recentlyAdded"`
+	ContinueWatching []Item           `json:"continueWatching"`
+	NewEpisodes      []Item           `json:"newEpisodes"`
+	Collections      []CollectionCard `json:"collections"`
+	Favorites        []Item           `json:"favorites"`
+	Discover         []Item           `json:"discover"`
+	RecentlyAdded    []Item           `json:"recentlyAdded"`
 }
 
 // ListQuery is an overview query. Empty fields get the default (filter
@@ -190,9 +197,14 @@ const goodFile = `fl.problem = '' AND fl.probe_json != ''`
 // profileMaxAge: the age limit of profile @pid (NULL: no limit).
 const profileMaxAge = `(SELECT pa.max_age FROM profiles pa WHERE pa.id = @pid)`
 
-// libraryOK: item alias x is in a library of profile @pid's household.
+// libraryOK: item alias x is in a library of profile @pid's household. The
+// unary + keeps SQLite from looking items up through items_library_id
+// (without statistics it prefers that index): a library holds nearly every
+// item, so the episodes of a series (episodesOf) were found by scanning the
+// whole library per series instead of through items_parent_id (seconds on
+// the home screen with a few hundred series).
 func libraryOK(x string) string {
-	return x + `.library_id IN (SELECT hl.library_id FROM household_libraries hl
+	return `+` + x + `.library_id IN (SELECT hl.library_id FROM household_libraries hl
 		WHERE hl.household_id = (SELECT pl.household_id FROM profiles pl WHERE pl.id = @pid))`
 }
 
@@ -322,18 +334,37 @@ func (c *Catalog) url(key string) string {
 	return c.ImageURL(key)
 }
 
-// Home returns the rows of the home screen: continue watching and recently
-// added (movies and series).
+// Home returns the rows of the home screen.
 //
 // Continue watching: movies with progress that have not been watched yet,
 // and one episode per series: the most recently touched one if it is not
 // finished, otherwise the next unwatched one (see nextEpisode); if there is
 // none left, the series is not included. Order: most recently updated
-// progress first.
+// progress first. A series in new episodes is left out.
+//
+// New episodes, collections, favourites, discover: see newEpisodes,
+// collectionCards, Favorites and discover. Recently added: movies and
+// series, newest first.
 func (c *Catalog) Home(ctx context.Context, profileID int64) (Home, error) {
 	var h Home
 	var err error
-	if h.ContinueWatching, err = c.continueWatching(ctx, profileID); err != nil {
+	if h.NewEpisodes, err = c.newEpisodes(ctx, profileID); err != nil {
+		return Home{}, err
+	}
+	skip := map[int64]bool{}
+	for _, e := range h.NewEpisodes {
+		skip[e.SeriesID] = true
+	}
+	if h.ContinueWatching, err = c.continueWatching(ctx, profileID, skip); err != nil {
+		return Home{}, err
+	}
+	if h.Collections, err = c.collectionCards(ctx, profileID); err != nil {
+		return Home{}, err
+	}
+	if h.Favorites, err = c.favorites(ctx, profileID, rowLimit); err != nil {
+		return Home{}, err
+	}
+	if h.Discover, err = c.discover(ctx, profileID); err != nil {
 		return Home{}, err
 	}
 	h.RecentlyAdded, err = c.query(ctx, profileID,
@@ -519,7 +550,9 @@ func VideoOf(info probe.Info) *VideoInfo {
 	return &VideoInfo{Width: info.Video.Width, Height: info.Video.Height, HDR: info.Video.HDR}
 }
 
-func (c *Catalog) continueWatching(ctx context.Context, profileID int64) ([]Item, error) {
+// continueWatching builds the continue watching row (see Home), without the
+// series in skip.
+func (c *Catalog) continueWatching(ctx context.Context, profileID int64, skip map[int64]bool) ([]Item, error) {
 	type entry struct {
 		ts   int64
 		item Item
@@ -540,7 +573,7 @@ func (c *Catalog) continueWatching(ctx context.Context, profileID int64) ([]Item
 		JOIN items e ON e.id = p.item_id AND e.kind = 'episode'
 		JOIN items s ON s.id = e.parent_id
 		WHERE p.profile_id = @pid AND s.parent_id IS NOT NULL AND `+ageOK("e")+`
-		GROUP BY s.parent_id ORDER BY 2 DESC LIMIT @lim`, sql.Named("pid", profileID), sql.Named("lim", rowLimit))
+		GROUP BY s.parent_id ORDER BY 2 DESC LIMIT @lim`, sql.Named("pid", profileID), sql.Named("lim", rowLimit+len(skip)))
 	if err != nil {
 		return nil, fmt.Errorf("series with progress: %w", err)
 	}
@@ -559,6 +592,9 @@ func (c *Catalog) continueWatching(ctx context.Context, profileID int64) ([]Item
 		return nil, err
 	}
 	for _, st := range series {
+		if skip[st.id] {
+			continue
+		}
 		eps, err := c.seriesEpisodes(ctx, profileID, st.id)
 		if err != nil {
 			return nil, err
@@ -806,7 +842,13 @@ func (c *Catalog) RemoveFavorite(ctx context.Context, profileID, itemID int64) e
 
 // Favorites returns the favourites, most recently added first.
 func (c *Catalog) Favorites(ctx context.Context, profileID int64) ([]Item, error) {
-	return c.query(ctx, profileID, `WHERE fav.item_id IS NOT NULL AND `+visibleCond+` ORDER BY fav.added_at DESC, i.id DESC`)
+	return c.favorites(ctx, profileID, -1)
+}
+
+// favorites returns at most limit favourites (all for a negative limit),
+// most recently added first.
+func (c *Catalog) favorites(ctx context.Context, profileID int64, limit int) ([]Item, error) {
+	return c.query(ctx, profileID, `WHERE fav.item_id IS NOT NULL AND `+visibleCond+` ORDER BY fav.added_at DESC, i.id DESC LIMIT ?`, limit)
 }
 
 // PlayableFile picks the file to play: the usable file with the widest

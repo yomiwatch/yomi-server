@@ -20,11 +20,24 @@ var ErrMetadataRefetchIncomplete = errors.New("some titles could not be fetched 
 // TMDB title an item is matched to never changes, nor do its age rating,
 // year, backdrop and stills. A lookup that fails without an answer (also
 // of one season) keeps the old text and puts the item in the failed list;
-// a title TMDB no longer knows is left alone. save is called with the
+// a title TMDB no longer knows is left alone. Then the names and overviews
+// of the collections are fetched again (one lookup each). save is called with the
 // resume point and the failed items (see Matcher.refetch). Its progress
 // is MetadataRefetchProgress. Returns how many movies and series it
 // fetched; ErrMetadataRefetchIncomplete when lookups failed.
 func (m *Matcher) RefetchMetadata(ctx context.Context, after int64, retry []int64, save func(after int64, failed []int64) error) (int, error) {
+	n, err := m.refetchTexts(ctx, after, retry, save)
+	if err != nil && !errors.Is(err, ErrMetadataRefetchIncomplete) {
+		return n, err
+	}
+	if cerr := m.refetchCollections(ctx); cerr != nil && (err == nil || !errors.Is(cerr, ErrMetadataRefetchIncomplete)) {
+		err = cerr
+	}
+	return n, err
+}
+
+// refetchTexts is RefetchMetadata's pass over the movies and series.
+func (m *Matcher) refetchTexts(ctx context.Context, after int64, retry []int64, save func(after int64, failed []int64) error) (int, error) {
 	return m.refetch(ctx, after, retry, save, &m.metadataProg, func(ctx context.Context, it unrated) (bool, error) {
 		err := m.refetchItem(ctx, it)
 		switch {

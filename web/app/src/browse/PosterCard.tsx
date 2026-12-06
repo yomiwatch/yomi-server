@@ -35,8 +35,9 @@ export function PosterCard(props: { item: Item }): JSX.Element {
   // Set after a change here: the page reloads its list, but a card on a later grid page keeps its item.
   const [changed, setChanged] = createSignal<boolean>();
   const watched = () => changed() ?? isWatched(props.item);
+  const [menuOpen, setMenuOpen] = createSignal(false);
   return (
-    <div class="tile">
+    <div class="tile" classList={{ "tile-menu-open": menuOpen() }}>
       <A class="poster" href={`/title/${props.item.id}`}>
         <span class="poster-image">
           <Show when={src()} fallback={<span class="poster-fallback">{displayTitle(props.item)}</span>}>
@@ -59,7 +60,7 @@ export function PosterCard(props: { item: Item }): JSX.Element {
           </Show>
         </span>
       </A>
-      <CardMenu item={props.item} title={displayTitle(props.item)} watched={watched()} onChanged={setChanged} />
+      <CardMenu item={props.item} title={displayTitle(props.item)} watched={watched()} onChanged={setChanged} onOpenChange={setMenuOpen} />
     </div>
   );
 }

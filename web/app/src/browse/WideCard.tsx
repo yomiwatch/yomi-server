@@ -12,8 +12,9 @@ import { isWatched, safeBackdropPath } from "./watched";
 /**
  * A "continue watching" card: backdrop, logo, progress; opens the player where it stopped. The
  * "⋯" menu marks it (un)watched. A next episode not started yet shows no still (hide spoilers).
+ * `fresh`: a new episode (the "New episodes" row), labelled new instead of with the time left.
  */
-export function WideCard(props: { item: Item }): JSX.Element {
+export function WideCard(props: { item: Item; fresh?: boolean }): JSX.Element {
   const session = useSession();
   const item = () => props.item;
   const backdrop = () => imageUrl(session.tv, safeBackdropPath(item(), session.profile()), 960);
@@ -22,7 +23,9 @@ export function WideCard(props: { item: Item }): JSX.Element {
   const isEpisode = () => item().kind === "episode";
   const line1 = () => (isEpisode() ? item().title || t("detail.episodeN", { n: item().episode ?? "" }) : item().title);
   const line2 = () =>
-    isEpisode()
+    props.fresh && isEpisode()
+      ? t("home.newEpisode", { season: item().season ?? "", episode: item().episode ?? "" })
+      : isEpisode()
       ? t("home.episodeLeft", {
           season: item().season ?? "",
           episode: item().episode ?? "",
@@ -32,8 +35,9 @@ export function WideCard(props: { item: Item }): JSX.Element {
   const name = () => (isEpisode() ? `${displayTitle(item())}, ${line1()}` : line1());
   const label = () => `${name()}, ${line2()}`;
   const [changed, setChanged] = createSignal<boolean>();
+  const [menuOpen, setMenuOpen] = createSignal(false);
   return (
-    <div class="tile">
+    <div class="tile" classList={{ "tile-menu-open": menuOpen() }}>
       <A class="wide" href={playHref(item(), resumeAt(item().progress))} aria-label={label()}>
         <span class="wide-image">
           <Show when={backdrop()}>{(s) => <img src={s()} alt="" loading="lazy" decoding="async" />}</Show>
@@ -54,7 +58,7 @@ export function WideCard(props: { item: Item }): JSX.Element {
           <span class="wide-line2">{line2()}</span>
         </span>
       </A>
-      <CardMenu item={item()} title={name()} watched={changed() ?? isWatched(item())} onChanged={setChanged} />
+      <CardMenu item={item()} title={name()} watched={changed() ?? isWatched(item())} onChanged={setChanged} onOpenChange={setMenuOpen} />
     </div>
   );
 }

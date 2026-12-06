@@ -176,6 +176,10 @@ func (m *Matcher) EnrichPending(ctx context.Context, force bool) (EnrichResult, 
 		}
 	}
 
+	if err := m.retryPendingCollections(ctx); err != nil {
+		return res, err
+	}
+
 	series, err := m.seriesWithPendingChildren(ctx, force)
 	if err != nil {
 		return res, err
@@ -291,15 +295,37 @@ func (m *Matcher) applyDetails(ctx context.Context, id int64, kind string, tmdbI
 	if err != nil {
 		return err
 	}
-	return m.save(ctx, id, meta{
+	// A collection that cannot be looked up now does not stop the match:
+	// the movie is matched without one and its lookup is retried later
+	// (retryPendingCollections, BackfillCollections).
+	var coll sql.NullInt64
+	collPending := false
+	if kind == "movie" {
+		var cerr error
+		if coll, cerr = m.ensureCollection(ctx, d.Collection); cerr != nil {
+			if !transient(ctx, cerr) {
+				return cerr
+			}
+			collPending = true
+			m.logger().Warn("looking up a movie's collection failed; retried later", "item", id, "err", cerr)
+		}
+	}
+	if err := m.save(ctx, id, meta{
 		title: d.Title, overview: d.Overview, year: d.Year, tmdbID: d.ID,
 		rating: rating, setRating: true,
+		collection: coll, setCollection: kind == "movie",
 		images: map[string]string{
 			"poster":   m.c.ImageURL(sizePoster, d.PosterPath),
 			"backdrop": m.c.ImageURL(sizeBackdrop, d.BackdropPath),
 			"logo":     m.c.ImageURL(sizeLogo, im.Logo(m.c.Language())),
 		},
-	})
+	}); err != nil {
+		return err
+	}
+	if kind == "movie" {
+		return m.setCollectionPending(ctx, id, collPending)
+	}
+	return nil
 }
 
 // seriesWithPendingChildren returns [itemID, tmdbID] of matched series
@@ -480,6 +506,9 @@ type meta struct {
 
 	rating    *int // TMDB age rating (nil = unknown); stored only with setRating
 	setRating bool // movies and series; seasons and episodes keep NULL (they inherit)
+
+	collection    sql.NullInt64 // collections.id (NULL = none); stored only with setCollection
+	setCollection bool          // movies
 }
 
 var imageColumns = map[string]bool{"poster": true, "backdrop": true, "logo": true, "still": true}
@@ -535,6 +564,10 @@ func (m *Matcher) save(ctx context.Context, id int64, md meta) error {
 	if md.setRating {
 		q += ", rating = ?"
 		args = append(args, nullRating(md.rating))
+	}
+	if md.setCollection {
+		q += ", collection_id = ?"
+		args = append(args, md.collection)
 	}
 	for _, col := range imageColumnList {
 		if g, ok := got[col]; ok {
