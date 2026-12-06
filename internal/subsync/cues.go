@@ -8,6 +8,9 @@ package subsync
 
 import (
 	"bufio"
+	"bytes"
+	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"regexp"
@@ -15,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -33,8 +37,15 @@ func Parse(r io.Reader, format string) ([]Cue, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := string(data)
-	if !utf8.ValidString(s) {
+	var s string
+	switch {
+	case bytes.HasPrefix(data, []byte{0xff, 0xfe}):
+		s = fromUTF16(data[2:], binary.LittleEndian)
+	case bytes.HasPrefix(data, []byte{0xfe, 0xff}):
+		s = fromUTF16(data[2:], binary.BigEndian)
+	case utf8.Valid(data):
+		s = string(data)
+	default:
 		s = fromCP1252(data)
 	}
 	s = strings.TrimPrefix(s, "\ufeff")
@@ -51,11 +62,31 @@ func Parse(r io.Reader, format string) ([]Cue, error) {
 	default:
 		return nil, fmt.Errorf("subsync: unknown subtitle format %q", format)
 	}
+	if len(cues) == 0 && strings.TrimSpace(s) != "" && !onlyHeader(s) {
+		return nil, ErrNoCues
+	}
 	sort.SliceStable(cues, func(i, j int) bool { return cues[i].Start < cues[j].Start })
 	return cues, nil
 }
 
-const tsPat = `(?:(\d+):)?(\d{1,2}):(\d{1,2})[,.](\d{1,3})`
+// ErrNoCues: the file has content but no cue could be read from it (wrong
+// format or a broken file).
+var ErrNoCues = errors.New("subsync: no cues found")
+
+// onlyHeader: an empty WebVTT file is just its header.
+func onlyHeader(s string) bool {
+	return strings.HasPrefix(s, "WEBVTT") && !strings.Contains(s, "-->")
+}
+
+func fromUTF16(b []byte, order binary.ByteOrder) string {
+	u := make([]uint16, len(b)/2)
+	for i := range u {
+		u[i] = order.Uint16(b[2*i:])
+	}
+	return string(utf16.Decode(u))
+}
+
+const tsPat = `(?:(\d+):)?(\d{1,2}):(\d{1,2})[,.](\d{1,9})`
 
 var timingRe = regexp.MustCompile(`^\s*` + tsPat + `\s*-->\s*` + tsPat)
 
@@ -63,8 +94,12 @@ func tsFrom(m []string) time.Duration {
 	h, _ := strconv.Atoi(m[0])
 	mi, _ := strconv.Atoi(m[1])
 	s, _ := strconv.Atoi(m[2])
-	f, _ := strconv.Atoi(m[3])
-	for n := len(m[3]); n < 3; n++ {
+	frac := m[3]
+	if len(frac) > 3 {
+		frac = frac[:3]
+	}
+	f, _ := strconv.Atoi(frac)
+	for n := len(frac); n < 3; n++ {
 		f *= 10
 	}
 	return time.Duration(h)*time.Hour + time.Duration(mi)*time.Minute +
@@ -89,6 +124,9 @@ func isDigits(s string) bool {
 // line (WebVTT ids). Blank lines inside text are dropped.
 func parseTimed(s string, vtt bool) []Cue {
 	lines := strings.Split(s, "\n")
+	if vtt {
+		lines = dropVTTBlocks(lines)
+	}
 	var cues []Cue
 	var cur *Cue
 	var text []string
@@ -148,6 +186,30 @@ func parseTimed(s string, vtt bool) []Cue {
 	return cues
 }
 
+// dropVTTBlocks removes NOTE, STYLE and REGION blocks: from such a word at
+// the start of a block up to the next blank line.
+func dropVTTBlocks(lines []string) []string {
+	out := lines[:0:0]
+	skipping := false
+	for i, l := range lines {
+		blankBefore := i == 0 || strings.TrimSpace(lines[i-1]) == ""
+		if blankBefore && !skipping {
+			f := strings.Fields(l)
+			if len(f) > 0 && (f[0] == "NOTE" || f[0] == "STYLE" || f[0] == "REGION") {
+				skipping = true
+			}
+		}
+		if skipping {
+			if strings.TrimSpace(l) == "" {
+				skipping = false
+			}
+			continue
+		}
+		out = append(out, l)
+	}
+	return out
+}
+
 var (
 	vttTagRe    = regexp.MustCompile(`</?([a-zA-Z]*)[^>]*>`)
 	vttEntities = strings.NewReplacer("&amp;", "&", "&lt;", "<", "&gt;", ">", "&nbsp;", " ", "&lrm;", "", "&rlm;", "")
@@ -173,6 +235,7 @@ func cleanVTT(l string) string {
 var (
 	assTimeRe     = regexp.MustCompile(`^(\d+):(\d{1,2}):(\d{1,2})[.,](\d{1,3})$`)
 	assOverrideRe = regexp.MustCompile(`\{[^}]*\}`)
+	assDrawRe     = regexp.MustCompile(`\\p(\d+)`)
 )
 
 func parseASS(s string) []Cue {
@@ -215,7 +278,7 @@ func parseASS(s string) []Cue {
 					c.Text = assText(parts[i])
 				}
 			}
-			if okS && okE {
+			if okS && okE && c.Text != "" {
 				cues = append(cues, c)
 			}
 		}
@@ -231,16 +294,36 @@ func assTime(s string) (time.Duration, bool) {
 	return tsFrom(m[1:5]), true
 }
 
+// assText converts override tags: italics become <i>, drawings ({\p1}…{\p0})
+// and all other tags go.
 func assText(s string) string {
-	s = assOverrideRe.ReplaceAllStringFunc(s, func(block string) string {
+	var sb strings.Builder
+	drawing := false
+	for {
+		loc := assOverrideRe.FindStringIndex(s)
+		text := s
+		if loc != nil {
+			text = s[:loc[0]]
+		}
+		if !drawing {
+			sb.WriteString(text)
+		}
+		if loc == nil {
+			break
+		}
+		block := s[loc[0]:loc[1]]
+		if m := assDrawRe.FindStringSubmatch(block); m != nil {
+			drawing = m[1] != "0"
+		}
 		switch {
 		case strings.Contains(block, `\i1`):
-			return "<i>"
+			sb.WriteString("<i>")
 		case strings.Contains(block, `\i0`):
-			return "</i>"
+			sb.WriteString("</i>")
 		}
-		return ""
-	})
+		s = s[loc[1]:]
+	}
+	s = sb.String()
 	s = strings.NewReplacer(`\N`, "\n", `\n`, "\n", `\h`, " ").Replace(s)
 	var keep []string
 	for _, l := range strings.Split(s, "\n") {
@@ -261,7 +344,8 @@ func WriteSRT(w io.Writer, cues []Cue) error {
 		var lines []string
 		for _, l := range strings.Split(strings.ReplaceAll(c.Text, "\r", ""), "\n") {
 			if strings.TrimSpace(l) != "" {
-				lines = append(lines, l)
+				// A timing arrow inside the text would start a new cue.
+				lines = append(lines, strings.ReplaceAll(l, "-->", "->"))
 			}
 		}
 		if len(lines) == 0 {

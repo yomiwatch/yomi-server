@@ -10,15 +10,21 @@ import (
 
 var (
 	// ErrNoMatch: the subtitle could not be aligned well enough (Score below
-	// MinScore). Align still returns its best attempt alongside.
+	// MinScore, or a part of the film below MinWindowScore). Align still
+	// returns its best attempt alongside.
 	ErrNoMatch = errors.New("subsync: subtitle does not match the reference")
-	// ErrTooFewCues: the reference or the subtitle has too few cues to align;
-	// treat the subtitle as unchecked rather than wrong.
-	ErrTooFewCues = errors.New("subsync: too few cues to align")
+	// ErrReferenceTooSparse: the reference has too few cues (fewer than 30, or
+	// fewer than 0.3× the subtitle's, like a forced track) to check against.
+	// Treat the subtitle as unchecked rather than wrong.
+	ErrReferenceTooSparse = errors.New("subsync: reference has too few cues")
+	// ErrSubtitleTooSparse: the subtitle has too few cues (fewer than 30, or
+	// fewer than 0.3× the reference's) for a reliable check: a match by
+	// chance would be likely. Treat it as unchecked.
+	ErrSubtitleTooSparse = errors.New("subsync: subtitle has too few cues")
 )
 
 // Segment: from subtitle time From (after the ratio is applied) on, Offset is
-// added. The first segment starts at 0.
+// added. The first segment has From 0 and also covers negative times.
 type Segment struct {
 	From   time.Duration
 	Offset time.Duration
@@ -27,32 +33,52 @@ type Segment struct {
 // Result is a correction: a cue at subtitle time t belongs at
 // Ratio·t + Offset of the last segment whose From ≤ Ratio·t. Cues holds the
 // corrected cues (sorted, without the Dropped ones: lines of a scene this
-// video does not have, or that would end before 0).
+// video does not have, lines placed before 0 or well past the reference's
+// last cue, and malformed cues).
+//
+// Score is chance-corrected: 0 is what the same subtitle scores when placed
+// at an arbitrary wrong offset (±20–120 s) against this reference, 1 is every
+// cue landing on a reference cue with both its start and end. WorstWindow is
+// the same measure over the worst stretch of about a tenth of the cues, so a
+// subtitle that is right for half the film only is caught.
 type Result struct {
-	Ratio    float64
-	Segments []Segment
-	Score    float64
-	Dropped  int
-	Cues     []Cue
+	Ratio       float64
+	Segments    []Segment
+	Score       float64
+	WorstWindow float64
+	Dropped     int
+	Cues        []Cue
 }
 
-// Options tune Align; zero fields take the DefaultOptions values.
+// IsIdentity reports whether the correction changes nothing that matters:
+// ratio 1, one segment with |offset| ≤ tol and no cue dropped. The original
+// file can then be served as is.
+func (r Result) IsIdentity(tol time.Duration) bool {
+	return r.Ratio == 1 && len(r.Segments) == 1 && r.Segments[0].Offset.Abs() <= tol && r.Dropped == 0
+}
+
+// Options tune Align. A zero field means "use the DefaultOptions value", so
+// a threshold of exactly 0 cannot be asked for (use a tiny positive value).
 type Options struct {
-	MinScore     float64 // accept at or above this Score (0–1)
-	MaxSegments  int     // at most this many segments (jumps + 1)
-	SplitPenalty float64 // cost of a jump, in "badly placed cues"
+	MinScore       float64 // accept at or above this Score
+	MinWindowScore float64 // and with WorstWindow at or above this
+	MaxSegments    int     // at most this many segments (jumps + 1)
+	SplitPenalty   float64 // cost of a jump, in "badly placed cues"
 }
 
-// DefaultOptions are first guesses, to be tuned on real subtitle pairs with
-// tools/subsync-tune.
+// DefaultOptions are first guesses from synthetic material, to be tuned on
+// real subtitle pairs with tools/subsync-tune.
 func DefaultOptions() Options {
-	return Options{MinScore: 0.5, MaxSegments: 4, SplitPenalty: 6}
+	return Options{MinScore: 0.25, MinWindowScore: 0.15, MaxSegments: 4, SplitPenalty: 6}
 }
 
 func (o Options) withDefaults() Options {
 	d := DefaultOptions()
 	if o.MinScore <= 0 {
 		o.MinScore = d.MinScore
+	}
+	if o.MinWindowScore <= 0 {
+		o.MinWindowScore = d.MinWindowScore
 	}
 	if o.MaxSegments <= 0 {
 		o.MaxSegments = d.MaxSegments
@@ -70,21 +96,26 @@ const ntsc = 24000.0 / 1001
 var ratios = []float64{1, 25 / ntsc, ntsc / 25, 24 / ntsc, ntsc / 24, 25.0 / 24, 24.0 / 25}
 
 const (
-	minCues       = 10
-	binSize       = 0.5   // s, raster of the coarse offset search
-	maxOffset     = 120.0 // s, global offset search range (± around 0)
-	windowLen     = 120.0 // s, local offset windows
-	windowStep    = 60.0
-	minWindowCues = 6
-	minQuality    = 0.45 // share of a window's speech overlapping the reference
-	clusterTol    = 0.3  // s, local offsets this close are one candidate
-	maxCands      = 16
-	maxSlope      = 0.003 // residual drift after the ratio, relative
-	dropCost      = 0.55  // per cue in a dropped (cut) scene
-	dropPenalty   = 1.0   // for starting a dropped scene
-	minAnchors    = 8     // well-placed cues a segment needs to exist
-	anchorTol     = 0.5   // s, a boundary this close is an anchor
-	snapTol       = 0.04  // s, snap the ratio to a known one if it moves the end less
+	minCues         = 30          // fewer cues: a chance match is too likely
+	minCueShare     = 0.3         // each side needs this share of the other's cues
+	maxCueLen       = 60.0        // s, longer cues are malformed and ignored
+	maxTime         = 12 * 3600.0 // s, cues starting later are malformed
+	minSignificance = 4.0         // Score·√cues must reach this: few cues need a higher score
+	endMargin       = 30.0        // s, cues placed later than this after the reference's last cue are dropped
+	binSize         = 0.5         // s, raster of the coarse offset search
+	maxOffset       = 120.0       // s, global offset search range (± around 0)
+	windowLen       = 120.0       // s, local offset windows
+	windowStep      = 60.0
+	minWindowCues   = 6
+	minQuality      = 0.45 // share of a window's speech overlapping the reference
+	clusterTol      = 0.3  // s, local offsets this close are one candidate
+	maxCands        = 16
+	maxSlope        = 0.003 // residual drift after the ratio, relative
+	dropCost        = 0.55  // per cue in a dropped (cut) scene
+	dropPenalty     = 1.0   // for starting a dropped scene
+	minAnchors      = 8     // well-placed cues a segment needs to exist
+	anchorTol       = 0.5   // s, a boundary this close is an anchor
+	snapTol         = 0.25  // s, snap the ratio to a known one if it moves the end less
 )
 
 // iv is an interval in seconds.
@@ -151,6 +182,9 @@ func newRefIndex(ref []Cue) *refIndex {
 	sorted := slices.Clone(ref)
 	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].Start < sorted[j].Start })
 	for _, c := range sorted {
+		if !sane(c) {
+			continue
+		}
 		s, e := secs(c.Start), secs(c.End)
 		e = math.Max(e, s)
 		rx.cues = append(rx.cues, iv{s, e})
@@ -268,8 +302,10 @@ type window struct{ x, off, q float64 }
 
 // Align corrects sub against ref, the reference subtitle of the same video
 // (media time, correct by definition, usually another language). It returns
-// ErrTooFewCues when either has fewer than 10 cues and ErrNoMatch (with the
-// best attempt) when the Score is below MinScore.
+// ErrReferenceTooSparse or ErrSubtitleTooSparse when a side has too few
+// cues to tell a match from chance, and ErrNoMatch (with the best attempt)
+// when Score is below MinScore, WorstWindow below MinWindowScore, or Score
+// not significant for the number of cues (Score·√cues < 4).
 func Align(ref, sub []Cue, o Options) (Result, error) {
 	res, _, err := align(ref, sub, o)
 	return res, err
@@ -278,20 +314,21 @@ func Align(ref, sub []Cue, o Options) (Result, error) {
 // align also reports per input cue whether it was kept.
 func align(ref, subIn []Cue, o Options) (Result, []bool, error) {
 	o = o.withDefaults()
-	if len(ref) < minCues || len(subIn) < minCues {
-		return Result{}, nil, ErrTooFewCues
-	}
 	rx := newRefIndex(ref)
-	if len(rx.union) == 0 {
-		return Result{}, nil, ErrTooFewCues
-	}
-
-	order := make([]int, len(subIn))
-	for i := range order {
-		order[i] = i
+	var order []int // usable subtitle cues, by start
+	for i, c := range subIn {
+		if sane(c) {
+			order = append(order, i)
+		}
 	}
 	sort.SliceStable(order, func(a, b int) bool { return subIn[order[a]].Start < subIn[order[b]].Start })
 	n := len(order)
+	switch {
+	case len(rx.cues) < minCues || float64(len(rx.cues)) < minCueShare*float64(n):
+		return Result{}, nil, ErrReferenceTooSparse
+	case n < minCues || float64(n) < minCueShare*float64(len(rx.cues)):
+		return Result{}, nil, ErrSubtitleTooSparse
+	}
 	ts := make([]iv, n) // subtitle times, seconds
 	sig := make([]signals, n)
 	for k, i := range order {
@@ -418,9 +455,10 @@ func align(ref, subIn []Cue, o Options) (Result, []bool, error) {
 	}
 
 	// 5. Apply and score.
-	res := Result{Ratio: ratio}
+	res := Result{Ratio: ratio, Dropped: len(subIn) - n}
 	keep := make([]bool, n)
-	var placed []iv
+	placed := make([]iv, n)
+	lastRef := rx.ends[len(rx.ends)-1]
 	for i := range ts {
 		g := seg[i]
 		if g < 0 {
@@ -435,32 +473,42 @@ func align(ref, subIn []Cue, o Options) (Result, []bool, error) {
 			res.Segments = append(res.Segments, Segment{From: from, Offset: dur(bs[g])})
 		}
 		s, e := ratio*ts[i].s+bs[g], ratio*ts[i].e+bs[g]
-		if e <= 0 {
+		if e <= 0 || s > lastRef+endMargin {
 			res.Dropped++
 			continue
 		}
 		keep[i] = true
-		placed = append(placed, iv{s, e})
+		placed[i] = iv{s, e}
 		res.Cues = append(res.Cues, Cue{Start: max(dur(s), 0), End: dur(e), Text: subIn[order[i]].Text})
 	}
 	sort.SliceStable(res.Cues, func(i, j int) bool { return res.Cues[i].Start < res.Cues[j].Start })
-	res.Score = rx.score(placed, n)
+	res.Score, res.WorstWindow = rx.score(placed, keep, len(subIn)-n)
 
-	keepIn := make([]bool, n)
+	keepIn := make([]bool, len(subIn))
 	for k, i := range order {
 		keepIn[i] = keep[k]
 	}
-	if res.Score < o.MinScore {
+	if res.Score < o.MinScore || res.WorstWindow < o.MinWindowScore || res.Score*math.Sqrt(float64(n)) < minSignificance {
 		return res, keepIn, ErrNoMatch
 	}
 	return res, keepIn, nil
+}
+
+// sane rejects malformed cues (hours long, or starting days in), which would
+// otherwise blow up the search rasters.
+func sane(c Cue) bool {
+	s, e := secs(c.Start), secs(c.End)
+	return s >= -maxOffset && s < maxTime && e-s <= maxCueLen
 }
 
 // mapTime applies the correction to one subtitle time.
 func (r Result) mapTime(t time.Duration) time.Duration {
 	x := dur(r.Ratio * secs(t))
 	var off time.Duration
-	for _, s := range r.Segments {
+	if len(r.Segments) > 0 {
+		off = r.Segments[0].Offset // also before 0
+	}
+	for _, s := range r.Segments[min(1, len(r.Segments)):] {
 		if s.From <= x {
 			off = s.Offset
 		}

@@ -102,21 +102,81 @@ func ramp(d, lo, hi float64) float64 {
 	return math.Min(1, math.Max(0, (d-lo)/(hi-lo)))
 }
 
-// score is the share of subtitle cues that land on a reference cue after
-// correction, each weighted by how close its nearest start or end is to a
-// reference boundary. Dropped cues count as misses.
-func (rx *refIndex) score(cs []iv, total int) float64 {
-	if total == 0 {
+// Shifts for the chance baseline: where the subtitle would score if it were
+// placed this far off. Spread so no single rhythm in the film dominates.
+var nullShifts = []float64{-120, -103, -87, -70, -53, -37, -20, 20, 37, 53, 70, 87, 103, 120}
+
+const (
+	hitLo = 0.2 // s, boundary errors up to this count fully
+	hitHi = 1.0 // s, from this on not at all
+)
+
+// hit is how well a cue placed at [s, e] lands on the reference, 0–1: it
+// must overlap a reference cue; its start and its end each count half, by
+// the distance to the nearest reference start and end.
+func (rx *refIndex) hit(s, e float64) float64 {
+	if !rx.overlaps(s, e) {
 		return 0
 	}
-	sum := 0.0
-	for _, c := range cs {
-		if !rx.overlaps(c.s, c.e) {
+	_, ds := rx.nearestStart(s)
+	de := math.Abs(rx.nearestEnd(e))
+	return 0.5*(1-ramp(ds, hitLo, hitHi)) + 0.5*(1-ramp(de, hitLo, hitHi))
+}
+
+// score returns the chance-corrected score of the placed cues (keep false =
+// dropped, a miss) plus dropped cues not in the lists, and the worst score
+// over windows of about a tenth of the cues. Chance-corrected means
+// (S − N)/(1 − N), with S the mean hit and N the mean hit of the same cues
+// shifted by the nullShifts.
+func (rx *refIndex) score(placed []iv, keep []bool, extra int) (float64, float64) {
+	n := len(placed)
+	hit, null := make([]float64, n), make([]float64, n)
+	sumNull, kept := 0.0, 0
+	for i, c := range placed {
+		if !keep[i] {
 			continue
 		}
-		_, ds := rx.nearestStart(c.s)
-		de := math.Abs(rx.nearestEnd(c.e))
-		sum += 1 - ramp(math.Min(ds, de), 0.15, 0.75)
+		hit[i] = rx.hit(c.s, c.e)
+		for _, d := range nullShifts {
+			null[i] += rx.hit(c.s+d, c.e+d)
+		}
+		null[i] /= float64(len(nullShifts))
+		sumNull += null[i]
+		kept++
 	}
-	return sum / float64(total)
+	if kept == 0 {
+		return 0, 0
+	}
+	meanNull := sumNull / float64(kept)
+	for i := range null {
+		if !keep[i] {
+			null[i] = meanNull
+		}
+	}
+	kappa := func(lo, hi, extra int) float64 {
+		var sh, sn float64
+		for i := lo; i < hi; i++ {
+			sh += hit[i]
+			sn += null[i]
+		}
+		cnt := float64(hi - lo + extra)
+		sn += float64(extra) * meanNull
+		S, N := sh/cnt, sn/cnt
+		if N >= 1 {
+			return 0
+		}
+		return (S - N) / (1 - N)
+	}
+	score := kappa(0, n, extra)
+	w := min(max(minCues, n/10), n)
+	step := max(1, w/2)
+	worst := math.Inf(1)
+	for lo := 0; ; lo += step {
+		lo = min(lo, n-w)
+		worst = math.Min(worst, kappa(lo, lo+w, 0))
+		if lo+w >= n {
+			break
+		}
+	}
+	return score, worst
 }
