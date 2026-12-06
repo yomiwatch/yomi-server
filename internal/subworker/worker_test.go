@@ -1026,3 +1026,23 @@ func TestRejectWithoutKey(t *testing.T) {
 		t.Errorf("unknown: %v", err)
 	}
 }
+
+// The remaining quota is shown until OpenSubtitles' reset time has
+// passed; then it is unknown again.
+func TestRemainingQuotaExpiresAtTheReset(t *testing.T) {
+	e := newEnv(t)
+	e.w.noteQuota(e.ctx, opensubtitles.Quota{Remaining: 0, ResetAt: e.now.Add(time.Hour)}, true)
+	if st, _ := e.w.Status(e.ctx); st.Remaining == nil || *st.Remaining != 0 {
+		t.Fatalf("%+v", st)
+	}
+	// A login test (no reset time in its answer) keeps the known reset.
+	e.set("opensubtitles_username", "anna")
+	e.client.remaining = 4
+	if _, err := e.w.Test(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	e.now = e.now.Add(2 * time.Hour)
+	if st, _ := e.w.Status(e.ctx); st.Remaining != nil || st.DownloadedToday != 1 {
+		t.Fatalf("after the reset: %+v", st)
+	}
+}

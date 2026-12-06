@@ -263,14 +263,16 @@ func (w *Worker) runAndRecord(ctx context.Context, scope []int64) (Stats, error)
 
 // --- quota ---
 
-// quotaKey keeps today's download count and the last known remaining
-// quota: {"day": "2026-12-06", "downloaded": 3, "remaining": 17}.
+// quotaKey keeps today's download count, the last known remaining quota
+// and when OpenSubtitles resets it (Unix seconds, 0: unknown):
+// {"day": "2026-12-06", "downloaded": 3, "remaining": 17, "resetAt": 1796601600}.
 const quotaKey = "subtitle_quota_state"
 
 type quotaState struct {
 	Day        string `json:"day"`
 	Downloaded int    `json:"downloaded"`
 	Remaining  *int   `json:"remaining"`
+	ResetAt    int64  `json:"resetAt,omitempty"`
 }
 
 func (w *Worker) quota(ctx context.Context) quotaState {
@@ -280,13 +282,18 @@ func (w *Worker) quota(ctx context.Context) quotaState {
 	}
 	// OpenSubtitles counts downloads per UTC day.
 	if today := w.now().UTC().Format(time.DateOnly); st.Day != today {
-		st = quotaState{Day: today, Remaining: st.Remaining}
+		st = quotaState{Day: today, Remaining: st.Remaining, ResetAt: st.ResetAt}
+	}
+	// Past the reset the remaining count is stale: unknown until the next
+	// answer.
+	if st.ResetAt != 0 && w.now().Unix() >= st.ResetAt {
+		st.Remaining, st.ResetAt = nil, 0
 	}
 	return st
 }
 
-// noteQuota records what a download response said; counted: a file was
-// downloaded.
+// noteQuota records what OpenSubtitles said about the quota; counted: a
+// file was downloaded. A reset time is kept until a newer one comes.
 func (w *Worker) noteQuota(ctx context.Context, q opensubtitles.Quota, counted bool) {
 	st := w.quota(ctx)
 	if counted {
@@ -294,6 +301,9 @@ func (w *Worker) noteQuota(ctx context.Context, q opensubtitles.Quota, counted b
 	}
 	rem := max(q.Remaining, 0)
 	st.Remaining = &rem
+	if !q.ResetAt.IsZero() {
+		st.ResetAt = q.ResetAt.Unix()
+	}
 	w.saveQuota(ctx, st)
 }
 
@@ -327,10 +337,8 @@ func (w *Worker) Test(ctx context.Context) (subsettings.Quota, error) {
 	if err != nil {
 		return subsettings.Quota{}, &subsettings.UpstreamError{Err: err}
 	}
-	st := w.quota(ctx)
+	w.noteQuota(ctx, q, false)
 	rem := max(q.Remaining, 0)
-	st.Remaining = &rem
-	w.saveQuota(ctx, st)
 	return subsettings.Quota{Remaining: &rem}, nil
 }
 
