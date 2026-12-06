@@ -404,6 +404,7 @@ func New(cfg Config) *API {
 	a.initSetupToken(context.Background())
 	a.ratingRefetch = newRatingRefetch(a)
 	a.metadataRefetch = newMetadataRefetch(a)
+	a.catalog.MetadataLanguage = a.metadataLanguage
 	return a
 }
 

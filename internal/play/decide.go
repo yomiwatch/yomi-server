@@ -33,6 +33,9 @@ type Request struct {
 	HWVideo                   bool // hardware encoder for H.264 available
 	HWHEVC                    bool // that hardware can also encode HEVC
 	MaxKbps                   int  // 0 = no limit (home); else video + audio budget in kbit/s
+	// ExternalSubtitles are the indices of the external text tracks (sidecar
+	// or downloaded files) on offer; they are not tracks of the file.
+	ExternalSubtitles []int
 }
 
 // Warning codes in Decision.Warnings. They are stable: the TV app
@@ -165,6 +168,8 @@ func Decide(info probe.Info, caps Capabilities, req Request, failures []string) 
 	if req.SubtitleIndex >= 0 {
 		i := slices.IndexFunc(info.Subtitles, func(s probe.Subtitle) bool { return s.Index == req.SubtitleIndex })
 		switch {
+		case i < 0 && slices.Contains(req.ExternalSubtitles, req.SubtitleIndex):
+			d.Subtitle, d.SubtitleIndex = "vtt", req.SubtitleIndex
 		case i < 0:
 			d.Warnings = append(d.Warnings, Warning{Code: WarnSubtitleTrackMissing,
 				Message: fmt.Sprintf("subtitle track %d does not exist, playing without subtitles", req.SubtitleIndex)})

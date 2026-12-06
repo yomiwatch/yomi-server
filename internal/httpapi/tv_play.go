@@ -187,6 +187,14 @@ func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 	}
 
 	req := play.Request{AudioIndex: -1, SubtitleIndex: -1}
+	external, err := a.externalTracks(ctx, file)
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	for _, x := range external {
+		req.ExternalSubtitles = append(req.ExternalSubtitles, x.Track.Index)
+	}
 	if body.AudioIndex != nil {
 		req.AudioIndex = *body.AudioIndex
 	}
@@ -335,7 +343,8 @@ func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if d.Subtitle == "vtt" {
-		a.startSubtitle(file.ID, d.SubtitleIndex, file.Path)
+		src, idx, _ := subtitleSource(file, external, d.SubtitleIndex)
+		a.startSubtitle(file.ID, d.SubtitleIndex, src, idx)
 	}
 
 	base := "/api/v1/stream/" + rec.key + "/" + rec.sessionID + "/"
@@ -346,6 +355,10 @@ func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 		}
 		subs = append(subs, subtitleJSON{Index: st.Index, Language: st.Language, Title: st.Title,
 			URL: fmt.Sprintf("%ssubtitles/%d.vtt", base, st.Index)})
+	}
+	for _, x := range external {
+		subs = append(subs, subtitleJSON{Index: x.Track.Index, Language: x.Track.Language, Title: x.Track.Title,
+			URL: fmt.Sprintf("%ssubtitles/%d.vtt", base, x.Track.Index)})
 	}
 	warnings := d.Warnings
 	if warnings == nil {
