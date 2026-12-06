@@ -507,6 +507,8 @@
   "profileDialog.maxAgeHint": "Titels boven deze leeftijd, en titels zonder keuring, ziet dit profiel niet.",
   "profileDialog.maxAgeHintSystem": "Volgt de keuringen van {system} ({country}). Titels boven deze leeftijd, en titels zonder keuring, ziet dit profiel niet.",
   "profileDialog.color": "Kleur",
+  "profileDialog.hideSpoilers": "Spoilers verbergen",
+  "profileDialog.hideSpoilersHint": "Afleveringen die je nog niet zag tonen geen beeld en beschrijving",
   "profileDialog.pin": "Pincode",
   "profileDialog.pinHint": "Vraagt om 4 cijfers bij het kiezen van dit profiel op de tv.",
   "profileDialog.pinSet": "Pincode is ingesteld",
