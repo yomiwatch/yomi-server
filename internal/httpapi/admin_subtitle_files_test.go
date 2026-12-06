@@ -221,6 +221,37 @@ func TestBackfillProbeColumns(t *testing.T) {
 	}
 }
 
+// The backfill never overwrites what the scanner wrote meanwhile: a file
+// read as NULL but filled in between keeps the scanner's value.
+func TestBackfillKeepsAConcurrentScannerValue(t *testing.T) {
+	e := newEnv(t)
+	_, f1 := e.movie("A", probeWithSubs(t, "eng"), "")
+	_, f2 := e.movie("B", probeWithSubs(t, "eng"), "")
+	e.mustExec(`UPDATE files SET sub_langs = NULL, video_width = NULL`)
+	// The scanner fills B while the backfill writes A (after it read both).
+	e.mustExec(`CREATE TEMP TRIGGER scanner AFTER UPDATE OF sub_langs ON files WHEN NEW.id = ` + itoa(f1) + `
+		BEGIN UPDATE files SET sub_langs = ',xx,' WHERE id = ` + itoa(f2) + `; END`)
+	if err := subs.BackfillProbeColumns(context.Background(), e.db); err != nil {
+		t.Fatal(err)
+	}
+	var langs string
+	if err := e.db.QueryRow(`SELECT sub_langs FROM files WHERE id = ?`, f2).Scan(&langs); err != nil || langs != ",xx," {
+		t.Fatalf("sub_langs %q %v", langs, err)
+	}
+}
+
+// A file whose probe has not been read yet (sub_langs NULL) is not counted
+// as one without subtitles.
+func TestNoSubsSkipsUnreadFiles(t *testing.T) {
+	e := newEnv(t)
+	e.subsOn()
+	e.movie("Unread", probeH264, "")
+	e.mustExec(`UPDATE files SET sub_langs = NULL`)
+	if r := e.browse("kind=movie"); r.Counts.NoSubs != 0 {
+		t.Fatalf("noSubs = %d", r.Counts.NoSubs)
+	}
+}
+
 // countingDB opens path through a driver that counts the queries.
 func countingDB(t *testing.T, path string, n *atomic.Int64) *sql.DB {
 	t.Helper()

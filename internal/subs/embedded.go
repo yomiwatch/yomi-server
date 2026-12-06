@@ -47,10 +47,12 @@ func ProbeColumns(probeJSON string) (subLangs string, width int) {
 }
 
 // BackfillProbeColumns fills sub_langs and video_width of the files that
-// have none yet (upgrade task "file_sub_langs").
+// have none yet (upgrade task "file_sub_langs"), in id order. A file the
+// scanner filled in meanwhile keeps the scanner's values.
 func BackfillProbeColumns(ctx context.Context, db *sql.DB) error {
+	var last int64
 	for {
-		rows, err := db.QueryContext(ctx, `SELECT id, probe_json FROM files WHERE sub_langs IS NULL LIMIT 500`)
+		rows, err := db.QueryContext(ctx, `SELECT id, probe_json FROM files WHERE sub_langs IS NULL AND id > ? ORDER BY id LIMIT 500`, last)
 		if err != nil {
 			return err
 		}
@@ -69,6 +71,7 @@ func BackfillProbeColumns(ctx context.Context, db *sql.DB) error {
 			}
 			r.langs, r.w = ProbeColumns(pj)
 			batch = append(batch, r)
+			last = r.id
 		}
 		err = rows.Err()
 		rows.Close()
@@ -83,7 +86,7 @@ func BackfillProbeColumns(ctx context.Context, db *sql.DB) error {
 			return err
 		}
 		for _, r := range batch {
-			if _, err := tx.ExecContext(ctx, `UPDATE files SET sub_langs = ?, video_width = ? WHERE id = ?`, r.langs, r.w, r.id); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE files SET sub_langs = ?, video_width = ? WHERE id = ? AND sub_langs IS NULL`, r.langs, r.w, r.id); err != nil {
 				tx.Rollback()
 				return err
 			}

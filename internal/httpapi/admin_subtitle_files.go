@@ -199,8 +199,9 @@ func playedFile(col string) string {
 
 // subtitleNone is true for a playable file pf without a good subtitle in a
 // language: no embedded text track and no file that is not forced, out of
-// sync or rejected. Placeholders: the LIKE pattern, then the language.
-const subtitleNone = `pf.problem = '' AND COALESCE(pf.sub_langs, '') NOT LIKE ? AND NOT EXISTS (
+// sync or rejected. A file whose probe is not read yet (sub_langs NULL) is
+// left out. Placeholders: the LIKE pattern, then the language.
+const subtitleNone = `pf.problem = '' AND pf.sub_langs IS NOT NULL AND pf.sub_langs NOT LIKE ? AND NOT EXISTS (
 	SELECT 1 FROM subtitles s WHERE s.file_id = pf.id AND s.language = ? AND s.forced = 0
 		AND s.status NOT IN ('out_of_sync', 'rejected'))`
 
