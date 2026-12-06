@@ -470,9 +470,12 @@
   }
 }
 
-.pl-next:hover {
-  background: rgba(255, 255, 255, 0.22);
-}
-.pl-tracks:hover {
-  background: rgba(255, 255, 255, 0.08);
+/* Hover only where there is a real pointer: no sticky hover after a tap. */
+@media (hover: hover) {
+  .pl-next:hover {
+    background: rgba(255, 255, 255, 0.22);
+  }
+  .pl-tracks:hover {
+    background: rgba(255, 255, 255, 0.08);
+  }
 }
