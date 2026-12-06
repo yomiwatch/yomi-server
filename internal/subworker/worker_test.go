@@ -1289,3 +1289,90 @@ func TestMissedRunIsCaughtUp(t *testing.T) {
 		t.Error("missed run not caught up after a long break")
 	}
 }
+
+// A Reject while a download of a replaced video is aligned again: it stays
+// rejected (no record, no file), also when the check would correct it.
+func TestRejectDuringADownloadRecheckWins(t *testing.T) {
+	e := newEnv(t)
+	_, f, d := e.downloaded("Dune")
+	e.replaceVideo(f)
+	e.syncer.override = func(sub []cue) (outcome, bool) {
+		out := make([]cue, len(sub))
+		for i, c := range sub {
+			out[i] = cue{Start: c.Start + time.Second, End: c.End + time.Second, Text: c.Text}
+		}
+		return outcome{kind: corrected, cues: out, score: 0.8, correction: `{"ratio":1,"offsetMs":1000}`}, true
+	}
+	e.syncer.onSync = func() {
+		if err := e.w.Reject(e.ctx, d.ID); err != nil {
+			t.Error(err)
+		}
+	}
+	e.client.byHash["h:Dune.mkv"] = nil // nothing else to fetch
+	e.run()
+	if l := e.subsOf(f); slices.ContainsFunc(l, func(s subs.Subtitle) bool { return s.Kind == "download" }) {
+		t.Errorf("rejected download back: %+v", l)
+	}
+	if _, err := os.Stat(d.Path); !os.IsNotExist(err) {
+		t.Error("rejected download's file is there")
+	}
+}
+
+// A corrected re-check rewrites the download in place: same record.
+func TestDownloadRecheckCorrectsInPlace(t *testing.T) {
+	e := newEnv(t)
+	_, f, d := e.downloaded("Dune")
+	e.replaceVideo(f)
+	e.syncer.override = func(sub []cue) (outcome, bool) {
+		out := make([]cue, len(sub))
+		for i, c := range sub {
+			out[i] = cue{Start: c.Start + time.Second, End: c.End + time.Second, Text: c.Text}
+		}
+		return outcome{kind: corrected, cues: out, score: 0.8, correction: `{"ratio":1,"offsetMs":1000}`}, true
+	}
+	e.run()
+	n := one(t, e.subsOf(f), "download")
+	b, _ := os.ReadFile(n.Path)
+	if n.ID != d.ID || n.Status != "in_sync" || n.CheckedMtime == 0 || !strings.Contains(string(b), "00:00:01,000 --> 00:00:01,500") {
+		t.Errorf("record %+v file %q", n, b)
+	}
+	if l, _ := e.w.ownedBy(e.ctx, `id = ?`, n.ID); len(l) != 1 || !ours(l[0].path, l[0].fp) {
+		t.Error("fingerprint not refreshed")
+	}
+}
+
+// Shutdown while the reference is read right after a paid download: the
+// download is kept, unchecked.
+func TestShutdownDuringTheReferenceKeepsTheDownload(t *testing.T) {
+	e := newEnv(t)
+	_, f, _ := e.movie("Dune", 1, probeRef, 1)
+	e.client.byHash["h:Dune.mkv"] = []opensubtitles.Candidate{cand(1, "nl")}
+	e.client.files[1] = srt("SYNC", 30)
+	ctx, cancel := context.WithCancel(e.ctx)
+	defer cancel()
+	e.w.cfg.Extract = func(ctx context.Context, fileID int64, path string, index int) ([]byte, error) {
+		cancel()
+		return nil, ctx.Err()
+	}
+	e.w.runAndRecord(ctx, nil)
+	if d := one(t, e.subsOf(f), "download"); d.Status != "unchecked" || d.CheckedMtime != 0 {
+		t.Errorf("stored %+v", d)
+	}
+}
+
+// A login test (no reset time) right after a start does not keep its count
+// forever: it expires at the next UTC midnight.
+func TestTestQuotaWithoutResetExpires(t *testing.T) {
+	e := newEnv(t)
+	e.set("opensubtitles_username", "anna")
+	if _, err := e.w.Test(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := e.w.Status(e.ctx); st.Remaining == nil {
+		t.Fatal("no remaining")
+	}
+	e.now = e.now.Add(24 * time.Hour)
+	if st, _ := e.w.Status(e.ctx); st.Remaining != nil {
+		t.Errorf("remaining kept: %v", *st.Remaining)
+	}
+}

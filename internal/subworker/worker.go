@@ -339,7 +339,8 @@ func (w *Worker) quota(ctx context.Context) quotaState {
 }
 
 // noteQuota records what OpenSubtitles said about the quota; counted: a
-// file was downloaded. A reset time is kept until a newer one comes.
+// file was downloaded. A reset time is kept until a newer one comes;
+// without any, the count expires at the next UTC midnight.
 func (w *Worker) noteQuota(ctx context.Context, q opensubtitles.Quota, counted bool) {
 	st := w.quota(ctx)
 	if counted {
@@ -347,8 +348,14 @@ func (w *Worker) noteQuota(ctx context.Context, q opensubtitles.Quota, counted b
 	}
 	rem := max(q.Remaining, 0)
 	st.Remaining = &rem
-	if !q.ResetAt.IsZero() {
+	switch {
+	case !q.ResetAt.IsZero():
 		st.ResetAt = q.ResetAt.Unix()
+	case st.ResetAt == 0:
+		// No reset time known (a login test): the count is good until the
+		// next UTC midnight at most, the day OpenSubtitles counts by.
+		y, m, d := w.now().UTC().Date()
+		st.ResetAt = time.Date(y, m, d+1, 0, 0, 0, 0, time.UTC).Unix()
 	}
 	w.saveQuota(ctx, st)
 }

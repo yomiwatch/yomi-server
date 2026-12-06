@@ -2,6 +2,8 @@ package subworker
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -158,16 +160,7 @@ func (w *Worker) applyDownloadCheck(ctx context.Context, r *runState, t target, 
 	now := w.now().Unix()
 	switch o.kind {
 	case corrected:
-		rec := record{kind: "download", language: s.Language, status: "in_sync", correction: o.correction,
-			score: &o.score, checked: now}
-		if s.OpenSubtitlesFileID != nil {
-			rec.osFileID = *s.OpenSubtitlesFileID
-		}
-		if err := w.deleteOwn(ctx, s.ID); err != nil {
-			return err
-		}
-		_, err := w.storeDownload(ctx, t, rec, srtBytes(o.cues))
-		return err
+		return w.rewriteDownload(ctx, s.ID, srtBytes(o.cues), o.correction, o.score, now)
 	case noMatch:
 		k := jobKey{t.file.ID, s.Language}
 		j := r.jobs[k]
@@ -225,4 +218,43 @@ func (w *Worker) applyCheck(ctx context.Context, t target, s subs.Subtitle, o ou
 		return w.deleteOwn(ctx, copyID)
 	}
 	return nil
+}
+
+// rewriteDownload replaces the file of download id in place with its
+// corrected version and records that, all in one transaction on the
+// writer: only while the row still exists, is unchecked and its file is
+// still Yomi's unchanged one. A Reject meanwhile (it runs on the same
+// writer) wins: the new file is dropped. Otherwise the row keeps its id.
+func (w *Worker) rewriteDownload(ctx context.Context, id int64, data []byte, correction string, score float64, now int64) error {
+	var path, fp, status string
+	if err := w.db.QueryRowContext(ctx, `SELECT path, fingerprint, status FROM subtitles WHERE id = ?`, id).Scan(&path, &fp, &status); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil // rejected meanwhile
+		}
+		return err
+	}
+	tmp, err := writeTemp(filepath.Dir(path), data)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp) // no-op after rename
+	newFP := fingerprint(tmp)
+	return w.inTx(ctx, func(tx *sql.Tx) error {
+		err := tx.QueryRowContext(ctx, `SELECT path, fingerprint, status FROM subtitles WHERE id = ?`, id).Scan(&path, &fp, &status)
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && status != "unchecked") {
+			return nil // rejected (or decided) meanwhile: the new file goes
+		}
+		if err != nil {
+			return err
+		}
+		if !ours(path, fp) {
+			return nil // someone else's now: the next cleanup demotes it
+		}
+		if err := os.Rename(tmp, path); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE subtitles SET status = 'in_sync', correction = ?, score = ?, checked_mtime = ?,
+			fingerprint = ? WHERE id = ?`, correction, score, now, newFP, id)
+		return err
+	})
 }

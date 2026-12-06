@@ -283,7 +283,7 @@ func (w *Worker) fetch(ctx context.Context, r *runState, t target, lang string, 
 		} else if result == "found" {
 			j.tries = 0
 		}
-		return w.saveJob(ctx, j)
+		return w.saveJob(context.WithoutCancel(ctx), j)
 	}
 	// pending is a download to store; fallback the first one the check
 	// could not judge.
@@ -305,7 +305,7 @@ func (w *Worker) fetch(ctx context.Context, r *runState, t target, lang string, 
 		r.stats.Found++
 		if refErr != nil { // kept unchecked; checked once the reference reads
 			j.result, j.lastTry, j.nextTry = "reference_failed", w.now().Unix(), w.now().Add(retryLater).Unix()
-			return w.saveJob(ctx, j)
+			return w.saveJob(context.WithoutCancel(ctx), j)
 		}
 		return finish("found", 0)
 	}
@@ -383,7 +383,12 @@ func (w *Worker) fetch(ctx context.Context, r *runState, t target, lang string, 
 			if !refRead {
 				ref, refErr = r.reference(ctx, t.file)
 				if ctx.Err() != nil {
-					return stop(ctx.Err())
+					// Shutting down right after a paid download: kept
+					// unchecked (checked_mtime 0: checked next run).
+					if kerr := keep(pending{rec, out}); kerr != nil {
+						return kerr
+					}
+					return errStop{stopUnavailable, ctx.Err()}
 				}
 				refRead = true
 				if refErr != nil {
