@@ -45,6 +45,9 @@ type Catalog struct {
 	now func() time.Time
 	// ImageURL turns an image key into a URL ("" stays "").
 	ImageURL func(key string) string
+	// MetadataLanguage (optional) is the server's metadata language, for
+	// the label of unchecked subtitles.
+	MetadataLanguage func(ctx context.Context) string
 	// onNewEpisodeCandidate (tests) runs for every series newEpisodes loads.
 	onNewEpisodeCandidate func()
 }
@@ -467,6 +470,13 @@ func (c *Catalog) Detail(ctx context.Context, profileID, id int64) (Detail, erro
 		if err == nil && f.Problem == "" {
 			d.DurationS = f.Info.DurationS
 			d.Audio, d.Subtitles = Tracks(f.Info)
+			ext, err := c.ExternalTracks(ctx, f.ID, d.Subtitles)
+			if err != nil {
+				return Detail{}, err
+			}
+			for _, e := range ext {
+				d.Subtitles = append(d.Subtitles, e.Track)
+			}
 			d.Video = VideoOf(f.Info)
 		}
 		if d.Kind == "episode" {
