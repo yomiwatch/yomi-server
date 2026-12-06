@@ -321,11 +321,11 @@ func (w *Worker) Test(ctx context.Context) (subsettings.Quota, error) {
 	}
 	c := w.cfg.NewClient(key)
 	if err := c.Login(ctx, user, pass); err != nil {
-		return subsettings.Quota{}, err
+		return subsettings.Quota{}, &subsettings.UpstreamError{Err: err}
 	}
 	q, err := c.UserInfo(ctx)
 	if err != nil {
-		return subsettings.Quota{}, err
+		return subsettings.Quota{}, &subsettings.UpstreamError{Err: err}
 	}
 	st := w.quota(ctx)
 	rem := max(q.Remaining, 0)
@@ -413,11 +413,9 @@ func (w *Worker) playableItems(ctx context.Context, itemID int64) ([]int64, erro
 // Reject drops a subtitle and queues its file for the next candidate: a
 // download or corrected copy is deleted with its file (Yomi's own), its
 // OpenSubtitles file id is not tried again; a sidecar is only marked
-// rejected (the file is never touched).
+// rejected (the file is never touched). It needs no key: without one the
+// file is just not queued.
 func (w *Worker) Reject(ctx context.Context, subtitleID int64) error {
-	if !w.enabled(ctx) {
-		return subsettings.ErrOff
-	}
 	var s subs.Subtitle
 	var byYomi int
 	var origin, osID sql.NullInt64
@@ -469,6 +467,8 @@ func (w *Worker) Reject(ctx context.Context, subtitleID int64) error {
 			return err
 		}
 	}
-	w.queue([]int64{itemID})
+	if w.enabled(ctx) {
+		w.queue([]int64{itemID})
+	}
 	return nil
 }

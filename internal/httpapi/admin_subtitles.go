@@ -131,8 +131,10 @@ func (a *API) subtitleError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, apierr.CodeSubtitlesOff, "subtitle downloads are not set up: add an OpenSubtitles API key in the settings")
 	case errors.Is(err, ErrSubtitleNotFound):
 		writeError(w, http.StatusNotFound, apierr.CodeSubtitleNotFound, "subtitle not found")
-	default:
+	case errors.As(err, new(*subsettings.UpstreamError)):
 		writeError(w, http.StatusBadGateway, apierr.CodeSubtitlesFailed, "OpenSubtitles: "+err.Error())
+	default:
+		a.internal(w, err)
 	}
 }
 

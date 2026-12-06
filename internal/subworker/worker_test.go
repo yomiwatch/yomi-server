@@ -559,9 +559,6 @@ func TestOffWithoutKey(t *testing.T) {
 	if err := e.w.SearchNow(e.ctx, 1); !errors.Is(err, subsettings.ErrOff) {
 		t.Error(err)
 	}
-	if err := e.w.Reject(e.ctx, 1); !errors.Is(err, subsettings.ErrOff) {
-		t.Error(err)
-	}
 	if _, err := e.w.run(e.ctx, nil); !errors.Is(err, subsettings.ErrOff) {
 		t.Error(err)
 	}
@@ -588,7 +585,9 @@ func TestStatusAndTest(t *testing.T) {
 		t.Errorf("%+v", st)
 	}
 	e.client.loginErr = opensubtitles.ErrUnauthorized
-	if _, err := e.w.Test(e.ctx); !errors.Is(err, opensubtitles.ErrUnauthorized) {
+	_, err = e.w.Test(e.ctx)
+	var up *subsettings.UpstreamError
+	if !errors.Is(err, opensubtitles.ErrUnauthorized) || !errors.As(err, &up) {
 		t.Error(err)
 	}
 }
@@ -1005,5 +1004,25 @@ func TestOwnFolderFileStaysYomis(t *testing.T) {
 	}
 	if _, err := os.Stat(d.Path); !os.IsNotExist(err) {
 		t.Error("Yomi's own file kept after a reject")
+	}
+}
+
+// Reject needs no key: the status changes and Yomi's file goes, nothing is
+// queued.
+func TestRejectWithoutKey(t *testing.T) {
+	e := newEnv(t)
+	_, _, d := e.downloaded("Dune")
+	e.exec(`DELETE FROM settings WHERE key = 'opensubtitles_api_key'`)
+	if err := e.w.Reject(e.ctx, d.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(d.Path); !os.IsNotExist(err) {
+		t.Error("Yomi's file kept")
+	}
+	if len(e.w.takePendingItems()) != 0 {
+		t.Error("queued without a key")
+	}
+	if err := e.w.Reject(e.ctx, 99999); !errors.Is(err, subsettings.ErrNotFound) {
+		t.Errorf("unknown: %v", err)
 	}
 }

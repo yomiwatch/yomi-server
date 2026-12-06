@@ -52,6 +52,13 @@ var (
 	ErrNotFound = errors.New("subtitle not found")
 )
 
+// UpstreamError is an error of OpenSubtitles itself (502 subtitles_failed);
+// any other error of a Service is Yomi's (500).
+type UpstreamError struct{ Err error }
+
+func (e *UpstreamError) Error() string { return e.Err.Error() }
+func (e *UpstreamError) Unwrap() error { return e.Err }
+
 // Service is the subtitle worker as the admin API sees it.
 type Service interface {
 	// Test logs in and reads the quota ("Test" button).
@@ -59,7 +66,8 @@ type Service interface {
 	Status(ctx context.Context) (Status, error)
 	// SearchNow queues the played files of a movie, episode, season or series.
 	SearchNow(ctx context.Context, itemID int64) error
-	// Reject drops a subtitle and queues the next candidate.
+	// Reject drops a subtitle and queues the next candidate; it works
+	// without a key too (nothing is queued then).
 	Reject(ctx context.Context, subtitleID int64) error
 }
 

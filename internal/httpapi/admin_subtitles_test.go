@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/yomiwatch/yomi-server/internal/subsettings"
 )
 
 type fakeSubtitles struct {
@@ -194,8 +196,15 @@ func TestSubtitleTestFailures(t *testing.T) {
 	w := e.adminDo("POST", "/subtitles/test", nil)
 	wantStatus(t, w, 409)
 	wantError(t, w, "subtitles_off")
-	f.testErr = errors.New("login refused")
+	f.testErr = &subsettings.UpstreamError{Err: errors.New("login refused")}
 	w = e.adminDo("POST", "/subtitles/test", nil)
 	wantStatus(t, w, http.StatusBadGateway)
 	wantError(t, w, "subtitles_failed")
+	// Not OpenSubtitles' fault: an internal error.
+	f.testErr = errors.New("database is locked")
+	w = e.adminDo("POST", "/subtitles/test", nil)
+	wantStatus(t, w, http.StatusInternalServerError)
+	if strings.Contains(w.Body.String(), "locked") {
+		t.Fatalf("internal error leaked: %s", w.Body)
+	}
 }
