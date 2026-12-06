@@ -137,7 +137,7 @@ Base path `/api/v1`. **Auth:** `–` none · `device` device token, user cookie 
 | `name`, `version` | server name and version |
 | `apiLevel` | the server's API level (1 for now). The apps keep supporting a level for at least 12 months |
 | `notice` | `null`, or `{kind: "server_too_old_soon", date}` when the TV app will require a higher level from `date` |
-| `profiles` | the profiles of the device's household, each `{id, name, color, hasPin, maxAge}`. `maxAge` is 0–18, or `null` for no limit |
+| `profiles` | the profiles of the device's household, each `{id, name, color, hasPin, maxAge, hideSpoilers}`. `maxAge` is 0–18, or `null` for no limit. `hideSpoilers` (bool, default `true`): episodes this profile has not watched should show no image or description |
 | `url` | the web address: the custom URL, or `https://<id>.yomi.direct` (with the external port while internet access is on). `""` if there is none |
 | `lanUrl` | `https://lan.<id>.yomi.direct:<port>` with Yomi Connect, otherwise `""` |
 | `lockedProfileId` | the profile the device is locked to (then the only one in `profiles`), or `null` |
@@ -276,8 +276,8 @@ id from another household gets a `404`.
 | `PUT /web/devices/{id}` `{lockedProfileId}` | manager +pw | `204`: locks the TV to a profile (`null` unlocks) | `device_not_found`, `profile_not_found` |
 | `POST /web/devices/claim` `{code}` | cookie | `{source: "local"\|"connect"}`: pairs a TV into the user's household | `pairing_code_unknown`, `pairing_code_expired`, `pairing_code_used`, `connect_not_registered`, `connect_no_address`, `connect_unreachable`, `rate_limited` |
 | `GET /web/household` | manager | `{household, ages, ratingSystem, profiles, users, invitations}` | |
-| `POST /web/household/profiles` `{name, color?, pin?, maxAge?}` | manager +pw | `201` the profile | `profile_name_required`, `invalid_profile_name`, `invalid_color`, `invalid_max_age`, `invalid_pin` |
-| `PUT /web/household/profiles/{id}` `{name?, color?, maxAge?}` | manager +pw | `204` | `profile_not_found`, `invalid_profile_name`, `invalid_color`, `invalid_max_age` |
+| `POST /web/household/profiles` `{name, color?, pin?, maxAge?, hideSpoilers?}` | manager +pw | `201` the profile | `profile_name_required`, `invalid_profile_name`, `invalid_color`, `invalid_max_age`, `invalid_pin` |
+| `PUT /web/household/profiles/{id}` `{name?, color?, maxAge?, hideSpoilers?}` | manager +pw | `204` | `profile_not_found`, `invalid_profile_name`, `invalid_color`, `invalid_max_age` |
 | `DELETE /web/household/profiles/{id}` | manager +pw | `204`; also removes the users tied to it and the TVs locked to it | `profile_not_found` |
 | `GET /web/household/profiles/{id}/dependents` | manager | `{users, devices}` that a delete would remove too | `profile_not_found` |
 | `PUT`/`DELETE /web/household/profiles/{id}/pin` `{pin}` | manager +pw | `204`: sets (4 digits) or clears the PIN | `profile_not_found`, `invalid_pin` |
@@ -374,9 +374,9 @@ Base path `/admin/api/v1`.
 | `POST /households` | `{name, libraryIds?}` | `201`; without `libraryIds` it sees every library | `invalid_household_name`, `library_not_found` |
 | `PUT /households/{id}` | `{name, libraryIds?}` | the household | `household_not_found`, `invalid_household_name`, `library_not_found` |
 | `DELETE /households/{id}` | | `204`; only for a household without profiles or TVs. Its users and invitations go with it | `household_not_found`, `household_not_empty`, `last_household`, `last_admin` |
-| `GET /profiles` | | `[{id, name, color, hasPin, householdId, maxAge}]` | |
-| `POST /profiles` | `{name, color?, householdId?, maxAge?, pin?}` | `201` the profile | `profile_name_required`, `invalid_profile_name`, `invalid_color`, `invalid_max_age`, `invalid_pin`, `household_required`, `household_not_found` |
-| `PUT /profiles/{id}` | `{name?, color?, householdId?, maxAge?}` | `204` | `profile_not_found`, `invalid_profile_name`, `invalid_color`, `invalid_max_age`, `household_not_found`, `profile_has_dependents` |
+| `GET /profiles` | | `[{id, name, color, hasPin, householdId, maxAge, hideSpoilers}]` | |
+| `POST /profiles` | `{name, color?, householdId?, maxAge?, hideSpoilers?, pin?}` | `201` the profile | `profile_name_required`, `invalid_profile_name`, `invalid_color`, `invalid_max_age`, `invalid_pin`, `household_required`, `household_not_found` |
+| `PUT /profiles/{id}` | `{name?, color?, householdId?, maxAge?, hideSpoilers?}` | `204` | `profile_not_found`, `invalid_profile_name`, `invalid_color`, `invalid_max_age`, `household_not_found`, `profile_has_dependents` |
 | `DELETE /profiles/{id}` | | `204`; the users tied to it and the TVs locked to it go with it | `profile_not_found` |
 | `GET /profiles/{id}/dependents` | | `{users, devices}` that a delete would remove too | `profile_not_found` |
 | `PUT`/`DELETE /profiles/{id}/pin` | `{pin}` | `204` | `profile_not_found`, `invalid_pin` |

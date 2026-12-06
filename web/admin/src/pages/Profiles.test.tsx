@@ -25,14 +25,14 @@ const deVries: Household = { id: 2, name: "Family de Vries", profileCount: 2, de
 const grandma: Household = { id: 3, name: "Grandma", profileCount: 0, deviceCount: 0, libraryIds: [] };
 
 const homeProfiles: Profile[] = [
-  { id: 1, name: "Jesse", color: "amber", hasPin: false, householdId: 1, maxAge: null },
-  { id: 2, name: "Daan", color: "blue", hasPin: true, householdId: 1, maxAge: null },
-  { id: 3, name: "Kids", color: "purple", hasPin: false, householdId: 1, maxAge: 9 },
+  { id: 1, name: "Jesse", color: "amber", hasPin: false, householdId: 1, maxAge: null, hideSpoilers: true },
+  { id: 2, name: "Daan", color: "blue", hasPin: true, householdId: 1, maxAge: null, hideSpoilers: true },
+  { id: 3, name: "Kids", color: "purple", hasPin: false, householdId: 1, maxAge: 9, hideSpoilers: true },
 ];
 
 const deVriesProfiles: Profile[] = [
-  { id: 4, name: "Mark", color: "green", hasPin: false, householdId: 2, maxAge: null },
-  { id: 5, name: "Lotte", color: "pink", hasPin: false, householdId: 2, maxAge: 12 },
+  { id: 4, name: "Mark", color: "green", hasPin: false, householdId: 2, maxAge: null, hideSpoilers: true },
+  { id: 5, name: "Lotte", color: "pink", hasPin: false, householdId: 2, maxAge: 12, hideSpoilers: true },
 ];
 
 const device = (id: number, name: string, householdId: number): Device => ({
@@ -80,7 +80,7 @@ beforeEach(() => {
     "GET /households": () => [200, households],
     "GET /profiles": () => [200, profiles],
     "GET /devices": () => [200, devices],
-    "POST /profiles": (b) => [201, { id: 10, color: "amber", householdId: 1, maxAge: null, ...(b as object), hasPin: true }],
+    "POST /profiles": (b) => [201, { id: 10, color: "amber", householdId: 1, maxAge: null, hideSpoilers: true, ...(b as object), hasPin: true }],
     "PUT /profiles/1": () => [204],
     "PUT /profiles/3": () => [204],
     "PUT /profiles/2/pin": () => [204],
@@ -195,7 +195,7 @@ describe("Profiles", () => {
 
   it("labels age limits with the rating country's labels", async () => {
     usCountry();
-    profiles = [...profiles, { id: 6, name: "Noor", color: "lime", hasPin: false, householdId: 2, maxAge: 13 }];
+    profiles = [...profiles, { id: 6, name: "Noor", color: "lime", hasPin: false, householdId: 2, maxAge: 13, hideSpoilers: true }];
     start();
     // Exact label, else the nearest lower one (12: PG).
     await waitFor(async () => expect(within(await row("Noor")).getByText("up to PG-13")).toBeTruthy());
@@ -307,6 +307,31 @@ describe("Profiles", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(calls).toContain("PUT /profiles/3"));
     expect(bodies["PUT /profiles/3"]).toEqual({ maxAge: null });
+  });
+
+  it("switches hide spoilers off and sends only that in PUT", async () => {
+    start();
+    const dialog = await openEdit("Jesse");
+    const sw = within(dialog).getByRole("switch", { name: "Hide spoilers" });
+    expect(sw.getAttribute("aria-checked")).toBe("true");
+    expect(within(dialog).getByText("Episodes you have not watched show no image or description")).toBeTruthy();
+    fireEvent.click(sw);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(calls).toContain("PUT /profiles/1"));
+    expect(bodies["PUT /profiles/1"]).toEqual({ hideSpoilers: false });
+  });
+
+  it("adds a profile with hide spoilers on by default and sends it only when off", async () => {
+    start();
+    await row("Jesse");
+    await chooseAdd("Profile");
+    const dialog = await screen.findByRole("dialog", { name: "Add profile" });
+    expect(within(dialog).getByRole("switch", { name: "Hide spoilers" }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.input(within(dialog).getByRole("textbox", { name: "Name" }), { target: { value: "Noor" } });
+    fireEvent.click(within(dialog).getByRole("switch", { name: "Hide spoilers" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add profile" }));
+    await waitFor(() => expect(calls).toContain("POST /profiles"));
+    expect(bodies["POST /profiles"]).toMatchObject({ name: "Noor", hideSpoilers: false });
   });
 
   it("moves the colour selection with the arrow keys", async () => {

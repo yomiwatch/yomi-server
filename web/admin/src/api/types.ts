@@ -171,6 +171,8 @@ export interface Profile {
   householdId: number;
   /** null: no limit. */
   maxAge: MaxAge | null;
+  /** Episodes not watched yet show no image or description. */
+  hideSpoilers: boolean;
 }
 
 /** GET /profiles/{id}/dependents: what deleting the profile deletes too. */

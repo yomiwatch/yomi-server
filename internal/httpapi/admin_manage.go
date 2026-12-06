@@ -45,10 +45,12 @@ type adminProfileJSON struct {
 	HasPin      bool   `json:"hasPin"`
 	HouseholdID int64  `json:"householdId"`
 	MaxAge      *int   `json:"maxAge"` // null: no limit
+	// HideSpoilers: episodes not watched yet show no image or description.
+	HideSpoilers bool `json:"hideSpoilers"`
 }
 
 func (a *API) adminProfiles(ctx context.Context) ([]adminProfileJSON, error) {
-	rows, err := a.rd.QueryContext(ctx, `SELECT id, name, color, pin_hash IS NOT NULL, household_id, max_age
+	rows, err := a.rd.QueryContext(ctx, `SELECT id, name, color, pin_hash IS NOT NULL, household_id, max_age, hide_spoilers
 		FROM profiles ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -58,7 +60,7 @@ func (a *API) adminProfiles(ctx context.Context) ([]adminProfileJSON, error) {
 	for rows.Next() {
 		var p adminProfileJSON
 		var maxAge sql.NullInt64
-		if err := rows.Scan(&p.ID, &p.Name, &p.Color, &p.HasPin, &p.HouseholdID, &maxAge); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Color, &p.HasPin, &p.HouseholdID, &maxAge, &p.HideSpoilers); err != nil {
 			return nil, err
 		}
 		if maxAge.Valid {
@@ -87,6 +89,8 @@ type profileBody struct {
 	// MaxAge is the age limit: absent = unchanged (no limit when creating),
 	// null = no limit. checkProfile parses it into maxAge.
 	MaxAge json.RawMessage `json:"maxAge"`
+	// HideSpoilers: absent = unchanged (on when creating).
+	HideSpoilers *bool `json:"hideSpoilers"`
 
 	maxAge *int
 }
@@ -148,8 +152,9 @@ func (a *API) insertProfile(ctx context.Context, householdID int64, b *profileBo
 	if b.Color != nil {
 		color = *b.Color
 	}
-	res, err := a.db.ExecContext(ctx, `INSERT INTO profiles(name, color, household_id, max_age) VALUES(?, ?, ?, ?)`,
-		*b.Name, color, householdID, b.maxAge)
+	hide := b.HideSpoilers == nil || *b.HideSpoilers
+	res, err := a.db.ExecContext(ctx, `INSERT INTO profiles(name, color, household_id, max_age, hide_spoilers) VALUES(?, ?, ?, ?, ?)`,
+		*b.Name, color, householdID, b.maxAge, hide)
 	if err != nil {
 		return adminProfileJSON{}, err
 	}
@@ -166,7 +171,7 @@ func (a *API) insertProfile(ctx context.Context, householdID int64, b *profileBo
 		}
 	}
 	return adminProfileJSON{ID: id, Name: *b.Name, Color: color,
-		HasPin: b.Pin != "", HouseholdID: householdID, MaxAge: b.maxAge}, nil
+		HasPin: b.Pin != "", HouseholdID: householdID, MaxAge: b.maxAge, HideSpoilers: hide}, nil
 }
 
 // updateProfile changes the fields that are sent. A new householdId signs
@@ -216,13 +221,13 @@ func (a *API) deleteProfile(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// changeProfile sets the name, colour and age limit of profile id where b
+// changeProfile sets the name, colour, age limit and spoiler setting of profile id where b
 // has them (checked already); auth.ErrUnknownProfile if there is no such
 // profile.
 func (a *API) changeProfile(ctx context.Context, id int64, b *profileBody) error {
 	res, err := a.db.ExecContext(ctx, `UPDATE profiles SET name = COALESCE(?, name), color = COALESCE(?, color),
-		max_age = CASE WHEN ? THEN ? ELSE max_age END
-		WHERE id = ?`, b.Name, b.Color, b.MaxAge != nil, b.maxAge, id)
+		max_age = CASE WHEN ? THEN ? ELSE max_age END, hide_spoilers = COALESCE(?, hide_spoilers)
+		WHERE id = ?`, b.Name, b.Color, b.MaxAge != nil, b.maxAge, b.HideSpoilers, id)
 	if err != nil {
 		return err
 	}

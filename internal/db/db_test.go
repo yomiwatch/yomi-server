@@ -1407,3 +1407,28 @@ func TestBackups(t *testing.T) {
 		t.Fatalf("Backups of a missing folder = %v", got)
 	}
 }
+
+// Version 19: profiles.hide_spoilers, on for existing and new profiles.
+func TestMigrationV19HideSpoilers(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "yomi.db")
+	old := openAt(t, path, 18)
+	if _, err := old.Exec(`INSERT INTO profiles(id,name) VALUES(5,'Anna')`); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	d, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	var v int
+	if err := d.QueryRow(`SELECT hide_spoilers FROM profiles WHERE id = 5`).Scan(&v); err != nil || v != 1 {
+		t.Fatalf("existing profile: hide_spoilers = %d, %v", v, err)
+	}
+	if _, err := d.Exec(`INSERT INTO profiles(id,name) VALUES(6,'Bob')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.QueryRow(`SELECT hide_spoilers FROM profiles WHERE id = 6`).Scan(&v); err != nil || v != 1 {
+		t.Fatalf("new profile: hide_spoilers = %d, %v", v, err)
+	}
+}

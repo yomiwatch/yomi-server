@@ -1,6 +1,6 @@
 // "Add profile" / "Edit profile": name, household (only with several), age
 // limit (with the rating country's labels once loaded, see ratings.ts),
-// colour and PIN.
+// colour, "hide spoilers" (on by default; sent only when it is off or changed) and PIN.
 // Adding: with the PIN switch on, the PIN is typed here and sent along in
 // POST /profiles {…, pin}.
 // Editing: Save sends PUT /profiles/{id} with only the changed fields
@@ -124,23 +124,25 @@ export interface ProfileDialogProps {
   onChanged(): void;
 }
 
-type Draft = { name: string; householdId: number; maxAge: MaxAge | null; color: ColorKey };
+type Draft = { name: string; householdId: number; maxAge: MaxAge | null; color: ColorKey; hideSpoilers: boolean };
 
 export default function ProfileDialog(props: ProfileDialogProps) {
   const existing = props.existing;
   const start: Draft = existing
-    ? { name: existing.name, householdId: existing.householdId, maxAge: existing.maxAge, color: existing.color }
+    ? { name: existing.name, householdId: existing.householdId, maxAge: existing.maxAge, color: existing.color, hideSpoilers: existing.hideSpoilers }
     : {
         name: "",
         householdId: props.households[0]?.id ?? 0,
         maxAge: null,
         color: firstFreeColor(props.profiles.map((p) => p.color)),
+        hideSpoilers: true,
       };
 
   const [name, setName] = createSignal(start.name);
   const [householdId, setHouseholdId] = createSignal(start.householdId);
   const [maxAge, setMaxAge] = createSignal<MaxAge | null>(start.maxAge);
   const [color, setColor] = createSignal<ColorKey>(start.color);
+  const [hideSpoilers, setHideSpoilers] = createSignal(start.hideSpoilers);
   const [nameError, setNameError] = createSignal<string>();
 
   // Adding: the PIN switch and the two fields.
@@ -159,6 +161,8 @@ export default function ProfileDialog(props: ProfileDialogProps) {
   const colorLabelId = createUniqueId();
   const pinLabelId = createUniqueId();
   const pinHintId = createUniqueId();
+  const spoilersLabelId = createUniqueId();
+  const spoilersHintId = createUniqueId();
 
   const chooseHousehold = () => props.households.length > 1;
 
@@ -202,6 +206,7 @@ export default function ProfileDialog(props: ProfileDialogProps) {
       b.color = color();
       if (chooseHousehold()) b.householdId = householdId();
       if (maxAge() !== null) b.maxAge = maxAge();
+      if (!hideSpoilers()) b.hideSpoilers = false;
       if (pinOn()) b.pin = pin();
       return b;
     }
@@ -209,6 +214,7 @@ export default function ProfileDialog(props: ProfileDialogProps) {
     if (color() !== existing.color) b.color = color();
     if (householdId() !== existing.householdId) b.householdId = householdId();
     if (maxAge() !== existing.maxAge) b.maxAge = maxAge();
+    if (hideSpoilers() !== existing.hideSpoilers) b.hideSpoilers = hideSpoilers();
     return b;
   }
 
@@ -220,6 +226,7 @@ export default function ProfileDialog(props: ProfileDialogProps) {
       householdId() !== start.householdId ||
       maxAge() !== start.maxAge ||
       color() !== start.color ||
+      hideSpoilers() !== start.hideSpoilers ||
       pinOn()
     );
   };
@@ -325,6 +332,22 @@ export default function ProfileDialog(props: ProfileDialogProps) {
               {t("profileDialog.color")}
             </span>
             <ColorPicker value={color()} onChange={setColor} labelledBy={colorLabelId} />
+          </div>
+          <div class="switch-row">
+            <div class="switch-row-text">
+              <span class="text-strong switch-row-title" id={spoilersLabelId}>
+                {t("profileDialog.hideSpoilers")}
+              </span>
+              <span class="field-hint" id={spoilersHintId}>
+                {t("profileDialog.hideSpoilersHint")}
+              </span>
+            </div>
+            <Switch
+              checked={hideSpoilers()}
+              onChange={setHideSpoilers}
+              labelledBy={spoilersLabelId}
+              describedBy={spoilersHintId}
+            />
           </div>
           <div class="switch-row">
             <div class="switch-row-text">
