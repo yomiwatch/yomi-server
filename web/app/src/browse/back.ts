@@ -8,6 +8,7 @@
 // before it, also after the browser's own Back and Forward buttons.
 
 const KEY = "yomiIdx";
+const ENTRY = "yomiKey";
 
 function indexOf(state: unknown): number {
   const v = state && typeof state === "object" ? (state as Record<string, unknown>)[KEY] : undefined;
@@ -15,6 +16,17 @@ function indexOf(state: unknown): number {
 }
 
 let installed = false;
+let counter = 0;
+const newKey = () => `${Date.now().toString(36)}-${(counter++).toString(36)}`;
+
+/**
+ * The identity of a history entry: new on every push, kept by a replace. The entry
+ * the app was opened on has none until the app replaces it, so it is "start".
+ */
+export function entryKey(state: unknown = window.history.state): string {
+  const v = state && typeof state === "object" ? (state as Record<string, unknown>)[ENTRY] : undefined;
+  return typeof v === "string" ? v : "start";
+}
 
 /** Tags the entries that pushState and replaceState create. Safe to call more than once. */
 export function trackHistory(): void {
@@ -23,10 +35,12 @@ export function trackHistory(): void {
   const h = window.history;
   const push = h.pushState.bind(h);
   const replace = h.replaceState.bind(h);
-  const tag = (state: unknown, idx: number) =>
-    state === null || state === undefined || typeof state === "object" ? { [KEY]: idx, ...(state as object | null) } : state;
-  h.pushState = (state, unused, url) => push(tag(state, indexOf(h.state) + 1), unused, url);
-  h.replaceState = (state, unused, url) => replace(tag(state, indexOf(h.state)), unused, url);
+  const tag = (state: unknown, idx: number, key: string) =>
+    state === null || state === undefined || typeof state === "object"
+      ? { [KEY]: idx, [ENTRY]: key, ...(state as object | null) }
+      : state;
+  h.pushState = (state, unused, url) => push(tag(state, indexOf(h.state) + 1, newKey()), unused, url);
+  h.replaceState = (state, unused, url) => replace(tag(state, indexOf(h.state), entryKey(h.state)), unused, url);
 }
 
 /** Whether the previous history entry is inside the app. */

@@ -1,6 +1,6 @@
 // The web app's routes (Dutch paths) and the guard that sends a visitor to the
 // page their sign-in state allows. Later tasks replace the placeholders.
-import { trackHistory } from "./browse/back";
+import { trackScroll } from "./browse/scroll";
 import { Navigate, Route, Router, useNavigate, useSearchParams, type RouteSectionProps } from "@solidjs/router";
 import { createEffect, createMemo, Match, Switch, type JSX } from "solid-js";
 import { ApiError } from "@yomiwatch/sdk/api/errors";
@@ -145,7 +145,7 @@ function PairLanding(): JSX.Element {
 const placeholder = (name: string) => () => <main data-page={name} />;
 
 export function AppRouter(): JSX.Element {
-  trackHistory();
+  trackScroll();
   return (
     <Router base={BASE} root={Guard}>
       <Route path="/login" component={SignIn} />

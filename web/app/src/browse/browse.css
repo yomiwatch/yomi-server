@@ -207,6 +207,11 @@
   list-style: none;
   overflow-x: auto;
   scroll-padding-inline: var(--pad);
+  /* Scrolls by touch, trackpad and shift+wheel, without a scrollbar under every row. */
+  scrollbar-width: none;
+}
+.row-list::-webkit-scrollbar {
+  display: none;
 }
 .row-list > li {
   flex: none;
