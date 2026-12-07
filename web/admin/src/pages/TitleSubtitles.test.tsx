@@ -96,6 +96,7 @@ describe("subtitles on the movie page", () => {
     ];
     start();
     await screen.findByRole("heading", { level: 1, name: "Dune" });
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Show all 5 subtitles" }));
     const rows = [...document.querySelectorAll(".title-sub")].map((r) => r.textContent);
     expect(rows).toEqual([
       expect.stringContaining("Englishembedded"),

@@ -4051,6 +4051,10 @@
   cursor: pointer;
 }
 
+.title-subs-toggle {
+  margin-top: 4px;
+}
+
 .title-sub-btn:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
