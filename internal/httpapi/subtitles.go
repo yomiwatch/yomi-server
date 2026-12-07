@@ -66,7 +66,11 @@ func exists(p string) bool {
 
 // startSubtitle starts the extraction (if needed) and returns the running
 // or already finished job.
-func (a *API) startSubtitle(fileID int64, index int, src string) *subtitleJob {
+//
+// index is the track number clients use (the cache key); src and stream are
+// what to convert: a stream of the video file, or stream 0 of an external
+// subtitle file.
+func (a *API) startSubtitle(fileID int64, index int, src string, stream int) *subtitleJob {
 	c := a.subs
 	key := c.path(fileID, index)
 	c.mu.Lock()
@@ -75,6 +79,13 @@ func (a *API) startSubtitle(fileID int64, index int, src string) *subtitleJob {
 		return j
 	}
 	j := &subtitleJob{done: make(chan struct{})}
+	// The source's size and mtime are part of the key: a subtitle file Yomi
+	// replaced, or a video replaced at the same path (same file id), is
+	// converted again.
+	sig := sourceSig(src)
+	if b, _ := os.ReadFile(key + ".src"); string(b) != sig {
+		os.Remove(key)
+	}
 	if exists(key) {
 		close(j.done)
 		return j
@@ -96,7 +107,10 @@ func (a *API) startSubtitle(fileID int64, index int, src string) *subtitleJob {
 		}
 		ctx, cancel := context.WithTimeout(base, subtitleTimeout)
 		defer cancel()
-		j.err = c.extract(ctx, src, index, key)
+		j.err = c.extract(ctx, src, stream, key)
+		if j.err == nil {
+			os.WriteFile(key+".src", []byte(sig), 0o644)
+		}
 		if j.err != nil {
 			a.log.Warn("converting subtitle failed", "file", fileID, "track", index, "err", j.err)
 		}
@@ -177,16 +191,24 @@ func (a *API) subtitles(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, apierr.CodeSubtitleNotFound, "subtitle not found")
 		return
 	}
-	i := slices.IndexFunc(f.Info.Subtitles, func(s probe.Subtitle) bool { return s.Index == index })
-	if i < 0 {
+	external, err := a.externalTracks(r.Context(), f)
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	src, stream, ok := subtitleSource(f, external, index)
+	if !ok {
 		writeError(w, http.StatusNotFound, apierr.CodeSubtitleNotFound, "subtitle not found")
 		return
 	}
-	if !isTextTrack(f.Info.Subtitles[i]) {
-		writeError(w, http.StatusNotFound, apierr.CodeSubtitleIsImage, "this is an image subtitle; it can only be burned in")
-		return
+	if index < catalog.ExternalBase {
+		i := slices.IndexFunc(f.Info.Subtitles, func(s probe.Subtitle) bool { return s.Index == index })
+		if !isTextTrack(f.Info.Subtitles[i]) {
+			writeError(w, http.StatusNotFound, apierr.CodeSubtitleIsImage, "this is an image subtitle; it can only be burned in")
+			return
+		}
 	}
-	j := a.startSubtitle(fileID, index, f.Path)
+	j := a.startSubtitle(fileID, index, src, stream)
 	select {
 	case <-j.done:
 	case <-r.Context().Done():
@@ -209,4 +231,53 @@ func (a *API) subtitles(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/vtt; charset=utf-8")
 	http.ServeContent(w, r, "", fi.ModTime(), vtt)
+}
+
+// externalTracks are the external subtitle tracks on offer for a file.
+func (a *API) externalTracks(ctx context.Context, f catalog.File) ([]catalog.ExternalTrack, error) {
+	_, embedded := catalog.Tracks(f.Info)
+	return a.catalog.ExternalTracks(ctx, f.ID, embedded)
+}
+
+// subtitleSource says what to convert for track index of file f: the video
+// file's stream, or stream 0 of the external subtitle file on offer. ok is
+// false when there is no such track.
+func subtitleSource(f catalog.File, external []catalog.ExternalTrack, index int) (src string, stream int, ok bool) {
+	if index < catalog.ExternalBase {
+		return f.Path, index, slices.ContainsFunc(f.Info.Subtitles, func(s probe.Subtitle) bool { return s.Index == index })
+	}
+	for _, x := range external {
+		if x.Track.Index == index {
+			return x.Sub.Path, 0, true
+		}
+	}
+	return "", 0, false
+}
+
+// sourceSig identifies a version of a source file by size and mtime.
+func sourceSig(src string) string {
+	fi, err := os.Stat(src)
+	if err != nil {
+		return "missing"
+	}
+	return fmt.Sprintf("%d:%d", fi.Size(), fi.ModTime().UnixNano())
+}
+
+// SubtitleVTT converts embedded text track index of a file to WebVTT
+// through the cache playback uses (the same files and worker limit) and
+// returns it: the subtitle worker's reference.
+func (a *API) SubtitleVTT(ctx context.Context, fileID int64, path string, index int) ([]byte, error) {
+	if index < 0 || index >= catalog.ExternalBase {
+		return nil, errors.New("not an embedded track")
+	}
+	j := a.startSubtitle(fileID, index, path, index)
+	select {
+	case <-j.done:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if j.err != nil {
+		return nil, j.err
+	}
+	return os.ReadFile(a.subs.path(fileID, index))
 }

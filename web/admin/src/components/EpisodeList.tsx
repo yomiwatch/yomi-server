@@ -9,7 +9,11 @@ import { serverNow } from "../clock";
 import { t } from "../i18n";
 import { addedText, qualityLabels, runtimeText } from "../mediaFormat";
 import { audioText, formatDuration, formatPicture, formatSize, languageShort, mainFile, subtitleText } from "../titleFormat";
+import type { SubtitleActions } from "../subtitleActions";
 import Icon from "./Icon";
+import MenuButton from "./MenuButton";
+import SubtitleList from "./SubtitleList";
+import SubtitleChip from "./SubtitleChip";
 
 function episodeName(e: TitleEpisode): string {
   return e.episode === null ? e.title : `E${e.episode} · ${e.title}`;
@@ -21,7 +25,15 @@ function subtitleLanguages(e: TitleEpisode): string[] {
   return [...new Set(langs)];
 }
 
-function EpisodePanel(props: { episode: TitleEpisode; id: string }) {
+interface SubProps {
+  /** The wanted subtitle languages. */
+  wanted: string[];
+  /** Undefined while subtitles are off. */
+  actions?: SubtitleActions;
+  busy?: boolean;
+}
+
+function EpisodePanel(props: SubProps & { episode: TitleEpisode; id: string }) {
   const f = () => mainFile(props.episode.files);
   return (
     <div class="title-episode-panel" id={props.id}>
@@ -53,6 +65,7 @@ function EpisodePanel(props: { episode: TitleEpisode; id: string }) {
                   <dd>{file().subtitles.map(subtitleText).join(", ") || t("title.none")}</dd>
                 </div>
               </dl>
+              <SubtitleList file={file()} wanted={props.wanted} embedded={false} actions={props.actions} busy={props.busy} quiet />
             </Show>
           </>
         )}
@@ -61,7 +74,7 @@ function EpisodePanel(props: { episode: TitleEpisode; id: string }) {
   );
 }
 
-function EpisodeRow(props: { episode: TitleEpisode; open: boolean; onToggle(): void }) {
+function EpisodeRow(props: SubProps & { episode: TitleEpisode; open: boolean; onToggle(): void }) {
   const e = () => props.episode;
   const panelId = () => `title-episode-${e().id}`;
   const sub = () =>
@@ -81,25 +94,39 @@ function EpisodeRow(props: { episode: TitleEpisode; open: boolean; onToggle(): v
           </span>
         </button>
         <span class="title-episode-subs">
-          <For each={subtitleLanguages(e())}>{(l) => <span class="media-lang">{l}</span>}</For>
+          <For each={props.wanted}>{(l) => <SubtitleChip language={l} state={e().subtitleStatus?.[l] ?? "none"} />}</For>
+          <For each={subtitleLanguages(e()).filter((l) => !props.wanted.some((w) => w.toUpperCase() === l))}>
+            {(l) => <span class="media-lang">{l}</span>}
+          </For>
         </span>
         <span class="title-episode-quality">
           <For each={quality()}>{(q) => <span class="media-badge">{q}</span>}</For>
         </span>
+        <Show when={props.actions}>
+          {(actions) => (
+            <MenuButton
+              class="title-episode-menu"
+              label={t("title.episodeOptions", { title: episodeName(e()) })}
+              ariaLabel={t("title.episodeOptions", { title: episodeName(e()) })}
+              icon="more"
+              items={[{ label: t("title.searchSubtitles"), onSelect: () => actions().search(e().id), disabled: props.busy }]}
+            />
+          )}
+        </Show>
       </div>
       <Show when={props.open}>
-        <EpisodePanel episode={e()} id={panelId()} />
+        <EpisodePanel episode={e()} id={panelId()} wanted={props.wanted} actions={props.actions} busy={props.busy} />
       </Show>
     </li>
   );
 }
 
-export default function EpisodeList(props: { season: TitleSeason }) {
+export default function EpisodeList(props: SubProps & { season: TitleSeason }) {
   const [open, setOpen] = createSignal<number>();
   return (
     <ul class="title-episodes">
       <For each={props.season.episodes}>
-        {(e) => <EpisodeRow episode={e} open={open() === e.id} onToggle={() => setOpen(open() === e.id ? undefined : e.id)} />}
+        {(e) => <EpisodeRow episode={e} wanted={props.wanted} actions={props.actions} busy={props.busy} open={open() === e.id} onToggle={() => setOpen(open() === e.id ? undefined : e.id)} />}
       </For>
     </ul>
   );

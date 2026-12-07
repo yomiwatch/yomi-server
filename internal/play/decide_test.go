@@ -187,3 +187,15 @@ func TestDecideWithoutLimitUnchanged(t *testing.T) {
 		})
 	}
 }
+
+func TestDecideExternalSubtitle(t *testing.T) {
+	info := probe.Info{Video: probe.Video{Codec: "h264"}, Audio: []probe.Audio{{Index: 1, Codec: "aac", Channels: 2}}}
+	d := Decide(info, Capabilities{}, Request{AudioIndex: -1, SubtitleIndex: 1007, ExternalSubtitles: []int{1007}}, nil)
+	if d.Subtitle != "vtt" || d.SubtitleIndex != 1007 || len(d.Warnings) != 0 {
+		t.Fatalf("offered: %+v", d)
+	}
+	d = Decide(info, Capabilities{}, Request{AudioIndex: -1, SubtitleIndex: 1008, ExternalSubtitles: []int{1007}}, nil)
+	if d.Subtitle != "" || len(d.Warnings) != 1 || d.Warnings[0].Code != WarnSubtitleTrackMissing {
+		t.Fatalf("not offered: %+v", d)
+	}
+}

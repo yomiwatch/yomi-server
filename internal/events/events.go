@@ -22,6 +22,8 @@
 //	pin_locked          {profile, device} deviceId; repeated wrong PINs locked a profile on a device
 //	versions_merged     {title, versions, merged} itemId, libraryId; movies with the same TMDB match became one movie with versions;
 //	                                     merged lists each merged-away movie as {itemId, fileIds} (its old id, the files that moved)
+//	subtitles_run       {found, notFound, checked, corrected, outOfSync, stopped?} a subtitle run that did something;
+//	                                     stopped: quota, unavailable, unauthorized or storage when it ended early
 package events
 
 import (
@@ -54,6 +56,7 @@ const (
 	KindUserRemoved        = "user_removed"
 	KindInvitationCreated  = "invitation_created"
 	KindVersionsMerged     = "versions_merged"
+	KindSubtitlesRun       = "subtitles_run"
 )
 
 const (

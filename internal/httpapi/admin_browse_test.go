@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/yomiwatch/yomi-server/internal/subs"
 )
 
 type browseItemResp struct {
@@ -27,6 +29,13 @@ type browseItemResp struct {
 	} `json:"quality"`
 	SubtitleLanguages []string `json:"subtitleLanguages"`
 	SeasonCount       int      `json:"seasonCount"`
+
+	SubtitleStatus   map[string]string `json:"subtitleStatus"`
+	SubtitleCoverage map[string]struct {
+		OK      int `json:"ok"`
+		Pending int `json:"pending"`
+		Total   int `json:"total"`
+	} `json:"subtitleCoverage"`
 }
 
 type browseResp struct {
@@ -37,6 +46,7 @@ type browseResp struct {
 		All          int `json:"all"`
 		Unrecognized int `json:"unrecognized"`
 		Unrated      int `json:"unrated"`
+		NoSubs       int `json:"noSubs"`
 	} `json:"counts"`
 }
 
@@ -307,8 +317,9 @@ func (e *env) addEpisode(season int64, seasonNo int, episode any, title, probe, 
 		e.t.Fatal(err)
 	}
 	ep, _ := res.LastInsertId()
-	res, err = e.db.Exec(`INSERT INTO files(item_id, path, probe_json, problem) VALUES(?, ?, ?, ?)`,
-		ep, e.media+"/"+title+".mkv", probe, problem)
+	langs, width := subs.ProbeColumns(probe)
+	res, err = e.db.Exec(`INSERT INTO files(item_id, path, probe_json, problem, sub_langs, video_width) VALUES(?, ?, ?, ?, ?, ?)`,
+		ep, e.media+"/"+title+".mkv", probe, problem, langs, width)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -511,7 +522,7 @@ func TestBrowseRowDetails(t *testing.T) {
 		switch it.ID {
 		case uhd:
 			if it.Quality == nil || it.Quality.Width != 3840 || it.Quality.HDR != "hdr10" || it.DurationS <= 0 ||
-				fmt.Sprint(it.SubtitleLanguages) != "[eng nld]" || it.SeasonCount != 0 {
+				fmt.Sprint(it.SubtitleLanguages) != "[en nl]" || it.SeasonCount != 0 {
 				t.Fatalf("uhd = %+v", it)
 			}
 		case bad:

@@ -18,7 +18,9 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/apierr"
 	"github.com/yomiwatch/yomi-server/internal/catalog"
 	"github.com/yomiwatch/yomi-server/internal/library"
+	"github.com/yomiwatch/yomi-server/internal/play"
 	"github.com/yomiwatch/yomi-server/internal/scan"
+	"github.com/yomiwatch/yomi-server/internal/subs"
 	"github.com/yomiwatch/yomi-server/internal/tmdb"
 )
 
@@ -854,6 +856,11 @@ type adminBrowseItemJSON struct {
 	SubtitleLanguages []string           `json:"subtitleLanguages"` // track order, deduplicated, unknown dropped
 	SeasonCount       int                `json:"seasonCount"`       // series: seasons (not specials) with episodes; 0 for movies
 
+	// Per wanted language: ok | pending | partial | none. A series folds its
+	// episodes; SubtitleCoverage counts them (series only).
+	SubtitleStatus   map[string]string               `json:"subtitleStatus"`
+	SubtitleCoverage map[string]subtitleCoverageJSON `json:"subtitleCoverage,omitempty"`
+
 	// Pre-filled TMDB search of an unrecognized item (see suggestSearch).
 	SuggestedQuery *string `json:"suggestedQuery,omitempty"`
 	SuggestedYear  *int    `json:"suggestedYear,omitempty"`
@@ -914,14 +921,21 @@ func (a *API) browseItems(w http.ResponseWriter, r *http.Request, off, lim int) 
 		All          int `json:"all"`
 		Unrecognized int `json:"unrecognized"`
 		Unrated      int `json:"unrated"`
+		NoSubs       int `json:"noSubs"` // the played file lacks the first wanted language
 	}
+	langs := a.subtitleLanguagesOn(r.Context())
+	first := ""
+	if len(langs) > 0 {
+		first = langs[0]
+	}
+	noSubsSQL, noSubsArgs := noSubsCond(kind, first)
 	if err := a.rd.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM items WHERE kind = ?`, kind).Scan(&counts.KindTotal); err != nil {
 		a.internal(w, err)
 		return
 	}
 	if err := a.rd.QueryRowContext(r.Context(), `SELECT COUNT(*),
-		COALESCE(SUM(i.status = 'unrecognized'), 0), COALESCE(SUM(`+unratedCond+`), 0) FROM items i`+where, args...).
-		Scan(&counts.All, &counts.Unrecognized, &counts.Unrated); err != nil {
+		COALESCE(SUM(i.status = 'unrecognized'), 0), COALESCE(SUM(`+unratedCond+`), 0), COALESCE(SUM(`+noSubsSQL+`), 0) FROM items i`+where, append(noSubsArgs, args...)...).
+		Scan(&counts.All, &counts.Unrecognized, &counts.Unrated, &counts.NoSubs); err != nil {
 		a.internal(w, err)
 		return
 	}
@@ -934,8 +948,12 @@ func (a *API) browseItems(w http.ResponseWriter, r *http.Request, off, lim int) 
 	case "unrated":
 		where += ` AND ` + unratedCond
 		total = counts.Unrated
+	case "nosubs":
+		where += ` AND ` + noSubsSQL
+		args = append(args, noSubsArgs...)
+		total = counts.NoSubs
 	default:
-		writeError(w, http.StatusBadRequest, apierr.CodeInvalidQuery, "filter must be all, unrecognized or unrated")
+		writeError(w, http.StatusBadRequest, apierr.CodeInvalidQuery, "filter must be all, unrecognized, unrated or nosubs")
 		return
 	}
 	sel := adminItemColumns + `,
@@ -962,6 +980,7 @@ func (a *API) browseItems(w http.ResponseWriter, r *http.Request, off, lim int) 
 		b.adminItemJSON = it
 		b.SuggestedQuery, b.SuggestedYear = suggestionFor(it)
 		b.SubtitleLanguages = []string{}
+		b.SubtitleStatus = map[string]string{}
 		if poster != "" {
 			b.Poster = a.catalog.ImageURL(poster)
 		}
@@ -991,12 +1010,17 @@ func (a *API) browseItems(w http.ResponseWriter, r *http.Request, off, lim int) 
 		items[i].DurationS = pf.Info.DurationS
 		items[i].Quality = catalog.VideoOf(pf.Info)
 		for _, st := range pf.Info.Subtitles {
-			if st.Language != "" && !slices.Contains(items[i].SubtitleLanguages, st.Language) {
-				items[i].SubtitleLanguages = append(items[i].SubtitleLanguages, st.Language)
+			l := subs.ISO1(st.Language)
+			if l != "" && !st.Image && play.IsTextSubtitle(st.Codec) && !slices.Contains(items[i].SubtitleLanguages, l) {
+				items[i].SubtitleLanguages = append(items[i].SubtitleLanguages, l)
 			}
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total, "counts": counts})
+	if err := a.pageSubtitles(r.Context(), items, files, langs); err != nil {
+		a.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total, "counts": counts, "subtitleLanguages": langs})
 }
 
 // listAdminItems: GET /admin/api/v1/items?unrated=true&offset=&limit= lists
@@ -1071,6 +1095,9 @@ type adminDetailJSON struct {
 	Files       []adminFileJSON   `json:"files,omitempty"`   // movie
 	Seasons     []adminSeasonJSON `json:"seasons,omitempty"` // series
 
+	SubtitleLanguages []string          `json:"subtitleLanguages"`        // the wanted languages
+	SubtitleStatus    map[string]string `json:"subtitleStatus,omitempty"` // movie: per wanted language of the played file
+
 	SuggestedQuery *string `json:"suggestedQuery,omitempty"` // unrecognized only
 	SuggestedYear  *int    `json:"suggestedYear,omitempty"`
 }
@@ -1086,7 +1113,10 @@ type adminFileJSON struct {
 	Container  string                  `json:"container"`  // e.g. "matroska,webm"
 	Video      *catalog.VideoInfo      `json:"video"`
 	Audio      []catalog.AudioTrack    `json:"audio"`
-	Subtitles  []catalog.SubtitleTrack `json:"subtitles"`
+	Subtitles  []catalog.SubtitleTrack `json:"subtitles"` // embedded tracks
+
+	SubtitleFiles []adminSubtitleJSON    `json:"subtitleFiles"` // sidecar, downloaded and corrected files
+	SubtitleJobs  []adminSubtitleJobJSON `json:"subtitleJobs"`  // last search per wanted language
 }
 
 type adminSeasonJSON struct {
@@ -1104,6 +1134,8 @@ type adminEpisodeJSON struct {
 	DurationS float64         `json:"durationS"` // the played file; 0 when none
 	AddedAt   int64           `json:"addedAt"`
 	Files     []adminFileJSON `json:"files"`
+
+	SubtitleStatus map[string]string `json:"subtitleStatus"` // per wanted language: ok | pending | none
 }
 
 // adminImageURL is the URL of an image key, "" for no image.
@@ -1130,6 +1162,11 @@ func adminFiles(files []catalog.File) []adminFileJSON {
 			j.VideoCodec, j.Container = f.Info.Video.Codec, f.Info.Container
 			j.Video = catalog.VideoOf(f.Info)
 			j.Audio, j.Subtitles = catalog.Tracks(f.Info)
+			for i, st := range j.Subtitles {
+				if l := subs.ISO1(st.Language); l != "" {
+					j.Subtitles[i].Language = l
+				}
+			}
 		}
 		out = append(out, j)
 	}
@@ -1148,7 +1185,7 @@ func playedDuration(files []catalog.File) float64 {
 // adminSeasons lists the seasons of a series with their episodes: regular
 // seasons ascending, season 0 (specials) last; episodes by number, those
 // without a number last.
-func (a *API) adminSeasons(ctx context.Context, seriesID int64) ([]adminSeasonJSON, error) {
+func (a *API) adminSeasons(ctx context.Context, seriesID int64, langs []string) ([]adminSeasonJSON, error) {
 	srows, err := a.rd.QueryContext(ctx, `SELECT id, COALESCE(season, 0) FROM items
 		WHERE kind = 'season' AND parent_id = ?
 		ORDER BY COALESCE(season, 0) = 0, COALESCE(season, 0), id`, seriesID)
@@ -1204,10 +1241,16 @@ func (a *API) adminSeasons(ctx context.Context, seriesID int64) ([]adminSeasonJS
 	if err != nil {
 		return nil, err
 	}
+	fs, err := a.loadFileSubs(ctx, fileIDsOf(files))
+	if err != nil {
+		return nil, err
+	}
 	for i := range seasons {
 		for j := range seasons[i].Episodes {
 			ep := &seasons[i].Episodes[j]
 			ep.Files = adminFiles(files[ep.ID])
+			attachSubtitles(ep.Files, fs)
+			ep.SubtitleStatus, _ = playedSubtitleStatus(files[ep.ID], fs, langs)
 			ep.DurationS = playedDuration(files[ep.ID])
 		}
 	}
@@ -1240,14 +1283,23 @@ func (a *API) getAdminItem(w http.ResponseWriter, r *http.Request) {
 	}
 	d.Poster, d.Backdrop = a.adminImageURL(poster), a.adminImageURL(backdrop)
 	var err error
+	d.SubtitleLanguages = a.subtitleLanguagesOn(ctx)
+	if d.SubtitleLanguages == nil {
+		d.SubtitleLanguages = []string{}
+	}
 	if it.Kind == "movie" {
 		var files map[int64][]catalog.File
 		if files, err = a.catalog.FilesOf(ctx, []int64{id}); err == nil {
 			d.Files = adminFiles(files[id])
 			d.DurationS = playedDuration(files[id])
+			var fs map[int64]*fileSubs
+			if fs, err = a.loadFileSubs(ctx, fileIDsOf(files)); err == nil {
+				attachSubtitles(d.Files, fs)
+				d.SubtitleStatus, _ = playedSubtitleStatus(files[id], fs, d.SubtitleLanguages)
+			}
 		}
 	} else {
-		d.Seasons, err = a.adminSeasons(ctx, id)
+		d.Seasons, err = a.adminSeasons(ctx, id, d.SubtitleLanguages)
 	}
 	if err != nil {
 		a.internal(w, err)

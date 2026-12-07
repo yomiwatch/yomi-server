@@ -6,6 +6,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -15,7 +16,9 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,6 +33,7 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/hw"
 	"github.com/yomiwatch/yomi-server/internal/play"
 	"github.com/yomiwatch/yomi-server/internal/scan"
+	"github.com/yomiwatch/yomi-server/internal/subs"
 	"github.com/yomiwatch/yomi-server/internal/tmdb"
 	"github.com/yomiwatch/yomi-server/internal/updates"
 	"github.com/yomiwatch/yomi-server/internal/users"
@@ -206,9 +210,12 @@ type Config struct {
 	Hardware       hw.Hardware
 	RetestHardware func(ctx context.Context) hw.Hardware // "Test hardware again"
 	Subtitles      SubtitleFunc                          // default ffmpeg
-	SubtitleDir    string                                // cache for WebVTT, e.g. <TranscodeDir>/subs
-	AdminHosts     []string                              // extra allowed Host names for the admin API
-	TrustedProxies []netip.Prefix                        // reverse proxies whose X-Forwarded-For counts
+	// SubtitleService is the subtitle worker; nil: not configured, and the
+	// subtitle endpoints answer 409 subtitles_off.
+	SubtitleService SubtitleService
+	SubtitleDir     string         // cache for WebVTT, e.g. <TranscodeDir>/subs
+	AdminHosts      []string       // extra allowed Host names for the admin API
+	TrustedProxies  []netip.Prefix // reverse proxies whose X-Forwarded-For counts
 
 	// HardwarePending: the first hardware test still runs; Hardware is
 	// then the stored result of an earlier start (or zero) and /status
@@ -404,6 +411,7 @@ func New(cfg Config) *API {
 	a.initSetupToken(context.Background())
 	a.ratingRefetch = newRatingRefetch(a)
 	a.metadataRefetch = newMetadataRefetch(a)
+	a.catalog.MetadataLanguage = a.metadataLanguage
 	return a
 }
 
@@ -678,10 +686,40 @@ func (l *limiter) hit(key string, limit int, now time.Time) bool {
 // ffmpegSubtitles converts a text subtitle track to WebVTT.
 func ffmpegSubtitles(ffmpeg string) SubtitleFunc {
 	return func(ctx context.Context, path string, index int, w io.Writer) error {
+		ext := strings.ToLower(filepath.Ext(path))
+		external := subs.IsSubtitleExt(ext)
+		if external {
+			// Subtitle files come in any encoding; ffmpeg assumes UTF-8.
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			dir, err := os.MkdirTemp("", "yomi-sub-")
+			if err != nil {
+				return err
+			}
+			defer os.RemoveAll(dir)
+			path = filepath.Join(dir, "in"+ext)
+			if err := os.WriteFile(path, subs.ToUTF8(raw), 0o600); err != nil {
+				return err
+			}
+		}
 		cmd := exec.CommandContext(ctx, ffmpeg, "-nostdin", "-v", "error", "-i", path,
 			"-map", "0:"+strconv.Itoa(index), "-f", "webvtt", "-")
-		cmd.Stdout = w
-		return cmd.Run()
+		if !external {
+			cmd.Stdout = w
+			return cmd.Run()
+		}
+		var out bytes.Buffer
+		cmd.Stdout = &out
+		if err := cmd.Run(); err != nil {
+			return err
+		}
+		if !bytes.Contains(out.Bytes(), []byte("-->")) {
+			return errors.New("subtitle file has no cues")
+		}
+		_, err := w.Write(out.Bytes())
+		return err
 	}
 }
 

@@ -26,6 +26,7 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/images"
 	"github.com/yomiwatch/yomi-server/internal/play"
 	"github.com/yomiwatch/yomi-server/internal/scan"
+	"github.com/yomiwatch/yomi-server/internal/subs"
 	"github.com/yomiwatch/yomi-server/internal/tmdb"
 )
 
@@ -773,8 +774,9 @@ func (e *env) movie(title, probe, problem string) (itemID, fileID int64) {
 		e.t.Fatal(err)
 	}
 	itemID, _ = r.LastInsertId()
-	r, err = e.db.Exec(`INSERT INTO files(item_id, path, probe_json, problem) VALUES(?, ?, ?, ?)`,
-		itemID, "/media/movies/"+title+".mkv", probe, problem)
+	langs, width := subs.ProbeColumns(probe)
+	r, err = e.db.Exec(`INSERT INTO files(item_id, path, probe_json, problem, sub_langs, video_width) VALUES(?, ?, ?, ?, ?, ?)`,
+		itemID, "/media/movies/"+title+".mkv", probe, problem, langs, width)
 	if err != nil {
 		e.t.Fatal(err)
 	}

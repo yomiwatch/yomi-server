@@ -23,6 +23,8 @@ export function titleMenuItems(actions: { onEdit?: () => void; onScan: () => voi
 export type MediaViewProps = {
   kind: ItemKind;
   items: BrowseItem[];
+  /** The wanted subtitle languages in the configured order (empty while subtitles are off). */
+  languages?: string[];
   /** The first page is being reloaded. */
   busy?: boolean;
   onEdit(item: BrowseItem): void;

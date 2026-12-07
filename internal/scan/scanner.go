@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/yomiwatch/yomi-server/internal/probe"
+	"github.com/yomiwatch/yomi-server/internal/subs"
 )
 
 // Prober probes a file; in production a wrapper around probe.Run.
@@ -27,6 +28,7 @@ type Result struct {
 // Scanner walks library folders and keeps items and files up to date.
 type Scanner struct {
 	db     *sql.DB
+	subs   *subs.Store
 	prober Prober
 	now    func() time.Time
 	// mediaDir: library roots and the targets of symlinked files must be
@@ -63,7 +65,7 @@ func IsVideoFile(name string) bool { return videoExts[strings.ToLower(filepath.E
 
 // New creates a Scanner.
 func New(db *sql.DB, prober func(ctx context.Context, path string) (probe.Info, []byte, error), now func() time.Time) *Scanner {
-	return &Scanner{db: db, prober: prober, now: now, progress: map[int64]Progress{}}
+	return &Scanner{db: db, subs: subs.NewStore(db), prober: prober, now: now, progress: map[int64]Progress{}}
 }
 
 // SetMediaDir confines scans to dir (the container's media folder): a
@@ -99,6 +101,7 @@ func (s *Scanner) clearProgress(lib int64) {
 type foundFile struct {
 	path, rel   string
 	size, mtime int64
+	sidecars    []subs.Sidecar // subtitle files next to the video, from the walk
 }
 
 type knownFile struct {
@@ -146,6 +149,10 @@ func (s *Scanner) ScanLibrary(ctx context.Context, libraryID int64) (Result, err
 		k, exists := known[f.path]
 		delete(known, f.path)
 		if exists && !k.problem && k.size == f.size && k.mtime == f.mtime {
+			// Sidecars can appear after the video.
+			if err := s.syncSidecars(ctx, k.id, f.sidecars); err != nil {
+				return res, err
+			}
 			s.setProgress(libraryID, Progress{Phase: PhaseProbing, Done: i + 1, Total: len(found)})
 			continue
 		}
@@ -153,14 +160,21 @@ func (s *Scanner) ScanLibrary(ctx context.Context, libraryID int64) (Result, err
 		if problem != "" {
 			res.Problems++
 		}
+		fileID := k.id
 		if exists {
 			err = s.updateFile(ctx, kind, k, f, probeJSON, problem)
 			res.Updated++
 		} else {
 			err = s.addFile(ctx, libraryID, kind, f, probeJSON, problem)
 			res.Added++
+			if err == nil {
+				err = s.db.QueryRowContext(ctx, `SELECT id FROM files WHERE path = ?`, f.path).Scan(&fileID)
+			}
 		}
 		if err != nil {
+			return res, err
+		}
+		if err := s.syncSidecars(ctx, fileID, f.sidecars); err != nil {
 			return res, err
 		}
 		s.setProgress(libraryID, Progress{Phase: PhaseProbing, Done: i + 1, Total: len(found)})
@@ -184,6 +198,14 @@ func (s *Scanner) ScanLibrary(ctx context.Context, libraryID int64) (Result, err
 		return res, err
 	}
 	return res, nil
+}
+
+// syncSidecars records the subtitle files the walk found next to a video.
+func (s *Scanner) syncSidecars(ctx context.Context, fileID int64, found []subs.Sidecar) error {
+	if err := s.subs.SyncSidecars(ctx, fileID, found); err != nil {
+		return fmt.Errorf("store subtitles: %w", err)
+	}
+	return nil
 }
 
 // walk collects all video files under root, skipping hidden files and
@@ -213,6 +235,9 @@ func walk(root, mediaDir string, onFile func(n int)) ([]foundFile, error) {
 		return nil, fmt.Errorf("%s is not a folder", root)
 	}
 	var out []foundFile
+	// Subtitle files per folder (paths under root), matched to videos once
+	// the walk is done: the walk reads every folder anyway.
+	subFiles := map[string][]subs.Sidecar{}
 	err = filepath.WalkDir(resolved, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -226,7 +251,11 @@ func walk(root, mediaDir string, onFile func(n int)) ([]foundFile, error) {
 		if d.IsDir() || !d.Type().IsRegular() && d.Type()&fs.ModeSymlink == 0 {
 			return nil
 		}
-		if !videoExts[strings.ToLower(filepath.Ext(p))] {
+		ext := strings.ToLower(filepath.Ext(p))
+		if !videoExts[ext] {
+			if subs.IsSubtitleExt(ext) {
+				addSubtitle(subFiles, root, resolved, boundary, p, d)
+			}
 			return nil
 		}
 		info, err := d.Info()
@@ -255,7 +284,49 @@ func walk(root, mediaDir string, onFile func(n int)) ([]foundFile, error) {
 	if err != nil {
 		return nil, fmt.Errorf("folder %s could not be read: %w", root, err)
 	}
+	for i := range out {
+		var cands []string
+		for _, c := range subFiles[filepath.Dir(out[i].path)] {
+			cands = append(cands, c.Path)
+		}
+		for _, sc := range subs.MatchSidecars(out[i].path, cands) {
+			for _, c := range subFiles[filepath.Dir(out[i].path)] {
+				if c.Path == sc.Path {
+					sc.Mtime = c.Mtime
+				}
+			}
+			out[i].sidecars = append(out[i].sidecars, sc)
+		}
+	}
 	return out, nil
+}
+
+// addSubtitle records a subtitle file found by the walk. A symlink must
+// point to a regular file inside the boundary, like a symlinked video; a
+// file that cannot be stat'ed is skipped.
+func addSubtitle(into map[string][]subs.Sidecar, root, resolved, boundary, p string, d fs.DirEntry) {
+	info, err := d.Info()
+	if err != nil {
+		return
+	}
+	if d.Type()&fs.ModeSymlink != 0 {
+		target, err := filepath.EvalSymlinks(p)
+		if err != nil || !within(boundary, target) {
+			return
+		}
+		if info, err = os.Stat(target); err != nil {
+			return
+		}
+	}
+	if !info.Mode().IsRegular() {
+		return
+	}
+	rel, err := filepath.Rel(resolved, p)
+	if err != nil {
+		return
+	}
+	out := filepath.Join(root, rel)
+	into[filepath.Dir(out)] = append(into[filepath.Dir(out)], subs.Sidecar{Path: out, Mtime: info.ModTime().Unix()})
 }
 
 func (s *Scanner) knownFiles(ctx context.Context, lib int64) (map[string]knownFile, error) {
@@ -362,8 +433,9 @@ func (s *Scanner) addFile(ctx context.Context, lib int64, libKind string, f foun
 	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO files(item_id, path, size, mtime, probe_json, problem) VALUES(?, ?, ?, ?, ?, ?)`,
-		itemID, f.path, f.size, f.mtime, probeJSON, problem); err != nil {
+	langs, width := subs.ProbeColumns(probeJSON)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO files(item_id, path, size, mtime, probe_json, problem, sub_langs, video_width) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
+		itemID, f.path, f.size, f.mtime, probeJSON, problem, langs, width); err != nil {
 		return fmt.Errorf("store file: %w", err)
 	}
 	if err := refreshStatus(ctx, tx, itemID, pl.baseStatus); err != nil {
@@ -483,9 +555,15 @@ func (s *Scanner) updateFile(ctx context.Context, libKind string, k knownFile, f
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `UPDATE files SET size = ?, mtime = ?, probe_json = ?, problem = ? WHERE id = ?`,
-		f.size, f.mtime, probeJSON, problem, k.id); err != nil {
+	langs, width := subs.ProbeColumns(probeJSON)
+	if _, err := tx.ExecContext(ctx, `UPDATE files SET size = ?, mtime = ?, probe_json = ?, problem = ?, sub_langs = ?, video_width = ? WHERE id = ?`,
+		f.size, f.mtime, probeJSON, problem, langs, width, k.id); err != nil {
 		return fmt.Errorf("update file: %w", err)
+	}
+	if k.size != f.size || k.mtime != f.mtime {
+		if err := subs.VideoReplaced(ctx, tx, k.id); err != nil {
+			return fmt.Errorf("reset subtitle checks: %w", err)
+		}
 	}
 	if err := refreshStatus(ctx, tx, k.itemID, place(libKind, f.rel).baseStatus); err != nil {
 		return err

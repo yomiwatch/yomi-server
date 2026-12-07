@@ -13,10 +13,11 @@ import {
   formatSize,
   languageName,
   mainFile,
-  subtitleDetail,
   videoCodecName,
 } from "../titleFormat";
+import type { SubtitleActions } from "../subtitleActions";
 import Icon from "./Icon";
+import SubtitleList from "./SubtitleList";
 
 /** "/media/films/Dune.mkv" -> { name: "Dune.mkv", folder: "/media/films/" }. */
 export function splitPath(path: string): { name: string; folder: string } {
@@ -64,7 +65,7 @@ function Tracks(props: { heading: string; rows: { name: string; detail: string; 
   );
 }
 
-function FileCard(props: { file: TitleFile; open: boolean }) {
+function FileCard(props: { file: TitleFile; open: boolean; wanted: string[]; actions?: SubtitleActions; busy?: boolean }) {
   const [open, setOpen] = createSignal(props.open);
   const id = createUniqueId();
   const f = () => props.file;
@@ -116,10 +117,10 @@ function FileCard(props: { file: TitleFile; open: boolean }) {
                 heading={t("title.audio")}
                 rows={f().audio.map((a) => ({ name: languageName(a.language), detail: audioDetail(a), default: a.default }))}
               />
-              <Tracks
-                heading={t("title.subtitles")}
-                rows={f().subtitles.map((s) => ({ name: languageName(s.language), detail: subtitleDetail(s), default: s.default }))}
-              />
+              <div class="title-tracks-col">
+                <h3>{t("title.subtitles")}</h3>
+                <SubtitleList file={f()} wanted={props.wanted} embedded actions={props.actions} busy={props.busy} />
+              </div>
             </div>
           </Show>
         </div>
@@ -128,11 +129,11 @@ function FileCard(props: { file: TitleFile; open: boolean }) {
   );
 }
 
-export default function TitleFiles(props: { files: TitleFile[] }) {
+export default function TitleFiles(props: { files: TitleFile[]; wanted?: string[]; actions?: SubtitleActions; busy?: boolean }) {
   const main = () => mainFile(props.files);
   return (
     <ul class="title-files">
-      <For each={props.files}>{(f) => <FileCard file={f} open={f === main()} />}</For>
+      <For each={props.files}>{(f) => <FileCard file={f} open={f === main()} wanted={props.wanted ?? []} actions={props.actions} busy={props.busy} />}</For>
     </ul>
   );
 }

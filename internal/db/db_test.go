@@ -1469,3 +1469,91 @@ func TestMigrationV20Collections(t *testing.T) {
 		t.Fatalf("after deleting the collection: collection_id = %v, %v", cid, err)
 	}
 }
+
+// Version 21: subtitles and subtitle_jobs; both follow their file on delete.
+func TestMigrationV21Subtitles(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "yomi.db")
+	old := openAt(t, path, 20)
+	if _, err := old.Exec(`INSERT INTO libraries(id,kind,path) VALUES(1,'movies','/m');
+		INSERT INTO items(id,kind,library_id,title) VALUES(7,'movie',1,'Alien');
+		INSERT INTO files(id,item_id,path,size,mtime) VALUES(9,7,'/m/Alien.mkv',1,1)`); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	d, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if _, err := d.Exec(`INSERT INTO subtitles(file_id,kind,path,language) VALUES(9,'sidecar','/m/Alien.nl.srt','nl')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`INSERT INTO subtitles(file_id,kind,path) VALUES(9,'sidecar','/m/Alien.nl.srt')`); err == nil {
+		t.Fatal("duplicate path accepted")
+	}
+	if _, err := d.Exec(`INSERT INTO subtitles(file_id,kind,path) VALUES(9,'bogus','/m/x.srt')`); err == nil {
+		t.Fatal("unknown kind accepted")
+	}
+	var status string
+	if err := d.QueryRow(`SELECT status FROM subtitles WHERE path = '/m/Alien.nl.srt'`).Scan(&status); err != nil || status != "unchecked" {
+		t.Fatalf("default status = %q, %v", status, err)
+	}
+	if _, err := d.Exec(`INSERT INTO subtitle_jobs(file_id,language) VALUES(9,'nl')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`INSERT INTO subtitle_jobs(file_id,language) VALUES(9,'nl')`); err == nil {
+		t.Fatal("duplicate job accepted")
+	}
+	if _, err := d.Exec(`DELETE FROM files WHERE id = 9`); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := d.QueryRow(`SELECT (SELECT COUNT(*) FROM subtitles) + (SELECT COUNT(*) FROM subtitle_jobs)`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("rows left after deleting the file: %d, %v", n, err)
+	}
+}
+
+// Version 21 also: a deleted record of a file Yomi wrote leaves its path
+// and fingerprint in subtitle_orphans, also when the media file's delete
+// cascades; files get sub_langs and video_width (NULL until read).
+func TestMigrationV21OrphansAndFileColumns(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "yomi.db")
+	old := openAt(t, path, 20)
+	if _, err := old.Exec(`INSERT INTO libraries(id,kind,path) VALUES(1,'movies','/m');
+		INSERT INTO items(id,kind,library_id,title) VALUES(7,'movie',1,'Alien');
+		INSERT INTO files(id,item_id,path,size,mtime) VALUES(9,7,'/m/Alien.mkv',1,1)`); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	d, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	var langs sql.NullString
+	var width sql.NullInt64
+	if err := d.QueryRow(`SELECT sub_langs, video_width FROM files WHERE id = 9`).Scan(&langs, &width); err != nil || langs.Valid || width.Valid {
+		t.Fatalf("existing file: sub_langs %v video_width %v, %v", langs, width, err)
+	}
+	if _, err := d.Exec(`INSERT INTO subtitles(file_id,kind,path,language,written_by_yomi,fingerprint) VALUES(9,'download','/m/Alien.nl.srt','nl',1,'3:5');
+		INSERT INTO subtitles(file_id,kind,path,language) VALUES(9,'sidecar','/m/Alien.en.srt','en')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`DELETE FROM files WHERE id = 9`); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := d.Query(`SELECT path, fingerprint FROM subtitle_orphans`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var got []string
+	for rows.Next() {
+		var p, fp string
+		rows.Scan(&p, &fp)
+		got = append(got, p+" "+fp)
+	}
+	if len(got) != 1 || got[0] != "/m/Alien.nl.srt 3:5" {
+		t.Fatalf("orphans %v (only Yomi's file, with its fingerprint)", got)
+	}
+}
