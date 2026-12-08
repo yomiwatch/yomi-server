@@ -123,6 +123,9 @@ type freeSpaceChecker interface {
 // Scanner scans libraries (scan.Scanner).
 type Scanner interface {
 	ScanLibrary(ctx context.Context, libraryID int64) (scan.Result, error)
+	// ScanTitle scans the folders of one movie or series; scan.ErrBusy
+	// while a library is being scanned, scan.ErrNotTitle for other items.
+	ScanTitle(ctx context.Context, itemID int64) (scan.Result, error)
 	Progress() map[int64]scan.Progress
 }
 

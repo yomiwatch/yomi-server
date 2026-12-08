@@ -284,6 +284,21 @@ type fakeScanner struct {
 	scan func(ctx context.Context, id int64) (scan.Result, error)
 	// progress is what Progress reports.
 	progress map[int64]scan.Progress
+	// titles are the items ScanTitle was called for; scanTitle, when set,
+	// does the title scan instead.
+	titles    []int64
+	scanTitle func(ctx context.Context, id int64) (scan.Result, error)
+}
+
+func (s *fakeScanner) ScanTitle(ctx context.Context, id int64) (scan.Result, error) {
+	s.mu.Lock()
+	s.titles = append(s.titles, id)
+	fn := s.scanTitle
+	s.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, id)
+	}
+	return scan.Result{Updated: 1}, nil
 }
 
 func (s *fakeScanner) ScanLibrary(ctx context.Context, id int64) (scan.Result, error) {

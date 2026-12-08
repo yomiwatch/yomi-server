@@ -176,6 +176,10 @@ type fakeScanner struct {
 	onScan func(id int64) // runs during a successful scan
 }
 
+func (f *fakeScanner) ScanTitle(ctx context.Context, id int64) (scan.Result, error) {
+	return scan.Result{}, nil
+}
+
 func (f *fakeScanner) ScanLibrary(ctx context.Context, id int64) (scan.Result, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

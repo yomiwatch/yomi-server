@@ -509,6 +509,63 @@ func (a *API) stopScan(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// scanItem: POST /admin/api/v1/items/{id}/scan scans the folders of one
+// movie or series and answers what it did: {added, updated, removed,
+// problems, gone}, gone when the title has no files left and was removed.
+// New items are matched with TMDB afterwards, in the background.
+func (a *API) scanItem(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	var lib int64
+	var kind string
+	err := a.rd.QueryRowContext(r.Context(), `SELECT library_id, kind FROM items WHERE id = ?`, id).Scan(&lib, &kind)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && kind != "movie" && kind != "series") {
+		writeError(w, http.StatusNotFound, apierr.CodeItemNotFound, "movie or series not found")
+		return
+	}
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	if a.cfg.Scanner == nil {
+		writeError(w, http.StatusServiceUnavailable, apierr.CodeScanUnavailable, "scanning is not available")
+		return
+	}
+	if a.isScanning(lib) {
+		writeError(w, http.StatusConflict, apierr.CodeLibraryScanning, "this library is already being scanned")
+		return
+	}
+	res, err := a.cfg.Scanner.ScanTitle(r.Context(), id)
+	a.counts.invalidate()
+	switch {
+	case errors.Is(err, scan.ErrBusy):
+		writeError(w, http.StatusConflict, apierr.CodeScanBusy, "another scan is running")
+		return
+	case errors.Is(err, scan.ErrNotTitle):
+		writeError(w, http.StatusNotFound, apierr.CodeItemNotFound, "movie or series not found")
+		return
+	case err != nil:
+		a.log.Warn("title scan failed", "item", id, "err", err)
+		writeError(w, http.StatusInternalServerError, apierr.CodeTitleScanFailed, "the title could not be scanned")
+		return
+	}
+	var exists bool
+	if err := a.rd.QueryRowContext(r.Context(), `SELECT EXISTS (SELECT 1 FROM items WHERE id = ?)`, id).Scan(&exists); err != nil {
+		a.internal(w, err)
+		return
+	}
+	a.log.Info("title scan done", "item", id, "added", res.Added, "updated", res.Updated,
+		"removed", res.Removed, "problems", res.Problems)
+	if res.Added > 0 {
+		a.background(a.enrichAfterScan)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"added": res.Added, "updated": res.Updated, "removed": res.Removed, "problems": res.Problems, "gone": !exists,
+	})
+}
+
 // libraryExists writes a 404 (or 500) and returns false when library id
 // does not exist.
 func (a *API) libraryExists(w http.ResponseWriter, ctx context.Context, id int64) bool {

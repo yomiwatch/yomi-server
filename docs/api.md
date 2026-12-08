@@ -468,6 +468,7 @@ Base path `/admin/api/v1`.
 | `POST /libraries/{id}/scan/stop` | | `204` | `library_not_found`, `scan_not_running` |
 | `GET /folders?path=&q=` | | `{path, parent, folders: [{name, path, hasSubfolders, inUse}], videoFiles, subfolders, truncated}` | `path_outside_media`, `path_not_folder`, `folder_not_found`, `folder_not_readable` |
 | `GET /unmatched` | | `[{id, kind, title, year, libraryId, path, tmdbId, rating, ratingSource, status, suggestedQuery, suggestedYear}]` | |
+| `POST /items/{id}/scan` | | `{added, updated, removed, problems, gone}`: scans only this movie's or series' folders ([title scan](#title-scan)); `gone` = no files left, the title was removed | `item_not_found`, `library_scanning`, `scan_busy`, `scan_unavailable`, `title_scan_failed` |
 | `POST /items/{id}/assign` | `{tmdbId}` | `{itemId}`: matches the item by hand ([versions](#movie-versions)) | `invalid_tmdb_id`, `item_not_found`, `tmdb_id_not_found`, `tmdb_no_key`, `tmdb_unavailable`, `tmdb_failed` |
 | `GET /tmdb/search?kind=movie\|series&q=&year=&item=` | | up to 20 `[{tmdbId, title, year, overview, posterUrl, inLibrary?}]` ([versions](#movie-versions)) | `invalid_query`, `tmdb_no_key`, `tmdb_failed` |
 | `GET /items?unrated=true&offset=&limit=` | | `{items, total}`: movies and series without an age rating (limit 50, at most 200) | `invalid_query`, `invalid_paging` |
@@ -494,6 +495,22 @@ Base path `/admin/api/v1`.
     ask first. Without `item`, or for series, results have no `inLibrary`.
   - A movie is a problem (`status: "problem"`) only while none of its files plays; a broken version
     next to a good one does not keep it from being matched.
+
+<a id="title-scan"></a>
+
+- **Title scan** (`POST /items/{id}/scan`): the rules of a library scan, limited to one title's folders.
+
+  | Title | Folders scanned | New files |
+  |-------|-----------------|-----------|
+  | Movie | the folder of each file, no subfolders | added, unless the folder is the library root |
+  | Series | its folder below the library, with subfolders | added, unless the episodes sit in the library root |
+
+  - Files of other titles are left alone. It answers when done; new titles are matched with TMDB
+    afterwards, in the background.
+  - A folder that is gone counts as empty, but only while the library root is readable and not
+    empty; otherwise `title_scan_failed` and nothing is removed.
+  - It does not wait for a library scan: `library_scanning` while its own library is being scanned,
+    `scan_busy` while another one is.
 
 <a id="media-browser"></a>
 
@@ -841,6 +858,7 @@ that this table matches that file.
 | `profile_name_required` | 400 | `name` is missing |
 | `profile_not_found` | 404 | the profile does not exist |
 | `rate_limited` | 429 | too many attempts ([Rate limits](#rate-limits)) |
+| `scan_busy` | 409 | a title scan while a library is being scanned |
 | `scan_not_running` | 409 | the library is not being scanned |
 | `scan_unavailable` | 503 | scanning is not available |
 | `session_not_found` | 404 | unknown playback session, or a wrong key in the URL |
@@ -853,6 +871,7 @@ that this table matches that file.
 | `subtitle_not_found` | 404 | unknown file or subtitle track, or (rejecting) an unknown subtitle id |
 | `subtitles_failed` | 502 | OpenSubtitles refused the login or could not be reached (`POST /subtitles/test`); the message says why. Other failures are `500 internal` |
 | `subtitles_off` | 409 | subtitle downloads are not set up: no OpenSubtitles key is stored, or the server runs without the subtitle worker |
+| `title_scan_failed` | 500 | a title's folders could not be read, or the library looks unmounted; nothing was removed |
 | `tmdb_failed` | 502 | matching failed; TMDB may be unreachable |
 | `tmdb_id_not_found` | 404 | this id does not exist at TMDB |
 | `tmdb_no_key` | 503 | no TMDB key configured |

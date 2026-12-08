@@ -220,6 +220,10 @@ const (
 	CodeScanUnavailable = "scan_unavailable"
 	// CodeScanNotRunning (409): stopping a scan while the library is not being scanned.
 	CodeScanNotRunning = "scan_not_running"
+	// CodeScanBusy (409): a title scan while a library is being scanned.
+	CodeScanBusy = "scan_busy"
+	// CodeTitleScanFailed (500): a title's folders could not be scanned (unreadable, or the library looks unmounted).
+	CodeTitleScanFailed = "title_scan_failed"
 	// CodeInvalidTMDBID (400): tmdbId is not a positive number.
 	CodeInvalidTMDBID = "invalid_tmdb_id"
 	// CodeTMDBUnavailable (503): TMDB matching is not available.

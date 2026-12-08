@@ -141,19 +141,29 @@ func (s *Scanner) ScanLibrary(ctx context.Context, libraryID int64) (Result, err
 		return res, fmt.Errorf("library folder %s is empty; is it not mounted?", root)
 	}
 	s.setProgress(libraryID, Progress{Phase: PhaseProbing, Total: len(found)})
+	err = s.apply(ctx, libraryID, kind, root, found, known, func(done int) {
+		s.setProgress(libraryID, Progress{Phase: PhaseProbing, Done: done, Total: len(found)})
+	}, &res)
+	return res, err
+}
 
+// apply brings the database in line with found: it probes new and changed
+// files (and files with a problem), records their subtitle files, and
+// removes the known files that were not found, with the items left empty.
+// known holds the files the scan is about; apply empties it.
+func (s *Scanner) apply(ctx context.Context, libraryID int64, kind, root string, found []foundFile, known map[string]knownFile, onFile func(done int), res *Result) error {
 	for i, f := range found {
 		if err := ctx.Err(); err != nil {
-			return res, err
+			return err
 		}
 		k, exists := known[f.path]
 		delete(known, f.path)
 		if exists && !k.problem && k.size == f.size && k.mtime == f.mtime {
 			// Sidecars can appear after the video.
 			if err := s.syncSidecars(ctx, k.id, f.sidecars); err != nil {
-				return res, err
+				return err
 			}
-			s.setProgress(libraryID, Progress{Phase: PhaseProbing, Done: i + 1, Total: len(found)})
+			onFile(i + 1)
 			continue
 		}
 		probeJSON, problem := s.probe(ctx, f.path)
@@ -161,6 +171,7 @@ func (s *Scanner) ScanLibrary(ctx context.Context, libraryID int64) (Result, err
 			res.Problems++
 		}
 		fileID := k.id
+		var err error
 		if exists {
 			err = s.updateFile(ctx, kind, k, f, probeJSON, problem)
 			res.Updated++
@@ -172,18 +183,18 @@ func (s *Scanner) ScanLibrary(ctx context.Context, libraryID int64) (Result, err
 			}
 		}
 		if err != nil {
-			return res, err
+			return err
 		}
 		if err := s.syncSidecars(ctx, fileID, f.sidecars); err != nil {
-			return res, err
+			return err
 		}
-		s.setProgress(libraryID, Progress{Phase: PhaseProbing, Done: i + 1, Total: len(found)})
+		onFile(i + 1)
 	}
 
 	touched := map[int64]bool{}
 	for _, k := range known {
 		if _, err := s.db.ExecContext(ctx, `DELETE FROM files WHERE id = ?`, k.id); err != nil {
-			return res, fmt.Errorf("remove file: %w", err)
+			return fmt.Errorf("remove file: %w", err)
 		}
 		touched[k.itemID] = true
 		res.Removed++
@@ -191,13 +202,10 @@ func (s *Scanner) ScanLibrary(ctx context.Context, libraryID int64) (Result, err
 	// A removed version can change whether the movie plays.
 	for id := range touched {
 		if err := s.refreshAfterRemoval(ctx, kind, root, id); err != nil {
-			return res, err
+			return err
 		}
 	}
-	if err := s.pruneItems(ctx, libraryID); err != nil {
-		return res, err
-	}
-	return res, nil
+	return s.pruneItems(ctx, libraryID)
 }
 
 // syncSidecars records the subtitle files the walk found next to a video.
@@ -216,6 +224,18 @@ func (s *Scanner) syncSidecars(ctx context.Context, fileID int64, found []subs.S
 // the root), so a planted link cannot expose other files. onFile is called
 // with the number of files found so far after each one.
 func walk(root, mediaDir string, onFile func(n int)) ([]foundFile, error) {
+	return walkIn(root, root, mediaDir, true, onFile)
+}
+
+// walkIn is walk limited to dir, a folder inside root (or root itself),
+// and with recursive false to the files directly in dir. Paths, rel and
+// the symlink rules stay those of a walk of root. A dir reached through a
+// symlink is an error: a walk of root does not follow symlinked folders.
+func walkIn(root, dir, mediaDir string, recursive bool, onFile func(n int)) ([]foundFile, error) {
+	relDir, err := filepath.Rel(root, dir)
+	if err != nil || relDir == ".." || strings.HasPrefix(relDir, ".."+string(filepath.Separator)) {
+		return nil, fmt.Errorf("folder %s is outside the library %s", dir, root)
+	}
 	resolved, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		return nil, fmt.Errorf("folder %s could not be read: %w", root, err)
@@ -234,19 +254,35 @@ func walk(root, mediaDir string, onFile func(n int)) ([]foundFile, error) {
 	} else if !fi.IsDir() {
 		return nil, fmt.Errorf("%s is not a folder", root)
 	}
+	start := filepath.Join(resolved, relDir)
+	if start != resolved {
+		if real, err := filepath.EvalSymlinks(start); err != nil {
+			return nil, fmt.Errorf("folder %s could not be read: %w", dir, err)
+		} else if real != start {
+			return nil, fmt.Errorf("folder %s is a symlink", dir)
+		}
+		if fi, err := os.Stat(start); err != nil {
+			return nil, fmt.Errorf("folder %s could not be read: %w", dir, err)
+		} else if !fi.IsDir() {
+			return nil, fmt.Errorf("%s is not a folder", dir)
+		}
+	}
 	var out []foundFile
 	// Subtitle files per folder (paths under root), matched to videos once
 	// the walk is done: the walk reads every folder anyway.
 	subFiles := map[string][]subs.Sidecar{}
-	err = filepath.WalkDir(resolved, func(p string, d fs.DirEntry, err error) error {
+	err = filepath.WalkDir(start, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if p != resolved && strings.HasPrefix(d.Name(), ".") {
+		if p != start && strings.HasPrefix(d.Name(), ".") {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
 			return nil
+		}
+		if p != start && d.IsDir() && !recursive {
+			return filepath.SkipDir
 		}
 		if d.IsDir() || !d.Type().IsRegular() && d.Type()&fs.ModeSymlink == 0 {
 			return nil
@@ -282,7 +318,7 @@ func walk(root, mediaDir string, onFile func(n int)) ([]foundFile, error) {
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("folder %s could not be read: %w", root, err)
+		return nil, fmt.Errorf("folder %s could not be read: %w", dir, err)
 	}
 	for i := range out {
 		var cands []string
@@ -631,4 +667,135 @@ func (s *Scanner) pruneItems(ctx context.Context, lib int64) error {
 func within(parent, child string) bool {
 	rel, err := filepath.Rel(parent, child)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// ErrBusy is returned by ScanTitle while a library is being scanned.
+var ErrBusy = errors.New("a scan is running")
+
+// ErrNotTitle is returned by ScanTitle for an item that is not a movie or
+// series.
+var ErrNotTitle = errors.New("not a movie or series")
+
+// ScanTitle scans the folders of one movie or series, by the rules of a
+// library scan:
+//
+//   - a movie: the folder of each of its files, without subfolders;
+//   - a series: the folder below the library that holds its episodes, with
+//     subfolders (episodes directly in the library root: only that folder).
+//
+// New files are added only from a folder of the title's own, not from the
+// library root, where they would belong to other titles; files of other
+// titles are left alone. A folder that is gone counts as empty, but only
+// while the library root is readable and not empty (an unmounted share
+// removes nothing). It does not wait for a library scan: it returns
+// ErrBusy instead.
+func (s *Scanner) ScanTitle(ctx context.Context, itemID int64) (Result, error) {
+	var res Result
+	if !s.scanMu.TryLock() {
+		return res, ErrBusy
+	}
+	defer s.scanMu.Unlock()
+
+	var itemKind, libKind, root string
+	var lib int64
+	err := s.db.QueryRowContext(ctx, `SELECT i.kind, i.library_id, l.kind, l.path FROM items i JOIN libraries l ON l.id = i.library_id WHERE i.id = ?`, itemID).
+		Scan(&itemKind, &lib, &libKind, &root)
+	if errors.Is(err, sql.ErrNoRows) {
+		return res, fmt.Errorf("item %d: %w", itemID, ErrNotTitle)
+	}
+	if err != nil {
+		return res, fmt.Errorf("read item: %w", err)
+	}
+	if itemKind != "movie" && itemKind != "series" {
+		return res, fmt.Errorf("item %d: %w", itemID, ErrNotTitle)
+	}
+
+	all, err := s.knownFiles(ctx, lib)
+	if err != nil {
+		return res, err
+	}
+	own, err := s.titleFiles(ctx, itemKind, itemID)
+	if err != nil {
+		return res, err
+	}
+	known := map[string]knownFile{}
+	scopes := map[string]bool{} // folder → recursive
+	for _, p := range own {
+		k, ok := all[p]
+		if !ok {
+			continue
+		}
+		known[p] = k
+		dir, recursive := filepath.Dir(p), false
+		if itemKind == "series" {
+			dir = topFolder(root, p)
+			recursive = dir != root
+		}
+		scopes[dir] = recursive
+	}
+	if len(known) == 0 {
+		return res, nil
+	}
+
+	seen := map[string]bool{}
+	var found []foundFile
+	for dir, recursive := range scopes {
+		if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) && dir != root {
+			if entries, rerr := os.ReadDir(root); rerr != nil || len(entries) == 0 {
+				return res, fmt.Errorf("library folder %s is empty or unreadable; is it not mounted?", root)
+			}
+			continue
+		}
+		files, err := walkIn(root, dir, s.mediaDir, recursive, func(int) {})
+		if err != nil {
+			return res, err
+		}
+		for _, f := range files {
+			_, mine := known[f.path]
+			_, other := all[f.path]
+			if seen[f.path] || !mine && (other || dir == root) {
+				continue
+			}
+			seen[f.path] = true
+			found = append(found, f)
+		}
+	}
+	err = s.apply(ctx, lib, libKind, root, found, known, func(int) {}, &res)
+	return res, err
+}
+
+// titleFiles returns the paths of the files of a movie, or of the episodes
+// of a series.
+func (s *Scanner) titleFiles(ctx context.Context, itemKind string, itemID int64) ([]string, error) {
+	q := `SELECT path FROM files WHERE item_id = ?`
+	if itemKind == "series" {
+		q = `SELECT f.path FROM files f JOIN items e ON e.id = f.item_id JOIN items se ON se.id = e.parent_id WHERE se.parent_id = ?`
+	}
+	rows, err := s.db.QueryContext(ctx, q, itemID)
+	if err != nil {
+		return nil, fmt.Errorf("read files: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// topFolder is the folder directly below root that holds file, or root for
+// a file directly in it.
+func topFolder(root, file string) string {
+	rel, err := filepath.Rel(root, file)
+	if err != nil {
+		return filepath.Dir(file)
+	}
+	if i := strings.IndexByte(rel, filepath.Separator); i > 0 {
+		return filepath.Join(root, rel[:i])
+	}
+	return root
 }
