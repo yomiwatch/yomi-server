@@ -213,7 +213,8 @@ func (a *API) profiles(ctx context.Context, householdID, lockedID int64) ([]prof
 	return out, rows.Err()
 }
 
-func (a *API) serverName(ctx context.Context) string {
+// ServerName is the name the admin gave the server, or the default.
+func (a *API) ServerName(ctx context.Context) string {
 	if n := a.setting(ctx, "server_name"); n != "" {
 		return n
 	}
@@ -237,7 +238,7 @@ func (a *API) serverInfo(w http.ResponseWriter, r *http.Request) {
 		locked = &d.LockedProfileID
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"name":            a.serverName(r.Context()),
+		"name":            a.ServerName(r.Context()),
 		"version":         a.cfg.Version,
 		"profiles":        ps,
 		"url":             callURL(a.cfg.WebURL),

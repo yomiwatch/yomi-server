@@ -589,6 +589,7 @@ Fields marked **ro** can only be read; leave a field out of `PUT` to keep its va
 | `ratingCountry` | a country from `GET /rating-systems` (default `US`). Changing it looks up all ratings again in the background |
 | `metadataLanguage` | `xx-YY`, e.g. `nl-NL` (default `en-US`). Changing it fetches all titles again in the background |
 | `updateCheck` | `false` = never contact the update server (default `true`) |
+| `announceLan` | `false` = do not announce on the local network (Bonjour, for the iPhone app; default `true`) |
 | `openSubtitlesKey`, `openSubtitlesPassword` (write) / `openSubtitlesKeySet`, `openSubtitlesPasswordSet` (ro) | OpenSubtitles API key and account password; stored like the TMDB key and never returned, only whether they are set. `""` clears. The key is at most 512 characters without white space, the password at most 256 (spaces allowed) |
 | `openSubtitlesUser` | OpenSubtitles user name (returned), at most 128 characters without white space; `""` clears |
 | `subtitleLanguages` | up to 6 ISO 639-1 codes like `["nl", "en"]`, lower-cased and without duplicates. Default: the language of `metadataLanguage` (`nl-NL` gives `nl`); `[]` = none |

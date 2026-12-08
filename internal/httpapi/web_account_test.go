@@ -47,7 +47,7 @@ func TestWebServerNamePublic(t *testing.T) {
 	e := newEnv(t)
 	w := e.webDo("GET", "/server", nil)
 	wantStatus(t, w, http.StatusOK)
-	if got := decodeBody[map[string]string](t, w)["name"]; got != e.api.serverName(t.Context()) || got == "" {
+	if got := decodeBody[map[string]string](t, w)["name"]; got != e.api.ServerName(t.Context()) || got == "" {
 		t.Fatalf("name = %q", got)
 	}
 }

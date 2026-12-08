@@ -704,6 +704,9 @@ type settingsJSON struct {
 	MetadataLanguage string `json:"metadataLanguage"`
 	// UpdateCheck: the server may look up the latest version (default on).
 	UpdateCheck bool `json:"updateCheck"`
+	// AnnounceLAN: the server announces itself on the local network
+	// (Bonjour) so the phone app can find it (default on).
+	AnnounceLAN bool `json:"announceLan"`
 
 	// OpenSubtitles: the key and password are never returned, only whether
 	// they are set. The languages are ISO 639-1 codes, the times HH:MM
@@ -729,7 +732,10 @@ const (
 	settingOnboardingDone = "onboarding_done"
 	// settingUpdateCheck is "off" when the update check is disabled;
 	// unset or anything else: on.
-	settingUpdateCheck   = "update_check"
+	settingUpdateCheck = "update_check"
+	// settingAnnounceLAN is "off" when the Bonjour announcement is
+	// disabled; unset or anything else: on.
+	settingAnnounceLAN   = "announce_lan"
 	defaultMaxTranscodes = 2
 )
 
@@ -766,7 +772,7 @@ func (a *API) uploadMbps(ctx context.Context) int {
 func (a *API) currentSettings(r *http.Request) settingsJSON {
 	ctx := r.Context()
 	ad := a.address()
-	s := settingsJSON{ServerName: a.serverName(ctx),
+	s := settingsJSON{ServerName: a.ServerName(ctx),
 		CustomURL: a.setting(ctx, "custom_url"), CustomURLEffective: ad.customURL, AddressMode: ad.mode}
 	if s.CustomURLEffective != "" {
 		s.CustomURLSource = ad.source
@@ -784,6 +790,7 @@ func (a *API) currentSettings(r *http.Request) settingsJSON {
 	s.RatingCountry = a.ratingCountry(ctx)
 	s.MetadataLanguage = a.metadataLanguage(ctx)
 	s.UpdateCheck = a.setting(ctx, settingUpdateCheck) != "off"
+	s.AnnounceLAN = a.AnnounceOnLAN(ctx)
 	s.OpenSubtitlesKeySet = a.setting(ctx, subsettings.KeyAPIKey) != ""
 	s.OpenSubtitlesUser = a.setting(ctx, subsettings.KeyUsername)
 	s.OpenSubtitlesPasswordSet = a.setting(ctx, subsettings.KeyPassword) != ""
@@ -827,6 +834,7 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 
 		MetadataLanguage *string `json:"metadataLanguage"`
 		UpdateCheck      *bool   `json:"updateCheck"`
+		AnnounceLAN      *bool   `json:"announceLan"`
 
 		// Write-only secrets: "" clears. Languages and times replace the list.
 		OpenSubtitlesKey      *string   `json:"openSubtitlesKey"`
@@ -922,6 +930,13 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 			clearKeys = append(clearKeys, settingUpdateCheck)
 		} else {
 			set[settingUpdateCheck] = "off"
+		}
+	}
+	if b.AnnounceLAN != nil {
+		if *b.AnnounceLAN {
+			clearKeys = append(clearKeys, settingAnnounceLAN)
+		} else {
+			set[settingAnnounceLAN] = "off"
 		}
 	}
 	if b.UploadMbps != nil {
@@ -1536,4 +1551,10 @@ func compatNotice(v updates.Versions) *compatNoticeJSON {
 		return &compatNoticeJSON{Component: "connect", Date: p.From}
 	}
 	return nil
+}
+
+// AnnounceOnLAN reports whether the server may announce itself on the local
+// network: true unless the setting is "off".
+func (a *API) AnnounceOnLAN(ctx context.Context) bool {
+	return a.setting(ctx, settingAnnounceLAN) != "off"
 }
