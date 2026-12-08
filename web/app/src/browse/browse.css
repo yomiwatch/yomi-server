@@ -178,6 +178,30 @@
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+.banner-overview-open {
+  display: block;
+  -webkit-line-clamp: unset;
+  line-clamp: unset;
+  overflow: visible;
+}
+/* More / Less under the overview, close to it. */
+.banner-more {
+  margin-top: -10px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.banner-more:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 3px;
+}
 .banner-actions {
   display: flex;
   flex-wrap: wrap;

@@ -133,6 +133,8 @@
   "detail.continue": "Continue watching",
   "detail.fromStart": "Play from start",
   "detail.play": "Play",
+  "detail.overviewMore": "More",
+  "detail.overviewLess": "Less",
   "detail.continueEpisode": "S{season} · E{episode} continue watching",
   "detail.playEpisode": "Play S{season} · E{episode}",
   "detail.playFirst": "Play from the start",

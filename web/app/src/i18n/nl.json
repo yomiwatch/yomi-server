@@ -133,6 +133,8 @@
   "detail.continue": "Verder kijken",
   "detail.fromStart": "Vanaf begin",
   "detail.play": "Afspelen",
+  "detail.overviewMore": "Meer",
+  "detail.overviewLess": "Minder",
   "detail.continueEpisode": "S{season} · E{episode} verder kijken",
   "detail.playEpisode": "S{season} · E{episode} afspelen",
   "detail.playFirst": "Vanaf het begin afspelen",

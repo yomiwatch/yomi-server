@@ -16,6 +16,7 @@ import { Spinner } from "../ui/Spinner";
 import { backFallback, canGoBack } from "./back";
 import { createLoad, playHref } from "./load";
 import { LoadError } from "./LoadError";
+import { Overview } from "./Overview";
 import { TracksPanel } from "./TracksPanel";
 import { CheckIcon } from "./PosterCard";
 import { createWatchedAction, hidesSpoilers, isWatched, spoilerHidden } from "./watched";
@@ -285,7 +286,7 @@ function Title(props: { data: Loaded; /** The quiet reload after a watched chang
               )}
             </Show>
           </p>
-          <Show when={item().overview}>{(o) => <p class="banner-overview">{o()}</p>}</Show>
+          <Show when={item().overview}>{(o) => <Overview text={o()} />}</Show>
           <div class="banner-actions">
             <Show
               when={isSeries}
