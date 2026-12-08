@@ -170,7 +170,7 @@ describe("detail", () => {
     expect(badges).toEqual(["4K", "HDR10", "PG-13"]);
   });
 
-  it("chooses audio and subtitles before playing, remembered for the player", async () => {
+  it("chooses audio and subtitles before playing, remembered on the server for the series", async () => {
     const user = userEvent.setup();
     localStorage.clear();
     const next: Detail = {
@@ -180,8 +180,19 @@ describe("detail", () => {
         { index: 2, codec: "aac", language: "nld", channels: 6, default: false },
       ],
       subtitles: [{ index: 3, codec: "subrip", language: "nld", image: false, default: false, forced: false }],
+      tracks: { audioIndex: 1, subtitleIndex: null, source: "profile" },
     };
-    const calls = mountApp("/title/9", server((c) => (c.path === "/api/v1/items/23" ? next : undefined)));
+    const calls = mountApp(
+      "/title/9",
+      server((c) => {
+        if (c.path === "/api/v1/items/23/track-choice") {
+          const b = c.body as { audioLanguage: string; subtitleLanguage: string };
+          next.tracks = { audioIndex: b.audioLanguage === "nld" ? 2 : 1, subtitleIndex: b.subtitleLanguage === "nld" ? 3 : null, source: "title" };
+          return json(204, null);
+        }
+        return c.path === "/api/v1/items/23" ? next : undefined;
+      }),
+    );
     const button = await screen.findByRole("button", { name: "Audio & subtitles" });
     await user.click(button);
     expect(calls.some((c) => c.path === "/api/v1/items/23")).toBe(true);
@@ -189,8 +200,11 @@ describe("detail", () => {
     expect(within(menu).getByRole("button", { name: /English/, pressed: true })).toBeTruthy();
     await user.click(within(menu).getByRole("button", { name: /Dutch 5\.1/ }));
     await user.click(within(menu).getAllByRole("button", { name: /^Dutch$/ })[0]);
+    await waitFor(() =>
+      expect(calls.filter((c) => c.path === "/api/v1/items/23/track-choice").at(-1)?.body).toEqual({ audioLanguage: "nld", subtitleLanguage: "nld" }),
+    );
     expect(within(menu).getByRole("button", { name: /Dutch 5\.1/, pressed: true })).toBeTruthy();
-    expect(JSON.parse(localStorage.getItem(`yomi.tracks.${anna.id}`) ?? "{}")).toEqual({ audioLang: "nld", subtitleLang: "nld" });
+    expect(localStorage.getItem(`yomi.tracks.${anna.id}`)).toBeNull();
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: "Audio & subtitles" })).toBeNull();
   });

@@ -623,6 +623,24 @@
 .tracks-lists.tracks-two {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
+/* Under both lists: a failed save, and "Use profile default" when the title has its own choice. */
+.tracks-foot {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 12px 12px 4px;
+}
+.tracks-notice {
+  margin: 0;
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+.tracks-reset {
+  margin-left: auto;
+}
 .tracks-col > div[role="group"] {
   display: flex;
   flex-direction: column;

@@ -111,9 +111,10 @@ Base path `/api/v1`. **Auth:** `–` none · `device` device token, user cookie 
 | `GET /search?q=` | session | `{items}`, matched by title |
 | `GET /collections/{id}` | session | `{id, name, overview, images: {poster, backdrop}, items}`: a TMDB collection with the movies the profile may see, by year (unknown last) then title. `404 item_not_found` when it sees none |
 | `GET /favorites`, `PUT`/`DELETE /favorites/{id}` | session | favourites (movies and series only) |
+| `PUT /items/{id}/track-choice` `{audioLanguage, subtitleLanguage}`, `DELETE /items/{id}/track-choice` | session | `204`: stores or removes the profile's track choice for the item's title ([Items](#items)) |
 | `PUT /progress/{itemId}` `{positionS, durationS, sessionId?}` | session | saves progress; counts as watched from 90 %. With `sessionId` it also works as a keepalive |
 | `PUT /watched/{itemId}` `{watched: true|false}` | session | marks a movie, episode, season or series (every playable episode the profile may see, specials included) watched or not for this profile; answers 204. `true` keeps a known duration, puts the position at its end and sets watched, so the item leaves continue watching and next-episode skips it; `false` deletes the progress (not started). A hidden or unknown item is 404 `item_not_found`; a missing `watched` is 400 `invalid_json` |
-| `POST /play` `{itemId, startSeconds, audioIndex, subtitleIndex, bandwidthKbps?}` | session | `{sessionId, playlistUrl, startSeconds, actualStartSeconds, durationS, decision, subtitles}` ([Playback](#playback)) |
+| `POST /play` `{itemId, startSeconds, audioIndex?, subtitleIndex?, bandwidthKbps?}` | session | `{sessionId, playlistUrl, startSeconds, actualStartSeconds, durationS, decision, subtitles}` ([Playback](#playback)) |
 | `POST /play/{session}/failed` `{stage?: "video"\|"audio"}` | session | `204`, or `409 no_heavier_step` |
 | `POST /play/{session}/keepalive` | session | `204`, or `404` once the session has stopped |
 | `DELETE /play/{session}` | session | stops the session |
@@ -178,6 +179,21 @@ matched before this feature get theirs once, in the background after the upgrade
     this describes the file of the next episode.
   - `rating` (the effective age rating) and `ratingLabel` (that rating's label in the server's
     rating country).
+  - `tracks` `{audioIndex, subtitleIndex, source}` for a movie or episode with a playable file
+    (absent for a series or season): the audio and subtitle track (`index` of `audio` and
+    `subtitles`) the server plays when the client leaves the choice to it. `subtitleIndex` is
+    `null` for no subtitles. `source` is `title` (the profile's track choice for this title) or
+    `profile` (the profile's `audioLanguage` and subtitle setting). `audioIndex` is `-1` only for
+    a file without audio; a language the file lacks falls back to its default audio track.
+- **Track choice:** `PUT /items/{id}/track-choice` `{audioLanguage, subtitleLanguage}` stores the
+  languages a profile picked for a title: the movie, or the series for a season or episode, so a
+  choice on one episode applies to every episode, matched by language whatever the track
+  numbering. Both fields are expected; a missing field counts as `""` (original audio; no subtitles). A
+  language is `""` or a 2- or 3-letter code in any case (`nl`, `nld`, `dut`, `NLD`), as clients read
+  them from tracks; it is stored as ISO 639-1 (otherwise `400 invalid_audio_language` /
+  `invalid_subtitle_language`). `DELETE` removes it (idempotent),
+  so the profile's defaults apply again. A hidden or unknown item is `404 item_not_found`. When
+  movie versions merge, the choice moves to the surviving movie (the newer one when both have one).
 - **Age limit:** for a profile with `maxAge`, titles without a rating or above the limit are left
   out of every list. `GET /items/{id}` then answers `404 item_not_found` and `POST /play` answers
   `403 age_restricted`.
@@ -195,6 +211,12 @@ matched before this feature get theirs once, in the background after the upgrade
 | `audioIndex`, `audioChannels`, `subtitleIndex` | the tracks that were chosen |
 | `warnings` | `[{code, message}]`. Codes: `subtitle_track_missing` (playing without subtitles), `dolby_vision_without_hdr10` (colours may be off) |
 | `quality` | `{height, kbps}` when the stream is fitted to the connection of a viewer outside the home, otherwise `null` |
+
+**Choosing tracks.** `audioIndex` and `subtitleIndex` in the request are each handled on their own:
+a field left out is resolved by the server (the profile's per-title choice, else its defaults: the
+same tracks as `tracks` in the title detail); `null` is the file's default audio and no subtitles
+(what SDK v0.1.0 sends); `-1` for `subtitleIndex` is no subtitles; an index plays that track.
+Anything else is `400 invalid_track_index`.
 
 **Sessions**
 
@@ -311,8 +333,8 @@ id from another household gets a `404`.
 | `PUT /web/devices/{id}` `{lockedProfileId}` | manager +pw | `204`: locks the TV to a profile (`null` unlocks) | `device_not_found`, `profile_not_found` |
 | `POST /web/devices/claim` `{code}` | cookie | `{source: "local"\|"connect"}`: pairs a TV into the user's household | `pairing_code_unknown`, `pairing_code_expired`, `pairing_code_used`, `connect_not_registered`, `connect_no_address`, `connect_unreachable`, `rate_limited` |
 | `GET /web/household` | manager | `{household, ages, ratingSystem, profiles, users, invitations}` | |
-| `POST /web/household/profiles` `{name, color?, pin?, maxAge?, hideSpoilers?}` | manager +pw | `201` the profile | `profile_name_required`, `invalid_profile_name`, `invalid_color`, `invalid_max_age`, `invalid_pin` |
-| `PUT /web/household/profiles/{id}` `{name?, color?, maxAge?, hideSpoilers?}` | manager +pw | `204` | `profile_not_found`, `invalid_profile_name`, `invalid_color`, `invalid_max_age` |
+| `POST /web/household/profiles` `{name, color?, pin?, maxAge?, hideSpoilers?, audioLanguage?, subtitleMode?, subtitleLanguage?}` | manager +pw | `201` the profile | `profile_name_required`, `invalid_profile_name`, `invalid_color`, `invalid_max_age`, `invalid_audio_language`, `invalid_subtitle_mode`, `invalid_subtitle_language`, `invalid_pin` |
+| `PUT /web/household/profiles/{id}` `{name?, color?, maxAge?, hideSpoilers?, audioLanguage?, subtitleMode?, subtitleLanguage?}` | manager +pw | `204` | `profile_not_found`, `invalid_profile_name`, `invalid_color`, `invalid_max_age`, `invalid_audio_language`, `invalid_subtitle_mode`, `invalid_subtitle_language` |
 | `DELETE /web/household/profiles/{id}` | manager +pw | `204`; also removes the users tied to it and the TVs locked to it | `profile_not_found` |
 | `GET /web/household/profiles/{id}/dependents` | manager | `{users, devices}` that a delete would remove too | `profile_not_found` |
 | `PUT`/`DELETE /web/household/profiles/{id}/pin` `{pin}` | manager +pw | `204`: sets (4 digits) or clears the PIN | `profile_not_found`, `invalid_pin` |
@@ -409,9 +431,9 @@ Base path `/admin/api/v1`.
 | `POST /households` | `{name, libraryIds?}` | `201`; without `libraryIds` it sees every library | `invalid_household_name`, `library_not_found` |
 | `PUT /households/{id}` | `{name, libraryIds?}` | the household | `household_not_found`, `invalid_household_name`, `library_not_found` |
 | `DELETE /households/{id}` | | `204`; only for a household without profiles or TVs. Its users and invitations go with it | `household_not_found`, `household_not_empty`, `last_household`, `last_admin` |
-| `GET /profiles` | | `[{id, name, color, hasPin, householdId, maxAge, hideSpoilers}]` | |
-| `POST /profiles` | `{name, color?, householdId?, maxAge?, hideSpoilers?, pin?}` | `201` the profile | `profile_name_required`, `invalid_profile_name`, `invalid_color`, `invalid_max_age`, `invalid_pin`, `household_required`, `household_not_found` |
-| `PUT /profiles/{id}` | `{name?, color?, householdId?, maxAge?, hideSpoilers?}` | `204` | `profile_not_found`, `invalid_profile_name`, `invalid_color`, `invalid_max_age`, `household_not_found`, `profile_has_dependents` |
+| `GET /profiles` | | `[{id, name, color, hasPin, householdId, maxAge, hideSpoilers, audioLanguage, subtitleMode, subtitleLanguage}]` | |
+| `POST /profiles` | `{name, color?, householdId?, maxAge?, hideSpoilers?, audioLanguage?, subtitleMode?, subtitleLanguage?, pin?}` | `201` the profile | `profile_name_required`, `invalid_profile_name`, `invalid_color`, `invalid_max_age`, `invalid_audio_language`, `invalid_subtitle_mode`, `invalid_subtitle_language`, `invalid_pin`, `household_required`, `household_not_found` |
+| `PUT /profiles/{id}` | `{name?, color?, householdId?, maxAge?, hideSpoilers?, audioLanguage?, subtitleMode?, subtitleLanguage?}` | `204` | `profile_not_found`, `invalid_profile_name`, `invalid_color`, `invalid_max_age`, `invalid_audio_language`, `invalid_subtitle_mode`, `invalid_subtitle_language`, `household_not_found`, `profile_has_dependents` |
 | `DELETE /profiles/{id}` | | `204`; the users tied to it and the TVs locked to it go with it | `profile_not_found` |
 | `GET /profiles/{id}/dependents` | | `{users, devices}` that a delete would remove too | `profile_not_found` |
 | `PUT`/`DELETE /profiles/{id}/pin` | `{pin}` | `204` | `profile_not_found`, `invalid_pin` |
@@ -461,7 +483,7 @@ Base path `/admin/api/v1`.
 
 - **Movie versions:** movies of one library with the same TMDB match become one movie with several
   files (versions); the one with the lowest id is kept and takes over the files, watch progress,
-  favorites and a manual age rating of the others.
+  favorites, track choices and a manual age rating of the others.
   - After a scan (the scan loop and `POST /libraries/{id}/scan`) this happens only for movies whose
     file names all carry the same, known year, so a remake TMDB mixed up stays separate.
   - A manual match merges the item with the other movies of its library that have the same match,
@@ -748,6 +770,7 @@ that this table matches that file.
 | `internet_off` | 403 | a request from outside while internet access is off |
 | `internet_unavailable` | 409 | internet access cannot be set up; see `reason` in the body |
 | `invalid_address_mode` | 400 | `addressMode` must be `unset`, `connect` or `custom` |
+| `invalid_audio_language` | 400 | `audioLanguage` must be a known 2-letter language code, or `""` for the original audio; track-choice also accepts a known 3-letter code (such as `nld`) and stores it as ISO 639-1 |
 | `invalid_binding` | 400 | household, profile and `canManage` do not fit together |
 | `invalid_color` | 400 | not one of the profile colours |
 | `invalid_credentials` | 401 | wrong username or password |
@@ -773,11 +796,14 @@ that this table matches that file.
 | `invalid_secret_hash` | 400 | `secretHash` is not base64url SHA-256 |
 | `invalid_server_name` | 400 | a server name must have 1–64 characters |
 | `invalid_stage` | 400 | `stage` must be `video` or `audio` |
-| `invalid_subtitle_languages` | 400 | `subtitleLanguages` must be at most 6 distinct ISO 639-1 codes like `nl` |
-| `invalid_subtitle_times` | 400 | `subtitleTimes` must be 1–6 times like `03:00` |
 | `invalid_start_position` | 400 | `startSeconds` is negative or not a number |
+| `invalid_subtitle_language` | 400 | `subtitleLanguage` must be a known 2-letter language code, and is required when `subtitleMode` is not `off`; track-choice also accepts a known 3-letter code (such as `nld`) and stores it as ISO 639-1, and `""` means no subtitles there |
+| `invalid_subtitle_languages` | 400 | `subtitleLanguages` must be at most 6 distinct ISO 639-1 codes like `nl` |
+| `invalid_subtitle_mode` | 400 | `subtitleMode` must be `off`, `always` or `foreign` |
+| `invalid_subtitle_times` | 400 | `subtitleTimes` must be 1–6 times like `03:00` |
 | `invalid_tmdb_id` | 400 | `tmdbId` is not a positive number |
 | `invalid_tmdb_key` | 400 | the TMDB key is too long or contains whitespace |
+| `invalid_track_index` | 400 | `audioIndex` or `subtitleIndex` is not a whole number or null (`subtitleIndex` may also be -1) |
 | `invalid_upload_speed` | 400 | `uploadMbps` must be 1–10000 (`0`/`null` clears it) |
 | `invalid_username` | 400 | 2–32 characters: `a-z`, `0-9`, `.`, `_`, `-` |
 | `invitation_invalid` | 410 | the invitation is unknown, used, withdrawn or expired |

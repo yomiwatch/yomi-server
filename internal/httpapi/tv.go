@@ -87,6 +87,8 @@ func (a *API) apiHandler() http.Handler {
 	mux.Handle("GET /api/v1/favorites", ses(a.favorites))
 	mux.Handle("PUT /api/v1/favorites/{id}", ses(a.addFavorite))
 	mux.Handle("DELETE /api/v1/favorites/{id}", ses(a.removeFavorite))
+	mux.Handle("PUT /api/v1/items/{id}/track-choice", ses(a.putTrackChoice))
+	mux.Handle("DELETE /api/v1/items/{id}/track-choice", ses(a.deleteTrackChoice))
 	mux.Handle("PUT /api/v1/progress/{itemId}", ses(a.putProgress))
 	mux.Handle("PUT /api/v1/watched/{itemId}", ses(a.putWatched))
 

@@ -4,8 +4,8 @@
 // small, and never over the page header. On a phone a bottom sheet (Dialog).
 // Keyboard: focus starts on the chosen track, Escape and the close button close and return to the
 // button, Tab out of the panel closes it. The player has its own menu (TrackMenu); the labels are
-// shared.
-import { createSignal, createUniqueId, For, onCleanup, onMount, Show, type JSX } from "solid-js";
+// shared. The choices are kept (Index) when the tracks reload after a pick, so the focus stays.
+import { createSignal, createUniqueId, Index, onCleanup, onMount, Show, type JSX } from "solid-js";
 import type { AudioTrack, SubtitleTrack } from "@yomiwatch/sdk/api/types";
 import { t } from "../i18n";
 import { audioLabel, subtitleLabel } from "../player/TrackMenu";
@@ -63,6 +63,10 @@ export interface TracksPanelProps {
   subtitleIndex: number | null;
   onAudio: (index: number) => void;
   onSubtitle: (index: number | null) => void;
+  /** Shown as "Use profile default" when the title has a choice of its own. */
+  onReset?: () => void;
+  /** A short line under the lists ("Couldn't remember this choice"). */
+  notice?: string;
   /** `refocus`: give the focus back to the button (Escape, close button). */
   onClose: (refocus: boolean) => void;
 }
@@ -175,11 +179,16 @@ function TrackLists(props: TracksPanelProps & { ref?: (el: HTMLDivElement) => vo
             {t("detail.tracksAudio")}
           </h3>
           <div role="group" aria-labelledby={audioId}>
-            <For each={props.audio}>
+            <Index each={props.audio}>
               {(a) => (
-                <Choice label={audioLabel(a)} chosen={props.audioIndex === a.index} autofocus={props.audioIndex === a.index} onChoose={() => props.onAudio(a.index)} />
+                <Choice
+                  label={audioLabel(a())}
+                  chosen={props.audioIndex === a().index}
+                  autofocus={props.audioIndex === a().index}
+                  onChoose={() => props.onAudio(a().index)}
+                />
               )}
-            </For>
+            </Index>
           </div>
         </section>
       </Show>
@@ -194,18 +203,34 @@ function TrackLists(props: TracksPanelProps & { ref?: (el: HTMLDivElement) => vo
             autofocus={!hasAudio() && props.subtitleIndex === null}
             onChoose={() => props.onSubtitle(null)}
           />
-          <For each={props.subtitles}>
+          <Index each={props.subtitles}>
             {(s) => (
               <Choice
-                label={subtitleLabel(s)}
-                chosen={props.subtitleIndex === s.index}
-                autofocus={!hasAudio() && props.subtitleIndex === s.index}
-                onChoose={() => props.onSubtitle(s.index)}
+                label={subtitleLabel(s())}
+                chosen={props.subtitleIndex === s().index}
+                autofocus={!hasAudio() && props.subtitleIndex === s().index}
+                onChoose={() => props.onSubtitle(s().index)}
               />
             )}
-          </For>
+          </Index>
         </div>
       </section>
+      <Show when={props.notice || props.onReset}>
+        <div class="tracks-foot">
+          <Show when={props.notice}>
+            <p class="tracks-notice" role="status">
+              {props.notice}
+            </p>
+          </Show>
+          <Show when={props.onReset}>
+            {(reset) => (
+              <button type="button" class="btn btn-glass tracks-reset" onClick={() => reset()()}>
+                {t("detail.tracksProfileDefault")}
+              </button>
+            )}
+          </Show>
+        </div>
+      </Show>
     </div>
   );
 }

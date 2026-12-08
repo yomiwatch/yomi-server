@@ -7,7 +7,7 @@ import (
 )
 
 func TestISO1(t *testing.T) {
-	for in, want := range map[string]string{"nld": "nl", "dut": "nl", "eng": "en", "nl": "nl", "EN": "en", "fre": "fr", "fra": "fr", "ger": "de", "zzz": "", "": "", "forced": ""} {
+	for in, want := range map[string]string{"nld": "nl", "dut": "nl", "eng": "en", "nl": "nl", "EN": "en", "fre": "fr", "fra": "fr", "ger": "de", "nno": "nn", "nn": "nn", "zzz": "", "": "", "forced": ""} {
 		if got := ISO1(in); got != want {
 			t.Errorf("ISO1(%q) = %q, want %q", in, got, want)
 		}

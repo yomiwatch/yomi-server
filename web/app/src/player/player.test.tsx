@@ -72,7 +72,11 @@ const episode = (id: number, over: Partial<Detail> = {}): Detail => ({
   ...over,
 });
 
-function mount(path: string, details: Record<number, Detail>, opts: { canPlay?: boolean; decision?: Decision } = {}) {
+function mount(
+  path: string,
+  details: Record<number, Detail>,
+  opts: { canPlay?: boolean; decision?: Decision; trackChoice?: (id: number, c: { audioLanguage: string; subtitleLanguage: string }) => Promise<void> } = {},
+) {
   vi.stubGlobal("scrollTo", () => {});
   window.history.pushState({}, "", "/web/title/100");
   window.history.pushState({}, "", "/web" + path);
@@ -88,6 +92,7 @@ function mount(path: string, details: Record<number, Detail>, opts: { canPlay?: 
       if (!d) throw new Error(`no detail ${id}`);
       return d;
     }),
+    trackChoice: vi.fn(opts.trackChoice ?? (async () => {})),
     absolute: (p: string) => p,
   } as unknown as TvApi;
   const session = {
@@ -106,7 +111,7 @@ function mount(path: string, details: Record<number, Detail>, opts: { canPlay?: 
       </Router>
     </SessionContext.Provider>
   ));
-  return { playbacks, makePlayback, session };
+  return { playbacks, makePlayback, session, tv: tv as TvApi & { trackChoice: ReturnType<typeof vi.fn> } };
 }
 
 describe("player", () => {
@@ -136,9 +141,10 @@ describe("player", () => {
     expect(playbacks[0].seekTo).toHaveBeenLastCalledWith(590);
   });
 
-  it("choosing a subtitle restarts with it and remembers the language", async () => {
+  it("choosing a subtitle restarts with it and remembers the languages on the server", async () => {
     const user = userEvent.setup();
-    const { playbacks } = mount("/watch/5?t=0", { 5: episode(5) });
+    const decision = { audioIndex: 1, subtitleIndex: -1, subtitle: "" } as unknown as Decision;
+    const { playbacks, tv } = mount("/watch/5?t=0", { 5: episode(5) }, { decision });
     await waitFor(() => expect(playbacks[0]?.state().kind).toBe("playing"));
     await screen.findByText("The Rings of Power");
     await user.click(screen.getByRole("button", { name: "Audio & subtitles" }));
@@ -146,8 +152,71 @@ describe("player", () => {
     expect(screen.getByText("SUBTITLES")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Off" })).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Dutch" }));
-    expect(playbacks[0].changeTracks).toHaveBeenCalledWith(null, 3);
-    expect(JSON.parse(localStorage.getItem("yomi.tracks.4") ?? "{}")).toMatchObject({ subtitleLang: "nl" });
+    expect(playbacks[0].changeTracks).toHaveBeenCalledWith(1, 3);
+    expect(tv.trackChoice).toHaveBeenCalledWith(5, { audioLanguage: "en", subtitleLanguage: "nl" });
+    expect(localStorage.getItem("yomi.tracks.4")).toBeNull();
+    expect(screen.queryByText("Couldn't remember this choice")).toBeNull();
+  });
+
+  it("stores the track's own language code, and Off as an empty subtitle language", async () => {
+    const user = userEvent.setup();
+    const decision = { audioIndex: 1, subtitleIndex: 2, subtitle: "vtt" } as unknown as Decision;
+    const d = episode(5, {
+      audio: [
+        { index: 1, codec: "eac3", language: "eng", channels: 6, default: true },
+        { index: 4, codec: "aac", language: "DUT", channels: 2, default: false },
+      ],
+    });
+    const { playbacks, tv } = mount("/watch/5?t=0", { 5: d }, { decision });
+    await waitFor(() => expect(playbacks[0]?.state().kind).toBe("playing"));
+    await screen.findByText("The Rings of Power");
+    await user.click(screen.getByRole("button", { name: "Audio & subtitles" }));
+    await user.click(screen.getByRole("button", { name: "Off" }));
+    expect(playbacks[0].changeTracks).toHaveBeenLastCalledWith(1, null);
+    expect(tv.trackChoice).toHaveBeenLastCalledWith(5, { audioLanguage: "eng", subtitleLanguage: "" });
+  });
+
+  it("a failed save shows a short notice and keeps playing", async () => {
+    const user = userEvent.setup();
+    const decision = { audioIndex: 1, subtitleIndex: -1, subtitle: "" } as unknown as Decision;
+    const { playbacks, tv } = mount("/watch/5?t=0", { 5: episode(5) }, { decision, trackChoice: async () => Promise.reject(new Error("offline")) });
+    await waitFor(() => expect(playbacks[0]?.state().kind).toBe("playing"));
+    await screen.findByText("The Rings of Power");
+    await user.click(screen.getByRole("button", { name: "Audio & subtitles" }));
+    await user.click(screen.getByRole("button", { name: "Dutch" }));
+    expect(playbacks[0].changeTracks).toHaveBeenCalledWith(1, 3);
+    expect(tv.trackChoice).toHaveBeenCalled();
+    expect(await screen.findByText("Couldn't remember this choice")).toBeTruthy();
+    expect(playbacks[0].state().kind).toBe("playing");
+    expect(playbacks[0].stop).not.toHaveBeenCalled();
+  });
+
+  it("a save refused for the session goes to the session, without a notice", async () => {
+    const user = userEvent.setup();
+    const decision = { audioIndex: 1, subtitleIndex: -1, subtitle: "" } as unknown as Decision;
+    const refused = new Error("session gone");
+    const { playbacks, session } = mount("/watch/5?t=0", { 5: episode(5) }, { decision, trackChoice: async () => Promise.reject(refused) });
+    (session.handleAuthError as ReturnType<typeof vi.fn>).mockImplementation((e: unknown) => e === refused);
+    await waitFor(() => expect(playbacks[0]?.state().kind).toBe("playing"));
+    await screen.findByText("The Rings of Power");
+    await user.click(screen.getByRole("button", { name: "Audio & subtitles" }));
+    await user.click(screen.getByRole("button", { name: "Dutch" }));
+    await waitFor(() => expect(session.handleAuthError).toHaveBeenCalledWith(refused));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByText("Couldn't remember this choice")).toBeNull();
+  });
+
+  it("does not remember a subtitle without a known language", async () => {
+    const user = userEvent.setup();
+    const decision = { audioIndex: 1, subtitleIndex: -1, subtitle: "" } as unknown as Decision;
+    const d = episode(5, { subtitles: [{ index: 7, codec: "subrip", image: false, default: false, forced: false }] });
+    const { playbacks, tv } = mount("/watch/5?t=0", { 5: d }, { decision });
+    await waitFor(() => expect(playbacks[0]?.state().kind).toBe("playing"));
+    await screen.findByText("The Rings of Power");
+    await user.click(screen.getByRole("button", { name: "Audio & subtitles" }));
+    await user.click(screen.getByRole("button", { name: "Unknown language" }));
+    expect(playbacks[0].changeTracks).toHaveBeenCalledWith(1, 7);
+    expect(tv.trackChoice).not.toHaveBeenCalled();
   });
 
   it("shows the lowered quality in the menu", async () => {

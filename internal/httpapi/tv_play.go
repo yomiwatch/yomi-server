@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -152,11 +153,11 @@ func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 	dev, _ := auth.DeviceFromContext(ctx)
 	prof, _ := auth.ProfileFromContext(ctx)
 	var body struct {
-		ItemID        int64   `json:"itemId"`
-		StartSeconds  float64 `json:"startSeconds"`
-		AudioIndex    *int    `json:"audioIndex"`
-		SubtitleIndex *int    `json:"subtitleIndex"`
-		BandwidthKbps *int    `json:"bandwidthKbps"` // the viewer's measured speed; only used outside the home
+		ItemID        int64           `json:"itemId"`
+		StartSeconds  float64         `json:"startSeconds"`
+		AudioIndex    json.RawMessage `json:"audioIndex"`    // absent: the server resolves; null: the file's default
+		SubtitleIndex json.RawMessage `json:"subtitleIndex"` // absent: the server resolves; null or -1: none
+		BandwidthKbps *int            `json:"bandwidthKbps"` // the viewer's measured speed; only used outside the home
 	}
 	if !decode(w, r, &body) {
 		return
@@ -195,11 +196,39 @@ func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 	for _, x := range external {
 		req.ExternalSubtitles = append(req.ExternalSubtitles, x.Track.Index)
 	}
-	if body.AudioIndex != nil {
-		req.AudioIndex = *body.AudioIndex
+	audioSet, audioIdx, ok := trackIndexField(body.AudioIndex, 0)
+	if !ok {
+		writeError(w, http.StatusBadRequest, apierr.CodeInvalidTrackIndex, "audioIndex must be a track index or null")
+		return
 	}
-	if body.SubtitleIndex != nil {
-		req.SubtitleIndex = *body.SubtitleIndex
+	subSet, subIdx, ok := trackIndexField(body.SubtitleIndex, -1)
+	if !ok {
+		writeError(w, http.StatusBadRequest, apierr.CodeInvalidTrackIndex, "subtitleIndex must be a track index, -1 or null")
+		return
+	}
+	// Left out: what the title detail shows as "tracks" for this profile.
+	if body.AudioIndex == nil || body.SubtitleIndex == nil {
+		audio, embedded := catalog.Tracks(file.Info)
+		for _, x := range external {
+			embedded = append(embedded, x.Track)
+		}
+		t, err := a.resolveTracks(ctx, prof.ID, body.ItemID, audio, embedded)
+		if err != nil {
+			a.internal(w, err)
+			return
+		}
+		if body.AudioIndex == nil {
+			req.AudioIndex = t.AudioIndex
+		}
+		if body.SubtitleIndex == nil && t.SubtitleIndex != nil {
+			req.SubtitleIndex = *t.SubtitleIndex
+		}
+	}
+	if audioSet {
+		req.AudioIndex = audioIdx
+	}
+	if subSet {
+		req.SubtitleIndex = subIdx
 	}
 	hwInfo := a.currentHardware()
 	if a.setting(ctx, settingHardwareMode) == "cpu" {
@@ -778,4 +807,19 @@ func (l *keyedLock) lock(ctx context.Context, key int64) (unlock func(), err err
 		release()
 		return nil, ctx.Err()
 	}
+}
+
+// trackIndexField reads a track index from the request. set is false for an
+// absent field or null (the caller keeps its default for those; for null that
+// is "as before": no pick); ok is false when the value is not a whole number
+// (or below min).
+func trackIndexField(raw json.RawMessage, min int) (set bool, idx int, ok bool) {
+	if raw == nil || string(raw) == "null" {
+		return false, 0, true
+	}
+	var n int
+	if err := json.Unmarshal(raw, &n); err != nil || n < min {
+		return false, 0, false
+	}
+	return true, n, true
 }

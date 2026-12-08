@@ -13,7 +13,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const kid = { id: 4, name: "Kees", color: "blue", hasPin: true, maxAge: 12, hideSpoilers: true };
+const kid = { id: 4, name: "Kees", color: "blue", hasPin: true, maxAge: 12, hideSpoilers: true, audioLanguage: "", subtitleMode: "off" as const, subtitleLanguage: "" };
 const data: ManagedHousehold = {
   household: { id: 1, name: "Jansen" },
   ages: [6, 12, 16],
