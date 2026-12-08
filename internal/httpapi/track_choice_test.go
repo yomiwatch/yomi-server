@@ -111,7 +111,7 @@ func TestTrackChoice(t *testing.T) {
 	w := e.do(e.h, "PUT", "/api/v1/items/"+itoa(ep1)+"/track-choice", map[string]any{"audioLanguage": "xx", "subtitleLanguage": ""}, withBearer(sesTok))
 	wantStatus(t, w, http.StatusBadRequest)
 	wantError(t, w, "invalid_audio_language")
-	w = e.do(e.h, "PUT", "/api/v1/items/"+itoa(ep1)+"/track-choice", map[string]any{"audioLanguage": "", "subtitleLanguage": "eng"}, withBearer(sesTok))
+	w = e.do(e.h, "PUT", "/api/v1/items/"+itoa(ep1)+"/track-choice", map[string]any{"audioLanguage": "", "subtitleLanguage": "xyz"}, withBearer(sesTok))
 	wantStatus(t, w, http.StatusBadRequest)
 	wantError(t, w, "invalid_subtitle_language")
 
