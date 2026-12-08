@@ -10,6 +10,7 @@ import { t } from "../i18n";
 import { addedText, qualityLabels, runtimeText } from "../mediaFormat";
 import { audioText, formatDuration, formatPicture, formatSize, languageShort, mainFile, subtitleText } from "../titleFormat";
 import type { SubtitleActions } from "../subtitleActions";
+import FoldedLanguages, { MAX_CHIPS } from "./FoldedLanguages";
 import Icon from "./Icon";
 import MenuButton from "./MenuButton";
 import SubtitleList from "./SubtitleList";
@@ -24,9 +25,6 @@ function subtitleLanguages(e: TitleEpisode): string[] {
   const langs = (mainFile(e.files)?.subtitles ?? []).map((s) => (s.language ? languageShort(s.language) : "")).filter(Boolean);
   return [...new Set(langs)];
 }
-
-/** At most this many language chips in a row; the rest becomes a "+N" chip. */
-const MAX_CHIPS = 3;
 
 interface SubProps {
   /** The wanted subtitle languages. */
@@ -85,7 +83,6 @@ function EpisodeRow(props: SubProps & { episode: TitleEpisode; open: boolean; on
   // Wanted languages come first and are never hidden; the other languages of the file fill what is left of MAX_CHIPS.
   const others = () => subtitleLanguages(e()).filter((l) => !props.wanted.some((w) => w.toUpperCase() === l));
   const room = () => Math.max(0, MAX_CHIPS - props.wanted.length);
-  const hidden = () => others().slice(room());
   const quality = () => qualityLabels(mainFile(e().files)?.video ?? null);
   return (
     <li class="title-episode-item">
@@ -102,17 +99,7 @@ function EpisodeRow(props: SubProps & { episode: TitleEpisode; open: boolean; on
         </button>
         <span class="title-episode-subs">
           <For each={props.wanted}>{(l) => <SubtitleChip language={l} state={e().subtitleStatus?.[l] ?? "none"} />}</For>
-          <For each={others().slice(0, room())}>{(l) => <span class="media-lang">{l}</span>}</For>
-          <Show when={hidden().length > 0}>
-            <span
-              class="media-lang"
-              role="img"
-              title={t("sub.moreTitle", { languages: hidden().join(", ") })}
-              aria-label={t("sub.moreTitle", { languages: hidden().join(", ") })}
-            >
-              {t("sub.more", { n: hidden().length })}
-            </span>
-          </Show>
+          <FoldedLanguages languages={others()} room={room()} />
         </span>
         <span class="title-episode-quality">
           <For each={quality()}>{(q) => <span class="media-badge">{q}</span>}</For>

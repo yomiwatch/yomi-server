@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@solidjs/testing-library";
+import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it } from "vitest";
 import type { TitleEpisode, TitleSeason } from "../api/types";
 import EpisodeList from "./EpisodeList";
@@ -28,7 +28,7 @@ describe("EpisodeList row", () => {
     expect(screen.queryByLabelText(/^Also:/)).toBeNull();
   });
 
-  it("shows 3 chips and +3 for 2 wanted and 4 other languages", () => {
+  it("shows 3 chips and a +3 button for 2 wanted and 4 other languages", () => {
     render(() => <EpisodeList season={season(["nl", "en", "de", "fr", "es", "it"])} wanted={["nl", "en"]} />);
     const all = chips();
     expect(all).toHaveLength(4);
@@ -37,5 +37,15 @@ describe("EpisodeList row", () => {
     expect(more).toBe(all[3]);
     expect(more.textContent).toBe("+3");
     expect(more.getAttribute("title")).toBe("Also: FR, ES, IT");
+    expect(more.tagName).toBe("BUTTON");
+  });
+
+  it("expands the hidden languages with the +N button and folds them again", () => {
+    render(() => <EpisodeList season={season(["nl", "en", "de", "fr", "es", "it"])} wanted={["nl", "en"]} />);
+    const texts = () => chips().map((c) => c.textContent);
+    fireEvent.click(screen.getByRole("button", { name: "Also: FR, ES, IT" }));
+    expect(texts().slice(2)).toEqual(["DE", "FR", "ES", "IT", "Show fewer"]);
+    fireEvent.click(screen.getByRole("button", { name: "Show fewer" }));
+    expect(texts().slice(2)).toEqual(["DE", "+3"]);
   });
 });
