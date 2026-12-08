@@ -9,7 +9,7 @@ import { createEffect, createSignal, onCleanup, Show, type Accessor, type JSX } 
 import { t } from "../i18n";
 import Icon from "./Icon";
 import Mark from "./Mark";
-import type { SettingsSection } from "../settingsForm";
+import type { SettingsSection } from "../settingsSections";
 import { focusables, trapTab } from "./focus";
 import Nav, { type NavKey } from "./Nav";
 import { usePage } from "./page";

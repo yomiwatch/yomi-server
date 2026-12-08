@@ -6,7 +6,7 @@ import { auth, loadServerInfo, serverInfo, signOut } from "../auth";
 import { latestStatus } from "../status";
 import Layout from "../components/Layout";
 import type { NavKey } from "../components/Nav";
-import type { SettingsSection } from "../settingsForm";
+import type { SettingsSection } from "../settingsSections";
 
 /** The signed-in username ("" when not signed in). */
 export function currentUsername(): string {

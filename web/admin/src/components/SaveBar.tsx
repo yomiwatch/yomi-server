@@ -8,7 +8,8 @@ import Button from "./Button";
 import ErrorText from "./ErrorText";
 
 export interface SaveBarProps {
-  form: SettingsForm;
+  // never: the bar does not care which changes the page saves.
+  form: SettingsForm<never>;
   /** An error to show in the bar (the page picks it from form.save.error()). */
   errorText?: string;
 }

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
 import Layout from "./Layout";
 import Nav from "./Nav";
-import { settingsSections } from "../settingsForm";
+import { settingsSections } from "../settingsSections";
 
 afterEach(cleanup);
 
@@ -63,6 +63,7 @@ describe("Nav settings submenu", () => {
     expect(links.map((a) => a.getAttribute("href"))).toEqual(settingsSections.map((s) => `/admin/settings/${s}`));
     expect(links.map((a) => a.textContent)).toEqual(["General", "Metadata", "Subtitles", "Transcoding", "Network"]);
     expect(links.map((a) => a.getAttribute("aria-current"))).toEqual([null, null, "page", null, null]);
+    expect(screen.getByRole("link", { name: "Settings" }).getAttribute("aria-current")).toBe("true");
   });
 
   it("shows no sub-links on other sections", () => {

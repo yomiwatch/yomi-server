@@ -10,9 +10,7 @@ import { createDiscardGuard, type DiscardGuard } from "./components/DiscardGuard
 import { createAction, type Action } from "./forms";
 import { cachedSettings, loadSettings } from "./settings";
 
-/** The settings pages, in navigation order (/admin/settings/<section>). */
-export type SettingsSection = "general" | "metadata" | "subtitles" | "transcoding" | "network";
-export const settingsSections: SettingsSection[] = ["general", "metadata", "subtitles", "transcoding", "network"];
+export { settingsSections, type SettingsSection } from "./settingsSections";
 
 /** How long "Settings saved." stays in the bar. */
 export const savedNoticeMs = 4_000;
@@ -26,13 +24,17 @@ export interface SettingsFormOptions<C extends object> {
   check?: (s: Settings, c: C) => boolean;
   /** Input that is dirty without being a field to send (e.g. a choice not yet typed into). */
   alsoDirty?: (s: Settings) => boolean;
+  /** Runs when `changes` returns undefined (invalid input): show the error, focus the field. */
+  onInvalid?: () => void;
+  /** Runs after a failed save (the error is also in `save.error()`). */
+  onError?: (e: ApiError) => void;
   /** Runs after a successful save, with the saved settings. */
   onSaved?: (s: Settings, c: C) => void;
   /** Where the focus goes after Discard (the bar goes away); default: nowhere. */
   focusAfterDiscard?: () => HTMLElement | undefined;
 }
 
-export interface SettingsForm {
+export interface SettingsForm<C extends object = object> {
   /** The settings as last loaded or saved. */
   settings: Accessor<Settings | undefined>;
   loadError: Accessor<ApiError | undefined>;
@@ -43,6 +45,11 @@ export interface SettingsForm {
   save: Action<[object], Settings>;
   /** "Settings saved." is showing. */
   saved: Accessor<boolean>;
+  /**
+   * Saves these changes (after the page's own confirmation, say): the tail of
+   * submit, with the saved notice, focus handling and onError.
+   */
+  saveChanges: (c: C) => Promise<void>;
   /** The form's onSubmit. */
   submit: (e: SubmitEvent) => Promise<void>;
   /** Puts the saved settings back in the inputs. */
@@ -54,7 +61,7 @@ export interface SettingsForm {
 }
 
 /** Creates the shared form logic of one settings page (call in the component). */
-export function createSettingsForm<C extends object>(opts: SettingsFormOptions<C>): SettingsForm {
+export function createSettingsForm<C extends object>(opts: SettingsFormOptions<C>): SettingsForm<C> {
   const [settings, setSettings] = createSignal<Settings>();
   const [loadError, setLoadError] = createSignal<ApiError>();
   const [saved, setSaved] = createSignal(false);
@@ -112,7 +119,10 @@ export function createSettingsForm<C extends object>(opts: SettingsFormOptions<C
     if (!s) return;
     setSaved(false);
     const c = opts.changes(s);
-    if (!c) return;
+    if (!c) {
+      opts.onInvalid?.();
+      return;
+    }
     if (opts.check && !opts.check(s, c)) {
       save.reset();
       return;
@@ -121,10 +131,18 @@ export function createSettingsForm<C extends object>(opts: SettingsFormOptions<C
       showSaved();
       return;
     }
+    await saveChanges(c);
+  }
+
+  async function saveChanges(c: C) {
     // Save disappears with the bar: the focus goes on to "Settings saved.".
     const focusInBar = !!bar && bar.contains(document.activeElement);
     await save.run(c);
-    if (save.error()) return;
+    const err = save.error();
+    if (err) {
+      opts.onError?.(err);
+      return;
+    }
     showSaved();
     if (focusInBar) notice?.focus();
   }
@@ -145,6 +163,7 @@ export function createSettingsForm<C extends object>(opts: SettingsFormOptions<C
     dirty,
     save,
     saved,
+    saveChanges,
     submit,
     discard,
     guard,

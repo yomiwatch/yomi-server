@@ -5,18 +5,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Settings } from "./api/types";
 import SaveBar from "./components/SaveBar";
 import { forgetSettings } from "./settings";
+import type { SettingsForm } from "./settingsForm";
 import { createSettingsForm, savedNoticeMs } from "./settingsForm";
 
 const server = { serverName: "Home" } as Settings;
 let puts: unknown[];
+let putStatus: number;
 
 beforeEach(() => {
   puts = [];
+  putStatus = 200;
   forgetSettings();
   vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
     if (init.method === "PUT") {
       const body = JSON.parse(init.body as string);
       puts.push(body);
+      if (putStatus !== 200) return new Response(JSON.stringify({ error: "no", code: "invalid_server_name" }), { status: putStatus, headers: { "Content-Type": "application/json" } });
       return new Response(JSON.stringify({ ...server, ...body }), { status: 200, headers: { "Content-Type": "application/json" } });
     }
     return new Response(JSON.stringify(server), { status: 200, headers: { "Content-Type": "application/json" } });
@@ -30,12 +34,21 @@ afterEach(() => {
   forgetSettings();
 });
 
-function page(invalid = false) {
+interface PageOpts {
+  invalid?: boolean;
+  block?: boolean;
+}
+
+function page({ invalid = false, block = false }: PageOpts = {}) {
+  const hooks = { onInvalid: vi.fn(), onError: vi.fn() };
+  let form!: SettingsForm<{ serverName?: string }>;
   const [name, setName] = createSignal("");
   const fill = vi.fn((s: Settings) => setName(s.serverName));
   function Page() {
-    const form = createSettingsForm<{ serverName?: string }>({
+    form = createSettingsForm<{ serverName?: string }>({
       fill,
+      ...hooks,
+      check: () => !block,
       changes: (s) => (invalid ? undefined : name() !== s.serverName ? { serverName: name() } : {}),
     });
     return (
@@ -49,7 +62,7 @@ function page(invalid = false) {
     );
   }
   render(() => <Router><Route path="*" component={Page} /></Router>);
-  return { fill, name };
+  return { fill, name, hooks, form: () => form };
 }
 
 const input = () => screen.getByLabelText("name") as HTMLInputElement;
@@ -76,12 +89,50 @@ describe("createSettingsForm", () => {
   });
 
   it("sends nothing when the input is invalid", async () => {
-    page(true);
+    const { hooks } = page({ invalid: true });
     await waitFor(() => expect(input().value).toBe("Home"));
     fireEvent.input(input(), { target: { value: "Den" } });
     fireEvent.submit(input().form!);
     await Promise.resolve();
     expect(puts).toEqual([]);
+    expect(hooks.onInvalid).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not save while check says no", async () => {
+    page({ block: true });
+    await waitFor(() => expect(input().value).toBe("Home"));
+    fireEvent.input(input(), { target: { value: "Den" } });
+    fireEvent.submit(input().form!);
+    await Promise.resolve();
+    expect(puts).toEqual([]);
+    expect(screen.queryByText("Settings saved.")).toBeNull();
+  });
+
+  it("shows Saved without a PUT when nothing changed", async () => {
+    page();
+    await waitFor(() => expect(input().value).toBe("Home"));
+    fireEvent.submit(input().form!);
+    expect(await screen.findByText("Settings saved.")).toBeTruthy();
+    expect(puts).toEqual([]);
+  });
+
+  it("calls onError after a failed save and shows no notice", async () => {
+    const { hooks } = page();
+    await waitFor(() => expect(input().value).toBe("Home"));
+    putStatus = 400;
+    fireEvent.input(input(), { target: { value: "Den" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(hooks.onError).toHaveBeenCalledTimes(1));
+    expect(hooks.onError.mock.calls[0][0].code).toBe("invalid_server_name");
+    expect(screen.queryByText("Settings saved.")).toBeNull();
+  });
+
+  it("saveChanges saves given changes and shows Saved", async () => {
+    const { form } = page();
+    await waitFor(() => expect(input().value).toBe("Home"));
+    await form().saveChanges({ serverName: "Villa" });
+    expect(puts).toEqual([{ serverName: "Villa" }]);
+    expect(await screen.findByText("Settings saved.")).toBeTruthy();
   });
 
   it("discard fills the inputs with the saved settings", async () => {
