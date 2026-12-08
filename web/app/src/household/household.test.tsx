@@ -13,8 +13,9 @@ afterEach(() => {
 
 const expiresAt = new Date(Date.now() + 5 * 86_400_000).toISOString();
 
-const grandma = { id: 3, name: "Grandma", color: "pink", hasPin: false, maxAge: null, hideSpoilers: true };
-const kid = { id: 4, name: "Kees", color: "blue", hasPin: true, maxAge: 12, hideSpoilers: false };
+const langs = { audioLanguage: "", subtitleMode: "off" as const, subtitleLanguage: "" };
+const grandma = { id: 3, name: "Grandma", color: "pink", hasPin: false, maxAge: null, hideSpoilers: true, ...langs };
+const kid = { id: 4, name: "Kees", color: "blue", hasPin: true, maxAge: 12, hideSpoilers: false, audioLanguage: "nl", subtitleMode: "always" as const, subtitleLanguage: "nl" };
 
 function user(id: number, username: string, over: Partial<ManagedUser> = {}): ManagedUser {
   return { id, username, profileId: null, canManage: false, lastLoginAt: null, locked: false, self: false, isAdmin: false, ...over };
@@ -116,7 +117,7 @@ describe("household", () => {
     await user.type(within(dialog).getByLabelText("PIN (4 digits)"), "1234");
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() =>
-      expect(s.calls.find((c) => c.method === "POST")?.body).toEqual({ name: "Nina", color: "blue", hideSpoilers: true, pin: "1234", maxAge: 12 }),
+      expect(s.calls.find((c) => c.method === "POST")?.body).toEqual({ name: "Nina", color: "blue", hideSpoilers: true, ...langs, pin: "1234", maxAge: 12 }),
     );
     expect(s.calls.find((c) => c.method === "POST")?.path).toBe("/api/v1/web/household/profiles");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -138,9 +139,50 @@ describe("household", () => {
     await user.click(toggle);
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() =>
-      expect(s.calls.find((c) => c.method === "PUT")?.body).toEqual({ name: "Grandma", color: "pink", maxAge: null, hideSpoilers: false }),
+      expect(s.calls.find((c) => c.method === "PUT")?.body).toEqual({ name: "Grandma", color: "pink", maxAge: null, hideSpoilers: false, ...langs }),
     );
     expect(s.calls.find((c) => c.method === "PUT")?.path).toBe("/api/v1/web/household/profiles/3");
+  });
+
+  it("sets the profile's audio language and subtitles", async () => {
+    const user = userEvent.setup();
+    const s = open((c) => (c.method === "PUT" ? json(204, null) : undefined));
+    await user.click(await screen.findByRole("button", { name: "Edit Grandma" }));
+    const dialog = await screen.findByRole("dialog");
+    const audio = within(dialog).getByLabelText("Audio language") as HTMLSelectElement;
+    expect(audio.value).toBe("");
+    expect(audio.options[0].textContent).toBe("Original");
+    expect([...audio.options].map((o) => o.value)).toContain("nl");
+    expect(within(dialog).getByRole("option", { name: "Dutch" })).toBeTruthy();
+    const mode = within(dialog).getByLabelText("Subtitles") as HTMLSelectElement;
+    expect([...mode.options].map((o) => o.textContent)).toEqual(["Off", "Always", "Only when the audio is in another language"]);
+    expect(mode.value).toBe("off");
+    // The language only matters when subtitles are on.
+    expect(within(dialog).queryByLabelText("Subtitle language")).toBeNull();
+    await user.selectOptions(audio, "nl");
+    await user.selectOptions(mode, "foreign");
+    const subLang = within(dialog).getByLabelText("Subtitle language") as HTMLSelectElement;
+    await user.selectOptions(subLang, "en");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(s.calls.find((c) => c.method === "PUT")?.body).toMatchObject({ audioLanguage: "nl", subtitleMode: "foreign", subtitleLanguage: "en" }),
+    );
+  });
+
+  it("shows a profile's stored languages and clears the subtitle language when turned off", async () => {
+    const user = userEvent.setup();
+    const s = open((c) => (c.method === "PUT" ? json(204, null) : undefined));
+    await user.click(await screen.findByRole("button", { name: "Edit Kees" }));
+    const dialog = await screen.findByRole("dialog");
+    expect((within(dialog).getByLabelText("Audio language") as HTMLSelectElement).value).toBe("nl");
+    const mode = within(dialog).getByLabelText("Subtitles") as HTMLSelectElement;
+    expect(mode.value).toBe("always");
+    expect((within(dialog).getByLabelText("Subtitle language") as HTMLSelectElement).value).toBe("nl");
+    await user.selectOptions(mode, "off");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(s.calls.find((c) => c.method === "PUT")?.body).toMatchObject({ audioLanguage: "nl", subtitleMode: "off", subtitleLanguage: "" }),
+    );
   });
 
   it("shows the switch off for a profile that shows spoilers", async () => {

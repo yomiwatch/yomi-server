@@ -2,7 +2,7 @@ import { cleanup, screen, waitFor, within } from "@solidjs/testing-library";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Detail } from "@yomiwatch/sdk/api/types";
-import { item, mountApp } from "./test-server";
+import { item, json, mountApp, type Call } from "./test-server";
 import { placePanel } from "./TracksPanel";
 
 afterEach(() => {
@@ -81,14 +81,80 @@ describe("audio & subtitles on the title page", () => {
     expect(panel.getAttribute("aria-modal")).toBeNull();
   });
 
-  it("marks a new choice and remembers it", async () => {
-    const { user, panel } = await open();
+  /** A server that keeps the per-title choice and answers the detail's tracks from it. */
+  const choosing = (start: Detail["tracks"]) => {
+    let tracks = start;
+    let choice: { audioLanguage: string; subtitleLanguage: string } | null = null;
+    return mountApp("/title/4", (c) => {
+      if (c.path === "/api/v1/items/4/track-choice" && c.method === "PUT") {
+        choice = c.body as typeof choice;
+        tracks = { audioIndex: choice!.audioLanguage === "nl" ? 2 : 1, subtitleIndex: choice!.subtitleLanguage === "nl" ? 3 : null, source: "title" };
+        return json(204, null);
+      }
+      if (c.path === "/api/v1/items/4/track-choice" && c.method === "DELETE") {
+        tracks = start;
+        return json(204, null);
+      }
+      if (c.path === "/api/v1/items/4") return { ...movie, tracks };
+      return undefined;
+    });
+  };
+  const choices = (calls: Call[]) => calls.filter((c) => c.path === "/api/v1/items/4/track-choice");
+  const openPanel = async () => {
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Audio & subtitles" }));
+    return { user, panel: await screen.findByRole("dialog", { name: "Audio & subtitles" }) };
+  };
+
+  it("shows the server's tracks as the current choice", async () => {
+    choosing({ audioIndex: 2, subtitleIndex: 3, source: "profile" });
+    const { panel } = await openPanel();
+    expect(within(panel).getByRole("button", { name: /Dutch 5\.1/, pressed: true })).toBeTruthy();
+    const subs = within(panel).getByRole("group", { name: "Subtitles" });
+    expect(within(subs).getByRole("button", { name: "Dutch", pressed: true })).toBeTruthy();
+    expect(within(panel).queryByRole("button", { name: "Use profile default" })).toBeNull();
+  });
+
+  it("a pick stores the picked tracks' languages for the title and reloads", async () => {
+    const calls = choosing({ audioIndex: 1, subtitleIndex: null, source: "profile" });
+    const { user, panel } = await openPanel();
     await user.click(within(panel).getByRole("button", { name: /Dutch 5\.1/ }));
+    await waitFor(() =>
+      expect(choices(calls)[0]).toMatchObject({ method: "PUT", body: { audioLanguage: "nl", subtitleLanguage: "" } }),
+    );
+    await waitFor(() => expect(calls.filter((c) => c.path === "/api/v1/items/4" && c.method === "GET").length).toBeGreaterThanOrEqual(2));
     const subs = within(panel).getByRole("group", { name: "Subtitles" });
     await user.click(within(subs).getByRole("button", { name: "Dutch" }));
+    await waitFor(() =>
+      expect(choices(calls).at(-1)?.body).toEqual({ audioLanguage: "nl", subtitleLanguage: "nl" }),
+    );
+    await waitFor(() => expect(within(subs).getByRole("button", { name: "Dutch", pressed: true })).toBeTruthy());
     expect(within(panel).getByRole("button", { name: /Dutch 5\.1/, pressed: true })).toBeTruthy();
-    expect(within(subs).getByRole("button", { name: "Dutch", pressed: true })).toBeTruthy();
-    expect(within(subs).getByRole("button", { name: "Off", pressed: false })).toBeTruthy();
+    expect(localStorage.length).toBe(0);
+  });
+
+  it("offers \"Use profile default\" only for a per-title choice; it clears the choice", async () => {
+    const calls = choosing({ audioIndex: 1, subtitleIndex: null, source: "profile" });
+    const { user, panel } = await openPanel();
+    expect(within(panel).queryByRole("button", { name: "Use profile default" })).toBeNull();
+    await user.click(within(panel).getByRole("button", { name: /Dutch 5\.1/ }));
+    const reset = await within(panel).findByRole("button", { name: "Use profile default" });
+    await user.click(reset);
+    await waitFor(() => expect(choices(calls).at(-1)?.method).toBe("DELETE"));
+    await waitFor(() => expect(within(panel).queryByRole("button", { name: "Use profile default" })).toBeNull());
+    expect(within(panel).getByRole("button", { name: /English/, pressed: true })).toBeTruthy();
+  });
+
+  it("a failed save says so and shows the server's choice again", async () => {
+    mountApp("/title/4", (c) => {
+      if (c.path === "/api/v1/items/4/track-choice") return json(500, { code: "internal_error" });
+      if (c.path === "/api/v1/items/4") return { ...movie, tracks: { audioIndex: 1, subtitleIndex: null, source: "profile" } };
+      return undefined;
+    });
+    const { user, panel } = await openPanel();
+    await user.click(within(panel).getByRole("button", { name: /Dutch 5\.1/ }));
+    expect(await within(panel).findByText("Couldn't remember this choice")).toBeTruthy();
+    expect(within(panel).getByRole("button", { name: /English/, pressed: true })).toBeTruthy();
   });
 
   it("scrolling inside the panel does not place it again; scrolling the page does", async () => {

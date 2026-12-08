@@ -7,7 +7,7 @@ import { backdropPath, displayTitle, minutesLeft, resumeAt } from "@yomiwatch/sd
 import { imageUrl } from "@yomiwatch/sdk/api/images";
 import type { TvApi } from "@yomiwatch/sdk/api/tv";
 import type { Detail, Item, VideoInfo } from "@yomiwatch/sdk/api/types";
-import { chooseTracks, rememberedTracks, rememberTracks } from "@yomiwatch/sdk/player/tracks";
+import { trackChoice } from "../household/languages";
 import { errorText, t } from "../i18n";
 import { useSession } from "../state/session";
 import { ErrorText, failureText } from "../ui/ErrorText";
@@ -503,15 +503,17 @@ function SeasonTabs(props: { seasons: Item[]; selected: number | undefined; onSe
 
 /**
  * "Audio & subtitles" before playing: the tracks of the movie, or of the series' next episode
- * (loaded on first open). A choice is remembered per profile by language, as in the player, so
- * the player starts with it.
+ * (loaded on first open). Shows the tracks the server would play (`detail.tracks`); a pick is
+ * remembered for the title on the server (the series, for an episode) and the detail reloaded, so
+ * the player starts with it. "Use profile default" forgets the title's choice.
  */
 function TracksButton(props: { itemId: number; detail?: Detail }): JSX.Element {
   const session = useSession();
-  const profileId = session.profile()?.id ?? 0;
   const [open, setOpen] = createSignal(false);
   const [detail, setDetail] = createSignal<Detail | undefined>(props.detail);
-  const [remembered, setRemembered] = createSignal(rememberedTracks(profileId));
+  // A pick shown at once, until the reloaded detail (or a failure) replaces it.
+  const [picked, setPicked] = createSignal<{ audio: number | null; sub: number | null } | null>(null);
+  const [failed, setFailed] = createSignal(false);
   const id = createUniqueId();
   let button!: HTMLButtonElement;
 
@@ -528,6 +530,7 @@ function TracksButton(props: { itemId: number; detail?: Detail }): JSX.Element {
         return;
       }
     }
+    setFailed(false);
     setOpen(true);
   }
   function close(refocus: boolean) {
@@ -535,23 +538,44 @@ function TracksButton(props: { itemId: number; detail?: Detail }): JSX.Element {
     if (refocus) button.focus();
   }
 
-  const choice = () => {
+  // Without the server's tracks (an older server): the file's default audio and no subtitles.
+  const audioIndex = () => {
+    const p = picked();
+    if (p) return p.audio;
     const d = detail();
-    return d ? chooseTracks(d, remembered()) : { audioIndex: null, subtitleIndex: null };
+    return d?.tracks?.audioIndex ?? d?.audio?.find((a) => a.default)?.index ?? d?.audio?.[0]?.index ?? null;
   };
-  // Without a remembered audio language the server plays the file's default track.
-  const audioIndex = () =>
-    choice().audioIndex ?? detail()?.audio?.find((a) => a.default)?.index ?? detail()?.audio?.[0]?.index ?? null;
-  const subtitleIndex = () => (remembered().subtitleLang === "off" ? null : choice().subtitleIndex);
+  const subtitleIndex = () => {
+    const p = picked();
+    return p ? p.sub : (detail()?.tracks?.subtitleIndex ?? null);
+  };
 
-  function remember(audio: number | null, sub: number | null) {
-    const d = detail();
-    const next = {
-      audioLang: d?.audio?.find((a) => a.index === audio)?.language,
-      subtitleLang: sub === null ? "off" : d?.subtitles?.find((s) => s.index === sub)?.language,
-    };
-    rememberTracks(profileId, next);
-    setRemembered(rememberedTracks(profileId));
+  /** Runs a change on the server, then reloads the detail; a failure says so and shows the server's choice. */
+  let latest = 0;
+  async function store(change: () => Promise<void>) {
+    const my = ++latest;
+    setFailed(false);
+    try {
+      await change();
+      const d = await session.tv.item(props.itemId);
+      if (my !== latest) return; // a later pick is on its way
+      setDetail(d);
+    } catch (e) {
+      if (my !== latest) return;
+      if (!session.handleAuthError(e)) setFailed(true);
+    }
+    setPicked(null);
+    // The focused choice may have gone (the reset button): back to the chosen track.
+    if (open() && (document.activeElement === document.body || document.activeElement === null)) {
+      document.getElementById(id)?.querySelector<HTMLElement>("[aria-pressed=true]")?.focus();
+    }
+  }
+
+  function choose(audio: number | null, sub: number | null) {
+    const choice = trackChoice(detail(), audio, sub);
+    setPicked({ audio, sub });
+    // A subtitle without a known language can't be remembered: shown, not stored.
+    if (choice) void store(() => session.tv.trackChoice(props.itemId, choice));
   }
 
   return (
@@ -576,8 +600,10 @@ function TracksButton(props: { itemId: number; detail?: Detail }): JSX.Element {
             subtitles={d().subtitles ?? []}
             audioIndex={audioIndex()}
             subtitleIndex={subtitleIndex()}
-            onAudio={(a) => remember(a, subtitleIndex())}
-            onSubtitle={(s) => remember(audioIndex(), s)}
+            onAudio={(a) => choose(a, subtitleIndex())}
+            onSubtitle={(s) => choose(audioIndex(), s)}
+            onReset={d().tracks?.source === "title" && !picked() ? () => void store(() => session.tv.clearTrackChoice(props.itemId)) : undefined}
+            notice={failed() ? t("player.choiceNotSaved") : undefined}
             onClose={close}
           />
         )}

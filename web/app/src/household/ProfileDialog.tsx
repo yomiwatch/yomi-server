@@ -1,7 +1,7 @@
-// Add or edit a profile: name, colour, age limit, hide spoilers and PIN; an existing profile
-// can also be deleted, after a question that lists what goes with it.
+// Add or edit a profile: name, colour, age limit, hide spoilers, default audio and subtitles, and
+// PIN; an existing profile can also be deleted, after a question that lists what goes with it.
 import { createResource, createSignal, createUniqueId, For, Show, type JSX } from "solid-js";
-import type { ManagedProfile, RatingSystem } from "../api/types";
+import type { ManagedProfile, RatingSystem, SubtitleMode } from "../api/types";
 import { lang, t } from "../i18n";
 import { useSession } from "../state/session";
 import { Button } from "../ui/Button";
@@ -9,6 +9,7 @@ import { Dialog } from "../ui/Dialog";
 import { ErrorText, failureText } from "../ui/ErrorText";
 import { Field } from "../ui/Field";
 import { profileColors } from "../ui/profileColors";
+import { languageChoices, languageName } from "./languages";
 
 export interface ProfileDialogProps {
   /** The profile to edit; none adds a new one. */
@@ -21,6 +22,12 @@ export interface ProfileDialogProps {
 }
 
 const PIN = /^\d{4}$/;
+
+const subtitleModes: [SubtitleMode, string][] = [
+  ["off", "hh.subtitlesOff"],
+  ["always", "hh.subtitlesAlways"],
+  ["foreign", "hh.subtitlesForeign"],
+];
 
 /**
  * "Up to PG-13 (13 years)", or "Up to 12 years" when the label is the age itself, as in the
@@ -50,6 +57,17 @@ export function ProfileDialog(props: ProfileDialogProps): JSX.Element {
   const [maxAge, setMaxAge] = createSignal(profile?.maxAge ?? null);
   const [hideSpoilers, setHideSpoilers] = createSignal(profile?.hideSpoilers ?? true);
   const spoilerHint = createUniqueId();
+  const [audioLanguage, setAudioLanguage] = createSignal(profile?.audioLanguage ?? "");
+  const [subtitleMode, setSubtitleMode] = createSignal<SubtitleMode>(profile?.subtitleMode ?? "off");
+  // Kept while subtitles are off, so turning them on again offers the last language; sent as "" then.
+  const [subtitleLanguage, setSubtitleLanguage] = createSignal(
+    profile?.subtitleLanguage || (languageChoices.includes(lang()) ? lang() : "en"),
+  );
+  const languages = () => ({
+    audioLanguage: audioLanguage(),
+    subtitleMode: subtitleMode(),
+    subtitleLanguage: subtitleMode() === "off" ? "" : subtitleLanguage(),
+  });
   const [pin, setPin] = createSignal("");
   const [removePin, setRemovePin] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
@@ -73,7 +91,13 @@ export function ProfileDialog(props: ProfileDialogProps): JSX.Element {
     setBusy(true);
     try {
       if (profile) {
-        await session.web.updateProfile(profile.id, { name: name().trim(), color: color(), maxAge: maxAge(), hideSpoilers: hideSpoilers() });
+        await session.web.updateProfile(profile.id, {
+          name: name().trim(),
+          color: color(),
+          maxAge: maxAge(),
+          hideSpoilers: hideSpoilers(),
+          ...languages(),
+        });
         if (removePin()) await session.web.clearPin(profile.id);
         else if (pin() !== "") await session.web.setPin(profile.id, pin());
       } else {
@@ -81,6 +105,7 @@ export function ProfileDialog(props: ProfileDialogProps): JSX.Element {
           name: name().trim(),
           color: color(),
           hideSpoilers: hideSpoilers(),
+          ...languages(),
           ...(pin() !== "" ? { pin: pin() } : {}),
           ...(maxAge() !== null ? { maxAge: maxAge() } : {}),
         });
@@ -160,6 +185,47 @@ export function ProfileDialog(props: ProfileDialogProps): JSX.Element {
               {t("hh.hideSpoilersHint")}
             </span>
           </div>
+          <div class="field">
+            <label for="hh-audio">{t("hh.audioLanguage")}</label>
+            <select id="hh-audio" class="input" onChange={(e) => setAudioLanguage(e.currentTarget.value)}>
+              <option value="" selected={audioLanguage() === ""}>
+                {t("hh.audioOriginal")}
+              </option>
+              <For each={languageChoices}>
+                {(c) => (
+                  <option value={c} selected={audioLanguage() === c}>
+                    {languageName(c)}
+                  </option>
+                )}
+              </For>
+            </select>
+          </div>
+          <div class="field">
+            <label for="hh-subtitles">{t("hh.subtitles")}</label>
+            <select id="hh-subtitles" class="input" onChange={(e) => setSubtitleMode(e.currentTarget.value as SubtitleMode)}>
+              <For each={subtitleModes}>
+                {([m, key]) => (
+                  <option value={m} selected={subtitleMode() === m}>
+                    {t(key)}
+                  </option>
+                )}
+              </For>
+            </select>
+          </div>
+          <Show when={subtitleMode() !== "off"}>
+            <div class="field">
+              <label for="hh-subtitle-language">{t("hh.subtitleLanguage")}</label>
+              <select id="hh-subtitle-language" class="input" onChange={(e) => setSubtitleLanguage(e.currentTarget.value)}>
+                <For each={languageChoices}>
+                  {(c) => (
+                    <option value={c} selected={subtitleLanguage() === c}>
+                      {languageName(c)}
+                    </option>
+                  )}
+                </For>
+              </select>
+            </div>
+          </Show>
           <Field
             label={profile?.hasPin ? t("hh.pinChange") : t("hh.pinField")}
             inputMode="numeric"

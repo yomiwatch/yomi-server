@@ -8,8 +8,8 @@ import { resumeAt } from "@yomiwatch/sdk/api/items";
 import type { Detail } from "@yomiwatch/sdk/api/types";
 import { createHlsEngine } from "@yomiwatch/sdk/player/hlsAdapter";
 import { createPlayback, type Playback, type PlaybackApi } from "@yomiwatch/sdk/player/session";
-import { rememberTracks } from "@yomiwatch/sdk/player/tracks";
 import { playHref } from "../browse/load";
+import { trackChoice } from "../household/languages";
 import { errorText, t } from "../i18n";
 import { useSession } from "../state/session";
 import { Button } from "../ui/Button";
@@ -21,6 +21,8 @@ import { TrackMenu } from "./TrackMenu";
 export const HIDE_CONTROLS_MS = 3000;
 /** "Next episode" shows from this many seconds before the end. */
 export const NEXT_EPISODE_S = 30;
+/** How long "Couldn't remember this choice" shows. */
+const NOTICE_MS = 4000;
 const SEEK_KEY_S = 10;
 const TICK_MS = 500;
 
@@ -231,12 +233,18 @@ function Player(props: { itemId: number; makePlayback: NonNullable<PlayerPagePro
     if (audio === currentAudio() && sub === currentSub()) return;
     setPending({ audio, sub });
     void playback.changeTracks(audio, sub);
-    const d = detail();
-    rememberTracks(profileId, {
-      audioLang: d?.audio?.find((a) => a.index === audio)?.language,
-      subtitleLang: sub === null ? "off" : d?.subtitles?.find((s) => s.index === sub)?.language,
-    });
+    // Remembered for this title on the server, in the background: playback never waits for it.
+    const choice = trackChoice(detail(), audio, sub);
+    if (choice) tv.trackChoice(itemId, choice).catch(() => showNotice(t("player.choiceNotSaved")));
   }
+  const [notice, setNotice] = createSignal<string | null>(null);
+  let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+  function showNotice(text: string): void {
+    clearTimeout(noticeTimer);
+    setNotice(text);
+    noticeTimer = setTimeout(() => setNotice(null), NOTICE_MS);
+  }
+  onCleanup(() => clearTimeout(noticeTimer));
 
   // ---- next episode, end, failure ----
   const nextItem = () => {
@@ -369,6 +377,13 @@ function Player(props: { itemId: number; makePlayback: NonNullable<PlayerPagePro
         <div class="pl-status">
           <Spinner />
         </div>
+      </Show>
+      <Show when={notice()}>
+        {(text) => (
+          <div class="pl-notice" role="status">
+            {text()}
+          </div>
+        )}
       </Show>
       <Show when={kind() === "retrying"}>
         <div class="pl-status" role="status">
