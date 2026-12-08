@@ -318,6 +318,7 @@
   "errors.invalid_audio_language": "Kies een audiotaal uit de lijst, of Origineel.",
   "errors.invalid_subtitle_mode": "Kies Uit, Altijd of Alleen bij een andere audiotaal.",
   "errors.invalid_subtitle_language": "Kies een taal voor de ondertitels uit de lijst.",
+  "errors.invalid_track_index": "Ongeldig tracknummer.",
   "errors.invalid_server_name": "Een servernaam heeft 1 tot 64 tekens.",
   "errors.invalid_rating_country": "Kies een land met leeftijdskeuringen.",
   "errors.invalid_metadata_language": "Kies een taal uit de lijst.",

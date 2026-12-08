@@ -318,6 +318,7 @@
   "errors.invalid_audio_language": "Choose an audio language from the list, or Original.",
   "errors.invalid_subtitle_mode": "Choose Off, Always or Only when the audio is in another language.",
   "errors.invalid_subtitle_language": "Choose a subtitle language from the list.",
+  "errors.invalid_track_index": "Invalid track number.",
   "errors.invalid_server_name": "A server name has 1 to 64 characters.",
   "errors.invalid_rating_country": "Choose a country with age ratings.",
   "errors.invalid_metadata_language": "Choose a language from the list.",

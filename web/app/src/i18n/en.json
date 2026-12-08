@@ -189,6 +189,7 @@
   "errors.invalid_audio_language": "Choose a known audio language",
   "errors.invalid_subtitle_mode": "Choose when subtitles show",
   "errors.invalid_subtitle_language": "Choose a subtitle language",
+  "errors.invalid_track_index": "That track isn't available",
   "player.back": "Back",
   "player.play": "Play",
   "player.pause": "Pause",

@@ -189,6 +189,7 @@
   "errors.invalid_audio_language": "Kies een bekende audiotaal",
   "errors.invalid_subtitle_mode": "Kies wanneer ondertitels verschijnen",
   "errors.invalid_subtitle_language": "Kies een ondertiteltaal",
+  "errors.invalid_track_index": "Ongeldig tracknummer",
   "player.back": "Terug",
   "player.play": "Afspelen",
   "player.pause": "Pauze",
