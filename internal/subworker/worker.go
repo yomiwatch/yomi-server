@@ -1,6 +1,7 @@
 // Package subworker finds subtitles for the played file of every movie and
 // episode: it checks sidecars against the embedded reference subtitle and
-// downloads missing languages from OpenSubtitles, at the configured times
+// downloads missing languages from the enabled subtitle providers, in
+// their order, at the configured times
 // and on demand. It implements subsettings.Service for the admin API.
 package subworker
 
@@ -23,14 +24,6 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/subsettings"
 )
 
-// Client is the part of the OpenSubtitles client the worker uses.
-type Client interface {
-	Login(ctx context.Context, username, password string) error
-	Search(ctx context.Context, q opensubtitles.Query) ([]opensubtitles.Candidate, error)
-	Download(ctx context.Context, fileID int64) ([]byte, opensubtitles.Quota, error)
-	UserInfo(ctx context.Context) (opensubtitles.Quota, error)
-}
-
 // Extractor converts embedded text subtitle track index of a file to WebVTT
 // (httpapi.API.SubtitleVTT: the playback cache and its worker limit).
 type Extractor func(ctx context.Context, fileID int64, path string, index int) ([]byte, error)
@@ -43,10 +36,9 @@ type Config struct {
 	// the video go to <ConfigDir>/subtitles/<fileID>/.
 	ConfigDir string
 	Extract   Extractor
-	// NewClient makes an OpenSubtitles client for an API key; nil:
-	// opensubtitles.New with UserAgent.
-	NewClient func(apiKey string) Client
-	UserAgent string // "Yomi v1.2.3"
+	// Providers are the subtitle providers compiled in, in their default
+	// order; the settings choose which are on and their order.
+	Providers []subprovider.Provider
 	// MetadataLanguage gives the default subtitle language; nil: none.
 	MetadataLanguage func(ctx context.Context) string
 	Events           *events.Log // nil: no events
@@ -96,10 +88,6 @@ func New(cfg Config) *Worker {
 	if cfg.Hash == nil {
 		cfg.Hash = opensubtitles.MovieHash
 	}
-	if cfg.NewClient == nil {
-		ua := cfg.UserAgent
-		cfg.NewClient = func(key string) Client { return opensubtitles.New(key, ua) }
-	}
 	cat := catalog.New(cfg.DB, cfg.Now)
 	cat.SetReader(cfg.ReadDB)
 	return &Worker{cfg: cfg, db: cfg.DB, rd: cfg.ReadDB, cat: cat, store: subs.NewStore(cfg.ReadDB),
@@ -118,10 +106,23 @@ func (w *Worker) getter(ctx context.Context) subsettings.Getter {
 	return subsettings.DBGetter(ctx, w.rd)
 }
 
-func (w *Worker) enabled(ctx context.Context) bool {
-	key, _, _ := subsettings.Credentials(w.getter(ctx))
-	return key != ""
+// providers are all providers with their stored state, in order.
+func (w *Worker) providers(ctx context.Context) []subsettings.ProviderState {
+	return subsettings.Providers(w.getter(ctx), w.cfg.Providers)
 }
+
+// active are the providers a run uses, in order.
+func (w *Worker) active(ctx context.Context) []subsettings.ProviderState {
+	var out []subsettings.ProviderState
+	for _, p := range w.providers(ctx) {
+		if p.Active() {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func (w *Worker) enabled(ctx context.Context) bool { return len(w.active(ctx)) > 0 }
 
 // --- schedule ---
 
@@ -132,6 +133,7 @@ const tick = time.Minute
 // Run runs the schedule until ctx ends: a run at every configured time
 // (local time), plus the runs SearchNow and Reject ask for.
 func (w *Worker) Run(ctx context.Context) {
+	w.noteLoginNeeded(ctx)
 	t := time.NewTicker(tick)
 	defer t.Stop()
 	prev := w.now()
@@ -161,6 +163,27 @@ func (w *Worker) Run(ctx context.Context) {
 		}
 		prev = now
 		w.drain(ctx)
+	}
+}
+
+// loginNeededKey is set by the schema v24 upgrade when OpenSubtitles had an
+// API key but no account, which it now needs.
+const loginNeededKey = "subtitle_login_needed"
+
+// noteLoginNeeded turns the upgrade's marker into a one-time event.
+func (w *Worker) noteLoginNeeded(ctx context.Context) {
+	ctx = context.WithoutCancel(ctx) // quick; not lost to a shutdown
+	if _, ok := w.getter(ctx)(loginNeededKey); !ok {
+		return
+	}
+	if w.cfg.Events != nil {
+		if err := w.cfg.Events.Add(ctx, events.Event{Kind: events.KindSubtitlesLoginNeeded}); err != nil {
+			w.log.Warn("recording the subtitle login notice failed", "err", err)
+			return
+		}
+	}
+	if _, err := w.db.ExecContext(ctx, `DELETE FROM settings WHERE key = ?`, loginNeededKey); err != nil {
+		w.log.Warn("clearing the subtitle login notice failed", "err", err)
 	}
 }
 
@@ -289,11 +312,11 @@ func (w *Worker) runAndRecord(ctx context.Context, scope []int64) (Stats, error)
 	if err != nil && ctx.Err() == nil {
 		w.log.Warn("subtitle run failed", "err", err)
 	}
-	if st.Found+st.NotFound+st.Checked == 0 && st.Stopped == "" {
+	if st.Found+st.NotFound+st.Checked == 0 && st.Stopped == "" && len(st.Skipped) == 0 {
 		return st, err
 	}
 	w.log.Info("subtitle run", "found", st.Found, "notFound", st.NotFound, "checked", st.Checked,
-		"corrected", st.Corrected, "outOfSync", st.OutOfSync, "stopped", st.Stopped)
+		"corrected", st.Corrected, "outOfSync", st.OutOfSync, "stopped", st.Stopped, "skipped", len(st.Skipped))
 	if w.cfg.Events == nil {
 		return st, err
 	}
@@ -301,6 +324,9 @@ func (w *Worker) runAndRecord(ctx context.Context, scope []int64) (Stats, error)
 		"corrected": st.Corrected, "outOfSync": st.OutOfSync}
 	if st.Stopped != "" {
 		data["stopped"] = st.Stopped
+	}
+	if len(st.Skipped) > 0 {
+		data["skipped"] = st.Skipped
 	}
 	if err := w.cfg.Events.Add(context.WithoutCancel(ctx), events.Event{Kind: events.KindSubtitlesRun, Data: data}); err != nil {
 		w.log.Warn("recording the subtitle run failed", "err", err)
@@ -310,11 +336,10 @@ func (w *Worker) runAndRecord(ctx context.Context, scope []int64) (Stats, error)
 
 // --- quota ---
 
-// quotaKey keeps today's download count, the last known remaining quota
-// and when OpenSubtitles resets it (Unix seconds, 0: unknown):
+// A provider with a quota (Info.Quota) keeps today's download count, the
+// last known remaining quota and when the provider resets it (Unix
+// seconds, 0: unknown) under subsettings.QuotaKey:
 // {"day": "2026-12-06", "downloaded": 3, "remaining": 17, "resetAt": 1796601600}.
-const quotaKey = "subtitle_quota.opensubtitles"
-
 type quotaState struct {
 	Day        string `json:"day"`
 	Downloaded int    `json:"downloaded"`
@@ -322,12 +347,12 @@ type quotaState struct {
 	ResetAt    int64  `json:"resetAt,omitempty"`
 }
 
-func (w *Worker) quota(ctx context.Context) quotaState {
+func (w *Worker) quota(ctx context.Context, providerID string) quotaState {
 	var st quotaState
-	if v, ok := w.getter(ctx)(quotaKey); ok {
+	if v, ok := w.getter(ctx)(subsettings.QuotaKey(providerID)); ok {
 		_ = json.Unmarshal([]byte(v), &st)
 	}
-	// OpenSubtitles counts downloads per UTC day.
+	// Quotas are counted per UTC day (OpenSubtitles does).
 	if today := w.now().UTC().Format(time.DateOnly); st.Day != today {
 		st = quotaState{Day: today, Remaining: st.Remaining, ResetAt: st.ResetAt}
 	}
@@ -339,11 +364,11 @@ func (w *Worker) quota(ctx context.Context) quotaState {
 	return st
 }
 
-// noteQuota records what OpenSubtitles said about the quota; counted: a
-// file was downloaded. A reset time is kept until a newer one comes;
-// without any, the count expires at the next UTC midnight.
-func (w *Worker) noteQuota(ctx context.Context, q opensubtitles.Quota, counted bool) {
-	st := w.quota(ctx)
+// noteQuota records what a provider said about its quota; counted: a file
+// was downloaded. A reset time is kept until a newer one comes; without
+// any, the count expires at the next UTC midnight.
+func (w *Worker) noteQuota(ctx context.Context, providerID string, q subprovider.Quota, counted bool) {
+	st := w.quota(ctx, providerID)
 	if counted {
 		st.Downloaded++
 	}
@@ -354,18 +379,18 @@ func (w *Worker) noteQuota(ctx context.Context, q opensubtitles.Quota, counted b
 		st.ResetAt = q.ResetAt.Unix()
 	case st.ResetAt == 0:
 		// No reset time known (a login test): the count is good until the
-		// next UTC midnight at most, the day OpenSubtitles counts by.
+		// next UTC midnight at most, the day the quota is counted by.
 		y, m, d := w.now().UTC().Date()
 		st.ResetAt = time.Date(y, m, d+1, 0, 0, 0, 0, time.UTC).Unix()
 	}
-	w.saveQuota(ctx, st)
+	w.saveQuota(ctx, providerID, st)
 }
 
-func (w *Worker) saveQuota(ctx context.Context, st quotaState) {
+func (w *Worker) saveQuota(ctx context.Context, providerID string, st quotaState) {
 	b, _ := json.Marshal(st)
 	if _, err := w.db.ExecContext(context.WithoutCancel(ctx), `INSERT INTO settings(key, value) VALUES(?, ?)
-		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, quotaKey, string(b)); err != nil {
-		w.log.Warn("storing the subtitle quota failed", "err", err)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, subsettings.QuotaKey(providerID), string(b)); err != nil {
+		w.log.Warn("storing the subtitle quota failed", "provider", providerID, "err", err)
 	}
 }
 
@@ -373,36 +398,80 @@ func (w *Worker) saveQuota(ctx context.Context, st quotaState) {
 
 var _ subsettings.Service = (*Worker)(nil)
 
-// Test logs in with the stored account and reads its quota. Without an
-// account it reports the last known quota.
+// Test tests the stored OpenSubtitles account (TestProvider with the
+// stored settings); ErrOff when no provider is active.
 func (w *Worker) Test(ctx context.Context) (subsettings.Quota, error) {
-	key, user, pass := subsettings.Credentials(w.getter(ctx))
-	if key == "" {
+	if !w.enabled(ctx) {
 		return subsettings.Quota{}, subsettings.ErrOff
 	}
-	if user == "" {
-		return subsettings.Quota{Remaining: w.quota(ctx).Remaining}, nil
+	var cfg subprovider.Config
+	for _, p := range w.providers(ctx) {
+		if p.Provider.Info().ID == osProviderID {
+			cfg = p.Config
+		}
 	}
-	c := w.cfg.NewClient(key)
-	if err := c.Login(ctx, user, pass); err != nil {
-		return subsettings.Quota{}, &subsettings.UpstreamError{Err: err}
-	}
-	q, err := c.UserInfo(ctx)
-	if err != nil {
-		return subsettings.Quota{}, &subsettings.UpstreamError{Err: err}
-	}
-	w.noteQuota(ctx, q, false)
-	rem := max(q.Remaining, 0)
-	return subsettings.Quota{Remaining: &rem}, nil
+	rem, err := w.TestProvider(ctx, osProviderID, cfg)
+	return subsettings.Quota{Remaining: rem}, err
 }
 
-// Status reports the worker's state; ErrOff without a key.
+// TestProvider checks the settings cfg of a provider: it logs in and,
+// for a provider with a quota, reads and records it. Nothing is saved
+// of cfg.
+func (w *Worker) TestProvider(ctx context.Context, id string, cfg subprovider.Config) (*int, error) {
+	var p subprovider.Provider
+	for _, x := range w.cfg.Providers {
+		if x.Info().ID == id {
+			p = x
+		}
+	}
+	if p == nil {
+		return nil, subsettings.ErrUnknownProvider
+	}
+	if !p.Available() {
+		return nil, &subsettings.UpstreamError{Err: subprovider.ErrUnavailable}
+	}
+	rem, err := p.Test(ctx, cfg)
+	if errors.Is(err, subprovider.ErrNotConfigured) {
+		return nil, err
+	}
+	if err != nil {
+		return nil, &subsettings.UpstreamError{Err: err}
+	}
+	if rem == nil || !p.Info().Quota {
+		return nil, nil
+	}
+	w.noteQuota(ctx, id, subprovider.Quota{Remaining: *rem}, false)
+	n := max(*rem, 0)
+	return &n, nil
+}
+
+// Status reports the worker's state; ErrOff without an active provider.
+// The quota is summed over the active providers that have one; Remaining
+// is nil when any of them is unknown (or none has a quota).
 func (w *Worker) Status(ctx context.Context) (subsettings.Status, error) {
-	if !w.enabled(ctx) {
+	active := w.active(ctx)
+	if len(active) == 0 {
 		return subsettings.Status{}, subsettings.ErrOff
 	}
-	q := w.quota(ctx)
-	st := subsettings.Status{Enabled: true, DownloadedToday: q.Downloaded, Remaining: q.Remaining}
+	st := subsettings.Status{Enabled: true}
+	rem, quotas, unknown := 0, 0, false
+	for _, p := range active {
+		info := p.Provider.Info()
+		if !info.Quota {
+			continue
+		}
+		q := w.quota(ctx, info.ID)
+		quotas++
+		st.DownloadedToday += q.Downloaded
+		if q.Remaining == nil {
+			unknown = true
+		} else {
+			rem += *q.Remaining
+		}
+	}
+	if quotas > 0 && !unknown {
+		st.Remaining = &rem
+	}
 	if n := w.nextRun(w.times(ctx), w.now()); !n.IsZero() {
 		st.NextRun = n.Unix()
 	}
@@ -474,9 +543,9 @@ func (w *Worker) playableItems(ctx context.Context, itemID int64) ([]int64, erro
 
 // Reject drops a subtitle and queues its file for the next candidate: a
 // download or corrected copy is deleted with its file (Yomi's own), its
-// OpenSubtitles file id is not tried again; a sidecar is only marked
-// rejected (the file is never touched). It needs no key: without one the
-// file is just not queued.
+// provider's subtitle is not tried again; a sidecar is only marked
+// rejected (the file is never touched). It needs no active provider:
+// without one the file is just not queued.
 func (w *Worker) Reject(ctx context.Context, subtitleID int64) error {
 	var s subs.Subtitle
 	var byYomi int
@@ -495,7 +564,7 @@ func (w *Worker) Reject(ctx context.Context, subtitleID int64) error {
 	s.WrittenByYomi = byYomi != 0
 	switch s.Kind {
 	case "download":
-		if provider == osProviderID && s.Language != "" {
+		if provider != "" && s.Language != "" {
 			js, err := w.jobs(ctx, []int64{s.FileID})
 			if err != nil {
 				return err

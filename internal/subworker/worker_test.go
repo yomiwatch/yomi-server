@@ -2,6 +2,7 @@ package subworker
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -12,7 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yomiwatch/yomi-server/internal/events"
 	"github.com/yomiwatch/yomi-server/internal/opensubtitles"
+	"github.com/yomiwatch/yomi-server/internal/subprovider"
 	"github.com/yomiwatch/yomi-server/internal/subs"
 	"github.com/yomiwatch/yomi-server/internal/subsettings"
 )
@@ -341,7 +344,7 @@ func TestQuotaStopsTheRunAndItResumes(t *testing.T) {
 	e.client.files[2] = srt("SYNC", 30)
 	e.client.remaining = 0
 	st := e.run()
-	if st.Stopped != stopQuota || st.Found != 0 || len(e.client.searched()) != 1 {
+	if st.Stopped != stopQuota || st.Found != 0 || searchedFor(e.client, "h:B.mkv", 2) {
 		t.Fatalf("stats %+v searches %v", st, e.client.searched())
 	}
 	if j := e.job(fA, "nl"); j.nextTry != 0 || j.result != "waiting_for_quota" {
@@ -357,7 +360,7 @@ func TestQuotaStopsTheRunAndItResumes(t *testing.T) {
 		t.Fatalf("resume: %+v", st)
 	}
 	_ = fB
-	q := e.w.quota(e.ctx)
+	q := e.w.quota(e.ctx, osProviderID)
 	if q.Downloaded != 2 || q.Remaining == nil || *q.Remaining != 18 {
 		t.Errorf("quota %+v", q)
 	}
@@ -376,8 +379,7 @@ func TestNetworkAndLoginFailuresStopTheRun(t *testing.T) {
 		t.Errorf("no back-off on network trouble: %+v", j)
 	}
 	e.client.searchErr = nil
-	e.set("opensubtitles_username", "anna")
-	e.set("opensubtitles_password", "secret")
+	e.set("opensubtitles_password", "changed") // a new login
 	e.client.loginErr = opensubtitles.ErrUnauthorized
 	if st := e.run(); st.Stopped != stopUnauthorized {
 		t.Fatalf("stats %+v", st)
@@ -536,7 +538,7 @@ func TestCleanupOfDeletedFiles(t *testing.T) {
 
 func TestOffWithoutKey(t *testing.T) {
 	e := newEnv(t)
-	e.exec(`DELETE FROM settings WHERE key = 'opensubtitles_api_key'`)
+	e.exec(`DELETE FROM settings WHERE key = 'opensubtitles_password'`)
 	if _, err := e.w.Status(e.ctx); !errors.Is(err, subsettings.ErrOff) {
 		t.Error(err)
 	}
@@ -557,12 +559,6 @@ func TestStatusAndTest(t *testing.T) {
 	if err != nil || !st.Enabled || st.Remaining != nil || st.NextRun != time.Date(2026, 12, 6, 15, 0, 0, 0, time.UTC).Unix() {
 		t.Fatalf("%+v %v", st, err)
 	}
-	// Without an account: the last known quota, no network.
-	if q, err := e.w.Test(e.ctx); err != nil || q.Remaining != nil || len(e.client.logins) != 0 {
-		t.Fatalf("%+v %v", q, err)
-	}
-	e.set("opensubtitles_username", "anna")
-	e.set("opensubtitles_password", "secret")
 	e.client.remaining = 17
 	q, err := e.w.Test(e.ctx)
 	if err != nil || q.Remaining == nil || *q.Remaining != 17 || !reflect.DeepEqual(e.client.logins, []string{"anna"}) {
@@ -571,6 +567,7 @@ func TestStatusAndTest(t *testing.T) {
 	if st, _ := e.w.Status(e.ctx); st.Remaining == nil || *st.Remaining != 17 {
 		t.Errorf("%+v", st)
 	}
+	e.set("opensubtitles_password", "changed") // a new login
 	e.client.loginErr = opensubtitles.ErrUnauthorized
 	_, err = e.w.Test(e.ctx)
 	var up *subsettings.UpstreamError
@@ -894,7 +891,7 @@ func TestLastDownloadOfTheQuotaStopsTheRun(t *testing.T) {
 	e.client.files[2] = srt("SYNC", 30)
 	e.client.remaining = 1
 	st := e.run()
-	if st.Found != 1 || st.Stopped != stopQuota || len(e.client.searched()) != 1 {
+	if st.Found != 1 || st.Stopped != stopQuota || searchedFor(e.client, "h:B.mkv", 2) {
 		t.Fatalf("stats %+v searches %v", st, e.client.searched())
 	}
 	one(t, e.subsOf(fA), "download")
@@ -908,12 +905,12 @@ func TestQuotaDayIsUTC(t *testing.T) {
 	}
 	e.w.loc = ams
 	e.now = time.Date(2026, 12, 6, 23, 30, 0, 0, time.UTC) // 00:30 on the 7th in Amsterdam
-	e.w.noteQuota(e.ctx, opensubtitles.Quota{Remaining: 5}, true)
-	if q := e.w.quota(e.ctx); q.Day != "2026-12-06" || q.Downloaded != 1 {
+	e.w.noteQuota(e.ctx, osProviderID, subprovider.Quota{Remaining: 5}, true)
+	if q := e.w.quota(e.ctx, osProviderID); q.Day != "2026-12-06" || q.Downloaded != 1 {
 		t.Errorf("%+v", q)
 	}
 	e.now = time.Date(2026, 12, 7, 0, 30, 0, 0, time.UTC)
-	if q := e.w.quota(e.ctx); q.Downloaded != 0 {
+	if q := e.w.quota(e.ctx, osProviderID); q.Downloaded != 0 {
 		t.Errorf("new UTC day: %+v", q)
 	}
 }
@@ -999,7 +996,7 @@ func TestOwnFolderFileStaysYomis(t *testing.T) {
 func TestRejectWithoutKey(t *testing.T) {
 	e := newEnv(t)
 	_, _, d := e.downloaded("Dune")
-	e.exec(`DELETE FROM settings WHERE key = 'opensubtitles_api_key'`)
+	e.exec(`DELETE FROM settings WHERE key = 'opensubtitles_password'`)
 	if err := e.w.Reject(e.ctx, d.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -1018,12 +1015,11 @@ func TestRejectWithoutKey(t *testing.T) {
 // passed; then it is unknown again.
 func TestRemainingQuotaExpiresAtTheReset(t *testing.T) {
 	e := newEnv(t)
-	e.w.noteQuota(e.ctx, opensubtitles.Quota{Remaining: 0, ResetAt: e.now.Add(time.Hour)}, true)
+	e.w.noteQuota(e.ctx, osProviderID, subprovider.Quota{Remaining: 0, ResetAt: e.now.Add(time.Hour)}, true)
 	if st, _ := e.w.Status(e.ctx); st.Remaining == nil || *st.Remaining != 0 {
 		t.Fatalf("%+v", st)
 	}
 	// A login test (no reset time in its answer) keeps the known reset.
-	e.set("opensubtitles_username", "anna")
 	e.client.remaining = 4
 	if _, err := e.w.Test(e.ctx); err != nil {
 		t.Fatal(err)
@@ -1046,7 +1042,7 @@ func TestLinkFailureCountsTheQuota(t *testing.T) {
 	if st.Stopped != stopUnavailable {
 		t.Fatalf("stats %+v", st)
 	}
-	if q := e.w.quota(e.ctx); q.Downloaded != 1 || q.Remaining == nil || *q.Remaining != 19 {
+	if q := e.w.quota(e.ctx, osProviderID); q.Downloaded != 1 || q.Remaining == nil || *q.Remaining != 19 {
 		t.Fatalf("quota %+v", q)
 	}
 	if j := e.job(f, "nl"); j != nil && slices.Contains(j.rejected, "opensubtitles:1") {
@@ -1364,7 +1360,6 @@ func TestShutdownDuringTheReferenceKeepsTheDownload(t *testing.T) {
 // forever: it expires at the next UTC midnight.
 func TestTestQuotaWithoutResetExpires(t *testing.T) {
 	e := newEnv(t)
-	e.set("opensubtitles_username", "anna")
 	if _, err := e.w.Test(e.ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -1412,5 +1407,258 @@ func TestStoredReason(t *testing.T) {
 	e.run()
 	if r := e.storedReason(one(t, e.subsOf(f3), "download").ID); r != "not_writable" {
 		t.Errorf("reason %q", r)
+	}
+}
+
+// --- providers ---
+
+func fcand(ref string) subprovider.Candidate { return subprovider.Candidate{Ref: ref, Language: "nl"} }
+
+// twoProviders gives the worker the fakes a and b, in that order.
+func (e *env) twoProviders() (a, b *fakeProvider) {
+	var calls []string
+	a, b = newFakeProvider("a"), newFakeProvider("b")
+	a.calls, b.calls = &calls, &calls
+	e.useProviders(a, b)
+	return a, b
+}
+
+func TestRunFallsThroughToNextProvider(t *testing.T) {
+	e := newEnv(t)
+	_, f, _ := e.movie("Dune", 7, probeRef, 1)
+	a, b := e.twoProviders()
+	b.cands["nl"] = []subprovider.Candidate{fcand("x1")}
+	b.files["x1"] = srt("SYNC", 30)
+	if st := e.run(); st.Found != 1 {
+		t.Fatalf("stats %+v", st)
+	}
+	if d := one(t, e.subsOf(f), "download"); d.Provider != "b" || d.ProviderRef != "x1" {
+		t.Errorf("stored %+v", d)
+	}
+	if want := []string{"a search", "b search"}; !reflect.DeepEqual(*a.calls, want) {
+		t.Errorf("calls %v, want %v", *a.calls, want)
+	}
+	q := a.searched()[0]
+	if q.Language != "nl" || q.Kind != "movie" || q.TMDBID != 7 || q.Hash != "h:Dune.mkv" || q.Title != "Dune" || !strings.HasSuffix(q.Path, "Dune.mkv") {
+		t.Errorf("query %+v", q)
+	}
+}
+
+func TestRunFirstProviderWins(t *testing.T) {
+	e := newEnv(t)
+	_, f, _ := e.movie("Dune", 1, probeRef, 1)
+	a, b := e.twoProviders()
+	a.cands["nl"] = []subprovider.Candidate{fcand("a1")}
+	a.files["a1"] = srt("SYNC", 30)
+	b.cands["nl"] = []subprovider.Candidate{fcand("b1")}
+	b.files["b1"] = srt("SYNC", 30)
+	e.run()
+	if d := one(t, e.subsOf(f), "download"); d.Provider != "a" || d.ProviderRef != "a1" {
+		t.Errorf("stored %+v", d)
+	}
+	if len(b.searched()) != 0 || len(b.downloaded()) != 0 {
+		t.Errorf("b asked: %v %v", b.searched(), b.downloaded())
+	}
+}
+
+func TestRunProviderUnauthorizedSkipsItForTheRun(t *testing.T) {
+	e := newEnv(t)
+	_, fA, _ := e.movie("A", 1, probeRef, 2)
+	_, fB, _ := e.movie("B", 2, probeRef, 1)
+	a, b := e.twoProviders()
+	a.searchErrs = []error{subprovider.ErrUnauthorized}
+	b.cands["nl"] = []subprovider.Candidate{fcand("x1")}
+	b.files["x1"] = srt("SYNC", 30)
+	st := e.run()
+	if st.Found != 2 || st.Stopped != "" || len(a.searched()) != 1 {
+		t.Fatalf("stats %+v, a searched %d", st, len(a.searched()))
+	}
+	one(t, e.subsOf(fA), "download")
+	one(t, e.subsOf(fB), "download")
+	evs, _ := e.events.List(e.ctx, 1)
+	if len(evs) != 1 {
+		t.Fatalf("events %+v", evs)
+	}
+	if _, ok := evs[0].Data["stopped"]; ok {
+		t.Errorf("stopped in %+v", evs[0].Data)
+	}
+	if got, _ := json.Marshal(evs[0].Data["skipped"]); string(got) != `[{"provider":"a","reason":"unauthorized"}]` {
+		t.Errorf("skipped %s", got)
+	}
+}
+
+func TestRunSkippedProviderNoBackOff(t *testing.T) {
+	e := newEnv(t)
+	_, f, _ := e.movie("Dune", 1, probeRef, 1)
+	e.exec(`INSERT INTO subtitle_jobs(file_id, language, tries) VALUES(?, 'nl', 2)`, f)
+	a, _ := e.twoProviders()
+	a.searchErrs = []error{subprovider.ErrQuota}
+	if st := e.run(); st.NotFound != 0 {
+		t.Errorf("stats %+v", st)
+	}
+	if j := e.job(f, "nl"); j.nextTry != 0 || j.tries != 2 || j.result != "waiting_for_quota" {
+		t.Errorf("job %+v", j)
+	}
+	if evs, _ := e.events.List(e.ctx, 1); len(evs) != 1 || evs[0].Data["skipped"] == nil {
+		t.Errorf("a run that only skipped a provider is not reported: %+v", evs)
+	}
+}
+
+func TestRunAllProvidersNothingBacksOff(t *testing.T) {
+	e := newEnv(t)
+	_, f, _ := e.movie("Dune", 1, probeRef, 1)
+	e.twoProviders()
+	if st := e.run(); st.NotFound != 1 {
+		t.Errorf("stats %+v", st)
+	}
+	if j := e.job(f, "nl"); j.nextTry != e.now.Add(backOff).Unix() || j.tries != 1 || j.result != "not_found" {
+		t.Errorf("job %+v", j)
+	}
+}
+
+func TestRunStopsWhenNoProviderLeft(t *testing.T) {
+	e := newEnv(t)
+	e.movie("A", 1, probeRef, 2)
+	e.movie("B", 2, probeRef, 1)
+	a, b := e.twoProviders()
+	a.searchErrs = []error{subprovider.ErrUnavailable}
+	b.searchErrs = []error{subprovider.ErrUnavailable}
+	st := e.run()
+	want := []Skip{{"a", stopUnavailable}, {"b", stopUnavailable}}
+	if st.Stopped != stopUnavailable || !reflect.DeepEqual(st.Skipped, want) {
+		t.Fatalf("stats %+v", st)
+	}
+	if len(a.searched()) != 1 || len(b.searched()) != 1 {
+		t.Errorf("searched %d %d", len(a.searched()), len(b.searched()))
+	}
+}
+
+func TestRunMaxDownloadsAcrossProviders(t *testing.T) {
+	e := newEnv(t)
+	e.movie("Dune", 1, probeRef, 1)
+	a, b := e.twoProviders()
+	for i := range maxDownloads + 1 {
+		ref := "a" + strconv.Itoa(i)
+		a.cands["nl"] = append(a.cands["nl"], fcand(ref))
+		a.files[ref] = srt("WRONG", 30)
+	}
+	b.cands["nl"] = []subprovider.Candidate{fcand("b1")}
+	b.files["b1"] = srt("SYNC", 30)
+	e.run()
+	if len(a.downloaded()) != maxDownloads || len(b.searched()) != 0 {
+		t.Errorf("a downloaded %v, b searched %v", a.downloaded(), b.searched())
+	}
+}
+
+func TestRunOffWithoutActiveProvider(t *testing.T) {
+	e := newEnv(t)
+	e.set("opensubtitles_password", "")
+	if _, err := e.w.run(e.ctx, nil); !errors.Is(err, subsettings.ErrOff) {
+		t.Errorf("run: %v", err)
+	}
+	if st, err := e.w.Status(e.ctx); st.Enabled || !errors.Is(err, subsettings.ErrOff) {
+		t.Errorf("status %+v %v", st, err)
+	}
+}
+
+func TestRejectStoresProviderRef(t *testing.T) {
+	e := newEnv(t)
+	_, f, _ := e.movie("Dune", 1, probeRef, 1)
+	a, b := e.twoProviders()
+	b.cands["nl"] = []subprovider.Candidate{fcand("x9"), fcand("x10")}
+	b.files["x9"] = srt("SYNC", 30)
+	b.files["x10"] = srt("SYNC", 30)
+	e.run()
+	d := one(t, e.subsOf(f), "download")
+	if err := e.w.Reject(e.ctx, d.ID); err != nil {
+		t.Fatal(err)
+	}
+	if j := e.job(f, "nl"); !slices.Contains(j.rejected, "b:x9") {
+		t.Fatalf("job %+v", j)
+	}
+	e.run()
+	if d := one(t, e.subsOf(f), "download"); d.ProviderRef != "x10" {
+		t.Errorf("stored %+v", d)
+	}
+	if got := b.downloaded(); !reflect.DeepEqual(got, []string{"x9", "x10"}) {
+		t.Errorf("b downloaded %v", got)
+	}
+	_ = a
+}
+
+func TestQuotaPerProvider(t *testing.T) {
+	e := newEnv(t)
+	_, fA, _ := e.movie("A", 1, probeRef, 2)
+	_, fB, _ := e.movie("B", 2, probeRef, 1)
+	osp := e.w.cfg.Providers[0]
+	b := newFakeProvider("b")
+	e.useProviders(osp, b)
+	e.client.byHash["h:A.mkv"] = []opensubtitles.Candidate{cand(1, "nl")}
+	e.client.files[1] = srt("SYNC", 30)
+	e.client.remaining = 6
+	b.cands["nl"] = []subprovider.Candidate{fcand("x1")}
+	b.files["x1"] = srt("SYNC", 30)
+	if st := e.run(); st.Found != 2 {
+		t.Fatalf("stats %+v", st)
+	}
+	if d := one(t, e.subsOf(fA), "download"); d.Provider != "opensubtitles" {
+		t.Errorf("A %+v", d)
+	}
+	if d := one(t, e.subsOf(fB), "download"); d.Provider != "b" {
+		t.Errorf("B %+v", d)
+	}
+	var v string
+	if err := e.db.QueryRow(`SELECT value FROM settings WHERE key = 'subtitle_quota.opensubtitles'`).Scan(&v); err != nil || !strings.Contains(v, `"remaining":5`) {
+		t.Errorf("opensubtitles quota %q %v", v, err)
+	}
+	var n int
+	e.db.QueryRow(`SELECT COUNT(*) FROM settings WHERE key = 'subtitle_quota.b'`).Scan(&n)
+	if n != 0 {
+		t.Error("quota stored for a provider without one")
+	}
+	if st, _ := e.w.Status(e.ctx); st.Remaining == nil || *st.Remaining != 5 || st.DownloadedToday != 1 {
+		t.Errorf("status %+v", st)
+	}
+}
+
+func TestLoginNeededEventOnce(t *testing.T) {
+	e := newEnv(t)
+	e.set("subtitle_login_needed", "1")
+	ctx, cancel := context.WithCancel(e.ctx)
+	cancel()
+	e.w.Run(ctx)
+	e.w.Run(ctx)
+	evs, _ := e.events.List(e.ctx, 10)
+	if len(evs) != 1 || evs[0].Kind != events.KindSubtitlesLoginNeeded {
+		t.Errorf("events %+v", evs)
+	}
+	if _, ok := e.w.getter(e.ctx)("subtitle_login_needed"); ok {
+		t.Error("marker kept")
+	}
+}
+
+func TestTestProviderUsesGivenConfig(t *testing.T) {
+	e := newEnv(t)
+	e.client.remaining = 9
+	rem, err := e.w.TestProvider(e.ctx, "opensubtitles", subprovider.Config{"username": "u", "password": "new"})
+	if err != nil || rem == nil || *rem != 9 {
+		t.Fatalf("%v %v", rem, err)
+	}
+	if !reflect.DeepEqual(e.client.logins, []string{"u"}) || !reflect.DeepEqual(e.client.passwords, []string{"new"}) {
+		t.Errorf("logins %v %v", e.client.logins, e.client.passwords)
+	}
+	if q := e.w.quota(e.ctx, osProviderID); q.Remaining == nil || *q.Remaining != 9 {
+		t.Errorf("quota %+v", q)
+	}
+	if _, err := e.w.TestProvider(e.ctx, "nope", nil); !errors.Is(err, subsettings.ErrUnknownProvider) {
+		t.Errorf("unknown: %v", err)
+	}
+	if _, err := e.w.TestProvider(e.ctx, "opensubtitles", subprovider.Config{"username": "u"}); !errors.Is(err, subprovider.ErrNotConfigured) {
+		t.Errorf("not configured: %v", err)
+	}
+	e.client.loginErr = opensubtitles.ErrUnauthorized
+	var up *subsettings.UpstreamError
+	if _, err := e.w.TestProvider(e.ctx, "opensubtitles", subprovider.Config{"username": "u", "password": "other"}); !errors.As(err, &up) {
+		t.Errorf("refused: %v", err)
 	}
 }

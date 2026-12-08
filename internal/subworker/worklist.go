@@ -20,6 +20,8 @@ type target struct {
 	kind       string // movie | episode
 	tmdbID     int64  // movie
 	seriesTMDB int64  // episode: the series' TMDB id
+	title      string // movie, or the series of an episode
+	year       int    // of title; 0: unknown
 	season     int
 	episode    int
 	addedAt    int64
@@ -33,15 +35,17 @@ const idChunk = 500
 // of the given ones, newest added first. Files with a problem are left out.
 func (w *Worker) targets(ctx context.Context, scope []int64) ([]target, error) {
 	const q = `SELECT i.id, i.kind, COALESCE(i.tmdb_id, 0), COALESCE(i.season, 0), COALESCE(i.episode, 0), i.added_at,
-		COALESCE((SELECT s.tmdb_id FROM items s WHERE s.kind = 'series' AND (s.id = i.parent_id
-			OR s.id = (SELECT z.parent_id FROM items z WHERE z.id = i.parent_id AND z.kind = 'season'))), 0)
-		FROM items i WHERE i.kind IN ('movie', 'episode')`
+		COALESCE(s.tmdb_id, 0), CASE WHEN i.kind = 'episode' THEN COALESCE(s.title, '') ELSE i.title END,
+		COALESCE(CASE WHEN i.kind = 'episode' THEN s.year ELSE i.year END, 0)
+		FROM items i LEFT JOIN items s ON i.kind = 'episode' AND s.kind = 'series' AND (s.id = i.parent_id
+			OR s.id = (SELECT z.parent_id FROM items z WHERE z.id = i.parent_id AND z.kind = 'season'))
+		WHERE i.kind IN ('movie', 'episode')`
 	var items []target
 	scan := func(rows *sql.Rows) error {
 		defer rows.Close()
 		for rows.Next() {
 			var t target
-			if err := rows.Scan(&t.itemID, &t.kind, &t.tmdbID, &t.season, &t.episode, &t.addedAt, &t.seriesTMDB); err != nil {
+			if err := rows.Scan(&t.itemID, &t.kind, &t.tmdbID, &t.season, &t.episode, &t.addedAt, &t.seriesTMDB, &t.title, &t.year); err != nil {
 				return err
 			}
 			items = append(items, t)

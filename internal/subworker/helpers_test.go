@@ -17,6 +17,7 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/db"
 	"github.com/yomiwatch/yomi-server/internal/events"
 	"github.com/yomiwatch/yomi-server/internal/opensubtitles"
+	"github.com/yomiwatch/yomi-server/internal/subprovider"
 	"github.com/yomiwatch/yomi-server/internal/subs"
 )
 
@@ -122,6 +123,7 @@ type fakeClient struct {
 	searches  []search
 	downloads []int64
 	logins    []string
+	passwords []string
 }
 
 func newFakeClient() *fakeClient {
@@ -133,6 +135,7 @@ func (f *fakeClient) Login(ctx context.Context, user, pass string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.logins = append(f.logins, user)
+	f.passwords = append(f.passwords, pass)
 	return f.loginErr
 }
 
@@ -196,8 +199,91 @@ func (f *fakeClient) searched() []search {
 	return append([]search(nil), f.searches...)
 }
 
+// searchedFor reports whether a search went out for the file with this
+// hash or the movie with this TMDB id.
+func searchedFor(f *fakeClient, hash string, tmdb int64) bool {
+	for _, s := range f.searched() {
+		if s.hash == hash || s.tmdb == tmdb {
+			return true
+		}
+	}
+	return false
+}
+
 func cand(id int64, lang string) opensubtitles.Candidate {
 	return opensubtitles.Candidate{FileID: id, Language: lang}
+}
+
+// fakeProvider is a subtitle provider without fields or quota: candidates
+// per language, files per ref, an error per Search call.
+type fakeProvider struct {
+	id         string
+	mu         sync.Mutex
+	cands      map[string][]subprovider.Candidate
+	files      map[string][]byte
+	searchErrs []error // the n-th Search returns the n-th error (nil: none)
+	searches   []subprovider.Query
+	downloads  []string
+	calls      *[]string // shared by providers: "<id> search" per Search
+}
+
+func newFakeProvider(id string) *fakeProvider {
+	return &fakeProvider{id: id, cands: map[string][]subprovider.Candidate{}, files: map[string][]byte{}}
+}
+
+func (f *fakeProvider) Info() subprovider.Info { return subprovider.Info{ID: f.id, Name: f.id} }
+func (f *fakeProvider) Available() bool        { return true }
+
+func (f *fakeProvider) Search(ctx context.Context, cfg subprovider.Config, q subprovider.Query) ([]subprovider.Candidate, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := len(f.searches)
+	f.searches = append(f.searches, q)
+	if f.calls != nil {
+		*f.calls = append(*f.calls, f.id+" search")
+	}
+	if n < len(f.searchErrs) && f.searchErrs[n] != nil {
+		return nil, f.searchErrs[n]
+	}
+	return f.cands[q.Language], nil
+}
+
+func (f *fakeProvider) Download(ctx context.Context, cfg subprovider.Config, c subprovider.Candidate) ([]byte, subprovider.Quota, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.downloads = append(f.downloads, c.Ref)
+	b, ok := f.files[c.Ref]
+	if !ok {
+		return nil, subprovider.Quota{}, fmt.Errorf("%s: no file %s", f.id, c.Ref)
+	}
+	return b, subprovider.Quota{}, nil
+}
+
+func (f *fakeProvider) Test(ctx context.Context, cfg subprovider.Config) (*int, error) {
+	return nil, nil
+}
+
+func (f *fakeProvider) searched() []subprovider.Query {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]subprovider.Query(nil), f.searches...)
+}
+
+func (f *fakeProvider) downloaded() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.downloads...)
+}
+
+// useProviders makes ps the worker's providers, all enabled, in this order.
+func (e *env) useProviders(ps ...subprovider.Provider) {
+	e.t.Helper()
+	var l []string
+	for _, p := range ps {
+		l = append(l, `{"id":"`+p.Info().ID+`","enabled":true}`)
+	}
+	e.w.cfg.Providers = ps
+	e.set("subtitle_providers", "["+strings.Join(l, ",")+"]")
 }
 
 type env struct {
@@ -231,12 +317,14 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	e.lib, _ = r.LastInsertId()
-	e.set("opensubtitles_api_key", "KEY")
+	e.set("subtitle_providers", `[{"id":"opensubtitles","enabled":true}]`)
+	e.set("opensubtitles_username", "anna")
+	e.set("opensubtitles_password", "secret")
 	e.set("subtitle_languages", "nl")
 	e.w = New(Config{DB: d, ConfigDir: e.config, Events: e.events, Location: time.UTC,
 		Logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Now:       func() time.Time { return e.now },
-		NewClient: func(key string) Client { return e.client },
+		Providers: []subprovider.Provider{opensubtitles.ProviderFor(func() opensubtitles.API { return e.client }, true)},
 		Hash:      func(p string) (string, error) { return "h:" + filepath.Base(p), nil },
 		Extract: func(ctx context.Context, fileID int64, path string, index int) ([]byte, error) {
 			e.extracts++

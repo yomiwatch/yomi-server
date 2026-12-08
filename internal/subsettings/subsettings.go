@@ -9,6 +9,8 @@ import (
 	"errors"
 	"sort"
 	"strings"
+
+	"github.com/yomiwatch/yomi-server/internal/subprovider"
 )
 
 // Settings keys (the settings table).
@@ -37,22 +39,24 @@ type Quota struct {
 
 // Status is the state of the subtitle worker.
 type Status struct {
-	Enabled         bool  `json:"enabled"` // a key is set and the worker is active
-	DownloadedToday int   `json:"downloadedToday"`
-	Remaining       *int  `json:"remaining"` // nil: unknown
-	NextRun         int64 `json:"nextRun"`   // Unix seconds, 0 when none planned
+	Enabled         bool  `json:"enabled"`         // a provider is active
+	DownloadedToday int   `json:"downloadedToday"` // over the providers with a quota
+	Remaining       *int  `json:"remaining"`       // sum over the providers with a quota; nil: unknown
+	NextRun         int64 `json:"nextRun"`         // Unix seconds, 0 when none planned
 	Running         bool  `json:"running"`
 	Queued          int   `json:"queued"` // items waiting for SearchNow or Reject work
 }
 
 var (
-	// ErrOff: no key is set (409 subtitles_off).
+	// ErrOff: no provider is active (409 subtitles_off).
 	ErrOff = errors.New("subtitles are off")
 	// ErrNotFound: no such subtitle (404 subtitle_not_found).
 	ErrNotFound = errors.New("subtitle not found")
+	// ErrUnknownProvider: no provider has this id (400 unknown_provider).
+	ErrUnknownProvider = errors.New("unknown subtitle provider")
 )
 
-// UpstreamError is an error of OpenSubtitles itself (502 subtitles_failed);
+// UpstreamError is an error of a provider itself (502 subtitles_failed);
 // any other error of a Service is Yomi's (500).
 type UpstreamError struct{ Err error }
 
@@ -61,13 +65,17 @@ func (e *UpstreamError) Unwrap() error { return e.Err }
 
 // Service is the subtitle worker as the admin API sees it.
 type Service interface {
-	// Test logs in and reads the quota ("Test" button).
+	// Test logs in to OpenSubtitles with the stored account and reads the
+	// quota (the old "Test" button; TestProvider replaces it).
 	Test(ctx context.Context) (Quota, error)
+	// TestProvider checks the settings cfg of a provider (nothing is
+	// saved); remaining is nil when unknown or the provider has no quota.
+	TestProvider(ctx context.Context, id string, cfg subprovider.Config) (remaining *int, err error)
 	Status(ctx context.Context) (Status, error)
 	// SearchNow queues the played files of a movie, episode, season or series.
 	SearchNow(ctx context.Context, itemID int64) error
 	// Reject drops a subtitle and queues the next candidate; it works
-	// without a key too (nothing is queued then).
+	// without an active provider too (nothing is queued then).
 	Reject(ctx context.Context, subtitleID int64) error
 }
 

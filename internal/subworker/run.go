@@ -3,10 +3,10 @@ package subworker
 import (
 	"context"
 	"errors"
-	"strings"
+	"slices"
 	"time"
 
-	"github.com/yomiwatch/yomi-server/internal/opensubtitles"
+	"github.com/yomiwatch/yomi-server/internal/subprovider"
 	"github.com/yomiwatch/yomi-server/internal/subs"
 	"github.com/yomiwatch/yomi-server/internal/subsettings"
 )
@@ -23,7 +23,8 @@ const (
 	retryLater = 24 * time.Hour
 )
 
-// Why a run stopped early (the event's "stopped").
+// Why a run stopped early (the event's "stopped") or a provider was
+// skipped for the rest of a run (a Skip's reason).
 const (
 	stopQuota        = "quota"
 	stopUnavailable  = "unavailable"
@@ -40,6 +41,15 @@ type Stats struct {
 	Corrected int    `json:"corrected"` // of which a corrected copy was made
 	OutOfSync int    `json:"outOfSync"` // of which could not be fixed
 	Stopped   string `json:"stopped"`   // "", quota, unavailable, unauthorized, storage, time
+	// Skipped are the providers that dropped out of the run, in order.
+	Skipped []Skip `json:"skipped,omitempty"`
+}
+
+// Skip is a provider left out for the rest of a run: quota, unavailable
+// or unauthorized.
+type Skip struct {
+	Provider string `json:"provider"`
+	Reason   string `json:"reason"`
 }
 
 type refResult struct {
@@ -50,18 +60,39 @@ type refResult struct {
 // runState is what one run keeps.
 type runState struct {
 	w      *Worker
-	client Client
-	login  bool // logged in (or no account to log in with)
-	user   string
-	pass   string
-	refs   map[int64]refResult
-	hashes map[int64]string
-	stats  Stats
-	jobs   map[jobKey]*job
-	scoped bool // asked for by the admin: back-offs do not apply
-	// quotaOut: the last download said none are left.
-	quotaOut    bool
+	active []subsettings.ProviderState // in order
+	// out are the providers skipped for the rest of the run: id to reason.
+	out         map[string]string
+	refs        map[int64]refResult
+	hashes      map[int64]string
+	stats       Stats
+	jobs        map[jobKey]*job
+	scoped      bool // asked for by the admin: back-offs do not apply
 	refFailures map[int64]bool
+}
+
+// skip leaves a provider out for the rest of the run (logged once).
+func (r *runState) skip(id, reason string, err error) {
+	if _, ok := r.out[id]; ok {
+		return
+	}
+	r.out[id] = reason
+	r.stats.Skipped = append(r.stats.Skipped, Skip{id, reason})
+	r.w.log.Info("subtitle provider skipped for this run", "provider", id, "reason", reason, "err", err)
+}
+
+// allOut reports whether every active provider is skipped; reason is the
+// last skip's.
+func (r *runState) allOut() (reason string, ok bool) {
+	if len(r.stats.Skipped) == 0 {
+		return "", false
+	}
+	for _, p := range r.active {
+		if _, out := r.out[p.Provider.Info().ID]; !out {
+			return "", false
+		}
+	}
+	return r.stats.Skipped[len(r.stats.Skipped)-1].Reason, true
 }
 
 // errStop ends a run: quota, network or login trouble.
@@ -72,15 +103,16 @@ type errStop struct {
 
 func (e errStop) Error() string { return "subtitle run stopped (" + e.reason + "): " + e.err.Error() }
 
-// stopFor maps an OpenSubtitles error to a reason to stop the run; ok is
-// false for an error that concerns only this candidate.
+// stopFor maps a provider error to a reason to skip the provider for the
+// rest of the run; ok is false for an error that concerns only this
+// candidate.
 func stopFor(err error) (string, bool) {
 	switch {
-	case errors.Is(err, opensubtitles.ErrQuota):
+	case errors.Is(err, subprovider.ErrQuota):
 		return stopQuota, true
-	case errors.Is(err, opensubtitles.ErrUnauthorized):
+	case errors.Is(err, subprovider.ErrUnauthorized), errors.Is(err, subprovider.ErrNotConfigured):
 		return stopUnauthorized, true
-	case errors.Is(err, opensubtitles.ErrUnavailable), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+	case errors.Is(err, subprovider.ErrUnavailable), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return stopUnavailable, true
 	}
 	return "", false
@@ -91,15 +123,15 @@ func stopFor(err error) (string, bool) {
 // ignored: the admin asked). It returns the counts.
 func (w *Worker) run(ctx context.Context, scope []int64) (Stats, error) {
 	get := subsettings.DBGetter(ctx, w.rd)
-	key, user, pass := subsettings.Credentials(get)
-	if key == "" {
+	active := w.active(ctx)
+	if len(active) == 0 {
 		return Stats{}, subsettings.ErrOff
 	}
 	langs := subsettings.Languages(get, w.metadataLanguage(ctx))
 	if err := w.cleanup(ctx); err != nil {
 		w.log.Warn("subtitle cleanup failed", "err", err)
 	}
-	r := &runState{w: w, refs: map[int64]refResult{}, hashes: map[int64]string{}, user: user, pass: pass}
+	r := &runState{w: w, active: active, out: map[string]string{}, refs: map[int64]refResult{}, hashes: map[int64]string{}}
 	if len(langs) == 0 {
 		return r.stats, nil
 	}
@@ -131,6 +163,11 @@ func (w *Worker) run(ctx context.Context, scope []int64) (Stats, error) {
 			if items := w.takePendingItems(); len(items) > 0 {
 				st, err := w.run(ctx, items)
 				r.stats.add(st)
+				for _, s := range st.Skipped { // out for this run too
+					if _, ok := r.out[s.Provider]; !ok {
+						r.out[s.Provider] = s.Reason
+					}
+				}
 				for _, id := range items {
 					served[id] = true
 				}
@@ -163,12 +200,9 @@ func (w *Worker) run(ctx context.Context, scope []int64) (Stats, error) {
 			if scope == nil && j.nextTry > now {
 				continue
 			}
-			if r.quotaOut {
-				r.stats.Stopped = stopQuota
+			if reason, out := r.allOut(); out {
+				r.stats.Stopped = reason
 				return r.stats, nil
-			}
-			if r.client == nil {
-				r.client = w.cfg.NewClient(key)
 			}
 			err := w.fetch(ctx, r, t, lang, j)
 			var stop errStop
@@ -197,6 +231,11 @@ func (s *Stats) add(o Stats) {
 	if o.Stopped != "" {
 		s.Stopped = o.Stopped
 	}
+	for _, k := range o.Skipped {
+		if !slices.ContainsFunc(s.Skipped, func(x Skip) bool { return x.Provider == k.Provider }) {
+			s.Skipped = append(s.Skipped, k)
+		}
+	}
 }
 
 // referenceFailed notes a file whose reference could not be extracted;
@@ -217,63 +256,41 @@ func (r *runState) logReferenceFailures() {
 	}
 }
 
-// candidates returns the next search's candidates for lang: by hash first,
-// then by TMDB ids; nil when both were used.
-func (w *Worker) search(ctx context.Context, r *runState, t target, lang string, step int) ([]opensubtitles.Candidate, error) {
-	q := opensubtitles.Query{Languages: []string{lang}}
-	switch step {
-	case 0:
-		h, ok := r.hashes[t.file.ID]
-		if !ok {
-			var err error
-			if h, err = w.cfg.Hash(t.file.Path); err != nil {
-				h = ""
-			}
-			r.hashes[t.file.ID] = h
+// query is what to search for lang in t's file; the file hash is computed
+// once per run ("" when the file cannot be read).
+func (r *runState) query(t target, lang string) subprovider.Query {
+	h, ok := r.hashes[t.file.ID]
+	if !ok {
+		var err error
+		if h, err = r.w.cfg.Hash(t.file.Path); err != nil {
+			h = ""
 		}
-		if h == "" {
-			return nil, nil
-		}
-		q.MovieHash = h
-	case 1:
-		switch {
-		case t.kind == "movie" && t.tmdbID > 0:
-			q.TMDBID = t.tmdbID
-		case t.kind == "episode" && t.seriesTMDB > 0 && t.season > 0 && t.episode > 0:
-			q.ParentTMDBID, q.Season, q.Episode = t.seriesTMDB, t.season, t.episode
-		default:
-			return nil, nil
-		}
+		r.hashes[t.file.ID] = h
 	}
-	if !r.login {
-		if r.user != "" {
-			if err := r.client.Login(ctx, r.user, r.pass); err != nil {
-				return nil, err
-			}
-		}
-		r.login = true
-	}
-	return r.client.Search(ctx, q)
+	return subprovider.Query{Language: lang, Kind: t.kind, Path: t.file.Path, Hash: h,
+		TMDBID: t.tmdbID, ParentTMDBID: t.seriesTMDB, Title: t.title, Year: t.year, Season: t.season, Episode: t.episode}
 }
 
-// candLang is the ISO 639-1 code of an OpenSubtitles language ("pt-BR").
-func candLang(l string) string {
-	base, _, _ := strings.Cut(l, "-")
-	return subs.ISO1(base)
-}
+// errNoProvider is the error of a run that stopped because every
+// provider was skipped.
+var errNoProvider = errors.New("every subtitle provider is skipped")
 
-// fetch searches, downloads and syncs subtitles for one file and language:
-// at most maxDownloads candidates, skipping rejected ones. Quota, network
-// and login trouble stop the run (errStop) without a back-off; a file and
-// language that got nothing usable is searched again after backOff.
+// fetch searches, downloads and syncs subtitles for one file and language
+// over the active providers in order: at most maxDownloads candidates in
+// all, skipping rejected ones; the first usable one is kept. Quota,
+// network and login trouble skip a provider for the rest of the run; when
+// none is left the run stops (errStop). A file and language that got
+// nothing usable from every provider is searched again after backOff; one
+// a provider was skipped for is tried again next run.
 func (w *Worker) fetch(ctx context.Context, r *runState, t target, lang string, j *job) error {
 	// The reference is read once there is something to align (the first
-	// usable download), not for titles OpenSubtitles has nothing for.
+	// usable download), not for titles the providers have nothing for.
 	var ref []cue
 	var refErr error
 	refRead := false
 	downloads, tried := 0, false
-	seen := map[int64]bool{}
+	var skipped []string // reasons of the providers skipped for this job
+	seen := map[string]bool{}
 	finish := func(result string, next time.Duration) error {
 		j.lastTry, j.result = w.now().Unix(), result
 		j.nextTry = 0
@@ -309,73 +326,105 @@ func (w *Worker) fetch(ctx context.Context, r *runState, t target, lang string, 
 		}
 		return finish("found", 0)
 	}
-	stop := func(err error) error {
-		reason, _ := stopFor(err)
-		if fallback != nil { // already downloaded: kept before stopping
+	// done ends the job: the run stops once no provider is left.
+	done := func(err error) error {
+		if err != nil {
+			return err
+		}
+		if reason, out := r.allOut(); out {
+			return errStop{reason, errNoProvider}
+		}
+		return nil
+	}
+	// shutdown ends the job when ctx ends: what is downloaded is kept.
+	shutdown := func(err error) error {
+		if fallback != nil {
 			if kerr := keep(*fallback); kerr != nil {
 				return kerr
 			}
-			return errStop{reason, err}
-		}
-		j.lastTry = w.now().Unix()
-		if reason == stopQuota {
-			j.result = "waiting_for_quota"
-		}
-		if serr := w.saveJob(context.WithoutCancel(ctx), j); serr != nil {
-			w.log.Warn("saving a subtitle job failed", "err", serr)
-		}
-		return errStop{reason, err}
-	}
-	for step := 0; step < 2 && downloads < maxDownloads; step++ {
-		cands, err := w.search(ctx, r, t, lang, step)
-		if err != nil {
-			if _, ok := stopFor(err); ok {
-				return stop(err)
+		} else {
+			j.lastTry = w.now().Unix()
+			if serr := w.saveJob(context.WithoutCancel(ctx), j); serr != nil {
+				w.log.Warn("saving a subtitle job failed", "err", serr)
 			}
-			w.log.Warn("subtitle search failed", "file", t.file.ID, "language", lang, "err", err)
+		}
+		return errStop{stopUnavailable, err}
+	}
+	drop := func(id, reason string, err error) {
+		r.skip(id, reason, err)
+		skipped = append(skipped, r.out[id])
+	}
+	for _, p := range r.active {
+		if downloads >= maxDownloads {
+			break
+		}
+		info := p.Provider.Info()
+		id := info.ID
+		if reason, out := r.out[id]; out {
+			skipped = append(skipped, reason)
+			continue
+		}
+		cands, err := p.Provider.Search(ctx, p.Config, r.query(t, lang))
+		if err != nil {
+			if ctx.Err() != nil {
+				return shutdown(err)
+			}
+			if reason, ok := stopFor(err); ok {
+				drop(id, reason, err)
+				continue
+			}
+			w.log.Warn("subtitle search failed", "provider", id, "file", t.file.ID, "language", lang, "err", err)
 			continue
 		}
 		for _, c := range cands {
 			if downloads >= maxDownloads {
 				break
 			}
-			if r.quotaOut {
-				return stop(opensubtitles.ErrQuota)
+			if reason, out := r.out[id]; out { // its quota ran out meanwhile
+				skipped = append(skipped, reason)
+				break
 			}
-			if seen[c.FileID] || j.isRejected(osKey(c.FileID)) || candLang(c.Language) != lang {
+			key := subprovider.RejectKey(id, c.Ref)
+			if seen[key] || j.isRejected(key) {
 				continue
 			}
-			seen[c.FileID] = true
+			seen[key] = true
 			downloads++
 			tried = true
-			data, q, err := r.client.Download(ctx, c.FileID)
-			if err != nil {
+			data, q, err := p.Provider.Download(ctx, p.Config, c)
+			if info.Quota {
 				switch {
-				case q.Counted: // the file host failed after /download counted it
-					w.noteQuota(ctx, q, true)
-					r.quotaOut = q.Remaining <= 0
-				case errors.Is(err, opensubtitles.ErrQuota):
-					w.noteQuota(ctx, q, false)
+				case err == nil || q.Counted: // a failure after it was counted: the file host
+					w.noteQuota(ctx, id, q, true)
+					if q.Remaining <= 0 {
+						r.skip(id, stopQuota, subprovider.ErrQuota)
+					}
+				case errors.Is(err, subprovider.ErrQuota):
+					w.noteQuota(ctx, id, q, false)
 				}
-				// Transient trouble stops the run; the candidate stays
-				// eligible.
-				if _, ok := stopFor(err); ok {
-					return stop(err)
+			}
+			if err != nil {
+				// Transient trouble skips the provider; the candidate
+				// stays eligible.
+				if reason, ok := stopFor(err); ok {
+					if ctx.Err() != nil {
+						return shutdown(err)
+					}
+					drop(id, reason, err)
+					break
 				}
-				w.log.Warn("subtitle download failed", "file", t.file.ID, "candidate", c.FileID, "err", err)
-				j.reject(osKey(c.FileID))
+				w.log.Warn("subtitle download failed", "provider", id, "file", t.file.ID, "candidate", c.Ref, "err", err)
+				j.reject(key)
 				continue
 			}
-			w.noteQuota(ctx, q, true)
-			r.quotaOut = q.Remaining <= 0
 			text := subs.ToUTF8(data)
 			format := sniffFormat(text)
 			cues, err := parseCues(text, format)
 			if err != nil || len(cues) == 0 {
-				j.reject(osKey(c.FileID))
+				j.reject(key)
 				continue
 			}
-			rec := record{kind: "download", language: lang, osFileID: c.FileID, status: "unchecked"}
+			rec := record{kind: "download", language: lang, provider: id, providerRef: c.Ref, status: "unchecked"}
 			out := text
 			if format != "srt" {
 				out = srtBytes(cues)
@@ -393,7 +442,7 @@ func (w *Worker) fetch(ctx context.Context, r *runState, t target, lang string, 
 				refRead = true
 				if refErr != nil {
 					r.referenceFailed(t.file.ID, refErr)
-					return keep(pending{rec, out}) // checked_mtime 0: checked later
+					return done(keep(pending{rec, out})) // checked_mtime 0: checked later
 				}
 			}
 			rec.checked = w.now().Unix() // judged now (or nothing to judge against)
@@ -401,7 +450,7 @@ func (w *Worker) fetch(ctx context.Context, r *runState, t target, lang string, 
 				o := w.sync.sync(ref, cues)
 				switch {
 				case o.kind == noMatch:
-					j.reject(osKey(c.FileID))
+					j.reject(key)
 					continue
 				case o.kind == unchecked && o.reason != reasonReferenceSparse:
 					// Not judged (too few cues, an alignment error): kept as
@@ -417,15 +466,23 @@ func (w *Worker) fetch(ctx context.Context, r *runState, t target, lang string, 
 					out = srtBytes(o.cues)
 				}
 			}
-			return keep(pending{rec, out})
+			return done(keep(pending{rec, out}))
 		}
 	}
-	if fallback != nil {
-		return keep(*fallback)
+	switch {
+	case fallback != nil:
+		return done(keep(*fallback))
+	case len(skipped) > 0:
+		// A provider was skipped: no back-off, tried again next run.
+		j.lastTry, j.nextTry = w.now().Unix(), 0
+		if slices.Contains(skipped, stopQuota) {
+			j.result = "waiting_for_quota"
+		}
+		return done(w.saveJob(context.WithoutCancel(ctx), j))
 	}
 	r.stats.NotFound++
 	if tried {
-		return finish("no_match", backOff)
+		return done(finish("no_match", backOff))
 	}
-	return finish("not_found", backOff)
+	return done(finish("not_found", backOff))
 }

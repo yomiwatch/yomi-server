@@ -22,8 +22,12 @@
 //	pin_locked          {profile, device} deviceId; repeated wrong PINs locked a profile on a device
 //	versions_merged     {title, versions, merged} itemId, libraryId; movies with the same TMDB match became one movie with versions;
 //	                                     merged lists each merged-away movie as {itemId, fileIds} (its old id, the files that moved)
-//	subtitles_run       {found, notFound, checked, corrected, outOfSync, stopped?} a subtitle run that did something;
-//	                                     stopped: quota, unavailable, unauthorized or storage when it ended early
+//	subtitles_run       {found, notFound, checked, corrected, outOfSync, stopped?, skipped?} a subtitle run that did something;
+//	                                     stopped: quota, unavailable, unauthorized, storage or time when it ended early;
+//	                                     skipped: [{provider, reason}] providers left out for the rest of the run
+//	                                     (reason quota, unavailable or unauthorized), also when the run went on
+//	subtitles_login_needed {}            OpenSubtitles now needs an account (added once, after the upgrade that
+//	                                     dropped the admin's own API key when no user name was stored)
 package events
 
 import (
@@ -41,22 +45,23 @@ import (
 
 // Event kinds.
 const (
-	KindItemsAdded         = "items_added"
-	KindUnrecognized       = "unrecognized"
-	KindScanFailed         = "scan_failed"
-	KindDevicePaired       = "device_paired"
-	KindDeviceRemoved      = "device_removed"
-	KindHardwareTested     = "hardware_tested"
-	KindCertificateRenewed = "certificate_renewed"
-	KindCertificateFailed  = "certificate_failed"
-	KindAdminGranted       = "admin_granted"
-	KindAdminRevoked       = "admin_revoked"
-	KindPINLocked          = "pin_locked"
-	KindUserAdded          = "user_added"
-	KindUserRemoved        = "user_removed"
-	KindInvitationCreated  = "invitation_created"
-	KindVersionsMerged     = "versions_merged"
-	KindSubtitlesRun       = "subtitles_run"
+	KindItemsAdded           = "items_added"
+	KindUnrecognized         = "unrecognized"
+	KindScanFailed           = "scan_failed"
+	KindDevicePaired         = "device_paired"
+	KindDeviceRemoved        = "device_removed"
+	KindHardwareTested       = "hardware_tested"
+	KindCertificateRenewed   = "certificate_renewed"
+	KindCertificateFailed    = "certificate_failed"
+	KindAdminGranted         = "admin_granted"
+	KindAdminRevoked         = "admin_revoked"
+	KindPINLocked            = "pin_locked"
+	KindUserAdded            = "user_added"
+	KindUserRemoved          = "user_removed"
+	KindInvitationCreated    = "invitation_created"
+	KindVersionsMerged       = "versions_merged"
+	KindSubtitlesRun         = "subtitles_run"
+	KindSubtitlesLoginNeeded = "subtitles_login_needed"
 )
 
 const (

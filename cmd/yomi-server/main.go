@@ -2,6 +2,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -29,9 +30,11 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/images"
 	"github.com/yomiwatch/yomi-server/internal/lanannounce"
 	"github.com/yomiwatch/yomi-server/internal/listen"
+	"github.com/yomiwatch/yomi-server/internal/opensubtitles"
 	"github.com/yomiwatch/yomi-server/internal/play"
 	"github.com/yomiwatch/yomi-server/internal/probe"
 	"github.com/yomiwatch/yomi-server/internal/scan"
+	"github.com/yomiwatch/yomi-server/internal/subprovider"
 	"github.com/yomiwatch/yomi-server/internal/subs"
 	"github.com/yomiwatch/yomi-server/internal/subworker"
 	"github.com/yomiwatch/yomi-server/internal/tmdb"
@@ -262,15 +265,17 @@ func run(cfg config.Config, log *slog.Logger) error {
 		deprecated = append(deprecated, httpapi.DeprecatedEnv{Old: old, New: config.Renamed(old)})
 	}
 
-	// Subtitles from OpenSubtitles, at the configured times and on demand.
-	// Always wired: without an API key it answers subtitles_off, and a key
-	// saved later takes effect without a restart.
+	// Subtitles from the enabled providers, at the configured times and on
+	// demand. Always wired: without an active provider it answers
+	// subtitles_off, and settings saved later take effect without a restart.
 	subWorker := subworker.New(subworker.Config{
 		DB: database, ReadDB: readDB, ConfigDir: cfg.ConfigDir,
 		Extract: func(ctx context.Context, fileID int64, path string, index int) ([]byte, error) {
 			return api.SubtitleVTT(ctx, fileID, path, index)
 		},
-		UserAgent:        "Yomi v" + version,
+		Providers: []subprovider.Provider{
+			opensubtitles.NewProvider(cmp.Or(cfg.OpenSubtitlesKey, opensubtitles.BuiltinAPIKey), "Yomi v"+version),
+		},
 		MetadataLanguage: func(context.Context) string { return api.MetadataLanguage() },
 		Events:           eventLog, Logger: log,
 		// A big library's first run goes on at the next run time.

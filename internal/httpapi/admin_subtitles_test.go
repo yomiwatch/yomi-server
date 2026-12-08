@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yomiwatch/yomi-server/internal/subprovider"
 	"github.com/yomiwatch/yomi-server/internal/subsettings"
 )
 
@@ -22,6 +23,9 @@ type fakeSubtitles struct {
 }
 
 func (f *fakeSubtitles) Test(ctx context.Context) (Quota, error) { return f.quota, f.testErr }
+func (f *fakeSubtitles) TestProvider(context.Context, string, subprovider.Config) (*int, error) {
+	return nil, nil
+}
 func (f *fakeSubtitles) Status(ctx context.Context) (SubtitleStatus, error) {
 	return f.status, nil
 }
