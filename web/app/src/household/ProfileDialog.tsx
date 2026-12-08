@@ -63,6 +63,9 @@ export function ProfileDialog(props: ProfileDialogProps): JSX.Element {
   const [subtitleLanguage, setSubtitleLanguage] = createSignal(
     profile?.subtitleLanguage || (languageChoices.includes(lang()) ? lang() : "en"),
   );
+  // The offered languages, plus the stored one when it is not among them (set in the admin screen).
+  const languageOptions = (current: string) =>
+    current !== "" && !languageChoices.includes(current) ? [...languageChoices, current] : languageChoices;
   const languages = () => ({
     audioLanguage: audioLanguage(),
     subtitleMode: subtitleMode(),
@@ -191,7 +194,7 @@ export function ProfileDialog(props: ProfileDialogProps): JSX.Element {
               <option value="" selected={audioLanguage() === ""}>
                 {t("hh.audioOriginal")}
               </option>
-              <For each={languageChoices}>
+              <For each={languageOptions(audioLanguage())}>
                 {(c) => (
                   <option value={c} selected={audioLanguage() === c}>
                     {languageName(c)}
@@ -216,7 +219,7 @@ export function ProfileDialog(props: ProfileDialogProps): JSX.Element {
             <div class="field">
               <label for="hh-subtitle-language">{t("hh.subtitleLanguage")}</label>
               <select id="hh-subtitle-language" class="input" onChange={(e) => setSubtitleLanguage(e.currentTarget.value)}>
-                <For each={languageChoices}>
+                <For each={languageOptions(subtitleLanguage())}>
                   {(c) => (
                     <option value={c} selected={subtitleLanguage() === c}>
                       {languageName(c)}

@@ -185,6 +185,25 @@ describe("household", () => {
     );
   });
 
+  it("shows a stored language that is not in the list", async () => {
+    const user = userEvent.setup();
+    const odd = { ...kid, id: 5, name: "Ida", audioLanguage: "is", subtitleLanguage: "ca" };
+    const s = open((c) => (c.method === "PUT" ? json(204, null) : undefined), { ...base, profiles: [grandma, odd] });
+    await user.click(await screen.findByRole("button", { name: "Edit Ida" }));
+    const dialog = await screen.findByRole("dialog");
+    const audio = within(dialog).getByLabelText("Audio language") as HTMLSelectElement;
+    expect(audio.value).toBe("is");
+    expect(audio.selectedOptions[0].textContent).toBe("Icelandic");
+    const subLang = within(dialog).getByLabelText("Subtitle language") as HTMLSelectElement;
+    expect(subLang.value).toBe("ca");
+    expect(subLang.selectedOptions[0].textContent).toBe("Catalan");
+    // Saving without a change keeps them.
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(s.calls.find((c) => c.method === "PUT")?.body).toMatchObject({ audioLanguage: "is", subtitleMode: "always", subtitleLanguage: "ca" }),
+    );
+  });
+
   it("shows the switch off for a profile that shows spoilers", async () => {
     const user = userEvent.setup();
     open();
