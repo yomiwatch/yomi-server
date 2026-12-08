@@ -158,13 +158,13 @@ describe("player", () => {
     expect(screen.queryByText("Couldn't remember this choice")).toBeNull();
   });
 
-  it("stores 3-letter track languages as ISO 639-1, and Off as an empty subtitle language", async () => {
+  it("stores the track's own language code, and Off as an empty subtitle language", async () => {
     const user = userEvent.setup();
     const decision = { audioIndex: 1, subtitleIndex: 2, subtitle: "vtt" } as unknown as Decision;
     const d = episode(5, {
       audio: [
         { index: 1, codec: "eac3", language: "eng", channels: 6, default: true },
-        { index: 4, codec: "aac", language: "dut", channels: 2, default: false },
+        { index: 4, codec: "aac", language: "DUT", channels: 2, default: false },
       ],
     });
     const { playbacks, tv } = mount("/watch/5?t=0", { 5: d }, { decision });
@@ -173,7 +173,7 @@ describe("player", () => {
     await user.click(screen.getByRole("button", { name: "Audio & subtitles" }));
     await user.click(screen.getByRole("button", { name: "Off" }));
     expect(playbacks[0].changeTracks).toHaveBeenLastCalledWith(1, null);
-    expect(tv.trackChoice).toHaveBeenLastCalledWith(5, { audioLanguage: "en", subtitleLanguage: "" });
+    expect(tv.trackChoice).toHaveBeenLastCalledWith(5, { audioLanguage: "eng", subtitleLanguage: "" });
   });
 
   it("a failed save shows a short notice and keeps playing", async () => {

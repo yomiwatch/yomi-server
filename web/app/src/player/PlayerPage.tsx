@@ -235,7 +235,7 @@ function Player(props: { itemId: number; makePlayback: NonNullable<PlayerPagePro
     void playback.changeTracks(audio, sub);
     // Remembered for this title on the server, in the background: playback never waits for it.
     const choice = trackChoice(detail(), audio, sub);
-    if (choice) tv.trackChoice(itemId, choice).catch(() => showNotice(t("player.choiceNotSaved")));
+    if (choice) tv.trackChoice(itemId, choice).catch(() => showNotice(t("tracks.choiceNotSaved")));
   }
   const [notice, setNotice] = createSignal<string | null>(null);
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;

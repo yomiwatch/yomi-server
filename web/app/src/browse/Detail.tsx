@@ -550,22 +550,39 @@ function TracksButton(props: { itemId: number; detail?: Detail }): JSX.Element {
     return p ? p.sub : (detail()?.tracks?.subtitleIndex ?? null);
   };
 
-  /** Runs a change on the server, then reloads the detail; a failure says so and shows the server's choice. */
+  // Bumped by every pick and reset: an older one's answer doesn't touch a newer pick.
   let latest = 0;
+
+  /**
+   * Runs a change on the server, then reloads the detail. A failed change says so and shows the
+   * server's choice again; a failed reload after a saved change keeps the pick (it was stored).
+   */
   async function store(change: () => Promise<void>) {
     const my = ++latest;
     setFailed(false);
     try {
       await change();
-      const d = await session.tv.item(props.itemId);
-      if (my !== latest) return; // a later pick is on its way
-      setDetail(d);
     } catch (e) {
       if (my !== latest) return;
       if (!session.handleAuthError(e)) setFailed(true);
+      setPicked(null);
+      refocus();
+      return;
     }
+    let d: Detail;
+    try {
+      d = await session.tv.item(props.itemId);
+    } catch (e) {
+      session.handleAuthError(e);
+      return;
+    }
+    if (my !== latest) return;
+    setDetail(d);
     setPicked(null);
-    // The focused choice may have gone (the reset button): back to the chosen track.
+    refocus();
+  }
+  // The focused choice may have gone (the reset button): back to the chosen track.
+  function refocus() {
     if (open() && (document.activeElement === document.body || document.activeElement === null)) {
       document.getElementById(id)?.querySelector<HTMLElement>("[aria-pressed=true]")?.focus();
     }
@@ -573,9 +590,15 @@ function TracksButton(props: { itemId: number; detail?: Detail }): JSX.Element {
 
   function choose(audio: number | null, sub: number | null) {
     const choice = trackChoice(detail(), audio, sub);
+    if (!choice) {
+      // An untagged subtitle can't be remembered: say so, and show the server's choice.
+      ++latest;
+      setPicked(null);
+      setFailed(true);
+      return;
+    }
     setPicked({ audio, sub });
-    // A subtitle without a known language can't be remembered: shown, not stored.
-    if (choice) void store(() => session.tv.trackChoice(props.itemId, choice));
+    void store(() => session.tv.trackChoice(props.itemId, choice));
   }
 
   return (
@@ -603,7 +626,7 @@ function TracksButton(props: { itemId: number; detail?: Detail }): JSX.Element {
             onAudio={(a) => choose(a, subtitleIndex())}
             onSubtitle={(s) => choose(audioIndex(), s)}
             onReset={d().tracks?.source === "title" && !picked() ? () => void store(() => session.tv.clearTrackChoice(props.itemId)) : undefined}
-            notice={failed() ? t("player.choiceNotSaved") : undefined}
+            notice={failed() ? t("tracks.choiceNotSaved") : undefined}
             onClose={close}
           />
         )}

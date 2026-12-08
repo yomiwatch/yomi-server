@@ -187,7 +187,7 @@ describe("detail", () => {
       server((c) => {
         if (c.path === "/api/v1/items/23/track-choice") {
           const b = c.body as { audioLanguage: string; subtitleLanguage: string };
-          next.tracks = { audioIndex: b.audioLanguage === "nl" ? 2 : 1, subtitleIndex: b.subtitleLanguage === "nl" ? 3 : null, source: "title" };
+          next.tracks = { audioIndex: b.audioLanguage === "nld" ? 2 : 1, subtitleIndex: b.subtitleLanguage === "nld" ? 3 : null, source: "title" };
           return json(204, null);
         }
         return c.path === "/api/v1/items/23" ? next : undefined;
@@ -201,7 +201,7 @@ describe("detail", () => {
     await user.click(within(menu).getByRole("button", { name: /Dutch 5\.1/ }));
     await user.click(within(menu).getAllByRole("button", { name: /^Dutch$/ })[0]);
     await waitFor(() =>
-      expect(calls.filter((c) => c.path === "/api/v1/items/23/track-choice").at(-1)?.body).toEqual({ audioLanguage: "nl", subtitleLanguage: "nl" }),
+      expect(calls.filter((c) => c.path === "/api/v1/items/23/track-choice").at(-1)?.body).toEqual({ audioLanguage: "nld", subtitleLanguage: "nld" }),
     );
     expect(within(menu).getByRole("button", { name: /Dutch 5\.1/, pressed: true })).toBeTruthy();
     expect(localStorage.getItem(`yomi.tracks.${anna.id}`)).toBeNull();

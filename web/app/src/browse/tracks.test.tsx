@@ -88,7 +88,7 @@ describe("audio & subtitles on the title page", () => {
     return mountApp("/title/4", (c) => {
       if (c.path === "/api/v1/items/4/track-choice" && c.method === "PUT") {
         choice = c.body as typeof choice;
-        tracks = { audioIndex: choice!.audioLanguage === "nl" ? 2 : 1, subtitleIndex: choice!.subtitleLanguage === "nl" ? 3 : null, source: "title" };
+        tracks = { audioIndex: choice!.audioLanguage === "nld" ? 2 : 1, subtitleIndex: choice!.subtitleLanguage === "nld" ? 3 : null, source: "title" };
         return json(204, null);
       }
       if (c.path === "/api/v1/items/4/track-choice" && c.method === "DELETE") {
@@ -120,13 +120,13 @@ describe("audio & subtitles on the title page", () => {
     const { user, panel } = await openPanel();
     await user.click(within(panel).getByRole("button", { name: /Dutch 5\.1/ }));
     await waitFor(() =>
-      expect(choices(calls)[0]).toMatchObject({ method: "PUT", body: { audioLanguage: "nl", subtitleLanguage: "" } }),
+      expect(choices(calls)[0]).toMatchObject({ method: "PUT", body: { audioLanguage: "nld", subtitleLanguage: "" } }),
     );
     await waitFor(() => expect(calls.filter((c) => c.path === "/api/v1/items/4" && c.method === "GET").length).toBeGreaterThanOrEqual(2));
     const subs = within(panel).getByRole("group", { name: "Subtitles" });
     await user.click(within(subs).getByRole("button", { name: "Dutch" }));
     await waitFor(() =>
-      expect(choices(calls).at(-1)?.body).toEqual({ audioLanguage: "nl", subtitleLanguage: "nl" }),
+      expect(choices(calls).at(-1)?.body).toEqual({ audioLanguage: "nld", subtitleLanguage: "nld" }),
     );
     await waitFor(() => expect(within(subs).getByRole("button", { name: "Dutch", pressed: true })).toBeTruthy());
     expect(within(panel).getByRole("button", { name: /Dutch 5\.1/, pressed: true })).toBeTruthy();
@@ -143,6 +143,64 @@ describe("audio & subtitles on the title page", () => {
     await waitFor(() => expect(choices(calls).at(-1)?.method).toBe("DELETE"));
     await waitFor(() => expect(within(panel).queryByRole("button", { name: "Use profile default" })).toBeNull());
     expect(within(panel).getByRole("button", { name: /English/, pressed: true })).toBeTruthy();
+  });
+
+  it("an untagged subtitle can't be remembered: it says so and shows the server's choice", async () => {
+    const untagged: Detail = { ...movie, subtitles: [{ index: 5, codec: "subrip", language: "und", image: false, default: false, forced: false }] };
+    const calls = mountApp("/title/4", (c) => (c.path === "/api/v1/items/4" ? { ...untagged, tracks: { audioIndex: 1, subtitleIndex: null, source: "profile" } } : undefined));
+    const { user, panel } = await openPanel();
+    const subs = within(panel).getByRole("group", { name: "Subtitles" });
+    await user.click(within(subs).getByRole("button", { name: /und|Undetermined|Unknown/ }));
+    expect(await within(panel).findByText("Couldn't remember this choice")).toBeTruthy();
+    expect(within(subs).getByRole("button", { name: "Off", pressed: true })).toBeTruthy();
+    expect(choices(calls)).toHaveLength(0);
+  });
+
+  it("keeps the pick when it was saved but the reload failed", async () => {
+    let saved = false;
+    mountApp("/title/4", (c) => {
+      if (c.path === "/api/v1/items/4/track-choice") {
+        saved = true;
+        return json(204, null);
+      }
+      if (c.path === "/api/v1/items/4") return saved ? json(500, { code: "internal_error" }) : { ...movie, tracks: { audioIndex: 1, subtitleIndex: null, source: "profile" } };
+      return undefined;
+    });
+    const { user, panel } = await openPanel();
+    await user.click(within(panel).getByRole("button", { name: /Dutch 5\.1/ }));
+    await waitFor(() => expect(saved).toBe(true));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(within(panel).getByRole("button", { name: /Dutch 5\.1/, pressed: true })).toBeTruthy();
+    expect(within(panel).queryByText("Couldn't remember this choice")).toBeNull();
+  });
+
+  it("an earlier pick's reload does not undo a newer pick", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let puts = 0;
+    let tracks: Detail["tracks"] = { audioIndex: 1, subtitleIndex: null, source: "profile" };
+    mountApp("/title/4", async (c) => {
+      if (c.path === "/api/v1/items/4/track-choice") {
+        // The first save hangs until released, after the second is saved and reloaded.
+        if (++puts === 1) await gate;
+        else {
+          const b = c.body as { audioLanguage: string; subtitleLanguage: string };
+          tracks = { audioIndex: b.audioLanguage === "nld" ? 2 : 1, subtitleIndex: b.subtitleLanguage === "nld" ? 3 : null, source: "title" };
+        }
+        return json(204, null);
+      }
+      if (c.path === "/api/v1/items/4") return { ...movie, tracks };
+      return undefined;
+    });
+    const { user, panel } = await openPanel();
+    await user.click(within(panel).getByRole("button", { name: /Dutch 5\.1/ }));
+    const subs = within(panel).getByRole("group", { name: "Subtitles" });
+    await user.click(within(subs).getByRole("button", { name: "Dutch" }));
+    release();
+    await waitFor(() => expect(puts).toBe(2));
+    await waitFor(() => expect(within(subs).getByRole("button", { name: "Dutch", pressed: true })).toBeTruthy());
+    await new Promise((r) => setTimeout(r, 50));
+    expect(within(subs).getByRole("button", { name: "Dutch", pressed: true })).toBeTruthy();
   });
 
   it("a failed save says so and shows the server's choice again", async () => {
