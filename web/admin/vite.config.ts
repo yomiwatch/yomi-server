@@ -8,6 +8,8 @@ export default defineConfig({
   server: {
     proxy: {
       "/admin/api": "http://127.0.0.1:8098",
+      // Posters, backdrops and stills.
+      "/api/v1/images": "http://127.0.0.1:8098",
     },
   },
   build: {
