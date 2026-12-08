@@ -23,6 +23,11 @@ The pairing service [yomi-connect](https://github.com/yomiwatch/yomi-connect) gi
 - **A safety net for browsers that lie.** When playback fails, the client asks for the next heavier step; the server remembers per device which combinations really do not work.
 - **Hardware is detected, not configured.** At every start a short trial encode decides between VAAPI, QSV, NVENC and the CPU; the result is shown in the admin screen. The number of concurrent video transcodes is limited (`YOMI_MAX_TRANSCODES` or the setting), and video transcoding can be switched off entirely for weak hardware (then `409 transcoding_off`, while remux and audio conversion still work).
 - **Subtitles:** text subtitles go out as WebVTT; image subtitles (PGS, VobSub) can only be burned in, which means a video transcode, and the apps say so.
+- **Subtitle providers.** Downloaded subtitles come from an ordered list of providers (today only OpenSubtitles.com), tried in order.
+  - A provider that fails (quota, login, unreachable) is skipped for the rest of that run.
+  - The OpenSubtitles API key is built into Yomi; `YOMI_OPENSUBTITLES_API_KEY` overrides it.
+  - The admin only enters an OpenSubtitles user name and password, under Settings → Subtitles.
+- **Settings submenu.** Settings has pages General, Metadata, Subtitles, Transcoding and Network, at `/admin/settings/<section>`.
 - **HDR:** HDR10 is passed through to devices that take it. Dolby Vision without an HDR10 base layer is passed through to a TV without Dolby Vision, or transcoded when the step requires it; either way the app gets a warning that colours may be off.
 - **Private Network Access.** The TV app is an https page on another origin calling a LAN address, and the TV sends a preflight before every request, segments included. Every `OPTIONS` gets `204` with `Access-Control-Allow-Private-Network` and a 10-minute `Max-Age` before routing, or every segment would cost a round trip.
 
