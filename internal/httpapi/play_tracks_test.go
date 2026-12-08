@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"testing"
+
+	"github.com/yomiwatch/yomi-server/internal/catalog"
 )
 
 func TestPlayResolvesLeftOutTracks(t *testing.T) {
@@ -50,4 +52,41 @@ func TestPlayResolvesLeftOutTracks(t *testing.T) {
 	w := e.do(e.h, "POST", "/api/v1/play", json.RawMessage(`{"itemId":`+itoa(item)+`,"audioIndex":1.5}`), withBearer(sesTok))
 	wantStatus(t, w, http.StatusBadRequest)
 	wantError(t, w, "invalid_track_index")
+}
+
+func TestPlayResolvesProfileAudioLanguage(t *testing.T) {
+	e := newEnv(t)
+	_, sesTok, profID := e.tvSession()
+	// probeEpisode2: audio 1 (jpn, default), 2 (eng).
+	item, _ := e.movie("Alpha", probeEpisode2, "")
+	if _, err := e.db.Exec(`UPDATE profiles SET audio_language = 'en' WHERE id = ?`, profID); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.tracks(sesTok, item); !sameTracks(got, 2, nil, "profile") {
+		t.Fatalf("detail tracks = %+v", got)
+	}
+	wantStatus(t, e.do(e.h, "POST", "/api/v1/play", map[string]any{"itemId": item, "startSeconds": 0}, withBearer(sesTok)), http.StatusOK)
+	if d := e.player.lastCall(t).d; d.AudioIndex != 2 || d.SubtitleIndex != -1 {
+		t.Fatalf("play: audio = %d, subtitle = %d", d.AudioIndex, d.SubtitleIndex)
+	}
+}
+
+func TestPlayResolvesExternalSubtitle(t *testing.T) {
+	e := newEnv(t)
+	_, sesTok, profID := e.tvSession()
+	// probeH264 has Dutch and English subtitles; French comes only as an external file.
+	item, fileID := e.movie("Alpha", probeH264, "")
+	id := e.addSub(fileID, "download", "/media/movies/Alpha.fr.srt", "fr", "in_sync", 0)
+	e.recordSubCalls()
+	if _, err := e.db.Exec(`UPDATE profiles SET subtitle_mode = 'always', subtitle_language = 'fr' WHERE id = ?`, profID); err != nil {
+		t.Fatal(err)
+	}
+	idx := catalog.ExternalBase + int(id)
+	if got := e.tracks(sesTok, item); !sameTracks(got, 1, intp(idx), "profile") {
+		t.Fatalf("detail tracks = %+v", got)
+	}
+	wantStatus(t, e.do(e.h, "POST", "/api/v1/play", map[string]any{"itemId": item, "startSeconds": 0}, withBearer(sesTok)), http.StatusOK)
+	if d := e.player.lastCall(t).d; d.AudioIndex != 1 || d.SubtitleIndex != idx {
+		t.Fatalf("play: audio = %d, subtitle = %d", d.AudioIndex, d.SubtitleIndex)
+	}
 }

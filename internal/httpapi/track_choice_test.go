@@ -107,6 +107,14 @@ func TestTrackChoice(t *testing.T) {
 		t.Fatalf("dut/NLD on episode 2 = %+v", got)
 	}
 
+	// Nynorsk (nno) is a known language too.
+	if r := choice("PUT", series, map[string]any{"audioLanguage": "nno", "subtitleLanguage": ""}); r.StatusCode != http.StatusNoContent {
+		t.Fatalf("PUT nno = %d", r.StatusCode)
+	}
+	if err := e.db.QueryRow(`SELECT audio_language FROM track_choices LIMIT 1`).Scan(&stored[0]); err != nil || stored[0] != "nn" {
+		t.Fatalf("stored nno = %q, %v", stored[0], err)
+	}
+
 	// Invalid languages.
 	w := e.do(e.h, "PUT", "/api/v1/items/"+itoa(ep1)+"/track-choice", map[string]any{"audioLanguage": "xx", "subtitleLanguage": ""}, withBearer(sesTok))
 	wantStatus(t, w, http.StatusBadRequest)
@@ -130,5 +138,23 @@ func TestTrackChoice(t *testing.T) {
 	// Without a session: 401.
 	if w := e.do(e.h, "PUT", "/api/v1/items/"+itoa(ep1)+"/track-choice", map[string]any{}); w.Code != http.StatusUnauthorized {
 		t.Fatalf("without session = %d", w.Code)
+	}
+}
+
+func TestTrackChoiceAboveAgeLimit(t *testing.T) {
+	e := newEnv(t)
+	_, sesTok, profID := e.tvSession()
+	item, _ := e.movie("Sixteen", probeH264, "")
+	e.rate(item, 16)
+	e.limit(profID, 12)
+	w := e.do(e.h, "PUT", "/api/v1/items/"+itoa(item)+"/track-choice", map[string]any{"audioLanguage": "en", "subtitleLanguage": ""}, withBearer(sesTok))
+	wantStatus(t, w, http.StatusNotFound)
+	wantError(t, w, "item_not_found")
+	w = e.do(e.h, "DELETE", "/api/v1/items/"+itoa(item)+"/track-choice", nil, withBearer(sesTok))
+	wantStatus(t, w, http.StatusNotFound)
+	wantError(t, w, "item_not_found")
+	var n int
+	if err := e.db.QueryRow(`SELECT COUNT(*) FROM track_choices`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("track_choices = %d, %v", n, err)
 	}
 }
