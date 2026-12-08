@@ -126,6 +126,12 @@ type Scanner interface {
 	// ScanTitle scans the folders of one movie or series; scan.ErrBusy
 	// while a library is being scanned, scan.ErrNotTitle for other items.
 	ScanTitle(ctx context.Context, itemID int64) (scan.Result, error)
+	// SetEpisodeNumber and ClearEpisodeNumber set or clear the number of
+	// an episode by hand and return the series and episode that now hold
+	// its files; scan.ErrBusy during a scan, scan.ErrNotEpisode for other
+	// items.
+	SetEpisodeNumber(ctx context.Context, episodeID int64, season, episode int) (seriesID, newEpisodeID int64, err error)
+	ClearEpisodeNumber(ctx context.Context, episodeID int64) (seriesID, newEpisodeID int64, err error)
 	Progress() map[int64]scan.Progress
 }
 

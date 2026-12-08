@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -564,6 +565,90 @@ func (a *API) scanItem(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"added": res.Added, "updated": res.Updated, "removed": res.Removed, "problems": res.Problems, "gone": !exists,
 	})
+}
+
+// setEpisodeNumber: PUT /admin/api/v1/episodes/{id}/number {season,
+// episode} sets an episode's number by hand (it survives rescans) and
+// moves its files there now; it answers {seriesId, episodeId}, the items
+// that hold the files afterwards.
+func (a *API) setEpisodeNumber(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	var b struct {
+		Season  *float64 `json:"season"`
+		Episode *float64 `json:"episode"`
+	}
+	if !decode(w, r, &b) {
+		return
+	}
+	valid := func(n *float64, lowest float64) bool {
+		return n != nil && *n == math.Trunc(*n) && *n >= lowest && *n <= scan.MaxEpisodeNumber
+	}
+	if !valid(b.Season, 0) || !valid(b.Episode, 1) {
+		writeError(w, http.StatusBadRequest, apierr.CodeInvalidEpisodeNumber,
+			fmt.Sprintf("give a season from 0 and an episode from 1, both at most %d", scan.MaxEpisodeNumber))
+		return
+	}
+	season, episode := int(*b.Season), int(*b.Episode)
+	a.renumberEpisode(w, r, id, func(ctx context.Context) (int64, int64, error) {
+		return a.cfg.Scanner.SetEpisodeNumber(ctx, id, season, episode)
+	})
+}
+
+// clearEpisodeNumber: DELETE /admin/api/v1/episodes/{id}/number removes
+// the number set by hand and places the episode's files by their file
+// names again; it answers like setEpisodeNumber.
+func (a *API) clearEpisodeNumber(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	a.renumberEpisode(w, r, id, func(ctx context.Context) (int64, int64, error) {
+		return a.cfg.Scanner.ClearEpisodeNumber(ctx, id)
+	})
+}
+
+// renumberEpisode checks episode id and its library, runs fn and writes
+// {seriesId, episodeId}. New episodes are matched with TMDB afterwards, in
+// the background.
+func (a *API) renumberEpisode(w http.ResponseWriter, r *http.Request, id int64, fn func(context.Context) (int64, int64, error)) {
+	var lib int64
+	var kind string
+	err := a.rd.QueryRowContext(r.Context(), `SELECT library_id, kind FROM items WHERE id = ?`, id).Scan(&lib, &kind)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && kind != "episode") {
+		writeError(w, http.StatusNotFound, apierr.CodeItemNotFound, "episode not found")
+		return
+	}
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	if a.cfg.Scanner == nil {
+		writeError(w, http.StatusServiceUnavailable, apierr.CodeScanUnavailable, "scanning is not available")
+		return
+	}
+	if a.isScanning(lib) {
+		writeError(w, http.StatusConflict, apierr.CodeLibraryScanning, "this library is being scanned")
+		return
+	}
+	seriesID, episodeID, err := fn(r.Context())
+	switch {
+	case errors.Is(err, scan.ErrBusy):
+		writeError(w, http.StatusConflict, apierr.CodeScanBusy, "another scan is running")
+		return
+	case errors.Is(err, scan.ErrNotEpisode):
+		writeError(w, http.StatusNotFound, apierr.CodeItemNotFound, "episode not found")
+		return
+	case err != nil:
+		a.internal(w, err)
+		return
+	}
+	a.counts.invalidate()
+	a.log.Info("episode renumbered", "item", id, "series", seriesID, "episode", episodeID)
+	a.background(a.enrichAfterScan)
+	writeJSON(w, http.StatusOK, map[string]int64{"seriesId": seriesID, "episodeId": episodeID})
 }
 
 // libraryExists writes a 404 (or 500) and returns false when library id
@@ -1188,6 +1273,7 @@ type adminEpisodeJSON struct {
 	Title     string          `json:"title"`
 	Still     string          `json:"still"`
 	Status    string          `json:"status"`
+	NumberSet bool            `json:"numberSet"` // its number was set by hand (episode_numbers)
 	DurationS float64         `json:"durationS"` // the played file; 0 when none
 	AddedAt   int64           `json:"addedAt"`
 	Files     []adminFileJSON `json:"files"`
@@ -1263,7 +1349,8 @@ func (a *API) adminSeasons(ctx context.Context, seriesID int64, langs []string) 
 	if err := srows.Err(); err != nil {
 		return nil, err
 	}
-	erows, err := a.rd.QueryContext(ctx, `SELECT e.parent_id, e.id, e.episode, e.title, e.still, e.status, e.added_at
+	erows, err := a.rd.QueryContext(ctx, `SELECT e.parent_id, e.id, e.episode, e.title, e.still, e.status, e.added_at,
+			EXISTS (SELECT 1 FROM files f JOIN episode_numbers n ON n.path = f.path WHERE f.item_id = e.id)
 		FROM items e JOIN items s ON s.id = e.parent_id
 		WHERE e.kind = 'episode' AND s.parent_id = ?
 		ORDER BY e.episode IS NULL, e.episode, e.id`, seriesID)
@@ -1275,7 +1362,7 @@ func (a *API) adminSeasons(ctx context.Context, seriesID int64, langs []string) 
 		var parent int64
 		var ep adminEpisodeJSON
 		var still string
-		if err := erows.Scan(&parent, &ep.ID, &ep.Episode, &ep.Title, &still, &ep.Status, &ep.AddedAt); err != nil {
+		if err := erows.Scan(&parent, &ep.ID, &ep.Episode, &ep.Title, &still, &ep.Status, &ep.AddedAt, &ep.NumberSet); err != nil {
 			return nil, err
 		}
 		ep.Still = a.adminImageURL(still)

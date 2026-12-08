@@ -180,6 +180,14 @@ func (f *fakeScanner) ScanTitle(ctx context.Context, id int64) (scan.Result, err
 	return scan.Result{}, nil
 }
 
+func (f *fakeScanner) SetEpisodeNumber(ctx context.Context, id int64, season, episode int) (int64, int64, error) {
+	return 0, id, nil
+}
+
+func (f *fakeScanner) ClearEpisodeNumber(ctx context.Context, id int64) (int64, int64, error) {
+	return 0, id, nil
+}
+
 func (f *fakeScanner) ScanLibrary(ctx context.Context, id int64) (scan.Result, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
