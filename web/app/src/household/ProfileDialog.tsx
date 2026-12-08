@@ -10,6 +10,7 @@ import { ErrorText, failureText } from "../ui/ErrorText";
 import { Field } from "../ui/Field";
 import { profileColors } from "../ui/profileColors";
 import { languageChoices, languageName } from "./languages";
+import { SkeletonRows } from "../ui/Skeletons";
 
 export interface ProfileDialogProps {
   /** The profile to edit; none adds a new one. */
@@ -303,7 +304,7 @@ function DeleteProfileDialog(props: { profile: ManagedProfile; onDeleted: () => 
   return (
     <Dialog title={t("hh.deleteProfileTitle", { name: props.profile.name })} onClose={props.onClose}>
       <Show when={!deps.error} fallback={<ErrorText message={failureText(deps.error)} />}>
-        <Show when={deps()} fallback={<p class="dialog-message" aria-busy="true">{t("app.loading")}</p>}>
+        <Show when={deps()} fallback={<SkeletonRows count={2} />}>
           {(d) => (
             <>
               <Show when={d().users.length > 0 || d().devices.length > 0} fallback={<p class="dialog-message">{t("hh.deleteProfileNothing")}</p>}>

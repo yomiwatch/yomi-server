@@ -170,7 +170,7 @@ describe("pair a TV", () => {
     mountApp("/account/devices?code=K7MQ2F", handler, stored);
     await waitFor(() => expect(codeValue()).toBe("K7MQ2F"));
     await user.click(screen.getByRole("button", { name: "Pair" }));
-    await screen.findByRole("status");
+    await waitFor(() => expect(document.querySelector(".pair-done")).not.toBeNull());
     release();
     const old = (await screen.findByText("Philips OLED living room")).closest("li") as HTMLElement;
     await screen.findByText("Philips tv");

@@ -146,24 +146,138 @@ select.input,
   background-size: 12px 8px;
 }
 
-/* Page-level loading: centred in the content, shown only if it lasts a moment. */
-.page-loading {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 40vh;
-  padding: 48px 16px;
-  animation: page-loading-appear 0.2s ease-out 0.4s both;
+/* Loading placeholders (Skeletons.tsx): grey blocks in the shape of the coming content, on the
+   real cards' layout classes. The set fades in after a moment, so a quick load shows nothing; a
+   soft shine runs over the blocks, not with reduced motion. */
+.skel-set {
+  animation: skel-appear 0.2s ease-out 0.15s both;
 }
-@keyframes page-loading-appear {
+@keyframes skel-appear {
   from {
     opacity: 0;
   }
 }
+.skel {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  border-radius: 6px;
+  background: #1c2028;
+}
+.skel::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 0.05) 50%, rgba(255, 255, 255, 0) 100%);
+  animation: skel-shine 1.4s ease-in-out infinite;
+}
+@keyframes skel-shine {
+  to {
+    transform: translateX(100%);
+  }
+}
 @media (prefers-reduced-motion: reduce) {
-  .page-loading {
+  .skel-set {
     animation-duration: 0.01s;
   }
+  .skel::after {
+    animation: none;
+    display: none;
+  }
+}
+/* The cards keep their own size and radius; a placeholder card is not a link. */
+.skel-card {
+  pointer-events: none;
+}
+.skel-line {
+  height: 14px;
+  border-radius: 4px;
+}
+.skel-line-small {
+  height: 11px;
+}
+.skel-w30 {
+  width: 30%;
+}
+.skel-w40 {
+  width: 40%;
+}
+.skel-w50 {
+  width: 50%;
+}
+.skel-w60 {
+  width: 60%;
+}
+.skel-w70 {
+  width: 70%;
+}
+.skel-w80 {
+  width: 80%;
+}
+.skel-w90 {
+  width: 90%;
+}
+.skel-w100 {
+  width: 100%;
+}
+.skel-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+/* The banner: a dark field with the title, meta line, overview and buttons. */
+.skel-banner {
+  background: linear-gradient(0deg, var(--bg) 0%, var(--card) 70%);
+}
+.skel-banner .banner-body {
+  width: 100%;
+}
+.skel-title {
+  width: 55%;
+  height: 44px;
+  border-radius: 8px;
+}
+.skel-buttons {
+  display: flex;
+  gap: 12px;
+  margin-top: 4px;
+}
+.skel-button {
+  width: 140px;
+  height: 48px;
+  border-radius: 999px;
+}
+.skel-row-title {
+  width: 180px;
+  height: 18px;
+  margin: 0 max(var(--pad), env(safe-area-inset-right)) 0 max(var(--pad), env(safe-area-inset-left));
+}
+/* List rows (account pages): a round avatar and two lines. */
+.skel-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.skel-rows > div {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.skel-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--surface);
+}
+.skel-avatar {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
 }
 
 .check {

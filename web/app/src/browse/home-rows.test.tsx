@@ -172,9 +172,19 @@ describe("collection page", () => {
     expect(calls.find((c) => c.path === "/api/v1/collections/4")?.authorization).toBe("Bearer ys_1");
   });
 
-  it("shows the spinner while loading", async () => {
+  it("shows placeholder posters while loading, one status for screen readers", async () => {
     mountApp("/collection/4", (c) => (c.path === "/api/v1/collections/4" ? new Promise(() => {}) : undefined));
-    await waitFor(() => expect(document.querySelector(".page-loading")).not.toBeNull());
+    const status = await screen.findByRole("status", { name: "Loading" });
+    expect(status.querySelectorAll(".grid .poster-image.skel").length).toBeGreaterThan(0);
+    expect(status.firstElementChild?.getAttribute("aria-hidden")).toBe("true");
+    expect(document.querySelector(".spinner")).toBeNull();
+  });
+
+  it("shows the home placeholders (banner and rows) while loading", async () => {
+    mountApp("/", (c) => (c.path === "/api/v1/home" ? new Promise(() => {}) : undefined));
+    const status = await screen.findByRole("status", { name: "Loading" });
+    expect(status.querySelector(".banner.skel-banner")).not.toBeNull();
+    expect(status.querySelectorAll(".row-list .wide-image.skel").length).toBeGreaterThan(0);
   });
 
   it("a failed load shows the error and tries again", async () => {

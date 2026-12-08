@@ -11,8 +11,6 @@ import { trackChoice } from "../household/languages";
 import { errorText, t } from "../i18n";
 import { useSession } from "../state/session";
 import { ErrorText, failureText } from "../ui/ErrorText";
-import { PageLoading } from "../ui/PageLoading";
-import { Spinner } from "../ui/Spinner";
 import { backFallback, canGoBack } from "./back";
 import { createLoad, playHref } from "./load";
 import { LoadError } from "./LoadError";
@@ -20,6 +18,7 @@ import { Overview } from "./Overview";
 import { TracksPanel } from "./TracksPanel";
 import { CheckIcon } from "./PosterCard";
 import { createWatchedAction, hidesSpoilers, isWatched, spoilerHidden } from "./watched";
+import { SkeletonDetail, SkeletonEpisodes } from "../ui/Skeletons";
 
 interface Loaded {
   item: Detail;
@@ -80,7 +79,7 @@ export default function DetailPage(): JSX.Element {
         </Show>
       }
     >
-      <Show when={load.data()} fallback={<PageLoading />}>
+      <Show when={load.data()} fallback={<SkeletonDetail />}>
         {(d) => <Title data={d()} staleError={load.staleError()} />}
       </Show>
     </Show>
@@ -379,7 +378,7 @@ function Title(props: { data: Loaded; /** The quiet reload after a watched chang
           </Show>
           <ErrorText message={episodesMessage()} />
           <Show when={episodes.error() === undefined} fallback={<LoadError error={episodes.error()} retry={episodes.retry} />}>
-            <Show when={episodes.data()} fallback={<Spinner />}>
+            <Show when={episodes.data()} fallback={<SkeletonEpisodes />}>
               {(list) => (
                 <Show when={list().length > 0} fallback={<p class="empty">{t("detail.noEpisodes")}</p>}>
                   <ol class="episode-list" aria-label={t("detail.episodes")} id="episodes-panel">

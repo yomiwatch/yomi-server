@@ -13,6 +13,7 @@ import { ErrorText, failureText } from "../ui/ErrorText";
 import { Field } from "../ui/Field";
 import { appLink, showAppLinkHere } from "./openInApp";
 import logoUrl from "../brand/yomi-logo.svg";
+import { SkeletonRows } from "../ui/Skeletons";
 
 export const MIN_PASSWORD = 10;
 const DAY_MS = 24 * 3600 * 1000;
@@ -93,7 +94,7 @@ export default function Invitation(): JSX.Element {
 
   return (
     <LinkShell>
-      <Show when={info()} fallback={<p aria-busy="true">{t("app.loading")}</p>}>
+      <Show when={info()} fallback={<SkeletonRows />}>
         {(r) => (
           <Show
             when={r().i && !gone() ? r().i : undefined}

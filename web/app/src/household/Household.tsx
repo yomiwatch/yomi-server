@@ -18,6 +18,7 @@ import { InviteDialog } from "./InviteDialog";
 import { ProfileDialog } from "./ProfileDialog";
 import { ShareLink } from "./ShareLink";
 import { UserDialog } from "./UserDialog";
+import { SkeletonRows } from "../ui/Skeletons";
 
 function profileInfo(p: ManagedProfile): string {
   if (p.hasPin && p.maxAge !== null) return t("hh.pinAge", { age: p.maxAge });
@@ -93,7 +94,7 @@ function HouseholdPage(): JSX.Element {
         </section>
       }
     >
-      <Show when={data()} fallback={<p aria-busy="true">{t("app.loading")}</p>}>
+      <Show when={data()} fallback={<SkeletonRows />}>
         {(h) => (
           <section class="account-page household">
             <header class="hh-head">

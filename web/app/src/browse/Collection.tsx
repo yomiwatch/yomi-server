@@ -9,11 +9,11 @@ import type { Collection } from "../api/types";
 import { t } from "../i18n";
 import { useSession } from "../state/session";
 import { ErrorText, failureText } from "../ui/ErrorText";
-import { PageLoading } from "../ui/PageLoading";
 import { backFallback, canGoBack } from "./back";
 import { createLoad } from "./load";
 import { LoadError } from "./LoadError";
 import { PosterCard } from "./PosterCard";
+import { SkeletonGrid } from "../ui/Skeletons";
 
 /** Codes that mean the collection is not there for this profile: a message, not an error. */
 const NOT_FOUND = new Set(["item_not_found", "not_found"]);
@@ -46,7 +46,7 @@ function CollectionLoad(props: { id: number }): JSX.Element {
         </Show>
       }
     >
-      <Show when={load.data()} fallback={<PageLoading />}>
+      <Show when={load.data()} fallback={<SkeletonGrid />}>
         {(c) => <CollectionView collection={c()} staleError={load.staleError()} />}
       </Show>
     </Show>

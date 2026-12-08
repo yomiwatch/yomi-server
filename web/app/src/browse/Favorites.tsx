@@ -1,10 +1,10 @@
 import { createSignal, For, Show, type JSX } from "solid-js";
 import { t } from "../i18n";
 import { useSession } from "../state/session";
-import { PageLoading } from "../ui/PageLoading";
 import { createLoad } from "./load";
 import { LoadError } from "./LoadError";
 import { PosterCard } from "./PosterCard";
+import { SkeletonGrid } from "../ui/Skeletons";
 
 type Kind = "all" | "movie" | "series";
 
@@ -33,7 +33,7 @@ export default function Favorites(): JSX.Element {
         </div>
       </div>
       <Show when={load.error() === undefined} fallback={<LoadError error={load.error()} retry={load.retry} />}>
-        <Show when={load.data()} fallback={<PageLoading />}>
+        <Show when={load.data()} fallback={<SkeletonGrid />}>
           <Show
             when={shown().length > 0}
             fallback={

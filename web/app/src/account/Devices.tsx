@@ -8,6 +8,7 @@ import { ErrorText, failureText } from "../ui/ErrorText";
 import { Button } from "../ui/Button";
 import { PairCard } from "./PairCard";
 import { Scanner } from "./Scanner";
+import { SkeletonRows } from "../ui/Skeletons";
 
 const DAY = 86_400_000;
 /** After pairing: look for the new TV every 3 s for 30 s; it is marked "Paired" for 10 s. */
@@ -159,7 +160,7 @@ export default function Devices(): JSX.Element {
       <h2 class="account-section-title">{t("devices.title")}</h2>
       <ErrorText message={problem()} />
       <Show when={!devices.error} fallback={<LoadFailed error={devices.error} retry={() => void refetch()} />}>
-        <Show when={devices()} fallback={<p aria-busy="true">{t("app.loading")}</p>}>
+        <Show when={devices()} fallback={<SkeletonRows />}>
           {(list) => (
             <Show when={list().length > 0} fallback={<p class="account-empty">{t("devices.empty")}</p>}>
               <ul class="device-list">

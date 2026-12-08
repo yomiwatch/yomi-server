@@ -9,6 +9,7 @@ import { ErrorText, failureText } from "../ui/ErrorText";
 import { Field } from "../ui/Field";
 import { clearTabProfile, InvalidLink, LinkShell, MIN_PASSWORD } from "./Invitation";
 import { appLink, showAppLinkHere } from "./openInApp";
+import { SkeletonRows } from "../ui/Skeletons";
 
 const isGone = (e: unknown) => e instanceof ApiError && e.code === "password_link_invalid";
 
@@ -55,7 +56,7 @@ export default function PasswordLink(): JSX.Element {
 
   return (
     <LinkShell>
-      <Show when={link()} fallback={<p aria-busy="true">{t("app.loading")}</p>}>
+      <Show when={link()} fallback={<SkeletonRows />}>
         {(r) => (
           <Show
             when={r().l && !gone() ? r().l : undefined}

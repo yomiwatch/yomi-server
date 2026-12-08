@@ -3,7 +3,6 @@ import type { Item } from "@yomiwatch/sdk/api/types";
 import type { WebHome } from "../api/types";
 import { t } from "../i18n";
 import { useSession } from "../state/session";
-import { PageLoading } from "../ui/PageLoading";
 import { Banner } from "./Banner";
 import { CollectionCard } from "./CollectionCard";
 import { createLoad } from "./load";
@@ -11,6 +10,7 @@ import { LoadError } from "./LoadError";
 import { PosterCard } from "./PosterCard";
 import { Row } from "./Row";
 import { WideCard } from "./WideCard";
+import { SkeletonHome } from "../ui/Skeletons";
 
 /** A row of poster cards, left out when it has none. */
 function PosterRow(props: { title: string; items: Item[] }): JSX.Element {
@@ -59,7 +59,7 @@ export default function Home(): JSX.Element {
       when={load.error() === undefined}
       fallback={<LoadError error={load.error()} retry={load.retry} />}
     >
-      <Show when={load.data()} fallback={<PageLoading />}>
+      <Show when={load.data()} fallback={<SkeletonHome />}>
         {(data) => {
           const home = (): Required<WebHome> => {
             const d = data();

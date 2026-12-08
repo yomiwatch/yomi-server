@@ -4,12 +4,11 @@ import type { Item, ListQuery } from "@yomiwatch/sdk/api/types";
 import { t } from "../i18n";
 import { useSession } from "../state/session";
 import { Button } from "../ui/Button";
-import { PageLoading } from "../ui/PageLoading";
-import { Spinner } from "../ui/Spinner";
 import { createLoad } from "./load";
 import { LoadError } from "./LoadError";
 import { PosterCard } from "./PosterCard";
 import { watchedVersion } from "./watched";
+import { SkeletonGrid, SkeletonPoster } from "../ui/Skeletons";
 
 const PAGE = 60;
 
@@ -106,7 +105,7 @@ export default function Grid(props: { kind: "movie" | "series" }): JSX.Element {
         </div>
       </div>
       <Show when={first.error() === undefined} fallback={<LoadError error={first.error()} retry={first.retry} />}>
-        <Show when={first.data()} fallback={<PageLoading />}>
+        <Show when={first.data()} fallback={<SkeletonGrid />}>
           <Show when={items().length > 0} fallback={<p class="empty">{emptyText()}</p>}>
             <ul class="grid">
               <For each={items()}>
@@ -116,6 +115,16 @@ export default function Grid(props: { kind: "movie" | "series" }): JSX.Element {
                   </li>
                 )}
               </For>
+              {/* The next page on its way: placeholder posters where it will appear. */}
+              <Show when={loadingMore()}>
+                <For each={[0, 1, 2, 3, 4, 5]}>
+                  {() => (
+                    <li class="skel-set" aria-hidden="true">
+                      <SkeletonPoster />
+                    </li>
+                  )}
+                </For>
+              </Show>
             </ul>
           </Show>
           <Show when={moreError() !== undefined}>
@@ -124,7 +133,9 @@ export default function Grid(props: { kind: "movie" | "series" }): JSX.Element {
           <Show when={hasMore() && moreError() === undefined}>
             <div class="more" ref={setSentinel}>
               <Show when={loadingMore()} fallback={!canObserve && <Button variant="outline" onClick={() => void loadMore()}>{t("browse.loadMore")}</Button>}>
-                <Spinner />
+                <span class="sr-only" role="status">
+                  {t("app.loading")}
+                </span>
               </Show>
             </div>
           </Show>
