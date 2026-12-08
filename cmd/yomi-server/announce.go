@@ -4,6 +4,8 @@ import (
 	"context"
 	"log/slog"
 	"time"
+
+	"github.com/yomiwatch/yomi-server/internal/lanannounce"
 )
 
 // announceInterval is how often watchAnnouncement checks whether what to
@@ -39,6 +41,13 @@ func (a announcement) txt() []string {
 type responder interface {
 	Announce(announcement) error
 	Withdraw()
+}
+
+// lanResponder is the real responder: Bonjour through lanannounce.
+type lanResponder struct{ *lanannounce.Responder }
+
+func (r lanResponder) Announce(a announcement) error {
+	return r.Responder.Announce(a.Name, a.URL, a.Port, a.txt())
 }
 
 // watchAnnouncement keeps r in step with want, checking at once and then
