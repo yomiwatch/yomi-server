@@ -306,7 +306,7 @@ describe("Title", () => {
     routes["PUT /items/7/rating"] = () => [200, detail({ rating: 16 })];
     start();
     await screen.findByRole("heading", { level: 1, name: "Dune" });
-    await userEvent.click(screen.getByRole("button", { name: "Edit title" }));
+    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
     const dialog = await screen.findByRole("dialog");
     expect(dialog).toBeTruthy();
     const before = calls.filter((c) => c === "GET /items/7").length;
@@ -324,7 +324,7 @@ describe("Title", () => {
     routes["GET /items/5"] = () => [200, detail({ id: 5, title: "Dune (merged)" })];
     start();
     await screen.findByRole("heading", { level: 1, name: "Dune" });
-    await userEvent.click(screen.getByRole("button", { name: "Edit title" }));
+    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
     const dialog = await screen.findByRole("dialog");
     await userEvent.click(await within(dialog).findByRole("button", { name: /Dune \(2021\)/ }));
     await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));

@@ -167,7 +167,7 @@ describe("MediaGrid", () => {
     start();
     await screen.findByRole("link", { name: /Film 7/ });
     await userEvent.click(screen.getByRole("button", { name: "Options for Film 7" }));
-    await userEvent.click(screen.getByRole("menuitem", { name: "Edit title" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Edit" }));
     expect(await screen.findByRole("dialog")).toBeTruthy();
     expect(window.location.pathname).toBe("/admin/movies");
   });
@@ -189,7 +189,7 @@ describe("MediaGrid", () => {
     start();
     await screen.findByRole("link", { name: /Film 7/ });
     await userEvent.click(screen.getByRole("button", { name: "Options for Film 7" }));
-    await userEvent.click(screen.getByRole("menuitem", { name: "Edit title" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Edit" }));
     const dialog = await screen.findByRole("dialog");
     expect(dialog.querySelector(".title-head .poster img")?.getAttribute("src")).toBe("/api/v1/images/p7?w=120");
   });
@@ -203,7 +203,7 @@ describe("MediaGrid", () => {
     start();
     await screen.findByRole("link", { name: /Some.Movie.2019.1080p/ });
     await userEvent.click(screen.getByRole("button", { name: "Options for Some.Movie.2019.1080p" }));
-    await userEvent.click(screen.getByRole("menuitem", { name: "Edit title" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Edit" }));
     await waitFor(() => expect(calls).toContain("GET /tmdb/search?kind=movie&q=Some%20Movie&year=2019&item=8"));
     expect((screen.getByRole("dialog").querySelector("input[type=search], input") as HTMLInputElement).value).toBe("Some Movie");
   });
@@ -220,7 +220,7 @@ describe("MediaGrid", () => {
     start();
     await screen.findByRole("link", { name: /Film 7/ });
     await userEvent.click(screen.getByRole("button", { name: "Options for Film 7" }));
-    await userEvent.click(screen.getByRole("menuitem", { name: "Edit title" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Edit" }));
     const dialog = await screen.findByRole("dialog");
     await userEvent.click(await within(dialog).findByRole("button", { name: /Film 5/ }));
     await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
@@ -242,7 +242,7 @@ describe("MediaGrid", () => {
     await userEvent.click(screen.getByRole("button", { name: "Load more" }));
     await screen.findByRole("link", { name: /Page two/ });
     await userEvent.click(screen.getByRole("button", { name: "Options for Film 7" }));
-    await userEvent.click(screen.getByRole("menuitem", { name: "Edit title" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Edit" }));
     await screen.findByRole("dialog");
     await userEvent.selectOptions(screen.getByRole("combobox", { name: "Age rating" }), "12 years");
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
