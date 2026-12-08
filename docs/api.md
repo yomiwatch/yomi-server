@@ -801,6 +801,7 @@ that this table matches that file.
 | `invalid_subtitle_languages` | 400 | `subtitleLanguages` must be at most 6 distinct ISO 639-1 codes like `nl` |
 | `invalid_subtitle_times` | 400 | `subtitleTimes` must be 1–6 times like `03:00` |
 | `invalid_start_position` | 400 | `startSeconds` is negative or not a number |
+| `invalid_track_index` | 400 | `audioIndex` or `subtitleIndex` is not a whole number or null (`subtitleIndex` may also be -1) |
 | `invalid_tmdb_id` | 400 | `tmdbId` is not a positive number |
 | `invalid_tmdb_key` | 400 | the TMDB key is too long or contains whitespace |
 | `invalid_upload_speed` | 400 | `uploadMbps` must be 1–10000 (`0`/`null` clears it) |
