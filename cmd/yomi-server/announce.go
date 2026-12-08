@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -36,6 +37,20 @@ func (a announcement) txt() []string {
 	return []string{"url=" + a.URL, "v=1"}
 }
 
+// maxTXTString is the longest "key=value" string a TXT record can hold (one
+// length byte). A custom URL can be longer: host up to 253 bytes plus port.
+const maxTXTString = 255
+
+// check reports an announcement whose TXT strings do not fit a TXT record.
+func (a announcement) check() error {
+	for _, s := range a.txt() {
+		if len(s) > maxTXTString {
+			return fmt.Errorf("TXT string %q... is %d bytes, over the limit of %d", s[:8], len(s), maxTXTString)
+		}
+	}
+	return nil
+}
+
 // responder announces one announcement at a time on the local network.
 // Announce replaces what was announced before.
 type responder interface {
@@ -47,6 +62,9 @@ type responder interface {
 type lanResponder struct{ *lanannounce.Responder }
 
 func (r lanResponder) Announce(a announcement) error {
+	if err := a.check(); err != nil {
+		return err // reported once by watchAnnouncement; nothing is announced
+	}
 	return r.Responder.Announce(a.Name, a.URL, a.Port, a.txt())
 }
 

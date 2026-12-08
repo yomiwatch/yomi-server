@@ -154,3 +154,17 @@ func TestWatchAnnouncementWithdrawsAfterFailedSwitch(t *testing.T) {
 		t.Errorf("calls = %v, want %v", r.calls, want)
 	}
 }
+
+func TestAnnouncementCheckTXTLength(t *testing.T) {
+	long := "https://" + strings.Repeat("a", 63) + "." + strings.Repeat("b", 63) + "." + strings.Repeat("c", 63) + "." + strings.Repeat("d", 50) + ".example:8443"
+	if err := (announcement{Name: "x", URL: "https://home.example", Port: 443}).check(); err != nil {
+		t.Fatalf("short URL: %v", err)
+	}
+	if err := (announcement{Name: "x", URL: long, Port: 443}).check(); err == nil {
+		t.Fatalf("URL of %d bytes: want an error", len(long))
+	}
+	exact := "https://" + strings.Repeat("a", 255-len("url=https://"))
+	if err := (announcement{URL: exact}).check(); err != nil {
+		t.Fatalf("exactly 255 bytes: %v", err)
+	}
+}
