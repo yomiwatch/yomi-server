@@ -34,14 +34,14 @@ function item(id: number, over: Partial<BrowseItem> = {}): BrowseItem {
   };
 }
 
-function show(kind: "movie" | "series", items: BrowseItem[], onEdit = vi.fn(), onScan = vi.fn(), languages: string[] = []) {
+function show(kind: "movie" | "series", items: BrowseItem[], onEdit = vi.fn(), onScanTitle = vi.fn(), languages: string[] = []) {
   vi.stubGlobal("fetch", async () => new Response("{}", { status: 404, headers: { "Content-Type": "application/json" } }));
   render(() => (
-    <MemoryRouter root={() => <MediaTable kind={kind} items={items} languages={languages} onEdit={onEdit} onScanTitle={vi.fn()} onScan={onScan} />}>
+    <MemoryRouter root={() => <MediaTable kind={kind} items={items} languages={languages} onEdit={onEdit} onScanTitle={onScanTitle} />}>
       <Route path="/" component={() => null} />
     </MemoryRouter>
   ));
-  return { onEdit, onScan };
+  return { onEdit, onScanTitle };
 }
 
 const headers = () => screen.getAllByRole("columnheader").map((h) => h.textContent);
@@ -168,12 +168,13 @@ describe("MediaTable", () => {
     expect(onEdit).toHaveBeenCalledWith(expect.objectContaining({ id: 1 }));
   });
 
-  it("offers Edit title and Scan library in the options menu", () => {
-    const { onEdit, onScan } = show("movie", [item(1, { title: "Dune" })]);
+  it("offers Edit title and Scan title in the options menu", () => {
+    const { onEdit, onScanTitle } = show("movie", [item(1, { title: "Dune" })]);
     fireEvent.click(screen.getByRole("button", { name: "Options for Dune" }));
     const menu = screen.getByRole("menu");
-    fireEvent.click(within(menu).getByRole("menuitem", { name: "Scan library" }));
-    expect(onScan).toHaveBeenCalledTimes(1);
+    expect(within(menu).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Edit title", "Scan title"]);
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Scan title" }));
+    expect(onScanTitle).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: "Options for Dune" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Edit title" }));
     expect(onEdit).toHaveBeenCalledTimes(1);

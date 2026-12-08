@@ -255,17 +255,6 @@ describe("MediaGrid", () => {
     expect(await screen.findByRole("button", { name: "Without age rating 4" })).toBeTruthy();
   });
 
-  it("starts a library scan from the options menu", async () => {
-    routes["POST /libraries/3/scan"] = () => [204];
-    start();
-    await screen.findByRole("link", { name: /Film 7/ });
-    await userEvent.click(screen.getByRole("button", { name: "Options for Film 7" }));
-    await userEvent.click(screen.getByRole("menuitem", { name: "Scan library" }));
-    await waitFor(() => expect(calls).toContain("POST /libraries/3/scan"));
-    expect(await screen.findByText("Scanning Movies")).toBeTruthy();
-    expect(window.location.pathname).toBe("/admin/movies");
-  });
-
   it("shows the empty state and the no-results state", async () => {
     routes[first] = () => [200, { items: [], total: 0, counts }];
     routes["GET /items?kind=movie&sort=recent&offset=0&limit=60&q=zzz"] = () => [200, { items: [], total: 0, counts }];

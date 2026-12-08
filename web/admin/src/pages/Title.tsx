@@ -8,13 +8,13 @@
 import { A, useNavigate, useParams, useSearchParams } from "@solidjs/router";
 import { createEffect, createSignal, For, on, Show } from "solid-js";
 import { api, ApiError, toApiError } from "../api/client";
-import type { EpisodeNumberResult, Library, TitleDetail, TitleEpisode, TitleSeason } from "../api/types";
+import type { EpisodeNumberResult, TitleDetail, TitleEpisode, TitleSeason } from "../api/types";
 import EpisodeList, { type EpisodeNumberActions } from "../components/EpisodeList";
 import EpisodeNumberDialog, { episodeCode } from "../dialogs/EpisodeNumberDialog";
 import { createAction } from "../forms";
 import ErrorText from "../components/ErrorText";
 import LoadError from "../components/LoadError";
-import { createScanAction, createTitleScanAction } from "../components/MediaGrid";
+import { createTitleScanAction } from "../components/MediaGrid";
 import { titleMenuItems } from "../components/mediaView";
 import PageLoading from "../components/PageLoading";
 import TitleFiles from "../components/TitleFiles";
@@ -23,7 +23,6 @@ import EditTitleDialog from "../dialogs/EditTitleDialog";
 import { errorText, t } from "../i18n";
 import { longDate } from "../events";
 import { qualityLabels, runtimeText } from "../mediaFormat";
-import { fetchQuery } from "../queries";
 import { createSubtitleActions, type SubtitleActions } from "../subtitleActions";
 import MenuButton from "../components/MenuButton";
 import { ratingLabel, useRatingSystem } from "../ratings";
@@ -155,10 +154,8 @@ export default function Title() {
   const [reload, setReload] = createSignal(0);
   const [editing, setEditing] = createSignal<TitleDetail>();
   const [notice, setNotice] = createSignal<string>();
-  const [libraries, setLibraries] = createSignal<Library[]>([]);
   let generation = 0;
 
-  void fetchQuery<Library[]>("/libraries").then(setLibraries, () => {});
 
   createEffect(
     on([() => params.id, reload], ([id]) => {
@@ -175,7 +172,6 @@ export default function Title() {
     }),
   );
 
-  const scan = createScanAction(libraries, setNotice);
   const titleScan = createTitleScanAction(setNotice, (_item, r) => {
     if (r.gone) navigate(item()?.kind === "series" ? "/series" : "/movies", { replace: true });
     else setReload((n) => n + 1);
@@ -232,7 +228,7 @@ export default function Title() {
   return (
     <AppPage nav={nav()}>
       <Show when={notice()}>{(n) => <p class="media-notice" role="status">{n()}</p>}</Show>
-      <ErrorText>{scan.error() ? errorText(scan.error()!) : titleScan.error() ? errorText(titleScan.error()!) : undefined}</ErrorText>
+      <ErrorText>{titleScan.error() ? errorText(titleScan.error()!) : undefined}</ErrorText>
       <ErrorText>{subs.error() ? errorText(subs.error()!) : undefined}</ErrorText>
       <ErrorText>{clearNumber.error() ? errorText(clearNumber.error()!) : undefined}</ErrorText>
       <Show when={notFound()}>
@@ -252,7 +248,7 @@ export default function Title() {
               onEdit={() => setEditing(d())}
               onSearchSubtitles={subs.actions() ? () => subs.actions()!.search(d().id) : undefined}
               subtitlesBusy={subs.busy()}
-              menu={titleMenuItems({ onScanTitle: () => void titleScan.run(d()), onScan: () => void scan.run(d()) })}
+              menu={titleMenuItems({ onScanTitle: () => void titleScan.run(d()) })}
             />
             <Show when={d().kind === "movie"}>
               <div class="title-body">

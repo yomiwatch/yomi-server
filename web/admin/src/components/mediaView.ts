@@ -9,15 +9,13 @@ export function fileName(path: string): string {
 }
 
 /**
- * The options menu of a title: Edit title, Scan title and Scan library.
- * Without `onEdit` (the detail page, whose hero has an Edit title button)
- * no Edit title.
+ * The options menu of a title: Edit title and Scan title. Without `onEdit`
+ * (the detail page, whose hero has an Edit title button) only Scan title.
  */
-export function titleMenuItems(actions: { onEdit?: () => void; onScanTitle: () => void; onScan: () => void }): MenuItem[] {
+export function titleMenuItems(actions: { onEdit?: () => void; onScanTitle: () => void }): MenuItem[] {
   const items: MenuItem[] = [];
   if (actions.onEdit) items.push({ label: t("media.editTitle"), onSelect: actions.onEdit });
   items.push({ label: t("media.scanTitle"), onSelect: actions.onScanTitle });
-  items.push({ label: t("media.scanLibrary"), onSelect: actions.onScan });
   return items;
 }
 
@@ -31,5 +29,4 @@ export type MediaViewProps = {
   busy?: boolean;
   onEdit(item: BrowseItem): void;
   onScanTitle(item: BrowseItem): void;
-  onScan(item: BrowseItem): void;
 };

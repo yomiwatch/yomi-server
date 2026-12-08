@@ -64,8 +64,6 @@
   "media.seasons.one": "{n} season",
   "media.seasons.other": "{n} seasons",
   "media.loadMore": "Load more",
-  "media.scanStarted": "Scanning {library}",
-  "media.scanLibrary": "Scan library",
   "media.scanTitle": "Scan title",
   "media.titleScanning": "Scanning {title}…",
   "media.titleScanned": "{title} scanned: {changes}",

@@ -1,6 +1,6 @@
 // The Movies and Series pages: a list or a grid of titles, 60 at a time (GET /items?kind=…),
 // with a debounced search, a sort, a library filter when the kind has more than
-// one library, and a ⋯ menu per tile (Edit title, Scan library). More pages load
+// one library, and a ⋯ menu per tile (Edit title, Scan title). More pages load
 // when a sentinel below the grid scrolls into view; without IntersectionObserver
 // the "Load more" button does it. A change of search, sort or library starts over
 // and an answer for an older list (generation) is dropped. Search, sort and
@@ -84,22 +84,6 @@ export function createTitleScanAction(onNotice: (message: string | undefined) =>
 
 registerPrefetch("/movies", ["/libraries", browsePath("movie", "", "recent", 0, pageSize)]);
 registerPrefetch("/series", ["/libraries", browsePath("series", "", "recent", 0, pageSize)]);
-
-/**
- * Starts a library scan for the library of an item (already scanning counts as
- * started) and reports it with onStarted. Shared by the grid and the detail page.
- */
-export function createScanAction(libraries: () => Library[], onStarted: (message: string) => void) {
-  return createAction(async (item: { libraryId: number }) => {
-    try {
-      await api("POST", `/libraries/${item.libraryId}/scan`);
-    } catch (e) {
-      // Already scanning is as good as started.
-      if (!(e instanceof ApiError && e.code === "library_scanning")) throw e;
-    }
-    onStarted(t("media.scanStarted", { library: libraryNamer(libraries())(item.libraryId) }));
-  });
-}
 
 /** The filter chips: "Without NL subtitles" only while a subtitle language is wanted (or the filter is on). */
 function filters(p: BrowsePage): MediaFilter[] {
@@ -245,7 +229,6 @@ export default function MediaGrid(props: MediaGridProps) {
     onCleanup(() => io.disconnect());
   });
 
-  const scan = createScanAction(libraries, setNotice);
   const titleScan = createTitleScanAction(setNotice, (item, r) => {
     if (r.gone) setReload((n) => n + 1);
     else void refreshItem(item.id);
@@ -361,7 +344,7 @@ export default function MediaGrid(props: MediaGridProps) {
         )}
       </Show>
       <Show when={notice()}>{(n) => <p class="media-notice" role="status">{n()}</p>}</Show>
-      <ErrorText>{scan.error() ? errorText(scan.error()!) : titleScan.error() ? errorText(titleScan.error()!) : undefined}</ErrorText>
+      <ErrorText>{titleScan.error() ? errorText(titleScan.error()!) : undefined}</ErrorText>
       <LoadError error={error()} onRetry={() => setReload((n) => n + 1)} />
       <Show when={error() === undefined}>
         <Show when={page()} fallback={<PageLoading />}>
@@ -387,7 +370,6 @@ export default function MediaGrid(props: MediaGridProps) {
               busy={loadingFirst()}
               onEdit={setEditing}
               onScanTitle={(item: BrowseItem) => void titleScan.run(item)}
-              onScan={(item: BrowseItem) => void scan.run(item)}
             />
           </Show>
           <Show when={loadingFirst()}>

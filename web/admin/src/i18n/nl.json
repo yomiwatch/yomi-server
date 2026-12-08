@@ -64,8 +64,6 @@
   "media.seasons.one": "{n} seizoen",
   "media.seasons.other": "{n} seizoenen",
   "media.loadMore": "Meer laden",
-  "media.scanStarted": "{library} wordt gescand",
-  "media.scanLibrary": "Bibliotheek scannen",
   "media.scanTitle": "Titel scannen",
   "media.titleScanning": "{title} wordt gescand…",
   "media.titleScanned": "{title} gescand: {changes}",
