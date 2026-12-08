@@ -190,8 +190,12 @@ export default function Subtitles() {
               onSaved={(list) => {
                 setProviders(list);
                 setSetUp(undefined);
+                void loadStatus(); // a new login can change today's downloads
               }}
-              onChanged={setProviders}
+              onChanged={(list) => {
+                setProviders(list);
+                void loadStatus();
+              }}
             />
           )}
         </Show>

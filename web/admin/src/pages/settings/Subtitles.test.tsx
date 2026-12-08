@@ -360,6 +360,18 @@ describe("Subtitles: Set up dialog", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
+  it("reloads today's downloads after a save and after a Remove", async () => {
+    const statusCalls = () => srv.calls.filter((c) => c === "GET /subtitles/status").length;
+    const dialog = await openDialog("OpenSubtitles.com");
+    await waitFor(() => expect(statusCalls()).toBe(1));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove Password" }));
+    await waitFor(() => expect(statusCalls()).toBe(2));
+    fireEvent.input(within(dialog).getByLabelText("User name"), { target: { value: "new" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(statusCalls()).toBe(3));
+  });
+
   it("saves a typed secret", async () => {
     const dialog = await openDialog("Fresh Subs");
     fireEvent.input(within(dialog).getByLabelText("apiKey"), { target: { value: "k3y" } });
