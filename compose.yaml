@@ -1,5 +1,5 @@
 # Runs Yomi on a development machine (for example a Mac with Docker Desktop),
-# built from the local checkouts. From this folder:
+# built from this checkout. From this folder:
 #
 #   YOMI_ADVERTISE_IP=$(ipconfig getifaddr en0) docker compose up --build
 #
@@ -19,8 +19,8 @@ name: yomi-dev
 services:
   yomi-server:
     build:
-      context: ..
-      dockerfile: yomi-server/Dockerfile
+      context: .
+      dockerfile: Dockerfile
       args:
         VERSION: dev
         YOMI_TMDB_KEY: ${YOMI_TMDB_KEY:-}
