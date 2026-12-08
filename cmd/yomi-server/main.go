@@ -27,6 +27,7 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/httpapi"
 	"github.com/yomiwatch/yomi-server/internal/hw"
 	"github.com/yomiwatch/yomi-server/internal/images"
+	"github.com/yomiwatch/yomi-server/internal/lanannounce"
 	"github.com/yomiwatch/yomi-server/internal/listen"
 	"github.com/yomiwatch/yomi-server/internal/play"
 	"github.com/yomiwatch/yomi-server/internal/probe"
@@ -345,6 +346,15 @@ func run(cfg config.Config, log *slog.Logger) error {
 	} else if addressMode == httpapi.AddressUnset {
 		log.Info("no address for the TVs set up yet: Yomi Connect stays off and the port serves plain http until you choose one in the admin screen")
 	}
+
+	// Bonjour (_yomi._tcp), so the iPhone app finds this server on the home
+	// network; follows the setting, the server name and the address.
+	bg.Go(func() {
+		watchAnnouncement(ctx, log, func() (announcement, bool) {
+			return wantAnnouncement(api.AnnounceOnLAN(ctx), hosting.VPS, api.ServerName(ctx),
+				webURL(api.CustomURL(), addr.Hostname(), cfg.Port, addr.Internet()), cfg.Port)
+		}, lanResponder{lanannounce.New(log)}, announceInterval)
+	})
 
 	bg.Go(func() {
 		log.Info("testing hardware")

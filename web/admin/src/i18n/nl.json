@@ -871,6 +871,8 @@
   "update.serverTooOld": "Yomi Connect heeft een nieuwere Yomi nodig. Werk Yomi bij om koppelen en je adres te laten werken.",
   "update.deprecatedEnv": "De instelling {old} heeft een nieuwe naam: {new}. Hernoem die in de instellingen van je container of service.",
   "settings.updateCheck": "Op updates controleren",
+  "settings.announceLan": "Aankondigen op het lokale netwerk",
+  "settings.announceLanHint": "Hiermee vindt de Yomi-app op een telefoon deze server in je thuisnetwerk.",
   "settings.updateCheckHint": "Eén keer per dag vraagt Yomi aan yomi.watch wat de nieuwste versie is. Er wordt niets over jou of je bibliotheek verstuurd.",
   "errors.invalid_opensubtitles_credentials": "De OpenSubtitles-sleutel, gebruikersnaam of het wachtwoord klopt niet.",
   "errors.invalid_subtitle_languages": "Kies maximaal 6 ondertiteltalen.",

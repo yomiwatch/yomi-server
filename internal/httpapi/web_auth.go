@@ -510,7 +510,7 @@ func (a *API) webInvitation(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"label":            inv.Label,
-		"serverName":       a.serverName(ctx),
+		"serverName":       a.ServerName(ctx),
 		"household":        household,
 		"newHouseholdName": inv.NewHouseholdName,
 		"profile":          profile,

@@ -90,7 +90,7 @@ func (a *API) webConfirmPassword(w http.ResponseWriter, r *http.Request) {
 
 // webServer: GET /web/server → {name}, for the sign-in page.
 func (a *API) webServer(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"name": a.serverName(r.Context())})
+	writeJSON(w, http.StatusOK, map[string]string{"name": a.ServerName(r.Context())})
 }
 
 // lockedOut answers a password check the user's lockout refused (10 wrong

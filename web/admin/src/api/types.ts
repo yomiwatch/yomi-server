@@ -297,6 +297,8 @@ export interface Settings {
   serverName: string;
   /** Whether the server looks up the newest version once a day. Optional only for older servers (on). */
   updateCheck?: boolean;
+  /** Whether the server announces itself on the local network (Bonjour). Optional only for older servers (on). */
+  announceLan?: boolean;
   hasOwnTmdbKey: boolean;
   tmdbKeySource: "own" | "connect" | "builtin" | "";
   /** The stored setting; with addressMode "custom" it is applied right away. */
