@@ -2,11 +2,16 @@
 // line, badges, Edit title and a ⋯ menu), then for a movie its files next to
 // a Details list, or the seasons and episodes of a series (season tabs with
 // the selected season's episodes, season 0 as "Specials" last).
+// An episode's number can be set by hand (Set episode number) and dropped
+// again (Use number from file name); the episode may then belong to another
+// series, which the page then shows.
 import { A, useNavigate, useParams, useSearchParams } from "@solidjs/router";
 import { createEffect, createSignal, For, on, Show } from "solid-js";
 import { api, ApiError, toApiError } from "../api/client";
-import type { Library, TitleDetail, TitleSeason } from "../api/types";
-import EpisodeList from "../components/EpisodeList";
+import type { EpisodeNumberResult, Library, TitleDetail, TitleEpisode, TitleSeason } from "../api/types";
+import EpisodeList, { type EpisodeNumberActions } from "../components/EpisodeList";
+import EpisodeNumberDialog, { episodeCode } from "../dialogs/EpisodeNumberDialog";
+import { createAction } from "../forms";
 import ErrorText from "../components/ErrorText";
 import LoadError from "../components/LoadError";
 import { createScanAction, createTitleScanAction } from "../components/MediaGrid";
@@ -26,7 +31,7 @@ import { mainFile } from "../titleFormat";
 import AppPage from "./AppPage";
 
 /** The season tabs (WAI-ARIA tabs: arrows, Home and End move between them), the episode count and the selected season's episodes. */
-function Seasons(props: { seasons: TitleSeason[]; wanted: string[]; actions?: SubtitleActions; busy?: boolean }) {
+function Seasons(props: { seasons: TitleSeason[]; wanted: string[]; actions?: SubtitleActions; busy?: boolean; numbers?: EpisodeNumberActions }) {
   const [params, setParams] = useSearchParams<{ season?: string }>();
   // Regular seasons in order, specials (season 0) last.
   const ordered = () => [...props.seasons].sort((a, b) => (a.season || Infinity) - (b.season || Infinity));
@@ -87,7 +92,7 @@ function Seasons(props: { seasons: TitleSeason[]; wanted: string[]; actions?: Su
         </div>
         <div id="title-season-panel" role="tabpanel" aria-labelledby={`title-tab-${current()!.season}`} class="title-seasons-panel">
           <Show when={current()} keyed>
-            {(s) => <EpisodeList season={s} wanted={props.wanted} actions={props.actions} busy={props.busy} />}
+            {(s) => <EpisodeList season={s} wanted={props.wanted} actions={props.actions} busy={props.busy} numbers={props.numbers} />}
           </Show>
         </div>
       </div>
@@ -183,6 +188,29 @@ export default function Title() {
     },
   );
 
+  // Set episode number: the dialog is open for this episode while set.
+  const [numbering, setNumbering] = createSignal<{ episode: TitleEpisode; season: number }>();
+  /** Shows the series that holds the episode now (in the given season): another page, or this one again. */
+  const showNumbered = (r: EpisodeNumberResult, season?: number) => {
+    const query = season === undefined ? "" : `?season=${season}`;
+    if (String(r.seriesId) !== params.id) {
+      navigate(`/titles/${r.seriesId}${query}`, { replace: true });
+      return;
+    }
+    if (query) navigate(`/titles/${r.seriesId}${query}`, { replace: true });
+    setReload((n) => n + 1);
+  };
+  const clearNumber = createAction(async (episode: TitleEpisode) => {
+    setNotice(undefined);
+    const r = await api<EpisodeNumberResult>("DELETE", `/episodes/${episode.id}/number`);
+    setNotice(t("episodeNumber.cleared"));
+    showNumbered(r);
+  });
+  const numbers: EpisodeNumberActions = {
+    set: (episode, season) => setNumbering({ episode, season }),
+    clear: (episode) => void clearNumber.run(episode),
+  };
+
   const notFound = () => error()?.code === "item_not_found";
   const nav = () => (item()?.kind === "series" ? "series" : "movies");
   const ageBadge = (d: TitleDetail) =>
@@ -206,6 +234,7 @@ export default function Title() {
       <Show when={notice()}>{(n) => <p class="media-notice" role="status">{n()}</p>}</Show>
       <ErrorText>{scan.error() ? errorText(scan.error()!) : titleScan.error() ? errorText(titleScan.error()!) : undefined}</ErrorText>
       <ErrorText>{subs.error() ? errorText(subs.error()!) : undefined}</ErrorText>
+      <ErrorText>{clearNumber.error() ? errorText(clearNumber.error()!) : undefined}</ErrorText>
       <Show when={notFound()}>
         <p class="media-empty">{t("title.notFound")}</p>
         <A class="title-back" href="/movies">{t("title.back.movie")}</A>
@@ -238,13 +267,26 @@ export default function Title() {
               </div>
             </Show>
             <Show when={d().kind === "series"}>
-              <Seasons seasons={d().seasons ?? []} wanted={d().subtitleLanguages ?? []} actions={subs.actions()} busy={subs.busy()} />
+              <Seasons seasons={d().seasons ?? []} wanted={d().subtitleLanguages ?? []} actions={subs.actions()} busy={subs.busy()} numbers={numbers} />
             </Show>
           </>
         )}
       </Show>
       <Show when={editing()} keyed>
         {(d) => <EditTitleDialog item={d} onClose={() => setEditing(undefined)} onChanged={(id) => (id !== d.id ? navigate(`/titles/${id}`, { replace: true }) : setReload((n) => n + 1))} />}
+      </Show>
+      <Show when={numbering()} keyed>
+        {(n) => (
+          <EpisodeNumberDialog
+            episode={n.episode}
+            season={n.season}
+            onClose={() => setNumbering(undefined)}
+            onSaved={(r, season, episode) => {
+              setNotice(t("episodeNumber.saved", { code: episodeCode(season, episode) }));
+              showNumbered(r, season);
+            }}
+          />
+        )}
       </Show>
     </AppPage>
   );

@@ -231,7 +231,7 @@ describe("Title", () => {
   it("expands an episode row to its file", async () => {
     series();
     start();
-    const row = (await screen.findByRole("button", { name: /E1 · Ep 1/ }));
+    const row = (await screen.findByRole("button", { name: /^E1 · Ep 1/ }));
     expect(row.getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByText("Plays on TV")).toBeNull();
     await userEvent.click(row);
@@ -248,7 +248,7 @@ describe("Title", () => {
   it("shows a problem episode file as its problem line", async () => {
     series({ seasons: [{ id: 1, season: 1, episodes: [ep(1, 1, [file(10, { problem: "no video stream", video: null })])] }] });
     start();
-    await userEvent.click(await screen.findByRole("button", { name: /E1 · Ep 1/ }));
+    await userEvent.click(await screen.findByRole("button", { name: /^E1 · Ep 1/ }));
     expect(screen.getByText("File cannot be played: no video stream")).toBeTruthy();
   });
 
@@ -258,13 +258,13 @@ describe("Title", () => {
     expect(await screen.findByText("Ep 4")).toBeTruthy();
     expect(screen.queryByText(/^E\d/)).toBeNull();
     await userEvent.click(screen.getByRole("tab", { name: "Season 1" }));
-    const first = screen.getByRole("button", { name: /E1 · Ep 1/ }).closest("li")!;
+    const first = screen.getByRole("button", { name: /^E1 · Ep 1/ }).closest("li")!;
     expect(within(first).getByText(/^1 h 0 min|^60 min|^1 h/)).toBeTruthy();
     expect(within(first).getByText("EN").className).toBe("media-lang");
     expect(within(first).getByText("NL").className).toBe("media-lang");
     expect(within(first).getByText("4K").className).toBe("media-badge");
     expect(within(first).getByText("HDR10").className).toBe("media-badge");
-    const second = screen.getByRole("button", { name: /E2 · Ep 2/ }).closest("li")!;
+    const second = screen.getByRole("button", { name: /^E2 · Ep 2/ }).closest("li")!;
     expect(within(second).queryByText("EN")).toBeNull();
   });
 
@@ -370,5 +370,130 @@ describe("Title", () => {
     await userEvent.click(screen.getByRole("button", { name: "Options for Dune" }));
     await userEvent.click(screen.getByRole("menuitem", { name: "Scan title" }));
     expect(await screen.findByText("Another library is being scanned. Try again when it's done.")).toBeTruthy();
+  });
+
+  describe("episode number", () => {
+    // Season 1: E1 (number set by hand) and an unrecognized file without a number.
+    function numbered() {
+      series({
+        seasons: [{ id: 1, season: 1, episodes: [{ ...ep(1, 1), numberSet: true }, ep(5, null)] }],
+      });
+    }
+
+    async function openMenu(name: RegExp) {
+      await userEvent.click(await screen.findByRole("button", { name }));
+    }
+
+    async function openDialog() {
+      numbered();
+      start();
+      await openMenu(/^Options for Ep 5$/);
+      await userEvent.click(screen.getByRole("menuitem", { name: "Set episode number…" }));
+      return screen.findByRole("dialog", { name: "Set episode number" });
+    }
+
+    it("offers Set episode number without subtitles, and the file name only for a number set by hand", async () => {
+      numbered();
+      start();
+      await openMenu(/^Options for E1 · Ep 1$/);
+      expect(screen.getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Set episode number…", "Use number from file name"]);
+      await userEvent.keyboard("{Escape}");
+      await openMenu(/^Options for Ep 5$/);
+      expect(screen.getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Set episode number…"]);
+    });
+
+    it("tags a number set by hand in its row", async () => {
+      numbered();
+      start();
+      const first = (await screen.findByRole("button", { name: /^E1 · Ep 1/ })).closest("li")!;
+      expect(within(first).getByText("set by hand").className).toBe("title-episode-tag");
+      const other = screen.getByRole("button", { name: /^Ep 5/ }).closest("li")!;
+      expect(within(other).queryByText("set by hand")).toBeNull();
+    });
+
+    it("pre-fills the season and leaves the episode empty for an unrecognized one", async () => {
+      const dialog = await openDialog();
+      expect(within(dialog).getByRole<HTMLInputElement>("textbox", { name: "Season" }).value).toBe("1");
+      expect(within(dialog).getByRole<HTMLInputElement>("textbox", { name: "Episode" }).value).toBe("");
+      expect(within(dialog).getByText("/media/films/f50.mkv")).toBeTruthy();
+    });
+
+    it("checks the numbers before sending them", async () => {
+      const dialog = await openDialog();
+      const season = within(dialog).getByRole("textbox", { name: "Season" });
+      await userEvent.clear(season);
+      await userEvent.type(season, "-1");
+      await userEvent.type(within(dialog).getByRole("textbox", { name: "Episode" }), "0");
+      await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+      expect(within(dialog).getByText("Enter a whole number of 0 or more (0 is Specials).")).toBeTruthy();
+      expect(within(dialog).getByText("Enter a whole number of 1 or more.")).toBeTruthy();
+      expect(season.getAttribute("aria-invalid")).toBe("true");
+      await userEvent.clear(within(dialog).getByRole("textbox", { name: "Episode" }));
+      await userEvent.type(within(dialog).getByRole("textbox", { name: "Episode" }), "1.5");
+      await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+      expect(within(dialog).getByText("Enter a whole number of 1 or more.")).toBeTruthy();
+      expect(calls.some((c) => c.startsWith("PUT /episodes"))).toBe(false);
+    });
+
+    it("sends the number, says so and reloads the series when the episode stays in it", async () => {
+      let sent: unknown;
+      routes["PUT /episodes/5/number"] = (body) => {
+        sent = body;
+        return [200, { seriesId: 7, episodeId: 5 }];
+      };
+      const dialog = await openDialog();
+      const reads = () => calls.filter((c) => c === "GET /items/7").length;
+      const before = reads();
+      await userEvent.type(within(dialog).getByRole("textbox", { name: "Episode" }), "2");
+      await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+      expect((await screen.findByRole("status")).textContent).toBe("Set to S01E02.");
+      expect(sent).toEqual({ season: 1, episode: 2 });
+      await waitFor(() => expect(reads()).toBe(before + 1));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(window.location.pathname).toBe("/admin/titles/7");
+      expect(window.location.search).toBe("?season=1");
+    });
+
+    it("goes to the other series the episode moved into", async () => {
+      routes["PUT /episodes/5/number"] = () => [200, { seriesId: 9, episodeId: 5 }];
+      routes["GET /items/9"] = () => [200, detail({ id: 9, kind: "series", title: "Hawkeye", files: undefined, seasons: [{ id: 11, season: 1, episodes: [ep(5, 2)] }] })];
+      const dialog = await openDialog();
+      await userEvent.type(within(dialog).getByRole("textbox", { name: "Episode" }), "2");
+      await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+      expect(await screen.findByRole("heading", { level: 1, name: "Hawkeye" })).toBeTruthy();
+      expect(window.location.pathname).toBe("/admin/titles/9");
+      expect(screen.getByRole("status").textContent).toBe("Set to S01E02.");
+    });
+
+    it("shows why the number could not be set and keeps the dialog open", async () => {
+      routes["PUT /episodes/5/number"] = () => [409, { error: "scanning", code: "library_scanning" }];
+      const dialog = await openDialog();
+      await userEvent.type(within(dialog).getByRole("textbox", { name: "Episode" }), "2");
+      await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+      expect(await within(dialog).findByText("This library is being scanned right now. Try again when it's done.")).toBeTruthy();
+      expect(screen.getByRole("dialog")).toBe(dialog);
+    });
+
+    it("goes back to the number from the file name", async () => {
+      routes["DELETE /episodes/1/number"] = () => [200, { seriesId: 7, episodeId: 1 }];
+      numbered();
+      start();
+      const reads = () => calls.filter((c) => c === "GET /items/7").length;
+      await openMenu(/^Options for E1 · Ep 1$/);
+      const before = reads();
+      await userEvent.click(screen.getByRole("menuitem", { name: "Use number from file name" }));
+      expect((await screen.findByRole("status")).textContent).toBe("Using the number from the file name again.");
+      expect(calls).toContain("DELETE /episodes/1/number");
+      await waitFor(() => expect(reads()).toBe(before + 1));
+    });
+
+    it("shows why the number from the file name could not be used", async () => {
+      routes["DELETE /episodes/1/number"] = () => [409, { error: "busy", code: "scan_busy" }];
+      numbered();
+      start();
+      await openMenu(/^Options for E1 · Ep 1$/);
+      await userEvent.click(screen.getByRole("menuitem", { name: "Use number from file name" }));
+      expect(await screen.findByText("Another library is being scanned. Try again when it's done.")).toBeTruthy();
+    });
   });
 });

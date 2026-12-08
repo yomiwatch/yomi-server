@@ -3760,6 +3760,24 @@
   text-overflow: ellipsis;
 }
 
+/* The name and, for a number set by hand, a quiet tag after it. */
+.title-episode-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.title-episode-tag {
+  flex: none;
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
 .title-episode-sub {
   font-size: 13px;
   color: var(--muted);
