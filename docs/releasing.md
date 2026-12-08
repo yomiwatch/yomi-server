@@ -17,7 +17,7 @@ The workflow is `.github/workflows/release.yml`.
 
 | Job | Does |
 |-----|------|
-| `test` | `go vet`, `go test ./...` and a check that the built-in OpenSubtitles API key is set (`-tags release`) |
+| `test` | `go vet`, `go test ./...` and a check that the secret `YOMI_OPENSUBTITLES_KEY` is set |
 | `image`, `merge` | builds `ghcr.io/yomiwatch/yomi-server:<version>` for amd64 and arm64, each on its own runner, with a provenance attestation. `:latest` only moves for a release that is not a prerelease and is still GitHub's latest release |
 | `tarball`, `checksums` | `yomi-server_<version>_linux_{amd64,arm64}.tar.gz` (`deploy/package.sh`) plus `SHA256SUMS`. Each tarball holds `SCHEMA_VERSION` |
 | `sign` | signs `SHA256SUMS` into `SHA256SUMS.sig` (ed25519, base64). Waits for approval |
@@ -56,6 +56,7 @@ npm install @yomiwatch/sdk@github:yomiwatch/yomi-sdk-typescript#vX.Y.Z
 |--------|-|
 | `WEBSITE_DISPATCH_TOKEN` | required for `announce`: a fine-grained token with `Contents: read and write` on `yomiwatch/website` |
 | `YOMI_TMDB_KEY` | optional: the built-in TMDB key. CI uses it too |
+| `YOMI_OPENSUBTITLES_KEY` | required for a release: the built-in OpenSubtitles API key |
 
 **Signing keys.** `yomi-server update` only installs a release whose `SHA256SUMS` is signed with
 a key that is built into the binary. Until there is one, the update command refuses with "this

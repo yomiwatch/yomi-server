@@ -9,7 +9,8 @@
 # yomi-server (admin UI and web version embedded), yomi-server.service,
 # yomi.env.example, SCHEMA_VERSION and README.txt. The built UIs are removed again
 # afterwards, so the working tree keeps its placeholders.
-# YOMI_TMDB_KEY, when set, becomes the built-in TMDB key (as in the Dockerfile).
+# YOMI_TMDB_KEY and YOMI_OPENSUBTITLES_KEY, when set, become the built-in TMDB
+# and OpenSubtitles keys (as in the Dockerfile).
 set -eu
 
 if [ "$#" -ne 3 ]; then
@@ -52,7 +53,7 @@ done
 
 mkdir -p "$work/$name"
 CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath \
-	-ldflags "-s -w -X main.version=${version} -X main.builtinTMDBKey=${YOMI_TMDB_KEY:-}" \
+	-ldflags "-s -w -X main.version=${version} -X main.builtinTMDBKey=${YOMI_TMDB_KEY:-} -X main.builtinOpenSubtitlesKey=${YOMI_OPENSUBTITLES_KEY:-}" \
 	-o "$work/$name/yomi-server" ./cmd/yomi-server
 cp deploy/systemd/yomi-server.service deploy/systemd/yomi.env.example "$work/$name/"
 # The schema version this build migrates the database to: "yomi-server

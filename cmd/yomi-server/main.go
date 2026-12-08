@@ -42,10 +42,12 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/upgrade"
 )
 
-// Set at build time with -ldflags "-X main.version=... -X main.builtinTMDBKey=...".
+// Set at build time with -ldflags "-X main.version=... -X main.builtinTMDBKey=...
+// -X main.builtinOpenSubtitlesKey=...".
 var (
-	version        = "dev"
-	builtinTMDBKey = ""
+	version                 = "dev"
+	builtinTMDBKey          = ""
+	builtinOpenSubtitlesKey = ""
 )
 
 const scanInterval = 15 * time.Minute
@@ -270,7 +272,7 @@ func run(cfg config.Config, log *slog.Logger) error {
 	// subtitles_off, and settings saved later take effect without a restart.
 	// The worker and the admin API share the providers.
 	providers := []subprovider.Provider{
-		opensubtitles.NewProvider(cmp.Or(cfg.OpenSubtitlesKey, opensubtitles.BuiltinAPIKey), "Yomi v"+version),
+		opensubtitles.NewProvider(cmp.Or(cfg.OpenSubtitlesKey, builtinOpenSubtitlesKey), "Yomi v"+version),
 	}
 	subWorker := subworker.New(subworker.Config{
 		DB: database, ReadDB: readDB, ConfigDir: cfg.ConfigDir,

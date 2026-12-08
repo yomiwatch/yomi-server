@@ -24,6 +24,7 @@ name: Release
 #
 # Settings (see docs/releasing.md):
 #   secret YOMI_TMDB_KEY       optional, the built-in TMDB key
+#   secret YOMI_OPENSUBTITLES_KEY  required, the built-in OpenSubtitles API key
 #   environment release-signing with secret RELEASE_SIGNING_KEY  the
 #                              ed25519 key that signs SHA256SUMS
 #   secret WEBSITE_DISPATCH_TOKEN  fine-grained PAT, "Contents" read and write
@@ -96,9 +97,15 @@ jobs:
         working-directory: yomi-server
       - run: go test ./...
         working-directory: yomi-server
-      # Fails while the built-in OpenSubtitles API key is empty.
-      - run: go test -tags release -run TestBuiltinAPIKeySet ./internal/opensubtitles/
-        working-directory: yomi-server
+      # A release without the built-in OpenSubtitles API key has no subtitles.
+      - name: Check the OpenSubtitles key
+        env:
+          YOMI_OPENSUBTITLES_KEY: ${{ secrets.YOMI_OPENSUBTITLES_KEY }}
+        run: |
+          if [ -z "$YOMI_OPENSUBTITLES_KEY" ]; then
+            echo "::error::set the repository secret YOMI_OPENSUBTITLES_KEY before releasing"
+            exit 1
+          fi
 
   image:
     needs: test
@@ -143,6 +150,7 @@ jobs:
           build-args: |
             VERSION=${{ steps.version.outputs.version }}
             YOMI_TMDB_KEY=${{ secrets.YOMI_TMDB_KEY }}
+            YOMI_OPENSUBTITLES_KEY=${{ secrets.YOMI_OPENSUBTITLES_KEY }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.version=${{ steps.version.outputs.version }}
@@ -237,6 +245,7 @@ jobs:
         working-directory: yomi-server
         env:
           YOMI_TMDB_KEY: ${{ secrets.YOMI_TMDB_KEY }}
+          YOMI_OPENSUBTITLES_KEY: ${{ secrets.YOMI_OPENSUBTITLES_KEY }}
           ARCH: ${{ matrix.arch }}
         run: deploy/package.sh "${TAG#v}" "$ARCH" dist
       - name: Attach it to the release

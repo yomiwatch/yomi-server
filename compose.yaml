@@ -11,6 +11,7 @@
 #   YOMI_ADVERTISE_IP  this machine's LAN address, needed for pairing a TV:
 #                      in a bridge network the server only sees 172.x
 #   YOMI_TMDB_KEY      built-in TMDB key for the build
+#   YOMI_OPENSUBTITLES_KEY  built-in OpenSubtitles API key for the build
 #
 # Config and transcode files live in Docker volumes (yomi-config,
 # yomi-transcode); "docker compose down -v" starts over with an empty server.
@@ -24,6 +25,7 @@ services:
       args:
         VERSION: dev
         YOMI_TMDB_KEY: ${YOMI_TMDB_KEY:-}
+        YOMI_OPENSUBTITLES_KEY: ${YOMI_OPENSUBTITLES_KEY:-}
     image: yomi-server:dev
     ports:
       - "8098:8098"

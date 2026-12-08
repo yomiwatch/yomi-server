@@ -3,7 +3,7 @@
 # @yomiwatch/sdk from yomiwatch/yomi-sdk-typescript):
 #
 #   docker build -t yomi-server \
-#     --build-arg VERSION=0.1.0 --build-arg YOMI_TMDB_KEY=... .
+#     --build-arg VERSION=0.1.0 --build-arg YOMI_TMDB_KEY=... --build-arg YOMI_OPENSUBTITLES_KEY=... .
 #
 # What does not need to be included is listed in Dockerfile.dockerignore.
 
@@ -38,6 +38,7 @@ ARG TARGETOS
 ARG TARGETARCH
 ARG VERSION=dev
 ARG YOMI_TMDB_KEY=
+ARG YOMI_OPENSUBTITLES_KEY=
 WORKDIR /src/yomi-server
 COPY go.mod go.sum ./
 RUN go mod download
@@ -45,7 +46,7 @@ COPY ./ ./
 COPY --from=ui /src/yomi-server/internal/adminui/dist/ ./internal/adminui/dist/
 COPY --from=webapp /src/yomi-server/internal/webapp/dist/ ./internal/webapp/dist/
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
-      -ldflags "-s -w -X main.version=${VERSION} -X main.builtinTMDBKey=${YOMI_TMDB_KEY}" \
+      -ldflags "-s -w -X main.version=${VERSION} -X main.builtinTMDBKey=${YOMI_TMDB_KEY} -X main.builtinOpenSubtitlesKey=${YOMI_OPENSUBTITLES_KEY}" \
       -o /out/yomi-server ./cmd/yomi-server
 
 FROM debian:bookworm-slim
