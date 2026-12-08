@@ -17,7 +17,7 @@ The workflow is `.github/workflows/release.yml`.
 
 | Job | Does |
 |-----|------|
-| `test` | `go vet` and `go test ./...` |
+| `test` | `go vet`, `go test ./...` and a check that the built-in OpenSubtitles API key is set (`-tags release`) |
 | `image`, `merge` | builds `ghcr.io/yomiwatch/yomi-server:<version>` for amd64 and arm64, each on its own runner, with a provenance attestation. `:latest` only moves for a release that is not a prerelease and is still GitHub's latest release |
 | `tarball`, `checksums` | `yomi-server_<version>_linux_{amd64,arm64}.tar.gz` (`deploy/package.sh`) plus `SHA256SUMS`. Each tarball holds `SCHEMA_VERSION` |
 | `sign` | signs `SHA256SUMS` into `SHA256SUMS.sig` (ed25519, base64). Waits for approval |

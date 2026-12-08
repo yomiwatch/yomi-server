@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/yomiwatch/yomi-server/internal/subprovider"
 )
 
 const (
@@ -34,11 +36,11 @@ const (
 
 var (
 	// ErrQuota means no downloads are left (HTTP 406, or a body with remaining 0).
-	ErrQuota = errors.New("opensubtitles: download quota used up")
+	ErrQuota = fmt.Errorf("opensubtitles: download quota used up: %w", subprovider.ErrQuota)
 	// ErrUnauthorized means the key or login was rejected.
-	ErrUnauthorized = errors.New("opensubtitles: unauthorized")
+	ErrUnauthorized = fmt.Errorf("opensubtitles: unauthorized: %w", subprovider.ErrUnauthorized)
 	// ErrUnavailable means a network failure, burst limit or 5xx; try again later.
-	ErrUnavailable = errors.New("opensubtitles: service unavailable")
+	ErrUnavailable = fmt.Errorf("opensubtitles: service unavailable: %w", subprovider.ErrUnavailable)
 	// ErrTooLarge means a response exceeded its size cap.
 	ErrTooLarge = errors.New("opensubtitles: response too large")
 )

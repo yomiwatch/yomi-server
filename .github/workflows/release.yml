@@ -96,6 +96,9 @@ jobs:
         working-directory: yomi-server
       - run: go test ./...
         working-directory: yomi-server
+      # Fails while the built-in OpenSubtitles API key is empty.
+      - run: go test -tags release -run TestBuiltinAPIKeySet ./internal/opensubtitles/
+        working-directory: yomi-server
 
   image:
     needs: test

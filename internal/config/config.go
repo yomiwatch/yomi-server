@@ -54,6 +54,7 @@ type Config struct {
 	FFmpeg, FFprobe                   string
 	MaxTranscodes                     int
 	BuiltinTMDBKey                    string
+	OpenSubtitlesKey                  string   // YOMI_OPENSUBTITLES_API_KEY
 	ACMEStaging                       bool     // YOMI_ACME_STAGING=1: Let's Encrypt staging
 	AdminHosts                        []string // YOMI_ADMIN_HOSTS: extra hostnames for the admin API
 	// TrustedProxies (YOMI_TRUSTED_PROXIES): reverse proxies whose
@@ -107,6 +108,7 @@ func Load(getenv func(string) string) (Config, error) {
 	c.FFmpeg = str("YOMI_FFMPEG", "ffmpeg")
 	c.FFprobe = str("YOMI_FFPROBE", "ffprobe")
 	c.BuiltinTMDBKey = str("YOMI_TMDB_KEY", "")
+	c.OpenSubtitlesKey = str("YOMI_OPENSUBTITLES_API_KEY", "")
 	c.ACMEStaging = str("YOMI_ACME_STAGING", "") == "1"
 
 	num := func(k string, def, min, max int) (int, error) {
