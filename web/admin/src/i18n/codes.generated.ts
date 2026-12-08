@@ -95,6 +95,7 @@ export const apiCodes: string[] = [
   "scan_not_running",
   "scan_busy",
   "title_scan_failed",
+  "invalid_episode_number",
   "invalid_tmdb_id",
   "tmdb_unavailable",
   "tmdb_no_key",
