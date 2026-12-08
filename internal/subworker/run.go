@@ -271,6 +271,17 @@ func (r *runState) query(t target, lang string) subprovider.Query {
 		TMDBID: t.tmdbID, ParentTMDBID: t.seriesTMDB, Title: t.title, Year: t.year, Season: t.season, Episode: t.episode}
 }
 
+// hashOnly reports whether every candidate was found by the file hash
+// (and there is one).
+func hashOnly(cands []subprovider.Candidate) bool {
+	for _, c := range cands {
+		if !c.HashMatch {
+			return false
+		}
+	}
+	return len(cands) > 0
+}
+
 // errNoProvider is the error of a run that stopped because every
 // provider was skipped.
 var errNoProvider = errors.New("every subtitle provider is skipped")
@@ -354,6 +365,7 @@ func (w *Worker) fetch(ctx context.Context, r *runState, t target, lang string, 
 		r.skip(id, reason, err)
 		skipped = append(skipped, r.out[id])
 	}
+providers:
 	for _, p := range r.active {
 		if downloads >= maxDownloads {
 			break
@@ -364,109 +376,121 @@ func (w *Worker) fetch(ctx context.Context, r *runState, t target, lang string, 
 			skipped = append(skipped, reason)
 			continue
 		}
-		cands, err := p.Provider.Search(ctx, p.Config, r.query(t, lang))
-		if err != nil {
-			if ctx.Err() != nil {
-				return shutdown(err)
-			}
-			if reason, ok := stopFor(err); ok {
-				drop(id, reason, err)
-				continue
-			}
-			w.log.Warn("subtitle search failed", "provider", id, "file", t.file.ID, "language", lang, "err", err)
-			continue
-		}
-		for _, c := range cands {
-			if downloads >= maxDownloads {
-				break
-			}
-			if reason, out := r.out[id]; out { // its quota ran out meanwhile
-				skipped = append(skipped, reason)
-				break
-			}
-			key := subprovider.RejectKey(id, c.Ref)
-			if seen[key] || j.isRejected(key) {
-				continue
-			}
-			seen[key] = true
-			downloads++
-			tried = true
-			data, q, err := p.Provider.Download(ctx, p.Config, c)
-			if info.Quota {
-				switch {
-				case err == nil || q.Counted: // a failure after it was counted: the file host
-					w.noteQuota(ctx, id, q, true)
-					if q.Remaining <= 0 {
-						r.skip(id, stopQuota, subprovider.ErrQuota)
-					}
-				case errors.Is(err, subprovider.ErrQuota):
-					w.noteQuota(ctx, id, q, false)
-				}
-			}
+		// Hash matches that give nothing usable: searched again without
+		// the hash (a provider looks by its other ids then).
+		q := r.query(t, lang)
+		for {
+			cands, err := p.Provider.Search(ctx, p.Config, q)
 			if err != nil {
-				// Transient trouble skips the provider; the candidate
-				// stays eligible.
+				if ctx.Err() != nil {
+					return shutdown(err)
+				}
 				if reason, ok := stopFor(err); ok {
-					if ctx.Err() != nil {
-						return shutdown(err)
-					}
 					drop(id, reason, err)
+					continue providers
+				}
+				w.log.Warn("subtitle search failed", "provider", id, "file", t.file.ID, "language", lang, "err", err)
+				continue providers
+			}
+			for _, c := range cands {
+				if downloads >= maxDownloads {
 					break
 				}
-				w.log.Warn("subtitle download failed", "provider", id, "file", t.file.ID, "candidate", c.Ref, "err", err)
-				j.reject(key)
-				continue
-			}
-			text := subs.ToUTF8(data)
-			format := sniffFormat(text)
-			cues, err := parseCues(text, format)
-			if err != nil || len(cues) == 0 {
-				j.reject(key)
-				continue
-			}
-			rec := record{kind: "download", language: lang, provider: id, providerRef: c.Ref, status: "unchecked"}
-			out := text
-			if format != "srt" {
-				out = srtBytes(cues)
-			}
-			if !refRead {
-				ref, refErr = r.reference(ctx, t.file)
-				if ctx.Err() != nil {
-					// Shutting down right after a paid download: kept
-					// unchecked (checked_mtime 0: checked next run).
-					if kerr := keep(pending{rec, out}); kerr != nil {
-						return kerr
+				if reason, out := r.out[id]; out { // its quota ran out meanwhile
+					skipped = append(skipped, reason)
+					break
+				}
+				key := subprovider.RejectKey(id, c.Ref)
+				if seen[key] || j.isRejected(key) {
+					continue
+				}
+				seen[key] = true
+				downloads++
+				tried = true
+				data, q, err := p.Provider.Download(ctx, p.Config, c)
+				if info.Quota {
+					switch {
+					case err == nil || q.Counted: // a failure after it was counted: the file host
+						w.noteQuota(ctx, id, q, true)
+						if q.Remaining <= 0 {
+							r.skip(id, stopQuota, subprovider.ErrQuota)
+						}
+					case errors.Is(err, subprovider.ErrQuota):
+						w.noteQuota(ctx, id, q, false)
 					}
-					return errStop{stopUnavailable, ctx.Err()}
 				}
-				refRead = true
-				if refErr != nil {
-					r.referenceFailed(t.file.ID, refErr)
-					return done(keep(pending{rec, out})) // checked_mtime 0: checked later
-				}
-			}
-			rec.checked = w.now().Unix() // judged now (or nothing to judge against)
-			if ref != nil {
-				o := w.sync.sync(ref, cues)
-				switch {
-				case o.kind == noMatch:
+				if err != nil {
+					// Transient trouble skips the provider; the candidate
+					// stays eligible.
+					if reason, ok := stopFor(err); ok {
+						if ctx.Err() != nil {
+							return shutdown(err)
+						}
+						drop(id, reason, err)
+						break
+					}
+					w.log.Warn("subtitle download failed", "provider", id, "file", t.file.ID, "candidate", c.Ref, "err", err)
 					j.reject(key)
 					continue
-				case o.kind == unchecked && o.reason != reasonReferenceSparse:
-					// Not judged (too few cues, an alignment error): kept as
-					// unchecked unless a later candidate aligns.
-					if fallback == nil {
-						fallback = &pending{rec, out}
-					}
-					continue
-				case o.kind == inSync:
-					rec.status, rec.correction, rec.score = "in_sync", o.correction, &o.score
-				case o.kind == corrected:
-					rec.status, rec.correction, rec.score = "in_sync", o.correction, &o.score
-					out = srtBytes(o.cues)
 				}
+				text := subs.ToUTF8(data)
+				format := sniffFormat(text)
+				cues, err := parseCues(text, format)
+				if err != nil || len(cues) == 0 {
+					j.reject(key)
+					continue
+				}
+				rec := record{kind: "download", language: lang, provider: id, providerRef: c.Ref, status: "unchecked"}
+				out := text
+				if format != "srt" {
+					out = srtBytes(cues)
+				}
+				if !refRead {
+					ref, refErr = r.reference(ctx, t.file)
+					if ctx.Err() != nil {
+						// Shutting down right after a paid download: kept
+						// unchecked (checked_mtime 0: checked next run).
+						if kerr := keep(pending{rec, out}); kerr != nil {
+							return kerr
+						}
+						return errStop{stopUnavailable, ctx.Err()}
+					}
+					refRead = true
+					if refErr != nil {
+						r.referenceFailed(t.file.ID, refErr)
+						return done(keep(pending{rec, out})) // checked_mtime 0: checked later
+					}
+				}
+				rec.checked = w.now().Unix() // judged now (or nothing to judge against)
+				if ref != nil {
+					o := w.sync.sync(ref, cues)
+					switch {
+					case o.kind == noMatch:
+						j.reject(key)
+						continue
+					case o.kind == unchecked && o.reason != reasonReferenceSparse:
+						// Not judged (too few cues, an alignment error): kept as
+						// unchecked unless a later candidate aligns.
+						if fallback == nil {
+							fallback = &pending{rec, out}
+						}
+						continue
+					case o.kind == inSync:
+						rec.status, rec.correction, rec.score = "in_sync", o.correction, &o.score
+					case o.kind == corrected:
+						rec.status, rec.correction, rec.score = "in_sync", o.correction, &o.score
+						out = srtBytes(o.cues)
+					}
+				}
+				return done(keep(pending{rec, out}))
 			}
-			return done(keep(pending{rec, out}))
+			if q.Hash == "" || !hashOnly(cands) || downloads >= maxDownloads {
+				break
+			}
+			if _, out := r.out[id]; out {
+				break
+			}
+			q.Hash = ""
 		}
 	}
 	switch {

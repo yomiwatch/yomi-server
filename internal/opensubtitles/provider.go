@@ -77,7 +77,8 @@ func (p *Provider) session(ctx context.Context, cfg subprovider.Config) (API, er
 	return p.api, nil
 }
 
-// Search looks by file hash first, then by TMDB ids.
+// Search looks by file hash first; by TMDB ids only when the hash found
+// nothing in the language.
 func (p *Provider) Search(ctx context.Context, cfg subprovider.Config, q subprovider.Query) ([]subprovider.Candidate, error) {
 	var steps []Query
 	if q.Hash != "" {
@@ -99,6 +100,9 @@ func (p *Provider) Search(ctx context.Context, cfg subprovider.Config, q subprov
 	var out []subprovider.Candidate
 	seen := map[int64]bool{}
 	for _, s := range steps {
+		if len(out) > 0 {
+			break
+		}
 		found, err := api.Search(ctx, s)
 		if err != nil {
 			return nil, err
@@ -108,7 +112,9 @@ func (p *Provider) Search(ctx context.Context, cfg subprovider.Config, q subprov
 				continue
 			}
 			seen[c.FileID] = true
-			out = append(out, subprovider.Candidate{Ref: strconv.FormatInt(c.FileID, 10), Language: c.Language, HashMatch: c.HashMatch})
+			// Found by the hash search: a hash match, whatever the API says.
+			out = append(out, subprovider.Candidate{Ref: strconv.FormatInt(c.FileID, 10), Language: c.Language,
+				HashMatch: c.HashMatch || s.MovieHash != ""})
 		}
 	}
 	return out, nil
@@ -128,16 +134,24 @@ func (p *Provider) Download(ctx context.Context, cfg subprovider.Config, c subpr
 	return data, subprovider.Quota{Remaining: q.Remaining, ResetAt: q.ResetAt, Counted: q.Counted}, err
 }
 
-// Test logs in and reads the remaining downloads.
+// Test logs in afresh and reads the remaining downloads. A good login
+// becomes the session of the searches; a failed one leaves it alone.
 func (p *Provider) Test(ctx context.Context, cfg subprovider.Config) (*int, error) {
-	api, err := p.session(ctx, cfg)
-	if err != nil {
+	user, pass := cfg["username"], cfg["password"]
+	if user == "" || pass == "" {
+		return nil, fmt.Errorf("opensubtitles: username and password needed: %w", subprovider.ErrNotConfigured)
+	}
+	api := p.newAPI()
+	if err := api.Login(ctx, user, pass); err != nil {
 		return nil, err
 	}
 	q, err := api.UserInfo(ctx)
 	if err != nil {
 		return nil, err
 	}
+	p.mu.Lock()
+	p.api, p.user, p.pass, p.loggedIn = api, user, pass, true
+	p.mu.Unlock()
 	n := q.Remaining
 	return &n, nil
 }

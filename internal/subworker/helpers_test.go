@@ -199,17 +199,6 @@ func (f *fakeClient) searched() []search {
 	return append([]search(nil), f.searches...)
 }
 
-// searchedFor reports whether a search went out for the file with this
-// hash or the movie with this TMDB id.
-func searchedFor(f *fakeClient, hash string, tmdb int64) bool {
-	for _, s := range f.searched() {
-		if s.hash == hash || s.tmdb == tmdb {
-			return true
-		}
-	}
-	return false
-}
-
 func cand(id int64, lang string) opensubtitles.Candidate {
 	return opensubtitles.Candidate{FileID: id, Language: lang}
 }

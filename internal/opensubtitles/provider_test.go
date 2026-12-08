@@ -48,15 +48,29 @@ func refs(cs []subprovider.Candidate) []string {
 	return r
 }
 
-func TestProviderSearchHashThenTMDB(t *testing.T) {
-	f := &fakeAPI{hash: []Candidate{{FileID: 1, Language: "nl", HashMatch: true}},
-		tmdb: []Candidate{{FileID: 2, Language: "nl"}, {FileID: 1, Language: "nl"}, {FileID: 3, Language: "en"}}}
+// A hash hit in the language: TMDB is not asked.
+func TestProviderSearchHashHitOnly(t *testing.T) {
+	f := &fakeAPI{hash: []Candidate{{FileID: 1, Language: "nl"}}, // marked: found by the hash
+		tmdb: []Candidate{{FileID: 2, Language: "nl"}}}
 	got, err := newFake(f).Search(context.Background(), cfg, subprovider.Query{Language: "nl", Kind: "movie", Hash: "abc", TMDBID: 7})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(refs(got), []string{"1", "2"}) || !got[0].HashMatch || got[1].HashMatch {
-		t.Fatalf("got %+v", got)
+	if !reflect.DeepEqual(refs(got), []string{"1"}) || !got[0].HashMatch || len(f.searches) != 1 {
+		t.Fatalf("got %+v, %d searches", got, len(f.searches))
+	}
+}
+
+// Hash hits only in another language: TMDB is searched too.
+func TestProviderSearchHashThenTMDB(t *testing.T) {
+	f := &fakeAPI{hash: []Candidate{{FileID: 9, Language: "en", HashMatch: true}},
+		tmdb: []Candidate{{FileID: 2, Language: "nl"}, {FileID: 3, Language: "en"}}}
+	got, err := newFake(f).Search(context.Background(), cfg, subprovider.Query{Language: "nl", Kind: "movie", Hash: "abc", TMDBID: 7})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(refs(got), []string{"2"}) || got[0].HashMatch || len(f.searches) != 2 {
+		t.Fatalf("got %+v, %d searches", got, len(f.searches))
 	}
 }
 
@@ -141,9 +155,35 @@ func TestProviderErrorsMapped(t *testing.T) {
 
 func TestProviderTest(t *testing.T) {
 	f := &fakeAPI{}
-	n, err := newFake(f).Test(context.Background(), cfg)
+	p := newFake(f)
+	n, err := p.Test(context.Background(), cfg)
 	if err != nil || n == nil || *n != 17 || f.logins != 1 {
 		t.Fatalf("%v %v", n, err)
+	}
+	// Every Test logs in, also with the same settings.
+	if _, err := p.Test(context.Background(), cfg); err != nil || f.logins != 2 {
+		t.Fatalf("second test: %v, logins %d", err, f.logins)
+	}
+	// A search after a good Test uses its session.
+	if _, err := p.Search(context.Background(), cfg, subprovider.Query{Language: "nl", Kind: "movie", TMDBID: 7}); err != nil || f.logins != 2 {
+		t.Fatalf("search: %v, logins %d", err, f.logins)
+	}
+}
+
+// A failed Test leaves the session of the runs alone.
+func TestProviderFailedTestKeepsTheSession(t *testing.T) {
+	good, bad := &fakeAPI{}, &fakeAPI{err: ErrUnauthorized}
+	apis := []API{good, bad}
+	p := ProviderFor(func() API { a := apis[0]; apis = apis[1:]; return a }, true)
+	q := subprovider.Query{Language: "nl", Kind: "movie", TMDBID: 7}
+	if _, err := p.Search(context.Background(), cfg, q); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Test(context.Background(), cfg); !errors.Is(err, subprovider.ErrUnauthorized) {
+		t.Fatalf("test: %v", err)
+	}
+	if _, err := p.Search(context.Background(), cfg, q); err != nil || good.logins != 1 || len(good.searches) != 2 {
+		t.Fatalf("search after: %v, logins %d, searches %d", err, good.logins, len(good.searches))
 	}
 }
 

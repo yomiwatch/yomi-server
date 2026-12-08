@@ -344,7 +344,7 @@ func TestQuotaStopsTheRunAndItResumes(t *testing.T) {
 	e.client.files[2] = srt("SYNC", 30)
 	e.client.remaining = 0
 	st := e.run()
-	if st.Stopped != stopQuota || st.Found != 0 || searchedFor(e.client, "h:B.mkv", 2) {
+	if st.Stopped != stopQuota || st.Found != 0 || len(e.client.searched()) != 1 {
 		t.Fatalf("stats %+v searches %v", st, e.client.searched())
 	}
 	if j := e.job(fA, "nl"); j.nextTry != 0 || j.result != "waiting_for_quota" {
@@ -567,7 +567,6 @@ func TestStatusAndTest(t *testing.T) {
 	if st, _ := e.w.Status(e.ctx); st.Remaining == nil || *st.Remaining != 17 {
 		t.Errorf("%+v", st)
 	}
-	e.set("opensubtitles_password", "changed") // a new login
 	e.client.loginErr = opensubtitles.ErrUnauthorized
 	_, err = e.w.Test(e.ctx)
 	var up *subsettings.UpstreamError
@@ -891,7 +890,7 @@ func TestLastDownloadOfTheQuotaStopsTheRun(t *testing.T) {
 	e.client.files[2] = srt("SYNC", 30)
 	e.client.remaining = 1
 	st := e.run()
-	if st.Found != 1 || st.Stopped != stopQuota || searchedFor(e.client, "h:B.mkv", 2) {
+	if st.Found != 1 || st.Stopped != stopQuota || len(e.client.searched()) != 1 {
 		t.Fatalf("stats %+v searches %v", st, e.client.searched())
 	}
 	one(t, e.subsOf(fA), "download")
