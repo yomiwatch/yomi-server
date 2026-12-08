@@ -191,6 +191,21 @@ describe("player", () => {
     expect(playbacks[0].stop).not.toHaveBeenCalled();
   });
 
+  it("a save refused for the session goes to the session, without a notice", async () => {
+    const user = userEvent.setup();
+    const decision = { audioIndex: 1, subtitleIndex: -1, subtitle: "" } as unknown as Decision;
+    const refused = new Error("session gone");
+    const { playbacks, session } = mount("/watch/5?t=0", { 5: episode(5) }, { decision, trackChoice: async () => Promise.reject(refused) });
+    (session.handleAuthError as ReturnType<typeof vi.fn>).mockImplementation((e: unknown) => e === refused);
+    await waitFor(() => expect(playbacks[0]?.state().kind).toBe("playing"));
+    await screen.findByText("The Rings of Power");
+    await user.click(screen.getByRole("button", { name: "Audio & subtitles" }));
+    await user.click(screen.getByRole("button", { name: "Dutch" }));
+    await waitFor(() => expect(session.handleAuthError).toHaveBeenCalledWith(refused));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByText("Couldn't remember this choice")).toBeNull();
+  });
+
   it("does not remember a subtitle without a known language", async () => {
     const user = userEvent.setup();
     const decision = { audioIndex: 1, subtitleIndex: -1, subtitle: "" } as unknown as Decision;
