@@ -64,7 +64,7 @@ func TestResolveSubtitles(t *testing.T) {
 		{"always picks plain text", nil, mixed, Pref{SubtitleMode: "always", SubtitleLanguage: "nl"}, 3},
 		{"always missing", nil, mixed, Pref{SubtitleMode: "always", SubtitleLanguage: "fr"}, -1},
 		{"text before image", nil, []catalog.SubtitleTrack{s(1, "nld", true, false), s(2, "nld", false, false)}, Pref{SubtitleMode: "always", SubtitleLanguage: "nl"}, 2},
-		{"non-forced image before forced text? text first", nil, []catalog.SubtitleTrack{s(1, "nld", true, false), s(2, "nld", false, true)}, Pref{SubtitleMode: "always", SubtitleLanguage: "nl"}, 2},
+		{"forced text before non-forced image", nil, []catalog.SubtitleTrack{s(1, "nld", true, false), s(2, "nld", false, true)}, Pref{SubtitleMode: "always", SubtitleLanguage: "nl"}, 2},
 		{"file order tie", nil, []catalog.SubtitleTrack{s(5, "nld", false, false), s(6, "dut", false, false)}, Pref{SubtitleMode: "always", SubtitleLanguage: "nl"}, 5},
 		{"foreign, dutch audio", []catalog.AudioTrack{a(1, "dut", true)}, mixed, Pref{AudioLanguage: "", SubtitleMode: "foreign", SubtitleLanguage: "nl"}, -1},
 		{"foreign, english audio", []catalog.AudioTrack{a(1, "eng", true)}, mixed, Pref{SubtitleMode: "foreign", SubtitleLanguage: "nl"}, 3},

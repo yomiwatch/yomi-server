@@ -33,7 +33,7 @@ func init() {
 		"ar ara", "bg bul", "cs ces cze", "da dan", "de deu ger", "el ell gre", "en eng", "es spa",
 		"et est", "fa fas per", "fi fin", "fr fra fre", "he heb", "hi hin", "hr hrv", "hu hun",
 		"id ind", "is isl ice", "it ita", "ja jpn", "ko kor", "lt lit", "lv lav", "nl nld dut",
-		"no nor", "nb nob", "pl pol", "pt por", "ro ron rum", "ru rus", "sk slk slo", "sl slv",
+		"no nor", "nb nob", "nn nno", "pl pol", "pt por", "ro ron rum", "ru rus", "sk slk slo", "sl slv",
 		"sr srp", "sv swe", "th tha", "tr tur", "uk ukr", "vi vie", "zh zho chi", "ca cat",
 	} {
 		f := strings.Fields(l)

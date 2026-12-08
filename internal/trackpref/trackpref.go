@@ -3,8 +3,6 @@
 package trackpref
 
 import (
-	"strings"
-
 	"github.com/yomiwatch/yomi-server/internal/catalog"
 	"github.com/yomiwatch/yomi-server/internal/subs"
 )
@@ -22,21 +20,11 @@ type Choice struct {
 	SubtitleIndex int // -1 = none
 }
 
-// lang returns the 2-letter code of a language code. subs.ISO1 does not
-// know Nynorsk (nn, nno), so those are handled here.
-func lang(code string) string {
-	switch strings.ToLower(strings.TrimSpace(code)) {
-	case "nn", "nno":
-		return "nn"
-	}
-	return subs.ISO1(code)
-}
-
 // SameLanguage reports whether two language codes (2- or 3-letter) are the
 // same language. "no" matches "nb" and "nn" both ways. Empty or unknown
 // codes never match.
 func SameLanguage(a, b string) bool {
-	x, y := lang(a), lang(b)
+	x, y := subs.ISO1(a), subs.ISO1(b)
 	if x == "" || y == "" {
 		return false
 	}
@@ -87,7 +75,9 @@ func Resolve(audio []catalog.AudioTrack, subtitles []catalog.SubtitleTrack, p Pr
 	default:
 		return c
 	}
-	// Text before image, non-forced before forced; file order breaks ties.
+	// Rank: image +2, forced +1, lowest wins; so text before image, then
+	// non-forced before forced (forced text beats non-forced image), and
+	// file order breaks ties.
 	// External tracks (index >= catalog.ExternalBase) are text tracks.
 	best, bestRank := -1, 0
 	for i, s := range subtitles {
