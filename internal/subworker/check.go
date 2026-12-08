@@ -12,6 +12,7 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/catalog"
 	"github.com/yomiwatch/yomi-server/internal/play"
 	"github.com/yomiwatch/yomi-server/internal/probe"
+	"github.com/yomiwatch/yomi-server/internal/subprovider"
 	"github.com/yomiwatch/yomi-server/internal/subs"
 )
 
@@ -168,8 +169,8 @@ func (w *Worker) applyDownloadCheck(ctx context.Context, r *runState, t target, 
 			j = &job{fileID: t.file.ID, language: s.Language}
 			r.jobs[k] = j
 		}
-		if s.OpenSubtitlesFileID != nil {
-			j.reject(*s.OpenSubtitlesFileID)
+		if s.Provider != "" {
+			j.reject(subprovider.RejectKey(s.Provider, s.ProviderRef))
 		}
 		j.result, j.nextTry = "no_match", 0
 		if err := w.saveJob(ctx, j); err != nil {

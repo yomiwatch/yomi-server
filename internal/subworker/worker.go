@@ -18,6 +18,7 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/catalog"
 	"github.com/yomiwatch/yomi-server/internal/events"
 	"github.com/yomiwatch/yomi-server/internal/opensubtitles"
+	"github.com/yomiwatch/yomi-server/internal/subprovider"
 	"github.com/yomiwatch/yomi-server/internal/subs"
 	"github.com/yomiwatch/yomi-server/internal/subsettings"
 )
@@ -312,7 +313,7 @@ func (w *Worker) runAndRecord(ctx context.Context, scope []int64) (Stats, error)
 // quotaKey keeps today's download count, the last known remaining quota
 // and when OpenSubtitles resets it (Unix seconds, 0: unknown):
 // {"day": "2026-12-06", "downloaded": 3, "remaining": 17, "resetAt": 1796601600}.
-const quotaKey = "subtitle_quota_state"
+const quotaKey = "subtitle_quota.opensubtitles"
 
 type quotaState struct {
 	Day        string `json:"day"`
@@ -479,11 +480,12 @@ func (w *Worker) playableItems(ctx context.Context, itemID int64) ([]int64, erro
 func (w *Worker) Reject(ctx context.Context, subtitleID int64) error {
 	var s subs.Subtitle
 	var byYomi int
-	var origin, osID sql.NullInt64
+	var origin sql.NullInt64
+	var provider, ref string
 	var itemID int64
 	err := w.db.QueryRowContext(ctx, `SELECT s.id, s.file_id, s.kind, s.path, s.language, s.written_by_yomi, s.origin_id,
-		s.opensubtitles_file_id, f.item_id FROM subtitles s JOIN files f ON f.id = s.file_id WHERE s.id = ?`, subtitleID).
-		Scan(&s.ID, &s.FileID, &s.Kind, &s.Path, &s.Language, &byYomi, &origin, &osID, &itemID)
+		s.provider, s.provider_ref, f.item_id FROM subtitles s JOIN files f ON f.id = s.file_id WHERE s.id = ?`, subtitleID).
+		Scan(&s.ID, &s.FileID, &s.Kind, &s.Path, &s.Language, &byYomi, &origin, &provider, &ref, &itemID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return subsettings.ErrNotFound
 	}
@@ -493,7 +495,7 @@ func (w *Worker) Reject(ctx context.Context, subtitleID int64) error {
 	s.WrittenByYomi = byYomi != 0
 	switch s.Kind {
 	case "download":
-		if osID.Valid && s.Language != "" {
+		if provider == osProviderID && s.Language != "" {
 			js, err := w.jobs(ctx, []int64{s.FileID})
 			if err != nil {
 				return err
@@ -502,7 +504,7 @@ func (w *Worker) Reject(ctx context.Context, subtitleID int64) error {
 			if j == nil {
 				j = &job{fileID: s.FileID, language: s.Language}
 			}
-			j.reject(osID.Int64)
+			j.reject(subprovider.RejectKey(provider, ref))
 			j.result, j.nextTry = "rejected", 0
 			if err := w.saveJob(ctx, j); err != nil {
 				return err

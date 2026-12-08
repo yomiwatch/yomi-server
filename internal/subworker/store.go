@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/yomiwatch/yomi-server/internal/subprovider"
 )
 
 // record is a new row of the subtitles table, written by Yomi.
@@ -55,9 +57,9 @@ func ours(path, fp string) bool { return fp != "" && fingerprint(path) == fp }
 // insertTx adds the row of a file Yomi wrote; fp is its fingerprint.
 func (w *Worker) insertTx(ctx context.Context, tx *sql.Tx, r record, fp string) (int64, error) {
 	res, err := tx.ExecContext(ctx, `INSERT INTO subtitles(file_id, kind, path, language, forced, written_by_yomi,
-		origin_id, opensubtitles_file_id, status, correction, score, checked_mtime, created_at, fingerprint, stored_reason)
-		VALUES(?, ?, ?, ?, 0, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		r.fileID, r.kind, r.path, r.language, nullInt(r.originID), nullInt(r.osFileID), r.status, r.correction,
+		origin_id, provider, provider_ref, status, correction, score, checked_mtime, created_at, fingerprint, stored_reason)
+		VALUES(?, ?, ?, ?, 0, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		r.fileID, r.kind, r.path, r.language, nullInt(r.originID), osProvider(r.osFileID), osRef(r.osFileID), r.status, r.correction,
 		r.score, r.checked, w.now().Unix(), fp, r.reason)
 	if err != nil {
 		return 0, err
@@ -444,3 +446,26 @@ func (w *Worker) cleanup(ctx context.Context) error {
 	}
 	return nil
 }
+
+// osProviderID is the provider id of OpenSubtitles, the only provider the
+// worker uses so far.
+const osProviderID = "opensubtitles"
+
+// osProvider is the provider column for an OpenSubtitles file id ("" for none).
+func osProvider(id int64) string {
+	if id == 0 {
+		return ""
+	}
+	return osProviderID
+}
+
+// osRef is the provider_ref of an OpenSubtitles file id ("" for none).
+func osRef(id int64) string {
+	if id == 0 {
+		return ""
+	}
+	return strconv.FormatInt(id, 10)
+}
+
+// osKey is the reject key of an OpenSubtitles file id.
+func osKey(id int64) string { return subprovider.RejectKey(osProviderID, strconv.FormatInt(id, 10)) }

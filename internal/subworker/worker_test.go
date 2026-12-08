@@ -80,7 +80,7 @@ func TestDownloadNextToVideo(t *testing.T) {
 	}
 	s := one(t, e.subsOf(f), "download")
 	want := filepath.Join(filepath.Dir(p), "Dune.nl.srt")
-	if s.Path != want || !s.WrittenByYomi || s.Status != "in_sync" || s.OpenSubtitlesFileID == nil || *s.OpenSubtitlesFileID != 12 || s.Language != "nl" {
+	if s.Path != want || !s.WrittenByYomi || s.Status != "in_sync" || s.Provider != "opensubtitles" || s.ProviderRef != "12" || s.Language != "nl" {
 		t.Errorf("record %+v", s)
 	}
 	if b, _ := os.ReadFile(want); string(b) != string(srt("SYNC", 30)) {
@@ -290,7 +290,7 @@ func TestNoReferenceStoresUnchecked(t *testing.T) {
 func TestRejectedCandidateSkipped(t *testing.T) {
 	e := newEnv(t)
 	_, f, _ := e.movie("Dune", 1, probeRef, 1)
-	e.exec(`INSERT INTO subtitle_jobs(file_id, language, rejected) VALUES(?, 'nl', '[101]')`, f)
+	e.exec(`INSERT INTO subtitle_jobs(file_id, language, rejected) VALUES(?, 'nl', '["opensubtitles:101"]')`, f)
 	e.client.byHash["h:Dune.mkv"] = []opensubtitles.Candidate{cand(101, "nl"), cand(102, "nl")}
 	e.client.files[101] = srt("SYNC", 30)
 	e.client.files[102] = srt("SYNC", 30)
@@ -313,7 +313,7 @@ func TestThreeDownloadsPerItemThenBackOff(t *testing.T) {
 		t.Fatalf("downloaded %v", d)
 	}
 	j := e.job(f, "nl")
-	if st.NotFound != 1 || j.result != "no_match" || j.nextTry != e.now.Add(backOff).Unix() || !reflect.DeepEqual(j.rejected, []int64{1, 2, 3}) {
+	if st.NotFound != 1 || j.result != "no_match" || j.nextTry != e.now.Add(backOff).Unix() || !reflect.DeepEqual(j.rejected, []string{"opensubtitles:1", "opensubtitles:2", "opensubtitles:3"}) {
 		t.Fatalf("stats %+v job %+v", st, j)
 	}
 	if s := e.subsOf(f); len(s) != 0 {
@@ -467,12 +467,12 @@ func TestRejectDownloadTakesTheNextCandidate(t *testing.T) {
 	if _, err := os.Stat(d.Path); !os.IsNotExist(err) {
 		t.Fatal("Yomi's file was not removed")
 	}
-	if j := e.job(f, "nl"); !slices.Contains(j.rejected, 1) {
+	if j := e.job(f, "nl"); !slices.Contains(j.rejected, "opensubtitles:1") {
 		t.Errorf("job %+v", j)
 	}
 	e.w.drain(e.ctx)
 	d2 := one(t, e.subsOf(f), "download")
-	if *d2.OpenSubtitlesFileID != 2 || d2.Path != filepath.Join(filepath.Dir(p), "Dune.nl.srt") {
+	if d2.ProviderRef != "2" || d2.Path != filepath.Join(filepath.Dir(p), "Dune.nl.srt") {
 		t.Errorf("next %+v", d2)
 	}
 	if err := e.w.Reject(e.ctx, 99999); !errors.Is(err, subsettings.ErrNotFound) {
@@ -698,10 +698,10 @@ func TestBrokenDownloadTriesTheNext(t *testing.T) {
 	e.client.files[1] = []byte("<html>not a subtitle</html>") // subsync.ErrNoCues
 	e.client.files[2] = srt("SYNC", 30)
 	e.run()
-	if d := one(t, e.subsOf(f), "download"); *d.OpenSubtitlesFileID != 2 {
+	if d := one(t, e.subsOf(f), "download"); d.ProviderRef != "2" {
 		t.Errorf("stored %+v", d)
 	}
-	if j := e.job(f, "nl"); !slices.Contains(j.rejected, 1) {
+	if j := e.job(f, "nl"); !slices.Contains(j.rejected, "opensubtitles:1") {
 		t.Errorf("job %+v", j)
 	}
 }
@@ -1049,12 +1049,12 @@ func TestLinkFailureCountsTheQuota(t *testing.T) {
 	if q := e.w.quota(e.ctx); q.Downloaded != 1 || q.Remaining == nil || *q.Remaining != 19 {
 		t.Fatalf("quota %+v", q)
 	}
-	if j := e.job(f, "nl"); j != nil && slices.Contains(j.rejected, 1) {
+	if j := e.job(f, "nl"); j != nil && slices.Contains(j.rejected, "opensubtitles:1") {
 		t.Fatalf("a transient failure rejected the candidate: %+v", j)
 	}
 	e.client.linkErr = nil
 	e.run()
-	if d := one(t, e.subsOf(f), "download"); *d.OpenSubtitlesFileID != 1 {
+	if d := one(t, e.subsOf(f), "download"); d.ProviderRef != "1" {
 		t.Errorf("stored %+v", d)
 	}
 }
@@ -1075,16 +1075,16 @@ func TestUnjudgedDownloadIsAFallback(t *testing.T) {
 	if st.Found != 2 {
 		t.Fatalf("stats %+v", st)
 	}
-	if d := one(t, e.subsOf(fA), "download"); *d.OpenSubtitlesFileID != 2 || d.Status != "in_sync" {
+	if d := one(t, e.subsOf(fA), "download"); d.ProviderRef != "2" || d.Status != "in_sync" {
 		t.Errorf("A stored %+v", d)
 	}
-	if j := e.job(fA, "nl"); slices.Contains(j.rejected, 1) {
+	if j := e.job(fA, "nl"); slices.Contains(j.rejected, "opensubtitles:1") {
 		t.Errorf("A job %+v", j)
 	}
-	if d := one(t, e.subsOf(fB), "download"); *d.OpenSubtitlesFileID != 3 || d.Status != "unchecked" || d.Score != nil {
+	if d := one(t, e.subsOf(fB), "download"); d.ProviderRef != "3" || d.Status != "unchecked" || d.Score != nil {
 		t.Errorf("B stored %+v", d)
 	}
-	if j := e.job(fB, "nl"); slices.Contains(j.rejected, 3) || !slices.Contains(j.rejected, 4) || j.result != "found" {
+	if j := e.job(fB, "nl"); slices.Contains(j.rejected, "opensubtitles:3") || !slices.Contains(j.rejected, "opensubtitles:4") || j.result != "found" {
 		t.Errorf("B job %+v", j)
 	}
 }
@@ -1099,7 +1099,7 @@ func TestFallbackKeptWhenTheRunStops(t *testing.T) {
 	if st := e.run(); st.Stopped != stopUnavailable {
 		t.Fatalf("stats %+v", st)
 	}
-	if d := one(t, e.subsOf(f), "download"); *d.OpenSubtitlesFileID != 1 || d.Status != "unchecked" {
+	if d := one(t, e.subsOf(f), "download"); d.ProviderRef != "1" || d.Status != "unchecked" {
 		t.Errorf("stored %+v", d)
 	}
 }
@@ -1213,7 +1213,7 @@ func TestDownloadRecheckedAfterTheVideoChanged(t *testing.T) {
 func TestDownloadThatNoLongerFitsIsReplaced(t *testing.T) {
 	e := newEnv(t)
 	_, f, d := e.downloaded("Dune")
-	osID := *d.OpenSubtitlesFileID
+	osID := "opensubtitles:" + d.ProviderRef
 	e.client.byHash["h:Dune.mkv"] = append(e.client.byHash["h:Dune.mkv"], cand(500, "nl"))
 	e.client.files[500] = srt("SHIFT", 30)
 	e.replaceVideo(f)
@@ -1228,7 +1228,7 @@ func TestDownloadThatNoLongerFitsIsReplaced(t *testing.T) {
 		t.Fatalf("stats %+v", st)
 	}
 	n := one(t, e.subsOf(f), "download")
-	if *n.OpenSubtitlesFileID != 500 || n.Status != "in_sync" || n.Path != d.Path {
+	if n.ProviderRef != "500" || n.Status != "in_sync" || n.Path != d.Path {
 		t.Errorf("record %+v", n)
 	}
 	if j := e.job(f, "nl"); !slices.Contains(j.rejected, osID) {
@@ -1241,7 +1241,7 @@ func TestDownloadThatNoLongerFitsIsReplaced(t *testing.T) {
 	e.run()
 	c := one(t, e.subsOf(f), "download")
 	b, _ := os.ReadFile(c.Path)
-	if *c.OpenSubtitlesFileID != 500 || c.Status != "in_sync" || !strings.Contains(string(b), "00:00:02,000 --> 00:00:02,500") {
+	if c.ProviderRef != "500" || c.Status != "in_sync" || !strings.Contains(string(b), "00:00:02,000 --> 00:00:02,500") {
 		t.Errorf("record %+v file %q", c, b)
 	}
 	if n := e.orphans(); n != 0 {

@@ -11,20 +11,21 @@ import (
 
 // Subtitle is a row of the subtitles table.
 type Subtitle struct {
-	ID                  int64
-	FileID              int64
-	Kind                string // sidecar | download | corrected
-	Path                string
-	Language            string // ISO 639-1; "" when unknown
-	Forced              bool
-	WrittenByYomi       bool
-	OriginID            *int64
-	OpenSubtitlesFileID *int64
-	Status              string // unchecked | in_sync | corrected | rejected | out_of_sync
-	Correction          string // JSON: ratio, offsets, segments
-	Score               *float64
-	CheckedMtime        int64 // mtime of the file when it was checked; 0 = never
-	CreatedAt           int64
+	ID            int64
+	FileID        int64
+	Kind          string // sidecar | download | corrected
+	Path          string
+	Language      string // ISO 639-1; "" when unknown
+	Forced        bool
+	WrittenByYomi bool
+	OriginID      *int64
+	Provider      string // provider id of a download ("" otherwise)
+	ProviderRef   string // the subtitle id at that provider
+	Status        string // unchecked | in_sync | corrected | rejected | out_of_sync
+	Correction    string // JSON: ratio, offsets, segments
+	Score         *float64
+	CheckedMtime  int64 // mtime of the file when it was checked; 0 = never
+	CreatedAt     int64
 }
 
 // Store reads and writes subtitle records.
@@ -32,7 +33,7 @@ type Store struct{ db *sql.DB }
 
 func NewStore(db *sql.DB) *Store { return &Store{db: db} }
 
-const cols = `id, file_id, kind, path, language, forced, written_by_yomi, origin_id, opensubtitles_file_id, status, correction, score, checked_mtime, created_at`
+const cols = `id, file_id, kind, path, language, forced, written_by_yomi, origin_id, provider, provider_ref, status, correction, score, checked_mtime, created_at`
 
 // SyncSidecars makes the sidecar rows of a file match found: new ones are
 // inserted, rows of sidecars that are gone are deleted, and a sidecar whose
@@ -179,18 +180,15 @@ func (s *Store) ForFiles(ctx context.Context, ids []int64) (map[int64][]Subtitle
 		for rows.Next() {
 			var x Subtitle
 			var forced, byYomi int
-			var origin, osID sql.NullInt64
+			var origin sql.NullInt64
 			var score sql.NullFloat64
-			if err := rows.Scan(&x.ID, &x.FileID, &x.Kind, &x.Path, &x.Language, &forced, &byYomi, &origin, &osID, &x.Status, &x.Correction, &score, &x.CheckedMtime, &x.CreatedAt); err != nil {
+			if err := rows.Scan(&x.ID, &x.FileID, &x.Kind, &x.Path, &x.Language, &forced, &byYomi, &origin, &x.Provider, &x.ProviderRef, &x.Status, &x.Correction, &score, &x.CheckedMtime, &x.CreatedAt); err != nil {
 				rows.Close()
 				return nil, err
 			}
 			x.Forced, x.WrittenByYomi = forced != 0, byYomi != 0
 			if origin.Valid {
 				x.OriginID = &origin.Int64
-			}
-			if osID.Valid {
-				x.OpenSubtitlesFileID = &osID.Int64
 			}
 			if score.Valid {
 				x.Score = &score.Float64

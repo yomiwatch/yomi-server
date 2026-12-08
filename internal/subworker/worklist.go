@@ -151,7 +151,7 @@ type job struct {
 	lastTry  int64
 	nextTry  int64
 	result   string
-	rejected []int64 // OpenSubtitles file ids not to try again
+	rejected []string // RejectKeys of subtitles not to try again
 }
 
 type jobKey struct {
@@ -198,24 +198,24 @@ func (w *Worker) saveJob(ctx context.Context, j *job) error {
 	return err
 }
 
-func nonNil(l []int64) []int64 {
+func nonNil(l []string) []string {
 	if l == nil {
-		return []int64{}
+		return []string{}
 	}
 	return l
 }
 
-func (j *job) isRejected(id int64) bool {
+func (j *job) isRejected(key string) bool {
 	for _, r := range j.rejected {
-		if r == id {
+		if r == key {
 			return true
 		}
 	}
 	return false
 }
 
-func (j *job) reject(id int64) {
-	if !j.isRejected(id) {
-		j.rejected = append(j.rejected, id)
+func (j *job) reject(key string) {
+	if !j.isRejected(key) {
+		j.rejected = append(j.rejected, key)
 	}
 }

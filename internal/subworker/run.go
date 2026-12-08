@@ -342,7 +342,7 @@ func (w *Worker) fetch(ctx context.Context, r *runState, t target, lang string, 
 			if r.quotaOut {
 				return stop(opensubtitles.ErrQuota)
 			}
-			if seen[c.FileID] || j.isRejected(c.FileID) || candLang(c.Language) != lang {
+			if seen[c.FileID] || j.isRejected(osKey(c.FileID)) || candLang(c.Language) != lang {
 				continue
 			}
 			seen[c.FileID] = true
@@ -363,7 +363,7 @@ func (w *Worker) fetch(ctx context.Context, r *runState, t target, lang string, 
 					return stop(err)
 				}
 				w.log.Warn("subtitle download failed", "file", t.file.ID, "candidate", c.FileID, "err", err)
-				j.reject(c.FileID)
+				j.reject(osKey(c.FileID))
 				continue
 			}
 			w.noteQuota(ctx, q, true)
@@ -372,7 +372,7 @@ func (w *Worker) fetch(ctx context.Context, r *runState, t target, lang string, 
 			format := sniffFormat(text)
 			cues, err := parseCues(text, format)
 			if err != nil || len(cues) == 0 {
-				j.reject(c.FileID)
+				j.reject(osKey(c.FileID))
 				continue
 			}
 			rec := record{kind: "download", language: lang, osFileID: c.FileID, status: "unchecked"}
@@ -401,7 +401,7 @@ func (w *Worker) fetch(ctx context.Context, r *runState, t target, lang string, 
 				o := w.sync.sync(ref, cues)
 				switch {
 				case o.kind == noMatch:
-					j.reject(c.FileID)
+					j.reject(osKey(c.FileID))
 					continue
 				case o.kind == unchecked && o.reason != reasonReferenceSparse:
 					// Not judged (too few cues, an alignment error): kept as

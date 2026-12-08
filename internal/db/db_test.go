@@ -1611,3 +1611,101 @@ func TestMigrationV23EpisodeNumbers(t *testing.T) {
 		t.Fatal("episode 0 accepted")
 	}
 }
+
+// Version 24: provider-neutral subtitle columns and settings.
+func TestMigrateV24Subtitles(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "yomi.db")
+	old := openAt(t, path, 23)
+	for _, q := range []string{
+		`INSERT INTO libraries(id,kind,path) VALUES(1,'movies','/m')`,
+		`INSERT INTO items(id,kind,library_id,title) VALUES(7,'movie',1,'Alien')`,
+		`INSERT INTO files(id,item_id,path) VALUES(1,7,'/m/a.mkv')`,
+		`INSERT INTO subtitles(file_id,kind,path,opensubtitles_file_id) VALUES(1,'download','/m/a.nl.srt',42)`,
+		`INSERT INTO subtitles(file_id,kind,path) VALUES(1,'sidecar','/m/a.en.srt')`,
+		`INSERT INTO subtitle_jobs(file_id,language,rejected) VALUES(1,'nl','[7,8]')`,
+		`INSERT INTO subtitle_jobs(file_id,language,rejected) VALUES(1,'en','[]')`,
+		`INSERT INTO settings(key,value) VALUES('opensubtitles_api_key','k'),('opensubtitles_username','u'),('subtitle_quota_state','{"day":"x"}')`,
+	} {
+		if _, err := old.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	old.Close()
+	d, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	str := func(q string, args ...any) string {
+		t.Helper()
+		var s string
+		if err := d.QueryRow(q, args...).Scan(&s); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+		return s
+	}
+	if p, r := str(`SELECT provider FROM subtitles WHERE kind='download'`), str(`SELECT provider_ref FROM subtitles WHERE kind='download'`); p != "opensubtitles" || r != "42" {
+		t.Errorf("download = %q %q", p, r)
+	}
+	if p, r := str(`SELECT provider FROM subtitles WHERE kind='sidecar'`), str(`SELECT provider_ref FROM subtitles WHERE kind='sidecar'`); p != "" || r != "" {
+		t.Errorf("sidecar = %q %q", p, r)
+	}
+	if got := str(`SELECT rejected FROM subtitle_jobs WHERE language='nl'`); got != `["opensubtitles:7","opensubtitles:8"]` {
+		t.Errorf("rejected = %s", got)
+	}
+	if got := str(`SELECT rejected FROM subtitle_jobs WHERE language='en'`); got != `[]` {
+		t.Errorf("empty rejected = %s", got)
+	}
+	if got := str(`SELECT value FROM settings WHERE key='subtitle_providers'`); got != `[{"id":"opensubtitles","enabled":true}]` {
+		t.Errorf("providers = %s", got)
+	}
+	if got := str(`SELECT value FROM settings WHERE key='subtitle_quota.opensubtitles'`); got != `{"day":"x"}` {
+		t.Errorf("quota = %s", got)
+	}
+	var n int
+	if err := d.QueryRow(`SELECT count(*) FROM settings WHERE key IN ('opensubtitles_api_key','subtitle_quota_state','subtitle_login_needed')`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("leftover settings = %d, %v", n, err)
+	}
+	if _, err := d.Exec(`SELECT opensubtitles_file_id FROM subtitles`); err == nil {
+		t.Error("opensubtitles_file_id still there")
+	}
+}
+
+// The providers row and the login marker follow the stored key and user.
+func TestMigrateV24ProvidersRow(t *testing.T) {
+	for _, c := range []struct {
+		key, user string
+		enabled   bool
+		marker    bool
+	}{
+		{"k", "u", true, false},
+		{"k", "", false, true},
+		{"", "u", false, false},
+		{"", "", false, false},
+	} {
+		path := filepath.Join(t.TempDir(), "yomi.db")
+		old := openAt(t, path, 23)
+		if c.key != "" {
+			old.Exec(`INSERT INTO settings(key,value) VALUES('opensubtitles_api_key',?)`, c.key)
+		}
+		if c.user != "" {
+			old.Exec(`INSERT INTO settings(key,value) VALUES('opensubtitles_username',?)`, c.user)
+		}
+		old.Close()
+		d, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var v string
+		want := fmt.Sprintf(`[{"id":"opensubtitles","enabled":%t}]`, c.enabled)
+		if err := d.QueryRow(`SELECT value FROM settings WHERE key='subtitle_providers'`).Scan(&v); err != nil || v != want {
+			t.Errorf("%+v: providers = %q, %v", c, v, err)
+		}
+		var n int
+		d.QueryRow(`SELECT count(*) FROM settings WHERE key='subtitle_login_needed' AND value='1'`).Scan(&n)
+		if (n == 1) != c.marker {
+			t.Errorf("%+v: marker rows = %d", c, n)
+		}
+		d.Close()
+	}
+}

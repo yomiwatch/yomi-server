@@ -961,9 +961,9 @@ func TestReplacedVideoResetsItsSubtitleChecks(t *testing.T) {
 	mustExec(`UPDATE subtitles SET status = 'rejected', checked_mtime = ? WHERE language = 'de'`, mtime(sideDE))
 	mustExec(`INSERT INTO subtitles(file_id, kind, path, language, written_by_yomi, origin_id, status, checked_mtime, fingerprint)
 		VALUES(?, 'corrected', '/cfg/subtitles/1/nl.corrected.srt', 'nl', 1, ?, 'in_sync', 5, '1:2')`, fid, nl)
-	mustExec(`INSERT INTO subtitles(file_id, kind, path, language, written_by_yomi, opensubtitles_file_id, status, score, checked_mtime, fingerprint)
-		VALUES(?, 'download', '/cfg/subtitles/1/en.srt', 'en', 1, 7, 'in_sync', 0.9, 5, '3:4')`, fid)
-	mustExec(`INSERT INTO subtitle_jobs(file_id, language, next_try, rejected) VALUES(?, 'fr', 999, '[1]')`, fid)
+	mustExec(`INSERT INTO subtitles(file_id, kind, path, language, written_by_yomi, provider, provider_ref, status, score, checked_mtime, fingerprint)
+		VALUES(?, 'download', '/cfg/subtitles/1/en.srt', 'en', 1, 'opensubtitles', '7', 'in_sync', 0.9, 5, '3:4')`, fid)
+	mustExec(`INSERT INTO subtitle_jobs(file_id, language, next_try, rejected) VALUES(?, 'fr', 999, '["opensubtitles:1"]')`, fid)
 
 	// Unchanged video: nothing is reset.
 	e.scan(lib)
@@ -986,7 +986,7 @@ func TestReplacedVideoResetsItsSubtitleChecks(t *testing.T) {
 	if n := e.count(`SELECT COUNT(*) FROM subtitle_orphans WHERE path = '/cfg/subtitles/1/nl.corrected.srt' AND fingerprint = '1:2'`); n != 1 {
 		t.Error("corrected copy not handed to the orphan sweep")
 	}
-	if n := e.count(`SELECT COUNT(*) FROM subtitle_jobs WHERE next_try = 0 AND rejected = '[1]'`); n != 1 {
+	if n := e.count(`SELECT COUNT(*) FROM subtitle_jobs WHERE next_try = 0 AND rejected = '["opensubtitles:1"]'`); n != 1 {
 		t.Error("back-off not ended")
 	}
 	if n := e.count(`SELECT COUNT(*) FROM files WHERE id = ?`, fid); n != 1 {
