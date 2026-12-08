@@ -173,7 +173,14 @@ export interface Profile {
   maxAge: MaxAge | null;
   /** Episodes not watched yet show no image or description. */
   hideSpoilers: boolean;
+  /** ISO 639-1 code; "" = the original audio. */
+  audioLanguage: string;
+  subtitleMode: SubtitleMode;
+  /** ISO 639-1 code; "" when subtitleMode is "off". */
+  subtitleLanguage: string;
 }
+
+export type SubtitleMode = "off" | "always" | "foreign";
 
 /** GET /profiles/{id}/dependents: what deleting the profile deletes too. */
 export interface ProfileDependents {
