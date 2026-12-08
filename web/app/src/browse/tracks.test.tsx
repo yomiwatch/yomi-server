@@ -172,6 +172,8 @@ describe("audio & subtitles on the title page", () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(within(panel).getByRole("button", { name: /Dutch 5\.1/, pressed: true })).toBeTruthy();
     expect(within(panel).queryByText("Couldn't remember this choice")).toBeNull();
+    // The choice is stored for the title, so it can be cleared.
+    expect(within(panel).getByRole("button", { name: "Use profile default" })).toBeTruthy();
   });
 
   it("an earlier pick's reload does not undo a newer pick", async () => {

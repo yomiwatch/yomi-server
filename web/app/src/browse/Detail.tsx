@@ -514,6 +514,10 @@ function TracksButton(props: { itemId: number; detail?: Detail }): JSX.Element {
   // A pick shown at once, until the reloaded detail (or a failure) replaces it.
   const [picked, setPicked] = createSignal<{ audio: number | null; sub: number | null } | null>(null);
   const [failed, setFailed] = createSignal(false);
+  // Where the tracks come from after a saved change whose reload failed; null otherwise.
+  const [saved, setSaved] = createSignal<"title" | "profile" | null>(null);
+  // The detail's source, unless a pick is on its way or a saved change hasn't been reloaded.
+  const source = () => saved() ?? (picked() ? undefined : detail()?.tracks?.source);
   const id = createUniqueId();
   let button!: HTMLButtonElement;
 
@@ -555,11 +559,13 @@ function TracksButton(props: { itemId: number; detail?: Detail }): JSX.Element {
 
   /**
    * Runs a change on the server, then reloads the detail. A failed change says so and shows the
-   * server's choice again; a failed reload after a saved change keeps the pick (it was stored).
+   * server's choice again; a failed reload after a saved change keeps the pick (it was stored),
+   * and `next` says where the tracks now come from.
    */
-  async function store(change: () => Promise<void>) {
+  async function store(change: () => Promise<void>, next: "title" | "profile") {
     const my = ++latest;
     setFailed(false);
+    setSaved(null);
     try {
       await change();
     } catch (e) {
@@ -569,6 +575,7 @@ function TracksButton(props: { itemId: number; detail?: Detail }): JSX.Element {
       refocus();
       return;
     }
+    if (my === latest) setSaved(next);
     let d: Detail;
     try {
       d = await session.tv.item(props.itemId);
@@ -578,6 +585,7 @@ function TracksButton(props: { itemId: number; detail?: Detail }): JSX.Element {
     }
     if (my !== latest) return;
     setDetail(d);
+    setSaved(null);
     setPicked(null);
     refocus();
   }
@@ -593,12 +601,13 @@ function TracksButton(props: { itemId: number; detail?: Detail }): JSX.Element {
     if (!choice) {
       // An untagged subtitle can't be remembered: say so, and show the server's choice.
       ++latest;
+      setSaved(null);
       setPicked(null);
       setFailed(true);
       return;
     }
     setPicked({ audio, sub });
-    void store(() => session.tv.trackChoice(props.itemId, choice));
+    void store(() => session.tv.trackChoice(props.itemId, choice), "title");
   }
 
   return (
@@ -625,7 +634,7 @@ function TracksButton(props: { itemId: number; detail?: Detail }): JSX.Element {
             subtitleIndex={subtitleIndex()}
             onAudio={(a) => choose(a, subtitleIndex())}
             onSubtitle={(s) => choose(audioIndex(), s)}
-            onReset={d().tracks?.source === "title" && !picked() ? () => void store(() => session.tv.clearTrackChoice(props.itemId)) : undefined}
+            onReset={source() === "title" ? () => void store(() => session.tv.clearTrackChoice(props.itemId), "profile") : undefined}
             notice={failed() ? t("tracks.choiceNotSaved") : undefined}
             onClose={close}
           />
