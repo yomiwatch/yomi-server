@@ -21,7 +21,7 @@ Until you choose an address for the TVs in the admin screen, the server contacts
   <Category>MediaServer:Video</Category>
   <WebUI>http://[IP]:[PORT:8098]/admin/</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/yomiwatch/yomi-server/main/unraid/yomi.xml</TemplateURL>
-  <Icon>https://connect.yomi.watch/static/icon.png</Icon>
+  <Icon>https://yomi.watch/icon.png</Icon>
   <ExtraParams/>
   <PostArgs/>
   <CPUset/>

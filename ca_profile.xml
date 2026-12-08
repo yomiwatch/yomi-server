@@ -5,7 +5,7 @@
 
 This repository holds the Docker template for **Yomi Server** (`unraid/yomi.xml`). Documentation: [yomi.watch/docs](https://yomi.watch/docs). Questions and bugs: [GitHub issues](https://github.com/yomiwatch/yomi-server/issues) or [Discord](https://discord.gg/2hqnFdpBCF).
   </Profile>
-  <Icon>https://connect.yomi.watch/static/icon.png</Icon>
+  <Icon>https://yomi.watch/icon.png</Icon>
   <WebPage>https://yomi.watch</WebPage>
   <Discord>https://discord.gg/2hqnFdpBCF</Discord>
 </CommunityApplications>
