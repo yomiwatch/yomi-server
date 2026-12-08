@@ -47,10 +47,15 @@ func TestAnnouncementTXT(t *testing.T) {
 type fakeResponder struct {
 	calls []string
 	err   error
+	// failName, when set, makes Announce fail for that name only.
+	failName string
 }
 
 func (f *fakeResponder) Announce(a announcement) error {
 	f.calls = append(f.calls, "Announce("+a.Name+")")
+	if f.failName != "" && a.Name == f.failName {
+		return errors.New("failed")
+	}
 	return f.err
 }
 
@@ -121,5 +126,18 @@ func TestWatchAnnouncementLogsFailureOnce(t *testing.T) {
 		if c != "Announce(Thuis)" {
 			t.Errorf("unexpected call %s", c)
 		}
+	}
+}
+
+func TestWatchAnnouncementRetriesOldValueAfterFailedSwitch(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	a := &announcement{Name: "A", URL: "https://a.yomi.direct:1", Port: 1}
+	b := &announcement{Name: "B", URL: "https://a.yomi.direct:1", Port: 1}
+	r := &fakeResponder{failName: "B"}
+	watchAnnouncement(ctx, slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)), steppedWant(cancel, []*announcement{a, b, a}, 0), r, time.Millisecond)
+	want := []string{"Announce(A)", "Announce(B)", "Announce(A)", "Withdraw()"}
+	if !reflect.DeepEqual(r.calls, want) {
+		t.Errorf("calls = %v, want %v", r.calls, want)
 	}
 }

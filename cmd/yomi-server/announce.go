@@ -52,6 +52,14 @@ func watchAnnouncement(ctx context.Context, log *slog.Logger, want func() (annou
 	var applied *announcement
 	failed := false
 	for {
+		if ctx.Err() != nil {
+			// Checked here, not only in the select: a tick that is ready
+			// together with ctx.Done may win the select.
+			if applied != nil {
+				r.Withdraw()
+			}
+			return
+		}
 		if a, ok := want(); !ok {
 			if applied != nil {
 				r.Withdraw()
@@ -64,6 +72,9 @@ func watchAnnouncement(ctx context.Context, log *slog.Logger, want func() (annou
 					log.Warn("could not announce this server on the local network", "err", err)
 				}
 				failed = true
+				// What was announced before may be gone; try again with
+				// whatever is wanted on the next tick.
+				applied = nil
 			} else {
 				applied = &a
 				failed = false
@@ -71,10 +82,6 @@ func watchAnnouncement(ctx context.Context, log *slog.Logger, want func() (annou
 		}
 		select {
 		case <-ctx.Done():
-			if applied != nil {
-				r.Withdraw()
-			}
-			return
 		case <-t.C:
 		}
 	}
