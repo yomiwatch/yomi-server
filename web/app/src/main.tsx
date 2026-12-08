@@ -19,6 +19,7 @@ import { createWebApi } from "./api/web";
 import { webCapsEnv } from "./player/caps";
 import { listenForInstallPrompt } from "./pwa/install";
 import { registerServiceWorker } from "./pwa/register";
+import { forgetLocalTracks } from "./state/localTracks";
 import { createWebSession } from "./state/session";
 import { askPassword } from "./ui/PasswordPrompt";
 
@@ -34,6 +35,7 @@ const session = createWebSession({
   detectCaps: () => detectCapabilities(webCapsEnv()),
   // Not in dev: there is no Connect to pass through.
 });
+forgetLocalTracks();
 listenForInstallPrompt();
 registerServiceWorker();
 void session.start();

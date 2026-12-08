@@ -502,3 +502,18 @@
     background: rgba(255, 255, 255, 0.08);
   }
 }
+
+/* "Couldn't remember this choice": a short line at the top, over the picture. */
+.pl-notice {
+  position: absolute;
+  top: 72px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 32px);
+  padding: 8px 16px;
+  border-radius: 8px;
+  background: rgb(0 0 0 / 0.75);
+  font-size: 15px;
+  pointer-events: none;
+  z-index: 3;
+}

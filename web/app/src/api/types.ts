@@ -52,7 +52,15 @@ export interface ManagedProfile extends Profile {
   maxAge: number | null;
   /** Episodes this profile has not watched show no image or description (default on). */
   hideSpoilers: boolean;
+  /** Default audio: "" = Original (the file's default track), else an ISO 639-1 code. */
+  audioLanguage: string;
+  /** When subtitles show by default: never, always, or only when the audio is in another language. */
+  subtitleMode: SubtitleMode;
+  /** ISO 639-1 code; "" when subtitleMode is "off". */
+  subtitleLanguage: string;
 }
+
+export type SubtitleMode = "off" | "always" | "foreign";
 
 export interface ManagedUser {
   id: number;
@@ -95,6 +103,9 @@ export interface ProfileBody {
   color?: string;
   maxAge?: number | null;
   hideSpoilers?: boolean;
+  audioLanguage?: string;
+  subtitleMode?: SubtitleMode;
+  subtitleLanguage?: string;
 }
 
 export interface NewProfileBody extends ProfileBody {
