@@ -17,6 +17,8 @@ services:
     image: ghcr.io/yomiwatch/yomi-server:latest
     # Host network: the server must see its own LAN address to hand it to the
     # TVs. In a bridge network it only sees 172.x; then set YOMI_ADVERTISE_IP.
+    # The Yomi app on a phone also finds the server over Bonjour (multicast DNS),
+    # which does not cross a bridge network: use host networking for that.
     network_mode: host
     restart: unless-stopped
     environment:
