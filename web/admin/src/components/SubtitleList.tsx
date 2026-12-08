@@ -2,11 +2,15 @@
 // file, downloaded, corrected) and the status next to it (synced, +2.4 s /
 // not checked / rejected / why a search found nothing). A downloaded or
 // corrected subtitle has a "Try another" button while subtitles are on.
-import { For, Show } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
 import type { TitleFile } from "../api/types";
 import { t } from "../i18n";
 import type { SubtitleActions } from "../subtitleActions";
 import { subtitleRows } from "../subtitleFormat";
+import Button from "./Button";
+
+/** More rows than this are folded behind a "Show all" button. */
+const FOLDED_ROWS = 3;
 
 export interface SubtitleListProps {
   file: TitleFile;
@@ -22,10 +26,13 @@ export interface SubtitleListProps {
 
 export default function SubtitleList(props: SubtitleListProps) {
   const rows = () => subtitleRows(props.file, props.wanted, props.embedded);
+  const [expanded, setExpanded] = createSignal(false);
+  const folds = () => rows().length > FOLDED_ROWS;
+  const visible = () => (folds() && !expanded() ? rows().slice(0, FOLDED_ROWS) : rows());
   return (
     <Show when={rows().length > 0} fallback={!props.quiet && <p class="title-tracks-none">{t("title.none")}</p>}>
       <ul class="title-tracks title-subs">
-        <For each={rows()}>
+        <For each={visible()}>
           {(r) => (
             <li class="title-sub" data-tone={r.tone}>
               <span class="title-track-name">
@@ -58,6 +65,11 @@ export default function SubtitleList(props: SubtitleListProps) {
           )}
         </For>
       </ul>
+      <Show when={folds()}>
+        <Button variant="ghost" size="sm" class="title-subs-toggle" aria-expanded={expanded()} onClick={() => setExpanded(!expanded())}>
+          {expanded() ? t("sub.showFewer") : t("sub.showAll", { n: rows().length })}
+        </Button>
+      </Show>
     </Show>
   );
 }
