@@ -172,6 +172,17 @@ describe("MediaGrid", () => {
     expect(window.location.pathname).toBe("/admin/movies");
   });
 
+  it("shows the current poster in Edit title until a result is picked", async () => {
+    routes[first] = () => [200, { items: [item(7, { poster: "/api/v1/images/p7" })], total: 1, counts }];
+    routes["GET /tmdb/search?kind=movie&q=Film%207&year=2007&item=7"] = () => [200, []];
+    start();
+    await screen.findByRole("link", { name: /Film 7/ });
+    await userEvent.click(screen.getByRole("button", { name: "Options for Film 7" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Edit title" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.querySelector(".title-head .poster img")?.getAttribute("src")).toBe("/api/v1/images/p7?w=120");
+  });
+
   it("pre-fills the TMDB search of an unrecognized item with its suggestion", async () => {
     routes[first] = () => [
       200,

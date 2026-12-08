@@ -50,7 +50,8 @@ function ratingText(age: number): string {
 }
 
 export interface EditTitleDialogProps {
-  item: Item | UnmatchedItem;
+  /** poster: the title's current poster URL ("" or absent when none), shown until a result is picked. */
+  item: (Item | UnmatchedItem) & { poster?: string };
   onClose(): void;
   /**
    * Something was saved (also when a later part of Save failed): refresh the
@@ -97,6 +98,13 @@ export default function EditTitleDialog(props: EditTitleDialogProps) {
   const [tmdbId, setTmdbId] = createSignal(item.tmdbId);
   const initialRating = item.rating === null ? "" : String(item.rating);
   const [rating, setRating] = createSignal(initialRating);
+
+  /** The picked result's poster; before a pick, the title's current one. */
+  const posterUrl = () => {
+    const p = picked();
+    if (p) return p.posterUrl ?? undefined;
+    return item.poster ? `${item.poster}?w=120` : undefined;
+  };
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   // Only the answer to the latest search counts.
@@ -270,7 +278,7 @@ export default function EditTitleDialog(props: EditTitleDialogProps) {
     >
       <div class="title-head">
         <div class="poster" aria-hidden="true">
-          <Show when={picked()?.posterUrl} fallback={<Icon name={item.kind === "series" ? "series" : "film"} size={28} strokeWidth={1.8} />}>
+          <Show when={posterUrl()} fallback={<Icon name={item.kind === "series" ? "series" : "film"} size={28} strokeWidth={1.8} />}>
             {(url) => <img src={url()} alt="" />}
           </Show>
         </div>
