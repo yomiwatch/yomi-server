@@ -93,6 +93,8 @@ export const apiCodes: string[] = [
   "library_scanning",
   "scan_unavailable",
   "scan_not_running",
+  "scan_busy",
+  "title_scan_failed",
   "invalid_tmdb_id",
   "tmdb_unavailable",
   "tmdb_no_key",

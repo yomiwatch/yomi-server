@@ -37,7 +37,7 @@ function item(id: number, over: Partial<BrowseItem> = {}): BrowseItem {
 function show(kind: "movie" | "series", items: BrowseItem[], onEdit = vi.fn(), onScan = vi.fn(), languages: string[] = []) {
   vi.stubGlobal("fetch", async () => new Response("{}", { status: 404, headers: { "Content-Type": "application/json" } }));
   render(() => (
-    <MemoryRouter root={() => <MediaTable kind={kind} items={items} languages={languages} onEdit={onEdit} onScan={onScan} />}>
+    <MemoryRouter root={() => <MediaTable kind={kind} items={items} languages={languages} onEdit={onEdit} onScanTitle={vi.fn()} onScan={onScan} />}>
       <Route path="/" component={() => null} />
     </MemoryRouter>
   ));

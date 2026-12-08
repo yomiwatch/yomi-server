@@ -9,7 +9,7 @@ import type { Library, TitleDetail, TitleSeason } from "../api/types";
 import EpisodeList from "../components/EpisodeList";
 import ErrorText from "../components/ErrorText";
 import LoadError from "../components/LoadError";
-import { createScanAction } from "../components/MediaGrid";
+import { createScanAction, createTitleScanAction } from "../components/MediaGrid";
 import { titleMenuItems } from "../components/mediaView";
 import PageLoading from "../components/PageLoading";
 import TitleFiles from "../components/TitleFiles";
@@ -171,6 +171,10 @@ export default function Title() {
   );
 
   const scan = createScanAction(libraries, setNotice);
+  const titleScan = createTitleScanAction(setNotice, (_item, r) => {
+    if (r.gone) navigate(item()?.kind === "series" ? "/series" : "/movies", { replace: true });
+    else setReload((n) => n + 1);
+  });
   const subs = createSubtitleActions(
     () => setNotice(t("sub.searching")),
     (stillBusy) => {
@@ -200,7 +204,7 @@ export default function Title() {
   return (
     <AppPage nav={nav()}>
       <Show when={notice()}>{(n) => <p class="media-notice" role="status">{n()}</p>}</Show>
-      <ErrorText>{scan.error() ? errorText(scan.error()!) : undefined}</ErrorText>
+      <ErrorText>{scan.error() ? errorText(scan.error()!) : titleScan.error() ? errorText(titleScan.error()!) : undefined}</ErrorText>
       <ErrorText>{subs.error() ? errorText(subs.error()!) : undefined}</ErrorText>
       <Show when={notFound()}>
         <p class="media-empty">{t("title.notFound")}</p>
@@ -219,7 +223,7 @@ export default function Title() {
               onEdit={() => setEditing(d())}
               onSearchSubtitles={subs.actions() ? () => subs.actions()!.search(d().id) : undefined}
               subtitlesBusy={subs.busy()}
-              menu={titleMenuItems({ onScan: () => void scan.run(d()) })}
+              menu={titleMenuItems({ onScanTitle: () => void titleScan.run(d()), onScan: () => void scan.run(d()) })}
             />
             <Show when={d().kind === "movie"}>
               <div class="title-body">

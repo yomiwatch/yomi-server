@@ -6,7 +6,7 @@ import type { BrowseItem, Library } from "../api/types";
 import { forgetServerInfo } from "../auth";
 import { setLang } from "../i18n";
 import { forgetQueries } from "../queries";
-import { browsePath } from "./MediaGrid";
+import { browsePath, titleScanText } from "./MediaGrid";
 
 type Reply = [number, unknown?];
 
@@ -170,6 +170,17 @@ describe("MediaGrid", () => {
     await userEvent.click(screen.getByRole("menuitem", { name: "Edit title" }));
     expect(await screen.findByRole("dialog")).toBeTruthy();
     expect(window.location.pathname).toBe("/admin/movies");
+  });
+
+  it("scans one title from the options menu and patches it into the list", async () => {
+    routes["POST /items/7/scan"] = () => [200, { added: 0, updated: 0, removed: 0, problems: 0, gone: false }];
+    routes["GET /items/7"] = () => [200, { ...item(7, { title: "Film 7 (rescanned)" }), files: [], seasons: [] }];
+    start();
+    await screen.findByRole("link", { name: /Film 7/ });
+    await userEvent.click(screen.getByRole("button", { name: "Options for Film 7" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Scan title" }));
+    expect((await screen.findByRole("status")).textContent).toBe("Film 7 scanned: nothing changed");
+    expect(await screen.findByRole("link", { name: /Film 7 \(rescanned\)/ })).toBeTruthy();
   });
 
   it("shows the current poster in Edit title until a result is picked", async () => {
@@ -423,4 +434,12 @@ describe("MediaGrid infinite scroll", () => {
     expect(calls.filter((c) => c.includes("offset=")).length).toBe(3);
     expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
   }, 30_000);
+});
+
+describe("titleScanText", () => {
+  it("lists what changed, or says nothing did or the title is gone", () => {
+    expect(titleScanText("Dune", { added: 1, updated: 0, removed: 2, problems: 1, gone: false })).toBe("Dune scanned: 1 new, 2 removed, 1 with a problem");
+    expect(titleScanText("Dune", { added: 0, updated: 0, removed: 0, problems: 0, gone: false })).toBe("Dune scanned: nothing changed");
+    expect(titleScanText("Dune", { added: 0, updated: 0, removed: 1, problems: 0, gone: true })).toBe("Dune was removed: its files are gone");
+  });
 });

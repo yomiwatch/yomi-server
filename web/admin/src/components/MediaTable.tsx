@@ -151,7 +151,7 @@ export default function MediaTable(props: MediaViewProps) {
                     label={t("media.options", { title: item.title })}
                     icon="more"
                     ariaLabel={t("media.options", { title: item.title })}
-                    items={titleMenuItems({ onEdit: () => props.onEdit(item), onScan: () => props.onScan(item) })}
+                    items={titleMenuItems({ onEdit: () => props.onEdit(item), onScanTitle: () => props.onScanTitle(item), onScan: () => props.onScan(item) })}
                   />
                 </td>
               </tr>

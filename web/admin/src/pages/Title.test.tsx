@@ -274,11 +274,11 @@ describe("Title", () => {
     expect(await screen.findByText("No episodes yet.")).toBeTruthy();
   });
 
-  it("offers only Scan library in the detail menu", async () => {
+  it("offers Scan title and Scan library in the detail menu", async () => {
     start();
     await screen.findByRole("heading", { level: 1, name: "Dune" });
     await userEvent.click(screen.getByRole("button", { name: "Options for Dune" }));
-    expect(screen.getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Scan library"]);
+    expect(screen.getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Scan title", "Scan library"]);
   });
 
   it("shows a rating of 0 in the details like the hero, not as 0 years", async () => {
@@ -340,5 +340,35 @@ describe("Title", () => {
     await userEvent.click(screen.getByRole("button", { name: "Options for Dune" }));
     await userEvent.click(screen.getByRole("menuitem", { name: "Scan library" }));
     await waitFor(() => expect(calls).toContain("POST /libraries/3/scan"));
+  });
+
+  it("scans the title from the header menu, says what changed and reloads it", async () => {
+    routes["POST /items/7/scan"] = () => [200, { added: 1, updated: 2, removed: 0, problems: 0, gone: false }];
+    start();
+    await screen.findByRole("heading", { level: 1, name: "Dune" });
+    const reads = () => calls.filter((c) => c === "GET /items/7").length;
+    const before = reads();
+    await userEvent.click(screen.getByRole("button", { name: "Options for Dune" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Scan title" }));
+    expect((await screen.findByRole("status")).textContent).toBe("Dune scanned: 1 new, 2 updated");
+    await waitFor(() => expect(reads()).toBe(before + 1));
+  });
+
+  it("leaves the page when a title scan removed the title", async () => {
+    routes["POST /items/7/scan"] = () => [200, { added: 0, updated: 0, removed: 1, problems: 0, gone: true }];
+    start();
+    await screen.findByRole("heading", { level: 1, name: "Dune" });
+    await userEvent.click(screen.getByRole("button", { name: "Options for Dune" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Scan title" }));
+    await waitFor(() => expect(window.location.pathname).toBe("/admin/movies"));
+  });
+
+  it("shows why a title scan could not run", async () => {
+    routes["POST /items/7/scan"] = () => [409, { error: "busy", code: "scan_busy" }];
+    start();
+    await screen.findByRole("heading", { level: 1, name: "Dune" });
+    await userEvent.click(screen.getByRole("button", { name: "Options for Dune" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Scan title" }));
+    expect(await screen.findByText("Another library is being scanned. Try again when it's done.")).toBeTruthy();
   });
 });

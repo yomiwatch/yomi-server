@@ -43,6 +43,45 @@ export function browsePath(kind: ItemKind, q: string, sort: Sort, offset: number
   return path;
 }
 
+/** POST /items/{id}/scan */
+export interface TitleScanResult {
+  added: number;
+  updated: number;
+  removed: number;
+  problems: number;
+  /** The title had no files left and was removed. */
+  gone: boolean;
+}
+
+/** "Dune scanned: 1 new, 2 updated", "Dune scanned: nothing changed" or "Dune was removed: …". */
+export function titleScanText(title: string, r: TitleScanResult): string {
+  if (r.gone) return t("media.titleScanGone", { title });
+  const parts: string[] = [];
+  if (r.added > 0) parts.push(t("media.titleScanAdded", { n: r.added }));
+  if (r.updated > 0) parts.push(t("media.titleScanUpdated", { n: r.updated }));
+  if (r.removed > 0) parts.push(t("media.titleScanRemoved", { n: r.removed }));
+  if (r.problems > 0) parts.push(t("media.titleScanProblems", { n: r.problems }));
+  return t("media.titleScanned", { title, changes: parts.length > 0 ? parts.join(", ") : t("media.titleScanNoChanges") });
+}
+
+/**
+ * Scans the folders of one title: says so with onNotice while it runs, then
+ * calls onDone with the result. Shared by the grid and the detail page.
+ */
+export function createTitleScanAction(onNotice: (message: string | undefined) => void, onDone: (item: { id: number }, r: TitleScanResult) => void) {
+  return createAction(async (item: { id: number; title: string }) => {
+    onNotice(t("media.titleScanning", { title: item.title }));
+    try {
+      const r = await api<TitleScanResult>("POST", `/items/${item.id}/scan`);
+      onNotice(titleScanText(item.title, r));
+      onDone(item, r);
+    } catch (e) {
+      onNotice(undefined);
+      throw e;
+    }
+  });
+}
+
 registerPrefetch("/movies", ["/libraries", browsePath("movie", "", "recent", 0, pageSize)]);
 registerPrefetch("/series", ["/libraries", browsePath("series", "", "recent", 0, pageSize)]);
 
@@ -207,6 +246,10 @@ export default function MediaGrid(props: MediaGridProps) {
   });
 
   const scan = createScanAction(libraries, setNotice);
+  const titleScan = createTitleScanAction(setNotice, (item, r) => {
+    if (r.gone) setReload((n) => n + 1);
+    else void refreshItem(item.id);
+  });
 
   // Re-reads an edited item and patches it into the loaded pages, keeping the list and its scroll.
   // A movie that became a version of another one (survivor) leaves the list; the survivor is re-read.
@@ -318,7 +361,7 @@ export default function MediaGrid(props: MediaGridProps) {
         )}
       </Show>
       <Show when={notice()}>{(n) => <p class="media-notice" role="status">{n()}</p>}</Show>
-      <ErrorText>{scan.error() ? errorText(scan.error()!) : undefined}</ErrorText>
+      <ErrorText>{scan.error() ? errorText(scan.error()!) : titleScan.error() ? errorText(titleScan.error()!) : undefined}</ErrorText>
       <LoadError error={error()} onRetry={() => setReload((n) => n + 1)} />
       <Show when={error() === undefined}>
         <Show when={page()} fallback={<PageLoading />}>
@@ -343,6 +386,7 @@ export default function MediaGrid(props: MediaGridProps) {
               languages={page()?.subtitleLanguages ?? []}
               busy={loadingFirst()}
               onEdit={setEditing}
+              onScanTitle={(item: BrowseItem) => void titleScan.run(item)}
               onScan={(item: BrowseItem) => void scan.run(item)}
             />
           </Show>
