@@ -9,6 +9,7 @@ import { createEffect, createSignal, onCleanup, Show, type Accessor, type JSX } 
 import { t } from "../i18n";
 import Icon from "./Icon";
 import Mark from "./Mark";
+import type { SettingsSection } from "../settingsForm";
 import { focusables, trapTab } from "./focus";
 import Nav, { type NavKey } from "./Nav";
 import { usePage } from "./page";
@@ -29,6 +30,8 @@ function createMediaQuery(query: string): Accessor<boolean> {
 
 export interface LayoutProps {
   current: NavKey;
+  /** The settings page shown (sub-link in the navigation). */
+  currentSection?: SettingsSection;
   user: string;
   serverName: string;
   version: string;
@@ -116,6 +119,7 @@ export default function Layout(props: LayoutProps) {
         id="main-nav"
         hidden={phone() && !menuOpen()}
         current={props.current}
+        currentSection={props.currentSection}
         user={props.user}
         serverName={props.serverName}
         version={props.version}

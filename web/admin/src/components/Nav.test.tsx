@@ -2,6 +2,8 @@ import { cleanup, fireEvent, render, screen, within } from "@solidjs/testing-lib
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
 import Layout from "./Layout";
+import Nav from "./Nav";
+import { settingsSections } from "../settingsForm";
 
 afterEach(cleanup);
 
@@ -47,5 +49,24 @@ describe("Layout and Nav", () => {
     } finally {
       setLang("en");
     }
+  });
+});
+
+describe("Nav settings submenu", () => {
+  const props = { user: "jesse", serverName: "Home", version: "1", onSignOut: () => {} };
+
+  it("lists the settings pages under Settings and marks the current one", () => {
+    render(() => <Nav current="settings" currentSection="subtitles" {...props} />);
+    const nav = screen.getByRole("navigation", { name: "Administration" });
+    const sub = nav.querySelector(".nav-sublist")!;
+    const links = within(sub as HTMLElement).getAllByRole("link");
+    expect(links.map((a) => a.getAttribute("href"))).toEqual(settingsSections.map((s) => `/admin/settings/${s}`));
+    expect(links.map((a) => a.textContent)).toEqual(["General", "Metadata", "Subtitles", "Transcoding", "Network"]);
+    expect(links.map((a) => a.getAttribute("aria-current"))).toEqual([null, null, "page", null, null]);
+  });
+
+  it("shows no sub-links on other sections", () => {
+    render(() => <Nav current="movies" {...props} />);
+    expect(document.querySelector(".nav-sublist")).toBeNull();
   });
 });

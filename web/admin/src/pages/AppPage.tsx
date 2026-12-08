@@ -6,6 +6,7 @@ import { auth, loadServerInfo, serverInfo, signOut } from "../auth";
 import { latestStatus } from "../status";
 import Layout from "../components/Layout";
 import type { NavKey } from "../components/Nav";
+import type { SettingsSection } from "../settingsForm";
 
 /** The signed-in username ("" when not signed in). */
 export function currentUsername(): string {
@@ -21,6 +22,8 @@ export function currentUserId(): number | undefined {
 
 export interface AppPageProps {
   nav: NavKey;
+  /** The settings page shown (sub-link in the navigation). */
+  section?: SettingsSection;
   children?: JSX.Element;
 }
 
@@ -32,6 +35,7 @@ export default function AppPage(props: AppPageProps) {
   return (
     <Layout
       current={props.nav}
+      currentSection={props.section}
       user={currentUsername()}
       serverName={serverInfo().serverName}
       version={serverInfo().version}

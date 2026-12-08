@@ -95,6 +95,20 @@
   font-weight: 500;
 }
 
+.nav-sublist {
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 0 0 0 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nav-sublink {
+  padding: 7px 12px;
+  font-size: 14px;
+}
+
 .nav-link .icon {
   color: var(--muted);
 }

@@ -4,6 +4,7 @@
 // the sections client-side; My account is a full page load.
 import { For, Show } from "solid-js";
 import { t } from "../i18n";
+import { settingsSections, type SettingsSection } from "../settingsForm";
 import Icon, { type IconName } from "./Icon";
 import { webAccount } from "../webApp";
 import logoUrl from "../brand/yomi-logo.svg";
@@ -46,6 +47,8 @@ export function Brand() {
 export interface NavProps {
   /** The section shown now (aria-current). */
   current: NavKey;
+  /** The settings page shown now, under Settings (aria-current on its sub-link). */
+  currentSection?: SettingsSection;
   /** Signed-in username. */
   user: string;
   serverName: string;
@@ -74,6 +77,24 @@ export default function Nav(props: NavProps) {
                 <Icon name={item.icon} />
                 {t(`nav.${item.key}`)}
               </a>
+              <Show when={item.key === "settings" && props.current === "settings"}>
+                <ul class="nav-sublist">
+                  <For each={settingsSections}>
+                    {(section) => (
+                      <li>
+                        <a
+                          class="nav-link nav-sublink"
+                          href={`/admin/settings/${section}`}
+                          aria-current={props.currentSection === section ? "page" : undefined}
+                          onClick={() => props.onNavigate?.()}
+                        >
+                          {t(`nav.settings.${section}`)}
+                        </a>
+                      </li>
+                    )}
+                  </For>
+                </ul>
+              </Show>
             </li>
           )}
         </For>
