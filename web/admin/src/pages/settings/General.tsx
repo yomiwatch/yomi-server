@@ -95,8 +95,7 @@ export default function General() {
   return (
     <SettingsPage section="general" form={form} focus={focus} barError={errors.bar()}>
       {() => (
-        <section class="card" aria-labelledby="settings-general">
-          <h2 id="settings-general">{t("settings.general")}</h2>
+        <section class="card" aria-labelledby="settings-page-title">
           <Field
             label={t("settings.serverName")}
             hint={t("settings.serverNameHint")}

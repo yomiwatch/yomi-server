@@ -128,12 +128,17 @@ export function eventText(e: Event, ctx: EventContext): EventText {
       return { text: t("events.invitationCreated", { label: str(d.label), household: str(d.household) }) };
     case "subtitles_run":
       return { text: subtitlesRunText(d) };
+    case "subtitles_login_needed":
+      return { text: t("events.subtitlesLoginNeeded"), action: { label: t("subprovider.setUp"), href: "/settings/subtitles" } };
     default:
       return { text: t("events.unknown", { kind: e.kind }) };
   }
 }
 
-/** "Subtitles: 14 found, 3 not found, quota reached". */
+/** Display names of the subtitle providers an event names by id. */
+const providerNames: Record<string, string> = { opensubtitles: "OpenSubtitles.com" };
+
+/** "Subtitles: 14 found, 3 not found, OpenSubtitles.com: login refused, quota reached". */
 function subtitlesRunText(d: Record<string, unknown>): string {
   const found = num(d.found);
   const notFound = num(d.notFound);
@@ -141,6 +146,16 @@ function subtitlesRunText(d: Record<string, unknown>): string {
   const parts: string[] = [];
   if (found + notFound > 0) parts.push(t("events.subtitlesFound", { found, notFound }));
   if (checked > 0) parts.push(t("events.subtitlesChecked", { count: checked }));
+  for (const skip of Array.isArray(d.skipped) ? (d.skipped as Record<string, unknown>[]) : []) {
+    const id = str(skip?.provider);
+    const reason = str(skip?.reason);
+    parts.push(
+      t("events.subtitlesSkippedAs", {
+        provider: providerNames[id] ?? id,
+        reason: hasKey(`events.subtitlesSkipped.${reason}`) ? t(`events.subtitlesSkipped.${reason}`) : t("events.subtitlesSkipped"),
+      }),
+    );
+  }
   const stopped = str(d.stopped);
   if (stopped) {
     parts.push(hasKey(`events.subtitlesStopped.${stopped}`) ? t(`events.subtitlesStopped.${stopped}`) : t("events.subtitlesStopped"));

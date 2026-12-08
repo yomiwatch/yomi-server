@@ -94,9 +94,30 @@ describe("eventText", () => {
       "Subtitles: 1 existing subtitle checked",
     );
     expect(eventText(ev("subtitles_run", { found: 0, notFound: 0, checked: 0, stopped: "unavailable" }), ctx).text).toBe(
-      "Subtitles: OpenSubtitles could not be reached",
+      "Subtitles: no subtitle source could be reached",
     );
     expect(eventText(ev("subtitles_run", { stopped: "something_new" }), ctx).text).toBe("Subtitles: stopped early");
+  });
+
+  it("subtitles_run names the providers it skipped", () => {
+    const text = eventText(
+      ev("subtitles_run", { found: 2, notFound: 0, checked: 0, skipped: [{ provider: "opensubtitles", reason: "unauthorized" }] }),
+      ctx,
+    ).text;
+    expect(text).toContain("OpenSubtitles.com: login refused");
+    expect(text).toBe("Subtitles: 2 found, 0 not found, OpenSubtitles.com: login refused");
+    expect(eventText(ev("subtitles_run", { skipped: [{ provider: "other", reason: "new" }] }), ctx).text).toBe("Subtitles: other: skipped");
+    expect(eventText(ev("subtitles_run", { stopped: "unauthorized" }), ctx).text).toBe("Subtitles: every subtitle source refused the login");
+  });
+
+  it("subtitles_login_needed points to the subtitle settings", () => {
+    const r = eventText(ev("subtitles_login_needed", {}), ctx);
+    expect(r.text).toBe("OpenSubtitles now needs your account: add your user name and password under Settings → Subtitles.");
+    expect(r.action).toEqual({ label: "Set up", href: "/settings/subtitles" });
+    setLang("nl");
+    expect(eventText(ev("subtitles_login_needed", {}), ctx).text).toBe(
+      "OpenSubtitles heeft nu je account nodig: vul je gebruikersnaam en wachtwoord in onder Instellingen → Ondertitels.",
+    );
   });
 
   it("an unknown kind still says something", () => {

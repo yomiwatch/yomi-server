@@ -27,7 +27,7 @@ import Switch from "../components/Switch";
 import { createAction } from "../forms";
 import { errorText, t } from "../i18n";
 import { countryName, currentRatingSystem, limitAges, ratingLabel } from "../ratings";
-import { languageName, subtitleLanguageChoices } from "../pages/SubtitleSettings";
+import { languageName, subtitleLanguageChoices } from "../pages/settings/Subtitles";
 import PinDialog, { checkPin, PinFields } from "./PinDialog";
 
 /** The age limits offered while the rating system is unknown. */

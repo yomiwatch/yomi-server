@@ -128,7 +128,9 @@ export const apiCodes: string[] = [
   "hardware_test_timeout",
   "invalid_subtitle_languages",
   "invalid_subtitle_times",
-  "invalid_opensubtitles_credentials",
+  "unknown_provider",
+  "provider_unavailable",
+  "invalid_provider_field",
   "subtitles_off",
   "subtitles_failed",
 ];

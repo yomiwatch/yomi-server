@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Settings } from "./api/types";
 import SaveBar from "./components/SaveBar";
 import { forgetSettings } from "./settings";
-import type { SettingsForm } from "./settingsForm";
+import type { ExtraInput, SettingsForm } from "./settingsForm";
 import { createSettingsForm, savedNoticeMs } from "./settingsForm";
 
 const server = { serverName: "Home" } as Settings;
@@ -37,9 +37,10 @@ afterEach(() => {
 interface PageOpts {
   invalid?: boolean;
   block?: boolean;
+  extra?: ExtraInput;
 }
 
-function page({ invalid = false, block = false }: PageOpts = {}) {
+function page({ invalid = false, block = false, extra }: PageOpts = {}) {
   const hooks = { onInvalid: vi.fn(), onError: vi.fn() };
   let form!: SettingsForm<{ serverName?: string }>;
   const [name, setName] = createSignal("");
@@ -49,6 +50,7 @@ function page({ invalid = false, block = false }: PageOpts = {}) {
       fill,
       ...hooks,
       check: () => !block,
+      extra,
       changes: (s) => (invalid ? undefined : name() !== s.serverName ? { serverName: name() } : {}),
     });
     return (
@@ -142,6 +144,44 @@ describe("createSettingsForm", () => {
     fireEvent.click(screen.getByRole("button", { name: "reset" }));
     expect(input().value).toBe("Home");
     expect(fill).toHaveBeenLastCalledWith(server);
+  });
+
+  it("saves extra input with the same Save, after the settings, and not after a failure", async () => {
+    const [other, setOther] = createSignal(false);
+    const order: string[] = [];
+    const extra = {
+      dirty: other,
+      save: vi.fn(async () => {
+        order.push(`extra ${puts.length}`);
+        setOther(false);
+      }),
+      discard: vi.fn(() => setOther(false)),
+    };
+    page({ extra });
+    await waitFor(() => expect(input().value).toBe("Home"));
+    setOther(true);
+    expect(await screen.findByText("You have unsaved changes")).toBeTruthy();
+    // Only the extra input changed: no PUT /settings.
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Settings saved.")).toBeTruthy();
+    expect(puts).toEqual([]);
+    expect(order).toEqual(["extra 0"]);
+    // Both: the settings first.
+    setOther(true);
+    fireEvent.input(input(), { target: { value: "Den" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(order).toEqual(["extra 0", "extra 1"]));
+    // A failed PUT /settings: the extra input is not sent.
+    putStatus = 400;
+    setOther(true);
+    fireEvent.input(input(), { target: { value: "Villa" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(puts).toHaveLength(2));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save" }).getAttribute("aria-busy")).toBeNull());
+    expect(extra.save).toHaveBeenCalledTimes(2);
+    // Discard puts the extra input back too.
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+    expect(extra.discard).toHaveBeenCalledTimes(1);
   });
 
   it("fill takes settings the page saved by itself as the saved ones", async () => {

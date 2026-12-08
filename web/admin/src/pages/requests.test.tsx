@@ -40,6 +40,8 @@ const answers: Record<string, unknown> = {
   ],
   "GET /users": { users: [] },
   "GET /invitations": { invitations: [] },
+  "GET /subtitles/providers": [],
+  "GET /subtitles/status": { enabled: false, downloadedToday: 0, remaining: null, nextRun: 0, running: false },
 };
 
 let calls: string[];
@@ -93,6 +95,7 @@ const pages: [string, string, string[]][] = [
   ["Devices", "/devices", ["GET /devices", "GET /households", "GET /profiles"]],
   ["Settings: General", "/settings/general", ["GET /internet", "GET /rating-systems"]],
   ["Settings: Metadata", "/settings/metadata", []],
+  ["Settings: Subtitles", "/settings/subtitles", ["GET /subtitles/providers", "GET /subtitles/status"]],
   ["Settings: Transcoding", "/settings/transcoding", []],
   ["Settings: Network", "/settings/network", ["GET /internet"]],
   ["Users", "/users", ["GET /households", "GET /invitations", "GET /libraries", "GET /profiles", "GET /users"]],

@@ -1,5 +1,6 @@
 // Accessibility check with axe against the real server: Overview, Profiles
-// (with the "Add profile" dialog open), Users, Settings, Movies, Series, a
+// (with the "Add profile" dialog open), Users, the five Settings pages (and
+// the subtitle provider's Set up dialog), Movies, Series, a
 // title's detail page and the No access
 // page (signing in happens on the web app's page, checked there), at desktop
 // (1280 px) and phone (390 px) width. Serious and critical violations fail,
@@ -166,6 +167,31 @@ for (const width of [1280, 390]) {
     await expect(page.getByRole("heading", { level: 1, name: "General" })).toBeVisible();
     await expect(page.getByLabel("Server name")).toHaveValue("Home");
     await check(page, width, "Settings: General");
+
+    await page.goto(url("settings/metadata"));
+    await expect(page.getByRole("heading", { level: 1, name: "Metadata" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Covers and descriptions (TMDB)" })).toBeVisible();
+    await check(page, width, "Settings: Metadata");
+
+    await page.goto(url("settings/subtitles"));
+    await expect(page.getByRole("heading", { level: 1, name: "Subtitles" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Providers" })).toContainText("OpenSubtitles.com");
+    await check(page, width, "Settings: Subtitles");
+    await page.getByRole("region", { name: "Providers" }).getByRole("button", { name: "Set up" }).first().click();
+    await expect(page.getByRole("dialog", { name: "Set up OpenSubtitles.com" })).toBeVisible();
+    await check(page, width, "Settings: Subtitles with the Set up dialog");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toBeHidden();
+
+    await page.goto(url("settings/transcoding"));
+    await expect(page.getByRole("heading", { level: 1, name: "Transcoding" })).toBeVisible();
+    await expect(page.getByLabel("Transcodes at the same time (max.)")).toBeVisible();
+    await check(page, width, "Settings: Transcoding");
+
+    await page.goto(url("settings/network"));
+    await expect(page.getByRole("heading", { level: 1, name: "Network" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Address and pairing" })).toBeVisible();
+    await check(page, width, "Settings: Network");
 
     await page.goto(url("movies"));
     await expect(page.getByRole("heading", { level: 1, name: "Movies" })).toBeVisible();

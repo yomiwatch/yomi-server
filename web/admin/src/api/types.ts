@@ -336,22 +336,47 @@ export interface Settings {
   /** Read-only. */
   transcodeDir: string;
   onboardingDone: boolean;
-  /** OpenSubtitles: the key and password are never returned. Optional only for older servers. */
-  openSubtitlesKeySet?: boolean;
-  openSubtitlesUser?: string;
-  openSubtitlesPasswordSet?: boolean;
   /** Wanted subtitle languages, ISO 639-1 ("nl", "en"). */
   subtitleLanguages?: string[];
   /** Times of day ("03:00") the server searches for subtitles. */
   subtitleTimes?: string[];
 }
 
-/** POST /subtitles/test: what OpenSubtitles says is left of today's downloads (null: unknown). */
-export interface SubtitleQuota {
+/** A field of a subtitle provider's settings (GET /subtitles/providers). */
+export interface SubtitleProviderField {
+  name: string;
+  /** Write-only (a password): its value is never sent. */
+  secret: boolean;
+  /** The longest value allowed; 0: no limit. */
+  max: number;
+  /** The stored value; only for a field that is not secret. */
+  value?: string;
+  /** The field has a value. */
+  set: boolean;
+}
+
+/** GET /subtitles/providers entry, in the order the providers are tried. */
+export interface SubtitleProvider {
+  id: string;
+  name: string;
+  enabled: boolean;
+  /** The provider can work in this build. */
+  available: boolean;
+  /** Every field has a value. */
+  configured: boolean;
+  /** The provider limits downloads per day. */
+  quota: boolean;
+  /** The last known downloads left today; null: unknown or no quota. */
+  remaining: number | null;
+  fields: SubtitleProviderField[];
+}
+
+/** POST /subtitles/providers/{id}/test: the downloads left today (null: unknown or no quota). */
+export interface SubtitleProviderTest {
   remaining: number | null;
 }
 
-/** GET /subtitles/status; 409 subtitles_off while no key is set. */
+/** GET /subtitles/status; 409 subtitles_off while no provider is active. */
 export interface SubtitleStatus {
   enabled: boolean;
   downloadedToday: number;

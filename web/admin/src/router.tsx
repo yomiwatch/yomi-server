@@ -19,10 +19,10 @@ import Profiles from "./pages/Profiles";
 import SetupAccount from "./pages/SetupAccount";
 import SetupAddress from "./pages/SetupAddress";
 import SetupLibrary from "./pages/SetupLibrary";
-import Settings from "./pages/Settings";
 import SettingsGeneral from "./pages/settings/General";
 import SettingsMetadata from "./pages/settings/Metadata";
 import SettingsNetwork from "./pages/settings/Network";
+import SettingsSubtitles from "./pages/settings/Subtitles";
 import SettingsTranscoding from "./pages/settings/Transcoding";
 import Users from "./pages/Users";
 
@@ -133,7 +133,7 @@ export default function AppRouter() {
       <Route path="/devices" component={Devices} />
       <Route path="/settings/general" component={SettingsGeneral} />
       <Route path="/settings/metadata" component={SettingsMetadata} />
-      <Route path="/settings/subtitles" component={Settings} />
+      <Route path="/settings/subtitles" component={SettingsSubtitles} />
       <Route path="/settings/transcoding" component={SettingsTranscoding} />
       <Route path="/settings/network" component={SettingsNetwork} />
       <Route path={["/settings", "/settings/*"]} component={() => <Navigate href="/settings/general" />} />

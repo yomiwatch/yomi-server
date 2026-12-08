@@ -80,7 +80,7 @@ export default function SettingsPage(props: SettingsPageProps) {
   return (
     <AppPage nav="settings" section={props.section}>
       <header class="page-header">
-        <h1 ref={(el) => (props.focus.heading = el)} tabindex="-1">
+        <h1 id="settings-page-title" ref={(el) => (props.focus.heading = el)} tabindex="-1">
           {t(`nav.settings.${props.section}`)}
         </h1>
       </header>

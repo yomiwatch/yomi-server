@@ -2,10 +2,10 @@
 // episode, and replace a downloaded subtitle by another one. Both are
 // background work on the server (202 / 204). The page follows GET
 // /subtitles/status until the queued work has been seen running and has
-// finished, then reloads. Without an OpenSubtitles key the server answers 409
-// subtitles_off and the actions are hidden; that is checked again when the
-// window gets the focus back (the key may have been set elsewhere) and when
-// an action is refused with subtitles_off.
+// finished, then reloads. Without an active subtitle provider the server
+// answers 409 subtitles_off and the actions are hidden; that is checked
+// again when the window gets the focus back (a provider may have been
+// switched on elsewhere) and when an action is refused with subtitles_off.
 import { createSignal, onCleanup } from "solid-js";
 import { api, toApiError, type ApiError } from "./api/client";
 import type { SubtitleStatus } from "./api/types";

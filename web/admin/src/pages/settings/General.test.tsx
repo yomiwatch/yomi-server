@@ -27,6 +27,8 @@ describe("General", () => {
     start();
     expect((await loaded()).value).toBe("Home server");
     expect(screen.getByRole("heading", { level: 1, name: "General" })).toBeTruthy();
+    // The page's heading names the card: no second "General" above it.
+    expect(screen.queryByRole("heading", { level: 2, name: "General" })).toBeNull();
     expect((screen.getByLabelText("Language of titles and descriptions") as HTMLSelectElement).value).toBe("nl-NL");
     // Nothing changed: no save bar.
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();

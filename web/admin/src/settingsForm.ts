@@ -2,7 +2,8 @@
 // page's inputs, notice unsaved input (dirty), send only the changed fields
 // with PUT /settings, show "Settings saved." for a while, discard, and ask
 // before leaving with unsaved input. A page supplies how its inputs map to
-// the settings (fill / changes) and renders <SaveBar form={…} />.
+// the settings (fill / changes) and renders <SaveBar form={…} />. Input
+// saved elsewhere than PUT /settings can join the same Save (extra).
 import { createSignal, onCleanup, onMount, type Accessor } from "solid-js";
 import { api, ApiError, toApiError } from "./api/client";
 import type { Settings } from "./api/types";
@@ -32,6 +33,22 @@ export interface SettingsFormOptions<C extends object> {
   onSaved?: (s: Settings, c: C) => void;
   /** Where the focus goes after Discard (the bar goes away); default: nowhere. */
   focusAfterDiscard?: () => HTMLElement | undefined;
+  /**
+   * Input the page saves with a request of its own, in the same Save:
+   * after PUT /settings (sent only when a setting changed), and not when
+   * that failed.
+   */
+  extra?: ExtraInput;
+}
+
+/** Input of a settings page that is not saved with PUT /settings. */
+export interface ExtraInput {
+  /** It changed: Save would send it. */
+  dirty: () => boolean;
+  /** Sends it; a failure shows like a failed PUT /settings. */
+  save: () => Promise<void>;
+  /** Puts the saved values back (Discard). */
+  discard: () => void;
 }
 
 export interface SettingsForm<C extends object = object> {
@@ -82,7 +99,7 @@ export function createSettingsForm<C extends object>(opts: SettingsFormOptions<C
     if (!s) return false;
     const c = opts.changes(s);
     if (!c || Object.keys(c).length > 0) return true;
-    return opts.alsoDirty?.(s) ?? false;
+    return (opts.alsoDirty?.(s) ?? false) || (opts.extra?.dirty() ?? false);
   };
   const guard = createDiscardGuard(dirty);
 
@@ -109,9 +126,13 @@ export function createSettingsForm<C extends object>(opts: SettingsFormOptions<C
   }
 
   const save = createAction(async (c: object) => {
-    const s = await api<Settings>("PUT", "/settings", c);
-    fill(s);
-    opts.onSaved?.(s, c as C);
+    let s = settings()!;
+    if (Object.keys(c).length > 0) {
+      s = await api<Settings>("PUT", "/settings", c);
+      fill(s);
+      opts.onSaved?.(s, c as C);
+    }
+    if (opts.extra?.dirty()) await opts.extra.save();
     return s;
   });
 
@@ -129,7 +150,7 @@ export function createSettingsForm<C extends object>(opts: SettingsFormOptions<C
       save.reset();
       return;
     }
-    if (Object.keys(c).length === 0) {
+    if (Object.keys(c).length === 0 && !opts.extra?.dirty()) {
       showSaved();
       return;
     }
@@ -153,6 +174,7 @@ export function createSettingsForm<C extends object>(opts: SettingsFormOptions<C
     const s = settings();
     if (!s) return;
     fill(s);
+    opts.extra?.discard();
     save.reset();
     setSaved(false);
     opts.focusAfterDiscard?.()?.focus({ preventScroll: true });
