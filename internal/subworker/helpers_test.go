@@ -43,6 +43,9 @@ const (
 {"index":1,"codec_type":"subtitle","codec_name":"subrip","tags":{"language":"eng"}}]}`
 )
 
+// osProviderID is the provider id of OpenSubtitles.
+const osProviderID = "opensubtitles"
+
 // srt builds a subtitle whose cue texts start with mark (the fake syncer
 // reads it).
 func srt(mark string, n int) []byte {

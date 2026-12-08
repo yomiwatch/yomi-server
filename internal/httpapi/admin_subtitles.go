@@ -92,6 +92,8 @@ func (a *API) subtitleError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, apierr.CodeSubtitleNotFound, "subtitle not found")
 	case errors.Is(err, subsettings.ErrUnknownProvider):
 		writeError(w, http.StatusBadRequest, apierr.CodeUnknownProvider, "unknown subtitle provider")
+	case errors.Is(err, subsettings.ErrProviderUnavailable):
+		writeError(w, http.StatusBadRequest, apierr.CodeProviderUnavailable, "this subtitle provider is not available")
 	case errors.Is(err, subprovider.ErrNotConfigured):
 		writeError(w, http.StatusBadRequest, apierr.CodeInvalidProviderField, "the provider's settings are not complete")
 	case errors.As(err, new(*subsettings.UpstreamError)):

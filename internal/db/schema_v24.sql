@@ -10,8 +10,7 @@
 -- settings: subtitle_providers is the provider order and on/off state (the
 -- OpenSubtitles provider is on when both the key and the user name were
 -- stored); the quota moves to subtitle_quota.opensubtitles; the built-in
--- API key replaces the stored one. subtitle_login_needed = '1' marks a key
--- without a user name (the worker asks for a login).
+-- API key replaces the stored one.
 ALTER TABLE subtitles ADD COLUMN provider TEXT NOT NULL DEFAULT '';
 ALTER TABLE subtitles ADD COLUMN provider_ref TEXT NOT NULL DEFAULT '';
 UPDATE subtitles SET provider = 'opensubtitles', provider_ref = CAST(opensubtitles_file_id AS TEXT)
@@ -27,9 +26,5 @@ INSERT OR REPLACE INTO settings(key, value) VALUES('subtitle_providers',
     CASE WHEN COALESCE((SELECT value FROM settings WHERE key = 'opensubtitles_api_key'), '') != ''
           AND COALESCE((SELECT value FROM settings WHERE key = 'opensubtitles_username'), '') != ''
          THEN 'true' ELSE 'false' END || '}]');
-INSERT OR REPLACE INTO settings(key, value)
-    SELECT 'subtitle_login_needed', '1'
-    WHERE COALESCE((SELECT value FROM settings WHERE key = 'opensubtitles_api_key'), '') != ''
-      AND COALESCE((SELECT value FROM settings WHERE key = 'opensubtitles_username'), '') = '';
 UPDATE settings SET key = 'subtitle_quota.opensubtitles' WHERE key = 'subtitle_quota_state';
 DELETE FROM settings WHERE key = 'opensubtitles_api_key';

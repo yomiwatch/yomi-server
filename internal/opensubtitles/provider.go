@@ -2,6 +2,7 @@ package opensubtitles
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -70,11 +71,24 @@ func (p *Provider) session(ctx context.Context, cfg subprovider.Config) (API, er
 	}
 	if !p.loggedIn {
 		if err := p.api.Login(ctx, user, pass); err != nil {
-			return nil, err
+			return nil, loginErr(err)
 		}
 		p.loggedIn = true
 	}
 	return p.api, nil
+}
+
+// loginErr maps a failed login: any failure that is not refused
+// credentials, the quota, an outage or a cancel counts as an outage, so
+// the worker skips the provider for the run instead of logging in again
+// per file (the API key is shared).
+func loginErr(err error) error {
+	switch {
+	case errors.Is(err, subprovider.ErrUnauthorized), errors.Is(err, subprovider.ErrUnavailable),
+		errors.Is(err, subprovider.ErrQuota), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return err
+	}
+	return fmt.Errorf("%w: login: %v", ErrUnavailable, err)
 }
 
 // Search looks by file hash first; by TMDB ids only when the hash found

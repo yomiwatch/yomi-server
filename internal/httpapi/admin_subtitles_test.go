@@ -448,6 +448,10 @@ func TestTestProviderErrors(t *testing.T) {
 	w = e.adminDo("POST", "/subtitles/providers/a/test", nil)
 	wantStatus(t, w, 400)
 	wantError(t, w, "unknown_provider")
+	f.testErr = subsettings.ErrProviderUnavailable
+	w = e.adminDo("POST", "/subtitles/providers/a/test", nil)
+	wantStatus(t, w, 400)
+	wantError(t, w, "provider_unavailable")
 	f.testErr = &subsettings.UpstreamError{Err: errors.New("login refused")}
 	w = e.adminDo("POST", "/subtitles/providers/a/test", nil)
 	wantStatus(t, w, http.StatusBadGateway)

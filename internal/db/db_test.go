@@ -1663,7 +1663,7 @@ func TestMigrateV24Subtitles(t *testing.T) {
 		t.Errorf("quota = %s", got)
 	}
 	var n int
-	if err := d.QueryRow(`SELECT count(*) FROM settings WHERE key IN ('opensubtitles_api_key','subtitle_quota_state','subtitle_login_needed')`).Scan(&n); err != nil || n != 0 {
+	if err := d.QueryRow(`SELECT count(*) FROM settings WHERE key IN ('opensubtitles_api_key','subtitle_quota_state')`).Scan(&n); err != nil || n != 0 {
 		t.Errorf("leftover settings = %d, %v", n, err)
 	}
 	if _, err := d.Exec(`SELECT opensubtitles_file_id FROM subtitles`); err == nil {
@@ -1676,12 +1676,11 @@ func TestMigrateV24ProvidersRow(t *testing.T) {
 	for _, c := range []struct {
 		key, user string
 		enabled   bool
-		marker    bool
 	}{
-		{"k", "u", true, false},
-		{"k", "", false, true},
-		{"", "u", false, false},
-		{"", "", false, false},
+		{"k", "u", true},
+		{"k", "", false},
+		{"", "u", false},
+		{"", "", false},
 	} {
 		path := filepath.Join(t.TempDir(), "yomi.db")
 		old := openAt(t, path, 23)
@@ -1704,13 +1703,6 @@ func TestMigrateV24ProvidersRow(t *testing.T) {
 		want := fmt.Sprintf(`[{"id":"opensubtitles","enabled":%t}]`, c.enabled)
 		if err := d.QueryRow(`SELECT value FROM settings WHERE key='subtitle_providers'`).Scan(&v); err != nil || v != want {
 			t.Errorf("%+v: providers = %q, %v", c, v, err)
-		}
-		var n int
-		if err := d.QueryRow(`SELECT count(*) FROM settings WHERE key='subtitle_login_needed' AND value='1'`).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		if (n == 1) != c.marker {
-			t.Errorf("%+v: marker rows = %d", c, n)
 		}
 		d.Close()
 	}

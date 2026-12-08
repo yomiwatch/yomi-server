@@ -46,7 +46,7 @@ type adminSubtitleJSON struct {
 // language.
 type adminSubtitleJobJSON struct {
 	Language   string `json:"language"`
-	LastResult string `json:"lastResult"` // found | not_found | no_match | waiting_for_quota | reference_failed | write_failed | rejected
+	LastResult string `json:"lastResult"` // found | not_found | no_match | waiting_for_quota | waiting_for_login | waiting_for_provider | reference_failed | write_failed | rejected
 	NextTry    int64  `json:"nextTry"`    // unix seconds; 0 = none planned
 }
 

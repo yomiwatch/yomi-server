@@ -45,6 +45,9 @@ var (
 	ErrNotFound = errors.New("subtitle not found")
 	// ErrUnknownProvider: no provider has this id (400 unknown_provider).
 	ErrUnknownProvider = errors.New("unknown subtitle provider")
+	// ErrProviderUnavailable: the provider is not available in this build
+	// (400 provider_unavailable).
+	ErrProviderUnavailable = errors.New("subtitle provider not available")
 )
 
 // UpstreamError is an error of a provider itself (502 subtitles_failed);

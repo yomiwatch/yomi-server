@@ -304,7 +304,7 @@ const (
 	CodeInvalidSubtitleTimes = "invalid_subtitle_times"
 	// CodeUnknownProvider (400): no subtitle provider has this id.
 	CodeUnknownProvider = "unknown_provider"
-	// CodeProviderUnavailable (400): this subtitle provider cannot be switched on, it is not available in this build.
+	// CodeProviderUnavailable (400): this subtitle provider cannot be switched on or tested, it is not available in this build.
 	CodeProviderUnavailable = "provider_unavailable"
 	// CodeInvalidProviderField (400): a subtitle provider field is unknown, too long or contains characters that are not allowed (or, when testing, a field of the provider is not set).
 	CodeInvalidProviderField = "invalid_provider_field"

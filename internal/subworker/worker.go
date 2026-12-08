@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"slices"
 	"strconv"
 	"sync"
@@ -133,7 +134,6 @@ const tick = time.Minute
 // Run runs the schedule until ctx ends: a run at every configured time
 // (local time), plus the runs SearchNow and Reject ask for.
 func (w *Worker) Run(ctx context.Context) {
-	w.noteLoginNeeded(ctx)
 	t := time.NewTicker(tick)
 	defer t.Stop()
 	prev := w.now()
@@ -163,27 +163,6 @@ func (w *Worker) Run(ctx context.Context) {
 		}
 		prev = now
 		w.drain(ctx)
-	}
-}
-
-// loginNeededKey is set by the schema v24 upgrade when OpenSubtitles had an
-// API key but no account, which it now needs.
-const loginNeededKey = "subtitle_login_needed"
-
-// noteLoginNeeded turns the upgrade's marker into a one-time event.
-func (w *Worker) noteLoginNeeded(ctx context.Context) {
-	ctx = context.WithoutCancel(ctx) // quick; not lost to a shutdown
-	if _, ok := w.getter(ctx)(loginNeededKey); !ok {
-		return
-	}
-	if w.cfg.Events != nil {
-		if err := w.cfg.Events.Add(ctx, events.Event{Kind: events.KindSubtitlesLoginNeeded}); err != nil {
-			w.log.Warn("recording the subtitle login notice failed", "err", err)
-			return
-		}
-	}
-	if _, err := w.db.ExecContext(ctx, `DELETE FROM settings WHERE key = ?`, loginNeededKey); err != nil {
-		w.log.Warn("clearing the subtitle login notice failed", "err", err)
 	}
 }
 
@@ -375,20 +354,22 @@ func (w *Worker) saveQuota(ctx context.Context, providerID string, st subsetting
 var _ subsettings.Service = (*Worker)(nil)
 
 // TestProvider checks the settings cfg of a provider: it logs in and,
-// for a provider with a quota, reads and records it. Nothing is saved
-// of cfg.
+// for a provider with a quota, reads it; the quota is recorded only when
+// cfg is the stored settings (it is that login's). Nothing is saved of
+// cfg.
 func (w *Worker) TestProvider(ctx context.Context, id string, cfg subprovider.Config) (*int, error) {
 	var p subprovider.Provider
-	for _, x := range w.cfg.Providers {
-		if x.Info().ID == id {
-			p = x
+	var stored subprovider.Config
+	for _, x := range w.providers(ctx) {
+		if x.Provider.Info().ID == id {
+			p, stored = x.Provider, x.Config
 		}
 	}
 	if p == nil {
 		return nil, subsettings.ErrUnknownProvider
 	}
 	if !p.Available() {
-		return nil, &subsettings.UpstreamError{Err: subprovider.ErrUnavailable}
+		return nil, subsettings.ErrProviderUnavailable
 	}
 	rem, err := p.Test(ctx, cfg)
 	if errors.Is(err, subprovider.ErrNotConfigured) {
@@ -400,7 +381,9 @@ func (w *Worker) TestProvider(ctx context.Context, id string, cfg subprovider.Co
 	if rem == nil || !p.Info().Quota {
 		return nil, nil
 	}
-	w.noteQuota(ctx, id, subprovider.Quota{Remaining: *rem}, false)
+	if maps.Equal(cfg, stored) {
+		w.noteQuota(ctx, id, subprovider.Quota{Remaining: *rem}, false)
+	}
 	n := max(*rem, 0)
 	return &n, nil
 }

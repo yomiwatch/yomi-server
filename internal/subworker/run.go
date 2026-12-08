@@ -33,6 +33,10 @@ const (
 	stopTime         = "time" // the run's time budget (Config.RunBudget) is used up
 )
 
+// searchFailed marks a job a provider's search failed for (not a skip for
+// the run): the job is tried again after retryLater.
+const searchFailed = "search_failed"
+
 // Stats are the counts of one run (the subtitles_run event).
 type Stats struct {
 	Found     int    `json:"found"`     // subtitles downloaded and stored
@@ -49,6 +53,7 @@ type Stats struct {
 // or unauthorized.
 type Skip struct {
 	Provider string `json:"provider"`
+	Name     string `json:"name"` // the provider's display name (Info().Name)
 	Reason   string `json:"reason"`
 }
 
@@ -77,7 +82,13 @@ func (r *runState) skip(id, reason string, err error) {
 		return
 	}
 	r.out[id] = reason
-	r.stats.Skipped = append(r.stats.Skipped, Skip{id, reason})
+	name := id
+	for _, p := range r.active {
+		if info := p.Provider.Info(); info.ID == id {
+			name = info.Name
+		}
+	}
+	r.stats.Skipped = append(r.stats.Skipped, Skip{id, name, reason})
 	r.w.log.Info("subtitle provider skipped for this run", "provider", id, "reason", reason, "err", err)
 }
 
@@ -292,7 +303,8 @@ var errNoProvider = errors.New("every subtitle provider is skipped")
 // network and login trouble skip a provider for the rest of the run; when
 // none is left the run stops (errStop). A file and language that got
 // nothing usable from every provider is searched again after backOff; one
-// a provider was skipped for is tried again next run.
+// a provider was skipped for is tried again next run, one a search failed
+// for after retryLater.
 func (w *Worker) fetch(ctx context.Context, r *runState, t target, lang string, j *job) error {
 	// The reference is read once there is something to align (the first
 	// usable download), not for titles the providers have nothing for.
@@ -390,8 +402,8 @@ providers:
 					continue providers
 				}
 				w.log.Warn("subtitle search failed", "provider", id, "file", t.file.ID, "language", lang, "err", err)
-				// Not "searched, nothing found": no back-off for this job.
-				skipped = append(skipped, "search_failed")
+				// Not "searched, nothing found": tried again in a day.
+				skipped = append(skipped, searchFailed)
 				continue providers
 			}
 			for _, c := range cands {
@@ -502,10 +514,19 @@ providers:
 	case fallback != nil:
 		return done(keep(*fallback))
 	case len(skipped) > 0:
-		// A provider was skipped: no back-off, tried again next run.
+		// A provider was skipped: tried again next run; after a search
+		// error in a day. The tries stay: this is not "nothing found".
 		j.lastTry, j.nextTry = w.now().Unix(), 0
-		if slices.Contains(skipped, stopQuota) {
+		if slices.Contains(skipped, searchFailed) {
+			j.nextTry = w.now().Add(retryLater).Unix()
+		}
+		switch skipped[0] { // the first skipped provider's reason
+		case stopQuota:
 			j.result = "waiting_for_quota"
+		case stopUnauthorized:
+			j.result = "waiting_for_login"
+		default: // unavailable or a search error
+			j.result = "waiting_for_provider"
 		}
 		return done(w.saveJob(context.WithoutCancel(ctx), j))
 	}

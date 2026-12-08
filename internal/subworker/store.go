@@ -445,6 +445,3 @@ func (w *Worker) cleanup(ctx context.Context) error {
 	}
 	return nil
 }
-
-// osProviderID is the provider id of OpenSubtitles.
-const osProviderID = "opensubtitles"

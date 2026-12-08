@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yomiwatch/yomi-server/internal/events"
 	"github.com/yomiwatch/yomi-server/internal/opensubtitles"
 	"github.com/yomiwatch/yomi-server/internal/subprovider"
 	"github.com/yomiwatch/yomi-server/internal/subs"
@@ -386,6 +385,23 @@ func TestNetworkAndLoginFailuresStopTheRun(t *testing.T) {
 	}
 }
 
+// A login that fails for another reason (a bad response) skips
+// OpenSubtitles for the run: the shared API key is not hammered per file.
+func TestLoginOtherErrorSkipsProvider(t *testing.T) {
+	e := newEnv(t)
+	e.movie("A", 1, probeRef, 2)
+	e.movie("B", 2, probeRef, 1)
+	e.client.loginErr = errors.New("opensubtitles: bad login response")
+	st := e.run()
+	if len(e.client.logins) != 1 {
+		t.Errorf("logins %v, want one", e.client.logins)
+	}
+	want := []Skip{{Provider: "opensubtitles", Name: "OpenSubtitles.com", Reason: stopUnavailable}}
+	if st.Stopped != stopUnavailable || !reflect.DeepEqual(st.Skipped, want) {
+		t.Errorf("stats %+v", st)
+	}
+}
+
 func TestStorageFailureFailsTheJobNotTheServer(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores permissions")
@@ -557,7 +573,7 @@ func TestStatusAfterProviderTest(t *testing.T) {
 		t.Fatalf("%+v %v", st, err)
 	}
 	e.client.remaining = 17
-	rem, err := e.w.TestProvider(e.ctx, osProviderID, subprovider.Config{"username": "anna", "password": "pw"})
+	rem, err := e.w.TestProvider(e.ctx, osProviderID, subprovider.Config{"username": "anna", "password": "secret"})
 	if err != nil || rem == nil || *rem != 17 || !reflect.DeepEqual(e.client.logins, []string{"anna"}) {
 		t.Fatalf("%v %v", rem, err)
 	}
@@ -1011,7 +1027,7 @@ func TestRemainingQuotaExpiresAtTheReset(t *testing.T) {
 	}
 	// A login test (no reset time in its answer) keeps the known reset.
 	e.client.remaining = 4
-	if _, err := e.w.TestProvider(e.ctx, osProviderID, subprovider.Config{"username": "anna", "password": "pw"}); err != nil {
+	if _, err := e.w.TestProvider(e.ctx, osProviderID, subprovider.Config{"username": "anna", "password": "secret"}); err != nil {
 		t.Fatal(err)
 	}
 	e.now = e.now.Add(2 * time.Hour)
@@ -1350,7 +1366,7 @@ func TestShutdownDuringTheReferenceKeepsTheDownload(t *testing.T) {
 // forever: it expires at the next UTC midnight.
 func TestTestQuotaWithoutResetExpires(t *testing.T) {
 	e := newEnv(t)
-	if _, err := e.w.TestProvider(e.ctx, osProviderID, subprovider.Config{"username": "anna", "password": "pw"}); err != nil {
+	if _, err := e.w.TestProvider(e.ctx, osProviderID, subprovider.Config{"username": "anna", "password": "secret"}); err != nil {
 		t.Fatal(err)
 	}
 	if st, _ := e.w.Status(e.ctx); st.Remaining == nil {
@@ -1472,7 +1488,7 @@ func TestRunProviderUnauthorizedSkipsItForTheRun(t *testing.T) {
 	if _, ok := evs[0].Data["stopped"]; ok {
 		t.Errorf("stopped in %+v", evs[0].Data)
 	}
-	if got, _ := json.Marshal(evs[0].Data["skipped"]); string(got) != `[{"provider":"a","reason":"unauthorized"}]` {
+	if got, _ := json.Marshal(evs[0].Data["skipped"]); string(got) != `[{"name":"a","provider":"a","reason":"unauthorized"}]` {
 		t.Errorf("skipped %s", got)
 	}
 }
@@ -1497,19 +1513,9 @@ func TestRunSkippedProviderNoBackOff(t *testing.T) {
 	}
 }
 
-func TestRunUnauthorizedSkipKeepsResult(t *testing.T) {
-	e := newEnv(t)
-	_, f, _ := e.movie("Dune", 1, probeRef, 1)
-	e.exec(`INSERT INTO subtitle_jobs(file_id, language, tries, last_result) VALUES(?, 'nl', 2, 'no_match')`, f)
-	a, _ := e.twoProviders()
-	a.searchErrs = []error{subprovider.ErrUnauthorized}
-	e.run()
-	if j := e.job(f, "nl"); j.result != "no_match" || j.nextTry != 0 || j.tries != 2 {
-		t.Errorf("job %+v", j)
-	}
-}
-
-func TestRunSearchErrorNoBackOff(t *testing.T) {
+// A search error is not "nothing found": tried again in a day, the tries
+// unchanged.
+func TestRunSearchErrorRetriesLater(t *testing.T) {
 	e := newEnv(t)
 	_, f, _ := e.movie("Dune", 1, probeRef, 1)
 	e.exec(`INSERT INTO subtitle_jobs(file_id, language, tries) VALUES(?, 'nl', 2)`, f)
@@ -1521,14 +1527,37 @@ func TestRunSearchErrorNoBackOff(t *testing.T) {
 	if len(b.searched()) != 1 {
 		t.Errorf("b searched %d times", len(b.searched()))
 	}
-	if j := e.job(f, "nl"); j.nextTry != 0 || j.tries != 2 {
+	if j := e.job(f, "nl"); j.nextTry != e.now.Add(retryLater).Unix() || j.tries != 2 || j.result != "waiting_for_provider" {
 		t.Errorf("job %+v", j)
+	}
+}
+
+// A provider skipped for its login or an outage says so in the job; no
+// back-off, the tries unchanged.
+func TestRunSkippedProviderJobResult(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		want string
+	}{
+		{subprovider.ErrUnauthorized, "waiting_for_login"},
+		{subprovider.ErrNotConfigured, "waiting_for_login"},
+		{subprovider.ErrUnavailable, "waiting_for_provider"},
+	} {
+		e := newEnv(t)
+		_, f, _ := e.movie("Dune", 1, probeRef, 1)
+		e.exec(`INSERT INTO subtitle_jobs(file_id, language, tries, last_result) VALUES(?, 'nl', 2, 'no_match')`, f)
+		a, _ := e.twoProviders()
+		a.searchErrs = []error{c.err}
+		e.run()
+		if j := e.job(f, "nl"); j.nextTry != 0 || j.tries != 2 || j.result != c.want {
+			t.Errorf("%v: job %+v", c.err, j)
+		}
 	}
 }
 
 func TestRunUncountedStopKeepsDownloadSlot(t *testing.T) {
 	e := newEnv(t)
-	_, f, _ := e.movie("Dune", 1, probeRef, 1)
+	e.movie("Dune", 1, probeRef, 1)
 	a, b := e.twoProviders()
 	a.cands["nl"] = []subprovider.Candidate{fcand("a1")}
 	a.downErrs = map[string]error{"a1": subprovider.ErrUnauthorized}
@@ -1541,7 +1570,6 @@ func TestRunUncountedStopKeepsDownloadSlot(t *testing.T) {
 	if len(b.downloaded()) != maxDownloads {
 		t.Errorf("b downloaded %v, want %d tries", b.downloaded(), maxDownloads)
 	}
-	_ = f
 }
 
 func TestRunQuotaRunsOutMidLoopFallsThrough(t *testing.T) {
@@ -1587,7 +1615,7 @@ func TestRunStopsWhenNoProviderLeft(t *testing.T) {
 	a.searchErrs = []error{subprovider.ErrUnavailable}
 	b.searchErrs = []error{subprovider.ErrUnavailable}
 	st := e.run()
-	want := []Skip{{"a", stopUnavailable}, {"b", stopUnavailable}}
+	want := []Skip{{"a", "a", stopUnavailable}, {"b", "b", stopUnavailable}}
 	if st.Stopped != stopUnavailable || !reflect.DeepEqual(st.Skipped, want) {
 		t.Fatalf("stats %+v", st)
 	}
@@ -1684,19 +1712,17 @@ func TestQuotaPerProvider(t *testing.T) {
 	}
 }
 
-func TestLoginNeededEventOnce(t *testing.T) {
+// Testing a provider that is not available (no API key in this build) is
+// the admin's request error, not the provider's.
+func TestTestProviderUnavailable(t *testing.T) {
 	e := newEnv(t)
-	e.set("subtitle_login_needed", "1")
-	ctx, cancel := context.WithCancel(e.ctx)
-	cancel()
-	e.w.Run(ctx)
-	e.w.Run(ctx)
-	evs, _ := e.events.List(e.ctx, 10)
-	if len(evs) != 1 || evs[0].Kind != events.KindSubtitlesLoginNeeded {
-		t.Errorf("events %+v", evs)
+	e.w.cfg.Providers = []subprovider.Provider{opensubtitles.ProviderFor(func() opensubtitles.API { return e.client }, false)}
+	_, err := e.w.TestProvider(e.ctx, "opensubtitles", subprovider.Config{"username": "anna", "password": "secret"})
+	if !errors.Is(err, subsettings.ErrProviderUnavailable) || errors.As(err, new(*subsettings.UpstreamError)) {
+		t.Errorf("err %v", err)
 	}
-	if _, ok := e.w.getter(e.ctx)("subtitle_login_needed"); ok {
-		t.Error("marker kept")
+	if len(e.client.logins) != 0 {
+		t.Errorf("logged in: %v", e.client.logins)
 	}
 }
 
@@ -1710,7 +1736,15 @@ func TestTestProviderUsesGivenConfig(t *testing.T) {
 	if !reflect.DeepEqual(e.client.logins, []string{"u"}) || !reflect.DeepEqual(e.client.passwords, []string{"new"}) {
 		t.Errorf("logins %v %v", e.client.logins, e.client.passwords)
 	}
-	if q := e.w.quota(e.ctx, osProviderID); q.Remaining == nil || *q.Remaining != 9 {
+	// Other values than the stored ones: their quota is not the stored login's.
+	if q := e.w.quota(e.ctx, osProviderID); q.Remaining != nil {
+		t.Errorf("quota of other values recorded: %+v", q)
+	}
+	e.client.remaining = 8
+	if _, err := e.w.TestProvider(e.ctx, "opensubtitles", subprovider.Config{"username": "anna", "password": "secret"}); err != nil {
+		t.Fatal(err)
+	}
+	if q := e.w.quota(e.ctx, osProviderID); q.Remaining == nil || *q.Remaining != 8 {
 		t.Errorf("quota %+v", q)
 	}
 	if _, err := e.w.TestProvider(e.ctx, "nope", nil); !errors.Is(err, subsettings.ErrUnknownProvider) {

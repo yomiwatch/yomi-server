@@ -483,7 +483,7 @@ Base path `/admin/api/v1`.
 | `POST /items/{id}/subtitles/search` | | `202`: queues the played files of a movie, episode, season or series for a subtitle search (the back-off does not apply; the limits do) | `item_not_found`, `subtitles_off` |
 | `GET /subtitles/providers` | | `[{id, name, enabled, available, configured, quota, remaining, fields: [{name, secret, max, value?, set}]}]`, in the order the providers are tried. `available`: the provider can work in this build; `configured`: every field has a value; `quota`: the provider limits downloads per day; `remaining`: the last known quota, `null` while unknown (also once the provider's reset has passed) or without a quota. A field's `value` is only sent for a non-secret field; `set` says whether it has a value | |
 | `PUT /subtitles/providers` | `{order?, enabled?, fields?}`: `order` is provider ids (the others follow in their order), `enabled` is `{id: bool}`, `fields` is `{id: {name: value}}`. A field left out stays, `""` clears it; a value without spaces is trimmed. All or nothing | like `GET` | `unknown_provider`, `provider_unavailable` (switching on a provider that is not available), `invalid_provider_field` |
-| `POST /subtitles/providers/{id}/test` | `{fields?: {name: value}}`: the values typed in the dialog, used over the stored ones (checked like `PUT`); nothing is saved | `{remaining}`: logs in at the provider and reads today's remaining downloads (`null` = unknown or no quota) | `unknown_provider`, `invalid_provider_field` (also when a field of the provider is not set), `subtitles_off`, `subtitles_failed` |
+| `POST /subtitles/providers/{id}/test` | `{fields?: {name: value}}`: the values typed in the dialog, used over the stored ones (checked like `PUT`); nothing is saved | `{remaining}`: logs in at the provider and reads today's remaining downloads (`null` = unknown or no quota) | `unknown_provider`, `provider_unavailable` (the provider is not available in this build), `invalid_provider_field` (also when a field of the provider is not set), `subtitles_off`, `subtitles_failed` |
 | `GET /subtitles/status` | | `{enabled, downloadedToday, remaining, nextRun, running, queued}`: `enabled` is true when a provider is active; `downloadedToday` and `remaining` are summed over the active providers with a quota, `remaining` is `null` while any of them is unknown (also once its daily reset has passed), `nextRun` is Unix seconds (`0` = none planned), `queued` counts the movies and episodes waiting for a search asked for with `subtitles/search` or `reject` | `subtitles_off` |
 | `POST /subtitles/{id}/reject` | | `204`: rejects this subtitle (a downloaded or corrected file of the server is deleted, a sidecar is only marked rejected) and queues the next candidate. Works without an active provider too (then nothing is queued) | `subtitle_not_found` |
 
@@ -592,13 +592,15 @@ Base path `/admin/api/v1`.
       video has the name), `""` otherwise.
     - `subtitleJobs: [{language, lastResult, nextTry}]`: the last search per language.
       `lastResult` is `found`, `not_found` (no provider had anything), `no_match` (nothing that
-      fits this video), `waiting_for_quota`, `reference_failed` (the embedded track to check
+      fits this video), `waiting_for_quota`, `waiting_for_login` (a provider refused the login or has none),
+      `waiting_for_provider` (a provider could not be reached or its search failed), `reference_failed` (the embedded track to check
       against could not be read; tried again in a day), `write_failed` (the file could not be
       saved; tried again in a day) or `rejected`. `nextTry` is Unix seconds, `0` = none planned.
   - **Subtitle limits:** a run downloads at most 3 candidates per file and language (so a title
     without a fitting subtitle cannot use up the daily quota); a file and language that got
-    nothing usable is searched again after 7 days. A download the server cannot judge (too few
-    lines, or the check failed) is kept as not checked unless a later candidate fits. A scheduled
+    nothing usable is searched again after 7 days, one whose search failed after a day. A
+    download the server cannot judge (too few lines, or the check failed) is kept as not checked
+    unless a later candidate fits. A scheduled
     run stops after 2 hours and the next run goes on; a run time missed while the server was down
     is caught up once at start.
 
@@ -765,8 +767,7 @@ apply or the thing it points to is gone. `limit` defaults to 50, with a maximum 
 | `admin_granted` / `admin_revoked` | `{username, byUser}` | |
 | `pin_locked` | `{profile, device}` | `deviceId` |
 | `versions_merged` | `{title, versions, merged}`: movies with the same TMDB match became one movie with that many versions; `merged` is `[{itemId, fileIds}]`, each merged-away movie's old id and the files that moved | `itemId`, `libraryId` |
-| `subtitles_run` | `{found, notFound, checked, corrected, outOfSync, stopped?, skipped?}`: a subtitle run that did something: subtitles downloaded, file/language pairs without a usable one, sidecars (and downloads of a replaced video) checked, of which corrected or out of sync; `stopped` is `quota`, `unavailable`, `unauthorized`, `storage` or `time` (the run's time budget) when the run ended early; `skipped` is `[{provider, reason}]`, the providers left out for the rest of the run (`reason` `quota`, `unavailable` or `unauthorized`), also when the run went on | none |
-| `subtitles_login_needed` | `{}`: OpenSubtitles now needs an account; added once, after the upgrade that dropped the admin's own API key while no user name was stored | none |
+| `subtitles_run` | `{found, notFound, checked, corrected, outOfSync, stopped?, skipped?}`: a subtitle run that did something: subtitles downloaded, file/language pairs without a usable one, sidecars (and downloads of a replaced video) checked, of which corrected or out of sync; `stopped` is `quota`, `unavailable`, `unauthorized`, `storage` or `time` (the run's time budget) when the run ended early; `skipped` is `[{provider, name, reason}]`, the providers left out for the rest of the run (`provider` the id, `name` its display name, `reason` `quota`, `unavailable` or `unauthorized`), also when the run went on | none |
 | `user_added` | `{username, household}` | |
 | `user_removed` | `{username, byUser?}` | |
 | `invitation_created` | `{label, household, byUser?}` | |
@@ -880,7 +881,7 @@ that this table matches that file.
 | `profile_locked` | 403 | the device is locked to another profile |
 | `profile_name_required` | 400 | `name` is missing |
 | `profile_not_found` | 404 | the profile does not exist |
-| `provider_unavailable` | 400 | this subtitle provider cannot be switched on: it is not available in this build |
+| `provider_unavailable` | 400 | this subtitle provider cannot be switched on or tested: it is not available in this build |
 | `rate_limited` | 429 | too many attempts ([Rate limits](#rate-limits)) |
 | `scan_busy` | 409 | a title scan or a hand-set episode number while a library is being scanned |
 | `scan_not_running` | 409 | the library is not being scanned |
