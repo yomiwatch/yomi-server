@@ -2,7 +2,9 @@
 // with a chevron, the still, "E1 · title" and "runtime · added", then the
 // subtitle languages and the quality. An open row shows the file the TV
 // plays: its path, a "Plays on TV" chip and four facts, or the problem that
-// keeps it from playing.
+// keeps it from playing. A number set by hand gets a small "set by hand" tag;
+// the row's ⋯ menu offers Search subtitles (while subtitles are on), Set
+// episode number and, for a number set by hand, Use number from file name.
 import { createSignal, For, Show } from "solid-js";
 import type { TitleEpisode, TitleSeason } from "../api/types";
 import { serverNow } from "../clock";
@@ -12,7 +14,7 @@ import { audioText, formatDuration, formatPicture, formatSize, languageShort, ma
 import type { SubtitleActions } from "../subtitleActions";
 import FoldedLanguages, { MAX_CHIPS } from "./FoldedLanguages";
 import Icon from "./Icon";
-import MenuButton from "./MenuButton";
+import MenuButton, { type MenuItem } from "./MenuButton";
 import SubtitleList from "./SubtitleList";
 import SubtitleChip from "./SubtitleChip";
 
@@ -32,6 +34,14 @@ interface SubProps {
   /** Undefined while subtitles are off. */
   actions?: SubtitleActions;
   busy?: boolean;
+}
+
+/** What the episode menu offers for the episode number. */
+export interface EpisodeNumberActions {
+  /** Opens "Set episode number" for the episode (in the season it is in now). */
+  set(episode: TitleEpisode, season: number): void;
+  /** Drops the number set by hand: the file name counts again. */
+  clear(episode: TitleEpisode): void;
 }
 
 function EpisodePanel(props: SubProps & { episode: TitleEpisode; id: string }) {
@@ -75,7 +85,7 @@ function EpisodePanel(props: SubProps & { episode: TitleEpisode; id: string }) {
   );
 }
 
-function EpisodeRow(props: SubProps & { episode: TitleEpisode; open: boolean; onToggle(): void }) {
+function EpisodeRow(props: SubProps & { episode: TitleEpisode; season: number; numbers?: EpisodeNumberActions; open: boolean; onToggle(): void }) {
   const e = () => props.episode;
   const panelId = () => `title-episode-${e().id}`;
   const sub = () =>
@@ -84,6 +94,17 @@ function EpisodeRow(props: SubProps & { episode: TitleEpisode; open: boolean; on
   const others = () => subtitleLanguages(e()).filter((l) => !props.wanted.some((w) => w.toUpperCase() === l));
   const room = () => Math.max(0, MAX_CHIPS - props.wanted.length);
   const quality = () => qualityLabels(mainFile(e().files)?.video ?? null);
+  const menuItems = (): MenuItem[] => {
+    const items: MenuItem[] = [];
+    const subs = props.actions;
+    if (subs) items.push({ label: t("title.searchSubtitles"), onSelect: () => subs.search(e().id), disabled: props.busy });
+    const numbers = props.numbers;
+    if (numbers) {
+      items.push({ label: t("episodeNumber.set"), onSelect: () => numbers.set(e(), props.season) });
+      if (e().numberSet) items.push({ label: t("episodeNumber.clear"), onSelect: () => numbers.clear(e()) });
+    }
+    return items;
+  };
   return (
     <li class="title-episode-item">
       <div class="title-episode-row">
@@ -93,7 +114,12 @@ function EpisodeRow(props: SubProps & { episode: TitleEpisode; open: boolean; on
             <img class="title-episode-still" src={`${e().still}?w=300`} alt="" loading="lazy" decoding="async" />
           </Show>
           <span class="title-episode-text">
-            <span class="title-episode-name">{episodeName(e())}</span>
+            <span class="title-episode-head">
+              <span class="title-episode-name">{episodeName(e())}</span>
+              <Show when={e().numberSet}>
+                <span class="title-episode-tag">{t("episodeNumber.setByHand")}</span>
+              </Show>
+            </span>
             <span class="title-episode-sub">{sub()}</span>
           </span>
         </button>
@@ -104,16 +130,14 @@ function EpisodeRow(props: SubProps & { episode: TitleEpisode; open: boolean; on
         <span class="title-episode-quality">
           <For each={quality()}>{(q) => <span class="media-badge">{q}</span>}</For>
         </span>
-        <Show when={props.actions}>
-          {(actions) => (
-            <MenuButton
-              class="title-episode-menu"
-              label={t("title.episodeOptions", { title: episodeName(e()) })}
-              ariaLabel={t("title.episodeOptions", { title: episodeName(e()) })}
-              icon="more"
-              items={[{ label: t("title.searchSubtitles"), onSelect: () => actions().search(e().id), disabled: props.busy }]}
-            />
-          )}
+        <Show when={menuItems().length > 0}>
+          <MenuButton
+            class="title-episode-menu"
+            label={t("title.episodeOptions", { title: episodeName(e()) })}
+            ariaLabel={t("title.episodeOptions", { title: episodeName(e()) })}
+            icon="more"
+            items={menuItems()}
+          />
         </Show>
       </div>
       <Show when={props.open}>
@@ -123,12 +147,12 @@ function EpisodeRow(props: SubProps & { episode: TitleEpisode; open: boolean; on
   );
 }
 
-export default function EpisodeList(props: SubProps & { season: TitleSeason }) {
+export default function EpisodeList(props: SubProps & { season: TitleSeason; numbers?: EpisodeNumberActions }) {
   const [open, setOpen] = createSignal<number>();
   return (
     <ul class="title-episodes">
       <For each={props.season.episodes}>
-        {(e) => <EpisodeRow episode={e} wanted={props.wanted} actions={props.actions} busy={props.busy} open={open() === e.id} onToggle={() => setOpen(open() === e.id ? undefined : e.id)} />}
+        {(e) => <EpisodeRow episode={e} season={props.season.season} numbers={props.numbers} wanted={props.wanted} actions={props.actions} busy={props.busy} open={open() === e.id} onToggle={() => setOpen(open() === e.id ? undefined : e.id)} />}
       </For>
     </ul>
   );

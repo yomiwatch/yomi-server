@@ -721,6 +721,14 @@ export interface TitleEpisode {
   /** Unix seconds. */
   addedAt: number;
   subtitleStatus?: Record<string, SubtitleState>;
+  /** A number set by hand (PUT /episodes/{id}/number) is in force; absent means false. */
+  numberSet?: boolean;
+}
+
+/** PUT and DELETE /episodes/{id}/number: the series that now holds the episode (it may have moved to another). */
+export interface EpisodeNumberResult {
+  seriesId: number;
+  episodeId: number;
 }
 
 export interface TitleSeason {

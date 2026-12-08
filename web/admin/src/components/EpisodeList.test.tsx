@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TitleEpisode, TitleSeason } from "../api/types";
+import type { SubtitleActions } from "../subtitleActions";
 import EpisodeList from "./EpisodeList";
 
 afterEach(cleanup);
@@ -47,5 +48,38 @@ describe("EpisodeList row", () => {
     expect(texts().slice(2)).toEqual(["DE", "FR", "ES", "IT", "Show fewer"]);
     fireEvent.click(screen.getByRole("button", { name: "Show fewer" }));
     expect(texts().slice(2)).toEqual(["DE", "+3"]);
+  });
+});
+
+describe("EpisodeList menu", () => {
+  const menu = () => screen.queryByRole("button", { name: "Options for E1 · Pilot" });
+
+  it("has no menu without subtitle or number actions", () => {
+    render(() => <EpisodeList season={season([])} wanted={[]} />);
+    expect(menu()).toBeNull();
+  });
+
+  it("sets the number for the episode in its season", () => {
+    const set = vi.fn();
+    const clear = vi.fn();
+    render(() => <EpisodeList season={season([])} wanted={[]} numbers={{ set, clear }} />);
+    fireEvent.click(menu()!);
+    expect(screen.getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Set episode number…"]);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Set episode number…" }));
+    expect(set).toHaveBeenCalledWith(expect.objectContaining({ id: 1 }), 1);
+    expect(clear).not.toHaveBeenCalled();
+  });
+
+  it("offers the file name's number after subtitles for a number set by hand", () => {
+    const s = season([]);
+    s.episodes[0].numberSet = true;
+    const clear = vi.fn();
+    const search = vi.fn();
+    render(() => <EpisodeList season={s} wanted={[]} actions={{ search } as unknown as SubtitleActions} numbers={{ set: vi.fn(), clear }} />);
+    fireEvent.click(menu()!);
+    expect(screen.getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Search subtitles", "Set episode number…", "Use number from file name"]);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Use number from file name" }));
+    expect(clear).toHaveBeenCalledWith(expect.objectContaining({ id: 1 }));
+    expect(screen.getByText("set by hand")).toBeTruthy();
   });
 });
