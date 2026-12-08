@@ -73,6 +73,8 @@ const (
 
 	// CodeInvalidStartPosition (400): startSeconds is negative or not a number.
 	CodeInvalidStartPosition = "invalid_start_position"
+	// CodeInvalidTrackIndex (400): audioIndex or subtitleIndex is not a whole number or null (subtitleIndex may also be -1).
+	CodeInvalidTrackIndex = "invalid_track_index"
 	// CodeAgeRestricted (403): the title is above the profile's age limit (or has no rating).
 	CodeAgeRestricted = "age_restricted"
 	// CodeFileUnreadable (409): the item's file could not be read properly by ffprobe.

@@ -6,6 +6,7 @@ import (
 
 	"github.com/yomiwatch/yomi-server/internal/apierr"
 	"github.com/yomiwatch/yomi-server/internal/catalog"
+	"github.com/yomiwatch/yomi-server/internal/subs"
 	"github.com/yomiwatch/yomi-server/internal/trackpref"
 )
 
@@ -25,11 +26,17 @@ func (a *API) detailTracks(ctx context.Context, profileID int64, d catalog.Detai
 	if d.Audio == nil || d.Kind != "movie" && d.Kind != "episode" {
 		return nil, nil
 	}
-	pref, source, err := a.tracks.Pref(ctx, profileID, d.ID)
+	return a.resolveTracks(ctx, profileID, d.ID, d.Audio, d.Subtitles)
+}
+
+// resolveTracks picks the tracks of item id for the profile out of the
+// file's audio and subtitle tracks (embedded, then external).
+func (a *API) resolveTracks(ctx context.Context, profileID, id int64, audio []catalog.AudioTrack, subtitles []catalog.SubtitleTrack) (*resolvedTracks, error) {
+	pref, source, err := a.tracks.Pref(ctx, profileID, id)
 	if err != nil {
 		return nil, err
 	}
-	c := trackpref.Resolve(d.Audio, d.Subtitles, pref)
+	c := trackpref.Resolve(audio, subtitles, pref)
 	t := &resolvedTracks{AudioIndex: c.AudioIndex, Source: source}
 	if c.SubtitleIndex >= 0 {
 		sub := c.SubtitleIndex
@@ -60,7 +67,7 @@ func (a *API) trackChoiceItem(w http.ResponseWriter, r *http.Request) (int64, bo
 // putTrackChoice: PUT /api/v1/items/{id}/track-choice {audioLanguage,
 // subtitleLanguage}; stores the profile's languages for the item's title
 // (the movie, or the series of a season or episode). Each is "" (original
-// audio; no subtitles) or an ISO 639-1 code.
+// audio; no subtitles) or a 2- or 3-letter language code, stored as ISO 639-1.
 func (a *API) putTrackChoice(w http.ResponseWriter, r *http.Request) {
 	id, ok := a.trackChoiceItem(w, r)
 	if !ok {
@@ -73,15 +80,17 @@ func (a *API) putTrackChoice(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	if body.AudioLanguage != "" && !validLanguage(body.AudioLanguage) {
+	// Clients send the codes they read from tracks (nld, dut): store ISO 639-1.
+	audio, sub := subs.ISO1(body.AudioLanguage), subs.ISO1(body.SubtitleLanguage)
+	if body.AudioLanguage != "" && audio == "" {
 		writeError(w, http.StatusBadRequest, apierr.CodeInvalidAudioLanguage, "audioLanguage must be a 2-letter language code, or empty for the original audio")
 		return
 	}
-	if body.SubtitleLanguage != "" && !validLanguage(body.SubtitleLanguage) {
+	if body.SubtitleLanguage != "" && sub == "" {
 		writeError(w, http.StatusBadRequest, apierr.CodeInvalidSubtitleLanguage, "subtitleLanguage must be a 2-letter language code, or empty for no subtitles")
 		return
 	}
-	if err := a.tracks.SetChoice(r.Context(), profileID(r), id, body.AudioLanguage, body.SubtitleLanguage); err != nil {
+	if err := a.tracks.SetChoice(r.Context(), profileID(r), id, audio, sub); err != nil {
 		a.catalogError(w, err)
 		return
 	}

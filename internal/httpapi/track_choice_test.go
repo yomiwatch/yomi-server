@@ -95,6 +95,18 @@ func TestTrackChoice(t *testing.T) {
 		t.Fatalf("after DELETE = %+v", got)
 	}
 
+	// 3-letter and upper-case codes are stored as ISO 639-1.
+	if r := choice("PUT", series, map[string]any{"audioLanguage": "dut", "subtitleLanguage": "NLD"}); r.StatusCode != http.StatusNoContent {
+		t.Fatalf("PUT dut/NLD = %d", r.StatusCode)
+	}
+	var stored [2]string
+	if err := e.db.QueryRow(`SELECT audio_language, subtitle_language FROM track_choices LIMIT 1`).Scan(&stored[0], &stored[1]); err != nil || stored != [2]string{"nl", "nl"} {
+		t.Fatalf("stored = %v, %v", stored, err)
+	}
+	if got := e.tracks(sesTok, ep2); !sameTracks(got, 1, intp(3), "title") {
+		t.Fatalf("dut/NLD on episode 2 = %+v", got)
+	}
+
 	// Invalid languages.
 	w := e.do(e.h, "PUT", "/api/v1/items/"+itoa(ep1)+"/track-choice", map[string]any{"audioLanguage": "xx", "subtitleLanguage": ""}, withBearer(sesTok))
 	wantStatus(t, w, http.StatusBadRequest)

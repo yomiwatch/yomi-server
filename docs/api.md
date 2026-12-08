@@ -188,8 +188,10 @@ matched before this feature get theirs once, in the background after the upgrade
 - **Track choice:** `PUT /items/{id}/track-choice` `{audioLanguage, subtitleLanguage}` stores the
   languages a profile picked for a title: the movie, or the series for a season or episode, so a
   choice on one episode applies to every episode, matched by language whatever the track
-  numbering. Each is `""` (original audio; no subtitles) or an ISO 639-1 code like `nl` (otherwise
-  `400 invalid_audio_language` / `invalid_subtitle_language`). `DELETE` removes it (idempotent),
+  numbering. Both fields are expected; a missing field counts as `""` (original audio; no subtitles). A
+  language is `""` or a 2- or 3-letter code in any case (`nl`, `nld`, `dut`, `NLD`), as clients read
+  them from tracks; it is stored as ISO 639-1 (otherwise `400 invalid_audio_language` /
+  `invalid_subtitle_language`). `DELETE` removes it (idempotent),
   so the profile's defaults apply again. A hidden or unknown item is `404 item_not_found`. When
   movie versions merge, the choice moves to the surviving movie (the newer one when both have one).
 - **Age limit:** for a profile with `maxAge`, titles without a rating or above the limit are left
@@ -209,6 +211,12 @@ matched before this feature get theirs once, in the background after the upgrade
 | `audioIndex`, `audioChannels`, `subtitleIndex` | the tracks that were chosen |
 | `warnings` | `[{code, message}]`. Codes: `subtitle_track_missing` (playing without subtitles), `dolby_vision_without_hdr10` (colours may be off) |
 | `quality` | `{height, kbps}` when the stream is fitted to the connection of a viewer outside the home, otherwise `null` |
+
+**Choosing tracks.** `audioIndex` and `subtitleIndex` in the request are each handled on their own:
+a field left out is resolved by the server (the profile's per-title choice, else its defaults: the
+same tracks as `tracks` in the title detail); `null` is the file's default audio and no subtitles
+(what SDK v0.1.0 sends); `-1` for `subtitleIndex` is no subtitles; an index plays that track.
+Anything else is `400 invalid_track_index`.
 
 **Sessions**
 
