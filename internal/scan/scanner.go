@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -36,6 +37,9 @@ type Scanner struct {
 	mediaDir string
 
 	scanMu sync.Mutex // one scan at a time
+	// seriesKeys caches the series title each file path gives (see
+	// seriesKey); guarded by scanMu, emptied at the start of each scan.
+	seriesKeys map[string]string
 
 	progMu   sync.Mutex
 	progress map[int64]Progress
@@ -152,6 +156,7 @@ func (s *Scanner) ScanLibrary(ctx context.Context, libraryID int64) (Result, err
 // removes the known files that were not found, with the items left empty.
 // known holds the files the scan is about; apply empties it.
 func (s *Scanner) apply(ctx context.Context, libraryID int64, kind, root string, found []foundFile, known map[string]knownFile, onFile func(done int), res *Result) error {
+	s.seriesKeys = map[string]string{}
 	for i, f := range found {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -176,7 +181,7 @@ func (s *Scanner) apply(ctx context.Context, libraryID int64, kind, root string,
 			err = s.updateFile(ctx, kind, k, f, probeJSON, problem)
 			res.Updated++
 		} else {
-			err = s.addFile(ctx, libraryID, kind, f, probeJSON, problem)
+			err = s.addFile(ctx, libraryID, kind, root, f, probeJSON, problem)
 			res.Added++
 			if err == nil {
 				err = s.db.QueryRowContext(ctx, `SELECT id FROM files WHERE path = ?`, f.path).Scan(&fileID)
@@ -418,17 +423,43 @@ func place(libKind, rel string) placement {
 	}
 	p := ParseEpisodePath(rel)
 	if !p.IsEpisode {
-		series := UnknownSeriesTitle
-		if i := strings.IndexByte(rel, '/'); i > 0 {
-			series = rel[:i]
-		}
-		return placement{kind: "episode", title: base, baseStatus: "unrecognized", series: series, placeholder: true}
+		series, year := folderSeries(rel)
+		return placement{kind: "episode", title: base, season: seasonFolder(rel), baseStatus: "unrecognized",
+			series: series, seriesYear: year, placeholder: true}
 	}
 	return placement{
 		kind: "episode", title: fmt.Sprintf("Episode %d", p.Episode),
 		season: p.Season, episode: p.Episode, baseStatus: "ok",
 		series: p.Title, seriesYear: p.Year,
 	}
+}
+
+// folderSeries is the series title and year of an unrecognised episode
+// file: its folder below the library root, cleaned as ParseEpisodePath
+// cleans it ("Hawkeye (2021)" → "Hawkeye", 2021); a folder that cleans to
+// nothing keeps its name. A file directly in the root: UnknownSeriesTitle.
+func folderSeries(rel string) (string, int) {
+	i := strings.IndexByte(rel, '/')
+	if i <= 0 {
+		return UnknownSeriesTitle, 0
+	}
+	top := rel[:i]
+	if t, y := cleanTitle(seasonStripRe.ReplaceAllString(" "+top+" ", " ")); t != "" {
+		return t, y
+	}
+	return top, 0
+}
+
+// seasonFolder is N of the nearest "Season N" folder above the file, or 0.
+func seasonFolder(rel string) int {
+	dirs, _ := splitRel(rel)
+	for i := len(dirs) - 1; i >= 0; i-- {
+		if m := seasonRe.FindStringSubmatch(dirs[i]); m != nil {
+			n, _ := strconv.Atoi(m[1])
+			return n
+		}
+	}
+	return 0
 }
 
 func nullInt(n int) any {
@@ -445,7 +476,7 @@ func statusFor(base, problem string) string {
 	return base
 }
 
-func (s *Scanner) addFile(ctx context.Context, lib int64, libKind string, f foundFile, probeJSON, problem string) error {
+func (s *Scanner) addFile(ctx context.Context, lib int64, libKind, root string, f foundFile, probeJSON, problem string) error {
 	pl := place(libKind, f.rel)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -464,7 +495,7 @@ func (s *Scanner) addFile(ctx context.Context, lib int64, libKind string, f foun
 			itemID, err = insertItem(ctx, tx, "movie", nil, lib, pl.title, nullInt(pl.year), nil, nil, statusFor(pl.baseStatus, problem), now)
 		}
 	} else {
-		itemID, err = s.episodeItem(ctx, tx, lib, pl, problem, now)
+		itemID, err = s.episodeItem(ctx, tx, lib, root, f.path, pl, problem, now, nil)
 	}
 	if err != nil {
 		return err
@@ -518,12 +549,24 @@ func findMovieInDir(ctx context.Context, tx *sql.Tx, lib int64, pl placement, di
 	return 0, rows.Err()
 }
 
-func (s *Scanner) episodeItem(ctx context.Context, tx *sql.Tx, lib int64, pl placement, problem string, now int64) (int64, error) {
+// episodeItem finds or creates the series, season and episode item for
+// the episode file at path, placed as pl. The series is the one of the
+// file's folder below the library root (findSeriesInFolder), else the one
+// with pl.series as its title. moving: ids of files that are being moved
+// away from their item, which do not count for the folder's series.
+func (s *Scanner) episodeItem(ctx context.Context, tx *sql.Tx, lib int64, root, path string, pl placement, problem string, now int64, moving map[int64]bool) (int64, error) {
 	seriesStatus := "ok"
 	if pl.placeholder {
 		seriesStatus = "unrecognized"
 	}
-	seriesID, err := findSeries(ctx, tx, lib, pl.series)
+	var seriesID int64
+	var err error
+	if top := topFolder(root, path); top != root {
+		seriesID, err = s.findSeriesInFolder(ctx, tx, lib, root, top, pl.series, moving)
+	}
+	if err == nil && seriesID == 0 {
+		seriesID, err = findSeries(ctx, tx, lib, pl.series)
+	}
 	if err != nil {
 		return 0, err
 	}
@@ -543,7 +586,7 @@ func (s *Scanner) episodeItem(ctx context.Context, tx *sql.Tx, lib int64, pl pla
 	status := statusFor(pl.baseStatus, problem)
 	if pl.placeholder {
 		// Every unrecognised file gets its own episode, so it stays visible.
-		return insertItem(ctx, tx, "episode", seasonID, lib, pl.title, nil, 0, 0, status, now)
+		return insertItem(ctx, tx, "episode", seasonID, lib, pl.title, nil, pl.season, 0, status, now)
 	}
 	var epID int64
 	err = tx.QueryRowContext(ctx, `SELECT id FROM items WHERE parent_id = ? AND kind = 'episode' AND episode = ?`, seasonID, pl.episode).Scan(&epID)
@@ -554,6 +597,93 @@ func (s *Scanner) episodeItem(ctx context.Context, tx *sql.Tx, lib int64, pl pla
 		return 0, fmt.Errorf("find episode: %w", err)
 	}
 	return epID, nil
+}
+
+// findSeriesInFolder returns the series of the library that already has
+// episode files under top (a folder directly below root) whose paths give
+// the same series title as the new file (title, case-insensitive), or 0.
+// It compares parsed file paths, not items.title, which enrichment
+// rewrites; the title check keeps two series apart that share a folder
+// (e.g. episodes of several shows in one "Season 1" folder). Of several
+// candidates it takes a series that is not 'unrecognized', then the one
+// with the most such files (not counting the files in moving), then the
+// oldest.
+func (s *Scanner) findSeriesInFolder(ctx context.Context, tx *sql.Tx, lib int64, root, top, title string, moving map[int64]bool) (int64, error) {
+	// A range on files.path (its unique index) rather than LIKE: folder
+	// names may hold % and _. Every path below top/ sorts before top0.
+	prefix := top + string(filepath.Separator)
+	end := top + string(filepath.Separator+1)
+	rows, err := tx.QueryContext(ctx, `SELECT se.id, se.status, f.id, f.path FROM files f
+		JOIN items e ON e.id = f.item_id JOIN items sn ON sn.id = e.parent_id JOIN items se ON se.id = sn.parent_id
+		WHERE f.path >= ? AND f.path < ? AND e.kind = 'episode' AND se.kind = 'series' AND se.library_id = ?`, prefix, end, lib)
+	if err != nil {
+		return 0, fmt.Errorf("find series: %w", err)
+	}
+	defer rows.Close()
+	type cand struct {
+		recognized bool
+		files      int
+	}
+	cands := map[int64]*cand{}
+	for rows.Next() {
+		var id, fileID int64
+		var status, p string
+		if err := rows.Scan(&id, &status, &fileID, &p); err != nil {
+			return 0, err
+		}
+		if !strings.HasPrefix(p, prefix) || !strings.EqualFold(s.seriesKey(root, p), title) {
+			continue
+		}
+		c := cands[id]
+		if c == nil {
+			c = &cand{recognized: status != "unrecognized"}
+			cands[id] = c
+		}
+		if !moving[fileID] {
+			c.files++
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	var best int64
+	for id, c := range cands {
+		if best == 0 {
+			best = id
+			continue
+		}
+		b := cands[best]
+		if c.recognized != b.recognized {
+			if c.recognized {
+				best = id
+			}
+		} else if c.files != b.files {
+			if c.files > b.files {
+				best = id
+			}
+		} else if id < best {
+			best = id
+		}
+	}
+	return best, nil
+}
+
+// seriesKey is the series title the file at path (inside root) gives
+// when it is placed, cached for the scan.
+func (s *Scanner) seriesKey(root, path string) string {
+	if k, ok := s.seriesKeys[path]; ok {
+		return k
+	}
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return ""
+	}
+	k := place("series", filepath.ToSlash(rel)).series
+	if s.seriesKeys == nil {
+		s.seriesKeys = map[string]string{}
+	}
+	s.seriesKeys[path] = k
+	return k
 }
 
 // findSeries looks up a series by title (case-insensitive) within the library.

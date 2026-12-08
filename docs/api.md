@@ -174,6 +174,9 @@ matched before this feature get theirs once, in the background after the upgrade
 - `kind` is `movie`, `series`, `season` or `episode`. Seasons and episodes the scanner could not
   name get `Season N` / `Episode N`, and episode files loose in the library folder go into the
   series `Unknown`, until TMDB matches them.
+- An episode file joins the series of its folder below the library (whatever title TMDB gave that
+  series). An unrecognised one there gets no episode number, in season N under a `Season N` folder,
+  else season 0.
 - `GET /items/{id}` also returns:
   - `video` `{width, height, hdr?}`, where `hdr` is `hdr10`, `hlg`, `dv` or `dv-hdr10`. For a series,
     this describes the file of the next episode.
