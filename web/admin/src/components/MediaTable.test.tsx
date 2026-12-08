@@ -47,7 +47,7 @@ function show(kind: "movie" | "series", items: BrowseItem[], onEdit = vi.fn(), o
 const headers = () => screen.getAllByRole("columnheader").map((h) => h.textContent);
 
 describe("MediaTable subtitle chips", () => {
-  it("shows the state of each wanted language, then other embedded languages", () => {
+  it("shows the state of each wanted language; other languages past 3 fold behind +N", () => {
     show("movie", [item(1, { subtitleLanguages: ["en", "fr"], subtitleStatus: { nl: "ok", en: "pending", de: "none" } })], vi.fn(), vi.fn(), ["nl", "en", "de"]);
     const cell = screen.getByText("NL").closest("td")!;
     const chips = [...cell.querySelectorAll(".media-lang")];
@@ -55,7 +55,7 @@ describe("MediaTable subtitle chips", () => {
       ["NL (synced)", "media-lang media-lang-ok"],
       ["EN (not checked)", "media-lang media-lang-pending"],
       ["DE (none)", "media-lang media-lang-none"],
-      ["FR", "media-lang"],
+      ["+1", "media-lang media-lang-more"],
     ]);
     expect(chips[0].querySelector("svg")).toBeTruthy();
     expect(chips[1].querySelector("svg")).toBeNull();
@@ -85,6 +85,24 @@ describe("MediaTable subtitle chips", () => {
   it("falls back to the embedded languages without a status", () => {
     show("movie", [item(1, { subtitleLanguages: ["en"] })]);
     expect(screen.getByText("EN").className).toBe("media-lang");
+  });
+
+  it("shows every chip when there are 3 or fewer", () => {
+    show("movie", [item(1, { subtitleLanguages: ["en", "fr"] })], vi.fn(), vi.fn(), ["nl"]);
+    expect(document.querySelectorAll(".media-lang")).toHaveLength(3);
+    expect(screen.queryByRole("button", { name: /^Also:/ })).toBeNull();
+  });
+
+  it("folds the other languages past 3 behind a +N button", () => {
+    show("movie", [item(1, { subtitleLanguages: ["en", "fr", "de", "es", "it"] })], vi.fn(), vi.fn(), ["nl"]);
+    const texts = () => [...document.querySelectorAll(".media-lang")].map((c) => c.textContent);
+    expect(texts()).toEqual(["NL (none)", "EN", "FR", "+3"]);
+    const more = screen.getByRole("button", { name: "Also: DE, ES, IT" });
+    expect(more.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(more);
+    expect(texts()).toEqual(["NL (none)", "EN", "FR", "DE", "ES", "IT", "Show fewer"]);
+    fireEvent.click(screen.getByRole("button", { name: "Show fewer" }));
+    expect(texts()).toEqual(["NL (none)", "EN", "FR", "+3"]);
   });
 });
 

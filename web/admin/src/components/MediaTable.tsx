@@ -3,7 +3,7 @@
 // the ⋯ menu. Movies and series differ in their columns (quality and
 // subtitles, or the season and episode counts).
 import { A } from "@solidjs/router";
-import { For, Show } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
 import type { BrowseItem } from "../api/types";
 import { serverNow } from "../clock";
 import { t } from "../i18n";
@@ -15,6 +15,40 @@ import type { MediaViewProps } from "./mediaView";
 import { fileName, titleMenuItems } from "./mediaView";
 import MenuButton from "./MenuButton";
 import SubtitleChip from "./SubtitleChip";
+
+/** At most this many language chips in a movie row; the rest folds behind a "+N" button. */
+const MAX_CHIPS = 3;
+
+/**
+ * The subtitle chips of a movie row: the wanted languages first (never hidden), then the
+ * other embedded languages in what is left of MAX_CHIPS. A "+N" button shows the rest,
+ * and "Show fewer" folds them again.
+ */
+function MovieSubtitles(props: { item: BrowseItem; wanted: string[]; others: string[] }) {
+  const [expanded, setExpanded] = createSignal(false);
+  const room = () => Math.max(0, MAX_CHIPS - props.wanted.length);
+  const hidden = () => props.others.slice(room());
+  const shown = () => (expanded() ? props.others : props.others.slice(0, room()));
+  const names = () => hidden().map(languageShort).join(", ");
+  return (
+    <span class="media-cell-list">
+      <For each={props.wanted}>{(l) => <SubtitleChip language={l} state={props.item.subtitleStatus?.[l] ?? "none"} />}</For>
+      <For each={shown()}>{(l) => <span class="media-lang">{languageShort(l)}</span>}</For>
+      <Show when={hidden().length > 0}>
+        <button
+          type="button"
+          class="media-lang media-lang-more"
+          aria-expanded={expanded()}
+          title={expanded() ? undefined : t("sub.moreTitle", { languages: names() })}
+          aria-label={expanded() ? t("sub.showFewer") : t("sub.moreTitle", { languages: names() })}
+          onClick={() => setExpanded(!expanded())}
+        >
+          {expanded() ? t("sub.showFewer") : t("sub.more", { n: hidden().length })}
+        </button>
+      </Show>
+    </span>
+  );
+}
 
 export default function MediaTable(props: MediaViewProps) {
   const system = useRatingSystem();
@@ -120,10 +154,7 @@ export default function MediaTable(props: MediaViewProps) {
                       when={languages().length > 0 || item.subtitleLanguages.length > 0}
                       fallback={<span class="media-none">–</span>}
                     >
-                      <span class="media-cell-list">
-                        <For each={languages()}>{(l) => <SubtitleChip language={l} state={item.subtitleStatus?.[l] ?? "none"} />}</For>
-                        <For each={otherLanguages(item)}>{(l) => <span class="media-lang">{languageShort(l)}</span>}</For>
-                      </span>
+                      <MovieSubtitles item={item} wanted={languages()} others={otherLanguages(item)} />
                     </Show>
                   </td>
                 </Show>

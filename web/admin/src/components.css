@@ -3992,6 +3992,22 @@
   gap: 4px;
 }
 
+.media-lang-more {
+  border: 0;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.media-lang-more:hover {
+  color: var(--text);
+}
+
+.media-lang-more:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
 .media-lang-ok {
   background: rgba(74, 222, 128, 0.12);
   color: var(--ok);
