@@ -311,8 +311,8 @@ id from another household gets a `404`.
 | `PUT /web/devices/{id}` `{lockedProfileId}` | manager +pw | `204`: locks the TV to a profile (`null` unlocks) | `device_not_found`, `profile_not_found` |
 | `POST /web/devices/claim` `{code}` | cookie | `{source: "local"\|"connect"}`: pairs a TV into the user's household | `pairing_code_unknown`, `pairing_code_expired`, `pairing_code_used`, `connect_not_registered`, `connect_no_address`, `connect_unreachable`, `rate_limited` |
 | `GET /web/household` | manager | `{household, ages, ratingSystem, profiles, users, invitations}` | |
-| `POST /web/household/profiles` `{name, color?, pin?, maxAge?, hideSpoilers?}` | manager +pw | `201` the profile | `profile_name_required`, `invalid_profile_name`, `invalid_color`, `invalid_max_age`, `invalid_pin` |
-| `PUT /web/household/profiles/{id}` `{name?, color?, maxAge?, hideSpoilers?}` | manager +pw | `204` | `profile_not_found`, `invalid_profile_name`, `invalid_color`, `invalid_max_age` |
+| `POST /web/household/profiles` `{name, color?, pin?, maxAge?, hideSpoilers?, audioLanguage?, subtitleMode?, subtitleLanguage?}` | manager +pw | `201` the profile | `profile_name_required`, `invalid_profile_name`, `invalid_color`, `invalid_max_age`, `invalid_audio_language`, `invalid_subtitle_mode`, `invalid_subtitle_language`, `invalid_pin` |
+| `PUT /web/household/profiles/{id}` `{name?, color?, maxAge?, hideSpoilers?, audioLanguage?, subtitleMode?, subtitleLanguage?}` | manager +pw | `204` | `profile_not_found`, `invalid_profile_name`, `invalid_color`, `invalid_max_age`, `invalid_audio_language`, `invalid_subtitle_mode`, `invalid_subtitle_language` |
 | `DELETE /web/household/profiles/{id}` | manager +pw | `204`; also removes the users tied to it and the TVs locked to it | `profile_not_found` |
 | `GET /web/household/profiles/{id}/dependents` | manager | `{users, devices}` that a delete would remove too | `profile_not_found` |
 | `PUT`/`DELETE /web/household/profiles/{id}/pin` `{pin}` | manager +pw | `204`: sets (4 digits) or clears the PIN | `profile_not_found`, `invalid_pin` |
@@ -409,9 +409,9 @@ Base path `/admin/api/v1`.
 | `POST /households` | `{name, libraryIds?}` | `201`; without `libraryIds` it sees every library | `invalid_household_name`, `library_not_found` |
 | `PUT /households/{id}` | `{name, libraryIds?}` | the household | `household_not_found`, `invalid_household_name`, `library_not_found` |
 | `DELETE /households/{id}` | | `204`; only for a household without profiles or TVs. Its users and invitations go with it | `household_not_found`, `household_not_empty`, `last_household`, `last_admin` |
-| `GET /profiles` | | `[{id, name, color, hasPin, householdId, maxAge, hideSpoilers}]` | |
-| `POST /profiles` | `{name, color?, householdId?, maxAge?, hideSpoilers?, pin?}` | `201` the profile | `profile_name_required`, `invalid_profile_name`, `invalid_color`, `invalid_max_age`, `invalid_pin`, `household_required`, `household_not_found` |
-| `PUT /profiles/{id}` | `{name?, color?, householdId?, maxAge?, hideSpoilers?}` | `204` | `profile_not_found`, `invalid_profile_name`, `invalid_color`, `invalid_max_age`, `household_not_found`, `profile_has_dependents` |
+| `GET /profiles` | | `[{id, name, color, hasPin, householdId, maxAge, hideSpoilers, audioLanguage, subtitleMode, subtitleLanguage}]` | |
+| `POST /profiles` | `{name, color?, householdId?, maxAge?, hideSpoilers?, audioLanguage?, subtitleMode?, subtitleLanguage?, pin?}` | `201` the profile | `profile_name_required`, `invalid_profile_name`, `invalid_color`, `invalid_max_age`, `invalid_audio_language`, `invalid_subtitle_mode`, `invalid_subtitle_language`, `invalid_pin`, `household_required`, `household_not_found` |
+| `PUT /profiles/{id}` | `{name?, color?, householdId?, maxAge?, hideSpoilers?, audioLanguage?, subtitleMode?, subtitleLanguage?}` | `204` | `profile_not_found`, `invalid_profile_name`, `invalid_color`, `invalid_max_age`, `invalid_audio_language`, `invalid_subtitle_mode`, `invalid_subtitle_language`, `household_not_found`, `profile_has_dependents` |
 | `DELETE /profiles/{id}` | | `204`; the users tied to it and the TVs locked to it go with it | `profile_not_found` |
 | `GET /profiles/{id}/dependents` | | `{users, devices}` that a delete would remove too | `profile_not_found` |
 | `PUT`/`DELETE /profiles/{id}/pin` | `{pin}` | `204` | `profile_not_found`, `invalid_pin` |
@@ -758,6 +758,9 @@ that this table matches that file.
 | `invalid_internet_port` | 400 | the port must be 1–65535 |
 | `invalid_json` | 400 | the body is not valid JSON |
 | `invalid_library_kind` | 400 | `kind` must be `movies` or `series` |
+| `invalid_audio_language` | 400 | `audioLanguage` must be a known 2-letter language code, or `""` for the original audio |
+| `invalid_subtitle_mode` | 400 | `subtitleMode` must be `off`, `always` or `foreign` |
+| `invalid_subtitle_language` | 400 | `subtitleLanguage` must be a known 2-letter language code, and is required when `subtitleMode` is not `off` |
 | `invalid_max_age` | 400 | `maxAge` must be a rating age other than 0 and 18, or `null` |
 | `invalid_max_transcodes` | 400 | `maxTranscodes` must be 1–8, or `null` |
 | `invalid_metadata_language` | 400 | not a TMDB language such as `nl-NL` |

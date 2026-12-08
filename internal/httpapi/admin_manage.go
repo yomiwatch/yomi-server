@@ -21,6 +21,7 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/connect"
 	"github.com/yomiwatch/yomi-server/internal/events"
 	"github.com/yomiwatch/yomi-server/internal/hw"
+	"github.com/yomiwatch/yomi-server/internal/subs"
 	"github.com/yomiwatch/yomi-server/internal/subsettings"
 	"github.com/yomiwatch/yomi-server/internal/tmdb"
 	"github.com/yomiwatch/yomi-server/internal/updates"
@@ -48,11 +49,17 @@ type adminProfileJSON struct {
 	MaxAge      *int   `json:"maxAge"` // null: no limit
 	// HideSpoilers: episodes not watched yet show no image or description.
 	HideSpoilers bool `json:"hideSpoilers"`
+	// AudioLanguage is the default audio language (ISO 639-1), "" = original.
+	AudioLanguage string `json:"audioLanguage"`
+	// SubtitleMode is "off", "always" or "foreign"; SubtitleLanguage is the
+	// subtitle language (ISO 639-1), "" when the mode is off.
+	SubtitleMode     string `json:"subtitleMode"`
+	SubtitleLanguage string `json:"subtitleLanguage"`
 }
 
 func (a *API) adminProfiles(ctx context.Context) ([]adminProfileJSON, error) {
-	rows, err := a.rd.QueryContext(ctx, `SELECT id, name, color, pin_hash IS NOT NULL, household_id, max_age, hide_spoilers
-		FROM profiles ORDER BY id`)
+	rows, err := a.rd.QueryContext(ctx, `SELECT id, name, color, pin_hash IS NOT NULL, household_id, max_age, hide_spoilers,
+		audio_language, subtitle_mode, subtitle_language FROM profiles ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -61,7 +68,8 @@ func (a *API) adminProfiles(ctx context.Context) ([]adminProfileJSON, error) {
 	for rows.Next() {
 		var p adminProfileJSON
 		var maxAge sql.NullInt64
-		if err := rows.Scan(&p.ID, &p.Name, &p.Color, &p.HasPin, &p.HouseholdID, &maxAge, &p.HideSpoilers); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Color, &p.HasPin, &p.HouseholdID, &maxAge, &p.HideSpoilers,
+			&p.AudioLanguage, &p.SubtitleMode, &p.SubtitleLanguage); err != nil {
 			return nil, err
 		}
 		if maxAge.Valid {
@@ -92,8 +100,59 @@ type profileBody struct {
 	MaxAge json.RawMessage `json:"maxAge"`
 	// HideSpoilers: absent = unchanged (on when creating).
 	HideSpoilers *bool `json:"hideSpoilers"`
+	// AudioLanguage, SubtitleMode and SubtitleLanguage: absent = unchanged
+	// (original audio and no subtitles when creating). A mode other than
+	// "off" needs a language, in the body or already stored; "off" clears it.
+	AudioLanguage    *string `json:"audioLanguage"`
+	SubtitleMode     *string `json:"subtitleMode"`
+	SubtitleLanguage *string `json:"subtitleLanguage"`
 
 	maxAge *int
+}
+
+// validLanguage reports whether code is a known 2-letter (ISO 639-1)
+// language code.
+func validLanguage(code string) bool { return code != "" && subs.ISO1(code) == code }
+
+var subtitleModes = []string{"off", "always", "foreign"}
+
+// errSubtitleLanguageRequired: a subtitle mode other than "off" without a
+// language to go with it.
+var errSubtitleLanguageRequired = errors.New("subtitleLanguage is required when subtitleMode is not off")
+
+// resolveLanguages fills b's three language fields with the values to store
+// for profile id (0 = a new profile): what b sends, else what the profile
+// has, with the language cleared when the mode is off. It returns
+// auth.ErrUnknownProfile for an unknown id and errSubtitleLanguageRequired
+// when the result has a mode but no language.
+func (a *API) resolveLanguages(ctx context.Context, id int64, b *profileBody) error {
+	audio, mode, sub := "", "off", ""
+	if id != 0 {
+		err := a.db.QueryRowContext(ctx, `SELECT audio_language, subtitle_mode, subtitle_language FROM profiles WHERE id = ?`, id).
+			Scan(&audio, &mode, &sub)
+		if errors.Is(err, sql.ErrNoRows) {
+			return auth.ErrUnknownProfile
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if b.AudioLanguage != nil {
+		audio = *b.AudioLanguage
+	}
+	if b.SubtitleMode != nil {
+		mode = *b.SubtitleMode
+	}
+	if b.SubtitleLanguage != nil {
+		sub = *b.SubtitleLanguage
+	}
+	if mode == "off" {
+		sub = ""
+	} else if sub == "" {
+		return errSubtitleLanguageRequired
+	}
+	b.AudioLanguage, b.SubtitleMode, b.SubtitleLanguage = &audio, &mode, &sub
+	return nil
 }
 
 // checkProfile validates b (and fills in b.maxAge) and writes a 400 if it
@@ -119,6 +178,21 @@ func checkProfile(w http.ResponseWriter, b *profileBody) bool {
 		return false
 	}
 	b.maxAge = age
+	if b.AudioLanguage != nil && *b.AudioLanguage != "" && !validLanguage(*b.AudioLanguage) {
+		writeError(w, http.StatusBadRequest, apierr.CodeInvalidAudioLanguage,
+			"audioLanguage must be a 2-letter language code such as \"nl\", or \"\" for the original audio")
+		return false
+	}
+	if b.SubtitleMode != nil && !slices.Contains(subtitleModes, *b.SubtitleMode) {
+		writeError(w, http.StatusBadRequest, apierr.CodeInvalidSubtitleMode,
+			"subtitleMode must be one of "+strings.Join(subtitleModes, ", "))
+		return false
+	}
+	if b.SubtitleLanguage != nil && *b.SubtitleLanguage != "" && !validLanguage(*b.SubtitleLanguage) {
+		writeError(w, http.StatusBadRequest, apierr.CodeInvalidSubtitleLanguage,
+			"subtitleLanguage must be a 2-letter language code such as \"nl\"")
+		return false
+	}
 	return true
 }
 
@@ -138,6 +212,10 @@ func (a *API) createProfile(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if err := a.resolveLanguages(r.Context(), 0, &b); err != nil {
+		a.pinError(w, err)
+		return
+	}
 	p, err := a.insertProfile(r.Context(), household, &b)
 	if err != nil {
 		a.pinError(w, err)
@@ -154,8 +232,12 @@ func (a *API) insertProfile(ctx context.Context, householdID int64, b *profileBo
 		color = *b.Color
 	}
 	hide := b.HideSpoilers == nil || *b.HideSpoilers
-	res, err := a.db.ExecContext(ctx, `INSERT INTO profiles(name, color, household_id, max_age, hide_spoilers) VALUES(?, ?, ?, ?, ?)`,
-		*b.Name, color, householdID, b.maxAge, hide)
+	if err := a.resolveLanguages(ctx, 0, b); err != nil {
+		return adminProfileJSON{}, err
+	}
+	res, err := a.db.ExecContext(ctx, `INSERT INTO profiles(name, color, household_id, max_age, hide_spoilers,
+		audio_language, subtitle_mode, subtitle_language) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
+		*b.Name, color, householdID, b.maxAge, hide, *b.AudioLanguage, *b.SubtitleMode, *b.SubtitleLanguage)
 	if err != nil {
 		return adminProfileJSON{}, err
 	}
@@ -172,7 +254,8 @@ func (a *API) insertProfile(ctx context.Context, householdID int64, b *profileBo
 		}
 	}
 	return adminProfileJSON{ID: id, Name: *b.Name, Color: color,
-		HasPin: b.Pin != "", HouseholdID: householdID, MaxAge: b.maxAge, HideSpoilers: hide}, nil
+		HasPin: b.Pin != "", HouseholdID: householdID, MaxAge: b.maxAge, HideSpoilers: hide,
+		AudioLanguage: *b.AudioLanguage, SubtitleMode: *b.SubtitleMode, SubtitleLanguage: *b.SubtitleLanguage}, nil
 }
 
 // updateProfile changes the fields that are sent. A new householdId signs
@@ -193,6 +276,10 @@ func (a *API) updateProfile(w http.ResponseWriter, r *http.Request) {
 		if _, ok := a.householdExists(w, r.Context(), *b.HouseholdID); !ok {
 			return
 		}
+	}
+	if err := a.resolveLanguages(r.Context(), id, &b); err != nil {
+		a.pinError(w, err) // maps ErrUnknownProfile to 404
+		return
 	}
 	if b.HouseholdID != nil {
 		if err := a.auth.MoveProfile(r.Context(), id, *b.HouseholdID); err != nil {
@@ -222,13 +309,18 @@ func (a *API) deleteProfile(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// changeProfile sets the name, colour, age limit and spoiler setting of profile id where b
-// has them (checked already); auth.ErrUnknownProfile if there is no such
-// profile.
+// changeProfile sets the name, colour, age limit, spoiler setting and
+// language settings of profile id where b has them (checked already);
+// auth.ErrUnknownProfile if there is no such profile.
 func (a *API) changeProfile(ctx context.Context, id int64, b *profileBody) error {
+	if err := a.resolveLanguages(ctx, id, b); err != nil {
+		return err
+	}
 	res, err := a.db.ExecContext(ctx, `UPDATE profiles SET name = COALESCE(?, name), color = COALESCE(?, color),
-		max_age = CASE WHEN ? THEN ? ELSE max_age END, hide_spoilers = COALESCE(?, hide_spoilers)
-		WHERE id = ?`, b.Name, b.Color, b.MaxAge != nil, b.maxAge, b.HideSpoilers, id)
+		max_age = CASE WHEN ? THEN ? ELSE max_age END, hide_spoilers = COALESCE(?, hide_spoilers),
+		audio_language = ?, subtitle_mode = ?, subtitle_language = ?
+		WHERE id = ?`, b.Name, b.Color, b.MaxAge != nil, b.maxAge, b.HideSpoilers,
+		*b.AudioLanguage, *b.SubtitleMode, *b.SubtitleLanguage, id)
 	if err != nil {
 		return err
 	}
@@ -348,6 +440,8 @@ func (a *API) pinError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, apierr.CodeInvalidPIN, err.Error())
 	case errors.Is(err, auth.ErrUnknownProfile):
 		writeError(w, http.StatusNotFound, apierr.CodeProfileNotFound, "profile not found")
+	case errors.Is(err, errSubtitleLanguageRequired):
+		writeError(w, http.StatusBadRequest, apierr.CodeInvalidSubtitleLanguage, err.Error())
 	case errors.Is(err, auth.ErrProfileHasDependents):
 		writeError(w, http.StatusConflict, apierr.CodeProfileHasDependents,
 			"a device is locked to the profile or a user is tied to it; remove or unlock them first")

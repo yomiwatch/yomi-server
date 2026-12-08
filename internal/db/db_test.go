@@ -1557,3 +1557,37 @@ func TestMigrationV21OrphansAndFileColumns(t *testing.T) {
 		t.Fatalf("orphans %v (only Yomi's file, with its fingerprint)", got)
 	}
 }
+
+// Version 22: profile language settings and track_choices.
+func TestMigrationV22ProfileLanguages(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "yomi.db")
+	old := openAt(t, path, 21)
+	if _, err := old.Exec(`INSERT INTO profiles(id,name) VALUES(1,'Anna')`); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	d, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	var a, m, s string
+	if err := d.QueryRow(`SELECT audio_language, subtitle_mode, subtitle_language FROM profiles WHERE id = 1`).Scan(&a, &m, &s); err != nil || a != "" || m != "off" || s != "" {
+		t.Fatalf("defaults = %q %q %q, %v", a, m, s, err)
+	}
+	if _, err := d.Exec(`UPDATE profiles SET subtitle_mode = 'sometimes' WHERE id = 1`); err == nil {
+		t.Fatal("unknown subtitle_mode accepted")
+	}
+	if _, err := d.Exec(`INSERT INTO libraries(id,kind,path) VALUES(1,'movies','/m');
+		INSERT INTO items(id,kind,library_id,title) VALUES(7,'movie',1,'Alien');
+		INSERT INTO track_choices(profile_id,title_id,audio_language,subtitle_language,updated_at) VALUES(1,7,'nl','',5)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`DELETE FROM items WHERE id = 7`); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := d.QueryRow(`SELECT count(*) FROM track_choices`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("track_choices after item delete = %d, %v", n, err)
+	}
+}

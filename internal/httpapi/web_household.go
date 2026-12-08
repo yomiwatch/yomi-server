@@ -31,6 +31,10 @@ type webProfileJSON struct {
 	MaxAge *int   `json:"maxAge"` // null: no limit
 	// HideSpoilers: episodes not watched yet show no image or description.
 	HideSpoilers bool `json:"hideSpoilers"`
+	// AudioLanguage, SubtitleMode and SubtitleLanguage: see adminProfileJSON.
+	AudioLanguage    string `json:"audioLanguage"`
+	SubtitleMode     string `json:"subtitleMode"`
+	SubtitleLanguage string `json:"subtitleLanguage"`
 }
 
 type webHouseholdUserJSON struct {
@@ -159,8 +163,8 @@ func (a *API) webHousehold(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	me := currentUser(r).user
 	hh := me.HouseholdID
-	rows, err := a.rd.QueryContext(ctx, `SELECT id, name, color, pin_hash IS NOT NULL, max_age, hide_spoilers
-		FROM profiles WHERE household_id = ? ORDER BY id`, hh)
+	rows, err := a.rd.QueryContext(ctx, `SELECT id, name, color, pin_hash IS NOT NULL, max_age, hide_spoilers,
+		audio_language, subtitle_mode, subtitle_language FROM profiles WHERE household_id = ? ORDER BY id`, hh)
 	if err != nil {
 		a.internal(w, err)
 		return
@@ -170,7 +174,8 @@ func (a *API) webHousehold(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var p webProfileJSON
 		var maxAge sql.NullInt64
-		if err := rows.Scan(&p.ID, &p.Name, &p.Color, &p.HasPin, &maxAge, &p.HideSpoilers); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Color, &p.HasPin, &maxAge, &p.HideSpoilers,
+			&p.AudioLanguage, &p.SubtitleMode, &p.SubtitleLanguage); err != nil {
 			a.internal(w, err)
 			return
 		}
@@ -227,7 +232,7 @@ func (a *API) webHousehold(w http.ResponseWriter, r *http.Request) {
 }
 
 // webCreateProfile: POST /web/household/profiles {name, color?, pin?,
-// maxAge?, hideSpoilers?} adds a profile to the caller's household.
+// maxAge?, hideSpoilers?, audioLanguage?, subtitleMode?, subtitleLanguage?} adds a profile to the caller's household.
 func (a *API) webCreateProfile(w http.ResponseWriter, r *http.Request) {
 	var b profileBody
 	if !decode(w, r, &b) {
@@ -245,11 +250,12 @@ func (a *API) webCreateProfile(w http.ResponseWriter, r *http.Request) {
 		a.pinError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, webProfileJSON{ID: p.ID, Name: p.Name, Color: p.Color, HasPin: p.HasPin, MaxAge: p.MaxAge, HideSpoilers: p.HideSpoilers})
+	writeJSON(w, http.StatusCreated, webProfileJSON{ID: p.ID, Name: p.Name, Color: p.Color, HasPin: p.HasPin, MaxAge: p.MaxAge, HideSpoilers: p.HideSpoilers,
+		AudioLanguage: p.AudioLanguage, SubtitleMode: p.SubtitleMode, SubtitleLanguage: p.SubtitleLanguage})
 }
 
 // webUpdateProfile: PUT /web/household/profiles/{id} {name?, color?,
-// maxAge?, hideSpoilers?}; playback that is no longer allowed stops.
+// maxAge?, hideSpoilers?, audioLanguage?, subtitleMode?, subtitleLanguage?}; playback that is no longer allowed stops.
 func (a *API) webUpdateProfile(w http.ResponseWriter, r *http.Request) {
 	id, ok := a.pathProfile(w, r)
 	if !ok {
