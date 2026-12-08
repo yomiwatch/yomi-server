@@ -42,6 +42,7 @@ export interface SettingsChanges {
   customUrl?: string;
   transcodeVideo?: boolean;
   updateCheck?: boolean;
+  announceLan?: boolean;
   hardwareMode?: string;
   maxTranscodes?: number | null;
   uploadMbps?: number | null;
@@ -74,6 +75,7 @@ export default function Settings() {
   const [tmdbKey, setTmdbKey] = createSignal("");
   const [transcodeVideo, setTranscodeVideo] = createSignal(true);
   const [updateCheck, setUpdateCheck] = createSignal(true);
+  const [announceLan, setAnnounceLan] = createSignal(true);
   const [hardwareMode, setHardwareMode] = createSignal("auto");
   const [uploadText, setUploadText] = createSignal("");
   const [maxText, setMaxText] = createSignal("");
@@ -116,6 +118,7 @@ export default function Settings() {
   const barTextId = createUniqueId();
   const transcodeId = createUniqueId();
   const updateCheckId = createUniqueId();
+  const announceLanId = createUniqueId();
   let savedTimer: ReturnType<typeof setTimeout> | undefined;
   onCleanup(() => clearTimeout(savedTimer));
 
@@ -130,6 +133,7 @@ export default function Settings() {
     setTmdbKeyEmpty(false);
     setTranscodeVideo(savedTranscodeVideo(s));
     setUpdateCheck(s.updateCheck !== false);
+    setAnnounceLan(s.announceLan !== false);
     setHardwareMode(s.hardwareMode);
     setMaxText(String(s.maxTranscodes));
     setUploadText(s.uploadMbps > 0 ? String(s.uploadMbps) : "");
@@ -210,6 +214,7 @@ export default function Settings() {
     if (tmdbChoice() === "own" && key !== "") c.tmdbKey = key;
     if (transcodeVideo() !== savedTranscodeVideo(s)) c.transcodeVideo = transcodeVideo();
     if (updateCheck() !== (s.updateCheck !== false)) c.updateCheck = updateCheck();
+    if (announceLan() !== (s.announceLan !== false)) c.announceLan = announceLan();
     if (hardwareMode() !== s.hardwareMode) c.hardwareMode = hardwareMode();
     if (useDocker()) {
       c.maxTranscodes = null;
@@ -580,6 +585,19 @@ export default function Settings() {
                 </div>
                 <p class="settings-note" id={`${updateCheckId}-hint`}>
                   {t("settings.updateCheckHint")}
+                </p>
+                <div class="settings-row">
+                  <Switch
+                    id={announceLanId}
+                    labelledBy={`${announceLanId}-text`}
+                    describedBy={`${announceLanId}-hint`}
+                    checked={announceLan()}
+                    onChange={setAnnounceLan}
+                  />
+                  <span id={`${announceLanId}-text`}>{t("settings.announceLan")}</span>
+                </div>
+                <p class="settings-note" id={`${announceLanId}-hint`}>
+                  {t("settings.announceLanHint")}
                 </p>
                 <Show when={ratings.failed()}>
                   <div class="form-actions">

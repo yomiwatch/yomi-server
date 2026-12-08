@@ -900,6 +900,18 @@ describe("Settings unsaved changes", () => {
     await waitFor(() => expect(bodies["PUT /settings"]).toEqual({ updateCheck: false }));
   });
 
+  it("announce on the local network: shown on, sends false when turned off", async () => {
+    settings = { ...baseSettings, announceLan: undefined };
+    start();
+    await loaded();
+    const sw = screen.getByRole("switch", { name: "Announce on the local network" });
+    expect(sw.getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByText("Lets the Yomi app on a phone find this server on your home network.")).toBeTruthy();
+    fireEvent.click(sw);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(bodies["PUT /settings"]).toEqual({ announceLan: false }));
+  });
+
   it("treats a missing updateCheck as on", async () => {
     start();
     await loaded();

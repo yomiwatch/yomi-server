@@ -860,6 +860,8 @@
   "update.serverTooOld": "Yomi Connect needs a newer Yomi. Update Yomi to keep pairing and your address working.",
   "update.deprecatedEnv": "The setting {old} has a new name: {new}. Rename it in your container or service settings.",
   "settings.updateCheck": "Check for updates",
+  "settings.announceLan": "Announce on the local network",
+  "settings.announceLanHint": "Lets the Yomi app on a phone find this server on your home network.",
   "settings.updateCheckHint": "Once a day Yomi asks yomi.watch for the newest version. Nothing about you or your library is sent.",
   "errors.invalid_opensubtitles_credentials": "The OpenSubtitles key, user name or password isn't valid.",
   "errors.invalid_subtitle_languages": "Choose up to 6 subtitle languages.",
