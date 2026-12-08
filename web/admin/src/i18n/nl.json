@@ -636,7 +636,6 @@
   "settings.tmdbRemoveTitle": "Eigen sleutel verwijderen?",
   "settings.tmdbRemoveMessage": "Je bewaarde TMDB-sleutel wordt verwijderd. Yomi gebruikt dan de ingebouwde sleutel, als die er is.",
   "settings.tmdbAttribution": "Deze app gebruikt de TMDB API maar wordt niet door TMDB ondersteund of gecertificeerd.",
-  "settings.transcodingTitle": "Video omzetten",
   "settings.transcodeVideo": "Omzetten",
   "settings.transcodeVideoHint": "Video wordt alleen gekopieerd. Geluid kan nog wel worden omgezet. Een video die alleen na omzetten kan spelen, geeft een melding.",
   "settings.hardwareAuto": "Automatisch (gevonden: {kind})",
@@ -982,5 +981,6 @@
   "events.subtitlesLoginNeeded": "OpenSubtitles heeft nu je account nodig: vul je gebruikersnaam en wachtwoord in onder Instellingen → Ondertitels.",
   "errors.unknown_provider": "Deze ondertitelprovider is onbekend.",
   "errors.provider_unavailable": "Deze ondertitelprovider is niet beschikbaar in deze versie.",
-  "errors.invalid_provider_field": "Controleer de velden: er is er een leeg, te lang of bevat tekens die niet mogen."
+  "errors.invalid_provider_field": "Controleer de velden: er is er een leeg, te lang of bevat tekens die niet mogen.",
+  "subprovider.removeSecret": "Verwijderen"
 }

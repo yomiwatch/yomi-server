@@ -1,5 +1,5 @@
 // The languages a profile's audio and subtitles can be set to, and what a track pick stores. The
-// list is a copy of the admin's (subtitleLanguageChoices in web/admin/src/pages/SubtitleSettings.tsx):
+// list is a copy of the admin's (subtitleLanguageChoices in web/admin/src/pages/settings/Subtitles.tsx):
 // two copies of a short list are simpler than a module shared between two apps.
 import type { Detail } from "@yomiwatch/sdk/api/types";
 import { lang } from "../i18n";

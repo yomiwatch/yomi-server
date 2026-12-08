@@ -636,7 +636,6 @@
   "settings.tmdbRemoveTitle": "Remove own key?",
   "settings.tmdbRemoveMessage": "Your saved TMDB key will be deleted. Yomi then uses the built-in key, if there is one.",
   "settings.tmdbAttribution": "This product uses the TMDB API but is not endorsed or certified by TMDB.",
-  "settings.transcodingTitle": "Transcoding",
   "settings.transcodeVideo": "Convert video",
   "settings.transcodeVideoHint": "Videos are only copied. Audio can still be converted. A video that can only play after converting shows a message.",
   "settings.hardwareAuto": "Automatic (found: {kind})",
@@ -982,5 +981,6 @@
   "events.subtitlesLoginNeeded": "OpenSubtitles now needs your account: add your user name and password under Settings → Subtitles.",
   "errors.unknown_provider": "This subtitle provider is unknown.",
   "errors.provider_unavailable": "This subtitle provider isn't available in this build.",
-  "errors.invalid_provider_field": "Check the fields: one is empty, too long or has characters that aren't allowed."
+  "errors.invalid_provider_field": "Check the fields: one is empty, too long or has characters that aren't allowed.",
+  "subprovider.removeSecret": "Remove"
 }

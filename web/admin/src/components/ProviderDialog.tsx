@@ -2,7 +2,8 @@
 // subprovider.<id>.<field>, else the field name), a Test of what is typed
 // (nothing is saved; shows the downloads left today) and Save, which sends
 // only the changed fields with PUT /subtitles/providers. A secret field
-// starts empty ("Saved" when it has a value) and is only sent when typed.
+// starts empty ("Saved" when it has a value) and is only sent when typed;
+// Remove clears a saved one at once. Closing with typed input asks first.
 import { createSignal, For, Show } from "solid-js";
 import { api } from "../api/client";
 import type { SubtitleProvider, SubtitleProviderField, SubtitleProviderTest } from "../api/types";
@@ -10,14 +11,17 @@ import { createAction } from "../forms";
 import { errorText, hasKey, t } from "../i18n";
 import Button from "./Button";
 import Dialog from "./Dialog";
+import { createDiscardGuard } from "./DiscardGuard";
 import ErrorText from "./ErrorText";
 import Field from "./Field";
 
 export interface ProviderDialogProps {
   provider: SubtitleProvider;
   onClose: () => void;
-  /** The fields were saved: the providers as the server has them now. */
+  /** The fields were saved: the providers as the server has them now (the dialog is done). */
   onSaved: (providers: SubtitleProvider[]) => void;
+  /** A saved secret was removed: the providers as the server has them now (the dialog stays). */
+  onChanged: (providers: SubtitleProvider[]) => void;
 }
 
 /** The label of a provider's field; the field name when not translated. */
@@ -43,6 +47,15 @@ export default function ProviderDialog(props: ProviderDialogProps) {
     }
     return out;
   }
+
+  const dirty = () => Object.keys(typed(true)).length > 0;
+  const guard = createDiscardGuard(dirty, () => props.onClose());
+
+  const remove = createAction(async (name: string) => {
+    const list = await api<SubtitleProvider[]>("PUT", "/subtitles/providers", { fields: { [p().id]: { [name]: "" } } });
+    props.onChanged(list);
+    return list;
+  });
 
   const [tested, setTested] = createSignal<SubtitleProviderTest>();
   const test = createAction(async () => {
@@ -78,10 +91,10 @@ export default function ProviderDialog(props: ProviderDialogProps) {
     <Dialog
       open
       title={t("subprovider.dialogTitle", { name: p().name })}
-      onClose={() => props.onClose()}
+      onClose={guard.close}
       footer={
         <>
-          <Button variant="secondary" onClick={() => props.onClose()}>
+          <Button variant="secondary" onClick={guard.close}>
             {t("common.cancel")}
           </Button>
           <Button variant="primary" type="submit" form={formId} busy={save.pending()}>
@@ -102,9 +115,22 @@ export default function ProviderDialog(props: ProviderDialogProps) {
               maxLength={f.max > 0 ? f.max : undefined}
               value={value(f)}
               onInput={(e) => setValues({ ...values(), [f.name]: e.currentTarget.value })}
+              action={
+                f.secret && f.set ? (
+                  <Button
+                    variant="danger"
+                    aria-label={t("settings.subRemove", { name: fieldLabel(p().id, f.name) })}
+                    busy={remove.pending()}
+                    onClick={() => void remove.run(f.name)}
+                  >
+                    {t("subprovider.removeSecret")}
+                  </Button>
+                ) : undefined
+              }
             />
           )}
         </For>
+        <ErrorText>{remove.error() && errorText(remove.error()!)}</ErrorText>
         <div class="form-actions">
           <Button size="sm" busy={test.pending()} onClick={() => void test.run()}>
             {t("subprovider.test")}
@@ -120,6 +146,7 @@ export default function ProviderDialog(props: ProviderDialogProps) {
         </div>
         <ErrorText>{save.error() && errorText(save.error()!)}</ErrorText>
       </form>
+      {guard.confirm}
     </Dialog>
   );
 }

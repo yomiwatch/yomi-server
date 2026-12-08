@@ -238,6 +238,28 @@ describe("Subtitles: providers", () => {
     expect(screen.getByRole("switch", { name: "OpenSubtitles.com" }).getAttribute("aria-checked")).toBe("false");
   });
 
+  it("keeps the saved settings when the providers fail, and retries only the providers", async () => {
+    let fail = true;
+    srv.routes["PUT /subtitles/providers"] = (b): Reply =>
+      fail ? [400, { error: "no", code: "provider_unavailable" }] : [200, applyProviders(b as Parameters<typeof applyProviders>[0])];
+    start();
+    await loaded();
+    fireEvent.change(screen.getByLabelText("Add a language"), { target: { value: "en" } });
+    fireEvent.click(screen.getByRole("switch", { name: "Fresh Subs" }));
+    fireEvent.click(button("Save"));
+    expect(await screen.findByText("This subtitle provider isn't available in this build.")).toBeTruthy();
+    expect(srv.settings.subtitleLanguages).toEqual(["en"]);
+    expect(screen.getByText("English")).toBeTruthy();
+    expect(screen.getByText("You have unsaved changes")).toBeTruthy();
+    expect(screen.getByRole("switch", { name: "Fresh Subs" }).getAttribute("aria-checked")).toBe("true");
+    fail = false;
+    srv.calls = [];
+    fireEvent.click(button("Save"));
+    expect(await screen.findByText("Settings saved.")).toBeTruthy();
+    expect(srv.calls.filter((c) => c.startsWith("PUT"))).toEqual(["PUT /subtitles/providers"]);
+    expect(srv.bodies["PUT /subtitles/providers"]).toEqual({ order: ["opensubtitles", "gone", "fresh"], enabled: { fresh: true } });
+  });
+
   it("shows a failed providers save in the bar", async () => {
     srv.routes["PUT /subtitles/providers"] = () => [400, { error: "no", code: "provider_unavailable" }];
     start();
@@ -366,6 +388,48 @@ describe("Subtitles: Set up dialog", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(srv.calls).not.toContain("PUT /subtitles/providers");
+  });
+
+  it("removes a saved password at once, keeping the dialog open", async () => {
+    srv.routes["PUT /subtitles/providers"] = (b) => {
+      const list = applyProviders(b as Parameters<typeof applyProviders>[0]);
+      providers = list.map((p) => (p.id === "opensubtitles" ? { ...p, configured: false } : p));
+      return [200, providers];
+    };
+    const dialog = await openDialog("OpenSubtitles.com");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove Password" }));
+    await waitFor(() => expect(srv.bodies["PUT /subtitles/providers"]).toEqual({ fields: { opensubtitles: { password: "" } } }));
+    await waitFor(() => expect(within(dialog).queryByRole("button", { name: "Remove Password" })).toBeNull());
+    expect(within(dialog).queryByText("Saved")).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Set up OpenSubtitles.com" })).toBe(dialog);
+    const row = screen.getByText("OpenSubtitles.com", { selector: ".provider-name" }).closest("li")!;
+    expect(within(row as HTMLElement).getByText("Not set up")).toBeTruthy();
+  });
+
+  it("offers no Remove for a secret that is not saved", async () => {
+    const dialog = await openDialog("Fresh Subs");
+    expect(within(dialog).queryByRole("button", { name: /^Remove/ })).toBeNull();
+  });
+
+  it("asks before dropping typed values on Cancel", async () => {
+    const dialog = await openDialog("OpenSubtitles.com");
+    fireEvent.input(within(dialog).getByLabelText("User name"), { target: { value: "other" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    const ask = await screen.findByRole("dialog", { name: "Discard changes?" });
+    fireEvent.click(within(ask).getByRole("button", { name: "Keep editing" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Discard changes?" })).toBeNull());
+    expect((within(dialog).getByLabelText("User name") as HTMLInputElement).value).toBe("other");
+    fireEvent.keyDown(within(dialog).getByLabelText("User name"), { key: "Escape" });
+    const again = await screen.findByRole("dialog", { name: "Discard changes?" });
+    fireEvent.click(within(again).getByRole("button", { name: "Discard" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(srv.calls).not.toContain("PUT /subtitles/providers");
+  });
+
+  it("closes at once on Cancel when nothing was typed", async () => {
+    const dialog = await openDialog("OpenSubtitles.com");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   it("shows a field error in the dialog", async () => {

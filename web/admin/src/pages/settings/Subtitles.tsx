@@ -54,7 +54,8 @@ export default function Subtitles() {
   const [providersError, setProvidersError] = createSignal<ApiError>();
   const [order, setOrder] = createSignal<string[]>([]);
   const [enabled, setEnabled] = createSignal<Record<string, boolean>>({});
-  const [setUp, setSetUp] = createSignal<SubtitleProvider>();
+  // The provider whose Set up dialog is open (its id: the dialog follows the list).
+  const [setUp, setSetUp] = createSignal<string>();
   const [status, setStatus] = createSignal<SubtitleStatus>();
   const focus = createPageFocus();
 
@@ -182,14 +183,15 @@ export default function Subtitles() {
       barError={errors.bar()}
       dialogs={
         <Show when={setUp()}>
-          {(p) => (
+          {(id) => (
             <ProviderDialog
-              provider={p()}
+              provider={provider(id())}
               onClose={() => setSetUp(undefined)}
               onSaved={(list) => {
                 setProviders(list);
                 setSetUp(undefined);
               }}
+              onChanged={setProviders}
             />
           )}
         </Show>
@@ -255,7 +257,7 @@ export default function Subtitles() {
                 provider={provider}
                 onToggle={(id, on) => setEnabled({ ...enabled(), [id]: on })}
                 onMove={move}
-                onSetUp={setSetUp}
+                onSetUp={(p) => setSetUp(p.id)}
               />
             </Show>
           </section>

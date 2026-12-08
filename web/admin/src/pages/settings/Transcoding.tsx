@@ -141,8 +141,7 @@ export default function Transcoding() {
   return (
     <SettingsPage section="transcoding" form={form} focus={focus} barError={errors.bar()}>
       {(s) => (
-        <section class="card" aria-labelledby="settings-transcoding">
-          <h2 id="settings-transcoding">{t("settings.transcodingTitle")}</h2>
+        <section class="card" aria-labelledby="settings-page-title">
           {/* "off" is not a hardware mode: it switches video conversion off (transcodeVideo) and keeps the mode. */}
           <Select
             id={transcodeId}

@@ -19,6 +19,9 @@ describe("Transcoding", () => {
     start();
     expect((await loaded()).value).toBe("2");
     expect(screen.getByRole("heading", { level: 1, name: "Transcoding" })).toBeTruthy();
+    // The page's heading names the card: no second "Transcoding" above it.
+    expect(screen.queryByRole("heading", { level: 2, name: "Transcoding" })).toBeNull();
+    expect(screen.getByRole("region", { name: "Transcoding" })).toBeTruthy();
     expect((screen.getByLabelText("Temporary folder") as HTMLInputElement).value).toBe("/transcode");
     expect((screen.getByLabelText("Temporary folder") as HTMLInputElement).readOnly).toBe(true);
     // Nothing changed: no save bar.
