@@ -141,3 +141,16 @@ func TestWatchAnnouncementRetriesOldValueAfterFailedSwitch(t *testing.T) {
 		t.Errorf("calls = %v, want %v", r.calls, want)
 	}
 }
+
+func TestWatchAnnouncementWithdrawsAfterFailedSwitch(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	a := &announcement{Name: "A", URL: "https://a.yomi.direct:1", Port: 1}
+	b := &announcement{Name: "B", URL: "https://a.yomi.direct:1", Port: 1}
+	r := &fakeResponder{failName: "B"}
+	watchAnnouncement(ctx, slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)), steppedWant(cancel, []*announcement{a, b, nil}, 0), r, time.Millisecond)
+	want := []string{"Announce(A)", "Announce(B)", "Withdraw()"}
+	if !reflect.DeepEqual(r.calls, want) {
+		t.Errorf("calls = %v, want %v", r.calls, want)
+	}
+}

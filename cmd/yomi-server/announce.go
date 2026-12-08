@@ -49,22 +49,24 @@ type responder interface {
 func watchAnnouncement(ctx context.Context, log *slog.Logger, want func() (announcement, bool), r responder, interval time.Duration) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
-	var applied *announcement
+	var applied *announcement // what was last announced successfully; nil after a failure
+	live := false             // something may still be announced: set by a successful Announce, cleared by Withdraw
 	failed := false
 	for {
 		if ctx.Err() != nil {
 			// Checked here, not only in the select: a tick that is ready
 			// together with ctx.Done may win the select.
-			if applied != nil {
+			if live {
 				r.Withdraw()
 			}
 			return
 		}
 		if a, ok := want(); !ok {
-			if applied != nil {
+			if live {
 				r.Withdraw()
-				applied = nil
+				live = false
 			}
+			applied = nil
 			failed = false
 		} else if applied == nil || *applied != a {
 			if err := r.Announce(a); err != nil {
@@ -77,6 +79,7 @@ func watchAnnouncement(ctx context.Context, log *slog.Logger, want func() (annou
 				applied = nil
 			} else {
 				applied = &a
+				live = true
 				failed = false
 			}
 		}
