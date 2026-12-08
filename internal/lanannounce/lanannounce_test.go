@@ -2,8 +2,12 @@ package lanannounce
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
+	"math/rand/v2"
+	"net"
+	"slices"
 	"testing"
 	"time"
 
@@ -52,6 +56,12 @@ func browse(t *testing.T, name string) (dnssd.BrowseEntry, bool) {
 	return dnssd.BrowseEntry{}, false
 }
 
+// unique makes an instance name unique to this run, so two runs on one
+// network do not collide.
+func unique(name string) string {
+	return fmt.Sprintf("%s %06x", name, rand.IntN(1<<24))
+}
+
 func newTestResponder(t *testing.T) *Responder {
 	r := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	t.Cleanup(r.Withdraw)
@@ -61,13 +71,14 @@ func newTestResponder(t *testing.T) *Responder {
 func TestAnnounceIsBrowsable(t *testing.T) {
 	needMulticast(t)
 	r := newTestResponder(t)
-	if err := r.Announce("Test", "https://k7qm28.yomi.direct:8098", 8098,
+	name := unique("Test")
+	if err := r.Announce(name, "https://k7qm28.yomi.direct:8098", 8098,
 		[]string{"url=https://k7qm28.yomi.direct:8098", "v=1"}); err != nil {
 		t.Fatalf("Announce: %v", err)
 	}
-	e, ok := browse(t, "Test")
+	e, ok := browse(t, name)
 	if !ok {
-		t.Fatal("instance Test not found when browsing _yomi._tcp")
+		t.Fatalf("instance %q not found when browsing _yomi._tcp", name)
 	}
 	if e.Text["url"] != "https://k7qm28.yomi.direct:8098" || e.Text["v"] != "1" || len(e.Text) != 2 {
 		t.Errorf("TXT = %v, want url=https://k7qm28.yomi.direct:8098 and v=1", e.Text)
@@ -80,23 +91,24 @@ func TestAnnounceIsBrowsable(t *testing.T) {
 func TestAnnounceReplaces(t *testing.T) {
 	needMulticast(t)
 	r := newTestResponder(t)
-	if err := r.Announce("Test A", "https://a.yomi.direct", 8098,
+	nameA, nameB := unique("Test A"), unique("Test B")
+	if err := r.Announce(nameA, "https://a.yomi.direct", 8098,
 		[]string{"url=https://a.yomi.direct", "v=1"}); err != nil {
 		t.Fatalf("Announce A: %v", err)
 	}
-	if err := r.Announce("Test B", "https://b.yomi.direct:9000", 9000,
+	if err := r.Announce(nameB, "https://b.yomi.direct:9000", 9000,
 		[]string{"url=https://b.yomi.direct:9000", "v=1"}); err != nil {
 		t.Fatalf("Announce B: %v", err)
 	}
-	e, ok := browse(t, "Test B")
+	e, ok := browse(t, nameB)
 	if !ok {
-		t.Fatal("instance Test B not found after replacing Test A")
+		t.Fatalf("instance %q not found after replacing %q", nameB, nameA)
 	}
 	if e.Text["url"] != "https://b.yomi.direct:9000" || e.Port != 9000 {
 		t.Errorf("got url %q port %d", e.Text["url"], e.Port)
 	}
-	if _, ok := browse(t, "Test A"); ok {
-		t.Error("Test A is still announced after replacing it")
+	if _, ok := browse(t, nameA); ok {
+		t.Errorf("%q is still announced after replacing it", nameA)
 	}
 }
 
@@ -104,4 +116,31 @@ func TestWithdrawWithoutAnnounce(t *testing.T) {
 	r := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	r.Withdraw()
 	r.Withdraw()
+}
+
+func TestLANInterfaces(t *testing.T) {
+	up := net.FlagUp | net.FlagMulticast
+	v4 := func(s string) net.Addr { ip, n, _ := net.ParseCIDR(s); n.IP = ip; return n }
+	lan := []net.Addr{v4("192.168.1.10/24"), v4("fe80::1/64")}
+	ifis := []netInterface{
+		{Name: "lo", Flags: up | net.FlagLoopback, Addrs: []net.Addr{v4("127.0.0.1/8")}},
+		{Name: "br0", Flags: up, Addrs: lan},
+		{Name: "eth1", Flags: up, Addrs: []net.Addr{&net.IPAddr{IP: net.ParseIP("10.0.0.5")}}},
+		{Name: "eth2", Flags: net.FlagMulticast, Addrs: lan},               // down
+		{Name: "tun0", Flags: net.FlagUp, Addrs: lan},                      // no multicast
+		{Name: "eth3", Flags: up, Addrs: []net.Addr{v4("169.254.3.4/16")}}, // link-local only
+		{Name: "eth4", Flags: up, Addrs: []net.Addr{v4("fd00::5/64")}},     // IPv6 only
+		{Name: "veth1a2b", Flags: up, Addrs: lan},
+		{Name: "docker0", Flags: up, Addrs: []net.Addr{v4("172.17.0.1/16")}},
+		{Name: "br-5f3c", Flags: up, Addrs: []net.Addr{v4("172.18.0.1/16")}},
+		{Name: "virbr0", Flags: up, Addrs: []net.Addr{v4("192.168.122.1/24")}},
+	}
+	if got, want := lanInterfaces(ifis), []string{"br0", "eth1"}; !slices.Equal(got, want) {
+		t.Errorf("lanInterfaces = %v, want %v", got, want)
+	}
+	// Nothing qualifies: nil, so dnssd announces on every multicast
+	// interface rather than nowhere.
+	if got := lanInterfaces(ifis[3:]); got != nil {
+		t.Errorf("lanInterfaces without a LAN interface = %v, want nil", got)
+	}
 }

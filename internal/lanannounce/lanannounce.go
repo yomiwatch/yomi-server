@@ -20,6 +20,7 @@ package lanannounce
 import (
 	"context"
 	"log/slog"
+	"net"
 	"os"
 	"strings"
 	"sync"
@@ -64,11 +65,12 @@ func (r *Responder) Announce(name, url string, port int, txt []string) error {
 	r.stopLocked()
 
 	svc, err := dnssd.NewService(dnssd.Config{
-		Name: name,
-		Type: serviceType,
-		Host: host(),
-		Port: port,
-		Text: textMap(txt),
+		Name:   name,
+		Type:   serviceType,
+		Host:   host(),
+		Port:   port,
+		Text:   textMap(txt),
+		Ifaces: lanInterfaces(systemInterfaces()),
 	})
 	if err != nil {
 		return err
@@ -143,4 +145,77 @@ func host() string {
 	}
 	h, _, _ = strings.Cut(h, ".")
 	return "yomi-" + h
+}
+
+// netInterface is a network interface with its addresses, as
+// lanInterfaces needs it.
+type netInterface struct {
+	Name  string
+	Flags net.Flags
+	Addrs []net.Addr
+}
+
+// systemInterfaces lists this machine's interfaces with their addresses.
+func systemInterfaces() []netInterface {
+	ifis, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	out := make([]netInterface, 0, len(ifis))
+	for _, ifi := range ifis {
+		addrs, _ := ifi.Addrs()
+		out = append(out, netInterface{Name: ifi.Name, Flags: ifi.Flags, Addrs: addrs})
+	}
+	return out
+}
+
+// skippedPrefixes are container and VM bridges: nobody browses for the
+// server there, and dnssd sends its goodbyes one interface at a time with a
+// 250 ms pause, so on an Unraid host with many containers they would add
+// seconds to every stop and replace.
+var skippedPrefixes = []string{"veth", "docker", "br-", "virbr"}
+
+// lanInterfaces is the names of the interfaces to announce on: up,
+// multicast, not loopback, not a container or VM bridge, with an IPv4
+// address that is not link-local. Nil (dnssd's default: every multicast
+// interface) when none qualifies, rather than announcing nowhere.
+func lanInterfaces(ifis []netInterface) []string {
+	var names []string
+	for _, ifi := range ifis {
+		if ifi.Flags&net.FlagUp == 0 || ifi.Flags&net.FlagMulticast == 0 || ifi.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		if hasAnyPrefix(ifi.Name, skippedPrefixes) || !hasLANIPv4(ifi.Addrs) {
+			continue
+		}
+		names = append(names, ifi.Name)
+	}
+	return names
+}
+
+func hasAnyPrefix(s string, prefixes []string) bool {
+	for _, p := range prefixes {
+		if strings.HasPrefix(s, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasLANIPv4 reports whether addrs has an IPv4 address that is not
+// link-local (169.254/16) or loopback.
+func hasLANIPv4(addrs []net.Addr) bool {
+	for _, a := range addrs {
+		var ip net.IP
+		switch v := a.(type) {
+		case *net.IPNet:
+			ip = v.IP
+		case *net.IPAddr:
+			ip = v.IP
+		}
+		if ip4 := ip.To4(); ip4 != nil && !ip4.IsLinkLocalUnicast() && !ip4.IsLoopback() {
+			return true
+		}
+	}
+	return false
 }
