@@ -92,7 +92,8 @@ export async function acceptInvitation(page: Page, username: string, password: s
  * the first change (the server then asks for it; 10 minutes not again).
  */
 export async function addProfile(page: Page, name: string, pin?: string, confirmWith?: string): Promise<void> {
-  await page.getByRole("main").getByRole("button", { name: "Add profile" }).click();
+  // An empty household shows the button twice: in the header and in the empty state.
+  await page.getByRole("main").getByRole("button", { name: "Add profile" }).first().click();
   const dialog = page.getByRole("dialog", { name: "Add profile" });
   await dialog.getByLabel("Name").fill(name);
   if (pin) await dialog.getByLabel("PIN (4 digits)").fill(pin);
