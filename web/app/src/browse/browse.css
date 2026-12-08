@@ -850,11 +850,31 @@
   text-align: left;
 }
 /* "Watched" on a poster: bottom left, the menu button has the top right. */
-.badge-bottom {
-  top: auto;
-  right: auto;
-  bottom: 10px;
-  left: 10px;
+/* A watched title, as on the TV: the poster dimmed, an amber check in a dark circle at the top
+   right, where the "⋯" (same size) shows instead on hover. On touch the "⋯" always shows there, so
+   the check moves to the top left. */
+.poster-image-watched img {
+  opacity: 0.55;
+}
+.poster-watched {
+  position: absolute;
+  z-index: 3;
+  top: 8px;
+  right: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: rgba(11, 13, 16, 0.8);
+  color: var(--accent);
+}
+@media (hover: none) {
+  .poster-watched {
+    right: auto;
+    left: 8px;
+  }
 }
 
 /* Season tabs with "Mark season as watched" next to them. */
@@ -1025,6 +1045,14 @@
   .episode-mark:not(.on) {
     opacity: 0;
     transition: opacity 0.15s ease-out;
+  }
+  .poster-watched {
+    transition: opacity 0.15s ease-out;
+  }
+  .tile:hover .poster-watched,
+  .tile:focus-within .poster-watched,
+  .tile-menu-open .poster-watched {
+    opacity: 0;
   }
   .tile:hover .card-more,
   .tile:focus-within .card-more,
