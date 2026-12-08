@@ -1,8 +1,8 @@
 // The hero of a title detail page (movie and series): backdrop with two
 // gradients, back link, poster, title, a meta line with outline badges, the
-// overview and the actions (Edit title, ⋯ menu).
+// overview (4 lines, then More) and the actions (Edit title, ⋯ menu).
 import { A } from "@solidjs/router";
-import { For, Show } from "solid-js";
+import { createEffect, createSignal, For, on, onCleanup, Show } from "solid-js";
 import type { TitleDetail } from "../api/types";
 import { t } from "../i18n";
 import Icon from "./Icon";
@@ -19,6 +19,52 @@ export interface TitleHeroProps {
   onSearchSubtitles?: () => void;
   subtitlesBusy?: boolean;
   menu: MenuItem[];
+}
+
+/**
+ * The overview, at most 4 lines (CSS line clamp). "More" shows the rest and
+ * "Less" folds it again; the button is there only while the text is cut off.
+ */
+function Overview(props: { text: string }) {
+  const [expanded, setExpanded] = createSignal(false);
+  const [clipped, setClipped] = createSignal(false);
+  let el!: HTMLParagraphElement;
+  const measure = () => {
+    if (!expanded()) setClipped(el.scrollHeight > el.clientHeight + 1);
+  };
+  // A new text (another title) starts folded.
+  createEffect(
+    on(
+      () => props.text,
+      () => {
+        setExpanded(false);
+        measure();
+      },
+    ),
+  );
+  if (typeof ResizeObserver !== "undefined") {
+    const ro = new ResizeObserver(measure);
+    queueMicrotask(() => ro.observe(el));
+    onCleanup(() => ro.disconnect());
+  }
+  return (
+    <>
+      <p ref={el} id="title-hero-overview" class="title-hero-overview" classList={{ "title-hero-overview-open": expanded() }}>
+        {props.text}
+      </p>
+      <Show when={clipped() || expanded()}>
+        <button
+          type="button"
+          class="link-button title-hero-more"
+          aria-expanded={expanded()}
+          aria-controls="title-hero-overview"
+          onClick={() => setExpanded(!expanded())}
+        >
+          {expanded() ? t("title.overviewLess") : t("title.overviewMore")}
+        </button>
+      </Show>
+    </>
+  );
 }
 
 export default function TitleHero(props: TitleHeroProps) {
@@ -55,7 +101,7 @@ export default function TitleHero(props: TitleHeroProps) {
               <For each={props.badges}>{(b) => <span class="title-badge">{b}</span>}</For>
             </div>
             <Show when={props.item.overview}>
-              <p class="title-hero-overview">{props.item.overview}</p>
+              <Overview text={props.item.overview} />
             </Show>
             <div class="title-hero-actions">
               <button type="button" class="title-hero-btn" onClick={() => props.onEdit()}>

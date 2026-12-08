@@ -3323,6 +3323,27 @@
   font-size: 16px;
   line-height: 1.55;
   color: var(--soft);
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.title-hero-overview-open {
+  display: block;
+  -webkit-line-clamp: unset;
+  line-clamp: unset;
+  overflow: visible;
+}
+
+.title-hero-more {
+  align-self: flex-start;
+  margin-top: -6px;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
 }
 
 .title-hero-actions {

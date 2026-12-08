@@ -917,6 +917,8 @@
   "settings.osPasswordRemove": "Wachtwoord verwijderen",
   "media.filter.nosubs": "Zonder {lang}-ondertitels",
   "title.searchSubtitles": "Ondertitels zoeken",
+  "title.overviewMore": "Meer",
+  "title.overviewLess": "Minder",
   "title.seasonOptions": "Opties voor dit seizoen",
   "title.episodeOptions": "Opties voor {title}",
   "episodeNumber.set": "Afleveringsnummer instellen…",

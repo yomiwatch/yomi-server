@@ -917,6 +917,8 @@
   "settings.osPasswordRemove": "Remove password",
   "media.filter.nosubs": "Without {lang} subtitles",
   "title.searchSubtitles": "Search subtitles",
+  "title.overviewMore": "More",
+  "title.overviewLess": "Less",
   "title.seasonOptions": "Options for this season",
   "title.episodeOptions": "Options for {title}",
   "episodeNumber.set": "Set episode number…",
