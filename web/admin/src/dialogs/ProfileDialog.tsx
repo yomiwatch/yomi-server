@@ -14,7 +14,7 @@
 // Mount it while it should be open (it reads `existing` once).
 import { createSignal, createUniqueId, For, Show } from "solid-js";
 import { api } from "../api/client";
-import type { Household, MaxAge, Profile, ProfileDependents } from "../api/types";
+import type { Household, MaxAge, Profile, ProfileDependents, SubtitleMode } from "../api/types";
 import { colorHex, firstFreeColor, profileColors, type ColorKey } from "../colors";
 import Button from "../components/Button";
 import ConfirmDialog from "../components/ConfirmDialog";
@@ -27,6 +27,7 @@ import Switch from "../components/Switch";
 import { createAction } from "../forms";
 import { errorText, t } from "../i18n";
 import { countryName, currentRatingSystem, limitAges, ratingLabel } from "../ratings";
+import { languageName, subtitleLanguageChoices } from "../pages/SubtitleSettings";
 import PinDialog, { checkPin, PinFields } from "./PinDialog";
 
 /** The age limits offered while the rating system is unknown. */
@@ -124,18 +125,30 @@ export interface ProfileDialogProps {
   onChanged(): void;
 }
 
-type Draft = { name: string; householdId: number; maxAge: MaxAge | null; color: ColorKey; hideSpoilers: boolean };
+type Draft = { name: string; householdId: number; maxAge: MaxAge | null; color: ColorKey;
+  hideSpoilers: boolean;
+  audioLanguage: string;
+  subtitleMode: SubtitleMode;
+  subtitleLanguage: string;
+};
 
 export default function ProfileDialog(props: ProfileDialogProps) {
   const existing = props.existing;
   const start: Draft = existing
-    ? { name: existing.name, householdId: existing.householdId, maxAge: existing.maxAge, color: existing.color, hideSpoilers: existing.hideSpoilers }
+    ? { name: existing.name, householdId: existing.householdId, maxAge: existing.maxAge, color: existing.color, hideSpoilers: existing.hideSpoilers,
+        audioLanguage: existing.audioLanguage,
+        subtitleMode: existing.subtitleMode,
+        subtitleLanguage: existing.subtitleLanguage,
+      }
     : {
         name: "",
         householdId: props.households[0]?.id ?? 0,
         maxAge: null,
         color: firstFreeColor(props.profiles.map((p) => p.color)),
         hideSpoilers: true,
+        audioLanguage: "",
+        subtitleMode: "off",
+        subtitleLanguage: "",
       };
 
   const [name, setName] = createSignal(start.name);
@@ -143,6 +156,9 @@ export default function ProfileDialog(props: ProfileDialogProps) {
   const [maxAge, setMaxAge] = createSignal<MaxAge | null>(start.maxAge);
   const [color, setColor] = createSignal<ColorKey>(start.color);
   const [hideSpoilers, setHideSpoilers] = createSignal(start.hideSpoilers);
+  const [audioLanguage, setAudioLanguage] = createSignal(start.audioLanguage);
+  const [subtitleMode, setSubtitleMode] = createSignal<SubtitleMode>(start.subtitleMode);
+  const [subtitleLanguage, setSubtitleLanguage] = createSignal(start.subtitleLanguage);
   const [nameError, setNameError] = createSignal<string>();
 
   // Adding: the PIN switch and the two fields.
@@ -207,6 +223,11 @@ export default function ProfileDialog(props: ProfileDialogProps) {
       if (chooseHousehold()) b.householdId = householdId();
       if (maxAge() !== null) b.maxAge = maxAge();
       if (!hideSpoilers()) b.hideSpoilers = false;
+      if (audioLanguage() !== "") b.audioLanguage = audioLanguage();
+      if (subtitleMode() !== "off") {
+        b.subtitleMode = subtitleMode();
+        b.subtitleLanguage = subtitleLanguage();
+      }
       if (pinOn()) b.pin = pin();
       return b;
     }
@@ -215,6 +236,11 @@ export default function ProfileDialog(props: ProfileDialogProps) {
     if (householdId() !== existing.householdId) b.householdId = householdId();
     if (maxAge() !== existing.maxAge) b.maxAge = maxAge();
     if (hideSpoilers() !== existing.hideSpoilers) b.hideSpoilers = hideSpoilers();
+    if (audioLanguage() !== existing.audioLanguage) b.audioLanguage = audioLanguage();
+    if (subtitleMode() !== existing.subtitleMode || subtitleLanguage() !== existing.subtitleLanguage) {
+      b.subtitleMode = subtitleMode();
+      b.subtitleLanguage = subtitleLanguage();
+    }
     return b;
   }
 
@@ -227,6 +253,9 @@ export default function ProfileDialog(props: ProfileDialogProps) {
       maxAge() !== start.maxAge ||
       color() !== start.color ||
       hideSpoilers() !== start.hideSpoilers ||
+      audioLanguage() !== start.audioLanguage ||
+      subtitleMode() !== start.subtitleMode ||
+      subtitleLanguage() !== start.subtitleLanguage ||
       pinOn()
     );
   };
@@ -259,6 +288,24 @@ export default function ProfileDialog(props: ProfileDialogProps) {
     }
     if (on) setPinDialog("set");
     else setConfirmRemovePin(true);
+  }
+
+  /** The stored language stays choosable when it is not among the offered ones. */
+  const languageOptions = (current: string) => {
+    const codes = current !== "" && !subtitleLanguageChoices.includes(current) ? [...subtitleLanguageChoices, current] : subtitleLanguageChoices;
+    return codes.map((c) => ({ value: c, label: languageName(c) }));
+  };
+  const audioOptions = () => [{ value: "", label: t("profileDialog.audioOriginal") }, ...languageOptions(audioLanguage())];
+  const modeOptions = () => [
+    { value: "off", label: t("profileDialog.subtitlesOff") },
+    { value: "always", label: t("profileDialog.subtitlesAlways") },
+    { value: "foreign", label: t("profileDialog.subtitlesForeign") },
+  ];
+  function chooseMode(v: string) {
+    const m = v as SubtitleMode;
+    setSubtitleMode(m);
+    if (m === "off") setSubtitleLanguage("");
+    else if (subtitleLanguage() === "") setSubtitleLanguage(subtitleLanguageChoices[0]);
   }
 
   const householdOptions = () => props.households.map((h) => ({ value: String(h.id), label: h.name }));
@@ -349,6 +396,21 @@ export default function ProfileDialog(props: ProfileDialogProps) {
               describedBy={spoilersHintId}
             />
           </div>
+          <Select
+            label={t("profileDialog.audioLanguage")}
+            options={audioOptions()}
+            value={audioLanguage()}
+            onChange={setAudioLanguage}
+          />
+          <Select label={t("profileDialog.subtitles")} options={modeOptions()} value={subtitleMode()} onChange={chooseMode} />
+          <Show when={subtitleMode() !== "off"}>
+            <Select
+              label={t("profileDialog.subtitleLanguage")}
+              options={languageOptions(subtitleLanguage())}
+              value={subtitleLanguage()}
+              onChange={setSubtitleLanguage}
+            />
+          </Show>
           <div class="switch-row">
             <div class="switch-row-text">
               <span class="text-strong switch-row-title" id={pinLabelId}>
