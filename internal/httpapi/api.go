@@ -35,6 +35,7 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/scan"
 	"github.com/yomiwatch/yomi-server/internal/subs"
 	"github.com/yomiwatch/yomi-server/internal/tmdb"
+	"github.com/yomiwatch/yomi-server/internal/trackpref"
 	"github.com/yomiwatch/yomi-server/internal/updates"
 	"github.com/yomiwatch/yomi-server/internal/users"
 )
@@ -271,6 +272,7 @@ type API struct {
 	rd      *sql.DB // plain reads: cfg.ReadDB, or db
 	auth    *auth.Service
 	catalog *catalog.Catalog
+	tracks  trackpref.Store
 	now     func() time.Time
 	log     *slog.Logger
 
@@ -382,6 +384,7 @@ func New(cfg Config) *API {
 		rd:                cfg.ReadDB,
 		auth:              cfg.Auth,
 		catalog:           catalog.New(cfg.DB, cfg.Now),
+		tracks:            trackpref.Store{DB: cfg.DB, RD: cfg.ReadDB, Now: cfg.Now},
 		now:               cfg.Now,
 		log:               cfg.Logger,
 		requestLimit:      newLimiter(),

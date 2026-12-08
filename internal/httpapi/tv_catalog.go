@@ -90,10 +90,16 @@ func (a *API) itemDetail(w http.ResponseWriter, r *http.Request) {
 	if d.Rating != nil {
 		label = tmdb.RatingLabel(a.ratingCountry(r.Context()), *d.Rating)
 	}
+	tracks, err := a.detailTracks(r.Context(), profileID(r), d)
+	if err != nil {
+		a.catalogError(w, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, struct {
 		catalog.Detail
-		RatingLabel string `json:"ratingLabel,omitempty"`
-	}{d, label})
+		RatingLabel string          `json:"ratingLabel,omitempty"`
+		Tracks      *resolvedTracks `json:"tracks,omitempty"`
+	}{d, label, tracks})
 }
 
 func (a *API) search(w http.ResponseWriter, r *http.Request) {

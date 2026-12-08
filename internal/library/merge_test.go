@@ -223,3 +223,48 @@ func TestMergeFailingGroupContinues(t *testing.T) {
 }
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
+
+// Track choices move to the surviving movie; when both versions have one
+// for a profile, the newer wins.
+func TestMergeKeepsTrackChoices(t *testing.T) {
+	d := testDB(t)
+	a := movie(t, d, 1, 10, "ok", 200, "/a/Film (2001)/Film (2001) 1080p.mkv")
+	b := movie(t, d, 1, 10, "ok", 100, "/a/Film (2001) 2160p/f.mkv")
+	c := movie(t, d, 1, 10, "ok", 300, "/a/Film (2001) 720p/f.mkv")
+	for _, q := range []struct {
+		profile, item int64
+		audio         string
+		at            int64
+	}{
+		{1, a, "en", 5}, {1, b, "ja", 9}, // p1: the other's is newer
+		{2, a, "nl", 9}, {2, b, "de", 5}, // p2: the survivor's is newer
+		{2, c, "fr", 1}, // p2: older still
+	} {
+		if _, err := d.Exec(`INSERT INTO track_choices(profile_id, title_id, audio_language, subtitle_language, updated_at)
+			VALUES(?, ?, ?, 'en', ?)`, q.profile, q.item, q.audio, q.at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := MergeMovieVersions(context.Background(), d, 0)
+	if err != nil || len(got) != 1 || got[0].ItemID != a {
+		t.Fatalf("merged %+v, err %v", got, err)
+	}
+	audio := func(profile int64) (string, int64) {
+		t.Helper()
+		var s string
+		var at int64
+		if err := d.QueryRow(`SELECT audio_language, updated_at FROM track_choices WHERE profile_id = ? AND title_id = ?`, profile, a).Scan(&s, &at); err != nil {
+			t.Fatal(err)
+		}
+		return s, at
+	}
+	if s, at := audio(1); s != "ja" || at != 9 {
+		t.Fatalf("p1 = %s %d", s, at)
+	}
+	if s, at := audio(2); s != "nl" || at != 9 {
+		t.Fatalf("p2 = %s %d", s, at)
+	}
+	if n := count(t, d, `SELECT COUNT(*) FROM track_choices`); n != 2 {
+		t.Fatalf("rows = %d", n)
+	}
+}

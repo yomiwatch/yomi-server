@@ -111,6 +111,7 @@ Base path `/api/v1`. **Auth:** `–` none · `device` device token, user cookie 
 | `GET /search?q=` | session | `{items}`, matched by title |
 | `GET /collections/{id}` | session | `{id, name, overview, images: {poster, backdrop}, items}`: a TMDB collection with the movies the profile may see, by year (unknown last) then title. `404 item_not_found` when it sees none |
 | `GET /favorites`, `PUT`/`DELETE /favorites/{id}` | session | favourites (movies and series only) |
+| `PUT /items/{id}/track-choice` `{audioLanguage, subtitleLanguage}`, `DELETE /items/{id}/track-choice` | session | `204`: stores or removes the profile's track choice for the item's title ([Items](#items)) |
 | `PUT /progress/{itemId}` `{positionS, durationS, sessionId?}` | session | saves progress; counts as watched from 90 %. With `sessionId` it also works as a keepalive |
 | `PUT /watched/{itemId}` `{watched: true|false}` | session | marks a movie, episode, season or series (every playable episode the profile may see, specials included) watched or not for this profile; answers 204. `true` keeps a known duration, puts the position at its end and sets watched, so the item leaves continue watching and next-episode skips it; `false` deletes the progress (not started). A hidden or unknown item is 404 `item_not_found`; a missing `watched` is 400 `invalid_json` |
 | `POST /play` `{itemId, startSeconds, audioIndex, subtitleIndex, bandwidthKbps?}` | session | `{sessionId, playlistUrl, startSeconds, actualStartSeconds, durationS, decision, subtitles}` ([Playback](#playback)) |
@@ -178,6 +179,19 @@ matched before this feature get theirs once, in the background after the upgrade
     this describes the file of the next episode.
   - `rating` (the effective age rating) and `ratingLabel` (that rating's label in the server's
     rating country).
+  - `tracks` `{audioIndex, subtitleIndex, source}` for a movie or episode with a playable file
+    (absent for a series or season): the audio and subtitle track (`index` of `audio` and
+    `subtitles`) the server plays when the client leaves the choice to it. `subtitleIndex` is
+    `null` for no subtitles. `source` is `title` (the profile's track choice for this title) or
+    `profile` (the profile's `audioLanguage` and subtitle setting). `audioIndex` is `-1` only for
+    a file without audio; a language the file lacks falls back to its default audio track.
+- **Track choice:** `PUT /items/{id}/track-choice` `{audioLanguage, subtitleLanguage}` stores the
+  languages a profile picked for a title: the movie, or the series for a season or episode, so a
+  choice on one episode applies to every episode, matched by language whatever the track
+  numbering. Each is `""` (original audio; no subtitles) or an ISO 639-1 code like `nl` (otherwise
+  `400 invalid_audio_language` / `invalid_subtitle_language`). `DELETE` removes it (idempotent),
+  so the profile's defaults apply again. A hidden or unknown item is `404 item_not_found`. When
+  movie versions merge, the choice moves to the surviving movie (the newer one when both have one).
 - **Age limit:** for a profile with `maxAge`, titles without a rating or above the limit are left
   out of every list. `GET /items/{id}` then answers `404 item_not_found` and `POST /play` answers
   `403 age_restricted`.
@@ -461,7 +475,7 @@ Base path `/admin/api/v1`.
 
 - **Movie versions:** movies of one library with the same TMDB match become one movie with several
   files (versions); the one with the lowest id is kept and takes over the files, watch progress,
-  favorites and a manual age rating of the others.
+  favorites, track choices and a manual age rating of the others.
   - After a scan (the scan loop and `POST /libraries/{id}/scan`) this happens only for movies whose
     file names all carry the same, known year, so a remake TMDB mixed up stays separate.
   - A manual match merges the item with the other movies of its library that have the same match,
