@@ -21,21 +21,6 @@
   flex-direction: column;
   gap: 20px;
 }
-.account-who {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.account-who-label,
-.account-who-household {
-  font-size: 14px;
-  color: var(--text-secondary);
-}
-.account-who-name {
-  font-size: 16px;
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
 .account-nav {
   display: flex;
   flex-direction: column;

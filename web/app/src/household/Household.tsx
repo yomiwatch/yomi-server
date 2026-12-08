@@ -1,4 +1,4 @@
-// "Manage household" (/account/household): profiles, users and open
+// "Household" (/account/household): profiles, users and open
 // invitations of the manager's own household. The rights are the server's and
 // the page mirrors them: a manager acts only on users without the manage right
 // (rows of managing users, themselves included, have no actions here), invites
@@ -97,7 +97,7 @@ function HouseholdPage(): JSX.Element {
         {(h) => (
           <section class="account-page household">
             <header class="hh-head">
-              <h1>{h().household.name}</h1>
+              <h1>{t("hh.title")}</h1>
             </header>
             <ErrorText message={problem()} />
 

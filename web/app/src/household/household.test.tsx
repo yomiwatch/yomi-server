@@ -75,8 +75,9 @@ describe("household", () => {
 
   it("lists profiles and users with their lines", async () => {
     open();
-    expect(await screen.findByRole("heading", { name: "Jansen" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Household" })).toBeTruthy();
     expect(screen.queryByText(/decided by the server's administrator|turns on the manage right/)).toBeNull();
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Household");
     expect((await rowOf("Grandma")).textContent).toContain("No PIN");
     expect((await rowOf("Kees")).textContent).toContain("PIN · up to age 12");
     const self = await rowOf("family");

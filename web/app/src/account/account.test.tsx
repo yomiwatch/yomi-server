@@ -227,25 +227,25 @@ describe("account menu", () => {
     const nav = await screen.findByRole("navigation", { name: "Account" });
     const href = (name: string) => within(nav).getByRole("link", { name }).getAttribute("href");
     expect(href("Devices")).toBe("/web/account/devices");
-    expect(href("Manage household")).toBe("/web/account/household");
+    expect(href("Household")).toBe("/web/account/household");
     expect(href("Password")).toBe("/web/account/password");
     expect(within(nav).getByRole("button", { name: "Sign out" })).toBeTruthy();
-    expect(screen.getByText("Signed in as")).toBeTruthy();
+    expect(screen.queryByText("Signed in as")).toBeNull();
     expect(window.location.pathname).toBe("/web/account");
   });
 
-  it("on a phone lists 'Manage household' for a server admin without the manage right", async () => {
+  it("on a phone lists 'Household' for a server admin without the manage right", async () => {
     narrow(true);
     mountApp("/account", server([]).handler, { ...stored, isAdmin: true });
     const nav = await screen.findByRole("navigation", { name: "Account" });
-    expect(within(nav).getByRole("link", { name: "Manage household" }).getAttribute("href")).toBe("/web/account/household");
+    expect(within(nav).getByRole("link", { name: "Household" }).getAttribute("href")).toBe("/web/account/household");
   });
 
-  it("on a phone hides 'Manage household' from a non-manager", async () => {
+  it("on a phone hides 'Household' from a non-manager", async () => {
     narrow(true);
     mountApp("/account", server([]).handler, stored);
     await screen.findByRole("navigation", { name: "Account" });
-    expect(screen.queryByRole("link", { name: "Manage household" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Household" })).toBeNull();
   });
 
   it("on a desktop /account goes to the devices", async () => {

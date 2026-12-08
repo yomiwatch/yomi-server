@@ -74,7 +74,6 @@ function AccountNav(): JSX.Element {
 }
 
 export default function AccountLayout(props: ParentProps): JSX.Element {
-  const session = useSession();
   const location = useAppLocation();
   const navigate = useNavigate();
   const narrow = useNarrow();
@@ -91,15 +90,6 @@ export default function AccountLayout(props: ParentProps): JSX.Element {
       <div class="account-body">
         <Show when={!narrow() || atIndex()}>
           <aside class="account-side">
-            <div class="account-who">
-              <span class="account-who-label">{t("account.signedInAs")}</span>
-              <span class="account-who-name">{session.me()?.user.username}</span>
-              <span class="account-who-household">
-                {t("account.household", {
-                  name: session.me()?.household.name ?? "",
-                })}
-              </span>
-            </div>
             <AccountNav />
           </aside>
         </Show>

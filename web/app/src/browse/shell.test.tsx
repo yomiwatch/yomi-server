@@ -29,7 +29,7 @@ describe("shell", () => {
     expect(within(tabs).getByRole("link", { name: "Home" }).getAttribute("aria-current")).toBe("page");
   });
 
-  it("account menu hides 'Manage household' for a non-manager", async () => {
+  it("account menu hides 'Household' for a non-manager", async () => {
     const user = userEvent.setup();
     mountApp("/", routes, { canManage: false });
     await user.click(await screen.findByRole("button", { name: "Profile Anna, open menu" }));
@@ -37,17 +37,17 @@ describe("shell", () => {
     // Password management stays on the account page, not in this menu.
     expect(screen.queryByRole("link", { name: "Password" })).toBeNull();
     expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy();
-    expect(screen.queryByRole("link", { name: "Manage household" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Household" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Other profile" })).toBeNull();
   });
 
-  it("account menu offers 'Manage household' to a manager and 'Other profile' with several profiles", async () => {
+  it("account menu offers 'Household' to a manager and 'Other profile' with several profiles", async () => {
     const user = userEvent.setup();
     mountApp("/", routes, { canManage: true, profiles: [anna, bob] });
     await screen.findByRole("heading", { name: "Who's watching?" });
     await user.click(screen.getByRole("button", { name: "Anna" }));
     await user.click(await screen.findByRole("button", { name: "Profile Anna, open menu" }));
-    expect(screen.getByRole("link", { name: "Manage household" }).getAttribute("href")).toBe("/web/account/household");
+    expect(screen.getByRole("link", { name: "Household" }).getAttribute("href")).toBe("/web/account/household");
     await user.click(screen.getByRole("button", { name: "Other profile" }));
     expect(await screen.findByRole("heading", { name: "Who's watching?" })).toBeTruthy();
   });
