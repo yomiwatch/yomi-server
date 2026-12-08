@@ -489,6 +489,8 @@
   "editTitle.year": "Jaar (niet verplicht)",
   "editTitle.yearInvalid": "Vul een jaar tussen 1870 en 2100 in, of laat het leeg.",
   "editTitle.search": "Zoeken",
+  "editTitle.searchAnother": "Andere koppeling zoeken",
+  "editTitle.viewOnTmdb": "Bekijk op TMDB",
   "editTitle.results": "Resultaten van TMDB",
   "editTitle.noResults": "Niets gevonden. Probeer een andere titel of laat het jaar weg.",
   "editTitle.rating": "Leeftijdskeuring",

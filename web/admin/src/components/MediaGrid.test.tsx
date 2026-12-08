@@ -222,6 +222,7 @@ describe("MediaGrid", () => {
     await userEvent.click(screen.getByRole("button", { name: "Options for Film 7" }));
     await userEvent.click(screen.getByRole("menuitem", { name: "Edit" }));
     const dialog = await screen.findByRole("dialog");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Search for another match" }));
     await userEvent.click(await within(dialog).findByRole("button", { name: /Film 5/ }));
     await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     await userEvent.click(within(await screen.findByRole("dialog", { name: "Extra version" })).getByRole("button", { name: "Continue" }));

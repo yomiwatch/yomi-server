@@ -489,6 +489,8 @@
   "editTitle.year": "Year (optional)",
   "editTitle.yearInvalid": "Enter a year between 1870 and 2100, or leave it empty.",
   "editTitle.search": "Search",
+  "editTitle.searchAnother": "Search for another match",
+  "editTitle.viewOnTmdb": "View on TMDB",
   "editTitle.results": "Results from TMDB",
   "editTitle.noResults": "Nothing found. Try a different title or leave out the year.",
   "editTitle.rating": "Age rating",

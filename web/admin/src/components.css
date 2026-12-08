@@ -2038,6 +2038,7 @@
 /* Amber text actions, as links on the canvas. */
 .lib-row-action,
 .title-head-status .link-button,
+.title-head-tmdb,
 .tmdb-error-link {
   color: var(--accent);
   font-size: 14px;
@@ -2047,6 +2048,7 @@
 
 .lib-row-action:hover,
 .title-head-status .link-button:hover,
+.title-head-tmdb:hover,
 .tmdb-error-link:hover {
   color: var(--accent-hover);
   text-decoration: underline;

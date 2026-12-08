@@ -302,17 +302,19 @@ describe("Title", () => {
   });
 
   it("opens Edit title from the hero button and reloads after a change", async () => {
-    routes["GET /tmdb/search?kind=movie&q=Dune&year=2021&item=7"] = () => [200, []];
     routes["PUT /items/7/rating"] = () => [200, detail({ rating: 16 })];
     start();
     await screen.findByRole("heading", { level: 1, name: "Dune" });
     await userEvent.click(screen.getByRole("button", { name: "Edit" }));
     const dialog = await screen.findByRole("dialog");
-    expect(dialog).toBeTruthy();
+    // A matched title opens with its match and a link to TMDB; nothing is searched.
+    expect(within(dialog).getByRole("link", { name: "View on TMDB" }).getAttribute("href")).toMatch(/^https:\/\/www\.themoviedb\.org\/movie\/\d+$/);
+    expect(within(dialog).queryByRole("search")).toBeNull();
     const before = calls.filter((c) => c === "GET /items/7").length;
     await userEvent.selectOptions(within(dialog).getByRole("combobox", { name: /rating/i }), "16");
     await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(calls.filter((c) => c === "GET /items/7").length).toBeGreaterThan(before));
+    expect(calls.some((c) => c.startsWith("GET /tmdb/search"))).toBe(false);
   });
 
   it("goes to the surviving movie when the title became a version of it", async () => {
@@ -326,6 +328,8 @@ describe("Title", () => {
     await screen.findByRole("heading", { level: 1, name: "Dune" });
     await userEvent.click(screen.getByRole("button", { name: "Edit" }));
     const dialog = await screen.findByRole("dialog");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Search for another match" }));
+    await waitFor(() => expect(calls).toContain("GET /tmdb/search?kind=movie&q=Dune&year=2021&item=7"));
     await userEvent.click(await within(dialog).findByRole("button", { name: /Dune \(2021\)/ }));
     await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     await userEvent.click(within(await screen.findByRole("dialog", { name: "Extra version" })).getByRole("button", { name: "Continue" }));
