@@ -303,7 +303,7 @@ describe("Libraries", () => {
     const dialog = await screen.findByRole("dialog", { name: "Edit title" });
     expect(await within(dialog).findByText("There's no TMDB key. Add one under Settings.")).toBeTruthy();
     const link = within(dialog).getByRole("link", { name: "Open Settings" });
-    expect(link.getAttribute("href")).toBe("/admin/settings");
+    expect(link.getAttribute("href")).toBe("/admin/settings/metadata");
   });
 
   it("searches again 400 ms after typing", async () => {

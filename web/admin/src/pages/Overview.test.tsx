@@ -463,7 +463,7 @@ describe("Overview pairing card", () => {
     const connect = await screen.findByRole("region", { name: "Pairing service" });
     expect(await within(connect).findByText("Not set up")).toBeTruthy();
     const link = within(connect).getByRole("link", { name: "Set up an address in Settings" });
-    expect(link.getAttribute("href")).toBe("/admin/settings");
+    expect(link.getAttribute("href")).toBe("/admin/settings/network");
     expect(within(connect).queryByText("Not registered")).toBeNull();
     expect(within(connect).queryByText("Waiting for the certificate")).toBeNull();
   });

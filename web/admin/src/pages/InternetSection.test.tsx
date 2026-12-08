@@ -108,7 +108,7 @@ afterEach(() => {
 });
 
 async function start() {
-  window.history.replaceState(null, "", "/admin/settings");
+  window.history.replaceState(null, "", "/admin/settings/network");
   render(() => <App />);
   return screen.findByRole("heading", { name: "Reachable via the internet" });
 }
@@ -285,7 +285,7 @@ describe("InternetSection", () => {
   it("says so in Dutch when the check failed", async () => {
     setLang("nl");
     internet = { ...baseInternet, enabled: true, port: 8098, publicIp: "", publicCheck: "refused" };
-    window.history.replaceState(null, "", "/admin/settings");
+    window.history.replaceState(null, "", "/admin/settings/network");
     render(() => <App />);
     expect(
       await screen.findByText(
@@ -318,7 +318,7 @@ describe("InternetSection", () => {
   it("shows the state in Dutch", async () => {
     setLang("nl");
     internet = { ...baseInternet, enabled: true, port: 8098, active: false, publicIp: "", lastError: "no_public_ip" };
-    window.history.replaceState(null, "", "/admin/settings");
+    window.history.replaceState(null, "", "/admin/settings/network");
     render(() => <App />);
     expect(await screen.findByText("Aan, maar Yomi Connect zegt: geen eigen publiek IPv4-adres (CGNAT of DS-Lite).")).toBeTruthy();
   });
@@ -342,7 +342,7 @@ describe("InternetSection", () => {
 
   it("speaks Dutch", async () => {
     setLang("nl");
-    window.history.replaceState(null, "", "/admin/settings");
+    window.history.replaceState(null, "", "/admin/settings/network");
     render(() => <App />);
     expect(await screen.findByRole("heading", { name: "Bereikbaar via internet" })).toBeTruthy();
     expect(await screen.findByText(/Stuur in je router externe poort 8098 \(TCP\) door naar 192\.168\.1\.10:8098/)).toBeTruthy();

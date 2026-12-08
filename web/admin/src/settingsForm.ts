@@ -54,6 +54,8 @@ export interface SettingsForm<C extends object = object> {
   submit: (e: SubmitEvent) => Promise<void>;
   /** Puts the saved settings back in the inputs. */
   discard: () => void;
+  /** Puts settings the page saved by itself (not with Save) in the form and its inputs. */
+  fill: (s: Settings) => void;
   guard: DiscardGuard;
   /** For SaveBar: the bar and the saved notice, to keep the focus when Save goes away. */
   bindBar: (el: HTMLElement) => void;
@@ -166,6 +168,7 @@ export function createSettingsForm<C extends object>(opts: SettingsFormOptions<C
     saveChanges,
     submit,
     discard,
+    fill,
     guard,
     bindBar: (el) => (bar = el),
     bindNotice: (el) => (notice = el),

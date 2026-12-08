@@ -143,4 +143,13 @@ describe("createSettingsForm", () => {
     expect(input().value).toBe("Home");
     expect(fill).toHaveBeenLastCalledWith(server);
   });
+
+  it("fill takes settings the page saved by itself as the saved ones", async () => {
+    const { form } = page();
+    await waitFor(() => expect(input().value).toBe("Home"));
+    form().fill({ ...server, serverName: "Villa" });
+    expect(input().value).toBe("Villa");
+    expect(form().settings()?.serverName).toBe("Villa");
+    expect(form().dirty()).toBe(false);
+  });
 });

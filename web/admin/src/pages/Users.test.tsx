@@ -376,7 +376,7 @@ describe("Invite someone", () => {
     fireEvent.input(within(dialog).getByRole("textbox", { name: "Who is it for?" }), { target: { value: "Grandma" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Make link" }));
     const link = await within(dialog).findByRole("link", { name: "Settings" });
-    expect(link.getAttribute("href")).toMatch(/\/settings$/);
+    expect(link.getAttribute("href")).toMatch(/\/settings\/network$/);
     expect(within(dialog).getByText(/There's no address for the web version yet/)).toBeTruthy();
   });
 });

@@ -8,7 +8,7 @@ export default function AddressNotSet() {
   return (
     <p class="error-text" role="alert">
       <Icon name="alert" size={16} />
-      <span>{tParts("users.addressNotSet", { settings: <A href="/settings">{t("nav.settings")}</A> })}</span>
+      <span>{tParts("users.addressNotSet", { settings: <A href="/settings/network">{t("nav.settings")}</A> })}</span>
     </p>
   );
 }

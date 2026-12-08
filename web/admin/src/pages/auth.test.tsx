@@ -437,8 +437,8 @@ describe("server name in the navigation", () => {
 
   it("retries the server name on the next status poll", async () => {
     routes["GET /settings"] = () => [500, { error: "boom", code: "internal_error" }];
-    start("/admin/settings");
-    await screen.findByRole("heading", { name: "Settings" });
+    start("/admin/settings/network");
+    await screen.findByRole("heading", { name: "Network" });
     await waitFor(() => expect(navServer()).toBe("Yomi"));
     const before = called("GET", "/settings").length;
     routes["GET /settings"] = () => [200, { serverName: "Home server", onboardingDone: true }];

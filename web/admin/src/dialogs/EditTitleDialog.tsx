@@ -70,7 +70,7 @@ export function TmdbErrorText(props: { error: ApiError | undefined; text?: (e: A
         <div class="tmdb-error">
           <ErrorText>{props.text ? props.text(e()) : errorText(e())}</ErrorText>
           <Show when={e().code === "tmdb_no_key"}>
-            <A href="/settings" class="tmdb-error-link">
+            <A href="/settings/metadata" class="tmdb-error-link">
               {t("libraries.openSettings")}
             </A>
           </Show>

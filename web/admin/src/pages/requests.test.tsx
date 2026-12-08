@@ -91,7 +91,10 @@ const pages: [string, string, string[]][] = [
   ["Libraries", "/libraries", ["GET /items?unrated=true&offset=0&limit=50", "GET /libraries", "GET /rating-systems", "GET /unmatched"]],
   ["Profiles", "/profiles", ["GET /households", "GET /profiles", "GET /rating-systems"]],
   ["Devices", "/devices", ["GET /devices", "GET /households", "GET /profiles"]],
-  ["Settings", "/settings", ["GET /internet", "GET /rating-systems"]],
+  ["Settings: General", "/settings/general", ["GET /internet", "GET /rating-systems"]],
+  ["Settings: Metadata", "/settings/metadata", []],
+  ["Settings: Transcoding", "/settings/transcoding", []],
+  ["Settings: Network", "/settings/network", ["GET /internet"]],
   ["Users", "/users", ["GET /households", "GET /invitations", "GET /libraries", "GET /profiles", "GET /users"]],
 ];
 
@@ -196,7 +199,7 @@ describe("settings known this session", () => {
     calls = [];
     gates["GET /settings"] = new Promise(() => {});
     fireEvent.click(screen.getAllByRole("link", { name: "Settings" })[0]);
-    await screen.findByRole("heading", { level: 1, name: "Settings" });
+    await screen.findByRole("heading", { level: 1, name: "General" });
     expect((screen.getByLabelText("Server name") as HTMLInputElement).value).toBe("Home server");
     expect(calls).toContain("GET /settings");
   });

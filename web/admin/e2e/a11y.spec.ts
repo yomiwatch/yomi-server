@@ -162,10 +162,10 @@ for (const width of [1280, 390]) {
     await share.getByRole("button", { name: "Done" }).click();
     await expect(page.getByRole("dialog")).toBeHidden();
 
-    await page.goto(url("settings"));
-    await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
+    await page.goto(url("settings/general"));
+    await expect(page.getByRole("heading", { level: 1, name: "General" })).toBeVisible();
     await expect(page.getByLabel("Server name")).toHaveValue("Home");
-    await check(page, width, "Settings");
+    await check(page, width, "Settings: General");
 
     await page.goto(url("movies"));
     await expect(page.getByRole("heading", { level: 1, name: "Movies" })).toBeVisible();

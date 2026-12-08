@@ -390,7 +390,7 @@ export default function Overview() {
                 <For each={connectLines(s())}>{(line) => <div class="ov-card-sub">{line}</div>}</For>
                 <Show when={notSetUp(s())}>
                   <div class="ov-card-sub">
-                    <A href="/settings">{t("overview.setUpInSettings")}</A>
+                    <A href="/settings/network">{t("overview.setUpInSettings")}</A>
                   </div>
                 </Show>
               </Card>
