@@ -586,19 +586,22 @@ export default function Settings() {
                 <p class="settings-note" id={`${updateCheckId}-hint`}>
                   {t("settings.updateCheckHint")}
                 </p>
-                <div class="settings-row">
-                  <Switch
-                    id={announceLanId}
-                    labelledBy={`${announceLanId}-text`}
-                    describedBy={`${announceLanId}-hint`}
-                    checked={announceLan()}
-                    onChange={setAnnounceLan}
-                  />
-                  <span id={`${announceLanId}-text`}>{t("settings.announceLan")}</span>
-                </div>
-                <p class="settings-note" id={`${announceLanId}-hint`}>
-                  {t("settings.announceLanHint")}
-                </p>
+                {/* The server never announces on a VPS, so the switch would do nothing. */}
+                <Show when={!vps()}>
+                  <div class="settings-row">
+                    <Switch
+                      id={announceLanId}
+                      labelledBy={`${announceLanId}-text`}
+                      describedBy={`${announceLanId}-hint`}
+                      checked={announceLan()}
+                      onChange={setAnnounceLan}
+                    />
+                    <span id={`${announceLanId}-text`}>{t("settings.announceLan")}</span>
+                  </div>
+                  <p class="settings-note" id={`${announceLanId}-hint`}>
+                    {t("settings.announceLanHint")}
+                  </p>
+                </Show>
                 <Show when={ratings.failed()}>
                   <div class="form-actions">
                     <span class="field-hint">{t("settings.ratingSystemsFailed")}</span>
