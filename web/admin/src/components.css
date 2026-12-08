@@ -2529,8 +2529,17 @@
   gap: 24px;
 }
 
+/* A switch with its label next to it. */
 .settings-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+/* Fields side by side (.form-row): aligned at the top. */
+.form-row.settings-row {
   align-items: flex-start;
+  gap: 16px;
 }
 
 /* The max transcodes field with its "Use Docker setting" button below. */
