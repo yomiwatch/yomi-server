@@ -25,7 +25,7 @@ The pairing service [yomi-connect](https://github.com/yomiwatch/yomi-connect) gi
 - **Subtitles:** text subtitles go out as WebVTT; image subtitles (PGS, VobSub) can only be burned in, which means a video transcode, and the apps say so.
 - **Subtitle providers.** Downloaded subtitles come from an ordered list of providers (today only OpenSubtitles.com), tried in order.
   - A provider that fails (quota, login, unreachable) is skipped for the rest of that run.
-  - The OpenSubtitles API key is built into Yomi at build time (`-X main.builtinOpenSubtitlesKey`, from the release secret `YOMI_OPENSUBTITLES_KEY`); `YOMI_OPENSUBTITLES_API_KEY` overrides it at run time.
+  - The OpenSubtitles API key is built into Yomi at build time (`-X main.builtinOpenSubtitlesKey`, from the release secret `YOMI_OPENSUBTITLES_KEY`); `YOMI_OPENSUBTITLES_KEY` overrides it at run time.
   - The admin only enters an OpenSubtitles user name and password, under Settings → Subtitles.
 - **Settings submenu.** Settings has pages General, Metadata, Subtitles, Transcoding and Network, at `/admin/settings/<section>`.
 - **HDR:** HDR10 is passed through to devices that take it. Dolby Vision without an HDR10 base layer is passed through to a TV without Dolby Vision, or transcoded when the step requires it; either way the app gets a warning that colours may be off.

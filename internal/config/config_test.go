@@ -31,7 +31,7 @@ func TestDefaults(t *testing.T) {
 func TestCustomValues(t *testing.T) {
 	c, err := Load(env(map[string]string{
 		"YOMI_CONFIG_DIR": "/c", "YOMI_PORT": "9443", "YOMI_ADVERTISE_IP": "192.168.1.5",
-		"YOMI_MAX_TRANSCODES": "4", "YOMI_TMDB_KEY": "abc", "YOMI_OPENSUBTITLES_API_KEY": "osk", "YOMI_CUSTOM_URL": "https://tv.example.com", "YOMI_ACME_STAGING": "1",
+		"YOMI_MAX_TRANSCODES": "4", "YOMI_TMDB_KEY": "abc", "YOMI_OPENSUBTITLES_KEY": "osk", "YOMI_CUSTOM_URL": "https://tv.example.com", "YOMI_ACME_STAGING": "1",
 	}))
 	if err != nil {
 		t.Fatal(err)
