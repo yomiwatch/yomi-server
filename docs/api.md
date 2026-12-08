@@ -174,6 +174,9 @@ matched before this feature get theirs once, in the background after the upgrade
 - `kind` is `movie`, `series`, `season` or `episode`. Seasons and episodes the scanner could not
   name get `Season N` / `Episode N`, and episode files loose in the library folder go into the
   series `Unknown`, until TMDB matches them.
+- An episode file joins the series of its folder below the library (whatever title TMDB gave that
+  series). An unrecognised one there gets no episode number, in season N under a `Season N` folder,
+  else season 0.
 - `GET /items/{id}` also returns:
   - `video` `{width, height, hdr?}`, where `hdr` is `hdr10`, `hlg`, `dv` or `dv-hdr10`. For a series,
     this describes the file of the next episode.
@@ -469,6 +472,8 @@ Base path `/admin/api/v1`.
 | `GET /folders?path=&q=` | | `{path, parent, folders: [{name, path, hasSubfolders, inUse}], videoFiles, subfolders, truncated}` | `path_outside_media`, `path_not_folder`, `folder_not_found`, `folder_not_readable` |
 | `GET /unmatched` | | `[{id, kind, title, year, libraryId, path, tmdbId, rating, ratingSource, status, suggestedQuery, suggestedYear}]` | |
 | `POST /items/{id}/scan` | | `{added, updated, removed, problems, gone}`: scans only this movie's or series' folders ([title scan](#title-scan)); `gone` = no files left, the title was removed | `item_not_found`, `library_scanning`, `scan_busy`, `scan_unavailable`, `title_scan_failed` |
+| `PUT /episodes/{id}/number` | `{season, episode}` | `{seriesId, episodeId}`: sets the episode's number by hand ([episode numbers](#episode-numbers)); the series and episode that now hold its files | `invalid_episode_number`, `item_not_found`, `library_scanning`, `scan_busy`, `scan_unavailable` |
+| `DELETE /episodes/{id}/number` | | `{seriesId, episodeId}`: clears it, the files are placed by their names again | `item_not_found`, `library_scanning`, `scan_busy`, `scan_unavailable` |
 | `POST /items/{id}/assign` | `{tmdbId}` | `{itemId}`: matches the item by hand ([versions](#movie-versions)) | `invalid_tmdb_id`, `item_not_found`, `tmdb_id_not_found`, `tmdb_no_key`, `tmdb_unavailable`, `tmdb_failed` |
 | `GET /tmdb/search?kind=movie\|series&q=&year=&item=` | | up to 20 `[{tmdbId, title, year, overview, posterUrl, inLibrary?}]` ([versions](#movie-versions)) | `invalid_query`, `tmdb_no_key`, `tmdb_failed` |
 | `GET /items?unrated=true&offset=&limit=` | | `{items, total}`: movies and series without an age rating (limit 50, at most 200) | `invalid_query`, `invalid_paging` |
@@ -512,6 +517,22 @@ Base path `/admin/api/v1`.
   - It does not wait for a library scan: `library_scanning` while its own library is being scanned,
     `scan_busy` while another one is.
 
+<a id="episode-numbers"></a>
+
+- **Episode numbers** (`PUT /episodes/{id}/number`): for a file whose name gives no number (a
+  placeholder: `episode` is `null`) or the wrong one.
+  - `season` 0–9999, `episode` 1–9999, both required; otherwise `invalid_episode_number`.
+  - Stored per file path: it wins over the file name in every later scan, also when the file is
+    removed and added again. `numberSet` in `GET /items/{id}` marks such episodes.
+  - Applied at once: each file moves to that episode of the series of its folder below the library
+    (an episode that already has a file gets another version); items left empty are removed, such
+    as a duplicate series. The episode's id can change: use `episodeId` from the answer. Watch
+    progress of the old episode item is lost.
+  - `DELETE` places the files by their names again (a placeholder when the name gives no number);
+    without a stored number it only does that.
+  - New episodes are matched with TMDB afterwards, in the background. It does not wait for a scan:
+    `library_scanning` while its library is being scanned, `scan_busy` while another one is.
+
 <a id="media-browser"></a>
 
 - **Media browser:**
@@ -552,8 +573,8 @@ Base path `/admin/api/v1`.
     newest episode) and `durationS` (for a movie, the played file; `0` otherwise). For a movie,
     `files: [{id, path, size, playable, problem, durationS, videoCodec, container, video, audio,
     subtitles}]`; for a series, `seasons: [{id, season, episodes: [{id, episode, title, still,
-    status, durationS, addedAt, files}]}]` (`season` 0 holds specials; `episode` is `null` when
-    unknown). `playable` marks the file the server would play. `videoCodec` and `container` are
+    status, numberSet, durationS, addedAt, files}]}]` (`season` 0 holds specials; `episode` is `null` when
+    unknown; `numberSet`: its number was set by hand). `playable` marks the file the server would play. `videoCodec` and `container` are
     `""` for a problem file.
   - Subtitles in `GET /items/{id}`: `subtitleLanguages` (the wanted languages; `[]` without an
     OpenSubtitles key), `subtitleStatus` per wanted language (a movie's played file; each episode
@@ -794,6 +815,7 @@ that this table matches that file.
 | `invalid_credentials` | 401 | wrong username or password |
 | `invalid_custom_url` | 400 | the custom URL is not acceptable (the message says why) |
 | `invalid_device_name` | 400 | a device name must have 1–60 characters |
+| `invalid_episode_number` | 400 | `season` (0–9999) or `episode` (1–9999) is missing or out of range |
 | `invalid_hardware_mode` | 400 | `hardwareMode` must be `auto` or `cpu` |
 | `invalid_household_name` | 400 | a household name must have 1–40 characters |
 | `invalid_internet_port` | 400 | the port must be 1–65535 |
@@ -858,7 +880,7 @@ that this table matches that file.
 | `profile_name_required` | 400 | `name` is missing |
 | `profile_not_found` | 404 | the profile does not exist |
 | `rate_limited` | 429 | too many attempts ([Rate limits](#rate-limits)) |
-| `scan_busy` | 409 | a title scan while a library is being scanned |
+| `scan_busy` | 409 | a title scan or a hand-set episode number while a library is being scanned |
 | `scan_not_running` | 409 | the library is not being scanned |
 | `scan_unavailable` | 503 | scanning is not available |
 | `session_not_found` | 404 | unknown playback session, or a wrong key in the URL |

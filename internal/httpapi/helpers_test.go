@@ -288,6 +288,30 @@ type fakeScanner struct {
 	// does the title scan instead.
 	titles    []int64
 	scanTitle func(ctx context.Context, id int64) (scan.Result, error)
+	// renumbered records the SetEpisodeNumber ({id, season, episode}) and
+	// ClearEpisodeNumber ({id, -1, -1}) calls; renumber, when set, answers
+	// them instead of {0, id}.
+	renumbered [][3]int64
+	renumber   func(ctx context.Context, id int64) (int64, int64, error)
+}
+
+func (s *fakeScanner) SetEpisodeNumber(ctx context.Context, id int64, season, episode int) (int64, int64, error) {
+	return s.renumberCall(ctx, [3]int64{id, int64(season), int64(episode)})
+}
+
+func (s *fakeScanner) ClearEpisodeNumber(ctx context.Context, id int64) (int64, int64, error) {
+	return s.renumberCall(ctx, [3]int64{id, -1, -1})
+}
+
+func (s *fakeScanner) renumberCall(ctx context.Context, call [3]int64) (int64, int64, error) {
+	s.mu.Lock()
+	s.renumbered = append(s.renumbered, call)
+	fn := s.renumber
+	s.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, call[0])
+	}
+	return 0, call[0], nil
 }
 
 func (s *fakeScanner) ScanTitle(ctx context.Context, id int64) (scan.Result, error) {

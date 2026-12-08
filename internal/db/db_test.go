@@ -1591,3 +1591,23 @@ func TestMigrationV22ProfileLanguages(t *testing.T) {
 		t.Fatalf("track_choices after item delete = %d, %v", n, err)
 	}
 }
+
+// Version 23: episode_numbers, keyed by path.
+func TestMigrationV23EpisodeNumbers(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "yomi.db")
+	openAt(t, path, 22).Close()
+	d, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if _, err := d.Exec(`INSERT INTO episode_numbers(path, season, episode) VALUES('/tv/a.mkv', 1, 5)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`INSERT INTO episode_numbers(path, season, episode) VALUES('/tv/a.mkv', 1, 6)`); err == nil {
+		t.Fatal("second number for one path accepted")
+	}
+	if _, err := d.Exec(`INSERT INTO episode_numbers(path, season, episode) VALUES('/tv/b.mkv', 1, 0)`); err == nil {
+		t.Fatal("episode 0 accepted")
+	}
+}
