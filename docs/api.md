@@ -114,7 +114,7 @@ Base path `/api/v1`. **Auth:** `–` none · `device` device token, user cookie 
 | `PUT /items/{id}/track-choice` `{audioLanguage, subtitleLanguage}`, `DELETE /items/{id}/track-choice` | session | `204`: stores or removes the profile's track choice for the item's title ([Items](#items)) |
 | `PUT /progress/{itemId}` `{positionS, durationS, sessionId?}` | session | saves progress; counts as watched from 90 %. With `sessionId` it also works as a keepalive |
 | `PUT /watched/{itemId}` `{watched: true|false}` | session | marks a movie, episode, season or series (every playable episode the profile may see, specials included) watched or not for this profile; answers 204. `true` keeps a known duration, puts the position at its end and sets watched, so the item leaves continue watching and next-episode skips it; `false` deletes the progress (not started). A hidden or unknown item is 404 `item_not_found`; a missing `watched` is 400 `invalid_json` |
-| `POST /play` `{itemId, startSeconds, audioIndex, subtitleIndex, bandwidthKbps?}` | session | `{sessionId, playlistUrl, startSeconds, actualStartSeconds, durationS, decision, subtitles}` ([Playback](#playback)) |
+| `POST /play` `{itemId, startSeconds, audioIndex?, subtitleIndex?, bandwidthKbps?}` | session | `{sessionId, playlistUrl, startSeconds, actualStartSeconds, durationS, decision, subtitles}` ([Playback](#playback)) |
 | `POST /play/{session}/failed` `{stage?: "video"\|"audio"}` | session | `204`, or `409 no_heavier_step` |
 | `POST /play/{session}/keepalive` | session | `204`, or `404` once the session has stopped |
 | `DELETE /play/{session}` | session | stops the session |
@@ -770,6 +770,7 @@ that this table matches that file.
 | `internet_off` | 403 | a request from outside while internet access is off |
 | `internet_unavailable` | 409 | internet access cannot be set up; see `reason` in the body |
 | `invalid_address_mode` | 400 | `addressMode` must be `unset`, `connect` or `custom` |
+| `invalid_audio_language` | 400 | `audioLanguage` must be a known 2-letter language code, or `""` for the original audio; track-choice also accepts a known 3-letter code (such as `nld`) and stores it as ISO 639-1 |
 | `invalid_binding` | 400 | household, profile and `canManage` do not fit together |
 | `invalid_color` | 400 | not one of the profile colours |
 | `invalid_credentials` | 401 | wrong username or password |
@@ -780,9 +781,6 @@ that this table matches that file.
 | `invalid_internet_port` | 400 | the port must be 1–65535 |
 | `invalid_json` | 400 | the body is not valid JSON |
 | `invalid_library_kind` | 400 | `kind` must be `movies` or `series` |
-| `invalid_audio_language` | 400 | `audioLanguage` must be a known 2-letter language code, or `""` for the original audio |
-| `invalid_subtitle_mode` | 400 | `subtitleMode` must be `off`, `always` or `foreign` |
-| `invalid_subtitle_language` | 400 | `subtitleLanguage` must be a known 2-letter language code, and is required when `subtitleMode` is not `off` |
 | `invalid_max_age` | 400 | `maxAge` must be a rating age other than 0 and 18, or `null` |
 | `invalid_max_transcodes` | 400 | `maxTranscodes` must be 1–8, or `null` |
 | `invalid_metadata_language` | 400 | not a TMDB language such as `nl-NL` |
@@ -798,12 +796,14 @@ that this table matches that file.
 | `invalid_secret_hash` | 400 | `secretHash` is not base64url SHA-256 |
 | `invalid_server_name` | 400 | a server name must have 1–64 characters |
 | `invalid_stage` | 400 | `stage` must be `video` or `audio` |
-| `invalid_subtitle_languages` | 400 | `subtitleLanguages` must be at most 6 distinct ISO 639-1 codes like `nl` |
-| `invalid_subtitle_times` | 400 | `subtitleTimes` must be 1–6 times like `03:00` |
 | `invalid_start_position` | 400 | `startSeconds` is negative or not a number |
-| `invalid_track_index` | 400 | `audioIndex` or `subtitleIndex` is not a whole number or null (`subtitleIndex` may also be -1) |
+| `invalid_subtitle_language` | 400 | `subtitleLanguage` must be a known 2-letter language code, and is required when `subtitleMode` is not `off`; track-choice also accepts a known 3-letter code (such as `nld`) and stores it as ISO 639-1, and `""` means no subtitles there |
+| `invalid_subtitle_languages` | 400 | `subtitleLanguages` must be at most 6 distinct ISO 639-1 codes like `nl` |
+| `invalid_subtitle_mode` | 400 | `subtitleMode` must be `off`, `always` or `foreign` |
+| `invalid_subtitle_times` | 400 | `subtitleTimes` must be 1–6 times like `03:00` |
 | `invalid_tmdb_id` | 400 | `tmdbId` is not a positive number |
 | `invalid_tmdb_key` | 400 | the TMDB key is too long or contains whitespace |
+| `invalid_track_index` | 400 | `audioIndex` or `subtitleIndex` is not a whole number or null (`subtitleIndex` may also be -1) |
 | `invalid_upload_speed` | 400 | `uploadMbps` must be 1–10000 (`0`/`null` clears it) |
 | `invalid_username` | 400 | 2–32 characters: `a-z`, `0-9`, `.`, `_`, `-` |
 | `invitation_invalid` | 410 | the invitation is unknown, used, withdrawn or expired |

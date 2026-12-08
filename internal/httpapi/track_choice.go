@@ -83,11 +83,11 @@ func (a *API) putTrackChoice(w http.ResponseWriter, r *http.Request) {
 	// Clients send the codes they read from tracks (nld, dut): store ISO 639-1.
 	audio, sub := subs.ISO1(body.AudioLanguage), subs.ISO1(body.SubtitleLanguage)
 	if body.AudioLanguage != "" && audio == "" {
-		writeError(w, http.StatusBadRequest, apierr.CodeInvalidAudioLanguage, "audioLanguage must be a 2-letter language code, or empty for the original audio")
+		writeError(w, http.StatusBadRequest, apierr.CodeInvalidAudioLanguage, "audioLanguage must be a 2- or 3-letter language code such as nl or nld, or empty for the original audio")
 		return
 	}
 	if body.SubtitleLanguage != "" && sub == "" {
-		writeError(w, http.StatusBadRequest, apierr.CodeInvalidSubtitleLanguage, "subtitleLanguage must be a 2-letter language code, or empty for no subtitles")
+		writeError(w, http.StatusBadRequest, apierr.CodeInvalidSubtitleLanguage, "subtitleLanguage must be a 2- or 3-letter language code such as nl or nld, or empty for no subtitles")
 		return
 	}
 	if err := a.tracks.SetChoice(r.Context(), profileID(r), id, audio, sub); err != nil {

@@ -144,11 +144,11 @@ const (
 	CodeInvalidColor = "invalid_color"
 	// CodeInvalidMaxAge (400): maxAge must be an age of GET /rating-systems (not 0 or 18) or null.
 	CodeInvalidMaxAge = "invalid_max_age"
-	// CodeInvalidAudioLanguage (400): audioLanguage must be a known 2-letter language code, or "" for the original audio.
+	// CodeInvalidAudioLanguage (400): audioLanguage must be a known 2-letter language code, or "" for the original audio; track-choice also accepts a known 3-letter code (nld) and stores it as ISO 639-1.
 	CodeInvalidAudioLanguage = "invalid_audio_language"
 	// CodeInvalidSubtitleMode (400): subtitleMode must be off, always or foreign.
 	CodeInvalidSubtitleMode = "invalid_subtitle_mode"
-	// CodeInvalidSubtitleLanguage (400): subtitleLanguage must be a known 2-letter language code, and is required when subtitleMode is not off.
+	// CodeInvalidSubtitleLanguage (400): subtitleLanguage must be a known 2-letter language code, and is required when subtitleMode is not off; track-choice also accepts a known 3-letter code (nld) and stores it as ISO 639-1 ("" = no subtitles there).
 	CodeInvalidSubtitleLanguage = "invalid_subtitle_language"
 	// CodeInvalidPIN (400): a PIN must be exactly 4 digits.
 	CodeInvalidPIN = "invalid_pin"
