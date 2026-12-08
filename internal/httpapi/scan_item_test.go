@@ -67,7 +67,9 @@ func TestScanItemErrors(t *testing.T) {
 	wantStatus(t, w, http.StatusConflict)
 	wantError(t, w, "scan_busy")
 
-	e.scanner.scanTitle = func(context.Context, int64) (scan.Result, error) { return scan.Result{}, errors.New("folder unreadable") }
+	e.scanner.scanTitle = func(context.Context, int64) (scan.Result, error) {
+		return scan.Result{}, errors.New("folder unreadable")
+	}
 	w = e.adminDo("POST", "/items/"+itoa(item)+"/scan", map[string]string{})
 	wantStatus(t, w, http.StatusInternalServerError)
 	wantError(t, w, "title_scan_failed")
