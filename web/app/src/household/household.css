@@ -5,17 +5,6 @@
   flex-direction: column;
   gap: 8px;
 }
-.hh-note,
-.hh-footer {
-  margin: 0;
-  font-size: 15px;
-  line-height: 1.5;
-  color: var(--text-soft);
-}
-.hh-footer {
-  font-size: 13px;
-  color: var(--text-secondary);
-}
 .hh-section {
   display: flex;
   flex-direction: column;

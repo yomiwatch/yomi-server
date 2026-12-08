@@ -98,7 +98,6 @@ function HouseholdPage(): JSX.Element {
           <section class="account-page household">
             <header class="hh-head">
               <h1>{h().household.name}</h1>
-              <p class="hh-note">{t("hh.note")}</p>
             </header>
             <ErrorText message={problem()} />
 
@@ -196,7 +195,6 @@ function HouseholdPage(): JSX.Element {
                   )}
                 </For>
               </ul>
-              <p class="hh-footer">{t("hh.footer")}</p>
             </section>
 
             <Show when={dialog()}>

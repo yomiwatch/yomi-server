@@ -97,11 +97,11 @@ describe("pair a TV", () => {
     expect(codeValue()).toBe("K7");
   });
 
-  it("a household user sees where the TV goes", async () => {
+  it("a household user sees no line about where the TV goes", async () => {
     mountApp("/account/devices", server(() => []).handler, { ...stored, householdName: "Family Jansen" });
-    const line = await screen.findByText(/The TV joins the household/);
-    expect(line.textContent).toContain("Family Jansen");
-    expect(line.textContent).toContain("shows all its profiles");
+    await screen.findByRole("button", { name: "Pair" });
+    expect(screen.queryByText(/joins the household/)).toBeNull();
+    expect(document.querySelector(".pair-target")).toBeNull();
   });
 
   it("a profile-only user sees the lock and the PIN sentence", async () => {

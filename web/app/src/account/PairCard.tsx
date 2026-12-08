@@ -174,18 +174,7 @@ export function PairCard(props: { initialCode?: string; fromQr?: boolean; onPair
       </form>
       {/* Against pairing links sent by someone else (I3): no password, so this line. */}
       <p class="pair-warning">{t("pair.inFront")}</p>
-      <Show
-        when={ownProfile()}
-        fallback={
-          <p class="pair-target">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <circle cx="12" cy="12" r="9" />
-              <path d="M12 11v6M12 7.5v.5" />
-            </svg>
-            <span>{t("pair.household", { household: session.me()?.household.name ?? "" })}</span>
-          </p>
-        }
-      >
+      <Show when={ownProfile()}>
         {(p) => (
           <div class="pair-target pair-target-profile">
             <Avatar name={p().name} color={p().color} size="s" />

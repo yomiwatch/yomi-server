@@ -291,9 +291,6 @@
   line-height: 1.5;
   color: var(--text-secondary);
 }
-.pair-target svg {
-  flex: none;
-}
 .pair-target-profile {
   align-items: flex-start;
   padding: 14px;
