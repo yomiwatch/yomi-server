@@ -390,6 +390,8 @@ providers:
 					continue providers
 				}
 				w.log.Warn("subtitle search failed", "provider", id, "file", t.file.ID, "language", lang, "err", err)
+				// Not "searched, nothing found": no back-off for this job.
+				skipped = append(skipped, "search_failed")
 				continue providers
 			}
 			for _, c := range cands {
@@ -423,6 +425,9 @@ providers:
 					// Transient trouble skips the provider; the candidate
 					// stays eligible.
 					if reason, ok := stopFor(err); ok {
+						if !q.Counted {
+							downloads-- // no download was spent: the slot stays for later providers
+						}
 						if ctx.Err() != nil {
 							return shutdown(err)
 						}

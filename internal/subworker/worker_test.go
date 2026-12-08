@@ -1406,9 +1406,9 @@ func fcand(ref string) subprovider.Candidate { return subprovider.Candidate{Ref:
 
 // twoProviders gives the worker the fakes a and b, in that order.
 func (e *env) twoProviders() (a, b *fakeProvider) {
-	var calls []string
+	calls := &callLog{}
 	a, b = newFakeProvider("a"), newFakeProvider("b")
-	a.calls, b.calls = &calls, &calls
+	a.calls, b.calls = calls, calls
 	e.useProviders(a, b)
 	return a, b
 }
@@ -1425,8 +1425,8 @@ func TestRunFallsThroughToNextProvider(t *testing.T) {
 	if d := one(t, e.subsOf(f), "download"); d.Provider != "b" || d.ProviderRef != "x1" {
 		t.Errorf("stored %+v", d)
 	}
-	if want := []string{"a search", "b search"}; !reflect.DeepEqual(*a.calls, want) {
-		t.Errorf("calls %v, want %v", *a.calls, want)
+	if want := []string{"a search", "b search"}; !reflect.DeepEqual(a.calls.list(), want) {
+		t.Errorf("calls %v, want %v", a.calls.list(), want)
 	}
 	q := a.searched()[0]
 	if q.Language != "nl" || q.Kind != "movie" || q.TMDBID != 7 || q.Hash != "h:Dune.mkv" || q.Title != "Dune" || !strings.HasSuffix(q.Path, "Dune.mkv") {
@@ -1481,7 +1481,7 @@ func TestRunSkippedProviderNoBackOff(t *testing.T) {
 	e := newEnv(t)
 	_, f, _ := e.movie("Dune", 1, probeRef, 1)
 	e.exec(`INSERT INTO subtitle_jobs(file_id, language, tries) VALUES(?, 'nl', 2)`, f)
-	a, _ := e.twoProviders()
+	a, b := e.twoProviders()
 	a.searchErrs = []error{subprovider.ErrQuota}
 	if st := e.run(); st.NotFound != 0 {
 		t.Errorf("stats %+v", st)
@@ -1489,8 +1489,81 @@ func TestRunSkippedProviderNoBackOff(t *testing.T) {
 	if j := e.job(f, "nl"); j.nextTry != 0 || j.tries != 2 || j.result != "waiting_for_quota" {
 		t.Errorf("job %+v", j)
 	}
+	if len(b.searched()) != 1 {
+		t.Errorf("b searched %d times", len(b.searched()))
+	}
 	if evs, _ := e.events.List(e.ctx, 1); len(evs) != 1 || evs[0].Data["skipped"] == nil {
 		t.Errorf("a run that only skipped a provider is not reported: %+v", evs)
+	}
+}
+
+func TestRunUnauthorizedSkipKeepsResult(t *testing.T) {
+	e := newEnv(t)
+	_, f, _ := e.movie("Dune", 1, probeRef, 1)
+	e.exec(`INSERT INTO subtitle_jobs(file_id, language, tries, last_result) VALUES(?, 'nl', 2, 'no_match')`, f)
+	a, _ := e.twoProviders()
+	a.searchErrs = []error{subprovider.ErrUnauthorized}
+	e.run()
+	if j := e.job(f, "nl"); j.result != "no_match" || j.nextTry != 0 || j.tries != 2 {
+		t.Errorf("job %+v", j)
+	}
+}
+
+func TestRunSearchErrorNoBackOff(t *testing.T) {
+	e := newEnv(t)
+	_, f, _ := e.movie("Dune", 1, probeRef, 1)
+	e.exec(`INSERT INTO subtitle_jobs(file_id, language, tries) VALUES(?, 'nl', 2)`, f)
+	a, b := e.twoProviders()
+	a.searchErrs = []error{errors.New("boom")}
+	if st := e.run(); st.NotFound != 0 || st.Stopped != "" || len(st.Skipped) != 0 {
+		t.Errorf("stats %+v", st)
+	}
+	if len(b.searched()) != 1 {
+		t.Errorf("b searched %d times", len(b.searched()))
+	}
+	if j := e.job(f, "nl"); j.nextTry != 0 || j.tries != 2 {
+		t.Errorf("job %+v", j)
+	}
+}
+
+func TestRunUncountedStopKeepsDownloadSlot(t *testing.T) {
+	e := newEnv(t)
+	_, f, _ := e.movie("Dune", 1, probeRef, 1)
+	a, b := e.twoProviders()
+	a.cands["nl"] = []subprovider.Candidate{fcand("a1")}
+	a.downErrs = map[string]error{"a1": subprovider.ErrUnauthorized}
+	for i := range maxDownloads {
+		ref := "b" + strconv.Itoa(i)
+		b.cands["nl"] = append(b.cands["nl"], fcand(ref))
+		b.files[ref] = srt("WRONG", 30)
+	}
+	e.run()
+	if len(b.downloaded()) != maxDownloads {
+		t.Errorf("b downloaded %v, want %d tries", b.downloaded(), maxDownloads)
+	}
+	_ = f
+}
+
+func TestRunQuotaRunsOutMidLoopFallsThrough(t *testing.T) {
+	e := newEnv(t)
+	_, f, _ := e.movie("Dune", 1, probeRef, 1)
+	osp := e.w.cfg.Providers[0]
+	b := newFakeProvider("b")
+	e.useProviders(osp, b)
+	e.client.byHash["h:Dune.mkv"] = []opensubtitles.Candidate{cand(1, "nl"), cand(2, "nl")}
+	e.client.files[1] = srt("WRONG", 30)
+	e.client.files[2] = srt("SYNC", 30)
+	e.client.remaining = 1
+	b.cands["nl"] = []subprovider.Candidate{fcand("x1")}
+	b.files["x1"] = srt("SYNC", 30)
+	if st := e.run(); st.Found != 1 {
+		t.Fatalf("stats %+v", st)
+	}
+	if d := one(t, e.subsOf(f), "download"); d.Provider != "b" {
+		t.Errorf("stored %+v", d)
+	}
+	if got := e.client.downloaded(); len(got) != 1 {
+		t.Errorf("opensubtitles downloads %v", got)
 	}
 }
 
@@ -1648,7 +1721,8 @@ func TestTestProviderUsesGivenConfig(t *testing.T) {
 	}
 	e.client.loginErr = opensubtitles.ErrUnauthorized
 	var up *subsettings.UpstreamError
-	if _, err := e.w.TestProvider(e.ctx, "opensubtitles", subprovider.Config{"username": "u", "password": "other"}); !errors.As(err, &up) {
+	_, err = e.w.TestProvider(e.ctx, "opensubtitles", subprovider.Config{"username": "u", "password": "other"})
+	if !errors.As(err, &up) || !errors.Is(err, subprovider.ErrUnauthorized) {
 		t.Errorf("refused: %v", err)
 	}
 }

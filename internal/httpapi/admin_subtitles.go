@@ -219,7 +219,7 @@ func (a *API) provider(id string) subprovider.Provider {
 // providerField validates and normalises a typed value of a provider field
 // (white space around a value without spaces is dropped). ok is false when
 // the field is unknown or the value invalid.
-func providerField(p subprovider.Provider, name, value string) (string, bool) {
+func providerField(p subprovider.Provider, name, value string) (subprovider.Field, string, bool) {
 	for _, f := range p.Info().Fields {
 		if f.Name != name {
 			continue
@@ -227,9 +227,55 @@ func providerField(p subprovider.Provider, name, value string) (string, bool) {
 		if !f.Space {
 			value = strings.TrimSpace(value)
 		}
-		return value, subsettings.ValidField(f, value)
+		return f, value, subsettings.ValidField(f, value)
 	}
-	return "", false
+	return subprovider.Field{}, "", false
+}
+
+// updateSettings applies set and clear, then the settings merge computes
+// from the stored state, in one transaction. The write lock is taken first,
+// so merge reads what no other writer can change before the commit.
+func (a *API) updateSettings(ctx context.Context, set map[string]string, clear []string, merge func(subsettings.Getter) (map[string]string, error)) error {
+	tx, err := a.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	put := func(m map[string]string) error {
+		for k, v := range m {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO settings(key, value) VALUES(?, ?)
+				ON CONFLICT(key) DO UPDATE SET value = excluded.value`, k, v); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	// A write that changes nothing: it takes the write lock.
+	if _, err := tx.ExecContext(ctx, `UPDATE settings SET value = value WHERE key = ?`, subsettings.KeyProviders); err != nil {
+		return err
+	}
+	if err := put(set); err != nil {
+		return err
+	}
+	for _, k := range clear {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM settings WHERE key = ?`, k); err != nil {
+			return err
+		}
+	}
+	more, err := merge(func(key string) (string, bool) {
+		var v string
+		if tx.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, key).Scan(&v) != nil {
+			return "", false
+		}
+		return v, true
+	})
+	if err != nil {
+		return err
+	}
+	if err := put(more); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // putSubtitleProviders changes the order, the switches and the fields of
@@ -246,37 +292,22 @@ func (a *API) putSubtitleProviders(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	unknown := func() { writeError(w, http.StatusBadRequest, apierr.CodeUnknownProvider, "unknown subtitle provider") }
-	cur := subsettings.Providers(a.subGetter(ctx), a.cfg.SubtitleProviders)
-	enabled := map[string]bool{}
-	var ids []string
-	for _, s := range cur {
-		id := s.Provider.Info().ID
-		enabled[id] = s.Enabled
-		ids = append(ids, id)
-	}
 	for _, id := range b.Order {
 		if a.provider(id) == nil {
 			unknown()
 			return
 		}
 	}
-	order := []string{}
-	for _, id := range append(append([]string{}, b.Order...), ids...) {
-		if !slices.Contains(order, id) {
-			order = append(order, id)
-		}
-	}
-	for id, on := range b.Enabled {
+	for id := range b.Enabled {
 		p := a.provider(id)
 		if p == nil {
 			unknown()
 			return
 		}
-		if on && !p.Available() {
+		if b.Enabled[id] && !p.Available() {
 			writeError(w, http.StatusBadRequest, apierr.CodeProviderUnavailable, "this subtitle provider is not available")
 			return
 		}
-		enabled[id] = on
 	}
 	set := map[string]string{}
 	var clearKeys []string
@@ -287,36 +318,52 @@ func (a *API) putSubtitleProviders(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		for name, v := range fields {
-			v, ok := providerField(p, name, v)
+			f, v, ok := providerField(p, name, v)
 			if !ok {
 				writeError(w, http.StatusBadRequest, apierr.CodeInvalidProviderField, "invalid value for "+id+" "+name)
 				return
 			}
-			for _, f := range p.Info().Fields {
-				if f.Name != name {
-					continue
-				}
-				if v == "" {
-					clearKeys = append(clearKeys, f.Key(id))
-				} else {
-					set[f.Key(id)] = v
-				}
+			if v == "" {
+				clearKeys = append(clearKeys, f.Key(id))
+			} else {
+				set[f.Key(id)] = v
 			}
 		}
 	}
-	type entry struct {
-		ID      string `json:"id"`
-		Enabled bool   `json:"enabled"`
-	}
-	list := []entry{}
-	for _, id := range order {
-		list = append(list, entry{id, enabled[id]})
-	}
-	stored, _ := json.Marshal(list)
-	if b.Order != nil || b.Enabled != nil {
-		set[subsettings.KeyProviders] = string(stored)
-	}
-	if err := a.storeSettings(ctx, set, clearKeys); err != nil {
+	// The stored order and switches are read, merged and written in one
+	// transaction, so concurrent PUTs do not lose each other's changes.
+	err := a.updateSettings(ctx, set, clearKeys, func(get subsettings.Getter) (map[string]string, error) {
+		if b.Order == nil && b.Enabled == nil {
+			return nil, nil
+		}
+		enabled := map[string]bool{}
+		var ids []string
+		for _, s := range subsettings.Providers(get, a.cfg.SubtitleProviders) {
+			id := s.Provider.Info().ID
+			enabled[id] = s.Enabled
+			ids = append(ids, id)
+		}
+		order := []string{}
+		for _, id := range append(append([]string{}, b.Order...), ids...) {
+			if !slices.Contains(order, id) {
+				order = append(order, id)
+			}
+		}
+		for id, on := range b.Enabled {
+			enabled[id] = on
+		}
+		type entry struct {
+			ID      string `json:"id"`
+			Enabled bool   `json:"enabled"`
+		}
+		list := []entry{}
+		for _, id := range order {
+			list = append(list, entry{id, enabled[id]})
+		}
+		stored, _ := json.Marshal(list)
+		return map[string]string{subsettings.KeyProviders: string(stored)}, nil
+	})
+	if err != nil {
 		a.internal(w, err)
 		return
 	}
@@ -347,7 +394,7 @@ func (a *API) testSubtitleProvider(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	for name, v := range b.Fields {
-		v, ok := providerField(p, name, v)
+		_, v, ok := providerField(p, name, v)
 		if !ok {
 			writeError(w, http.StatusBadRequest, apierr.CodeInvalidProviderField, "invalid value for "+name)
 			return

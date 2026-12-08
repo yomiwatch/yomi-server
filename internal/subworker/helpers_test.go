@@ -213,7 +213,26 @@ type fakeProvider struct {
 	searchErrs []error // the n-th Search returns the n-th error (nil: none)
 	searches   []subprovider.Query
 	downloads  []string
-	calls      *[]string // shared by providers: "<id> search" per Search
+	downErrs   map[string]error // per ref: Download fails with it
+	calls      *callLog         // shared by providers: "<id> search" per Search
+}
+
+// callLog is the log providers share, under its own lock.
+type callLog struct {
+	mu sync.Mutex
+	l  []string
+}
+
+func (c *callLog) add(s string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.l = append(c.l, s)
+}
+
+func (c *callLog) list() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]string(nil), c.l...)
 }
 
 func newFakeProvider(id string) *fakeProvider {
@@ -229,7 +248,7 @@ func (f *fakeProvider) Search(ctx context.Context, cfg subprovider.Config, q sub
 	n := len(f.searches)
 	f.searches = append(f.searches, q)
 	if f.calls != nil {
-		*f.calls = append(*f.calls, f.id+" search")
+		f.calls.add(f.id + " search")
 	}
 	if n < len(f.searchErrs) && f.searchErrs[n] != nil {
 		return nil, f.searchErrs[n]
@@ -241,6 +260,9 @@ func (f *fakeProvider) Download(ctx context.Context, cfg subprovider.Config, c s
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.downloads = append(f.downloads, c.Ref)
+	if err := f.downErrs[c.Ref]; err != nil {
+		return nil, subprovider.Quota{}, err
+	}
 	b, ok := f.files[c.Ref]
 	if !ok {
 		return nil, subprovider.Quota{}, fmt.Errorf("%s: no file %s", f.id, c.Ref)

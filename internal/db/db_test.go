@@ -1686,10 +1686,14 @@ func TestMigrateV24ProvidersRow(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "yomi.db")
 		old := openAt(t, path, 23)
 		if c.key != "" {
-			old.Exec(`INSERT INTO settings(key,value) VALUES('opensubtitles_api_key',?)`, c.key)
+			if _, err := old.Exec(`INSERT INTO settings(key,value) VALUES('opensubtitles_api_key',?)`, c.key); err != nil {
+				t.Fatal(err)
+			}
 		}
 		if c.user != "" {
-			old.Exec(`INSERT INTO settings(key,value) VALUES('opensubtitles_username',?)`, c.user)
+			if _, err := old.Exec(`INSERT INTO settings(key,value) VALUES('opensubtitles_username',?)`, c.user); err != nil {
+				t.Fatal(err)
+			}
 		}
 		old.Close()
 		d, err := Open(path)
@@ -1702,7 +1706,9 @@ func TestMigrateV24ProvidersRow(t *testing.T) {
 			t.Errorf("%+v: providers = %q, %v", c, v, err)
 		}
 		var n int
-		d.QueryRow(`SELECT count(*) FROM settings WHERE key='subtitle_login_needed' AND value='1'`).Scan(&n)
+		if err := d.QueryRow(`SELECT count(*) FROM settings WHERE key='subtitle_login_needed' AND value='1'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
 		if (n == 1) != c.marker {
 			t.Errorf("%+v: marker rows = %d", c, n)
 		}
