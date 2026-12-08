@@ -2,6 +2,7 @@ package subsettings
 
 import (
 	"encoding/json"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -14,6 +15,35 @@ const KeyProviders = "subtitle_providers"
 
 // QuotaKey is the settings key of a provider's stored quota.
 func QuotaKey(providerID string) string { return "subtitle_quota." + providerID }
+
+// QuotaState is what a provider with a quota (Info.Quota) keeps under
+// QuotaKey: today's download count, the last known remaining quota and
+// when the provider resets it (Unix seconds, 0: unknown):
+// {"day": "2026-12-06", "downloaded": 3, "remaining": 17, "resetAt": 1796601600}.
+type QuotaState struct {
+	Day        string `json:"day"`
+	Downloaded int    `json:"downloaded"`
+	Remaining  *int   `json:"remaining"`
+	ResetAt    int64  `json:"resetAt,omitempty"`
+}
+
+// ReadQuota reads the stored quota of a provider as it holds at now: the
+// count starts at 0 on a new UTC day (quotas are counted per UTC day) and
+// past the reset time Remaining is stale, so nil (unknown until the next
+// answer).
+func ReadQuota(get Getter, providerID string, now time.Time) QuotaState {
+	var st QuotaState
+	if v, ok := get(QuotaKey(providerID)); ok {
+		_ = json.Unmarshal([]byte(v), &st)
+	}
+	if today := now.UTC().Format(time.DateOnly); st.Day != today {
+		st = QuotaState{Day: today, Remaining: st.Remaining, ResetAt: st.ResetAt}
+	}
+	if st.ResetAt != 0 && now.Unix() >= st.ResetAt {
+		st.Remaining, st.ResetAt = nil, 0
+	}
+	return st
+}
 
 // ProviderState is a provider with its stored state.
 type ProviderState struct {

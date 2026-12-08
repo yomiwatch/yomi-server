@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -193,9 +194,9 @@ func fileIDsOf(m map[int64][]catalog.File) []int64 {
 }
 
 // subtitleLanguagesOn returns the wanted languages, or nil while subtitles
-// are off (no OpenSubtitles key): then no subtitle work is done at all.
+// are off (no active provider): then no subtitle work is done at all.
 func (a *API) subtitleLanguagesOn(ctx context.Context) []string {
-	if key, _, _ := subsettings.Credentials(a.subGetter(ctx)); key == "" {
+	if !slices.ContainsFunc(subsettings.Providers(a.subGetter(ctx), a.cfg.SubtitleProviders), subsettings.ProviderState.Active) {
 		return nil
 	}
 	return a.SubtitleLanguages(ctx)

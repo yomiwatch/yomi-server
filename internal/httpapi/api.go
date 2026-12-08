@@ -33,6 +33,7 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/hw"
 	"github.com/yomiwatch/yomi-server/internal/play"
 	"github.com/yomiwatch/yomi-server/internal/scan"
+	"github.com/yomiwatch/yomi-server/internal/subprovider"
 	"github.com/yomiwatch/yomi-server/internal/subs"
 	"github.com/yomiwatch/yomi-server/internal/tmdb"
 	"github.com/yomiwatch/yomi-server/internal/trackpref"
@@ -223,9 +224,12 @@ type Config struct {
 	// SubtitleService is the subtitle worker; nil: not configured, and the
 	// subtitle endpoints answer 409 subtitles_off.
 	SubtitleService SubtitleService
-	SubtitleDir     string         // cache for WebVTT, e.g. <TranscodeDir>/subs
-	AdminHosts      []string       // extra allowed Host names for the admin API
-	TrustedProxies  []netip.Prefix // reverse proxies whose X-Forwarded-For counts
+	// SubtitleProviders are all subtitle providers, the same ones the
+	// subtitle worker uses (the admin lists and configures them).
+	SubtitleProviders []subprovider.Provider
+	SubtitleDir       string         // cache for WebVTT, e.g. <TranscodeDir>/subs
+	AdminHosts        []string       // extra allowed Host names for the admin API
+	TrustedProxies    []netip.Prefix // reverse proxies whose X-Forwarded-For counts
 
 	// HardwarePending: the first hardware test still runs; Hardware is
 	// then the stored result of an earlier start (or zero) and /status

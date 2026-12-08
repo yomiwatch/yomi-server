@@ -15,9 +15,6 @@ import (
 
 // Settings keys (the settings table).
 const (
-	KeyAPIKey    = "opensubtitles_api_key"
-	KeyUsername  = "opensubtitles_username"
-	KeyPassword  = "opensubtitles_password"
 	KeyLanguages = "subtitle_languages" // comma list; "" (present) = none
 	KeyTimes     = "subtitle_times"     // comma list of HH:MM
 )
@@ -30,12 +27,6 @@ const (
 	MaxLanguages = 6
 	MaxTimes     = 6
 )
-
-// Quota is what OpenSubtitles says is left of today's downloads.
-// Remaining is nil while unknown.
-type Quota struct {
-	Remaining *int `json:"remaining"`
-}
 
 // Status is the state of the subtitle worker.
 type Status struct {
@@ -65,9 +56,6 @@ func (e *UpstreamError) Unwrap() error { return e.Err }
 
 // Service is the subtitle worker as the admin API sees it.
 type Service interface {
-	// Test logs in to OpenSubtitles with the stored account and reads the
-	// quota (the old "Test" button; TestProvider replaces it).
-	Test(ctx context.Context) (Quota, error)
 	// TestProvider checks the settings cfg of a provider (nothing is
 	// saved); remaining is nil when unknown or the provider has no quota.
 	TestProvider(ctx context.Context, id string, cfg subprovider.Config) (remaining *int, err error)
@@ -180,13 +168,4 @@ func Times(get Getter) []string {
 	}
 	t, _ := ParseTimes(strings.Split(DefaultTimes, ","))
 	return t
-}
-
-// Credentials are the stored OpenSubtitles API key, user name and password
-// ("" when not set).
-func Credentials(get Getter) (key, user, password string) {
-	key, _ = get(KeyAPIKey)
-	user, _ = get(KeyUsername)
-	password, _ = get(KeyPassword)
-	return
 }

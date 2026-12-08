@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/yomiwatch/yomi-server/internal/subprovider"
 	"github.com/yomiwatch/yomi-server/internal/subs"
 )
 
@@ -34,10 +35,15 @@ func (e *env) addSubRow(fileID int64, kind, lang, status, corr string) int64 {
 	return id
 }
 
-// subsOn sets an OpenSubtitles key: without one the subtitle work is skipped.
+// subsOn switches on an available provider: without an active one the
+// subtitle work is skipped.
 func (e *env) subsOn() {
 	e.t.Helper()
-	wantStatus(e.t, e.adminDo("PUT", "/settings", map[string]any{"openSubtitlesKey": "k"}), 200)
+	e.api.cfg.SubtitleProviders = []subprovider.Provider{fakeProvider{id: "a", available: true}}
+	wantStatus(e.t, e.adminDo("PUT", "/subtitles/providers", map[string]any{
+		"enabled": map[string]bool{"a": true},
+		"fields":  map[string]map[string]string{"a": {"username": "u", "password": "p"}},
+	}), 200)
 }
 
 func TestBrowseSubtitlesOffDoesNothing(t *testing.T) {

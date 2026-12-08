@@ -302,10 +302,14 @@ const (
 	CodeInvalidSubtitleLanguages = "invalid_subtitle_languages"
 	// CodeInvalidSubtitleTimes (400): subtitleTimes must be 1 to 6 times of day as HH:MM (24 hours).
 	CodeInvalidSubtitleTimes = "invalid_subtitle_times"
-	// CodeInvalidOpenSubtitlesCredentials (400): the OpenSubtitles key, user name or password is too long or contains whitespace or control characters (a password may contain spaces).
-	CodeInvalidOpenSubtitlesCredentials = "invalid_opensubtitles_credentials"
-	// CodeSubtitlesOff (409): subtitle downloads are not set up: no OpenSubtitles key is stored, or the server runs without the subtitle worker.
+	// CodeUnknownProvider (400): no subtitle provider has this id.
+	CodeUnknownProvider = "unknown_provider"
+	// CodeProviderUnavailable (400): this subtitle provider cannot be switched on, it is not available in this build.
+	CodeProviderUnavailable = "provider_unavailable"
+	// CodeInvalidProviderField (400): a subtitle provider field is unknown, too long or contains characters that are not allowed (or, when testing, a field of the provider is not set).
+	CodeInvalidProviderField = "invalid_provider_field"
+	// CodeSubtitlesOff (409): subtitle downloads are not set up: no subtitle provider is active, or the server runs without the subtitle worker.
 	CodeSubtitlesOff = "subtitles_off"
-	// CodeSubtitlesFailed (502): OpenSubtitles refused the login or could not be reached; the message says why.
+	// CodeSubtitlesFailed (502): the subtitle provider refused the login or could not be reached; the message says why.
 	CodeSubtitlesFailed = "subtitles_failed"
 )

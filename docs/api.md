@@ -481,9 +481,11 @@ Base path `/admin/api/v1`.
 | `GET /items/{id}` | | one movie or series, with text, artwork and files or seasons ([below](#media-browser)) | `item_not_found` |
 | `PUT /items/{id}/rating` | `{rating}` (`null` clears it) | the item | `item_not_found`, `not_rateable`, `invalid_rating` |
 | `POST /items/{id}/subtitles/search` | | `202`: queues the played files of a movie, episode, season or series for a subtitle search (the back-off does not apply; the limits do) | `item_not_found`, `subtitles_off` |
-| `POST /subtitles/test` | | `{remaining}`: logs in at OpenSubtitles and reads today's remaining downloads (`null` = unknown) | `subtitles_off`, `subtitles_failed` |
-| `GET /subtitles/status` | | `{enabled, downloadedToday, remaining, nextRun, running, queued}`: `remaining` is `null` while unknown (also once OpenSubtitles' daily reset has passed), `nextRun` is Unix seconds (`0` = none planned), `queued` counts the movies and episodes waiting for a search asked for with `subtitles/search` or `reject` | `subtitles_off` |
-| `POST /subtitles/{id}/reject` | | `204`: rejects this subtitle (a downloaded or corrected file of the server is deleted, a sidecar is only marked rejected) and queues the next candidate. Works without an OpenSubtitles key too (then nothing is queued) | `subtitle_not_found` |
+| `GET /subtitles/providers` | | `[{id, name, enabled, available, configured, quota, remaining, fields: [{name, secret, max, value?, set}]}]`, in the order the providers are tried. `available`: the provider can work in this build; `configured`: every field has a value; `quota`: the provider limits downloads per day; `remaining`: the last known quota, `null` while unknown (also once the provider's reset has passed) or without a quota. A field's `value` is only sent for a non-secret field; `set` says whether it has a value | |
+| `PUT /subtitles/providers` | `{order?, enabled?, fields?}`: `order` is provider ids (the others follow in their order), `enabled` is `{id: bool}`, `fields` is `{id: {name: value}}`. A field left out stays, `""` clears it; a value without spaces is trimmed. All or nothing | like `GET` | `unknown_provider`, `provider_unavailable` (switching on a provider that is not available), `invalid_provider_field` |
+| `POST /subtitles/providers/{id}/test` | `{fields?: {name: value}}`: the values typed in the dialog, used over the stored ones (checked like `PUT`); nothing is saved | `{remaining}`: logs in at the provider and reads today's remaining downloads (`null` = unknown or no quota) | `unknown_provider`, `invalid_provider_field` (also when a field of the provider is not set), `subtitles_off`, `subtitles_failed` |
+| `GET /subtitles/status` | | `{enabled, downloadedToday, remaining, nextRun, running, queued}`: `enabled` is true when a provider is active; `downloadedToday` and `remaining` are summed over the active providers with a quota, `remaining` is `null` while any of them is unknown (also once its daily reset has passed), `nextRun` is Unix seconds (`0` = none planned), `queued` counts the movies and episodes waiting for a search asked for with `subtitles/search` or `reject` | `subtitles_off` |
+| `POST /subtitles/{id}/reject` | | `204`: rejects this subtitle (a downloaded or corrected file of the server is deleted, a sidecar is only marked rejected) and queues the next candidate. Works without an active provider too (then nothing is queued) | `subtitle_not_found` |
 
 <a id="movie-versions"></a>
 
@@ -550,7 +552,7 @@ Base path `/admin/api/v1`.
     `{kindTotal, all, unrecognized, unrated, noSubs}`: `all`, `unrecognized`, `unrated` and `noSubs`
     are for the same `kind`, `q` and `library`, ignoring `filter`; `kindTotal` is every movie or
     series of the `kind`, ignoring `q`, `library` and `filter` (for the page header). Without an
-    OpenSubtitles key, or without wanted languages, `noSubs` is `0` and `nosubs` matches nothing.
+    active subtitle provider, or without wanted languages, `noSubs` is `0` and `nosubs` matches nothing.
     A good subtitle is an embedded non-forced text track, or a subtitle file that is not forced,
     rejected or out of sync; a file whose tracks the server has not read yet (just after an
     upgrade) is not counted.
@@ -563,7 +565,7 @@ Base path `/admin/api/v1`.
     `subtitleLanguages` (the played file's subtitle languages in track order, deduplicated,
     unknown ones left out; `[]` for a series). `total` counts all matches of the chosen `filter`,
     not just the page.
-  - With an OpenSubtitles key, each item also has `subtitleStatus`: per wanted subtitle language
+  - With an active subtitle provider, each item also has `subtitleStatus`: per wanted subtitle language
     `ok` (an embedded text track or a synced file), `pending` (only files not checked yet),
     `none`, and for a series `partial` (some episodes have one). A series also has
     `subtitleCoverage`: per language `{ok, pending, total}`, counting its episodes with a played
@@ -577,7 +579,7 @@ Base path `/admin/api/v1`.
     unknown; `numberSet`: its number was set by hand). `playable` marks the file the server would play. `videoCodec` and `container` are
     `""` for a problem file.
   - Subtitles in `GET /items/{id}`: `subtitleLanguages` (the wanted languages; `[]` without an
-    OpenSubtitles key), `subtitleStatus` per wanted language (a movie's played file; each episode
+    active subtitle provider), `subtitleStatus` per wanted language (a movie's played file; each episode
     has its own), and per file:
     - `subtitleFiles: [{id, language, forced, kind, status, correction, score, location, locationReason}]`: `kind`
       is `sidecar` (found next to the video), `download` or `corrected` (a corrected copy of a
@@ -589,7 +591,7 @@ Base path `/admin/api/v1`.
       `not_writable` (the media folder cannot be written) or `name_taken` (a file next to the
       video has the name), `""` otherwise.
     - `subtitleJobs: [{language, lastResult, nextTry}]`: the last search per language.
-      `lastResult` is `found`, `not_found` (OpenSubtitles had nothing), `no_match` (nothing that
+      `lastResult` is `found`, `not_found` (no provider had anything), `no_match` (nothing that
       fits this video), `waiting_for_quota`, `reference_failed` (the embedded track to check
       against could not be read; tried again in a day), `write_failed` (the file could not be
       saved; tried again in a day) or `rejected`. `nextTry` is Unix seconds, `0` = none planned.
@@ -619,7 +621,7 @@ Base path `/admin/api/v1`.
 | Route | Body | Returns | Errors |
 |-------|------|---------|--------|
 | `GET /settings` | | the settings ([below](#settings)) | |
-| `PUT /settings` | any field you can set | like `GET` | `invalid_server_name`, `invalid_tmdb_key`, `invalid_custom_url`, `invalid_address_mode`, `invalid_hardware_mode`, `invalid_max_transcodes`, `invalid_upload_speed`, `invalid_rating_country`, `invalid_metadata_language`, `invalid_opensubtitles_credentials`, `invalid_subtitle_languages`, `invalid_subtitle_times` |
+| `PUT /settings` | any field you can set | like `GET` | `invalid_server_name`, `invalid_tmdb_key`, `invalid_custom_url`, `invalid_address_mode`, `invalid_hardware_mode`, `invalid_max_transcodes`, `invalid_upload_speed`, `invalid_rating_country`, `invalid_metadata_language`, `invalid_subtitle_languages`, `invalid_subtitle_times` |
 | `GET /internet` | | internet access ([below](#internet)) | |
 | `PUT /internet` | `{enabled, port}` | like `GET` | `internet_unavailable`, `invalid_internet_port` |
 | `PUT /internet/admin` | `{enabled}` | like `GET` | `internet_admin_unavailable` |
@@ -650,8 +652,6 @@ Fields marked **ro** can only be read; leave a field out of `PUT` to keep its va
 | `metadataLanguage` | `xx-YY`, e.g. `nl-NL` (default `en-US`). Changing it fetches all titles again in the background |
 | `updateCheck` | `false` = never contact the update server (default `true`) |
 | `announceLan` | `false` = do not announce on the local network (Bonjour, for the iPhone app; default `true`) |
-| `openSubtitlesKey`, `openSubtitlesPassword` (write) / `openSubtitlesKeySet`, `openSubtitlesPasswordSet` (ro) | OpenSubtitles API key and account password; stored like the TMDB key and never returned, only whether they are set. `""` clears. The key is at most 512 characters without white space, the password at most 256 (spaces allowed) |
-| `openSubtitlesUser` | OpenSubtitles user name (returned), at most 128 characters without white space; `""` clears |
 | `subtitleLanguages` | up to 6 ISO 639-1 codes like `["nl", "en"]`, lower-cased and without duplicates. Default: the language of `metadataLanguage` (`nl-NL` gives `nl`); `[]` = none |
 | `subtitleTimes` | 1–6 times of day `HH:MM` (24 hours, server local time) at which subtitles are searched, sorted; default `["03:00", "15:00"]` |
 
@@ -765,7 +765,8 @@ apply or the thing it points to is gone. `limit` defaults to 50, with a maximum 
 | `admin_granted` / `admin_revoked` | `{username, byUser}` | |
 | `pin_locked` | `{profile, device}` | `deviceId` |
 | `versions_merged` | `{title, versions, merged}`: movies with the same TMDB match became one movie with that many versions; `merged` is `[{itemId, fileIds}]`, each merged-away movie's old id and the files that moved | `itemId`, `libraryId` |
-| `subtitles_run` | `{found, notFound, checked, corrected, outOfSync, stopped?}`: a subtitle run that did something: subtitles downloaded, file/language pairs without a usable one, sidecars (and downloads of a replaced video) checked, of which corrected or out of sync; `stopped` is `quota`, `unavailable`, `unauthorized`, `storage` or `time` (the run's time budget) when the run ended early | none |
+| `subtitles_run` | `{found, notFound, checked, corrected, outOfSync, stopped?, skipped?}`: a subtitle run that did something: subtitles downloaded, file/language pairs without a usable one, sidecars (and downloads of a replaced video) checked, of which corrected or out of sync; `stopped` is `quota`, `unavailable`, `unauthorized`, `storage` or `time` (the run's time budget) when the run ended early; `skipped` is `[{provider, reason}]`, the providers left out for the rest of the run (`reason` `quota`, `unavailable` or `unauthorized`), also when the run went on | none |
+| `subtitles_login_needed` | `{}`: OpenSubtitles now needs an account; added once, after the upgrade that dropped the admin's own API key while no user name was stored | none |
 | `user_added` | `{username, household}` | |
 | `user_removed` | `{username, byUser?}` | |
 | `invitation_created` | `{label, household, byUser?}` | |
@@ -824,12 +825,12 @@ that this table matches that file.
 | `invalid_max_age` | 400 | `maxAge` must be a rating age other than 0 and 18, or `null` |
 | `invalid_max_transcodes` | 400 | `maxTranscodes` must be 1–8, or `null` |
 | `invalid_metadata_language` | 400 | not a TMDB language such as `nl-NL` |
-| `invalid_opensubtitles_credentials` | 400 | the OpenSubtitles key, user name or password is too long or contains whitespace or control characters (a password may contain spaces) |
 | `invalid_pairing_code` | 400 | the code is unknown, not approved yet, expired or used, or the secret is wrong |
 | `invalid_paging` | 400 | `offset` or `limit` is not a non-negative number |
 | `invalid_pin` | 400 | a PIN is exactly 4 digits |
 | `invalid_profile_name` | 400 | a profile name must have 1–64 characters |
 | `invalid_progress` | 400 | invalid position or duration |
+| `invalid_provider_field` | 400 | a subtitle provider field is unknown, too long or has characters that are not allowed (or, when testing, a field of the provider is not set) |
 | `invalid_query` | 400 | an invalid query parameter |
 | `invalid_rating` | 400 | `rating` must be an age from `GET /rating-systems`, or `null` |
 | `invalid_rating_country` | 400 | not a country from `GET /rating-systems` |
@@ -879,6 +880,7 @@ that this table matches that file.
 | `profile_locked` | 403 | the device is locked to another profile |
 | `profile_name_required` | 400 | `name` is missing |
 | `profile_not_found` | 404 | the profile does not exist |
+| `provider_unavailable` | 400 | this subtitle provider cannot be switched on: it is not available in this build |
 | `rate_limited` | 429 | too many attempts ([Rate limits](#rate-limits)) |
 | `scan_busy` | 409 | a title scan or a hand-set episode number while a library is being scanned |
 | `scan_not_running` | 409 | the library is not being scanned |
@@ -891,8 +893,8 @@ that this table matches that file.
 | `subtitle_conversion_failed` | 502 | converting the subtitle to WebVTT failed |
 | `subtitle_is_image` | 404 | an image subtitle (PGS, VobSub) can only be burned in |
 | `subtitle_not_found` | 404 | unknown file or subtitle track, or (rejecting) an unknown subtitle id |
-| `subtitles_failed` | 502 | OpenSubtitles refused the login or could not be reached (`POST /subtitles/test`); the message says why. Other failures are `500 internal` |
-| `subtitles_off` | 409 | subtitle downloads are not set up: no OpenSubtitles key is stored, or the server runs without the subtitle worker |
+| `subtitles_failed` | 502 | the subtitle provider refused the login or could not be reached (`POST /subtitles/providers/{id}/test`); the message says why. Other failures are `500 internal` |
+| `subtitles_off` | 409 | subtitle downloads are not set up: no subtitle provider is active, or the server runs without the subtitle worker |
 | `title_scan_failed` | 500 | a title's folders could not be read, or the library looks unmounted; nothing was removed |
 | `tmdb_failed` | 502 | matching failed; TMDB may be unreachable |
 | `tmdb_id_not_found` | 404 | this id does not exist at TMDB |
@@ -903,6 +905,7 @@ that this table matches that file.
 | `transcoder_busy` | 503 | too many transcodes or playback sessions |
 | `transcoding_off` | 409 | needs a video transcode, which is switched off |
 | `unauthorized` | 401 | no valid device or session token |
+| `unknown_provider` | 400 | no subtitle provider has this id |
 | `user_is_admin` | 403 | the target user is a server administrator |
 | `user_is_manager` | 403 | the target user may manage the household |
 | `user_unauthorized` | 401 | web API: not signed in |

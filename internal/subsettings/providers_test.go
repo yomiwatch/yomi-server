@@ -2,8 +2,10 @@ package subsettings
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yomiwatch/yomi-server/internal/subprovider"
 )
@@ -114,5 +116,30 @@ func TestValidField(t *testing.T) {
 	}
 	if !ValidField(pass, "a b") || ValidField(pass, "a\tb") || ValidField(pass, "\x01") {
 		t.Error("password rules")
+	}
+}
+
+func TestReadQuota(t *testing.T) {
+	now := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+	get := func(v string) Getter {
+		return func(k string) (string, bool) { return v, k == QuotaKey("p") }
+	}
+	reset := now.Add(time.Hour).Unix()
+	st := ReadQuota(get(fmt.Sprintf(`{"day":"2026-12-06","downloaded":3,"remaining":17,"resetAt":%d}`, reset)), "p", now)
+	if st.Downloaded != 3 || st.Remaining == nil || *st.Remaining != 17 {
+		t.Fatalf("today: %+v", st)
+	}
+	// A new UTC day starts the count again, the remaining quota stays.
+	st = ReadQuota(get(fmt.Sprintf(`{"day":"2026-12-05","downloaded":3,"remaining":17,"resetAt":%d}`, reset)), "p", now)
+	if st.Downloaded != 0 || st.Day != "2026-12-06" || st.Remaining == nil {
+		t.Fatalf("new day: %+v", st)
+	}
+	// Past the reset the remaining quota is unknown.
+	st = ReadQuota(get(fmt.Sprintf(`{"day":"2026-12-06","downloaded":3,"remaining":17,"resetAt":%d}`, now.Unix())), "p", now)
+	if st.Remaining != nil || st.Downloaded != 3 {
+		t.Fatalf("reset passed: %+v", st)
+	}
+	if st := ReadQuota(get(""), "q", now); st.Remaining != nil || st.Downloaded != 0 {
+		t.Fatalf("none stored: %+v", st)
 	}
 }

@@ -22,7 +22,6 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/events"
 	"github.com/yomiwatch/yomi-server/internal/hw"
 	"github.com/yomiwatch/yomi-server/internal/subs"
-	"github.com/yomiwatch/yomi-server/internal/subsettings"
 	"github.com/yomiwatch/yomi-server/internal/tmdb"
 	"github.com/yomiwatch/yomi-server/internal/updates"
 )
@@ -802,14 +801,11 @@ type settingsJSON struct {
 	// (Bonjour) so the phone app can find it (default on).
 	AnnounceLAN bool `json:"announceLan"`
 
-	// OpenSubtitles: the key and password are never returned, only whether
-	// they are set. The languages are ISO 639-1 codes, the times HH:MM
-	// (server local time) at which the worker searches.
-	OpenSubtitlesKeySet      bool     `json:"openSubtitlesKeySet"`
-	OpenSubtitlesUser        string   `json:"openSubtitlesUser"`
-	OpenSubtitlesPasswordSet bool     `json:"openSubtitlesPasswordSet"`
-	SubtitleLanguages        []string `json:"subtitleLanguages"`
-	SubtitleTimes            []string `json:"subtitleTimes"`
+	// The subtitle languages are ISO 639-1 codes, the times HH:MM (server
+	// local time) at which the worker searches. The providers have their
+	// own endpoints.
+	SubtitleLanguages []string `json:"subtitleLanguages"`
+	SubtitleTimes     []string `json:"subtitleTimes"`
 }
 
 const (
@@ -885,9 +881,6 @@ func (a *API) currentSettings(r *http.Request) settingsJSON {
 	s.MetadataLanguage = a.metadataLanguage(ctx)
 	s.UpdateCheck = a.setting(ctx, settingUpdateCheck) != "off"
 	s.AnnounceLAN = a.AnnounceOnLAN(ctx)
-	s.OpenSubtitlesKeySet = a.setting(ctx, subsettings.KeyAPIKey) != ""
-	s.OpenSubtitlesUser = a.setting(ctx, subsettings.KeyUsername)
-	s.OpenSubtitlesPasswordSet = a.setting(ctx, subsettings.KeyPassword) != ""
 	s.SubtitleLanguages = a.SubtitleLanguages(ctx)
 	s.SubtitleTimes = a.SubtitleTimes(ctx)
 	switch {
@@ -930,19 +923,16 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 		UpdateCheck      *bool   `json:"updateCheck"`
 		AnnounceLAN      *bool   `json:"announceLan"`
 
-		// Write-only secrets: "" clears. Languages and times replace the list.
-		OpenSubtitlesKey      *string   `json:"openSubtitlesKey"`
-		OpenSubtitlesUser     *string   `json:"openSubtitlesUser"`
-		OpenSubtitlesPassword *string   `json:"openSubtitlesPassword"`
-		SubtitleLanguages     *[]string `json:"subtitleLanguages"`
-		SubtitleTimes         *[]string `json:"subtitleTimes"`
+		// Languages and times replace the list.
+		SubtitleLanguages *[]string `json:"subtitleLanguages"`
+		SubtitleTimes     *[]string `json:"subtitleTimes"`
 	}
 	if !decode(w, r, &b) {
 		return
 	}
 	set := map[string]string{}
 	var clearKeys []string
-	if !a.subtitleSettings(w, b.OpenSubtitlesKey, b.OpenSubtitlesUser, b.OpenSubtitlesPassword, b.SubtitleLanguages, b.SubtitleTimes, set, &clearKeys) {
+	if !a.subtitleSettings(w, b.SubtitleLanguages, b.SubtitleTimes, set) {
 		return
 	}
 	refetch := false

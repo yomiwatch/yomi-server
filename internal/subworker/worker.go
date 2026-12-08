@@ -336,32 +336,8 @@ func (w *Worker) runAndRecord(ctx context.Context, scope []int64) (Stats, error)
 
 // --- quota ---
 
-// A provider with a quota (Info.Quota) keeps today's download count, the
-// last known remaining quota and when the provider resets it (Unix
-// seconds, 0: unknown) under subsettings.QuotaKey:
-// {"day": "2026-12-06", "downloaded": 3, "remaining": 17, "resetAt": 1796601600}.
-type quotaState struct {
-	Day        string `json:"day"`
-	Downloaded int    `json:"downloaded"`
-	Remaining  *int   `json:"remaining"`
-	ResetAt    int64  `json:"resetAt,omitempty"`
-}
-
-func (w *Worker) quota(ctx context.Context, providerID string) quotaState {
-	var st quotaState
-	if v, ok := w.getter(ctx)(subsettings.QuotaKey(providerID)); ok {
-		_ = json.Unmarshal([]byte(v), &st)
-	}
-	// Quotas are counted per UTC day (OpenSubtitles does).
-	if today := w.now().UTC().Format(time.DateOnly); st.Day != today {
-		st = quotaState{Day: today, Remaining: st.Remaining, ResetAt: st.ResetAt}
-	}
-	// Past the reset the remaining count is stale: unknown until the next
-	// answer.
-	if st.ResetAt != 0 && w.now().Unix() >= st.ResetAt {
-		st.Remaining, st.ResetAt = nil, 0
-	}
-	return st
+func (w *Worker) quota(ctx context.Context, providerID string) subsettings.QuotaState {
+	return subsettings.ReadQuota(w.getter(ctx), providerID, w.now())
 }
 
 // noteQuota records what a provider said about its quota; counted: a file
@@ -386,7 +362,7 @@ func (w *Worker) noteQuota(ctx context.Context, providerID string, q subprovider
 	w.saveQuota(ctx, providerID, st)
 }
 
-func (w *Worker) saveQuota(ctx context.Context, providerID string, st quotaState) {
+func (w *Worker) saveQuota(ctx context.Context, providerID string, st subsettings.QuotaState) {
 	b, _ := json.Marshal(st)
 	if _, err := w.db.ExecContext(context.WithoutCancel(ctx), `INSERT INTO settings(key, value) VALUES(?, ?)
 		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, subsettings.QuotaKey(providerID), string(b)); err != nil {
@@ -397,22 +373,6 @@ func (w *Worker) saveQuota(ctx context.Context, providerID string, st quotaState
 // --- subsettings.Service ---
 
 var _ subsettings.Service = (*Worker)(nil)
-
-// Test tests the stored OpenSubtitles account (TestProvider with the
-// stored settings); ErrOff when no provider is active.
-func (w *Worker) Test(ctx context.Context) (subsettings.Quota, error) {
-	if !w.enabled(ctx) {
-		return subsettings.Quota{}, subsettings.ErrOff
-	}
-	var cfg subprovider.Config
-	for _, p := range w.providers(ctx) {
-		if p.Provider.Info().ID == osProviderID {
-			cfg = p.Config
-		}
-	}
-	rem, err := w.TestProvider(ctx, osProviderID, cfg)
-	return subsettings.Quota{Remaining: rem}, err
-}
 
 // TestProvider checks the settings cfg of a provider: it logs in and,
 // for a provider with a quota, reads and records it. Nothing is saved

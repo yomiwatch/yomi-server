@@ -268,14 +268,16 @@ func run(cfg config.Config, log *slog.Logger) error {
 	// Subtitles from the enabled providers, at the configured times and on
 	// demand. Always wired: without an active provider it answers
 	// subtitles_off, and settings saved later take effect without a restart.
+	// The worker and the admin API share the providers.
+	providers := []subprovider.Provider{
+		opensubtitles.NewProvider(cmp.Or(cfg.OpenSubtitlesKey, opensubtitles.BuiltinAPIKey), "Yomi v"+version),
+	}
 	subWorker := subworker.New(subworker.Config{
 		DB: database, ReadDB: readDB, ConfigDir: cfg.ConfigDir,
 		Extract: func(ctx context.Context, fileID int64, path string, index int) ([]byte, error) {
 			return api.SubtitleVTT(ctx, fileID, path, index)
 		},
-		Providers: []subprovider.Provider{
-			opensubtitles.NewProvider(cmp.Or(cfg.OpenSubtitlesKey, opensubtitles.BuiltinAPIKey), "Yomi v"+version),
-		},
+		Providers:        providers,
 		MetadataLanguage: func(context.Context) string { return api.MetadataLanguage() },
 		Events:           eventLog, Logger: log,
 		// A big library's first run goes on at the next run time.
@@ -292,10 +294,10 @@ func run(cfg config.Config, log *slog.Logger) error {
 			return hw.Detect(ctx, cfg.FFmpeg, hw.DefaultRunner)
 		},
 		SubtitleDir:     filepath.Join(cfg.TranscodeDir, "subs"),
-		SubtitleService: subWorker,
-		AdminHosts:      cfg.AdminHosts,
-		TrustedProxies:  cfg.TrustedProxies,
-		MediaDir:        cfg.MediaDir, CustomURL: cfg.CustomURL, CustomURLSource: customURLSource, CustomURLRejected: customURLRejected, BuiltinTMDBKey: cfg.BuiltinTMDBKey,
+		SubtitleService: subWorker, SubtitleProviders: providers,
+		AdminHosts:     cfg.AdminHosts,
+		TrustedProxies: cfg.TrustedProxies,
+		MediaDir:       cfg.MediaDir, CustomURL: cfg.CustomURL, CustomURLSource: customURLSource, CustomURLRejected: customURLRejected, BuiltinTMDBKey: cfg.BuiltinTMDBKey,
 		AddressMode: addressMode, Address: addr,
 		WebURL: func() string { return webURL(api.CustomURL(), addr.Hostname(), cfg.Port, addr.Internet()) },
 		LANURL: func() string {

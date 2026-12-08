@@ -542,9 +542,6 @@ func TestOffWithoutKey(t *testing.T) {
 	if _, err := e.w.Status(e.ctx); !errors.Is(err, subsettings.ErrOff) {
 		t.Error(err)
 	}
-	if _, err := e.w.Test(e.ctx); !errors.Is(err, subsettings.ErrOff) {
-		t.Error(err)
-	}
 	if err := e.w.SearchNow(e.ctx, 1); !errors.Is(err, subsettings.ErrOff) {
 		t.Error(err)
 	}
@@ -553,25 +550,19 @@ func TestOffWithoutKey(t *testing.T) {
 	}
 }
 
-func TestStatusAndTest(t *testing.T) {
+func TestStatusAfterProviderTest(t *testing.T) {
 	e := newEnv(t)
 	st, err := e.w.Status(e.ctx)
 	if err != nil || !st.Enabled || st.Remaining != nil || st.NextRun != time.Date(2026, 12, 6, 15, 0, 0, 0, time.UTC).Unix() {
 		t.Fatalf("%+v %v", st, err)
 	}
 	e.client.remaining = 17
-	q, err := e.w.Test(e.ctx)
-	if err != nil || q.Remaining == nil || *q.Remaining != 17 || !reflect.DeepEqual(e.client.logins, []string{"anna"}) {
-		t.Fatalf("%+v %v", q, err)
+	rem, err := e.w.TestProvider(e.ctx, osProviderID, subprovider.Config{"username": "anna", "password": "pw"})
+	if err != nil || rem == nil || *rem != 17 || !reflect.DeepEqual(e.client.logins, []string{"anna"}) {
+		t.Fatalf("%v %v", rem, err)
 	}
 	if st, _ := e.w.Status(e.ctx); st.Remaining == nil || *st.Remaining != 17 {
 		t.Errorf("%+v", st)
-	}
-	e.client.loginErr = opensubtitles.ErrUnauthorized
-	_, err = e.w.Test(e.ctx)
-	var up *subsettings.UpstreamError
-	if !errors.Is(err, opensubtitles.ErrUnauthorized) || !errors.As(err, &up) {
-		t.Error(err)
 	}
 }
 
@@ -1020,7 +1011,7 @@ func TestRemainingQuotaExpiresAtTheReset(t *testing.T) {
 	}
 	// A login test (no reset time in its answer) keeps the known reset.
 	e.client.remaining = 4
-	if _, err := e.w.Test(e.ctx); err != nil {
+	if _, err := e.w.TestProvider(e.ctx, osProviderID, subprovider.Config{"username": "anna", "password": "pw"}); err != nil {
 		t.Fatal(err)
 	}
 	e.now = e.now.Add(2 * time.Hour)
@@ -1359,7 +1350,7 @@ func TestShutdownDuringTheReferenceKeepsTheDownload(t *testing.T) {
 // forever: it expires at the next UTC midnight.
 func TestTestQuotaWithoutResetExpires(t *testing.T) {
 	e := newEnv(t)
-	if _, err := e.w.Test(e.ctx); err != nil {
+	if _, err := e.w.TestProvider(e.ctx, osProviderID, subprovider.Config{"username": "anna", "password": "pw"}); err != nil {
 		t.Fatal(err)
 	}
 	if st, _ := e.w.Status(e.ctx); st.Remaining == nil {

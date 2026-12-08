@@ -3,21 +3,20 @@ package httpapi
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/yomiwatch/yomi-server/internal/apierr"
+	"github.com/yomiwatch/yomi-server/internal/subprovider"
 	"github.com/yomiwatch/yomi-server/internal/subsettings"
 )
 
 // The plain types live in subsettings, so the subtitle worker can
 // implement the service without importing httpapi.
 type (
-	// Quota is what OpenSubtitles says is left of today's downloads.
-	Quota = subsettings.Quota
 	// SubtitleStatus is the state of the subtitle worker.
 	SubtitleStatus = subsettings.Status
 	// SubtitleService is the subtitle worker as the admin API sees it. A
@@ -47,51 +46,11 @@ func (a *API) SubtitleTimes(ctx context.Context) []string {
 	return subsettings.Times(a.subGetter(ctx))
 }
 
-// validCredential checks a stored OpenSubtitles value: at most max
-// characters (runes) and no control characters; spaces only when
-// allowSpace, and then no other white space either.
-func validCredential(s string, max int, allowSpace bool) bool {
-	if utf8.RuneCountInString(s) > max {
-		return false
-	}
-	for _, r := range s {
-		if unicode.IsControl(r) {
-			return false
-		}
-		if unicode.IsSpace(r) && !(allowSpace && r == ' ') {
-			return false
-		}
-	}
-	return true
-}
-
-// subtitleSettings validates the subtitle fields of PUT /settings into set
-// and clear. It writes the error and returns false when one is invalid.
-func (a *API) subtitleSettings(w http.ResponseWriter, key, user, password *string, langs, times *[]string, set map[string]string, clear *[]string) bool {
+// subtitleSettings validates the subtitle fields of PUT /settings into set.
+// It writes the error and returns false when one is invalid.
+func (a *API) subtitleSettings(w http.ResponseWriter, langs, times *[]string, set map[string]string) bool {
 	bad := func(code, msg string) bool {
 		writeError(w, http.StatusBadRequest, code, msg)
-		return false
-	}
-	store := func(k string, v *string, max int, allowSpace bool, trim bool) bool {
-		if v == nil {
-			return true
-		}
-		s := *v
-		if trim {
-			s = strings.TrimSpace(s)
-		}
-		if !validCredential(s, max, allowSpace) {
-			return bad(apierr.CodeInvalidOpenSubtitlesCredentials, "OpenSubtitles key, user name or password is invalid")
-		}
-		if s == "" {
-			*clear = append(*clear, k)
-		} else {
-			set[k] = s
-		}
-		return true
-	}
-	if !store(subsettings.KeyAPIKey, key, 512, false, true) || !store(subsettings.KeyUsername, user, 128, false, true) ||
-		!store(subsettings.KeyPassword, password, 256, true, false) {
 		return false
 	}
 	if langs != nil {
@@ -118,7 +77,7 @@ func (a *API) subtitleSettings(w http.ResponseWriter, key, user, password *strin
 // feature is not configured.
 func (a *API) subtitleService(w http.ResponseWriter) SubtitleService {
 	if a.cfg.SubtitleService == nil {
-		writeError(w, http.StatusConflict, apierr.CodeSubtitlesOff, "subtitle downloads are not set up: add an OpenSubtitles API key in the settings")
+		writeError(w, http.StatusConflict, apierr.CodeSubtitlesOff, "subtitle downloads are not set up: enable a subtitle provider in the settings")
 		return nil
 	}
 	return a.cfg.SubtitleService
@@ -128,27 +87,18 @@ func (a *API) subtitleService(w http.ResponseWriter) SubtitleService {
 func (a *API) subtitleError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, ErrSubtitlesOff):
-		writeError(w, http.StatusConflict, apierr.CodeSubtitlesOff, "subtitle downloads are not set up: add an OpenSubtitles API key in the settings")
+		writeError(w, http.StatusConflict, apierr.CodeSubtitlesOff, "subtitle downloads are not set up: enable a subtitle provider in the settings")
 	case errors.Is(err, ErrSubtitleNotFound):
 		writeError(w, http.StatusNotFound, apierr.CodeSubtitleNotFound, "subtitle not found")
+	case errors.Is(err, subsettings.ErrUnknownProvider):
+		writeError(w, http.StatusBadRequest, apierr.CodeUnknownProvider, "unknown subtitle provider")
+	case errors.Is(err, subprovider.ErrNotConfigured):
+		writeError(w, http.StatusBadRequest, apierr.CodeInvalidProviderField, "the provider's settings are not complete")
 	case errors.As(err, new(*subsettings.UpstreamError)):
-		writeError(w, http.StatusBadGateway, apierr.CodeSubtitlesFailed, "OpenSubtitles: "+err.Error())
+		writeError(w, http.StatusBadGateway, apierr.CodeSubtitlesFailed, "subtitle provider: "+err.Error())
 	default:
 		a.internal(w, err)
 	}
-}
-
-func (a *API) testSubtitles(w http.ResponseWriter, r *http.Request) {
-	svc := a.subtitleService(w)
-	if svc == nil {
-		return
-	}
-	q, err := svc.Test(r.Context())
-	if err != nil {
-		a.subtitleError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, q)
 }
 
 func (a *API) subtitleStatus(w http.ResponseWriter, r *http.Request) {
@@ -205,4 +155,215 @@ func (a *API) rejectSubtitle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// --- providers ---
+
+type providerFieldJSON struct {
+	Name   string `json:"name"`
+	Secret bool   `json:"secret"`
+	Max    int    `json:"max"`
+	Value  string `json:"value,omitempty"` // never for a secret
+	Set    bool   `json:"set"`
+}
+
+type providerJSON struct {
+	ID         string              `json:"id"`
+	Name       string              `json:"name"`
+	Enabled    bool                `json:"enabled"`
+	Available  bool                `json:"available"`
+	Configured bool                `json:"configured"`
+	Quota      bool                `json:"quota"`
+	Remaining  *int                `json:"remaining"` // last known; nil: unknown or no quota
+	Fields     []providerFieldJSON `json:"fields"`
+}
+
+// providerList is the providers in their stored order, as the admin sees them.
+func (a *API) providerList(ctx context.Context) []providerJSON {
+	get := a.subGetter(ctx)
+	out := []providerJSON{}
+	for _, s := range subsettings.Providers(get, a.cfg.SubtitleProviders) {
+		info := s.Provider.Info()
+		p := providerJSON{ID: info.ID, Name: info.Name, Enabled: s.Enabled, Available: s.Provider.Available(),
+			Configured: s.Configured(), Quota: info.Quota, Fields: []providerFieldJSON{}}
+		if info.Quota {
+			p.Remaining = subsettings.ReadQuota(get, info.ID, a.now()).Remaining
+		}
+		for _, f := range info.Fields {
+			v := s.Config[f.Name]
+			pf := providerFieldJSON{Name: f.Name, Secret: f.Secret, Max: f.Max, Set: v != ""}
+			if !f.Secret {
+				pf.Value = v
+			}
+			p.Fields = append(p.Fields, pf)
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+func (a *API) getSubtitleProviders(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, a.providerList(r.Context()))
+}
+
+// provider finds a configured provider by id.
+func (a *API) provider(id string) subprovider.Provider {
+	for _, p := range a.cfg.SubtitleProviders {
+		if p.Info().ID == id {
+			return p
+		}
+	}
+	return nil
+}
+
+// providerField validates and normalises a typed value of a provider field
+// (white space around a value without spaces is dropped). ok is false when
+// the field is unknown or the value invalid.
+func providerField(p subprovider.Provider, name, value string) (string, bool) {
+	for _, f := range p.Info().Fields {
+		if f.Name != name {
+			continue
+		}
+		if !f.Space {
+			value = strings.TrimSpace(value)
+		}
+		return value, subsettings.ValidField(f, value)
+	}
+	return "", false
+}
+
+// putSubtitleProviders changes the order, the switches and the fields of
+// the providers, all or nothing. Order lists ids first; the others follow in
+// their order. A field "" clears it; a missing field stays.
+func (a *API) putSubtitleProviders(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		Order   []string                     `json:"order"`
+		Enabled map[string]bool              `json:"enabled"`
+		Fields  map[string]map[string]string `json:"fields"`
+	}
+	if !decode(w, r, &b) {
+		return
+	}
+	ctx := r.Context()
+	unknown := func() { writeError(w, http.StatusBadRequest, apierr.CodeUnknownProvider, "unknown subtitle provider") }
+	cur := subsettings.Providers(a.subGetter(ctx), a.cfg.SubtitleProviders)
+	enabled := map[string]bool{}
+	var ids []string
+	for _, s := range cur {
+		id := s.Provider.Info().ID
+		enabled[id] = s.Enabled
+		ids = append(ids, id)
+	}
+	for _, id := range b.Order {
+		if a.provider(id) == nil {
+			unknown()
+			return
+		}
+	}
+	order := []string{}
+	for _, id := range append(append([]string{}, b.Order...), ids...) {
+		if !slices.Contains(order, id) {
+			order = append(order, id)
+		}
+	}
+	for id, on := range b.Enabled {
+		p := a.provider(id)
+		if p == nil {
+			unknown()
+			return
+		}
+		if on && !p.Available() {
+			writeError(w, http.StatusBadRequest, apierr.CodeProviderUnavailable, "this subtitle provider is not available")
+			return
+		}
+		enabled[id] = on
+	}
+	set := map[string]string{}
+	var clearKeys []string
+	for id, fields := range b.Fields {
+		p := a.provider(id)
+		if p == nil {
+			unknown()
+			return
+		}
+		for name, v := range fields {
+			v, ok := providerField(p, name, v)
+			if !ok {
+				writeError(w, http.StatusBadRequest, apierr.CodeInvalidProviderField, "invalid value for "+id+" "+name)
+				return
+			}
+			for _, f := range p.Info().Fields {
+				if f.Name != name {
+					continue
+				}
+				if v == "" {
+					clearKeys = append(clearKeys, f.Key(id))
+				} else {
+					set[f.Key(id)] = v
+				}
+			}
+		}
+	}
+	type entry struct {
+		ID      string `json:"id"`
+		Enabled bool   `json:"enabled"`
+	}
+	list := []entry{}
+	for _, id := range order {
+		list = append(list, entry{id, enabled[id]})
+	}
+	stored, _ := json.Marshal(list)
+	if b.Order != nil || b.Enabled != nil {
+		set[subsettings.KeyProviders] = string(stored)
+	}
+	if err := a.storeSettings(ctx, set, clearKeys); err != nil {
+		a.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, a.providerList(ctx))
+}
+
+// testSubtitleProvider tests a provider with the stored settings, the typed
+// ones over them; nothing is saved.
+func (a *API) testSubtitleProvider(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	p := a.provider(id)
+	if p == nil {
+		writeError(w, http.StatusBadRequest, apierr.CodeUnknownProvider, "unknown subtitle provider")
+		return
+	}
+	var b struct {
+		Fields map[string]string `json:"fields"`
+	}
+	if !decode(w, r, &b) {
+		return
+	}
+	cfg := subprovider.Config{}
+	for _, s := range subsettings.Providers(a.subGetter(r.Context()), a.cfg.SubtitleProviders) {
+		if s.Provider.Info().ID == id {
+			for k, v := range s.Config {
+				cfg[k] = v
+			}
+		}
+	}
+	for name, v := range b.Fields {
+		v, ok := providerField(p, name, v)
+		if !ok {
+			writeError(w, http.StatusBadRequest, apierr.CodeInvalidProviderField, "invalid value for "+name)
+			return
+		}
+		cfg[name] = v
+	}
+	svc := a.subtitleService(w)
+	if svc == nil {
+		return
+	}
+	rem, err := svc.TestProvider(r.Context(), id, cfg)
+	if err != nil {
+		a.subtitleError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Remaining *int `json:"remaining"`
+	}{rem})
 }

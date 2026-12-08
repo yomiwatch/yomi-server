@@ -58,10 +58,3 @@ func TestParse(t *testing.T) {
 		t.Fatal("24:00")
 	}
 }
-
-func TestCredentials(t *testing.T) {
-	k, u, p := Credentials(getter(map[string]string{KeyAPIKey: "k", KeyUsername: "u", KeyPassword: "p w"}))
-	if k != "k" || u != "u" || p != "p w" {
-		t.Fatal(k, u, p)
-	}
-}
