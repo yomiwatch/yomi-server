@@ -1,0 +1,81 @@
+package main
+
+import (
+	"context"
+	"log/slog"
+	"time"
+)
+
+// announceInterval is how often watchAnnouncement checks whether what to
+// announce has changed.
+const announceInterval = 10 * time.Second
+
+// announcement is what the server announces on the local network: the
+// instance name (the server name), the https address and the https port.
+type announcement struct {
+	Name string
+	URL  string
+	Port int
+}
+
+// wantAnnouncement is what to announce, or false when nothing: the setting
+// is off, this is a VPS (not on a home network), or there is no web address
+// yet.
+func wantAnnouncement(enabled, vps bool, name, webURL string, port int) (announcement, bool) {
+	if !enabled || vps || webURL == "" {
+		return announcement{}, false
+	}
+	return announcement{Name: name, URL: webURL, Port: port}, true
+}
+
+// txt is the TXT record of the announcement: the address and the version of
+// this record, nothing else.
+func (a announcement) txt() []string {
+	return []string{"url=" + a.URL, "v=1"}
+}
+
+// responder announces one announcement at a time on the local network.
+// Announce replaces what was announced before.
+type responder interface {
+	Announce(announcement) error
+	Withdraw()
+}
+
+// watchAnnouncement keeps r in step with want, checking at once and then
+// every interval. It acts only when the value differs from what it last
+// applied successfully. After an error it tries again on the next tick and
+// logs only the first error after a success. When nothing is wanted any
+// more, and when ctx is cancelled, it withdraws what it announced.
+func watchAnnouncement(ctx context.Context, log *slog.Logger, want func() (announcement, bool), r responder, interval time.Duration) {
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	var applied *announcement
+	failed := false
+	for {
+		if a, ok := want(); !ok {
+			if applied != nil {
+				r.Withdraw()
+				applied = nil
+			}
+			failed = false
+		} else if applied == nil || *applied != a {
+			if err := r.Announce(a); err != nil {
+				if !failed {
+					log.Warn("could not announce this server on the local network", "err", err)
+				}
+				failed = true
+			} else {
+				applied = &a
+				failed = false
+			}
+		}
+		select {
+		case <-ctx.Done():
+			if applied != nil {
+				r.Withdraw()
+			}
+			return
+		case <-t.C:
+		}
+	}
+}
