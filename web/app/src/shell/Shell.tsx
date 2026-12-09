@@ -220,6 +220,13 @@ function ProfileMenu(props: { name: string; color: string }): JSX.Element {
       </button>
       <Show when={open()}>
         <ul class="menu-pop" id={id}>
+          <Show when={several()}>
+            <li>
+              <button type="button" onClick={otherProfile}>
+                {t("shell.otherProfile")}
+              </button>
+            </li>
+          </Show>
           <li>
             <A href="/account">{t("shell.account")}</A>
           </li>
@@ -234,13 +241,6 @@ function ProfileMenu(props: { name: string; color: string }): JSX.Element {
           <Show when={session.me()?.user.isAdmin}>
             <li>
               <a href="/admin/">{t("shell.admin")}</a>
-            </li>
-          </Show>
-          <Show when={several()}>
-            <li>
-              <button type="button" onClick={otherProfile}>
-                {t("shell.otherProfile")}
-              </button>
             </li>
           </Show>
           <li>

@@ -48,6 +48,9 @@ describe("shell", () => {
     await user.click(screen.getByRole("button", { name: "Anna" }));
     await user.click(await screen.findByRole("button", { name: "Profile Anna, open menu" }));
     expect(screen.getByRole("link", { name: "Household" }).getAttribute("href")).toBe("/web/account/household");
+    // Switch profile comes first, as on the TV.
+    const items = screen.getByRole("button", { name: "Switch profile" }).closest("ul")!.querySelectorAll("li");
+    expect(items[0].textContent).toBe("Switch profile");
     await user.click(screen.getByRole("button", { name: "Switch profile" }));
     expect(await screen.findByRole("heading", { name: "Who's watching?" })).toBeTruthy();
   });
