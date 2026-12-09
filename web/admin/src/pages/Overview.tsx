@@ -1,5 +1,5 @@
 // Overview: the status pill, four cards
-// (library, now watching, transcoding, pairing service), what is busy (a
+// (movies, series, now watching, pairing service), what is busy (a
 // scan with its phase, see ScanProgress; the TMDB enrichment unless a scan
 // shows it as its matching phase; the re-fetch of age ratings) and the
 // recent events. Everything comes from the shared GET /status poller; the
@@ -18,7 +18,7 @@ import Meta from "../components/Meta";
 import { ProgressBar, scanFraction, scanParts } from "../components/ScanProgress";
 import PageLoading from "../components/PageLoading";
 import UpdateBanner, { ServerTooOldNotice } from "../components/UpdateBanner";
-import { eventsOf, eventText, hardwareName, libraryNamer, longDate, relativeTime } from "../events";
+import { eventsOf, eventText, libraryNamer, longDate, relativeTime } from "../events";
 import { errorText, hasKey, lang, t, tParts } from "../i18n";
 import { connectErrorText } from "../connectError";
 import { cachedQuery, fetchQuery, registerPrefetch } from "../queries";
@@ -217,6 +217,8 @@ export default function Overview() {
   };
 
   // --- the cards ---
+  const count = (n: number | undefined) => new Intl.NumberFormat(lang()).format(n ?? 0);
+
   const watchingLine = (s: Status): string[] => {
     const w = s.watching?.[0];
     if (!w) return [t("overview.nothingPlaying")];
@@ -227,21 +229,6 @@ export default function Overview() {
       if (w.quality) parts.push(t("overview.quality", { height: w.quality.height }));
     }
     return parts;
-  };
-
-  const hardwareValue = (s: Status) => {
-    if (s.hardwareTesting) return t("overview.hardwareTesting");
-    const kind = s.hardware?.kind;
-    return kind ? hardwareName(kind) : t("hardware.unknown");
-  };
-
-  const hardwareLine = (s: Status): string[] => {
-    const speed = s.hardware?.speed4K ?? 0;
-    const n = new Intl.NumberFormat(lang(), { maximumFractionDigits: 1 }).format(speed);
-    const speedText =
-      speed <= 0 ? t("overview.speedUnknown") : speed >= 1 ? t("overview.speedPossible", { speed: n }) : t("overview.speedTooSlow", { speed: n });
-    const mode = s.hardware?.mode === "cpu" ? t("overview.modeCpu") : t("overview.modeAuto");
-    return [speedText, mode];
   };
 
   /** Yomi Connect is off or unregistered while an own address is in use: not a problem. */
@@ -373,18 +360,12 @@ export default function Overview() {
               </For>
             </div>
             <div class="ov-cards">
-              <Card id="ov-library" title={t("overview.library")} value={t("overview.movies", { count: s().counts?.movies ?? 0 })}>
-                <div class="ov-card-sub">
-                  <Meta parts={[t("overview.series", { count: s().counts?.series ?? 0 }), t("overview.episodes", { count: s().counts?.episodes ?? 0 })]} />
-                </div>
+              <Card id="ov-movies" title={t("nav.movies")} value={count(s().counts?.movies)} />
+              <Card id="ov-series" title={t("nav.series")} value={count(s().counts?.series)}>
+                <div class="ov-card-sub">{t("overview.episodes", { count: s().counts?.episodes ?? 0 })}</div>
               </Card>
               <Card id="ov-watching" title={t("overview.watching")} value={t("common.devices", { count: s().watching?.length ?? 0 })}>
                 <Meta class="ov-card-sub" parts={watchingLine(s())} />
-              </Card>
-              <Card id="ov-hardware" title={t("overview.transcoding")} value={hardwareValue(s())}>
-                <Show when={s().hardware}>
-                  <Meta class="ov-card-sub" parts={hardwareLine(s())} />
-                </Show>
               </Card>
               <Card id="ov-connect" title={t("overview.pairing")} value={connectValue(s())}>
                 <For each={connectLines(s())}>{(line) => <div class="ov-card-sub">{line}</div>}</For>

@@ -109,17 +109,15 @@ describe("Overview", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Overview" })).toBeTruthy();
     expect(await screen.findByText("Everything works")).toBeTruthy();
 
-    const lib = card("Library");
-    expect(within(lib).getByText("412 movies")).toBeTruthy();
-    expect(within(lib).getByText(meta("38 series", "1,204 episodes"))).toBeTruthy();
+    expect(within(card("Movies")).getByText("412")).toBeTruthy();
+    const series = card("Series");
+    expect(within(series).getByText("38")).toBeTruthy();
+    expect(within(series).getByText("1,204 episodes")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Transcoding" })).toBeNull();
 
     const watching = card("Now watching");
     expect(within(watching).getByText("1 device")).toBeTruthy();
     expect(within(watching).getByText(meta("Living room", "MobLand S1 E4", "remuxing"))).toBeTruthy();
-
-    const hw = card("Transcoding");
-    expect(within(hw).getByText("Intel Quick Sync")).toBeTruthy();
-    expect(within(hw).getByText(meta("4K: possible (2.5× real time)", "hardware chosen automatically"))).toBeTruthy();
 
     const connect = card("Pairing service");
     expect(within(connect).getByText("Connected")).toBeTruthy();
@@ -171,14 +169,6 @@ describe("Overview", () => {
     expect(await within(connect).findByText("Not used (own address)")).toBeTruthy();
     expect(within(connect).getByText("yomi.example.org")).toBeTruthy();
     expect(within(connect).queryByText("Connection problem")).toBeNull();
-  });
-
-  it("says the hardware is unknown until it is known", async () => {
-    status = { ...idle, hardware: { kind: "", h264: false, hevc: false, speed4K: 0, mode: "auto" } };
-    start();
-    const hw = await screen.findByRole("region", { name: "Transcoding" });
-    expect(within(hw).getByText("Unknown")).toBeTruthy();
-    expect(within(hw).queryByText("CPU")).toBeNull();
   });
 
   it("shows Not used without Yomi Connect and without a custom URL", async () => {
@@ -369,17 +359,6 @@ describe("Overview", () => {
     expect(screen.getByText("1.200 van 4.000")).toBeTruthy();
   });
 
-  it("says Testing while the first hardware test runs", async () => {
-    status = { ...idle, hardware: null, hardwareTesting: true };
-    start();
-    const hw = await screen.findByRole("region", { name: "Transcoding" });
-    expect(within(hw).getByText("Testing…")).toBeTruthy();
-    expect(within(hw).queryByText("Unknown")).toBeNull();
-    status = { ...idle, hardwareTesting: false };
-    await refreshStatus();
-    expect(await within(hw).findByText("Intel Quick Sync")).toBeTruthy();
-  });
-
   it("shows the phase of each scan in Busy", async () => {
     status = { ...idle, scans: [{ libraryId: 2, phase: "walking", done: 1204, total: null }] };
     start();
@@ -444,7 +423,8 @@ describe("Overview", () => {
     status = { ...idle, ok: false, problems: ["no_tmdb_key"] };
     start();
     expect(await screen.findByText("Geen TMDB-sleutel: titels worden niet herkend")).toBeTruthy();
-    expect(card("Bibliotheek")).toBeTruthy();
+    expect(card("Films")).toBeTruthy();
+    expect(within(card("Series")).getByText("1.204 afleveringen")).toBeTruthy();
     expect(within(card("Nu aan het kijken")).getByText(meta("Living room", "MobLand S1 E4", "ompakken"))).toBeTruthy();
     expect(await screen.findAllByText("2 minuten geleden")).toHaveLength(3);
   });

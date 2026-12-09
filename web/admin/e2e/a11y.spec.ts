@@ -132,7 +132,7 @@ for (const width of [1280, 390]) {
     await page.goto(server.adminURL);
     await signIn(page, username, password);
     await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
-    await expect(page.getByRole("region", { name: "Library", exact: true })).toContainText("1 movie", { timeout: 30_000 });
+    await expect(page.getByRole("region", { name: "Movies", exact: true })).toContainText("1", { timeout: 30_000 });
     await check(page, width, "Overview");
 
     await page.goto(url("profiles"));

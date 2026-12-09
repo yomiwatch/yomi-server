@@ -95,7 +95,7 @@ test("first start, profiles, pairing and a second server admin", async ({ page, 
   await expect(page.getByRole("radio", { name: /Set up later/ })).toBeDisabled();
   await page.getByRole("button", { name: "Done, go to the overview" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Library", exact: true })).toContainText("1 movie", { timeout: 30_000 });
+  await expect(page.getByRole("region", { name: "Movies", exact: true })).toContainText("1", { timeout: 30_000 });
 
   // Sign out and in again, through the web app's sign-in page.
   await signOut(page);
@@ -193,7 +193,7 @@ test("first start, profiles, pairing and a second server admin", async ({ page, 
     "href",
     "/web/account",
   );
-  await expect(page.getByRole("region", { name: "Library", exact: true })).toContainText("1 movie");
+  await expect(page.getByRole("region", { name: "Movies", exact: true })).toContainText("1");
 
   // The skip link moves focus to the content (the router alone would only scroll).
   const before = page.url();
