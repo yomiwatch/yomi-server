@@ -88,7 +88,7 @@ func (m *Matcher) refetchItem(ctx context.Context, it unrated) error {
 	if err != nil && !IsNotFound(err) {
 		return err
 	}
-	imgs := map[string]string{"poster": m.c.ImageURL(sizePoster, d.PosterPath)}
+	imgs := map[string]string{"poster": m.c.ImageURL(sizePoster, first(im.Poster(lang), d.PosterPath))}
 	if err == nil {
 		imgs["logo"] = m.c.ImageURL(sizeLogo, im.Logo(lang))
 	}

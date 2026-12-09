@@ -1709,3 +1709,45 @@ func TestMigrateProvidersRowOn(t *testing.T) {
 		d.Close()
 	}
 }
+
+// v26 starts the metadata re-fetch over (posters and collection images by
+// language), but only on a server with matched titles or collections.
+func TestMigrateRefetchImages(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		setup string
+		want  string
+	}{
+		{"empty library", ``, ""},
+		{"a matched movie", `INSERT INTO items(kind, library_id, title, sort_title, tmdb_id, added_at)
+			VALUES('movie', (SELECT id FROM libraries), 'Alien', 'alien', 348, 0)`, `{"language":"","after":0}`},
+		{"an unfinished re-fetch starts over", `INSERT INTO items(kind, library_id, title, sort_title, tmdb_id, added_at)
+			VALUES('movie', (SELECT id FROM libraries), 'Alien', 'alien', 348, 0);
+			INSERT INTO settings(key, value) VALUES('metadata_refetch', '{"language":"nl-NL","after":40}')`, `{"language":"","after":0}`},
+	} {
+		path := filepath.Join(t.TempDir(), "yomi.db")
+		old := openAt(t, path, 25)
+		if _, err := old.Exec(`INSERT INTO libraries(kind, path) VALUES('movies', '/media/films')`); err != nil {
+			t.Fatal(err)
+		}
+		if c.setup != "" {
+			if _, err := old.Exec(c.setup); err != nil {
+				t.Fatalf("%s: %v", c.name, err)
+			}
+		}
+		old.Close()
+		d, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var v string
+		err = d.QueryRow(`SELECT value FROM settings WHERE key = 'metadata_refetch'`).Scan(&v)
+		if errors.Is(err, sql.ErrNoRows) {
+			v, err = "", nil
+		}
+		if err != nil || v != c.want {
+			t.Errorf("%s: marker %q, %v; want %q", c.name, v, err, c.want)
+		}
+		d.Close()
+	}
+}

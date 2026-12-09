@@ -112,6 +112,22 @@ func (e *menv) setInception() {
 	}})
 }
 
+// A movie's poster is chosen by language from its images; TMDB's own pick
+// (poster_path) is used only when none fits.
+func TestMoviePosterByLanguage(t *testing.T) {
+	e := newMenv(t)
+	e.setInception()
+	e.fake.set("/movie/27205/images", "", map[string]any{"posters": []map[string]any{
+		{"file_path": "/poster-de.jpg", "iso_639_1": "de", "vote_average": 9},
+		{"file_path": "/poster-en.jpg", "iso_639_1": "en", "vote_average": 3},
+	}})
+	id := e.insert("movie", nil, "Inception", 2010, nil, nil, "ok")
+	e.enrich(false)
+	it := e.item(id)
+	e.image(it.poster, "/w780/poster-en.jpg")
+	e.image(it.backdrop, "/original/backdrop.jpg")
+}
+
 func TestMovieMatchedAndEnriched(t *testing.T) {
 	e := newMenv(t)
 	e.setInception()

@@ -12,8 +12,9 @@ import (
 )
 
 // ensureCollection returns the collections row of ref (NULL for nil),
-// creating it the first time: name, overview and images from TMDB's
-// /collection (in the metadata language, en-US filling gaps), or from ref
+// creating it the first time: name and overview from TMDB's /collection
+// (in the metadata language, en-US filling gaps), images from
+// /collection/{id}/images by language (collectionImages), or from ref
 // itself when TMDB does not know the collection. An existing row is not
 // looked up again. The caller holds m.mu.
 func (m *Matcher) ensureCollection(ctx context.Context, ref *CollectionRef) (sql.NullInt64, error) {
@@ -34,10 +35,11 @@ func (m *Matcher) ensureCollection(ctx context.Context, ref *CollectionRef) (sql
 	} else if err != nil {
 		return sql.NullInt64{}, err
 	}
-	got, fetched, err := m.fetchImages(ctx, ref.ID, map[string]string{
-		"poster":   m.c.ImageURL(sizePoster, first(cd.PosterPath, ref.PosterPath)),
-		"backdrop": m.c.ImageURL(sizeBackdrop, first(cd.BackdropPath, ref.BackdropPath)),
-	}, nil, false, false)
+	imgs, err := m.collectionImages(ctx, ref.ID, first(cd.PosterPath, ref.PosterPath), first(cd.BackdropPath, ref.BackdropPath))
+	if err != nil {
+		return sql.NullInt64{}, err
+	}
+	got, fetched, err := m.fetchImages(ctx, ref.ID, imgs, nil, false, false)
 	if err != nil {
 		return sql.NullInt64{}, err
 	}
@@ -317,11 +319,11 @@ func (m *Matcher) retryPendingCollections(ctx context.Context) error {
 	return err
 }
 
-// refetchCollections fetches the name and overview of every collection
-// again in the current metadata language (one lookup per collection,
+// refetchCollections fetches the name, overview, poster and backdrop of
+// every collection again in the current metadata language (refetchCollection,
 // holding the Matcher's lock per collection). A collection TMDB no longer
-// knows keeps its texts; lookups that fail without an answer make it
-// ErrMetadataRefetchIncomplete.
+// knows keeps its texts and images; lookups that fail without an answer
+// make it ErrMetadataRefetchIncomplete.
 func (m *Matcher) refetchCollections(ctx context.Context) error {
 	rows, err := m.db.QueryContext(ctx, `SELECT id, tmdb_id FROM collections ORDER BY id`)
 	if err != nil {
@@ -343,11 +345,7 @@ func (m *Matcher) refetchCollections(ctx context.Context) error {
 	failed := 0
 	for _, c := range cols {
 		m.mu.Lock()
-		cd, err := m.c.Collection(ctx, c[1])
-		if err == nil {
-			_, err = m.db.ExecContext(ctx, `UPDATE collections SET name = CASE WHEN ?1 = '' THEN name ELSE ?1 END,
-				overview = ?2 WHERE id = ?3`, cd.Name, cd.Overview, c[0])
-		}
+		err := m.refetchCollection(ctx, c[0], c[1])
 		m.mu.Unlock()
 		switch {
 		case err == nil, IsNotFound(err):
@@ -359,6 +357,73 @@ func (m *Matcher) refetchCollections(ctx context.Context) error {
 	}
 	if failed > 0 {
 		return ErrMetadataRefetchIncomplete
+	}
+	return nil
+}
+
+// collectionImages gives the poster and backdrop URLs of collection
+// tmdbID: chosen by language from its images (Images.Poster and
+// Images.Backdrop), else poster and backdrop, TMDB's own pick. TMDB's pick
+// for a collection without a poster in the metadata language is the most
+// voted one in any language, often German. A collection TMDB does not know
+// keeps poster and backdrop.
+func (m *Matcher) collectionImages(ctx context.Context, tmdbID int64, poster, backdrop string) (map[string]string, error) {
+	im, err := m.c.Images(ctx, "collection", tmdbID)
+	if err != nil && !IsNotFound(err) {
+		return nil, err
+	}
+	lang := m.c.Language()
+	return map[string]string{
+		"poster":   m.c.ImageURL(sizePoster, first(im.Poster(lang), poster)),
+		"backdrop": m.c.ImageURL(sizeBackdrop, first(im.Backdrop(lang), backdrop)),
+	}, nil
+}
+
+// refetchCollection fetches the name, overview, poster and backdrop of
+// collection id (TMDB tmdbID) again. An image whose TMDB source did not
+// change is kept; a TMDB answer without a poster or backdrop keeps the
+// stored one. The caller holds m.mu.
+func (m *Matcher) refetchCollection(ctx context.Context, id, tmdbID int64) error {
+	cd, err := m.c.Collection(ctx, tmdbID)
+	if err != nil {
+		return err
+	}
+	imgs, err := m.collectionImages(ctx, tmdbID, cd.PosterPath, cd.BackdropPath)
+	if err != nil {
+		return err
+	}
+	old := map[string]storedImage{}
+	var o [4]string
+	if err := m.db.QueryRowContext(ctx, `SELECT poster, poster_src, backdrop, backdrop_src FROM collections WHERE id = ?`, id).
+		Scan(&o[0], &o[1], &o[2], &o[3]); err != nil {
+		return fmt.Errorf("look up collection: %w", err)
+	}
+	old["poster"], old["backdrop"] = storedImage{o[0], o[1]}, storedImage{o[2], o[3]}
+	for col, u := range imgs {
+		if u == "" { // nothing better: keep what is stored
+			delete(imgs, col)
+		}
+	}
+	got, fetched, err := m.fetchImages(ctx, id, imgs, old, true, true)
+	if err != nil {
+		return err
+	}
+	q := `UPDATE collections SET name = CASE WHEN ?1 = '' THEN name ELSE ?1 END, overview = ?2`
+	args := []any{cd.Name, cd.Overview}
+	for _, col := range []string{"poster", "backdrop"} {
+		if g, ok := got[col]; ok {
+			args = append(args, g.key, g.src)
+			q += fmt.Sprintf(", %s = ?%d, %s_src = ?%d", col, len(args)-1, col, len(args))
+		}
+	}
+	args = append(args, id)
+	if _, err := m.db.ExecContext(ctx, q+fmt.Sprintf(" WHERE id = ?%d", len(args)), args...); err != nil {
+		m.removeNew(got)
+		return fmt.Errorf("store collection: %w", err)
+	}
+	m.removeReplaced(old, got)
+	if fetched {
+		m.imagesChanged()
 	}
 	return nil
 }

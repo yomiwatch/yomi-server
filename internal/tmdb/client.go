@@ -493,7 +493,7 @@ type Image struct {
 	VoteAverage float64 `json:"vote_average"`
 }
 
-// Images are the images of a movie or series.
+// Images are the images of a movie, series or collection.
 type Images struct {
 	Logos     []Image `json:"logos"`
 	Posters   []Image `json:"posters"`
@@ -503,10 +503,29 @@ type Images struct {
 // Logo returns the best logo for metadata language lang (e.g. "nl-NL"):
 // in its language, then English, then language-neutral; within a language
 // the highest rated. "" if none is suitable.
-func (im Images) Logo(lang string) string {
-	for _, lang := range imageLanguages(lang) {
+func (im Images) Logo(lang string) string { return bestImage(im.Logos, imageLanguages(lang)) }
+
+// Poster returns the best poster for metadata language lang, in the order
+// of Logo. "" if none is suitable: then the caller keeps TMDB's own pick
+// (poster_path), which falls back to the most voted poster in any
+// language, for example a German one for a collection without a Dutch or
+// English poster.
+func (im Images) Poster(lang string) string { return bestImage(im.Posters, imageLanguages(lang)) }
+
+// Backdrop returns the best backdrop for metadata language lang: without
+// text (language-neutral) first, then in its language, then English. ""
+// if none is suitable.
+func (im Images) Backdrop(lang string) string {
+	l := imageLanguages(lang)
+	return bestImage(im.Backdrops, append([]string{""}, l[:len(l)-1]...))
+}
+
+// bestImage returns the highest rated image of the first language in langs
+// ("" = no language) that has one.
+func bestImage(list []Image, langs []string) string {
+	for _, lang := range langs {
 		best, bestVote := "", -1.0
-		for _, l := range im.Logos {
+		for _, l := range list {
 			ll := ""
 			if l.Lang != nil {
 				ll = *l.Lang
@@ -533,9 +552,9 @@ func imageLanguages(lang string) []string {
 }
 
 // Images fetches the images in the metadata language, English and without
-// language; kind is "movie" or "tv".
+// language; kind is "movie", "tv" or "collection" (no logos).
 func (c *Client) Images(ctx context.Context, kind string, id int64) (Images, error) {
-	if kind != "movie" && kind != "tv" {
+	if kind != "movie" && kind != "tv" && kind != "collection" {
 		return Images{}, fmt.Errorf("unknown kind %q", kind)
 	}
 	langs := imageLanguages(c.Language())
@@ -545,11 +564,14 @@ func (c *Client) Images(ctx context.Context, kind string, id int64) (Images, err
 	return im, err
 }
 
-func first(a, b string) string {
-	if a != "" {
-		return a
+// first returns the first of s that is not "".
+func first(s ...string) string {
+	for _, v := range s {
+		if v != "" {
+			return v
+		}
 	}
-	return b
+	return ""
 }
 
 // yearOf extracts the year from a date like "2010-07-15"; 0 if unknown.

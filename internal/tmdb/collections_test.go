@@ -151,7 +151,8 @@ func TestBackfillCollectionsStopsAfterFiveFailures(t *testing.T) {
 }
 
 // RefetchMetadata (after the metadata language changed) also fetches the
-// texts of the collections again, once per collection.
+// texts and images of the collections again: /collection and its /images,
+// once per collection.
 func TestRefetchMetadataRefreshesCollections(t *testing.T) {
 	e := newMenv(t)
 	e.setAlien()
@@ -170,8 +171,62 @@ func TestRefetchMetadataRefreshesCollections(t *testing.T) {
 	if c.name != "Alien Sammlung" || c.overview != "DE: Xenomorphe." {
 		t.Fatalf("collection %+v", c)
 	}
-	if n := e.fake.count("/collection/") - before; n != 1 {
-		t.Fatalf("%d collection lookups, want 1", n)
+	if n := e.fake.count("/collection/") - before; n != 2 {
+		t.Fatalf("%d collection lookups, want 2 (details and images)", n)
+	}
+}
+
+// A collection's poster and backdrop are chosen by language from its
+// images: TMDB's own pick (poster_path) can be a German poster when the
+// collection has none in Dutch.
+func TestCollectionImagesByLanguage(t *testing.T) {
+	e := newMenv(t)
+	e.setAlien()
+	e.fake.set("/collection/8091/images", "", map[string]any{
+		"posters": []map[string]any{
+			{"file_path": "/coll-de.jpg", "iso_639_1": "de", "vote_average": 9},
+			{"file_path": "/coll-en.jpg", "iso_639_1": "en", "vote_average": 4},
+		},
+		"backdrops": []map[string]any{
+			{"file_path": "/coll-bd-text.jpg", "iso_639_1": "en", "vote_average": 9},
+			{"file_path": "/coll-bd-clean.jpg", "iso_639_1": nil, "vote_average": 2},
+		},
+	})
+	a := e.insert("movie", nil, "Alien", 1979, nil, nil, "ok")
+	e.enrich(false)
+	c, ok := e.collectionOf(a)
+	if !ok {
+		t.Fatal("no collection")
+	}
+	e.image(c.poster, "/w780/coll-en.jpg")
+	e.image(c.backdrop, "/original/coll-bd-clean.jpg")
+	if q := e.fake.last("/collection/8091/images").URL.Query(); q.Get("include_image_language") != "nl,en,null" {
+		t.Fatalf("query %v", q)
+	}
+}
+
+// RefetchMetadata replaces a collection poster that a better one by
+// language now exists for, and removes the old image.
+func TestRefetchMetadataReplacesCollectionPoster(t *testing.T) {
+	e := newMenv(t)
+	e.setAlien()
+	a := e.insert("movie", nil, "Alien", 1979, nil, nil, "ok")
+	e.enrich(false)
+	old, _ := e.collectionOf(a)
+	e.image(old.poster, "/w780/coll-poster.jpg")
+	e.fake.set("/collection/8091/images", "", map[string]any{"posters": []map[string]any{
+		{"file_path": "/coll-nl.jpg", "iso_639_1": "nl", "vote_average": 3},
+	}})
+	if _, err := e.m.RefetchMetadata(context.Background(), 0, nil, func(int64, []int64) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := e.collectionOf(a)
+	e.image(c.poster, "/w780/coll-nl.jpg")
+	if c.backdrop != old.backdrop {
+		t.Fatalf("backdrop replaced: %q -> %q", old.backdrop, c.backdrop)
+	}
+	if _, ok := e.store.Path(old.poster); ok {
+		t.Fatal("old poster not removed")
 	}
 }
 

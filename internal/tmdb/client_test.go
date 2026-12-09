@@ -226,3 +226,34 @@ func TestDefaults(t *testing.T) {
 		t.Fatalf("%q %q", c.baseURL, c.imageBaseURL)
 	}
 }
+
+// Posters: the metadata language, then English, then without language;
+// backdrops: without text first. Within a language the highest rated.
+func TestPosterAndBackdropByLanguage(t *testing.T) {
+	lang := func(s string) *string { return &s }
+	im := Images{
+		Posters: []Image{
+			{FilePath: "/de.jpg", Lang: lang("de"), VoteAverage: 9},
+			{FilePath: "/en-low.jpg", Lang: lang("en"), VoteAverage: 2},
+			{FilePath: "/en.jpg", Lang: lang("en"), VoteAverage: 5},
+			{FilePath: "/none.jpg", VoteAverage: 8},
+		},
+		Backdrops: []Image{
+			{FilePath: "/bd-nl.jpg", Lang: lang("nl"), VoteAverage: 9},
+			{FilePath: "/bd-clean.jpg", VoteAverage: 1},
+		},
+	}
+	if got := im.Poster("nl-NL"); got != "/en.jpg" {
+		t.Fatalf("poster %q, want the best English one (no Dutch)", got)
+	}
+	im.Posters = append(im.Posters, Image{FilePath: "/nl.jpg", Lang: lang("nl"), VoteAverage: 1})
+	if got := im.Poster("nl-NL"); got != "/nl.jpg" {
+		t.Fatalf("poster %q, want the Dutch one", got)
+	}
+	if got := im.Backdrop("nl-NL"); got != "/bd-clean.jpg" {
+		t.Fatalf("backdrop %q, want the one without text", got)
+	}
+	if got := (Images{Posters: []Image{{FilePath: "/de.jpg", Lang: lang("de")}}}).Poster("nl-NL"); got != "" {
+		t.Fatalf("poster %q, want none: the caller keeps TMDB's pick", got)
+	}
+}

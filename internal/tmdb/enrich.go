@@ -315,8 +315,8 @@ func (m *Matcher) applyDetails(ctx context.Context, id int64, kind string, tmdbI
 		rating: rating, setRating: true,
 		collection: coll, setCollection: kind == "movie",
 		images: map[string]string{
-			"poster":   m.c.ImageURL(sizePoster, d.PosterPath),
-			"backdrop": m.c.ImageURL(sizeBackdrop, d.BackdropPath),
+			"poster":   m.c.ImageURL(sizePoster, first(im.Poster(m.c.Language()), d.PosterPath)),
+			"backdrop": m.c.ImageURL(sizeBackdrop, first(im.Backdrop(m.c.Language()), d.BackdropPath)),
 			"logo":     m.c.ImageURL(sizeLogo, im.Logo(m.c.Language())),
 		},
 	}); err != nil {

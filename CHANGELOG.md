@@ -5,6 +5,10 @@ under [Unreleased]; a release moves them under its version (`docs/releasing.md`)
 
 ## [Unreleased]
 
+### Bug Fixes
+
+- **Fixed posters in another language.** Posters of movies, series and collections are now chosen in your metadata language, then English, then without text; before, a collection without a Dutch poster could get a German one. After updating, Yomi fetches the posters and the collection pictures once more in the background.
+
 ## [0.4.0] - 2026-12-09
 
 ### New Features
