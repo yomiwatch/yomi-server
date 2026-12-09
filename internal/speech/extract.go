@@ -53,14 +53,16 @@ func audioTrack(info probe.Info) (index, channels int, ok bool) {
 }
 
 func ffmpegArgs(path string, index, channels int) []string {
-	args := []string{"-nostdin", "-v", "error", "-i", path, "-map", fmt.Sprintf("0:%d", index), "-vn", "-sn", "-dn"}
-	if channels > 2 {
-		// Dialogue lives in the centre channel of surround mixes.
+	// -threads before -i applies to the decoder as well.
+	args := []string{"-nostdin", "-v", "error", "-threads", "1", "-i", path, "-map", fmt.Sprintf("0:%d", index), "-vn", "-sn", "-dn"}
+	if channels >= 6 {
+		// Dialogue lives in the centre channel of 5.1 and 7.1 mixes.
+		// Smaller layouts (2.1, quad) may have none: downmixed instead.
 		args = append(args, "-af", "pan=mono|c0=FC")
 	} else {
 		args = append(args, "-ac", "1")
 	}
-	return append(args, "-ar", "16000", "-f", "s16le", "-threads", "1", "pipe:1")
+	return append(args, "-ar", "16000", "-f", "s16le", "pipe:1")
 }
 
 // Speech returns the speech intervals of the video's audio, or nil, nil when

@@ -38,16 +38,26 @@ func TestAudioTrackChoice(t *testing.T) {
 
 func TestFFmpegArgs(t *testing.T) {
 	joined := func(a []string) string { return strings.Join(a, " ") }
-	st := joined(ffmpegArgs("/v.mkv", 3, 2))
-	if !strings.Contains(st, "-ac 1") || strings.Contains(st, "pan=") {
-		t.Errorf("stereo: %s", st)
+	var all []string
+	// Up to 5 channels (stereo, 2.1, quad): no centre channel to rely on.
+	for _, ch := range []int{1, 2, 3, 4, 5} {
+		s := joined(ffmpegArgs("/v.mkv", 3, ch))
+		if !strings.Contains(s, "-ac 1") || strings.Contains(s, "pan=") {
+			t.Errorf("%d channels: %s", ch, s)
+		}
+		all = append(all, s)
 	}
-	s51 := joined(ffmpegArgs("/v.mkv", 3, 6))
-	if !strings.Contains(s51, "-af pan=mono|c0=FC") || strings.Contains(s51, "-ac 1") {
-		t.Errorf("5.1: %s", s51)
+	// 5.1 and 7.1: dialogue in the centre channel.
+	for _, ch := range []int{6, 8} {
+		s := joined(ffmpegArgs("/v.mkv", 3, ch))
+		if !strings.Contains(s, "-af pan=mono|c0=FC") || strings.Contains(s, "-ac 1") {
+			t.Errorf("%d channels: %s", ch, s)
+		}
+		all = append(all, s)
 	}
-	for _, s := range []string{st, s51} {
-		if !strings.Contains(s, "-i /v.mkv") || !strings.Contains(s, "-map 0:3 -vn -sn -dn") || !strings.Contains(s, "-ar 16000 -f s16le -threads 1 pipe:1") {
+	for _, s := range all {
+		// -threads before -i limits the decoder too.
+		if !strings.Contains(s, "-threads 1 -i /v.mkv") || !strings.Contains(s, "-map 0:3 -vn -sn -dn") || !strings.Contains(s, "-ar 16000 -f s16le pipe:1") {
 			t.Errorf("args: %s", s)
 		}
 	}
