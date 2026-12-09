@@ -17,7 +17,18 @@ import (
 const (
 	KeyLanguages = "subtitle_languages" // comma list; "" (present) = none
 	KeyTimes     = "subtitle_times"     // comma list of HH:MM
+	// KeyAudioSync: check subtitles against the audio when a video has no
+	// embedded text subtitle to compare with; "off" turns it off, anything
+	// else (or absent) is on.
+	KeyAudioSync = "subtitle_audio_sync"
 )
+
+// AudioSync reports whether subtitles are checked against the audio (on
+// unless the setting is "off").
+func AudioSync(get Getter) bool {
+	v, _ := get(KeyAudioSync)
+	return v != "off"
+}
 
 // DefaultTimes are the run times when none are set.
 const DefaultTimes = "03:00,15:00"
