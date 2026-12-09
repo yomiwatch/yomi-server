@@ -315,7 +315,7 @@ func (w *Worker) rewriteDownload(ctx context.Context, id int64, data []byte, cor
 		if err := os.Rename(tmp, path); err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE subtitles SET status = 'in_sync', correction = ?, score = ?, checked_mtime = ?,
+		_, err = tx.ExecContext(ctx, `UPDATE subtitles SET status = 'in_sync', correction = ?, score = ?, checked_mtime = ?, check_note = '',
 			fingerprint = ? WHERE id = ?`, correction, score, now, newFP, id)
 		return err
 	})

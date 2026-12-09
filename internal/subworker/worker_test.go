@@ -2037,6 +2037,32 @@ func TestAudioOffThenOn(t *testing.T) {
 	}
 }
 
+// A download fetched while audio sync is off is noted no_reference, so it is
+// checked against the audio once that is switched on.
+func TestAudioOffThenOnDownload(t *testing.T) {
+	e := newEnv(t)
+	e.useSpeech()
+	e.set(subsettings.KeyAudioSync, "off")
+	_, f, _ := e.movie("Dune", 1, probeNoRef, 1)
+	e.client.byHash["h:Dune.mkv"] = []opensubtitles.Candidate{cand(12, "nl")}
+	e.client.files[12] = srt("SHIFT", 30)
+	e.run()
+	d := one(t, e.subsOf(f), "download")
+	if status, note := e.noteOf(d.ID); status != "unchecked" || note != reasonNoReference || e.speeches != 0 {
+		t.Fatalf("off: %s %q speeches %d", status, note, e.speeches)
+	}
+	e.exec(`DELETE FROM settings WHERE key = ?`, subsettings.KeyAudioSync)
+	e.run()
+	d = one(t, e.subsOf(f), "download")
+	if status, note := e.noteOf(d.ID); status != "in_sync" || note != "" || e.speeches != 1 ||
+		!strings.Contains(d.Correction, `"method":"audio"`) {
+		t.Errorf("on: %+v note %q speeches %d", d, note, e.speeches)
+	}
+	if len(e.client.downloaded()) != 1 {
+		t.Errorf("downloaded again %v", e.client.downloaded())
+	}
+}
+
 // Too little speech (or no audio) is its own note, not checked again.
 func TestNoSpeechNotRetried(t *testing.T) {
 	e := newEnv(t)

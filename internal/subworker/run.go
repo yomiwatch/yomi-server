@@ -522,6 +522,11 @@ providers:
 					}
 				}
 				rec.checked = w.now().Unix() // judged now (or nothing to judge against)
+				if ref == nil && !r.audio {
+					// Nothing to judge against: checked against the audio
+					// once that is switched on.
+					rec.note = reasonNoReference
+				}
 				if ref == nil && r.audio {
 					// Against the audio after storing (checked_mtime 0): never
 					// ruled out, so the first one is kept.
