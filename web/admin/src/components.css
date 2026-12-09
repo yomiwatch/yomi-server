@@ -3442,6 +3442,66 @@
   background: rgba(255, 255, 255, 0.2);
 }
 
+.title-hero-btn[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.85;
+}
+
+/* The result of a subtitle search, next to where it was started (SubtitleResultLine). */
+.sub-result {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  max-width: 680px;
+  margin: 12px 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--soft);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.sub-result[data-tone="ok"] {
+  border-color: rgba(74, 222, 128, 0.35);
+}
+
+.sub-result[data-tone="ok"] .sub-result-icon {
+  color: var(--ok);
+}
+
+.sub-result-icon {
+  flex: none;
+  margin-top: 1px;
+  color: var(--muted);
+}
+
+.sub-result-text {
+  flex: 1 1 auto;
+}
+
+.sub-result-close {
+  flex: none;
+  display: inline-flex;
+  padding: 2px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.sub-result-close:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.title-hero-result {
+  margin: 0;
+  background: rgba(11, 13, 16, 0.75);
+}
+
 .title-body {
   padding: 24px clamp(20px, 4vw, 56px) 56px;
   display: flex;

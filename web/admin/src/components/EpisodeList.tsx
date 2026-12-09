@@ -97,7 +97,7 @@ function EpisodeRow(props: SubProps & { episode: TitleEpisode; season: number; n
   const menuItems = (): MenuItem[] => {
     const items: MenuItem[] = [];
     const subs = props.actions;
-    if (subs) items.push({ label: t("title.searchSubtitles"), onSelect: () => subs.search(e().id), disabled: props.busy });
+    if (subs) items.push({ label: props.busy ? t("sub.searchingShort") : t("title.searchSubtitles"), onSelect: () => subs.search(e().id), disabled: props.busy });
     const numbers = props.numbers;
     if (numbers) {
       items.push({ label: t("episodeNumber.set"), onSelect: () => numbers.set(e(), props.season) });

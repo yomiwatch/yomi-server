@@ -24,13 +24,24 @@ import { errorText, t } from "../i18n";
 import { longDate } from "../events";
 import { qualityLabels, runtimeText } from "../mediaFormat";
 import { createSubtitleActions, type SubtitleActions } from "../subtitleActions";
+import { subtitleResult, type SubtitleResult, type SubtitleTarget } from "../subtitleResult";
+import SubtitleResultLine from "../components/SubtitleResultLine";
 import MenuButton from "../components/MenuButton";
 import { ratingLabel, useRatingSystem } from "../ratings";
 import { mainFile } from "../titleFormat";
 import AppPage from "./AppPage";
 
 /** The season tabs (WAI-ARIA tabs: arrows, Home and End move between them), the episode count and the selected season's episodes. */
-function Seasons(props: { seasons: TitleSeason[]; wanted: string[]; actions?: SubtitleActions; busy?: boolean; numbers?: EpisodeNumberActions }) {
+function Seasons(props: {
+  seasons: TitleSeason[];
+  wanted: string[];
+  actions?: SubtitleActions;
+  busy?: boolean;
+  numbers?: EpisodeNumberActions;
+  /** The result of a search for a season or an episode, above the episodes. */
+  result?: SubtitleResult;
+  onCloseResult?: () => void;
+}) {
   const [params, setParams] = useSearchParams<{ season?: string }>();
   // Regular seasons in order, specials (season 0) last.
   const ordered = () => [...props.seasons].sort((a, b) => (a.season || Infinity) - (b.season || Infinity));
@@ -84,11 +95,12 @@ function Seasons(props: { seasons: TitleSeason[]; wanted: string[]; actions?: Su
               <MenuButton
                 class="title-season-menu"
                 label={t("title.seasonOptions")}
-                items={[{ label: t("title.searchSubtitles"), onSelect: () => actions().search(current()!.id), disabled: props.busy }]}
+                items={[{ label: props.busy ? t("sub.searchingShort") : t("title.searchSubtitles"), onSelect: () => actions().search(current()!.id), disabled: props.busy }]}
               />
             )}
           </Show>
         </div>
+        <SubtitleResultLine result={props.result} onClose={() => props.onCloseResult?.()} />
         <div id="title-season-panel" role="tabpanel" aria-labelledby={`title-tab-${current()!.season}`} class="title-seasons-panel">
           <Show when={current()} keyed>
             {(s) => <EpisodeList season={s} wanted={props.wanted} actions={props.actions} busy={props.busy} numbers={props.numbers} />}
@@ -176,13 +188,49 @@ export default function Title() {
     if (r.gone) navigate(item()?.kind === "series" ? "/series" : "/movies", { replace: true });
     else setReload((n) => n + 1);
   });
+  // A subtitle search: what it was for and where its result shows (under the hero's buttons, above
+  // the episodes, or above a movie's files), the title as it was before, and the result.
+  type SubSearch = { target: SubtitleTarget; where: "hero" | "seasons" | "files"; before?: TitleDetail };
+  let search: SubSearch | undefined;
+  const [subResult, setSubResult] = createSignal<{ where: SubSearch["where"]; result: SubtitleResult }>();
   const subs = createSubtitleActions(
-    () => setNotice(t("sub.searching")),
+    () => {
+      if (search) search.before = item();
+    },
     (stillBusy) => {
-      setNotice(stillBusy ? t("sub.stillBusy") : undefined);
-      setReload((n) => n + 1);
+      const s = search;
+      const id = params.id;
+      // Read the title again here (not through reload) to compare it with how it was.
+      api<TitleDetail>("GET", `/items/${id}`).then(
+        (after) => {
+          if (id !== params.id) return;
+          setItem(after);
+          if (s?.before) setSubResult({ where: s.where, result: subtitleResult(s.before, after, s.target, stillBusy) });
+        },
+        () => setReload((n) => n + 1),
+      );
     },
   );
+  /** The subtitle actions as the page passes them on: they remember what a search is for. */
+  const subActions = (): SubtitleActions | undefined => {
+    const a = subs.actions();
+    if (!a) return undefined;
+    return {
+      search: (itemId) => {
+        setSubResult(undefined);
+        search = { target: { itemId }, where: itemId === item()?.id ? "hero" : "seasons" };
+        a.search(itemId);
+      },
+      reject: (subtitleId) => {
+        setSubResult(undefined);
+        search = { target: { subtitleId }, where: item()?.kind === "series" ? "seasons" : "files" };
+        a.reject(subtitleId);
+      },
+    };
+  };
+  const resultAt = (where: SubSearch["where"]) => (subResult()?.where === where ? subResult()!.result : undefined);
+  const closeResult = () => setSubResult(undefined);
+  createEffect(on(() => params.id, closeResult, { defer: true }));
 
   // Set episode number: the dialog is open for this episode while set.
   const [numbering, setNumbering] = createSignal<{ episode: TitleEpisode; season: number }>();
@@ -246,8 +294,10 @@ export default function Title() {
               meta={heroMeta(d())}
               badges={heroBadges(d())}
               onEdit={() => setEditing(d())}
-              onSearchSubtitles={subs.actions() ? () => subs.actions()!.search(d().id) : undefined}
+              onSearchSubtitles={subActions() ? () => subActions()!.search(d().id) : undefined}
               subtitlesBusy={subs.busy()}
+              subtitleResult={resultAt("hero")}
+              onCloseSubtitleResult={closeResult}
               menu={titleMenuItems({ onScanTitle: () => void titleScan.run(d()) })}
             />
             <Show when={d().kind === "movie"}>
@@ -257,13 +307,22 @@ export default function Title() {
                     <h2>{t("title.files")}</h2>
                     <span>{t("title.versions", { count: (d().files ?? []).length, n: (d().files ?? []).length })}</span>
                   </div>
-                  <TitleFiles files={d().files ?? []} wanted={d().subtitleLanguages ?? []} actions={subs.actions()} busy={subs.busy()} />
+                  <SubtitleResultLine result={resultAt("files")} onClose={closeResult} />
+                  <TitleFiles files={d().files ?? []} wanted={d().subtitleLanguages ?? []} actions={subActions()} busy={subs.busy()} />
                 </section>
                 <Details item={d()} />
               </div>
             </Show>
             <Show when={d().kind === "series"}>
-              <Seasons seasons={d().seasons ?? []} wanted={d().subtitleLanguages ?? []} actions={subs.actions()} busy={subs.busy()} numbers={numbers} />
+              <Seasons
+                seasons={d().seasons ?? []}
+                wanted={d().subtitleLanguages ?? []}
+                actions={subActions()}
+                busy={subs.busy()}
+                numbers={numbers}
+                result={resultAt("seasons")}
+                onCloseResult={closeResult}
+              />
             </Show>
           </>
         )}

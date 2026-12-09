@@ -120,14 +120,41 @@ describe("subtitles on the movie page", () => {
     expect(screen.getByRole("button", { name: "Ondertitels zoeken" })).toBeTruthy();
   });
 
-  it("searches for the movie, waits for the worker and reloads", async () => {
+  it("searches for the movie: the button shows it is busy, then the result shows under it", async () => {
     routes["POST /items/7/subtitles/search"] = () => [202];
+    let reads = 0;
+    routes["GET /items/7"] = () => {
+      reads++;
+      const found = reads > 1 ? [sub(9, { language: "nl", status: "in_sync" })] : [];
+      return [200, detail({ subtitleStatus: { nl: "none", en: "ok" }, files: [file(1, { subtitleFiles: found })] })];
+    };
+    start();
+    const btn = await screen.findByRole("button", { name: "Search subtitles" });
+    await userEvent.click(btn);
+    expect(calls).toContain("POST /items/7/subtitles/search");
+    await waitFor(() => expect(btn.textContent).toBe("Searching…"));
+    expect(btn.querySelector(".spinner")).not.toBeNull();
+    const result = await screen.findByText("Found: Dutch.");
+    expect(result.closest(".title-hero")).not.toBeNull();
+    expect(result.closest("[role=status]")).not.toBeNull();
+    expect(btn.textContent).toBe("Search subtitles");
+    expect(reads).toBe(2);
+    await userEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByText("Found: Dutch.")).toBeNull();
+  });
+
+  it("says why nothing was found", async () => {
+    routes["POST /items/7/subtitles/search"] = () => [202];
+    routes["GET /items/7"] = () => [
+      200,
+      detail({
+        subtitleLanguages: ["nl", "fr"],
+        files: [file(1, { subtitleJobs: [{ language: "nl", lastResult: "not_found", nextTry: 0 }, { language: "fr", lastResult: "waiting_for_quota", nextTry: 0 }] })],
+      }),
+    ];
     start();
     await userEvent.click(await screen.findByRole("button", { name: "Search subtitles" }));
-    expect(calls).toContain("POST /items/7/subtitles/search");
-    expect(screen.getByRole("status").textContent).toBe("Searching for subtitles…");
-    await waitFor(() => expect(calls.filter((c) => c === "GET /items/7").length).toBe(2));
-    await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+    expect(await screen.findByText("No new subtitles found (Dutch: nothing found; French: waiting for the daily limit).")).toBeTruthy();
   });
 
   it("waits until a queued job has run before reloading", async () => {
@@ -150,7 +177,7 @@ describe("subtitles on the movie page", () => {
     routes["GET /subtitles/status"] = () => [200, { enabled: true, downloadedToday: 0, remaining: 1, nextRun: 0, running: true, queued: 2 }];
     start();
     await userEvent.click(await screen.findByRole("button", { name: "Search subtitles" }));
-    expect((await screen.findByText(/Still working in the background/)).getAttribute("role")).toBe("status");
+    expect((await screen.findByText(/Still working in the background/)).closest("[role=status]")).not.toBeNull();
   });
 
   it("keeps the hero button reachable but inert while working", async () => {
@@ -237,11 +264,17 @@ describe("subtitles on the series page", () => {
     await userEvent.click(within(li).getByRole("button", { name: /Options for E2/ }));
     await userEvent.click(screen.getByRole("menuitem", { name: "Search subtitles" }));
     await waitFor(() => expect(calls).toContain("POST /items/2/subtitles/search"));
-    await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+    // The result of an episode's search shows above the episodes.
+    const first = await waitFor(() => {
+      const r = document.querySelector(".sub-result");
+      expect(r).not.toBeNull();
+      return r!;
+    });
+    expect(first.closest(".title-body-seasons")).not.toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Options for this season" }));
     await userEvent.click(screen.getByRole("menuitem", { name: "Search subtitles" }));
     await waitFor(() => expect(calls).toContain("POST /items/11/subtitles/search"));
-    await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+    await waitFor(() => expect(document.querySelector(".sub-result")).not.toBeNull());
     await userEvent.click(screen.getByRole("button", { name: "Search subtitles" }));
     await waitFor(() => expect(calls).toContain("POST /items/7/subtitles/search"));
   });

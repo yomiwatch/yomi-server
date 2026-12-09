@@ -6,7 +6,10 @@ import { createEffect, createSignal, For, on, onCleanup, Show } from "solid-js";
 import type { TitleDetail } from "../api/types";
 import { t } from "../i18n";
 import Icon from "./Icon";
+import type { SubtitleResult } from "../subtitleResult";
 import MenuButton, { type MenuItem } from "./MenuButton";
+import Spinner from "./Spinner";
+import SubtitleResultLine from "./SubtitleResultLine";
 
 export interface TitleHeroProps {
   item: TitleDetail;
@@ -18,6 +21,9 @@ export interface TitleHeroProps {
   /** Searches subtitles for the movie or series; absent while subtitles are off. */
   onSearchSubtitles?: () => void;
   subtitlesBusy?: boolean;
+  /** The result of a search started with the hero's button, under the buttons. */
+  subtitleResult?: SubtitleResult;
+  onCloseSubtitleResult?: () => void;
   menu: MenuItem[];
 }
 
@@ -110,7 +116,10 @@ export default function TitleHero(props: TitleHeroProps) {
               <Show when={props.onSearchSubtitles}>
                 {(search) => (
                   <button type="button" class="title-hero-btn" aria-disabled={props.subtitlesBusy ? "true" : undefined} onClick={() => !props.subtitlesBusy && search()()}>
-                    {t("title.searchSubtitles")}
+                    <Show when={props.subtitlesBusy} fallback={t("title.searchSubtitles")}>
+                      <Spinner size={16} />
+                      {t("sub.searchingShort")}
+                    </Show>
                   </button>
                 )}
               </Show>
@@ -122,6 +131,7 @@ export default function TitleHero(props: TitleHeroProps) {
                 items={props.menu}
               />
             </div>
+            <SubtitleResultLine result={props.subtitleResult} onClose={() => props.onCloseSubtitleResult?.()} class="title-hero-result" />
           </div>
         </div>
       </div>
