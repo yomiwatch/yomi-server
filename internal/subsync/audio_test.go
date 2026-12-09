@@ -202,6 +202,12 @@ func TestSoundOnly(t *testing.T) {
 		"[Anna] Where are you?": false,
 		"(whispering) Go.":      false,
 		"#1 on the list.":       false,
+		// Lyrics marked with * or # instead of ♪.
+		"* They say we're young*":               true,
+		"* And we don't know,\nwon't find out*": true,
+		"# Happy birthday to you #":             true,
+		"<i>* *</i>":                            true,
+		"It's 5 * 3.":                           false,
 	} {
 		if got := soundOnly(text); got != want {
 			t.Errorf("soundOnly(%q) = %v, want %v", text, got, want)

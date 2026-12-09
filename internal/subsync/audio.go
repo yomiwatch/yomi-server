@@ -35,35 +35,44 @@ type AudioOptions struct {
 // DefaultAudioOptions are the acceptance thresholds of AlignAudio, tuned
 // on real videos (tools/subsync-tune -audio): 43 videos (28 episodes, 15
 // films; 38 with a 5.1 mix, 5 stereo; speech from internal/speech), ground
-// truth Align(embedded text track, sidecar subtitle). 214 right pairs (each
-// sidecar as is, +3.7 s, −8 s, ×25/23.976, ×23.976/25), 1806 cross pairs
-// (every video's speech against every other video's sidecar) and 258
-// partial pairs (each embedded track shifted ±6 s from 30, 50 and 70% of
-// its cues on):
+// truth Align(embedded text track, sidecar subtitle). 257 right pairs (each
+// embedded track as is; each sidecar as is, +3.7 s, −8 s, ×25/23.976,
+// ×23.976/25), 1806 cross pairs (every video's speech against every other
+// video's sidecar) and 258 partial pairs (each embedded track shifted ±6 s
+// from 30, 50 and 70% of its cues on):
 //
 //	              accepted right        best cross / partial pair passing
 //	              min / median / max    the other four checks
-//	Score         0.276 / 0.650 / —     none / none
-//	peak          1.284 / 2.472 / —     none / none
-//	agreement     0.240 / 0.589 / —     0.087 (2.5× below 0.22) / none
-//	Partial       — / 0.000 / 0.032     none / 0.049 (1.2× above 0.04)
-//	Spread        — / 0.035 / 0.366     none / none
-//	WorstWindow   −0.911 / 0.067 / —    not used: right pairs go far below
+//	Score         0.276 / 0.657 / —     none / none
+//	peak          1.284 / 2.510 / —     none / none
+//	agreement     0.240 / 0.589 / —     0.105 (2.1× below 0.22) / none
+//	Partial       — / 0.000 / 0.022     none / 0.033 (1.2× above 0.027)
+//	Spread        — / 0.035 / 0.370     none / none
+//	WorstWindow   −1.044 / 0.118 / —    not used: right pairs go far below
 //	                                    the cross pairs' 0.213
 //
 // Agreement is the measure that separates the cross pairs and Partial the
 // one that separates the partial pairs: no cross or partial pair fails only
 // Score, peak or Spread. Accepted: 0 of 1806 cross, 0 of 258 partial pairs.
 // Rejected: 5 right pairs, all of one video (an animated episode with speech
-// detected in 86% of its runtime: agreement 0, peak 1.04). Spread does not
-// predict the error on this data. MaxSpread 0.4 rejects windows that only
-// agree within agreeTol (uniform in ±0.5 s gives 0.5).
-// Offset error of the 209 accepted right pairs: median 65 ms, max 0.32 s.
+// detected in 86% of its runtime: agreement 0, peak 1.04).
+//
+// A wrong part under ~15% of the cue time can pass (parts that small are
+// not tested, to keep chance matches of short stretches such as songs out):
+// with ±6 s on the first or last 10%, 128 of 172 were accepted, on 20%
+// 6 of 172. The fit then follows the rest, so the result is no worse than
+// the subtitle was.
+//
+// Spread does not predict the error on this data. MaxSpread 0.4 rejects
+// windows that only agree within agreeTol (uniform in ±0.5 s gives 0.5).
+// Offset error of the 252 accepted right pairs: median 52 ms, max 0.32 s.
 // This leaves out three videos whose embedded track is itself off the audio
-// (by 17.4, 1.16 and 0.52 s, as AlignAudio of the track finds); against
-// that corrected truth their errors are 0.00, 0.29 and 0.07 s.
+// by 17.4, 1.16 and 0.52 s, as AlignAudio of the track finds. Against that
+// corrected truth their errors are 0.00, 0.29 and 0.07 s. The first two
+// are confirmed by every offset estimator and a raw overlap scan. The
+// 0.52 s rests on AlignAudio's own −0.52 s alone and is unproven.
 func DefaultAudioOptions() AudioOptions {
-	return AudioOptions{MinScore: 0.2, MinWindowScore: math.Inf(-1), MinPeak: 1.2, MinAgreement: 0.22, MaxPartial: 0.04, MaxSpread: 0.4}
+	return AudioOptions{MinScore: 0.2, MinWindowScore: math.Inf(-1), MinPeak: 1.2, MinAgreement: 0.22, MaxPartial: 0.027, MaxSpread: 0.4}
 }
 
 func (o AudioOptions) withDefaults() AudioOptions {
@@ -102,6 +111,8 @@ const (
 // Tuned with the AudioOptions (see DefaultAudioOptions).
 const (
 	partialAway    = 1.0  // s, another offset for part of the subtitle is at least this far from the fit
+	partialRange   = 30.0 // s, and at most this far
+	minPartShare   = 0.15 // a part has at least this share of the cue time
 	identityMargin = 0.02 // ratio 1, offset 0 is kept when its Score is within this of the fit's
 	identityMax    = 0.3  // s, and the fit's offset within this of 0
 )
@@ -222,12 +233,22 @@ func AlignAudioChecks(speech []Interval, subIn []Cue, o AudioOptions) (Result, A
 var bracketRe = regexp.MustCompile(`\[[^\]]*\]|\([^)]*\)`)
 
 // soundOnly reports whether a cue is no speech: only bracketed sound
-// descriptions, a music mark, or nothing.
+// descriptions, music (a ♪ anywhere, or a line starting with "* " or "# "
+// or ending in "*" or " #": lyrics marked without ♪), or nothing. Sung
+// lyrics repeat with the song, so they also match a shifted copy of it.
 func soundOnly(text string) bool {
 	if strings.ContainsAny(text, "♪♫") {
 		return true
 	}
-	rest := bracketRe.ReplaceAllString(tagRe.ReplaceAllString(text, ""), "")
+	plain := tagRe.ReplaceAllString(text, "")
+	for _, l := range strings.Split(plain, "\n") {
+		l = strings.TrimSpace(l)
+		if l == "*" || l == "#" || strings.HasPrefix(l, "* ") || strings.HasPrefix(l, "# ") ||
+			strings.HasSuffix(l, "*") || strings.HasSuffix(l, " #") {
+			return true
+		}
+	}
+	rest := bracketRe.ReplaceAllString(plain, "")
 	return !strings.ContainsFunc(rest, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) })
 }
 
@@ -319,7 +340,8 @@ func iqr(xs []float64) float64 {
 
 // partialGain tests whether part of the subtitle belongs at another
 // offset: for the head and the tail of xs split at every 5% of its
-// intervals, the best offset at least partialAway from the fit b (by
+// intervals, each with at least minPartShare of the cue time, the best
+// offset partialAway to partialRange from the fit b (by
 // centered correlation, refined on the speech onsets), and how much more of
 // the part's time is on speech there than at b, chance-corrected and
 // weighted by the part's share. It returns the largest such gain.
@@ -328,10 +350,10 @@ func (rx *refIndex) partialGain(raw, xs []iv, b float64) float64 {
 	for step := 1; step < 20; step++ {
 		k := step * len(xs) / 20
 		for _, part := range [2][]iv{xs[:k], xs[k:]} {
-			if len(part) < minWindowCues {
+			if len(part) < minWindowCues || length(part) < minPartShare*total {
 				continue
 			}
-			k0, vals := rx.centered(part, b-maxOffset, b+maxOffset)
+			k0, vals := rx.centered(part, b-partialRange, b+partialRange)
 			bi := -1
 			for i, v := range vals {
 				if math.Abs(float64(k0+i)*binSize-b) >= partialAway && (bi < 0 || v > vals[bi]) {

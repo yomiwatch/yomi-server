@@ -135,11 +135,12 @@ func TestTuneAudioMode(t *testing.T) {
 	rows := map[string][]string{} // "<name> <kind>" → fields after it
 	for _, l := range strings.Split(o, "\n") {
 		f := strings.Fields(l)
-		if len(f) >= 10 && (f[1] == "right" || f[1] == "cross" || f[1] == "partial") {
+		if len(f) >= 10 && (f[1] == "right" || f[1] == "cross" || f[1] == "partial" || f[1] == "small") {
 			rows[f[0]+" "+f[1]] = f[2:]
 		}
 	}
-	for _, name := range []string{"film", "film+3.7s", "film-8s", "film@25/23.976", "film@23.976/25", "other"} {
+	// The embedded track as it is counts as a right pair too ("<name>.ref").
+	for _, name := range []string{"film", "film+3.7s", "film-8s", "film@25/23.976", "film@23.976/25", "other", "film.ref", "other.ref"} {
 		r, ok := rows[name+" right"]
 		if !ok {
 			t.Errorf("no right row for %s:\n%s", name, o)
@@ -165,10 +166,14 @@ func TestTuneAudioMode(t *testing.T) {
 			t.Errorf("partial %s: %v\n%s", name, r, o)
 		}
 	}
+	// Wrong parts of 10 and 20% are only reported.
+	if _, ok := rows["film+6s@90% small"]; !ok {
+		t.Errorf("no small partial row:\n%s", o)
+	}
 	if strings.Contains(o, "nospeech") {
 		t.Errorf("video without speech listed:\n%s", o)
 	}
-	for _, s := range []string{"right min score", "cross max score", "0 of 2 cross pairs accepted", "0 of 12 partial pairs accepted", "0 of 10 right pairs rejected", "right max partial", "right max spread"} {
+	for _, s := range []string{"right min score", "cross max score", "0 of 2 cross pairs accepted", "0 of 12 partial pairs accepted", "0 of 12 right pairs rejected", "of 16 small partial pairs accepted", "right max partial", "right max spread"} {
 		if !strings.Contains(o, s) {
 			t.Errorf("output lacks %q:\n%s", s, o)
 		}

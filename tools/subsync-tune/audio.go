@@ -49,6 +49,12 @@ var partials = []struct{ share, d float64 }{
 	{0.3, 6}, {0.3, -6}, {0.5, 6}, {0.5, -6}, {0.7, 6}, {0.7, -6},
 }
 
+// smalls are partial variants whose wrong part is only 10 or 20% (the fit
+// follows the rest): reported, not required to be rejected.
+var smalls = []struct{ share, d float64 }{
+	{0.1, 6}, {0.1, -6}, {0.2, 6}, {0.2, -6}, {0.8, 6}, {0.8, -6}, {0.9, 6}, {0.9, -6},
+}
+
 // shiftFrom shifts the cues from share of them on by d seconds.
 func shiftFrom(cs []subsync.Cue, share, d float64) []subsync.Cue {
 	out := slices.Clone(cs)
@@ -69,7 +75,7 @@ type video struct {
 
 // audioRow is one AlignAudio run.
 type audioRow struct {
-	name, kind string // kind: right, cross or partial
+	name, kind string // kind: right, cross, partial or small
 	res        subsync.Result
 	ch         subsync.AudioChecks
 	err        error
@@ -156,12 +162,28 @@ func runAudio(dir string, o subsync.AudioOptions, stdout, stderr io.Writer) int 
 		}
 	}
 	for _, v := range vids {
-		for _, p := range partials {
-			jobs = append(jobs, func() audioRow {
-				res, ch, err := subsync.AlignAudioChecks(v.speech, shiftFrom(v.ref, p.share, p.d), o)
-				name := fmt.Sprintf("%s%+.0fs@%.0f%%", v.name, p.d, 100*p.share)
-				return audioRow{name: name, kind: "partial", res: res, ch: ch, err: err, errMs: math.NaN()}
-			})
+		// The embedded track as it is, in sync with its own audio (as far as
+		// the reference is).
+		jobs = append(jobs, func() audioRow {
+			res, ch, err := subsync.AlignAudioChecks(v.speech, v.ref, o)
+			r := audioRow{name: v.name + ".ref", kind: "right", res: res, ch: ch, err: err, errMs: math.NaN()}
+			if r.measured() {
+				r.errMs = offsetError(subsync.Result{Ratio: 1, Segments: []subsync.Segment{{}}}, res, v.ref, 1, 0)
+			}
+			return r
+		})
+		for _, set := range []struct {
+			kind string
+			ps   []struct{ share, d float64 }
+		}{{"partial", partials}, {"small", smalls}} {
+			kind := set.kind
+			for _, p := range set.ps {
+				jobs = append(jobs, func() audioRow {
+					res, ch, err := subsync.AlignAudioChecks(v.speech, shiftFrom(v.ref, p.share, p.d), o)
+					name := fmt.Sprintf("%s%+.0fs@%.0f%%", v.name, p.d, 100*p.share)
+					return audioRow{name: name, kind: kind, res: res, ch: ch, err: err, errMs: math.NaN()}
+				})
+			}
 		}
 	}
 	for _, a := range vids {
@@ -193,16 +215,17 @@ func runAudio(dir string, o subsync.AudioOptions, stdout, stderr io.Writer) int 
 // is rejected or a cross or partial pair accepted.
 func summary(w io.Writer, rows []audioRow) int {
 	by := map[string][]audioRow{}
-	count := map[string]int{} // right: rejected; cross, partial: accepted
+	count := map[string]int{} // right: rejected; cross, partial, small: accepted
 	for _, r := range rows {
 		by[r.kind] = append(by[r.kind], r)
-		if (r.kind == "right") != (r.err == nil) {
+		if (r.kind == "right") != (r.err == nil) { // small: accepted
 			count[r.kind]++
 		}
 	}
 	right, cross, partial := by["right"], by["cross"], by["partial"]
 	fmt.Fprintf(w, "\n%d of %d right pairs rejected, %d of %d cross pairs accepted, %d of %d partial pairs accepted\n",
 		count["right"], len(right), count["cross"], len(cross), count["partial"], len(partial))
+	fmt.Fprintf(w, "%d of %d small partial pairs accepted (a wrong part of 10 or 20%%: not required)\n", count["small"], len(by["small"]))
 	measures := []struct {
 		name string
 		f    func(audioRow) float64

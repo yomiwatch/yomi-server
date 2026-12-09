@@ -64,7 +64,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	da := subsync.DefaultAudioOptions()
 	minPeak := fs.Float64("min-peak", da.MinPeak, "-audio: accept with the peak at or above this")
 	minAgree := fs.Float64("min-agree", da.MinAgreement, "-audio: and the window agreement at or above this")
-	maxPartial := fs.Float64("max-partial", da.MaxPartial, "-audio: and the largest group of windows on another offset at most this many times the agreeing ones")
+	maxPartial := fs.Float64("max-partial", da.MaxPartial, "-audio: and no head or tail of the subtitle gaining more than this Score (times its share of the cue time) at another offset 1–30 s away")
 	maxSpread := fs.Float64("max-spread", da.MaxSpread, "-audio: and the agreeing windows' offsets with an IQR of at most this (s)")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 1 {
 		fmt.Fprintln(stderr, "usage: subsync-tune [flags] FOLDER")
