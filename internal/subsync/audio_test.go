@@ -85,17 +85,26 @@ func alignAudioLog(t *testing.T, speech []Interval, sub []Cue) (Result, error) {
 }
 
 func TestAlignAudioInSync(t *testing.T) {
-	// Seeds 40 and 44 have a 120 s window where the detector misses about a
-	// third of the lines; its WorstWindow (0.146, 0.012) falls below the
-	// provisional MinWindowScore.
-	ref := genReference(46, episode)
-	res, err := alignAudioLog(t, speechFrom(ref, 1), ref)
-	if err != nil {
-		t.Fatalf("AlignAudio: %v", err)
+	for seed := uint64(40); seed < 50; seed++ {
+		ref := genReference(seed, episode)
+		res, err := alignAudioLog(t, speechFrom(ref, 1), ref)
+		if err != nil {
+			t.Errorf("seed %d: AlignAudio: %v", seed, err)
+			continue
+		}
+		if !res.IsIdentity(300 * time.Millisecond) {
+			t.Errorf("seed %d: not identity: ratio %v segments %+v dropped %d", seed, res.Ratio, res.Segments, res.Dropped)
+		}
 	}
-	if !res.IsIdentity(300 * time.Millisecond) {
-		t.Errorf("not identity: ratio %v segments %+v dropped %d", res.Ratio, res.Segments, res.Dropped)
+}
+
+// oneOffset fails unless res has exactly one segment, and returns its offset.
+func oneOffset(t *testing.T, res Result) time.Duration {
+	t.Helper()
+	if len(res.Segments) != 1 {
+		t.Fatalf("segments = %+v, want one", res.Segments)
 	}
+	return res.Segments[0].Offset
 }
 
 func TestAlignAudioOffset(t *testing.T) {
@@ -107,11 +116,8 @@ func TestAlignAudioOffset(t *testing.T) {
 	if res.Ratio != 1 {
 		t.Errorf("ratio = %v, want 1", res.Ratio)
 	}
-	if d := res.Segments[0].Offset + sec(4.2); d.Abs() >= 250*time.Millisecond {
-		t.Errorf("offset = %v, want -4.2s", res.Segments[0].Offset)
-	}
-	if len(res.Segments) != 1 {
-		t.Errorf("segments = %+v, want one", res.Segments)
+	if off := oneOffset(t, res); (off + sec(4.2)).Abs() >= 250*time.Millisecond {
+		t.Errorf("offset = %v, want -4.2s", off)
 	}
 }
 
@@ -127,8 +133,8 @@ func TestAlignAudioRatio(t *testing.T) {
 	if res.Ratio != ntsc/25 {
 		t.Errorf("ratio = %v, want %v", res.Ratio, ntsc/25)
 	}
-	if d := res.Segments[0].Offset - sec(1.5*ntsc/25); d.Abs() >= 250*time.Millisecond {
-		t.Errorf("offset = %v, want %.3fs", res.Segments[0].Offset, 1.5*ntsc/25)
+	if off := oneOffset(t, res); (off - sec(1.5*ntsc/25)).Abs() >= 250*time.Millisecond {
+		t.Errorf("offset = %v, want %.3fs", off, 1.5*ntsc/25)
 	}
 }
 
@@ -151,15 +157,15 @@ func TestAlignAudioMusicNoise(t *testing.T) {
 	if err != nil {
 		t.Fatalf("10%% noise: %v", err)
 	}
-	if d := res.Segments[0].Offset + sec(4.2); d.Abs() >= 250*time.Millisecond {
-		t.Errorf("10%% noise: offset = %v, want -4.2s", res.Segments[0].Offset)
+	if off := oneOffset(t, res); (off + sec(4.2)).Abs() >= 250*time.Millisecond {
+		t.Errorf("10%% noise: offset = %v, want -4.2s", off)
 	}
 	// Noise that has nothing to do with the subtitle raises its share on
 	// speech at the fit and at the null shifts alike, so the chance-corrected
 	// Score stays; the fit stays right too. It is not rejected.
 	res, err = alignAudioLog(t, withNoise(speech, 0.4, episode, 7), sub)
-	if d := res.Segments[0].Offset + sec(4.2); d.Abs() >= 250*time.Millisecond {
-		t.Errorf("40%% noise: offset = %v (err %v), want -4.2s", res.Segments[0].Offset, err)
+	if off := oneOffset(t, res); (off + sec(4.2)).Abs() >= 250*time.Millisecond {
+		t.Errorf("40%% noise: offset = %v (err %v), want -4.2s", off, err)
 	}
 }
 
@@ -193,6 +199,7 @@ func TestSoundOnly(t *testing.T) {
 		"Hello there.":          false,
 		"[Anna] Where are you?": false,
 		"(whispering) Go.":      false,
+		"#1 on the list.":       false,
 	} {
 		if got := soundOnly(text); got != want {
 			t.Errorf("soundOnly(%q) = %v, want %v", text, got, want)

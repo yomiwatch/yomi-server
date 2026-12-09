@@ -31,9 +31,16 @@ type AudioOptions struct {
 
 // DefaultAudioOptions are the acceptance thresholds of AlignAudio.
 func DefaultAudioOptions() AudioOptions {
-	// Provisional, from synthetic data (audio_test.go); tuned in a later
-	// task on real videos.
-	return AudioOptions{MinScore: 0.35, MinWindowScore: 0.15, MinPeak: 1.5, MinAgreement: 0.8}
+	// Provisional until tuned on real videos. Measured on synthetic data
+	// (audio_test.go, 45-minute films, seeds 40–59, right subtitles with and
+	// without music and 10–40% random bursts, wrong ones dense or sparse):
+	//   Score:       right 0.47–0.59, wrong ≤ 0.09
+	//   WorstWindow: right ≥ 0.012 (a window with a third of the lines
+	//                missed), wrong ≤ −0.23; MinWindowScore 0.005 sits
+	//                just above 0 (a zero field means "use the default")
+	//   peak:        right ≥ 1.87, wrong ≤ 1.60
+	//   agreement:   right ≥ 0.98 clean, ≥ 0.58 with noise; wrong ≤ 0.07
+	return AudioOptions{MinScore: 0.35, MinWindowScore: 0.005, MinPeak: 1.5, MinAgreement: 0.8}
 }
 
 func (o AudioOptions) withDefaults() AudioOptions {
@@ -146,7 +153,7 @@ func alignAudio(speech []Interval, subIn []Cue, o AudioOptions) (Result, audioCh
 
 	res.Score = rx.audioScore(xs, b)
 	wins := audioWindows(xs)
-	res.WorstWindow = res.Score
+	res.WorstWindow = res.Score // min(Score, every window's score)
 	agree := 0
 	for _, w := range wins {
 		res.WorstWindow = math.Min(res.WorstWindow, rx.audioScore(w, b))
@@ -158,7 +165,7 @@ func alignAudio(speech []Interval, subIn []Cue, o AudioOptions) (Result, audioCh
 	if len(wins) > 0 {
 		agreement = float64(agree) / float64(len(wins))
 	}
-	ch := audioChecks{peak: rx.peak(xs), agreement: agreement}
+	ch := audioChecks{peak: rx.peak(xs, b), agreement: agreement}
 
 	if res.Score < o.MinScore || res.WorstWindow < o.MinWindowScore || ch.peak < o.MinPeak || ch.agreement < o.MinAgreement {
 		return res, ch, ErrAudioInconclusive
@@ -171,7 +178,7 @@ var bracketRe = regexp.MustCompile(`\[[^\]]*\]|\([^)]*\)`)
 // soundOnly reports whether a cue is no speech: only bracketed sound
 // descriptions, a music mark, or nothing.
 func soundOnly(text string) bool {
-	if extractSignals(text).music {
+	if strings.ContainsAny(text, "♪♫") {
 		return true
 	}
 	rest := bracketRe.ReplaceAllString(tagRe.ReplaceAllString(text, ""), "")
@@ -291,15 +298,21 @@ func (rx *refIndex) centered(u []iv, lo, hi float64) (k0 int, vals []float64) {
 	return k0, vals
 }
 
-// peak is the sharpness of the global fit: the best centered correlation
-// of u over ±maxOffset divided by the best one more than peakAway from it.
-func (rx *refIndex) peak(u []iv) float64 {
-	_, vals := rx.centered(u, -maxOffset, maxOffset)
+// peak is the sharpness of the fit at offset b: the best centered
+// correlation of u over ±maxOffset divided by the best one more than
+// peakAway from it. It is 0 when the best is not positive or does not lie
+// within agreeTol of b, plus one raster bin: the raster cannot place it finer,
+// and cue ends lingering after the speech pull it about 0.3 s early.
+func (rx *refIndex) peak(u []iv, b float64) float64 {
+	k0, vals := rx.centered(u, -maxOffset, maxOffset)
 	bi := 0
 	for i, v := range vals {
 		if v > vals[bi] {
 			bi = i
 		}
+	}
+	if vals[bi] <= 0 || math.Abs(float64(k0+bi)*binSize-b) > agreeTol+binSize {
+		return 0
 	}
 	away := int(peakAway / binSize)
 	second := 0.0
