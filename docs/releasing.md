@@ -3,7 +3,7 @@
 ## Making a release
 
 1. Create a GitHub release with the tag `vMAJOR.MINOR.PATCH` or `vMAJOR.MINOR.PATCH-suffix`
-   (e.g. `v0.2.0`, `v0.3.0-rc.1`). Leave the description empty to get drafted notes.
+   (e.g. `v0.2.0`, `v0.3.0-rc.1`). Leave the description empty: the notes come from `CHANGELOG.md`.
 2. Approve the `sign` job (environment `release-signing`).
 3. Done. The image, the tarballs, the signature and `versions.json` on the website all follow
    automatically.
@@ -21,7 +21,7 @@ The workflow is `.github/workflows/release.yml`.
 | `image`, `merge` | builds `ghcr.io/yomiwatch/yomi-server:<version>` for amd64 and arm64, each on its own runner, with a provenance attestation. `:latest` only moves for a release that is not a prerelease and is still GitHub's latest release |
 | `tarball`, `checksums` | `yomi-server_<version>_linux_{amd64,arm64}.tar.gz` (`deploy/package.sh`) plus `SHA256SUMS`. Each tarball holds `SCHEMA_VERSION` |
 | `sign` | signs `SHA256SUMS` into `SHA256SUMS.sig` (ed25519, base64). Waits for approval |
-| `notes` | fills an empty description with `scripts/release-notes.sh`: commits since the previous release, grouped by their `Area:` prefix |
+| `notes` | fills an empty description from `CHANGELOG.md` (see [Release notes](#release-notes)); then, for a release that is not a prerelease, commits `Changelog: vX.Y.Z` to main |
 | `announce` | sends `server-released` to `yomiwatch/website`, which updates `versions.json` |
 
 ## When something fails
@@ -33,9 +33,21 @@ The workflow is `.github/workflows/release.yml`.
 | `notes` fails on the first release without a `-suffix` | there is no earlier release to start from, so write the notes yourself: `scripts/release-notes.sh --from v0.1.0-rc.2 --tag v0.1.0` |
 | Tarballs not attached | GitHub's *immutable releases* setting must stay **off** (Settings → General) |
 | Unraid cannot pull the image | the package must be **public** (package settings → Danger Zone) |
+| `notes` warns "could not push the changelog" | run `scripts/changelog.sh release vX.Y.Z` on main and commit `CHANGELOG.md` |
 
-To write the notes beforehand:
-`scripts/release-notes.sh --tag v0.2.0 > notes.md && gh release create v0.2.0 --notes-file notes.md`.
+## Release notes
+
+`CHANGELOG.md` holds them, written while working: each change a user notices gets an entry under
+`## [Unreleased]` in the same commit (rules in `CLAUDE.md`).
+
+| Step | What happens |
+|------|--------------|
+| While working | entries under `[Unreleased]`: New Features, Changes & Improvements, Bug Fixes, Security |
+| Release published, description empty | `scripts/changelog.sh notes vX.Y.Z` becomes the description (headings one level up), plus the *Full Changelog* link |
+| Release (not a prerelease) | `scripts/changelog.sh release vX.Y.Z` moves `[Unreleased]` under `[X.Y.Z] - date` on main |
+| No entries | `scripts/release-notes.sh` drafts the notes from the commits, as before |
+
+A prerelease (`-rc.1`) shows the `[Unreleased]` entries and leaves them there for the release.
 
 ## New SDK version
 

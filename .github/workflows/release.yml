@@ -18,9 +18,12 @@ name: Release
 # The announce job then sends a server-released event to yomiwatch/website
 # (it updates versions.json) when the image tags and the signature are done.
 #
-# A release published with an empty description gets notes drafted from the
-# commits since the previous release (scripts/release-notes.sh, the notes
-# job); a description you wrote yourself is left alone.
+# A release published with an empty description gets its notes from
+# CHANGELOG.md (scripts/changelog.sh: the version's section, else
+# [Unreleased]), with a Full Changelog link; without entries, a draft from
+# the commits (scripts/release-notes.sh). A description you wrote yourself is
+# left alone. For a release that is not a prerelease the notes job then
+# moves [Unreleased] under the version on main ("Changelog: vX.Y.Z").
 #
 # Settings (see docs/releasing.md):
 #   secret YOMI_TMDB_KEY       optional, the built-in TMDB key
@@ -60,7 +63,7 @@ jobs:
           ref: ${{ github.sha }} # the commit the release tag points to
           fetch-depth: 0 # all history and tags, to find the previous release
           persist-credentials: false
-      - name: Draft the notes when the description is empty
+      - name: Write the notes when the description is empty
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -69,9 +72,33 @@ jobs:
             echo "$TAG already has a description; leaving it"
             exit 0
           fi
-          scripts/release-notes.sh --to "$TAG" > "$RUNNER_TEMP/notes.md"
+          notes=$(scripts/changelog.sh notes "$TAG")
+          if [ -n "$notes" ]; then
+            { printf '%s\n\n' "$notes"; scripts/release-notes.sh --link-only --to "$TAG"; } > "$RUNNER_TEMP/notes.md"
+          else
+            echo "::warning::CHANGELOG.md has no entries for $TAG; drafting the notes from the commits"
+            scripts/release-notes.sh --to "$TAG" > "$RUNNER_TEMP/notes.md"
+          fi
           cat "$RUNNER_TEMP/notes.md"
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/notes.md"
+      # [Unreleased] -> [X.Y.Z] on main, so the next release starts empty. A
+      # prerelease keeps the entries for the release that follows it.
+      - name: Move [Unreleased] under the version on main
+        if: ${{ !github.event.release.prerelease }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git fetch --quiet origin main
+          git checkout --quiet -B main origin/main
+          scripts/changelog.sh release "$TAG" "$(date -u +%Y-%m-%d)"
+          if git diff --quiet -- CHANGELOG.md; then
+            echo "CHANGELOG.md already has a section for $TAG"
+            exit 0
+          fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit --quiet -m "Changelog: $TAG" -- CHANGELOG.md
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" main ||
+            echo "::warning::could not push the changelog to main; run scripts/changelog.sh release $TAG there"
 
   test:
     runs-on: ubuntu-latest
