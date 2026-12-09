@@ -5,6 +5,8 @@ under [Unreleased]; a release moves them under its version (`docs/releasing.md`)
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-09
+
 ### New Features
 
 - **Scan a single title.** A movie's or series' options menu has Scan title (in the grid, the list and on the title page): it rescans only that title's folders and says what changed, e.g. "Dune scanned: 1 new, 2 updated". New files elsewhere in the library still wait for a library scan.
