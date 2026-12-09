@@ -17,9 +17,9 @@ const (
 	frameSamples = 480 // 30 ms
 	frameLen     = time.Second * frameSamples / sampleRate
 
-	// Thresholds. The values come from the plan (audio-subtitle-sync) and
-	// have only been validated on synthetic noise; tune them on real videos
-	// (the audio-sync tuning task), like subsync.DefaultOptions.
+	// Thresholds. Exercised on real videos: the speech of the 43 videos
+	// subsync.DefaultAudioOptions was tuned on (see its comment) comes from
+	// this detector.
 	//
 	// hangover bridges dips of up to 200 ms inside speech (syllable gaps); it
 	// does not extend the end of speech, because speech ends must stay within

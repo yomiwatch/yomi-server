@@ -98,7 +98,7 @@ func (o AudioOptions) withDefaults() AudioOptions {
 	return o
 }
 
-// Provisional, synthetic data; tuned in a later task.
+// Used in the tuning on 43 real videos (see DefaultAudioOptions).
 const (
 	minSpeech   = 60.0 // s of detected speech needed
 	speechPad   = 0.2  // s added to both ends of each speech interval (detectors clip onsets and tails)
