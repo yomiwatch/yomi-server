@@ -1,5 +1,21 @@
 # yomi-server
 
+## SDK first
+
+The web apps (`web/app`, `web/admin`) talk to the server through `@yomiwatch/sdk` (repo
+`../yomi-sdk-typescript`), which the TV app uses too; Yomi Connect goes through
+`github.com/yomiwatch/yomi-connect-sdk-go` (repo `../yomi-connect-sdk-go`), which yomi-connect uses too.
+Before you build a new feature, check whether part of it belongs in an SDK, and do that part there
+first:
+
+- **A new or changed `/api/v1` route or JSON field** (not `/api/v1/web/…`): add it to the
+  TypeScript SDK as well (client call and types, with its changelog entry and a new version tag),
+  so every client uses the same code. A Connect protocol change goes into the Go SDK.
+- **Never a local copy** in the web apps of a route, a type or a cast for a field that the SDK has or
+  should have. Found one? Move it into the SDK.
+- **Here:** only what is the server's or one web app's own: storage, scanning, transcoding, the
+  admin routes (`/admin/api/v1/…`) and the web app's own routes (`/api/v1/web/…`), pages.
+
 ## Changelog
 
 `CHANGELOG.md` is the source of the release notes (`docs/releasing.md`). Keep it current while
