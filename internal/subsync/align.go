@@ -261,6 +261,22 @@ func (rx *refIndex) overlapAt(u []iv, o float64) float64 {
 // with the reference: a coarse search on the rasters, then two finer passes
 // on exact overlaps. It returns the offset and the overlap.
 func (rx *refIndex) bestOffset(u []iv, lo, hi float64) (float64, float64) {
+	k0, sums := rx.correlate(u, lo, hi)
+	bestK, best := 0, float32(-1)
+	for i, sum := range sums {
+		if sum > best {
+			best, bestK = sum, k0+i
+		}
+	}
+	o := float64(bestK) * binSize
+	o = rx.refine(u, o, 0.75, 0.05)
+	o = rx.refine(u, o, 0.05, 0.01)
+	return o, rx.overlapAt(u, o)
+}
+
+// correlate returns the raster correlation of u with the reference for
+// every offset k·binSize in [lo, hi], starting at k0.
+func (rx *refIndex) correlate(u []iv, lo, hi float64) (k0 int, sums []float32) {
 	first, vals := raster(u)
 	type bin struct {
 		i int
@@ -272,22 +288,17 @@ func (rx *refIndex) bestOffset(u []iv, lo, hi float64) (float64, float64) {
 			bins = append(bins, bin{first + i - rx.first, v})
 		}
 	}
-	bestK, best := 0, float32(-1)
-	for k := int(math.Ceil(lo / binSize)); k <= int(math.Floor(hi/binSize)); k++ {
+	k0 = int(math.Ceil(lo / binSize))
+	for k := k0; k <= int(math.Floor(hi/binSize)); k++ {
 		var sum float32
 		for _, b := range bins {
 			if j := b.i + k; j >= 0 && j < len(rx.raster) {
 				sum += b.v * rx.raster[j]
 			}
 		}
-		if sum > best {
-			best, bestK = sum, k
-		}
+		sums = append(sums, sum)
 	}
-	o := float64(bestK) * binSize
-	o = rx.refine(u, o, 0.75, 0.05)
-	o = rx.refine(u, o, 0.05, 0.01)
-	return o, rx.overlapAt(u, o)
+	return k0, sums
 }
 
 // refine scans center±span in steps; on a plateau it takes the middle.
