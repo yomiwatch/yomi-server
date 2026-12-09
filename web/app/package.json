@@ -19,7 +19,7 @@
   "dependencies": {
     "@fontsource/inter": "5.3.0",
     "@solidjs/router": "0.15.4",
-    "@yomiwatch/sdk": "github:yomiwatch/yomi-sdk-typescript#v0.2.0",
+    "@yomiwatch/sdk": "github:yomiwatch/yomi-sdk-typescript#v0.4.0",
     "hls.js": "1.7.4",
     "qr-scanner": "1.4.2",
     "solid-js": "1.9.20"

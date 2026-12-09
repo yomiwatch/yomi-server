@@ -5,7 +5,7 @@ import { A, useNavigate, useParams } from "@solidjs/router";
 import { For, Show, type JSX } from "solid-js";
 import { ApiError } from "@yomiwatch/sdk/api/errors";
 import { imageUrl } from "@yomiwatch/sdk/api/images";
-import type { Collection } from "../api/types";
+import type { Collection } from "@yomiwatch/sdk/api/types";
 import { t } from "../i18n";
 import { useSession } from "../state/session";
 import { ErrorText, failureText } from "../ui/ErrorText";

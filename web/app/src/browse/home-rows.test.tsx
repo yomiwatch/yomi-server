@@ -3,7 +3,7 @@ import { cleanup, screen, waitFor, within } from "@solidjs/testing-library";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Item, Profile } from "@yomiwatch/sdk/api/types";
-import type { Collection, CollectionCard } from "../api/types";
+import type { Collection, CollectionCard } from "@yomiwatch/sdk/api/types";
 import { anna, item, json, mountApp, type Call } from "./test-server";
 
 afterEach(() => {
