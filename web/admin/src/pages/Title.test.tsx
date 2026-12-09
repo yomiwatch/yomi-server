@@ -274,11 +274,11 @@ describe("Title", () => {
     expect(await screen.findByText("No episodes yet.")).toBeTruthy();
   });
 
-  it("offers only Scan title in the detail menu", async () => {
+  it("offers only Refresh files in the detail menu", async () => {
     start();
     await screen.findByRole("heading", { level: 1, name: "Dune" });
     await userEvent.click(screen.getByRole("button", { name: "Options for Dune" }));
-    expect(screen.getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Scan title"]);
+    expect(screen.getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Refresh files"]);
   });
 
   it("shows a rating of 0 in the details like the hero, not as 0 years", async () => {
@@ -344,8 +344,8 @@ describe("Title", () => {
     const reads = () => calls.filter((c) => c === "GET /items/7").length;
     const before = reads();
     await userEvent.click(screen.getByRole("button", { name: "Options for Dune" }));
-    await userEvent.click(screen.getByRole("menuitem", { name: "Scan title" }));
-    expect((await screen.findByRole("status")).textContent).toBe("Dune scanned: 1 new, 2 updated");
+    await userEvent.click(screen.getByRole("menuitem", { name: "Refresh files" }));
+    expect((await screen.findByRole("status")).textContent).toBe("Files of Dune refreshed: 1 new, 2 updated");
     await waitFor(() => expect(reads()).toBe(before + 1));
   });
 
@@ -354,7 +354,7 @@ describe("Title", () => {
     start();
     await screen.findByRole("heading", { level: 1, name: "Dune" });
     await userEvent.click(screen.getByRole("button", { name: "Options for Dune" }));
-    await userEvent.click(screen.getByRole("menuitem", { name: "Scan title" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Refresh files" }));
     await waitFor(() => expect(window.location.pathname).toBe("/admin/movies"));
   });
 
@@ -363,7 +363,7 @@ describe("Title", () => {
     start();
     await screen.findByRole("heading", { level: 1, name: "Dune" });
     await userEvent.click(screen.getByRole("button", { name: "Options for Dune" }));
-    await userEvent.click(screen.getByRole("menuitem", { name: "Scan title" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Refresh files" }));
     expect(await screen.findByText("Another library is being scanned. Try again when it's done.")).toBeTruthy();
   });
 

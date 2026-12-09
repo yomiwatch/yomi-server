@@ -168,12 +168,12 @@ describe("MediaTable", () => {
     expect(onEdit).toHaveBeenCalledWith(expect.objectContaining({ id: 1 }));
   });
 
-  it("offers Edit title and Scan title in the options menu", () => {
+  it("offers Edit and Refresh files in the options menu", () => {
     const { onEdit, onScanTitle } = show("movie", [item(1, { title: "Dune" })]);
     fireEvent.click(screen.getByRole("button", { name: "Options for Dune" }));
     const menu = screen.getByRole("menu");
-    expect(within(menu).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Edit", "Scan title"]);
-    fireEvent.click(within(menu).getByRole("menuitem", { name: "Scan title" }));
+    expect(within(menu).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Edit", "Refresh files"]);
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Refresh files" }));
     expect(onScanTitle).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: "Options for Dune" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Edit" }));

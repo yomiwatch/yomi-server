@@ -178,8 +178,8 @@ describe("MediaGrid", () => {
     start();
     await screen.findByRole("link", { name: /Film 7/ });
     await userEvent.click(screen.getByRole("button", { name: "Options for Film 7" }));
-    await userEvent.click(screen.getByRole("menuitem", { name: "Scan title" }));
-    expect((await screen.findByRole("status")).textContent).toBe("Film 7 scanned: nothing changed");
+    await userEvent.click(screen.getByRole("menuitem", { name: "Refresh files" }));
+    expect((await screen.findByRole("status")).textContent).toBe("Files of Film 7 refreshed: nothing changed");
     expect(await screen.findByRole("link", { name: /Film 7 \(rescanned\)/ })).toBeTruthy();
   });
 
@@ -428,8 +428,8 @@ describe("MediaGrid infinite scroll", () => {
 
 describe("titleScanText", () => {
   it("lists what changed, or says nothing did or the title is gone", () => {
-    expect(titleScanText("Dune", { added: 1, updated: 0, removed: 2, problems: 1, gone: false })).toBe("Dune scanned: 1 new, 2 removed, 1 with a problem");
-    expect(titleScanText("Dune", { added: 0, updated: 0, removed: 0, problems: 0, gone: false })).toBe("Dune scanned: nothing changed");
+    expect(titleScanText("Dune", { added: 1, updated: 0, removed: 2, problems: 1, gone: false })).toBe("Files of Dune refreshed: 1 new, 2 removed, 1 with a problem");
+    expect(titleScanText("Dune", { added: 0, updated: 0, removed: 0, problems: 0, gone: false })).toBe("Files of Dune refreshed: nothing changed");
     expect(titleScanText("Dune", { added: 0, updated: 0, removed: 1, problems: 0, gone: true })).toBe("Dune was removed: its files are gone");
   });
 });

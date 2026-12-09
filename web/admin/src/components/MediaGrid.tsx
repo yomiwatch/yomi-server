@@ -1,6 +1,6 @@
 // The Movies and Series pages: a list or a grid of titles, 60 at a time (GET /items?kind=…),
 // with a debounced search, a sort, a library filter when the kind has more than
-// one library, and a ⋯ menu per tile (Edit title, Scan title). More pages load
+// one library, and a ⋯ menu per tile (Edit, Refresh files). More pages load
 // when a sentinel below the grid scrolls into view; without IntersectionObserver
 // the "Load more" button does it. A change of search, sort or library starts over
 // and an answer for an older list (generation) is dropped. Search, sort and

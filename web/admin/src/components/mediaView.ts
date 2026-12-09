@@ -9,8 +9,8 @@ export function fileName(path: string): string {
 }
 
 /**
- * The options menu of a title: Edit title and Scan title. Without `onEdit`
- * (the detail page, whose hero has an Edit title button) only Scan title.
+ * The options menu of a title: Edit and Refresh files. Without `onEdit`
+ * (the detail page, whose hero has an Edit button) only Refresh files.
  */
 export function titleMenuItems(actions: { onEdit?: () => void; onScanTitle: () => void }): MenuItem[] {
   const items: MenuItem[] = [];

@@ -7,6 +7,8 @@ under [Unreleased]; a release moves them under its version (`docs/releasing.md`)
 
 ### Changes & Improvements
 
+- **Scan title is now called Refresh files.** The menu item of a movie or series reads the files of that title on disk again (new, changed and removed files); the new name says so.
+
 - **Subtitle search shows what it did.** On a title page, Search subtitles shows Searching… while it runs and then says right below what happened: which languages were found, that every wanted subtitle is there already, or why nothing was found (nothing found, waiting for the daily limit, …). This also works for a season, an episode and Try another.
 
 - **Hide spoilers leaves Home alone.** With Hide spoilers on, the web app's Home now shows the still and description of the episode in the banner and in Continue watching and New episodes, as the TV app does: it is the episode you are watching or the next one to watch. The episode list of a series still hides them.
