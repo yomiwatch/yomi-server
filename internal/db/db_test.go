@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1749,5 +1750,46 @@ func TestMigrateRefetchImages(t *testing.T) {
 			t.Errorf("%s: marker %q, %v; want %q", c.name, v, err, c.want)
 		}
 		d.Close()
+	}
+}
+
+// v27 adds subtitles.check_note and has the unchecked sidecars and downloads
+// checked once more; decided ones keep their check.
+func TestMigrateSubtitleCheckNote(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "yomi.db")
+	old := openAt(t, path, 26)
+	for _, q := range []string{
+		`INSERT INTO libraries(id, kind, path) VALUES(1, 'movies', '/m')`,
+		`INSERT INTO items(id, kind, library_id, title, sort_title, added_at) VALUES(1, 'movie', 1, 'A', 'a', 0)`,
+		`INSERT INTO files(id, item_id, path) VALUES(9, 1, '/m/a.mkv')`,
+		`INSERT INTO subtitles(file_id, kind, path, language, status, checked_mtime) VALUES(9, 'sidecar', '/m/a.nl.srt', 'nl', 'unchecked', 50)`,
+		`INSERT INTO subtitles(file_id, kind, path, language, status, checked_mtime) VALUES(9, 'sidecar', '/m/a.en.srt', 'en', 'in_sync', 60)`,
+	} {
+		if _, err := old.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	old.Close()
+	d, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	rows, err := d.Query(`SELECT language, checked_mtime, check_note FROM subtitles ORDER BY language`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var got []string
+	for rows.Next() {
+		var l, note string
+		var m int64
+		if err := rows.Scan(&l, &m, &note); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, fmt.Sprintf("%s:%d:%q", l, m, note))
+	}
+	if want := []string{`en:60:""`, `nl:0:""`}; !slices.Equal(got, want) {
+		t.Fatalf("subtitles %v, want %v", got, want)
 	}
 }

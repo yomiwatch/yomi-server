@@ -7,6 +7,8 @@ under [Unreleased]; a release moves them under its version (`docs/releasing.md`)
 
 ### Changes & Improvements
 
+- **Why a subtitle is not checked.** On the admin title page a subtitle that stays Not checked now says why, for example "no embedded text subtitle to compare it with" (common for releases with only a forced subtitle), "no language in the file name (e.g. .nl.srt)" or "not one of your subtitle languages". After updating, subtitles that are not checked are checked once more to find out.
+
 - **"Not in sync" instead of "Not checked".** In the apps, a subtitle that Yomi checked and found out of sync is now labelled Not in sync; Not checked is only for one it has not checked yet. When a profile's default subtitle language has several tracks, a checked or embedded one is chosen over these.
 
 - **Scan title is now called Refresh files.** The menu item of a movie or series reads the files of that title on disk again (new, changed and removed files); the new name says so.

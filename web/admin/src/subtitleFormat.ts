@@ -74,6 +74,22 @@ export interface SubtitleRow {
   default?: boolean;
 }
 
+/**
+ * Why an unchecked subtitle file is not checked: the server's note after a check (no embedded
+ * text subtitle to compare with, too few lines…), else why it is never checked (forced, no
+ * language in its name, not a wanted language); "" when it simply was not checked yet.
+ */
+export function uncheckedWhy(s: SubtitleFile, wanted: string[]): string {
+  if (s.checkNote) {
+    const key = `sub.note.${s.checkNote}`;
+    return t(key) === key ? "" : t(key);
+  }
+  if (s.forced) return t("sub.note.forced");
+  if (!s.language) return t("sub.note.no_language");
+  if (!wanted.includes(s.language)) return t("sub.note.not_wanted");
+  return "";
+}
+
 /** Whether the file has a usable subtitle in the language: a text track or a synced file. */
 export function fileHasGood(f: TitleFile, language: string): boolean {
   if (f.subtitles.some((s) => !s.image && !s.forced && s.language === language)) return true;
@@ -104,7 +120,7 @@ export function subtitleRows(f: TitleFile, wanted: string[], embedded: boolean):
       key: `s${s.id}`,
       language: languageName(s.language || undefined),
       source,
-      detail: statusText(s),
+      detail: s.status === "unchecked" && uncheckedWhy(s, wanted) ? `${statusText(s)}: ${uncheckedWhy(s, wanted)}` : statusText(s),
       tone,
       rejectId: (s.kind === "download" || s.kind === "corrected") && s.status !== "rejected" ? s.id : undefined,
       forced: s.forced,

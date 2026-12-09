@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { SubtitleFile, TitleFile } from "./api/types";
 import { setLang } from "./i18n";
-import { correctionText, fileHasGood, ratioText, statusText, subtitleRows } from "./subtitleFormat";
+import { correctionText, fileHasGood, ratioText, statusText, subtitleRows, uncheckedWhy } from "./subtitleFormat";
 
 afterEach(() => setLang("en"));
 
@@ -82,5 +82,21 @@ describe("subtitleRows", () => {
   it("leaves out the search result once the language is covered", () => {
     const f = file({ subtitleFiles: [sub()], subtitleJobs: [{ language: "nl", lastResult: "not_found", nextTry: 0 }] });
     expect(subtitleRows(f, ["nl"], false).map((r) => r.source)).toEqual(["downloaded"]);
+  });
+});
+
+describe("uncheckedWhy", () => {
+  it("gives the server's note, else why it is never checked, else nothing", () => {
+    expect(uncheckedWhy(sub({ status: "unchecked", checkNote: "no_reference" }), ["nl"])).toBe("no embedded text subtitle to compare it with");
+    expect(uncheckedWhy(sub({ status: "unchecked", forced: true }), ["nl"])).toBe("forced subtitles are not checked");
+    expect(uncheckedWhy(sub({ status: "unchecked", language: "" }), ["nl"])).toBe("no language in the file name (e.g. .nl.srt)");
+    expect(uncheckedWhy(sub({ status: "unchecked", language: "fr" }), ["nl"])).toBe("not one of your subtitle languages");
+    expect(uncheckedWhy(sub({ status: "unchecked", language: "nl" }), ["nl"])).toBe("");
+  });
+
+  it("is shown after Not checked in the row, in Dutch too", () => {
+    setLang("nl");
+    const f = { id: 1, subtitles: [], subtitleFiles: [sub({ status: "unchecked", kind: "sidecar", language: "nl", checkNote: "no_reference" })] } as unknown as TitleFile;
+    expect(subtitleRows(f, ["nl"], false)[0].detail).toBe("niet gecontroleerd: geen ingebouwde tekstondertitel om mee te vergelijken");
   });
 });

@@ -183,9 +183,19 @@ func (w *Worker) applyDownloadCheck(ctx context.Context, r *runState, t target, 
 	if o.kind == inSync {
 		status, score = "in_sync", &o.score
 	}
-	_, err := w.db.ExecContext(ctx, `UPDATE subtitles SET status = ?, correction = ?, score = ?, checked_mtime = ?
-		WHERE id = ? AND status = 'unchecked'`, status, o.correction, score, now, s.ID)
+	_, err := w.db.ExecContext(ctx, `UPDATE subtitles SET status = ?, correction = ?, score = ?, checked_mtime = ?, check_note = ?
+		WHERE id = ? AND status = 'unchecked'`, status, o.correction, score, now, checkNote(o), s.ID)
 	return err
+}
+
+// checkNote is why a check left a subtitle unchecked (outcome.reason:
+// no_reference, reference_sparse, subtitle_sparse, error); "" when it
+// decided.
+func checkNote(o outcome) string {
+	if o.kind != unchecked {
+		return ""
+	}
+	return o.reason
 }
 
 // applyCheck records the outcome of checking sidecar s. The sidecar itself
@@ -210,8 +220,8 @@ func (w *Worker) applyCheck(ctx context.Context, t target, s subs.Subtitle, o ou
 		}
 	}
 	// Only while it is still unchecked: a Reject meanwhile wins.
-	res, err := w.db.ExecContext(ctx, `UPDATE subtitles SET status = ?, correction = ?, score = ?, checked_mtime = ?
-		WHERE id = ? AND status = 'unchecked'`, status, o.correction, score, mtime, s.ID)
+	res, err := w.db.ExecContext(ctx, `UPDATE subtitles SET status = ?, correction = ?, score = ?, checked_mtime = ?, check_note = ?
+		WHERE id = ? AND status = 'unchecked'`, status, o.correction, score, mtime, checkNote(o), s.ID)
 	if err != nil {
 		return err
 	}

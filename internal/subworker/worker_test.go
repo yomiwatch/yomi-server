@@ -1779,3 +1779,33 @@ func TestRunWithoutAccount(t *testing.T) {
 	}
 	one(t, e.subsOf(f), "download")
 }
+
+// A check that cannot judge a subtitle records why (check_note), and a
+// later verdict clears it: no embedded text subtitle to compare with, or
+// too few cues.
+func TestUncheckedSidecarRecordsWhy(t *testing.T) {
+	e := newEnv(t)
+	_, fNoRef, _ := e.movie("NoRef", 1, probeNoRef, 100)
+	e.sidecar(fNoRef, filepath.Join(e.media, "NoRef.nl.srt"), "nl", false, srt("SYNC", 300))
+	_, fSparse, _ := e.movie("Sparse", 2, probeRef, 200)
+	e.sidecar(fSparse, filepath.Join(e.media, "Sparse.nl.srt"), "nl", false, srt("SPARSE", 300))
+	_, fOK, _ := e.movie("OK", 3, probeRef, 300)
+	e.sidecar(fOK, filepath.Join(e.media, "OK.nl.srt"), "nl", false, srt("SYNC", 300))
+	e.run()
+	note := func(fileID int64) (status, note string) {
+		t.Helper()
+		if err := e.db.QueryRow(`SELECT status, check_note FROM subtitles WHERE file_id = ?`, fileID).Scan(&status, &note); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	if s, n := note(fNoRef); s != "unchecked" || n != "no_reference" {
+		t.Errorf("no reference: %s %q", s, n)
+	}
+	if s, n := note(fSparse); s != "unchecked" || n == "" {
+		t.Errorf("sparse: %s %q", s, n)
+	}
+	if s, n := note(fOK); s != "in_sync" || n != "" {
+		t.Errorf("in sync: %s %q", s, n)
+	}
+}
