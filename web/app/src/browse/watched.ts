@@ -2,7 +2,8 @@
 // do, and which episodes hide their still and description.
 import { createSignal } from "solid-js";
 import type { Item, Profile } from "@yomiwatch/sdk/api/types";
-import { useSession, type WebTv } from "../state/session";
+import type { TvApi } from "@yomiwatch/sdk/api/tv";
+import { useSession } from "../state/session";
 import { failureText } from "../ui/ErrorText";
 
 /**
@@ -17,9 +18,9 @@ export function isWatched(item: Item): boolean {
   return item.progress?.watched === true;
 }
 
-/** The profile's "hide spoilers" setting (newer than the SDK's Profile type). */
+/** The profile's "hide spoilers" setting; absent (an older server) means off. */
 export function hidesSpoilers(p: Profile | null): boolean {
-  return (p as (Profile & { hideSpoilers?: boolean }) | null)?.hideSpoilers === true;
+  return p?.hideSpoilers === true;
 }
 
 /** With the setting on, an episode not watched and not started shows no still and no description. */
@@ -61,7 +62,7 @@ export function whenReloadsEnd(f: () => void): void {
 }
 
 /** Marks `id` (a movie, episode, season or series) watched or not, then has the pages reload. */
-export async function markWatched(tv: WebTv, id: number, watched: boolean): Promise<void> {
+export async function markWatched(tv: TvApi, id: number, watched: boolean): Promise<void> {
   await tv.setWatched(id, watched);
   // The loads on screen start their reloads synchronously here.
   setVersion((v) => v + 1);

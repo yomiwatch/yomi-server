@@ -1,7 +1,7 @@
 import { A } from "@solidjs/router";
 import { Show, type JSX } from "solid-js";
 import { imageUrl } from "@yomiwatch/sdk/api/images";
-import type { CollectionCard as Card } from "../api/types";
+import type { CollectionCard as Card } from "@yomiwatch/sdk/api/types";
 import { t } from "../i18n";
 import { useSession } from "../state/session";
 

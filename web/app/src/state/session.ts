@@ -4,24 +4,14 @@
 // and a new tab asks again.
 import { createContext, createSignal, useContext } from "solid-js";
 import { ApiError } from "@yomiwatch/sdk/api/errors";
-import { request } from "@yomiwatch/sdk/api/http";
 import type { createTvApi, TvApi } from "@yomiwatch/sdk/api/tv";
 import type { Capabilities, Profile, ServerInfo } from "@yomiwatch/sdk/api/types";
 import type { KeyValueStore } from "@yomiwatch/sdk/storage";
-import type { Collection, Me, WebHome } from "../api/types";
+import type { Me } from "../api/types";
 import type { WebApi } from "../api/web";
 
 export type Status = "loading" | "signedOut" | "mustChange" | "chooseProfile" | "pin" | "ready" | "error";
 
-/** The SDK's TV client plus the routes it does not have yet. */
-export type WebTv = Omit<TvApi, "home"> & {
-  /** PUT /watched/{id}: a movie, episode, season or series watched (true) or not started (false). */
-  setWatched(itemId: number, watched: boolean): Promise<void>;
-  /** GET /home, with the rows the SDK's Home type does not have yet. */
-  home(): Promise<WebHome>;
-  /** GET /collections/{id}: a collection and its movies the profile can see; 404 item_not_found when none. */
-  collection(id: number, signal?: AbortSignal): Promise<Collection>;
-};
 
 export interface SessionDeps {
   web: WebApi;
@@ -37,7 +27,7 @@ export interface WebSession {
   profile(): Profile | null;
   /** The profile waiting for its PIN (status "pin"). */
   pinFor(): Profile | null;
-  tv: WebTv;
+  tv: TvApi;
   web: WebApi;
   error(): unknown;
   start(): Promise<void>;
@@ -117,12 +107,8 @@ export function createWebSession(deps: SessionDeps): WebSession {
         if (e instanceof Error) deviceErrors.add(e);
         throw e;
       });
-  const tv: WebTv = {
+  const tv: TvApi = {
     ...raw,
-    setWatched: (itemId, watched) =>
-      request<void>("", `/api/v1/watched/${itemId}`, { method: "PUT", body: { watched }, token }),
-    home: () => raw.home() as Promise<WebHome>,
-    collection: (id, signal) => request<Collection>("", `/api/v1/collections/${id}`, { token, signal }),
     server: viaCookie(raw.server),
     selectProfile: viaCookie(raw.selectProfile),
     putCapabilities: viaCookie(raw.putCapabilities),

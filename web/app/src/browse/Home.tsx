@@ -1,6 +1,6 @@
 import { For, Show, type JSX } from "solid-js";
 import type { Item } from "@yomiwatch/sdk/api/types";
-import type { WebHome } from "../api/types";
+import type { Home as HomeData } from "@yomiwatch/sdk/api/types";
 import { t } from "../i18n";
 import { useSession } from "../state/session";
 import { Banner } from "./Banner";
@@ -61,7 +61,7 @@ export default function Home(): JSX.Element {
     >
       <Show when={load.data()} fallback={<SkeletonHome />}>
         {(data) => {
-          const home = (): Required<WebHome> => {
+          const home = (): Required<HomeData> => {
             const d = data();
             return {
               continueWatching: d.continueWatching ?? [],
