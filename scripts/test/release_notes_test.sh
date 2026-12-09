@@ -95,52 +95,5 @@ assert_contains "$err" "pass --from"
 if err=$("$SCRIPT" --from HEAD 2>&1); then fail_test "empty range succeeded"; fi
 assert_contains "$err" "no commits"
 
-# A fake curl on the PATH: it saves the request body and answers with
-# $FAKE_REPLY (a file), or fails with exit status $FAKE_FAIL.
-FAKEBIN=$WORK/.fakebin
-mkdir -p "$FAKEBIN"
-cat >"$FAKEBIN/curl" <<'FAKE'
-#!/usr/bin/env bash
-while (($#)); do
-	if [[ $1 == --data-binary ]]; then printf '%s' "$2" >"$WORK/.request.json"; shift; fi
-	shift
-done
-if [[ -n ${FAKE_FAIL:-} ]]; then echo '{"type":"error","error":{"message":"overloaded"}}'; exit "$FAKE_FAIL"; fi
-cat "$FAKE_REPLY"
-FAKE
-chmod +x "$FAKEBIN/curl"
-export WORK
-
-test_case "--claude prints Claude's notes with the link, from the commit messages"
-git commit -q --allow-empty -m "Subtitles: a sidecar next to the video is used" -m "A .srt next to the movie is picked up by a scan."
-git tag v0.4.0
-printf '%s' '{"stop_reason":"end_turn","content":[{"type":"thinking","thinking":""},{"type":"text","text":"## New Features\n\n- Subtitle files next to a video are used."}]}' >"$WORK/.reply.json"
-out=$(PATH="$FAKEBIN:$PATH" FAKE_REPLY="$WORK/.reply.json" ANTHROPIC_API_KEY=test "$SCRIPT" --claude --to v0.4.0)
-assert_eq "## New Features
-
-- Subtitle files next to a video are used.
-
-**Full Changelog**: https://github.com/example/tv/compare/v0.3.0...v0.4.0" "$out" "notes"
-req=$(cat "$WORK/.request.json")
-assert_eq "claude-opus-5-5" "$(jq -r .model <<<"$req")" "model"
-assert_contains "$(jq -r '.messages[0].content' <<<"$req")" "--- Subtitles: a sidecar next to the video is used"
-assert_contains "$(jq -r '.messages[0].content' <<<"$req")" "A .srt next to the movie is picked up by a scan."
-[[ $(jq -r '.messages[0].content' <<<"$req") != *"Player: resume"* ]] || fail_test "a commit before the range was sent"
-assert_contains "$(jq -r .system <<<"$req")" "## Bug Fixes"
-
-test_case "--claude falls back to the grouped draft when the call fails, without a key or on a refusal"
-for mode in fail nokey refusal; do
-	printf '%s' '{"stop_reason":"refusal","content":[]}' >"$WORK/.refusal.json"
-	case $mode in
-	fail) env=(FAKE_FAIL=22 FAKE_REPLY=/dev/null ANTHROPIC_API_KEY=test) ;;
-	nokey) env=(FAKE_REPLY=/dev/null ANTHROPIC_API_KEY=) ;;
-	refusal) env=(FAKE_REPLY="$WORK/.refusal.json" ANTHROPIC_API_KEY=test) ;;
-	esac
-	out=$(env PATH="$FAKEBIN:$PATH" "${env[@]}" "$SCRIPT" --claude --to v0.4.0 2>"$WORK/.err")
-	assert_contains "$out" "### Subtitles" "$mode: notes"
-	assert_contains "$out" "**Full Changelog**" "$mode: notes"
-	assert_contains "$(cat "$WORK/.err")" "printing the grouped draft instead" "$mode: stderr"
-done
-
 printf '%d tests, %d failed\n' "$TESTS_RUN" "$TESTS_FAILED"
 ((TESTS_FAILED == 0))

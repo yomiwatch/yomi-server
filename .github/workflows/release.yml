@@ -18,11 +18,9 @@ name: Release
 # The announce job then sends a server-released event to yomiwatch/website
 # (it updates versions.json) when the image tags and the signature are done.
 #
-# A release published with an empty description gets notes that Claude
-# writes from the commits since the previous release (scripts/release-notes.sh
-# --claude, the notes job); without the ANTHROPIC_API_KEY secret, or when
-# that fails, the commits grouped by area. A description you wrote yourself
-# is left alone.
+# A release published with an empty description gets notes drafted from the
+# commits since the previous release (scripts/release-notes.sh, the notes
+# job); a description you wrote yourself is left alone.
 #
 # Settings (see docs/releasing.md):
 #   secret YOMI_TMDB_KEY       optional, the built-in TMDB key
@@ -30,7 +28,6 @@ name: Release
 #   environment release-signing with secret RELEASE_SIGNING_KEY  the
 #                              ed25519 key that signs SHA256SUMS
 #   secret WEBSITE_DISPATCH_TOKEN  fine-grained PAT, "Contents" read and write
-#   secret ANTHROPIC_API_KEY   optional, a Claude API key for the release notes
 #                              on yomiwatch/website (for the announce job)
 
 on:
@@ -63,17 +60,16 @@ jobs:
           ref: ${{ github.sha }} # the commit the release tag points to
           fetch-depth: 0 # all history and tags, to find the previous release
           persist-credentials: false
-      - name: Write the notes when the description is empty
+      - name: Draft the notes when the description is empty
         env:
           GH_TOKEN: ${{ github.token }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
           body=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq '.body // ""')
           if [ -n "$(printf '%s' "$body" | tr -d '[:space:]')" ]; then
             echo "$TAG already has a description; leaving it"
             exit 0
           fi
-          scripts/release-notes.sh --claude --to "$TAG" > "$RUNNER_TEMP/notes.md"
+          scripts/release-notes.sh --to "$TAG" > "$RUNNER_TEMP/notes.md"
           cat "$RUNNER_TEMP/notes.md"
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/notes.md"
 
