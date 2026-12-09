@@ -16,6 +16,9 @@ type Field struct {
 	Secret  bool   // write-only: never sent back to the admin
 	Max     int    // longest value, in runes
 	Space   bool   // ' ' is allowed in the value
+	// Optional: the provider also works without it (an account that
+	// only raises a limit).
+	Optional bool
 }
 
 // Key is the settings key the field is stored under.

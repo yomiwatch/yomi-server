@@ -162,11 +162,12 @@ func (a *API) rejectSubtitle(w http.ResponseWriter, r *http.Request) {
 // --- providers ---
 
 type providerFieldJSON struct {
-	Name   string `json:"name"`
-	Secret bool   `json:"secret"`
-	Max    int    `json:"max"`
-	Value  string `json:"value,omitempty"` // never for a secret
-	Set    bool   `json:"set"`
+	Name     string `json:"name"`
+	Secret   bool   `json:"secret"`
+	Optional bool   `json:"optional"`
+	Max      int    `json:"max"`
+	Value    string `json:"value,omitempty"` // never for a secret
+	Set      bool   `json:"set"`
 }
 
 type providerJSON struct {
@@ -193,7 +194,7 @@ func (a *API) providerList(ctx context.Context) []providerJSON {
 		}
 		for _, f := range info.Fields {
 			v := s.Config[f.Name]
-			pf := providerFieldJSON{Name: f.Name, Secret: f.Secret, Max: f.Max, Set: v != ""}
+			pf := providerFieldJSON{Name: f.Name, Secret: f.Secret, Optional: f.Optional, Max: f.Max, Set: v != ""}
 			if !f.Secret {
 				pf.Value = v
 			}

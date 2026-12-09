@@ -349,6 +349,8 @@ export interface SubtitleProviderField {
   secret: boolean;
   /** The longest value allowed; 0: no limit. */
   max: number;
+  /** The provider also works without it. */
+  optional?: boolean;
   /** The stored value; only for a field that is not secret. */
   value?: string;
   /** The field has a value. */

@@ -26,7 +26,7 @@ The pairing service [yomi-connect](https://github.com/yomiwatch/yomi-connect) gi
 - **Subtitle providers.** Downloaded subtitles come from an ordered list of providers (today only OpenSubtitles.com), tried in order.
   - A provider that fails (quota, login, unreachable) is skipped for the rest of that run.
   - The OpenSubtitles API key is built into Yomi at build time (`-X main.builtinOpenSubtitlesKey`, from the release secret `YOMI_OPENSUBTITLES_KEY`); `YOMI_OPENSUBTITLES_KEY` overrides it at run time.
-  - The admin only enters an OpenSubtitles user name and password, under Settings → Subtitles.
+  - An OpenSubtitles account (user name and password, under Settings → Subtitles) is optional: without one OpenSubtitles allows only a few downloads a day.
 - **Settings submenu.** Settings has pages General, Metadata, Subtitles, Transcoding and Network, at `/admin/settings/<section>`.
 - **HDR:** HDR10 is passed through to devices that take it. Dolby Vision without an HDR10 base layer is passed through to a TV without Dolby Vision, or transcoded when the step requires it; either way the app gets a warning that colours may be off.
 - **Private Network Access.** The TV app is an https page on another origin calling a LAN address, and the TV sends a preflight before every request, segments included. Every `OPTIONS` gets `204` with `Access-Control-Allow-Private-Network` and a 10-minute `Max-Age` before routing, or every segment would cost a round trip.

@@ -55,7 +55,7 @@ type ProviderState struct {
 // Configured reports whether every field of the provider has a value.
 func (s ProviderState) Configured() bool {
 	for _, f := range s.Provider.Info().Fields {
-		if s.Config[f.Name] == "" {
+		if !f.Optional && s.Config[f.Name] == "" {
 			return false
 		}
 	}

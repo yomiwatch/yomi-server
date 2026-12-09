@@ -969,6 +969,8 @@
   "subprovider.moveDown": "Move {name} down",
   "subprovider.setUp": "Set up",
   "subprovider.dialogTitle": "Set up {name}",
+  "subprovider.optional": "Optional",
+  "subprovider.opensubtitles.note": "Without an account OpenSubtitles allows only a few downloads a day; a free account allows more.",
   "subprovider.saved": "Saved",
   "subprovider.test": "Test",
   "subprovider.tested": "Works. Downloads left today: {n}.",

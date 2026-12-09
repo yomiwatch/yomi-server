@@ -552,9 +552,9 @@ func TestCleanupOfDeletedFiles(t *testing.T) {
 	}
 }
 
-func TestOffWithoutKey(t *testing.T) {
+func TestOffWithoutProvider(t *testing.T) {
 	e := newEnv(t)
-	e.exec(`DELETE FROM settings WHERE key = 'opensubtitles_password'`)
+	e.exec(`UPDATE settings SET value = '[{"id":"opensubtitles","enabled":false}]' WHERE key = 'subtitle_providers'`)
 	if _, err := e.w.Status(e.ctx); !errors.Is(err, subsettings.ErrOff) {
 		t.Error(err)
 	}
@@ -997,12 +997,12 @@ func TestOwnFolderFileStaysYomis(t *testing.T) {
 	}
 }
 
-// Reject needs no key: the status changes and Yomi's file goes, nothing is
-// queued.
-func TestRejectWithoutKey(t *testing.T) {
+// Reject needs no active provider: the status changes and Yomi's file goes,
+// nothing is queued.
+func TestRejectWithoutProvider(t *testing.T) {
 	e := newEnv(t)
 	_, _, d := e.downloaded("Dune")
-	e.exec(`DELETE FROM settings WHERE key = 'opensubtitles_password'`)
+	e.exec(`UPDATE settings SET value = '[{"id":"opensubtitles","enabled":false}]' WHERE key = 'subtitle_providers'`)
 	if err := e.w.Reject(e.ctx, d.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -1010,7 +1010,7 @@ func TestRejectWithoutKey(t *testing.T) {
 		t.Error("Yomi's file kept")
 	}
 	if len(e.w.takePendingItems()) != 0 {
-		t.Error("queued without a key")
+		t.Error("queued without a provider")
 	}
 	if err := e.w.Reject(e.ctx, 99999); !errors.Is(err, subsettings.ErrNotFound) {
 		t.Errorf("unknown: %v", err)
@@ -1643,7 +1643,7 @@ func TestRunMaxDownloadsAcrossProviders(t *testing.T) {
 
 func TestRunOffWithoutActiveProvider(t *testing.T) {
 	e := newEnv(t)
-	e.set("opensubtitles_password", "")
+	e.exec(`UPDATE settings SET value = '[{"id":"opensubtitles","enabled":false}]' WHERE key = 'subtitle_providers'`)
 	if _, err := e.w.run(e.ctx, nil); !errors.Is(err, subsettings.ErrOff) {
 		t.Errorf("run: %v", err)
 	}
@@ -1759,4 +1759,23 @@ func TestTestProviderUsesGivenConfig(t *testing.T) {
 	if !errors.As(err, &up) || !errors.Is(err, subprovider.ErrUnauthorized) {
 		t.Errorf("refused: %v", err)
 	}
+}
+
+// OpenSubtitles works without an account: no login, the download is kept.
+func TestRunWithoutAccount(t *testing.T) {
+	e := newEnv(t)
+	e.exec(`DELETE FROM settings WHERE key IN ('opensubtitles_username', 'opensubtitles_password')`)
+	_, f, _ := e.movie("Dune", 438631, probeRef, 1)
+	e.client.byHash["h:Dune.mkv"] = []opensubtitles.Candidate{cand(12, "nl")}
+	e.client.files[12] = srt("SYNC", 30)
+	if st := e.run(); st.Found != 1 {
+		t.Fatalf("stats %+v", st)
+	}
+	e.client.mu.Lock()
+	logins := len(e.client.logins)
+	e.client.mu.Unlock()
+	if logins != 0 {
+		t.Errorf("logged in %d times without an account", logins)
+	}
+	one(t, e.subsOf(f), "download")
 }

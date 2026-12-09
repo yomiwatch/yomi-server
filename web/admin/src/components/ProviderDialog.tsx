@@ -104,6 +104,9 @@ export default function ProviderDialog(props: ProviderDialogProps) {
       }
     >
       <form id={formId} class="form" onSubmit={submit} novalidate>
+        <Show when={hasKey(`subprovider.${p().id}.note`)}>
+          <p class="field-hint">{t(`subprovider.${p().id}.note`)}</p>
+        </Show>
         <For each={p().fields}>
           {(f, i) => (
             <Field
@@ -111,7 +114,7 @@ export default function ProviderDialog(props: ProviderDialogProps) {
               type={f.secret ? "password" : "text"}
               autocomplete={f.secret ? "new-password" : "off"}
               label={fieldLabel(p().id, f.name)}
-              hint={f.secret && f.set ? t("subprovider.saved") : undefined}
+              hint={f.secret && f.set ? t("subprovider.saved") : f.optional ? t("subprovider.optional") : undefined}
               maxLength={f.max > 0 ? f.max : undefined}
               value={value(f)}
               onInput={(e) => setValues({ ...values(), [f.name]: e.currentTarget.value })}

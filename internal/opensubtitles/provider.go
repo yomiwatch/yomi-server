@@ -49,27 +49,38 @@ func ProviderFor(newAPI func() API, available bool) *Provider {
 func (p *Provider) Info() subprovider.Info {
 	return subprovider.Info{ID: "opensubtitles", Name: "OpenSubtitles.com", Quota: true,
 		Fields: []subprovider.Field{
-			{Name: "username", Setting: "opensubtitles_username", Max: 128},
-			{Name: "password", Setting: "opensubtitles_password", Secret: true, Max: 256, Space: true},
+			{Name: "username", Setting: "opensubtitles_username", Max: 128, Optional: true},
+			{Name: "password", Setting: "opensubtitles_password", Secret: true, Max: 256, Space: true, Optional: true},
 		}}
 }
 
 // Available reports whether an API key is present.
 func (p *Provider) Available() bool { return p.available }
 
-// session returns the API for the credentials, logged in; the login is
-// repeated only when the credentials change or the last one failed.
+// credentials returns the account of cfg; none (both empty) is allowed:
+// OpenSubtitles then allows only a few downloads a day.
+func credentials(cfg subprovider.Config) (user, pass string, err error) {
+	user, pass = cfg["username"], cfg["password"]
+	if (user == "") != (pass == "") {
+		return "", "", fmt.Errorf("opensubtitles: user name and password go together: %w", subprovider.ErrNotConfigured)
+	}
+	return user, pass, nil
+}
+
+// session returns the API for the credentials, logged in when there is an
+// account; the login is repeated only when the credentials change or the
+// last one failed.
 func (p *Provider) session(ctx context.Context, cfg subprovider.Config) (API, error) {
-	user, pass := cfg["username"], cfg["password"]
-	if user == "" || pass == "" {
-		return nil, fmt.Errorf("opensubtitles: username and password needed: %w", subprovider.ErrNotConfigured)
+	user, pass, err := credentials(cfg)
+	if err != nil {
+		return nil, err
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.api == nil || p.user != user || p.pass != pass {
 		p.api, p.user, p.pass, p.loggedIn = p.newAPI(), user, pass, false
 	}
-	if !p.loggedIn {
+	if !p.loggedIn && user != "" {
 		if err := p.api.Login(ctx, user, pass); err != nil {
 			return nil, loginErr(err)
 		}
@@ -150,10 +161,12 @@ func (p *Provider) Download(ctx context.Context, cfg subprovider.Config, c subpr
 
 // Test logs in afresh and reads the remaining downloads. A good login
 // becomes the session of the searches; a failed one leaves it alone.
+// Without an account there is nothing to test: the remaining downloads
+// are unknown.
 func (p *Provider) Test(ctx context.Context, cfg subprovider.Config) (*int, error) {
-	user, pass := cfg["username"], cfg["password"]
-	if user == "" || pass == "" {
-		return nil, fmt.Errorf("opensubtitles: username and password needed: %w", subprovider.ErrNotConfigured)
+	user, pass, err := credentials(cfg)
+	if err != nil || user == "" {
+		return nil, err
 	}
 	api := p.newAPI()
 	if err := api.Login(ctx, user, pass); err != nil {

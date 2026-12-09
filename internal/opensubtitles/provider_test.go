@@ -192,3 +192,26 @@ func TestNewProviderAvailable(t *testing.T) {
 		t.Fatal("Available must follow the key")
 	}
 }
+
+func TestProviderWithoutAccount(t *testing.T) {
+	f := &fakeAPI{quota: Quota{Remaining: 4, Counted: true}}
+	p := newFake(f)
+	none := subprovider.Config{}
+	if _, err := p.Search(context.Background(), none, subprovider.Query{Language: "nl", Kind: "movie", TMDBID: 7}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := p.Download(context.Background(), none, subprovider.Candidate{Ref: "42"}); err != nil {
+		t.Fatal(err)
+	}
+	if f.logins != 0 || len(f.searches) != 1 || len(f.downloads) != 1 {
+		t.Fatalf("logins %d searches %d downloads %d", f.logins, len(f.searches), len(f.downloads))
+	}
+	// Nothing to test without an account: no login, remaining unknown.
+	if n, err := p.Test(context.Background(), none); n != nil || err != nil || f.logins != 0 {
+		t.Fatalf("test: %v %v, logins %d", n, err, f.logins)
+	}
+	// A password without a user name is a mistake, not "no account".
+	if _, err := p.Test(context.Background(), subprovider.Config{"password": "p"}); !errors.Is(err, subprovider.ErrNotConfigured) {
+		t.Fatalf("password only: %v", err)
+	}
+}

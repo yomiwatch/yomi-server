@@ -105,6 +105,21 @@ func TestActive(t *testing.T) {
 	}
 }
 
+func TestConfiguredSkipsOptionalFields(t *testing.T) {
+	s := ProviderState{Provider: optionalProvider{}, Enabled: true, Config: subprovider.Config{}}
+	if !s.Configured() || !s.Active() {
+		t.Fatal("a provider with only optional fields is configured without them")
+	}
+}
+
+// optionalProvider has an optional account.
+type optionalProvider struct{ fakeProvider }
+
+func (optionalProvider) Info() subprovider.Info {
+	return subprovider.Info{ID: "o", Name: "o", Fields: []subprovider.Field{{Name: "user", Optional: true}}}
+}
+func (optionalProvider) Available() bool { return true }
+
 func TestValidField(t *testing.T) {
 	user := subprovider.Field{Name: "user", Max: 128}
 	pass := subprovider.Field{Name: "pass", Max: 256, Space: true}

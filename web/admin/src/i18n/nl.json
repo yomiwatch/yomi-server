@@ -969,6 +969,8 @@
   "subprovider.moveDown": "{name} omlaag",
   "subprovider.setUp": "Instellen",
   "subprovider.dialogTitle": "{name} instellen",
+  "subprovider.optional": "Optioneel",
+  "subprovider.opensubtitles.note": "Zonder account staat OpenSubtitles maar een paar downloads per dag toe; met een gratis account meer.",
   "subprovider.saved": "Bewaard",
   "subprovider.test": "Testen",
   "subprovider.tested": "Werkt. Downloads die vandaag nog kunnen: {n}.",

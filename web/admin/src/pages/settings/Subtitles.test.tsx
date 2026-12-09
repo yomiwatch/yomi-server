@@ -15,8 +15,8 @@ const opensubtitles: SubtitleProvider = {
   quota: true,
   remaining: 14,
   fields: [
-    { name: "username", secret: false, max: 128, value: "me", set: true },
-    { name: "password", secret: true, max: 256, set: true },
+    { name: "username", secret: false, max: 128, optional: true, value: "me", set: true },
+    { name: "password", secret: true, max: 256, optional: true, set: true },
   ],
 };
 const gone: SubtitleProvider = {
@@ -307,6 +307,13 @@ describe("Subtitles: Set up dialog", () => {
     expect(password.value).toBe("");
     expect(password.type).toBe("password");
     expect(within(dialog).getByText("Saved")).toBeTruthy();
+  });
+
+  it("marks an optional account and says what it is for", async () => {
+    const dialog = await openDialog("OpenSubtitles.com");
+    expect(within(dialog).getByText(/Without an account OpenSubtitles allows only a few downloads a day/)).toBeTruthy();
+    // The user name is optional; the saved password shows "Saved" instead.
+    expect(within(dialog).getAllByText("Optional")).toHaveLength(1);
   });
 
   it("falls back to the field name for an unknown provider", async () => {
