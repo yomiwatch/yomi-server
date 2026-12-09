@@ -27,7 +27,7 @@ under [Unreleased]; a release moves them under its version (`docs/releasing.md`)
 
 - **Fixed posters in another language.** Posters of movies, series and collections are now chosen in your metadata language, then English, then without text; before, a collection without a Dutch poster could get a German one. After updating, Yomi fetches the posters and the collection pictures once more in the background.
 
-- **Fixed Other profile on the account pages.** In the web app, Other profile in the profile menu did nothing on the account pages (Account, Devices, Household); it now opens the profile choice there too.
+- **Fixed Switch profile on the account pages.** In the web app, the profile menu item (formerly Other profile, now Switch profile as on the TV) did nothing on the account pages (Account, Devices, Household); it now opens the profile choice there too.
 
 ## [0.4.0] - 2026-12-09
 

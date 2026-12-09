@@ -38,21 +38,21 @@ describe("shell", () => {
     expect(screen.queryByRole("link", { name: "Password" })).toBeNull();
     expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy();
     expect(screen.queryByRole("link", { name: "Household" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Other profile" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Switch profile" })).toBeNull();
   });
 
-  it("account menu offers 'Household' to a manager and 'Other profile' with several profiles", async () => {
+  it("account menu offers 'Household' to a manager and 'Switch profile' with several profiles", async () => {
     const user = userEvent.setup();
     mountApp("/", routes, { canManage: true, profiles: [anna, bob] });
     await screen.findByRole("heading", { name: "Who's watching?" });
     await user.click(screen.getByRole("button", { name: "Anna" }));
     await user.click(await screen.findByRole("button", { name: "Profile Anna, open menu" }));
     expect(screen.getByRole("link", { name: "Household" }).getAttribute("href")).toBe("/web/account/household");
-    await user.click(screen.getByRole("button", { name: "Other profile" }));
+    await user.click(screen.getByRole("button", { name: "Switch profile" }));
     expect(await screen.findByRole("heading", { name: "Who's watching?" })).toBeTruthy();
   });
 
-  it("'Other profile' on an account page opens the profile choice", async () => {
+  it("'Switch profile' on an account page opens the profile choice", async () => {
     const user = userEvent.setup();
     mountApp("/", routes, { canManage: true, profiles: [anna, bob] });
     await user.click(await screen.findByRole("button", { name: "Anna" }));
@@ -60,7 +60,7 @@ describe("shell", () => {
     await user.click(screen.getByRole("link", { name: "Household" }));
     await waitFor(() => expect(window.location.pathname).toBe("/web/account/household"));
     await user.click(await screen.findByRole("button", { name: "Profile Anna, open menu" }));
-    await user.click(screen.getByRole("button", { name: "Other profile" }));
+    await user.click(screen.getByRole("button", { name: "Switch profile" }));
     expect(await screen.findByRole("heading", { name: "Who's watching?" })).toBeTruthy();
     expect(window.location.pathname).toBe("/web/profiles");
   });

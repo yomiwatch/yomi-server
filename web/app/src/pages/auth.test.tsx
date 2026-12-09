@@ -166,21 +166,21 @@ describe("sign-in, profiles and PIN", () => {
     expect(window.location.pathname).toBe("/web/profiles");
   });
 
-  it("a profile-only user goes straight to the PIN without 'Other profile'", async () => {
+  it("a profile-only user goes straight to the PIN without 'Switch profile'", async () => {
     stubServer({ profiles: [bob] });
     mount("/login");
     await logIn(userEvent.setup());
     expect(await screen.findByRole("heading", { name: "PIN for Bob" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Other profile" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Switch profile" })).toBeNull();
   });
 
-  it("offers 'Other profile' when the server lists several", async () => {
+  it("offers 'Switch profile' when the server lists several", async () => {
     stubServer({ profiles: [anna, bob] });
     mount("/login");
     const user = userEvent.setup();
     await logIn(user);
     await user.click(await screen.findByRole("button", { name: "Bob, with PIN" }));
-    await user.click(await screen.findByRole("button", { name: "Other profile" }));
+    await user.click(await screen.findByRole("button", { name: "Switch profile" }));
     expect(await screen.findByRole("heading", { name: "Who's watching?" })).toBeTruthy();
   });
 
