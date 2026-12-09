@@ -17,13 +17,23 @@ const (
 	frameSamples = 480 // 30 ms
 	frameLen     = time.Second * frameSamples / sampleRate
 
+	// Thresholds. The values come from the plan (audio-subtitle-sync) and
+	// have only been validated on synthetic noise; tune them on real videos
+	// (the audio-sync tuning task), like subsync.DefaultOptions.
+	//
+	// hangover bridges dips of up to 200 ms inside speech (syllable gaps); it
+	// does not extend the end of speech, because speech ends must stay within
+	// 100 ms of the real end (the aligner pads speech itself).
 	floorWindow = 1000 // frames in 30 s
 	floorQ      = 0.10 // noise floor = this percentile of the window
 	marginDB    = 9.0  // speech is this far above the noise floor
+	// minFloorDB keeps digital silence plus faint dither from counting as
+	// speech: about -70 dBFS (10 LSB, 10*log10(10^2+1) dB in energy units).
+	minFloorDB = 20.0
 
 	hangover  = 200 * time.Millisecond // gaps up to this stay inside speech
-	minSpeech = 150 * time.Millisecond
-	mergeGap  = 300 * time.Millisecond
+	minSpeech = 150 * time.Millisecond // shorter speech is dropped
+	mergeGap  = 300 * time.Millisecond // intervals closer than this merge
 )
 
 // Detect reads 16 kHz mono signed 16-bit little-endian PCM and returns the
@@ -64,7 +74,7 @@ func Detect(pcm io.Reader) ([]subsync.Interval, error) {
 		cnt := min(n+1, floorWindow)
 		sorted = append(sorted[:0], window[:cnt]...)
 		sort.Float64s(sorted)
-		floor := sorted[int(floorQ*float64(cnt-1))]
+		floor := max(sorted[int(floorQ*float64(cnt-1))], minFloorDB)
 
 		if e > floor+marginDB {
 			start := time.Duration(n) * frameLen

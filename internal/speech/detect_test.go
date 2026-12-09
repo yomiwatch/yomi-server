@@ -129,3 +129,19 @@ func BenchmarkDetect(b *testing.B) {
 		}
 	}
 }
+
+func TestDetectDigitalSilenceWithDither(t *testing.T) {
+	// Exact zeros, then faint dither: no speech, even though the dither is
+	// far above the (zero) energy of the silence before it.
+	for _, lsb := range []float64{1, 16} {
+		rng := rand.New(rand.NewSource(3))
+		x := make([]float64, 10*testRate)
+		for i := 5 * testRate; i < len(x); i++ {
+			x[i] = math.Round((rng.Float64()*2 - 1) * lsb)
+		}
+		got, err := Detect(bytes.NewReader(toPCM(x)))
+		if err != nil || len(got) != 0 {
+			t.Errorf("dither %v LSB: got %v, %v", lsb, got, err)
+		}
+	}
+}
