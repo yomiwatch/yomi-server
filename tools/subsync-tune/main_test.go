@@ -135,7 +135,7 @@ func TestTuneAudioMode(t *testing.T) {
 	rows := map[string][]string{} // "<name> <kind>" → fields after it
 	for _, l := range strings.Split(o, "\n") {
 		f := strings.Fields(l)
-		if len(f) >= 8 && (f[1] == "right" || f[1] == "cross") {
+		if len(f) >= 10 && (f[1] == "right" || f[1] == "cross" || f[1] == "partial") {
 			rows[f[0]+" "+f[1]] = f[2:]
 		}
 	}
@@ -145,24 +145,30 @@ func TestTuneAudioMode(t *testing.T) {
 			t.Errorf("no right row for %s:\n%s", name, o)
 			continue
 		}
-		// score worst peak agree offsetErrMs status
-		if r[5] != "ok" {
+		// score worst peak agree partial spread offsetErrMs status
+		if r[7] != "ok" {
 			t.Errorf("%s rejected: %v", name, r)
 		}
-		if ms, err := strconv.Atoi(r[4]); err != nil || ms > 100 {
-			t.Errorf("%s offset error %q ms", name, r[4])
+		if ms, err := strconv.Atoi(r[6]); err != nil || ms > 100 {
+			t.Errorf("%s offset error %q ms", name, r[6])
 		}
 	}
 	for _, name := range []string{"film←other", "other←film"} {
 		r, ok := rows[name+" cross"]
-		if !ok || r[5] != "REJECTED" {
+		if !ok || r[7] != "REJECTED" {
 			t.Errorf("cross %s: %v\n%s", name, r, o)
+		}
+	}
+	// The reference shifted by ±6 s from 30, 50 and 70% of its cues on.
+	for _, name := range []string{"film+6s@30%", "film-6s@30%", "film+6s@50%", "film-6s@50%", "film+6s@70%", "other-6s@70%"} {
+		if r, ok := rows[name+" partial"]; !ok || r[7] != "REJECTED" {
+			t.Errorf("partial %s: %v\n%s", name, r, o)
 		}
 	}
 	if strings.Contains(o, "nospeech") {
 		t.Errorf("video without speech listed:\n%s", o)
 	}
-	for _, s := range []string{"right min score", "cross max score", "0 of 2 cross pairs accepted", "0 of 10 right pairs rejected"} {
+	for _, s := range []string{"right min score", "cross max score", "0 of 2 cross pairs accepted", "0 of 12 partial pairs accepted", "0 of 10 right pairs rejected", "right max partial", "right max spread"} {
 		if !strings.Contains(o, s) {
 			t.Errorf("output lacks %q:\n%s", s, o)
 		}

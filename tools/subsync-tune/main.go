@@ -2,7 +2,7 @@
 // to tune the subsync options on real material (which stays out of the repo):
 //
 //	go run ./tools/subsync-tune [-min-score S] [-min-window W] [-max-segments N] [-split-penalty P] [-cross] [-out DIR] FOLDER
-//	go run ./tools/subsync-tune -audio [-min-score S] [-min-window W] [-min-peak P] [-min-agree A] FOLDER
+//	go run ./tools/subsync-tune -audio [-min-score S] [-min-window W] [-min-peak P] [-min-agree A] [-max-partial X] [-max-spread S] FOLDER
 //
 // FOLDER holds pairs <name>.ref.<ext> (the reference, e.g. the embedded
 // English subtitle) and <name>.sub.<ext> (the subtitle to sync), ext one of
@@ -22,8 +22,10 @@
 // subtitle and its variants (+3.7 s, −8 s, times ×25/23.976 and
 // ×23.976/25) against the video's speech, with the median offset error
 // against the ground truth; cross pairs are every video's speech against
-// every other video's subtitle (all must be rejected). It prints score,
-// worst window, peak and agreement per pair and the ranges per measure.
+// every other video's subtitle, and partial pairs each video's reference
+// shifted by ±6 s from 30, 50 and 70% of its cues on (both must all be
+// rejected). It prints score, worst window, peak, agreement, partial and
+// spread per pair and the ranges per measure.
 package main
 
 import (
@@ -62,12 +64,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 	da := subsync.DefaultAudioOptions()
 	minPeak := fs.Float64("min-peak", da.MinPeak, "-audio: accept with the peak at or above this")
 	minAgree := fs.Float64("min-agree", da.MinAgreement, "-audio: and the window agreement at or above this")
+	maxPartial := fs.Float64("max-partial", da.MaxPartial, "-audio: and the largest group of windows on another offset at most this many times the agreeing ones")
+	maxSpread := fs.Float64("max-spread", da.MaxSpread, "-audio: and the agreeing windows' offsets with an IQR of at most this (s)")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 1 {
 		fmt.Fprintln(stderr, "usage: subsync-tune [flags] FOLDER")
 		return 2
 	}
 	if *audio {
-		ao := subsync.AudioOptions{MinScore: da.MinScore, MinWindowScore: da.MinWindowScore, MinPeak: *minPeak, MinAgreement: *minAgree}
+		ao := subsync.AudioOptions{MinScore: da.MinScore, MinWindowScore: da.MinWindowScore, MinPeak: *minPeak, MinAgreement: *minAgree,
+			MaxPartial: *maxPartial, MaxSpread: *maxSpread}
 		fs.Visit(func(f *flag.Flag) {
 			switch f.Name {
 			case "min-score":

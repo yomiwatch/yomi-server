@@ -12,15 +12,17 @@ import (
 const episode = 45 * 60.0
 
 // speechFrom is what a speech detector finds for the dialogue of ref: each
-// cue's interval, 0.6 s shorter (cues linger after the line), cut into 2–3
-// bursts when longer than 3 s, 10% of the bursts missed, and every boundary
-// jittered by up to ±0.15 s.
+// cue's interval starting 0.1 s later and ending 0.2 s earlier (cues appear
+// just before the line and linger after it: the medians measured with
+// internal/speech on 40 real videos' in-sync embedded tracks were +0.09 s and
+// −0.19 s), cut into 2–3 bursts when longer than 3 s, 10% of the bursts
+// missed, and every boundary jittered by up to ±0.15 s.
 func speechFrom(ref []Cue, seed uint64) []Interval {
 	r := rand.New(rand.NewPCG(seed, 23))
 	jit := func() float64 { return (r.Float64()*2 - 1) * 0.15 }
 	var out []Interval
 	for _, c := range ref {
-		s, e := c.Start.Seconds(), c.End.Seconds()-0.6
+		s, e := c.Start.Seconds()+0.1, c.End.Seconds()-0.2
 		e = math.Max(e, s+0.3)
 		parts := 1
 		if e-s > 3 {
@@ -203,6 +205,39 @@ func TestSoundOnly(t *testing.T) {
 	} {
 		if got := soundOnly(text); got != want {
 			t.Errorf("soundOnly(%q) = %v, want %v", text, got, want)
+		}
+	}
+}
+
+// A subtitle of which only a head or tail is in sync is inconclusive, not
+// fitted to its larger part.
+func TestAlignAudioPartial(t *testing.T) {
+	for seed := uint64(60); seed < 66; seed++ {
+		ref := genReference(seed, episode)
+		speech := speechFrom(ref, seed)
+		for _, share := range []float64{0.3, 0.5, 0.7} {
+			sub := append([]Cue(nil), ref...)
+			for i := int(share * float64(len(sub))); i < len(sub); i++ {
+				sub[i].Start += 6 * time.Second
+				sub[i].End += 6 * time.Second
+			}
+			if _, err := alignAudioLog(t, speech, sub); !errors.Is(err, ErrAudioInconclusive) {
+				t.Errorf("seed %d, shifted from %.0f%%: err = %v, want ErrAudioInconclusive", seed, 100*share, err)
+			}
+		}
+	}
+}
+
+// A subtitle that the fit hardly improves (50 ms off) is left as it is.
+func TestAlignAudioNearlyInSync(t *testing.T) {
+	for seed := uint64(70); seed < 76; seed++ {
+		ref := genReference(seed, episode)
+		res, err := alignAudioLog(t, speechFrom(ref, seed), transform(ref, 1, 0.05))
+		if err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+		if res.Ratio != 1 || oneOffset(t, res) != 0 {
+			t.Errorf("seed %d: ratio %v offset %v, want the subtitle as it is", seed, res.Ratio, res.Segments[0].Offset)
 		}
 	}
 }

@@ -43,6 +43,22 @@ func reachable(r float64) bool {
 	return false
 }
 
+// partials are the partial-match variants of each video's reference: from
+// share of its cues on, shifted by d seconds.
+var partials = []struct{ share, d float64 }{
+	{0.3, 6}, {0.3, -6}, {0.5, 6}, {0.5, -6}, {0.7, 6}, {0.7, -6},
+}
+
+// shiftFrom shifts the cues from share of them on by d seconds.
+func shiftFrom(cs []subsync.Cue, share, d float64) []subsync.Cue {
+	out := slices.Clone(cs)
+	for i := int(share * float64(len(cs))); i < len(out); i++ {
+		out[i].Start += secs(d)
+		out[i].End += secs(d)
+	}
+	return out
+}
+
 // video is one <name> with a reference, a subtitle and its speech.
 type video struct {
 	name     string
@@ -53,7 +69,7 @@ type video struct {
 
 // audioRow is one AlignAudio run.
 type audioRow struct {
-	name, kind string // kind: right or cross
+	name, kind string // kind: right, cross or partial
 	res        subsync.Result
 	ch         subsync.AudioChecks
 	err        error
@@ -139,6 +155,15 @@ func runAudio(dir string, o subsync.AudioOptions, stdout, stderr io.Writer) int 
 			})
 		}
 	}
+	for _, v := range vids {
+		for _, p := range partials {
+			jobs = append(jobs, func() audioRow {
+				res, ch, err := subsync.AlignAudioChecks(v.speech, shiftFrom(v.ref, p.share, p.d), o)
+				name := fmt.Sprintf("%s%+.0fs@%.0f%%", v.name, p.d, 100*p.share)
+				return audioRow{name: name, kind: "partial", res: res, ch: ch, err: err, errMs: math.NaN()}
+			})
+		}
+	}
 	for _, a := range vids {
 		for _, b := range vids {
 			if a == b {
@@ -152,36 +177,32 @@ func runAudio(dir string, o subsync.AudioOptions, stdout, stderr io.Writer) int 
 	}
 	rows := parallel(jobs)
 
-	fmt.Fprintf(stdout, "%-40s %-5s %6s %6s %6s %6s %6s  %s\n", "name", "kind", "score", "worst", "peak", "agree", "errMs", "status")
+	fmt.Fprintf(stdout, "%-40s %-7s %6s %6s %6s %6s %6s %6s %6s  %s\n", "name", "kind", "score", "worst", "peak", "agree", "part", "spread", "errMs", "status")
 	for _, r := range rows {
 		errMs := "-"
 		if !math.IsNaN(r.errMs) {
 			errMs = fmt.Sprintf("%.0f", r.errMs)
 		}
-		fmt.Fprintf(stdout, "%-40s %-5s %6.3f %6.3f %6.3f %6.3f %6s  %s\n", r.name, r.kind, r.res.Score, r.res.WorstWindow, r.ch.Peak, r.ch.Agreement, errMs, r.status())
+		fmt.Fprintf(stdout, "%-40s %-7s %6.3f %6.3f %6.3f %6.3f %6.3f %6.3f %6s  %s\n", r.name, r.kind, r.res.Score, r.res.WorstWindow,
+			r.ch.Peak, r.ch.Agreement, r.ch.Partial, r.ch.Spread, errMs, r.status())
 	}
 	return summary(stdout, rows)
 }
 
 // summary prints the ranges per measure and the verdict; 1 when a right pair
-// is rejected or a cross pair accepted.
+// is rejected or a cross or partial pair accepted.
 func summary(w io.Writer, rows []audioRow) int {
-	var right, cross []audioRow
-	rejected, accepted := 0, 0
+	by := map[string][]audioRow{}
+	count := map[string]int{} // right: rejected; cross, partial: accepted
 	for _, r := range rows {
-		if r.kind == "right" {
-			right = append(right, r)
-			if r.err != nil {
-				rejected++
-			}
-		} else {
-			cross = append(cross, r)
-			if r.err == nil {
-				accepted++
-			}
+		by[r.kind] = append(by[r.kind], r)
+		if (r.kind == "right") != (r.err == nil) {
+			count[r.kind]++
 		}
 	}
-	fmt.Fprintf(w, "\n%d of %d right pairs rejected, %d of %d cross pairs accepted\n", rejected, len(right), accepted, len(cross))
+	right, cross, partial := by["right"], by["cross"], by["partial"]
+	fmt.Fprintf(w, "\n%d of %d right pairs rejected, %d of %d cross pairs accepted, %d of %d partial pairs accepted\n",
+		count["right"], len(right), count["cross"], len(cross), count["partial"], len(partial))
 	measures := []struct {
 		name string
 		f    func(audioRow) float64
@@ -192,12 +213,25 @@ func summary(w io.Writer, rows []audioRow) int {
 		{"agree", func(r audioRow) float64 { return r.ch.Agreement }},
 	}
 	for _, m := range measures {
-		rv, cv := values(right, m.f), values(cross, m.f)
-		fmt.Fprintf(w, "right min %s %.3f, median %.3f; cross max %s %.3f\n", m.name, at(rv, 0), median(rv), m.name, at(cv, len(cv)-1))
+		rv, cv, pv := values(right, m.f), values(cross, m.f), values(partial, m.f)
+		fmt.Fprintf(w, "right min %s %.3f, median %.3f; cross max %s %.3f; partial max %s %.3f\n",
+			m.name, at(rv, 0), median(rv), m.name, at(cv, len(cv)-1), m.name, at(pv, len(pv)-1))
+	}
+	// Measures with a maximum: the right pairs must stay below.
+	for _, m := range []struct {
+		name string
+		f    func(audioRow) float64
+	}{
+		{"partial", func(r audioRow) float64 { return r.ch.Partial }},
+		{"spread", func(r audioRow) float64 { return r.ch.Spread }},
+	} {
+		rv, cv, pv := values(right, m.f), values(cross, m.f), values(partial, m.f)
+		fmt.Fprintf(w, "right max %s %.3f, median %.3f; cross min %s %.3f; partial min %s %.3f\n",
+			m.name, at(rv, len(rv)-1), median(rv), m.name, at(cv, 0), m.name, at(pv, 0))
 	}
 	errs := values(right, func(r audioRow) float64 { return r.errMs })
 	fmt.Fprintf(w, "offset error (right pairs): median %.0f ms, max %.0f ms\n", median(errs), at(errs, len(errs)-1))
-	if rejected > 0 || accepted > 0 {
+	if count["right"]+count["cross"]+count["partial"] > 0 {
 		return 1
 	}
 	return 0
