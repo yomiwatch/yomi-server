@@ -14,9 +14,11 @@ import (
 	"time"
 
 	"github.com/yomiwatch/yomi-server/internal/opensubtitles"
+	"github.com/yomiwatch/yomi-server/internal/probe"
 	"github.com/yomiwatch/yomi-server/internal/subprovider"
 	"github.com/yomiwatch/yomi-server/internal/subs"
 	"github.com/yomiwatch/yomi-server/internal/subsettings"
+	"github.com/yomiwatch/yomi-server/internal/subsync"
 )
 
 func TestWorkListRules(t *testing.T) {
@@ -1807,5 +1809,264 @@ func TestUncheckedSidecarRecordsWhy(t *testing.T) {
 	}
 	if s, n := note(fOK); s != "in_sync" || n != "" {
 		t.Errorf("in sync: %s %q", s, n)
+	}
+}
+
+// --- audio sync (no reference track) ---
+
+// noteOf is a subtitle's status and check_note.
+func (e *env) noteOf(id int64) (status, note string) {
+	e.t.Helper()
+	if err := e.db.QueryRow(`SELECT status, check_note FROM subtitles WHERE id = ?`, id).Scan(&status, &note); err != nil {
+		e.t.Fatal(err)
+	}
+	return
+}
+
+func TestSidecarSyncedToAudio(t *testing.T) {
+	e := newEnv(t)
+	e.useSpeech()
+	_, f, p := e.movie("Dune", 1, probeNoRef, 1)
+	e.sidecar(f, filepath.Join(filepath.Dir(p), "Dune.nl.srt"), "nl", false, srt("SYNC", 30))
+	st := e.run()
+	s := one(t, e.subsOf(f), "sidecar")
+	if status, note := e.noteOf(s.ID); status != "in_sync" || note != "" {
+		t.Errorf("status %s note %q", status, note)
+	}
+	if !strings.Contains(s.Correction, `"method":"audio"`) {
+		t.Errorf("correction %s", s.Correction)
+	}
+	if st.Checked != 1 || e.speeches != 1 || e.extracts != 0 || e.syncer.calls != 0 {
+		t.Errorf("stats %+v speeches %d extracts %d syncs %d", st, e.speeches, e.extracts, e.syncer.calls)
+	}
+}
+
+// A download for a video without a reference is checked against the audio
+// in the run that fetched it: corrected in place.
+func TestDownloadCorrectedToAudio(t *testing.T) {
+	e := newEnv(t)
+	e.useSpeech()
+	_, f, _ := e.movie("Dune", 1, probeNoRef, 1)
+	e.client.byHash["h:Dune.mkv"] = []opensubtitles.Candidate{cand(12, "nl")}
+	e.client.files[12] = srt("SHIFT", 30)
+	e.run()
+	d := one(t, e.subsOf(f), "download")
+	b, _ := os.ReadFile(d.Path)
+	if d.Status != "in_sync" || d.CheckedMtime == 0 || !strings.Contains(d.Correction, `"method":"audio"`) ||
+		!strings.Contains(string(b), "00:00:02,000 --> 00:00:02,500") {
+		t.Errorf("download %+v file %q", d, b)
+	}
+	if d.Path != filepath.Join(e.media, "Dune.nl.srt") {
+		t.Errorf("stored at %s", d.Path)
+	}
+	if n := e.orphans(); n != 0 {
+		t.Errorf("%d orphans", n)
+	}
+	// Checked once.
+	calls := e.syncer.audioCalls
+	e.run()
+	if e.syncer.audioCalls != calls || len(e.client.downloaded()) != 1 {
+		t.Errorf("checked again (%d) or downloaded again %v", e.syncer.audioCalls-calls, e.client.downloaded())
+	}
+}
+
+// Audio never rules a subtitle out: an inconclusive download is kept
+// unchecked and its candidate is not rejected.
+func TestAudioInconclusiveKeepsTheDownload(t *testing.T) {
+	e := newEnv(t)
+	e.useSpeech()
+	_, f, _ := e.movie("Dune", 1, probeNoRef, 1)
+	e.client.byHash["h:Dune.mkv"] = []opensubtitles.Candidate{cand(12, "nl"), cand(13, "nl")}
+	e.client.files[12] = srt("WRONG", 30)
+	e.client.files[13] = srt("SYNC", 30)
+	st := e.run()
+	d := one(t, e.subsOf(f), "download")
+	if status, note := e.noteOf(d.ID); status != "unchecked" || note != reasonAudioInconclusive {
+		t.Errorf("status %s note %q", status, note)
+	}
+	if _, err := os.Stat(d.Path); err != nil || d.ProviderRef != "12" {
+		t.Errorf("download %+v: %v", d, err)
+	}
+	if j := e.job(f, "nl"); len(j.rejected) != 0 || j.result != "found" {
+		t.Errorf("job %+v", j)
+	}
+	if st.OutOfSync != 0 || !reflect.DeepEqual(e.client.downloaded(), []int64{12}) {
+		t.Errorf("stats %+v downloads %v", st, e.client.downloaded())
+	}
+}
+
+func TestAudioSyncOff(t *testing.T) {
+	e := newEnv(t)
+	e.useSpeech()
+	e.set(subsettings.KeyAudioSync, "off")
+	_, f, p := e.movie("Dune", 1, probeNoRef, 1)
+	e.sidecar(f, filepath.Join(filepath.Dir(p), "Dune.nl.srt"), "nl", false, srt("SYNC", 30))
+	_, f2, _ := e.movie("Arrival", 2, probeNoRef, 2)
+	e.client.byHash["h:Arrival.mkv"] = []opensubtitles.Candidate{cand(12, "nl")}
+	e.client.files[12] = srt("SHIFT", 30)
+	e.run()
+	s := one(t, e.subsOf(f), "sidecar")
+	if status, note := e.noteOf(s.ID); status != "unchecked" || note != "no_reference" {
+		t.Errorf("status %s note %q", status, note)
+	}
+	if d := one(t, e.subsOf(f2), "download"); d.Status != "unchecked" || d.CheckedMtime == 0 {
+		t.Errorf("download %+v", d)
+	}
+	if e.speeches != 0 || e.syncer.audioCalls != 0 {
+		t.Errorf("speeches %d, audio syncs %d", e.speeches, e.syncer.audioCalls)
+	}
+}
+
+func TestAudioFailureBacksOff(t *testing.T) {
+	e := newEnv(t)
+	e.useSpeech()
+	item, f, p := e.movie("Dune", 1, probeNoRef, 1)
+	e.sidecar(f, filepath.Join(filepath.Dir(p), "Dune.nl.srt"), "nl", false, srt("SYNC", 30))
+	e.speechErr = errors.New("ffmpeg failed")
+	e.run()
+	if e.speeches != 1 {
+		t.Fatalf("speeches %d", e.speeches)
+	}
+	if j := e.job(f, "nl"); j == nil || j.result != "audio_failed" || j.nextTry != e.now.Add(retryLater).Unix() {
+		t.Fatalf("job %+v", j)
+	}
+	if s := one(t, e.subsOf(f), "sidecar"); s.Status != "unchecked" || s.CheckedMtime != 0 {
+		t.Fatalf("sidecar %+v", s)
+	}
+	e.now = e.now.Add(12 * time.Hour)
+	e.run()
+	if e.speeches != 1 {
+		t.Error("tried again during the back-off")
+	}
+	// Asked for by the admin: the back-off does not apply.
+	e.speechErr = nil
+	if _, err := e.w.runAndRecord(e.ctx, []int64{item}); err != nil {
+		t.Fatal(err)
+	}
+	if s := one(t, e.subsOf(f), "sidecar"); s.Status != "in_sync" || e.speeches != 2 {
+		t.Errorf("scoped run: %+v, speeches %d", s, e.speeches)
+	}
+}
+
+// A failed audio check right after a download: the download is kept
+// unchecked and checked once the speech can be read.
+func TestAudioFailureAfterADownload(t *testing.T) {
+	e := newEnv(t)
+	e.useSpeech()
+	_, f, _ := e.movie("Dune", 1, probeNoRef, 1)
+	e.client.byHash["h:Dune.mkv"] = []opensubtitles.Candidate{cand(12, "nl")}
+	e.client.files[12] = srt("SYNC", 30)
+	e.speechErr = errors.New("ffmpeg failed")
+	e.run()
+	if d := one(t, e.subsOf(f), "download"); d.Status != "unchecked" || d.CheckedMtime != 0 {
+		t.Fatalf("stored %+v", d)
+	}
+	if j := e.job(f, "nl"); j.result != "audio_failed" || j.nextTry != e.now.Add(retryLater).Unix() {
+		t.Fatalf("job %+v", j)
+	}
+	e.speechErr = nil
+	e.now = e.now.Add(25 * time.Hour)
+	e.run()
+	if d := one(t, e.subsOf(f), "download"); d.Status != "in_sync" || d.CheckedMtime == 0 {
+		t.Errorf("after the back-off %+v", d)
+	}
+	if n := len(e.client.downloaded()); n != 1 {
+		t.Errorf("downloaded %d times", n)
+	}
+}
+
+func TestSpeechExtractedOncePerRun(t *testing.T) {
+	e := newEnv(t)
+	e.useSpeech()
+	e.set("subtitle_languages", "nl,en")
+	_, f, p := e.movie("Dune", 1, probeNoRef, 1)
+	if err := subs.NewStore(e.db).SyncSidecars(e.ctx, f, nil); err != nil {
+		t.Fatal(err)
+	}
+	nl, en := filepath.Join(filepath.Dir(p), "Dune.nl.srt"), filepath.Join(filepath.Dir(p), "Dune.en.srt")
+	for _, x := range []string{nl, en} {
+		if err := os.WriteFile(x, srt("SYNC", 30), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := subs.NewStore(e.db).SyncSidecars(e.ctx, f, []subs.Sidecar{{Path: nl, Language: "nl"}, {Path: en, Language: "en"}}); err != nil {
+		t.Fatal(err)
+	}
+	e.run()
+	if e.speeches != 1 || e.syncer.audioCalls != 2 {
+		t.Errorf("speeches %d, audio syncs %d", e.speeches, e.syncer.audioCalls)
+	}
+}
+
+// A subtitle left unchecked for want of a reference before audio sync (or
+// while it was off) is checked against the audio once it is on.
+func TestOldNoReferenceRowCheckedAgainstAudio(t *testing.T) {
+	e := newEnv(t)
+	_, f, p := e.movie("Dune", 1, probeNoRef, 1)
+	e.sidecar(f, filepath.Join(filepath.Dir(p), "Dune.nl.srt"), "nl", false, srt("SYNC", 30))
+	e.run() // no speech detection: as before audio sync
+	s := one(t, e.subsOf(f), "sidecar")
+	if status, note := e.noteOf(s.ID); status != "unchecked" || note != "no_reference" || s.CheckedMtime == 0 {
+		t.Fatalf("before: %s %q %+v", status, note, s)
+	}
+	e.useSpeech()
+	e.run()
+	s = one(t, e.subsOf(f), "sidecar")
+	if status, note := e.noteOf(s.ID); status != "in_sync" || note != "" || !strings.Contains(s.Correction, `"method":"audio"`) {
+		t.Errorf("after: %s %q %+v", status, note, s)
+	}
+}
+
+func TestAudioOffThenOn(t *testing.T) {
+	e := newEnv(t)
+	e.useSpeech()
+	e.set(subsettings.KeyAudioSync, "off")
+	_, f, p := e.movie("Dune", 1, probeNoRef, 1)
+	e.sidecar(f, filepath.Join(filepath.Dir(p), "Dune.nl.srt"), "nl", false, srt("SHIFT", 30))
+	e.run()
+	s := one(t, e.subsOf(f), "sidecar")
+	if status, note := e.noteOf(s.ID); status != "unchecked" || note != "no_reference" || e.speeches != 0 {
+		t.Fatalf("off: %s %q speeches %d", status, note, e.speeches)
+	}
+	e.exec(`DELETE FROM settings WHERE key = ?`, subsettings.KeyAudioSync)
+	e.run()
+	s = one(t, e.subsOf(f), "sidecar")
+	c := one(t, e.subsOf(f), "corrected")
+	if s.Status != "corrected" || e.speeches != 1 || !strings.Contains(c.Correction, `"method":"audio"`) {
+		t.Errorf("on: sidecar %+v copy %+v speeches %d", s, c, e.speeches)
+	}
+}
+
+// Too little speech (or no audio) is its own note, not checked again.
+func TestNoSpeechNotRetried(t *testing.T) {
+	e := newEnv(t)
+	calls := 0
+	e.w.cfg.Speech = func(ctx context.Context, fileID int64, path string, info probe.Info) ([]subsync.Interval, error) {
+		calls++
+		return nil, nil // no audio
+	}
+	_, f, p := e.movie("Dune", 1, probeNoRef, 1)
+	e.sidecar(f, filepath.Join(filepath.Dir(p), "Dune.nl.srt"), "nl", false, srt("SYNC", 30))
+	e.run()
+	s := one(t, e.subsOf(f), "sidecar")
+	if status, note := e.noteOf(s.ID); status != "unchecked" || note != "no_speech" {
+		t.Fatalf("%s %q", status, note)
+	}
+	e.run()
+	if calls != 1 || e.syncer.audioCalls != 0 {
+		t.Errorf("speech %d, audio syncs %d", calls, e.syncer.audioCalls)
+	}
+}
+
+// A subtitle without readable lines is not worth detecting speech for.
+func TestUnreadableSubtitleSkipsSpeech(t *testing.T) {
+	e := newEnv(t)
+	e.useSpeech()
+	_, f, p := e.movie("Dune", 1, probeNoRef, 1)
+	e.sidecar(f, filepath.Join(filepath.Dir(p), "Dune.nl.srt"), "nl", false, []byte("not a subtitle\n"))
+	e.run()
+	s := one(t, e.subsOf(f), "sidecar")
+	if status, note := e.noteOf(s.ID); status != "unchecked" || note != reasonSubtitleSparse || e.speeches != 0 {
+		t.Errorf("%s %q speeches %d", status, note, e.speeches)
 	}
 }

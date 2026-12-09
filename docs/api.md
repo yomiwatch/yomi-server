@@ -593,6 +593,7 @@ Base path `/admin/api/v1`.
       `not_writable` (the media folder cannot be written) or `name_taken` (a file next to the
       video has the name), `""` otherwise; `checkNote` says why a check left it `unchecked`:
       `no_reference` (no embedded, non-forced text subtitle to compare with),
+      `no_speech` (no embedded subtitle, and the audio has too little speech to compare with),
       `reference_sparse` or `subtitle_sparse` (too few lines) or `error`, `""` when not checked
       yet or decided; `audio_inconclusive`: the audio gave no clear match.
     - `subtitleJobs: [{language, lastResult, nextTry}]`: the last search per language.

@@ -25,7 +25,10 @@ type Subtitle struct {
 	Correction    string // JSON: ratio, offsets, segments
 	Score         *float64
 	CheckedMtime  int64 // mtime of the file when it was checked; 0 = never
-	CreatedAt     int64
+	// CheckNote: why a check left it unchecked (no_reference, no_speech,
+	// …); "" when not checked yet or decided.
+	CheckNote string
+	CreatedAt int64
 }
 
 // Store reads and writes subtitle records.
@@ -33,7 +36,7 @@ type Store struct{ db *sql.DB }
 
 func NewStore(db *sql.DB) *Store { return &Store{db: db} }
 
-const cols = `id, file_id, kind, path, language, forced, written_by_yomi, origin_id, provider, provider_ref, status, correction, score, checked_mtime, created_at`
+const cols = `id, file_id, kind, path, language, forced, written_by_yomi, origin_id, provider, provider_ref, status, correction, score, checked_mtime, created_at, check_note`
 
 // SyncSidecars makes the sidecar rows of a file match found: new ones are
 // inserted, rows of sidecars that are gone are deleted, and a sidecar whose
@@ -182,7 +185,7 @@ func (s *Store) ForFiles(ctx context.Context, ids []int64) (map[int64][]Subtitle
 			var forced, byYomi int
 			var origin sql.NullInt64
 			var score sql.NullFloat64
-			if err := rows.Scan(&x.ID, &x.FileID, &x.Kind, &x.Path, &x.Language, &forced, &byYomi, &origin, &x.Provider, &x.ProviderRef, &x.Status, &x.Correction, &score, &x.CheckedMtime, &x.CreatedAt); err != nil {
+			if err := rows.Scan(&x.ID, &x.FileID, &x.Kind, &x.Path, &x.Language, &forced, &byYomi, &origin, &x.Provider, &x.ProviderRef, &x.Status, &x.Correction, &score, &x.CheckedMtime, &x.CreatedAt, &x.CheckNote); err != nil {
 				rows.Close()
 				return nil, err
 			}

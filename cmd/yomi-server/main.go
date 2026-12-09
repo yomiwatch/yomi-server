@@ -34,6 +34,7 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/play"
 	"github.com/yomiwatch/yomi-server/internal/probe"
 	"github.com/yomiwatch/yomi-server/internal/scan"
+	"github.com/yomiwatch/yomi-server/internal/speech"
 	"github.com/yomiwatch/yomi-server/internal/subprovider"
 	"github.com/yomiwatch/yomi-server/internal/subs"
 	"github.com/yomiwatch/yomi-server/internal/subworker"
@@ -279,6 +280,12 @@ func run(cfg config.Config, log *slog.Logger) error {
 		Extract: func(ctx context.Context, fileID int64, path string, index int) ([]byte, error) {
 			return api.SubtitleVTT(ctx, fileID, path, index)
 		},
+		// Subtitles of a video without a reference subtitle are checked
+		// against its speech, cached in the worker's folder of the file
+		// (Worker.subtitleDir; the worker does not exist yet here).
+		Speech: speech.Source{FFmpeg: cfg.FFmpeg, CacheDir: func(id int64) string {
+			return filepath.Join(cfg.ConfigDir, "subtitles", strconv.FormatInt(id, 10))
+		}}.Speech,
 		Providers:        providers,
 		MetadataLanguage: func(context.Context) string { return api.MetadataLanguage() },
 		Events:           eventLog, Logger: log,

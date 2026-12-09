@@ -951,6 +951,7 @@
   "sub.status.out_of_sync": "loopt niet synchroon",
   "sub.and": "en",
   "sub.note.no_reference": "geen ingebouwde tekstondertitel om mee te vergelijken",
+  "sub.note.no_speech": "het geluid heeft te weinig spraak om mee te vergelijken",
   "sub.note.reference_sparse": "de ingebouwde ondertitel heeft te weinig regels om mee te vergelijken",
   "sub.note.subtitle_sparse": "te weinig regels om te vergelijken",
   "sub.note.error": "de controle is mislukt",
