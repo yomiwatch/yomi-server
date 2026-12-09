@@ -112,6 +112,24 @@ describe("Subtitles: languages and times", () => {
     expect(srv.calls).not.toContain("PUT /subtitles/providers");
   });
 
+  it("shows the audio check switch on by default and saves it off", async () => {
+    start();
+    await loaded();
+    const sw = screen.getByRole("switch", { name: "Check against the audio" });
+    expect(sw.getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByText("For videos without a built-in subtitle. Reads the audio once per video; turn off on slow hardware.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    fireEvent.click(sw);
+    fireEvent.click(button("Save"));
+    await waitFor(() => expect(srv.bodies["PUT /settings"]).toEqual({ subtitleAudioSync: false }));
+  });
+
+  it("shows the audio check off as saved", async () => {
+    start({ subtitleAudioSync: false });
+    await loaded();
+    expect(screen.getByRole("switch", { name: "Check against the audio" }).getAttribute("aria-checked")).toBe("false");
+  });
+
   it("removes a language", async () => {
     start({ subtitleLanguages: ["nl", "en"] });
     await loaded();

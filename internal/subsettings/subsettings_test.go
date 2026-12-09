@@ -58,3 +58,17 @@ func TestParse(t *testing.T) {
 		t.Fatal("24:00")
 	}
 }
+
+func TestAudioSync(t *testing.T) {
+	for v, want := range map[string]bool{"": true, "on": true, "off": false} {
+		get := func(k string) (string, bool) {
+			if k == KeyAudioSync && v != "" {
+				return v, true
+			}
+			return "", false
+		}
+		if got := AudioSync(get); got != want {
+			t.Errorf("%q: %v, want %v", v, got, want)
+		}
+	}
+}

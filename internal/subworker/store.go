@@ -25,12 +25,17 @@ type record struct {
 	score       *float64
 	checked     int64
 	reason      string // download in the data folder: name_taken | not_writable
+	note        string // unchecked: why (check_note, e.g. no_reference)
 }
 
-// subtitleDir is Yomi's folder for the subtitles of one file.
-func (w *Worker) subtitleDir(fileID int64) string {
-	return filepath.Join(w.cfg.ConfigDir, "subtitles", strconv.FormatInt(fileID, 10))
+// SubtitleDir is Yomi's folder for the subtitles (and the speech cache) of
+// one file, under the config folder.
+func SubtitleDir(configDir string, fileID int64) string {
+	return filepath.Join(configDir, "subtitles", strconv.FormatInt(fileID, 10))
 }
+
+// subtitleDir is SubtitleDir of this worker's config folder.
+func (w *Worker) subtitleDir(fileID int64) string { return SubtitleDir(w.cfg.ConfigDir, fileID) }
 
 func nullInt(v int64) any {
 	if v == 0 {
@@ -56,10 +61,10 @@ func ours(path, fp string) bool { return fp != "" && fingerprint(path) == fp }
 // insertTx adds the row of a file Yomi wrote; fp is its fingerprint.
 func (w *Worker) insertTx(ctx context.Context, tx *sql.Tx, r record, fp string) (int64, error) {
 	res, err := tx.ExecContext(ctx, `INSERT INTO subtitles(file_id, kind, path, language, forced, written_by_yomi,
-		origin_id, provider, provider_ref, status, correction, score, checked_mtime, created_at, fingerprint, stored_reason)
-		VALUES(?, ?, ?, ?, 0, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		origin_id, provider, provider_ref, status, correction, score, checked_mtime, created_at, fingerprint, stored_reason, check_note)
+		VALUES(?, ?, ?, ?, 0, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.fileID, r.kind, r.path, r.language, nullInt(r.originID), r.provider, r.providerRef, r.status, r.correction,
-		r.score, r.checked, w.now().Unix(), fp, r.reason)
+		r.score, r.checked, w.now().Unix(), fp, r.reason, r.note)
 	if err != nil {
 		return 0, err
 	}

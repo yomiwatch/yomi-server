@@ -587,18 +587,20 @@ Base path `/admin/api/v1`.
       is `sidecar` (found next to the video), `download` or `corrected` (a corrected copy of a
       sidecar); `status` is `unchecked`, `in_sync`, `corrected` (a sidecar replaced by its
       corrected copy), `rejected` or `out_of_sync`; `correction` is `{ratio, offsetMs, segments:
-      [{fromMs, offsetMs}], dropped, score, worstWindow}` or `null`; `score` is the sync score
+      [{fromMs, offsetMs}], dropped, score, worstWindow, method}` (`method` is `"audio"` when synced to the audio, absent when synced to an embedded subtitle) or `null`; `score` is the sync score
       (`null` when not checked); `location` is `media` (next to the video) or `data` (in the
       server's data folder); `locationReason` says why a download is in the data folder:
       `not_writable` (the media folder cannot be written) or `name_taken` (a file next to the
       video has the name), `""` otherwise; `checkNote` says why a check left it `unchecked`:
       `no_reference` (no embedded, non-forced text subtitle to compare with),
-      `reference_sparse` or `subtitle_sparse` (too few lines) or `error`, `""` when not checked
+      `no_speech` (no embedded subtitle, and the audio has too little speech to compare with),
+      `audio_inconclusive` (no embedded subtitle, and the audio gave no clear match),
+      `reference_sparse` or `subtitle_sparse` (too few lines) or `error`; `""` when not checked
       yet or decided.
     - `subtitleJobs: [{language, lastResult, nextTry}]`: the last search per language.
       `lastResult` is `found`, `not_found` (no provider had anything), `no_match` (nothing that
       fits this video), `waiting_for_quota`, `waiting_for_login` (a provider refused the login or has none),
-      `waiting_for_provider` (a provider could not be reached or its search failed), `reference_failed` (the embedded track to check
+      `waiting_for_provider` (a provider could not be reached or its search failed), `audio_failed` (the audio could not be read; tried again in a day), `reference_failed` (the embedded track to check
       against could not be read; tried again in a day), `write_failed` (the file could not be
       saved; tried again in a day) or `rejected`. `nextTry` is Unix seconds, `0` = none planned.
   - **Subtitle limits:** a run downloads at most 3 candidates per file and language (so a title
@@ -660,6 +662,7 @@ Fields marked **ro** can only be read; leave a field out of `PUT` to keep its va
 | `updateCheck` | `false` = never contact the update server (default `true`) |
 | `announceLan` | `false` = do not announce on the local network (Bonjour, for the iPhone app; default `true`) |
 | `subtitleLanguages` | up to 6 ISO 639-1 codes like `["nl", "en"]`, lower-cased and without duplicates. Default: the language of `metadataLanguage` (`nl-NL` gives `nl`); `[]` = none |
+| `subtitleAudioSync` | `false` = never check subtitles against the audio (default `true`); only videos without an embedded text subtitle are checked that way, which reads the audio once per video |
 | `subtitleTimes` | 1–6 times of day `HH:MM` (24 hours, server local time) at which subtitles are searched, sorted; default `["03:00", "15:00"]` |
 
 #### Internet

@@ -17,8 +17,10 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/db"
 	"github.com/yomiwatch/yomi-server/internal/events"
 	"github.com/yomiwatch/yomi-server/internal/opensubtitles"
+	"github.com/yomiwatch/yomi-server/internal/probe"
 	"github.com/yomiwatch/yomi-server/internal/subprovider"
 	"github.com/yomiwatch/yomi-server/internal/subs"
+	"github.com/yomiwatch/yomi-server/internal/subsync"
 )
 
 // Probe outputs: with an English text track (the reference), without
@@ -64,6 +66,8 @@ type fakeSyncer struct {
 	onSync   func()                          // once, before judging
 	override func(sub []cue) (outcome, bool) // a verdict instead of the mark's
 	texts    []string                        // the first cue of each subtitle judged
+	// audioCalls counts syncAudio calls.
+	audioCalls int
 }
 
 func (f *fakeSyncer) sync(ref, sub []cue) outcome {
@@ -101,6 +105,32 @@ func (f *fakeSyncer) sync(ref, sub []cue) outcome {
 		return outcome{kind: unchecked, reason: reasonSubtitleSparse}
 	}
 	return outcome{kind: noMatch, score: 0.1}
+}
+
+// syncAudio judges a subtitle by its mark like sync, the audio way: SYNC
+// in sync, SHIFT corrected (+1 s), SPARSE unchecked; anything else is
+// inconclusive (audio never rules a subtitle out).
+func (f *fakeSyncer) syncAudio(speech []subsync.Interval, sub []cue) outcome {
+	f.mu.Lock()
+	f.audioCalls++
+	f.mu.Unlock()
+	mark := ""
+	if len(sub) > 0 {
+		mark, _, _ = strings.Cut(sub[0].Text, " ")
+	}
+	switch mark {
+	case "SYNC":
+		return outcome{kind: inSync, score: 0.6, correction: `{"method":"audio","ratio":1,"offsetMs":0}`}
+	case "SHIFT":
+		out := make([]cue, len(sub))
+		for i, c := range sub {
+			out[i] = cue{Start: c.Start + time.Second, End: c.End + time.Second, Text: c.Text}
+		}
+		return outcome{kind: corrected, cues: out, score: 0.5, correction: `{"method":"audio","ratio":1,"offsetMs":1000}`}
+	case "SPARSE":
+		return outcome{kind: unchecked, reason: reasonSubtitleSparse}
+	}
+	return outcome{kind: unchecked, reason: reasonAudioInconclusive}
 }
 
 type search struct {
@@ -312,8 +342,11 @@ type env struct {
 	now      time.Time
 	extracts int
 	extErr   error
-	events   *events.Log
-	lib      int64
+	// speeches counts Speech calls (useSpeech); speechErr fails them.
+	speeches  int
+	speechErr error
+	events    *events.Log
+	lib       int64
 }
 
 func newEnv(t *testing.T) *env {
@@ -350,6 +383,18 @@ func newEnv(t *testing.T) *env {
 	})
 	e.w.sync = e.syncer
 	return e
+}
+
+// useSpeech gives the worker speech detection (off in newEnv: without it
+// a video without a reference stays unchecked, as before audio sync).
+func (e *env) useSpeech() {
+	e.w.cfg.Speech = func(ctx context.Context, fileID int64, path string, info probe.Info) ([]subsync.Interval, error) {
+		e.speeches++
+		if e.speechErr != nil {
+			return nil, e.speechErr
+		}
+		return []subsync.Interval{{Start: time.Second, End: 600 * time.Second}}, nil
+	}
 }
 
 func (e *env) set(k, v string) {

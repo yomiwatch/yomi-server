@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { SubtitleFile, TitleFile } from "./api/types";
 import { setLang } from "./i18n";
-import { correctionText, fileHasGood, ratioText, statusText, subtitleRows, uncheckedWhy } from "./subtitleFormat";
+import { jobText, correctionText, fileHasGood, ratioText, statusText, subtitleRows, uncheckedWhy } from "./subtitleFormat";
 
 afterEach(() => setLang("en"));
 
@@ -14,6 +14,21 @@ function file(over: Partial<TitleFile> = {}): TitleFile {
 }
 
 describe("subtitle texts", () => {
+  it("labels a subtitle synced to the audio", () => {
+    expect(statusText(sub({ correction: { method: "audio", offsetMs: 1200 } }))).toBe("synced to audio, +1.2 s");
+    expect(statusText(sub({ correction: { method: "audio", offsetMs: 10 } }))).toBe("synced to audio");
+    expect(statusText(sub({ correction: { offsetMs: 1200 } }))).toBe("synced, +1.2 s");
+    setLang("nl");
+    expect(statusText(sub({ correction: { method: "audio", offsetMs: 1200 } }))).toBe("gesynchroniseerd op geluid, +1,2 s");
+  });
+
+  it("says why the audio left a subtitle unchecked", () => {
+    expect(uncheckedWhy(sub({ status: "unchecked", checkNote: "audio_inconclusive" }), ["nl"])).toBe("the audio gave no clear match");
+    expect(jobText("audio_failed")).toBe("the audio could not be read");
+    setLang("nl");
+    expect(jobText("audio_failed")).toBe("het geluid kon niet gelezen worden");
+  });
+
   it("names known frame rate changes", () => {
     expect(ratioText(25 / 23.976)).toBe("25→23.976");
     expect(ratioText(23.976 / 25)).toBe("23.976→25");

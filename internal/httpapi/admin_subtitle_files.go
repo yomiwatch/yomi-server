@@ -41,7 +41,8 @@ type adminSubtitleJSON struct {
 	// not_writable; "" otherwise (or not known).
 	LocationReason string `json:"locationReason"`
 	// CheckNote: why an unchecked subtitle stays unchecked after a check:
-	// no_reference | reference_sparse | subtitle_sparse | error; "" when
+	// no_reference | no_speech | reference_sparse | subtitle_sparse |
+	// audio_inconclusive | error; "" when
 	// not checked yet (or decided).
 	CheckNote string `json:"checkNote"`
 }

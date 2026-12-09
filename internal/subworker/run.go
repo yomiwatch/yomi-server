@@ -9,6 +9,7 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/subprovider"
 	"github.com/yomiwatch/yomi-server/internal/subs"
 	"github.com/yomiwatch/yomi-server/internal/subsettings"
+	"github.com/yomiwatch/yomi-server/internal/subsync"
 )
 
 const (
@@ -62,18 +63,31 @@ type refResult struct {
 	err  error
 }
 
+type speechResult struct {
+	speech []subsync.Interval
+	err    error
+}
+
 // runState is what one run keeps.
 type runState struct {
 	w      *Worker
 	active []subsettings.ProviderState // in order
 	// out are the providers skipped for the rest of the run: id to reason.
-	out         map[string]string
-	refs        map[int64]refResult
-	hashes      map[int64]string
-	stats       Stats
-	jobs        map[jobKey]*job
-	scoped      bool // asked for by the admin: back-offs do not apply
-	refFailures map[int64]bool
+	out  map[string]string
+	refs map[int64]refResult
+	// audio: subtitles without a reference are checked against the audio
+	// (Config.Speech is set and the setting is on).
+	audio    bool
+	speeches map[int64]speechResult
+	// recheck are the files with a download stored unchecked for the
+	// audio check, done right after the fetch.
+	recheck       map[int64]bool
+	audioFailures map[int64]bool
+	hashes        map[int64]string
+	stats         Stats
+	jobs          map[jobKey]*job
+	scoped        bool // asked for by the admin: back-offs do not apply
+	refFailures   map[int64]bool
 }
 
 // skip leaves a provider out for the rest of the run (logged once).
@@ -142,7 +156,8 @@ func (w *Worker) run(ctx context.Context, scope []int64) (Stats, error) {
 	if err := w.cleanup(ctx); err != nil {
 		w.log.Warn("subtitle cleanup failed", "err", err)
 	}
-	r := &runState{w: w, active: active, out: map[string]string{}, refs: map[int64]refResult{}, hashes: map[int64]string{}}
+	r := &runState{w: w, active: active, out: map[string]string{}, refs: map[int64]refResult{}, hashes: map[int64]string{},
+		audio: w.cfg.Speech != nil && subsettings.AudioSync(get), speeches: map[int64]speechResult{}, recheck: map[int64]bool{}}
 	if len(langs) == 0 {
 		return r.stats, nil
 	}
@@ -216,6 +231,19 @@ func (w *Worker) run(ctx context.Context, scope []int64) (Stats, error) {
 				return r.stats, nil
 			}
 			err := w.fetch(ctx, r, t, lang, j)
+			if r.recheck[t.file.ID] && ctx.Err() == nil {
+				// A download for the audio check: checked now.
+				delete(r.recheck, t.file.ID)
+				var lerr error
+				if t.subs, lerr = w.store.ForFile(ctx, t.file.ID); lerr != nil {
+					return r.stats, lerr
+				}
+				if w.checkSubs(ctx, r, t, langs) {
+					if t.subs, lerr = w.store.ForFile(ctx, t.file.ID); lerr != nil {
+						return r.stats, lerr
+					}
+				}
+			}
 			var stop errStop
 			if errors.As(err, &stop) {
 				if ctx.Err() != nil { // shutting down: not a reason to report
@@ -265,6 +293,21 @@ func (r *runState) logReferenceFailures() {
 	if len(r.refFailures) > 1 {
 		r.w.log.Warn("subtitle references could not be extracted", "files", len(r.refFailures))
 	}
+	if len(r.audioFailures) > 1 {
+		r.w.log.Warn("speech could not be detected for the subtitle check", "files", len(r.audioFailures))
+	}
+}
+
+// audioFailed notes a file whose speech could not be detected; the first
+// is logged, the rest are counted (logReferenceFailures).
+func (r *runState) audioFailed(fileID int64, err error) {
+	if r.audioFailures == nil {
+		r.audioFailures = map[int64]bool{}
+	}
+	if len(r.audioFailures) == 0 {
+		r.w.log.Warn("speech could not be detected for the subtitle check; tried again in a day", "file", fileID, "err", err)
+	}
+	r.audioFailures[fileID] = true
 }
 
 // query is what to search for lang in t's file; the file hash is computed
@@ -479,6 +522,17 @@ providers:
 					}
 				}
 				rec.checked = w.now().Unix() // judged now (or nothing to judge against)
+				if ref == nil && !r.audio {
+					// Nothing to judge against: checked against the audio
+					// once that is switched on.
+					rec.note = reasonNoReference
+				}
+				if ref == nil && r.audio {
+					// Against the audio after storing (checked_mtime 0): never
+					// ruled out, so the first one is kept.
+					rec.checked = 0
+					r.recheck[t.file.ID] = true
+				}
 				if ref != nil {
 					o := w.sync.sync(ref, cues)
 					switch {

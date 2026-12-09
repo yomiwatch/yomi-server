@@ -4,13 +4,14 @@
 // and times go with PUT /settings, the providers' order and switches with
 // PUT /subtitles/providers. A provider's own fields are saved in its Set up
 // dialog.
-import { createSignal, For, onMount, Show } from "solid-js";
+import { createSignal, createUniqueId, For, onMount, Show } from "solid-js";
 import { api, ApiError, toApiError } from "../../api/client";
 import type { SubtitleProvider, SubtitleStatus } from "../../api/types";
 import Button from "../../components/Button";
 import ErrorText from "../../components/ErrorText";
 import ProviderDialog from "../../components/ProviderDialog";
 import ProviderList from "../../components/ProviderList";
+import Switch from "../../components/Switch";
 import { errorText, lang, t } from "../../i18n";
 import { createSettingsForm } from "../../settingsForm";
 import SettingsPage, { createPageFocus, createSaveErrors } from "./SettingsPage";
@@ -36,6 +37,7 @@ export const validTime = (v: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
 interface SubtitleChanges {
   subtitleLanguages?: string[];
   subtitleTimes?: string[];
+  subtitleAudioSync?: boolean;
 }
 
 // Errors of Save shown at their field; the rest in the save bar.
@@ -47,6 +49,8 @@ const fieldOf: Record<string, string> = {
 export default function Subtitles() {
   const [languages, setLanguages] = createSignal<string[]>([]);
   const [times, setTimes] = createSignal<string[]>([]);
+  const [audioSync, setAudioSync] = createSignal(true);
+  const audioSyncId = createUniqueId();
   const [newTime, setNewTime] = createSignal("");
   const [timeInvalid, setTimeInvalid] = createSignal(false);
   // The providers as saved, and the page's input: their order and switches.
@@ -86,12 +90,14 @@ export default function Subtitles() {
     fill(s) {
       setLanguages(s.subtitleLanguages ?? []);
       setTimes(s.subtitleTimes ?? []);
+      setAudioSync(s.subtitleAudioSync !== false);
       setTimeInvalid(false);
     },
     changes(s) {
       const c: SubtitleChanges = {};
       if (languages().join() !== (s.subtitleLanguages ?? []).join()) c.subtitleLanguages = languages();
       if (times().join() !== (s.subtitleTimes ?? []).join()) c.subtitleTimes = times();
+      if (audioSync() !== (s.subtitleAudioSync !== false)) c.subtitleAudioSync = audioSync();
       return c;
     },
     onError: () => {
@@ -317,6 +323,22 @@ export default function Subtitles() {
                 </p>
               )}
             </Show>
+          </section>
+
+          <section class="card" aria-label={t("settings.subtitleAudioSync")}>
+            <div class="settings-row">
+              <Switch
+                id={audioSyncId}
+                labelledBy={`${audioSyncId}-text`}
+                describedBy={`${audioSyncId}-hint`}
+                checked={audioSync()}
+                onChange={setAudioSync}
+              />
+              <span id={`${audioSyncId}-text`}>{t("settings.subtitleAudioSync")}</span>
+            </div>
+            <p class="settings-note" id={`${audioSyncId}-hint`}>
+              {t("settings.subtitleAudioSyncHint")}
+            </p>
           </section>
         </>
       )}

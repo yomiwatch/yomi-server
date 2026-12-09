@@ -4,8 +4,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/yomiwatch/yomi-server/internal/subsync"
 )
 
 // genCues makes n cues with irregular durations and gaps, the way speech
@@ -88,6 +91,73 @@ func TestSniffFormat(t *testing.T) {
 	} {
 		if got := sniffFormat([]byte(in)); got != want {
 			t.Errorf("%q: %s, want %s", in, got, want)
+		}
+	}
+}
+
+// speechOf is the speech of cues: their intervals.
+func speechOf(cs []cue) []subsync.Interval {
+	out := make([]subsync.Interval, len(cs))
+	for i, c := range cs {
+		out[i] = subsync.Interval{Start: c.Start, End: c.End}
+	}
+	return out
+}
+
+func TestAlignSyncerAudioOutcomes(t *testing.T) {
+	s := newAlignSyncer()
+	ref := genCues(1, 300, "Line")
+	speech := speechOf(ref)
+
+	o := s.syncAudio(speech, shift(ref, 0))
+	if o.kind != inSync || !strings.Contains(o.correction, `"method":"audio"`) {
+		t.Errorf("same timing: %v %s", o.kind, o.correction)
+	}
+	o = s.syncAudio(speech, shift(ref, -3*time.Second))
+	if o.kind != corrected || len(o.cues) == 0 || !strings.Contains(o.correction, `"method":"audio"`) {
+		t.Errorf("shifted: %v %s", o.kind, o.correction)
+	}
+	// Never no match: another film is inconclusive.
+	if o := s.syncAudio(speech, genCues(99, 300, "Other")); o.kind != unchecked || o.reason != reasonAudioInconclusive {
+		t.Errorf("another film: %+v", o)
+	}
+	if o := s.syncAudio(speech[:5], shift(ref, 0)); o.kind != unchecked || o.reason != "no_speech" {
+		t.Errorf("little speech: %+v", o)
+	}
+	if o := s.syncAudio(speech, shift(ref[:100], 0)); o.kind != unchecked || o.reason != reasonSubtitleSparse {
+		t.Errorf("sparse subtitle: %+v", o)
+	}
+	// The reference path's correction has no method.
+	if o := s.sync(ref, shift(ref, 0)); strings.Contains(o.correction, "method") {
+		t.Errorf("reference correction %s", o.correction)
+	}
+}
+
+// A result treated as in sync (file left as is) stores no offset: the
+// admin would otherwise show a shift for a file that was not changed.
+func TestIdentityStoresZeroOffset(t *testing.T) {
+	s := newAlignSyncer()
+	ref := genCues(1, 300, "Line")
+	type corr struct {
+		OffsetMs int64 `json:"offsetMs"`
+		Segments []struct {
+			FromMs, OffsetMs int64
+		} `json:"segments"`
+	}
+	for name, o := range map[string]outcome{
+		"audio":     s.syncAudio(speechOf(ref), shift(ref, -240*time.Millisecond)),
+		"reference": s.sync(ref, shift(ref, -80*time.Millisecond)),
+	} {
+		if o.kind != inSync {
+			t.Errorf("%s: kind %v", name, o.kind)
+			continue
+		}
+		var c corr
+		if err := json.Unmarshal([]byte(o.correction), &c); err != nil {
+			t.Fatal(err)
+		}
+		if c.OffsetMs != 0 || len(c.Segments) != 1 || c.Segments[0].OffsetMs != 0 {
+			t.Errorf("%s: correction %s", name, o.correction)
 		}
 	}
 }

@@ -5,6 +5,10 @@ under [Unreleased]; a release moves them under its version (`docs/releasing.md`)
 
 ## [Unreleased]
 
+### New Features
+
+- **Subtitles synced to the audio.** For videos without a built-in subtitle, Yomi now checks and corrects subtitles against the audio, and the admin title page labels them "synced to audio" or says "the audio gave no clear match"; switch it off under Admin → Settings → Subtitles → Check against the audio. **Upgrading:** the first subtitle runs after updating read the audio of each video without a built-in subtitle once, which can take a while on a NAS; switch it off under Admin → Settings → Subtitles.
+
 ### Changes & Improvements
 
 - **Why a subtitle is not checked.** On the admin title page a subtitle that stays Not checked now says why, for example "no embedded text subtitle to compare it with" (common for releases with only a forced subtitle), "no language in the file name (e.g. .nl.srt)" or "not one of your subtitle languages". After updating, subtitles that are not checked are checked once more to find out.
