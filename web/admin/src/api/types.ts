@@ -340,6 +340,8 @@ export interface Settings {
   subtitleLanguages?: string[];
   /** Times of day ("03:00") the server searches for subtitles. */
   subtitleTimes?: string[];
+  /** Check subtitles of videos without a built-in subtitle against the audio; absent means on. */
+  subtitleAudioSync?: boolean;
 }
 
 /** A field of a subtitle provider's settings (GET /subtitles/providers). */
@@ -672,7 +674,7 @@ export interface SubtitleFile {
   /** Why a download is in the data folder, as the server recorded it; "" when not known. */
   locationReason?: "name_taken" | "not_writable" | "";
   /** Why a check left it unchecked: no embedded text subtitle to compare with, too few lines, an error; "" when not checked yet (or decided). */
-  checkNote?: "no_reference" | "reference_sparse" | "subtitle_sparse" | "error" | "";
+  checkNote?: "no_reference" | "reference_sparse" | "subtitle_sparse" | "error" | "audio_inconclusive" | "";
 }
 
 export interface SubtitleCorrection {
@@ -680,6 +682,8 @@ export interface SubtitleCorrection {
   offsetMs?: number;
   segments?: { fromMs: number; offsetMs: number }[];
   dropped?: number;
+  /** "audio": synced against the audio; absent: against an embedded subtitle. */
+  method?: "audio";
 }
 
 /** The outcome of the last search for a file and language. */

@@ -493,3 +493,29 @@ func TestTestProviderWithoutServiceIsOff(t *testing.T) {
 	wantStatus(t, w, 409)
 	wantError(t, w, "subtitles_off")
 }
+
+func TestSubtitleAudioSyncSetting(t *testing.T) {
+	e := newEnv(t)
+	get := func() bool {
+		return decodeBody[settingsJSON](t, e.adminDo("GET", "/settings", nil)).SubtitleAudioSync
+	}
+	if !get() {
+		t.Fatal("absent must be on")
+	}
+	wantStatus(t, e.adminDo("PUT", "/settings", map[string]any{"subtitleAudioSync": false}), 200)
+	if get() {
+		t.Fatal("after false: still on")
+	}
+	var v string
+	if err := e.db.QueryRow(`SELECT value FROM settings WHERE key = 'subtitle_audio_sync'`).Scan(&v); err != nil || v != "off" {
+		t.Fatalf("stored = %q, %v", v, err)
+	}
+	wantStatus(t, e.adminDo("PUT", "/settings", map[string]any{"subtitleLanguages": []string{"nl"}}), 200)
+	if get() {
+		t.Fatal("an unrelated PUT must not change it")
+	}
+	wantStatus(t, e.adminDo("PUT", "/settings", map[string]any{"subtitleAudioSync": true}), 200)
+	if !get() {
+		t.Fatal("after true: off")
+	}
+}
