@@ -1672,15 +1672,17 @@ func TestMigrateV24Subtitles(t *testing.T) {
 }
 
 // The providers row and the login marker follow the stored key and user.
-func TestMigrateV24ProvidersRow(t *testing.T) {
+// Whatever v24 stored (on only with a key and a user name), v25 turns
+// OpenSubtitles on: it works without an account.
+func TestMigrateProvidersRowOn(t *testing.T) {
 	for _, c := range []struct {
 		key, user string
 		enabled   bool
 	}{
 		{"k", "u", true},
-		{"k", "", false},
-		{"", "u", false},
-		{"", "", false},
+		{"k", "", true},
+		{"", "u", true},
+		{"", "", true},
 	} {
 		path := filepath.Join(t.TempDir(), "yomi.db")
 		old := openAt(t, path, 23)
