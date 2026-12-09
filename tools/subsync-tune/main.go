@@ -2,6 +2,7 @@
 // to tune the subsync options on real material (which stays out of the repo):
 //
 //	go run ./tools/subsync-tune [-min-score S] [-min-window W] [-max-segments N] [-split-penalty P] [-cross] [-out DIR] FOLDER
+//	go run ./tools/subsync-tune -audio [-min-score S] [-min-window W] [-min-peak P] [-min-agree A] FOLDER
 //
 // FOLDER holds pairs <name>.ref.<ext> (the reference, e.g. the embedded
 // English subtitle) and <name>.sub.<ext> (the subtitle to sync), ext one of
@@ -13,6 +14,16 @@
 // -cross also aligns every reference with every other pair's subtitle: these
 // must all be rejected, so it shows how close wrong subtitles get.
 // With -out it writes each accepted corrected subtitle as DIR/<name>.synced.srt.
+//
+// -audio tunes AlignAudio instead, on the pairs that also have
+// <name>.speech.json (the video's speech in the format speech.Source caches:
+// {"size","mtime","intervals":[[startMs,endMs],…]}), so the tool never needs
+// the video. Ground truth is Align(reference, subtitle). Right pairs are the
+// subtitle and its variants (+3.7 s, −8 s, times ×25/23.976 and
+// ×23.976/25) against the video's speech, with the median offset error
+// against the ground truth; cross pairs are every video's speech against
+// every other video's subtitle (all must be rejected). It prints score,
+// worst window, peak and agreement per pair and the ranges per measure.
 package main
 
 import (
@@ -47,9 +58,25 @@ func run(args []string, stdout, stderr io.Writer) int {
 	split := fs.Float64("split-penalty", d.SplitPenalty, "cost of a jump")
 	cross := fs.Bool("cross", false, "also align each reference with the other pairs' subtitles (all must be rejected)")
 	out := fs.String("out", "", "write corrected subtitles to this folder")
+	audio := fs.Bool("audio", false, "align the subtitles against <name>.speech.json instead (-min-score and -min-window then default to the audio ones)")
+	da := subsync.DefaultAudioOptions()
+	minPeak := fs.Float64("min-peak", da.MinPeak, "-audio: accept with the peak at or above this")
+	minAgree := fs.Float64("min-agree", da.MinAgreement, "-audio: and the window agreement at or above this")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 1 {
 		fmt.Fprintln(stderr, "usage: subsync-tune [flags] FOLDER")
 		return 2
+	}
+	if *audio {
+		ao := subsync.AudioOptions{MinScore: da.MinScore, MinWindowScore: da.MinWindowScore, MinPeak: *minPeak, MinAgreement: *minAgree}
+		fs.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "min-score":
+				ao.MinScore = *minScore
+			case "min-window":
+				ao.MinWindowScore = *minWindow
+			}
+		})
+		return runAudio(fs.Arg(0), ao, stdout, stderr)
 	}
 	o := subsync.Options{MinScore: *minScore, MinWindowScore: *minWindow, MaxSegments: *maxSeg, SplitPenalty: *split}
 	pairs, err := findPairs(fs.Arg(0))

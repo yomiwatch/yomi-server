@@ -29,18 +29,32 @@ type AudioOptions struct {
 	MinAgreement   float64 // and at least this share of 120 s windows finding the same offset (within 0.5 s)
 }
 
-// DefaultAudioOptions are the acceptance thresholds of AlignAudio.
+// DefaultAudioOptions are the acceptance thresholds of AlignAudio, tuned
+// on real videos (tools/subsync-tune -audio): 43 videos (28 episodes, 15
+// films; 38 with a 5.1 mix, 5 stereo; speech from internal/speech),
+// ground truth Align(embedded English track, sidecar subtitle), 214 right
+// pairs (each sidecar as is, +3.7 s, −8 s, ×25/23.976, ×23.976/25) and 1806
+// cross pairs (every video's speech against every other video's sidecar):
+//
+//	            right min / median     cross max   cross max among those
+//	                                               passing the other checks
+//	Score       0.251 / 0.625          0.516       none pass (≤ 0.170 for agreement alone)
+//	WorstWindow −0.900 / 0.037         0.213       — (not used, see below)
+//	peak        1.025 / 2.460          +Inf        none pass (0 for agreement alone)
+//	agreement   0.000 / 0.583          0.500       0.105
+//
+// No measure separates on its own; together they do: every cross pair is
+// rejected, and agreement does most of it (MinAgreement 0.22 is 2.1× the
+// best cross pair passing Score and peak). Right minima without the one
+// video rejected (an animated episode with speech detected in 86% of its
+// runtime: agreement 0, peak 1.04): Score 0.251, peak 1.284, agreement 0.24.
+// WorstWindow does not separate (right pairs reach −0.90 in films with long
+// music or action stretches) and is off. Offset error of the 209 accepted
+// right pairs: median 0.11 s, max 0.75 s where speech is detected in most of
+// the runtime (one film left out: its embedded track itself is 17.3 s off
+// the audio, which AlignAudio finds).
 func DefaultAudioOptions() AudioOptions {
-	// Provisional until tuned on real videos. Measured on synthetic data
-	// (audio_test.go, 45-minute films, seeds 40–59, right subtitles with and
-	// without music and 10–40% random bursts, wrong ones dense or sparse):
-	//   Score:       right 0.47–0.59, wrong ≤ 0.09
-	//   WorstWindow: right ≥ 0.012 (a window with a third of the lines
-	//                missed), wrong ≤ −0.23; MinWindowScore 0.005 sits
-	//                just above 0 (a zero field means "use the default")
-	//   peak:        right ≥ 1.87, wrong ≤ 1.60
-	//   agreement:   right ≥ 0.98 clean, ≥ 0.58 with noise; wrong ≤ 0.07
-	return AudioOptions{MinScore: 0.35, MinWindowScore: 0.005, MinPeak: 1.5, MinAgreement: 0.8}
+	return AudioOptions{MinScore: 0.2, MinWindowScore: math.Inf(-1), MinPeak: 1.2, MinAgreement: 0.22}
 }
 
 func (o AudioOptions) withDefaults() AudioOptions {
@@ -86,15 +100,17 @@ const (
 // ErrSubtitleTooSparse (under 150 cues of speech), and ErrAudioInconclusive
 // with the best attempt when any AudioOptions check fails.
 func AlignAudio(speech []Interval, subIn []Cue, o AudioOptions) (Result, error) {
-	res, _, err := alignAudio(speech, subIn, o)
+	res, _, err := AlignAudioChecks(speech, subIn, o)
 	return res, err
 }
 
-// audioChecks are the acceptance measures besides Score and WorstWindow.
-type audioChecks struct{ peak, agreement float64 }
+// AudioChecks are AlignAudio's acceptance measures besides Score and
+// WorstWindow (see AudioOptions.MinPeak and MinAgreement).
+type AudioChecks struct{ Peak, Agreement float64 }
 
-// alignAudio also reports the peak sharpness and window agreement.
-func alignAudio(speech []Interval, subIn []Cue, o AudioOptions) (Result, audioChecks, error) {
+// AlignAudioChecks is AlignAudio that also reports the peak sharpness and
+// window agreement, to tune the AudioOptions.
+func AlignAudioChecks(speech []Interval, subIn []Cue, o AudioOptions) (Result, AudioChecks, error) {
 	o = o.withDefaults()
 	var raw []iv
 	for _, s := range speech {
@@ -103,7 +119,7 @@ func alignAudio(speech []Interval, subIn []Cue, o AudioOptions) (Result, audioCh
 	sort.Slice(raw, func(i, j int) bool { return raw[i].s < raw[j].s })
 	raw = union(raw)
 	if length(raw) < minSpeech {
-		return Result{}, audioChecks{}, ErrSpeechTooSparse
+		return Result{}, AudioChecks{}, ErrSpeechTooSparse
 	}
 	var order []int // usable subtitle cues, by start
 	for i, c := range subIn {
@@ -122,7 +138,7 @@ func alignAudio(speech []Interval, subIn []Cue, o AudioOptions) (Result, audioCh
 		}
 	}
 	if len(spoken) < minSubCues {
-		return Result{}, audioChecks{}, ErrSubtitleTooSparse
+		return Result{}, AudioChecks{}, ErrSubtitleTooSparse
 	}
 	rx := newSpeechIndex(raw)
 
@@ -165,9 +181,9 @@ func alignAudio(speech []Interval, subIn []Cue, o AudioOptions) (Result, audioCh
 	if len(wins) > 0 {
 		agreement = float64(agree) / float64(len(wins))
 	}
-	ch := audioChecks{peak: rx.peak(xs, b), agreement: agreement}
+	ch := AudioChecks{Peak: rx.peak(xs, b), Agreement: agreement}
 
-	if res.Score < o.MinScore || res.WorstWindow < o.MinWindowScore || ch.peak < o.MinPeak || ch.agreement < o.MinAgreement {
+	if res.Score < o.MinScore || res.WorstWindow < o.MinWindowScore || ch.Peak < o.MinPeak || ch.Agreement < o.MinAgreement {
 		return res, ch, ErrAudioInconclusive
 	}
 	return res, ch, nil

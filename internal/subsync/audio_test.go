@@ -71,16 +71,16 @@ func transform(cs []Cue, k, d float64) []Cue {
 	return out
 }
 
-// alignAudioLog runs alignAudio and logs the measures the thresholds act on.
+// alignAudioLog runs AlignAudioChecks and logs the measures the thresholds act on.
 func alignAudioLog(t *testing.T, speech []Interval, sub []Cue) (Result, error) {
 	t.Helper()
-	res, ch, err := alignAudio(speech, sub, AudioOptions{})
+	res, ch, err := AlignAudioChecks(speech, sub, AudioOptions{})
 	off := time.Duration(0)
 	if len(res.Segments) > 0 {
 		off = res.Segments[0].Offset
 	}
 	t.Logf("err %v ratio %.6f offset %v score %.3f worst %.3f dropped %d", err, res.Ratio, off, res.Score, res.WorstWindow, res.Dropped)
-	t.Logf("peak %.3f agreement %.3f", ch.peak, ch.agreement)
+	t.Logf("peak %.3f agreement %.3f", ch.Peak, ch.Agreement)
 	return res, err
 }
 
