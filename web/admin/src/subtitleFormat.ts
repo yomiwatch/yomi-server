@@ -47,7 +47,8 @@ export function statusText(s: SubtitleFile): string {
   switch (s.status) {
     case "in_sync": {
       const c = correctionText(s.correction);
-      return c ? `${t("sub.status.in_sync")}, ${c}` : t("sub.status.in_sync");
+      const base = t(s.correction?.method === "audio" ? "sub.status.in_sync_audio" : "sub.status.in_sync");
+      return c ? `${base}, ${c}` : base;
     }
     default:
       return t(`sub.status.${s.status}`);

@@ -22,6 +22,7 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/events"
 	"github.com/yomiwatch/yomi-server/internal/hw"
 	"github.com/yomiwatch/yomi-server/internal/subs"
+	"github.com/yomiwatch/yomi-server/internal/subsettings"
 	"github.com/yomiwatch/yomi-server/internal/tmdb"
 	"github.com/yomiwatch/yomi-server/internal/updates"
 )
@@ -806,6 +807,9 @@ type settingsJSON struct {
 	// own endpoints.
 	SubtitleLanguages []string `json:"subtitleLanguages"`
 	SubtitleTimes     []string `json:"subtitleTimes"`
+	// SubtitleAudioSync: videos without a built-in subtitle are checked
+	// against the audio (default on).
+	SubtitleAudioSync bool `json:"subtitleAudioSync"`
 }
 
 const (
@@ -883,6 +887,7 @@ func (a *API) currentSettings(r *http.Request) settingsJSON {
 	s.AnnounceLAN = a.AnnounceOnLAN(ctx)
 	s.SubtitleLanguages = a.SubtitleLanguages(ctx)
 	s.SubtitleTimes = a.SubtitleTimes(ctx)
+	s.SubtitleAudioSync = subsettings.AudioSync(a.subGetter(ctx))
 	switch {
 	case a.setting(ctx, "tmdb_key") != "":
 		s.HasOwnTMDBKey, s.TMDBKeySource = true, "own"
@@ -926,6 +931,7 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 		// Languages and times replace the list.
 		SubtitleLanguages *[]string `json:"subtitleLanguages"`
 		SubtitleTimes     *[]string `json:"subtitleTimes"`
+		SubtitleAudioSync *bool     `json:"subtitleAudioSync"`
 	}
 	if !decode(w, r, &b) {
 		return
@@ -1008,6 +1014,13 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if b.OnboardingDone != nil {
 		set[settingOnboardingDone] = strconv.FormatBool(*b.OnboardingDone)
+	}
+	if b.SubtitleAudioSync != nil {
+		if *b.SubtitleAudioSync {
+			clearKeys = append(clearKeys, subsettings.KeyAudioSync)
+		} else {
+			set[subsettings.KeyAudioSync] = "off"
+		}
 	}
 	if b.UpdateCheck != nil {
 		if *b.UpdateCheck {
