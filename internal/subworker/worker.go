@@ -20,9 +20,11 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/catalog"
 	"github.com/yomiwatch/yomi-server/internal/events"
 	"github.com/yomiwatch/yomi-server/internal/opensubtitles"
+	"github.com/yomiwatch/yomi-server/internal/probe"
 	"github.com/yomiwatch/yomi-server/internal/subprovider"
 	"github.com/yomiwatch/yomi-server/internal/subs"
 	"github.com/yomiwatch/yomi-server/internal/subsettings"
+	"github.com/yomiwatch/yomi-server/internal/subsync"
 )
 
 // Extractor converts embedded text subtitle track index of a file to WebVTT
@@ -37,6 +39,10 @@ type Config struct {
 	// the video go to <ConfigDir>/subtitles/<fileID>/.
 	ConfigDir string
 	Extract   Extractor
+	// Speech returns the speech intervals of a file's audio (nil, nil:
+	// no audio), to check subtitles of a video without a reference
+	// subtitle against; nil: audio sync unavailable.
+	Speech func(ctx context.Context, fileID int64, path string, info probe.Info) ([]subsync.Interval, error)
 	// Providers are the subtitle providers compiled in, in their default
 	// order; the settings choose which are on and their order.
 	Providers []subprovider.Provider

@@ -14,6 +14,7 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/probe"
 	"github.com/yomiwatch/yomi-server/internal/subprovider"
 	"github.com/yomiwatch/yomi-server/internal/subs"
+	"github.com/yomiwatch/yomi-server/internal/subsync"
 )
 
 // referenceTrack picks the embedded text subtitle to sync against: not
@@ -75,12 +76,45 @@ func (r *runState) reference(ctx context.Context, f catalog.File) ([]cue, error)
 	return cues, err
 }
 
+// speech returns the speech of a file's audio (nil without audio),
+// detected once per run.
+func (r *runState) speech(ctx context.Context, f catalog.File) ([]subsync.Interval, error) {
+	if c, ok := r.speeches[f.ID]; ok {
+		return c.speech, c.err
+	}
+	sp, err := r.w.cfg.Speech(ctx, f.ID, f.Path, f.Info)
+	if err != nil {
+		err = fmt.Errorf("speech: %w", err)
+	}
+	if ctx.Err() == nil { // do not remember an interruption
+		r.speeches[f.ID] = speechResult{sp, err}
+	}
+	return sp, err
+}
+
+// retryJob records that the check of fileID's subtitle in lang failed on
+// Yomi's side (result reference_failed or audio_failed): tried again after
+// retryLater.
+func (w *Worker) retryJob(ctx context.Context, r *runState, fileID int64, lang, result string) {
+	j := r.jobs[jobKey{fileID, lang}]
+	if j == nil {
+		j = &job{fileID: fileID, language: lang}
+		r.jobs[jobKey{fileID, lang}] = j
+	}
+	j.result, j.lastTry, j.nextTry = result, w.now().Unix(), w.now().Add(retryLater).Unix()
+	if err := w.saveJob(ctx, j); err != nil {
+		w.log.Warn("saving a subtitle job failed", "err", err)
+	}
+}
+
 // checkSubs checks each sidecar of the played file in a wanted language
 // once per file version (status unchecked and never checked): in sync,
 // corrected (copy in Yomi's folder), out of sync, or unchecked without a
-// reference. A download not checked yet (its video was replaced, or the
-// reference could not be read) is aligned again too, without using the
-// quota. It reports whether anything changed.
+// reference. Without a reference it is checked against the audio when that
+// is on (never out of sync then). A download not checked yet (its video was
+// replaced, the reference or speech could not be read, or it waits for the
+// audio check) is aligned again too, without using the quota. It reports
+// whether anything changed.
 func (w *Worker) checkSubs(ctx context.Context, r *runState, t target, langs []string) bool {
 	changed := false
 	for _, s := range t.subs {
@@ -97,7 +131,7 @@ func (w *Worker) checkSubs(ctx context.Context, r *runState, t target, langs []s
 		}
 		mtime := fi.ModTime().Unix()
 		j := r.jobs[jobKey{t.file.ID, s.Language}]
-		if j != nil && j.result == "reference_failed" && j.nextTry > w.now().Unix() && !r.scoped {
+		if j != nil && (j.result == "reference_failed" || j.result == "audio_failed") && j.nextTry > w.now().Unix() && !r.scoped {
 			continue // backed off
 		}
 		ref, err := r.reference(ctx, t.file)
@@ -106,19 +140,12 @@ func (w *Worker) checkSubs(ctx context.Context, r *runState, t target, langs []s
 				return changed
 			}
 			r.referenceFailed(t.file.ID, err)
-			if j == nil {
-				j = &job{fileID: t.file.ID, language: s.Language}
-				r.jobs[jobKey{t.file.ID, s.Language}] = j
-			}
-			j.result, j.lastTry, j.nextTry = "reference_failed", w.now().Unix(), w.now().Add(retryLater).Unix()
-			if err := w.saveJob(ctx, j); err != nil {
-				w.log.Warn("saving a subtitle job failed", "err", err)
-			}
+			w.retryJob(ctx, r, t.file.ID, s.Language, "reference_failed")
 			continue
 		}
 		var o outcome
-		if ref == nil {
-			o = outcome{kind: unchecked, reason: "no_reference"}
+		if ref == nil && !r.audio {
+			o = outcome{kind: unchecked, reason: reasonNoReference}
 		} else {
 			raw, err := os.ReadFile(s.Path)
 			if err != nil {
@@ -129,7 +156,25 @@ func (w *Worker) checkSubs(ctx context.Context, r *runState, t target, langs []s
 			if err != nil {
 				cues = nil
 			}
-			o = w.sync.sync(ref, cues)
+			if ref != nil {
+				o = w.sync.sync(ref, cues)
+			} else {
+				// No reference: against the speech in the audio.
+				sp, err := r.speech(ctx, t.file)
+				switch {
+				case err != nil:
+					if ctx.Err() != nil {
+						return changed
+					}
+					r.audioFailed(t.file.ID, err)
+					w.retryJob(ctx, r, t.file.ID, s.Language, "audio_failed")
+					continue
+				case sp == nil: // no audio
+					o = outcome{kind: unchecked, reason: reasonNoReference}
+				default:
+					o = w.sync.syncAudio(sp, cues)
+				}
+			}
 		}
 		apply := w.applyCheck
 		if s.Kind == "download" {
