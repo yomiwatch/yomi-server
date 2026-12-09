@@ -5,6 +5,8 @@ under [Unreleased]; a release moves them under its version (`docs/releasing.md`)
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-09
+
 ### New Features
 
 - **Subtitles synced to the audio.** For videos without a built-in subtitle, Yomi now checks and corrects subtitles against the audio, and the admin title page labels them "synced to audio" or says "the audio gave no clear match"; switch it off under Admin → Settings → Subtitles → Check against the audio. **Upgrading:** the first subtitle runs after updating read the audio of each video without a built-in subtitle once, which can take a while on a NAS; switch it off under Admin → Settings → Subtitles.
