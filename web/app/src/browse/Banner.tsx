@@ -6,7 +6,7 @@ import type { Item } from "@yomiwatch/sdk/api/types";
 import { t } from "../i18n";
 import { useSession } from "../state/session";
 import { playHref } from "./load";
-import { hidesSpoilers, safeBackdropPath, spoilerHidden } from "./watched";
+import { homeBackdropPath } from "./watched";
 
 const PLAY_ICON = "M7 4.5v15l12-7.5z";
 
@@ -14,9 +14,9 @@ const PLAY_ICON = "M7 4.5v15l12-7.5z";
 export function Banner(props: { item: Item; resuming: boolean }): JSX.Element {
   const session = useSession();
   const item = () => props.item;
-  const backdrop = () => imageUrl(session.tv, safeBackdropPath(item(), session.profile()), 1920);
-  // The next episode, not started yet, with "hide spoilers" on: no description.
-  const overview = () => (item().kind === "episode" && spoilerHidden(item(), hidesSpoilers(session.profile())) ? undefined : item().overview);
+  const backdrop = () => imageUrl(session.tv, homeBackdropPath(item()), 1920);
+  // Also with "hide spoilers" on: Home shows everything (as on the TV).
+  const overview = () => item().overview;
   const logo = () => imageUrl(session.tv, item().images.logo, 640);
   const title = () => displayTitle(item());
   // Series can't be played themselves; their page chooses the episode.

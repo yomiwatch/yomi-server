@@ -449,14 +449,14 @@ describe("hide spoilers", () => {
     expect(next.textContent).toContain("The twist.");
   });
 
-  it("the home banner leaves out the description and still of the next, unstarted episode", async () => {
+  it("the home banner shows the description and still of the next, unstarted episode (as on the TV)", async () => {
     const next = episode(23, 2, 3, { overview: "The twist.", images: { poster: "", backdrop: "", logo: "", still: "/img/23/still" } });
     mountApp("/", (c) => (c.path === "/api/v1/home" ? { continueWatching: [next], recentlyAdded: [] } : undefined), {
       profiles: [{ ...anna, hideSpoilers: true } as Profile],
       stored: anna,
     });
     const banner = await screen.findByRole("region", { name: "Rings" });
-    expect(banner.textContent).not.toContain("The twist.");
-    expect(document.querySelector('img[src*="/img/23/still"]')).toBeNull();
+    expect(banner.textContent).toContain("The twist.");
+    expect(document.querySelector('img[src*="/img/23/still"]')).not.toBeNull();
   });
 });

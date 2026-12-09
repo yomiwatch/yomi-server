@@ -7,17 +7,17 @@ import { t } from "../i18n";
 import { useSession } from "../state/session";
 import { CardMenu } from "./CardMenu";
 import { playHref } from "./load";
-import { isWatched, safeBackdropPath } from "./watched";
+import { homeBackdropPath, isWatched } from "./watched";
 
 /**
  * A "continue watching" card: backdrop, logo, progress; opens the player where it stopped. The
- * "⋯" menu marks it (un)watched. A next episode not started yet shows no still (hide spoilers).
+ * "⋯" menu marks it (un)watched. Its still shows also with "hide spoilers" on, as on the TV.
  * `fresh`: a new episode (the "New episodes" row), labelled new instead of with the time left.
  */
 export function WideCard(props: { item: Item; fresh?: boolean }): JSX.Element {
   const session = useSession();
   const item = () => props.item;
-  const backdrop = () => imageUrl(session.tv, safeBackdropPath(item(), session.profile()), 960);
+  const backdrop = () => imageUrl(session.tv, homeBackdropPath(item()), 960);
   const logo = () => imageUrl(session.tv, item().images.logo, 300);
   const min = () => (item().progress ? minutesLeft(item().progress!) : 0);
   const isEpisode = () => item().kind === "episode";

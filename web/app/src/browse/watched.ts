@@ -93,8 +93,12 @@ export function createWatchedAction(fail: (message: string) => void) {
   return { busy, set };
 }
 
-/** The backdrop of an item; an episode without one falls back to its still, unless that is a spoiler. */
-export function safeBackdropPath(item: Item, profile: Profile | null): string {
+/**
+ * The backdrop of an item on Home; an episode without one falls back to its still. Home shows
+ * everything, also with "hide spoilers" on (as on the TV): an episode there is the one you are
+ * watching or the next one to watch. Spoilers stay hidden in a series' episode list.
+ */
+export function homeBackdropPath(item: Item): string {
   if (item.images.backdrop || item.kind !== "episode") return item.images.backdrop;
-  return spoilerHidden(item, hidesSpoilers(profile)) ? "" : item.images.still;
+  return item.images.still;
 }

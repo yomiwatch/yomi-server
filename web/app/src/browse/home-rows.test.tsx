@@ -83,15 +83,16 @@ describe("home rows", () => {
     expect(within(row).getByRole("button", { name: "Options for Rings, Episode-3" })).toBeTruthy();
   });
 
-  it("hides the still of an unstarted new episode when the profile hides spoilers", async () => {
+  it("shows the still and overview of an unstarted new episode also when the profile hides spoilers", async () => {
     const ep = episode(23, 2, 3, { overview: "The twist.", images: { poster: "", backdrop: "", logo: "", still: "/img/23/still" } });
     mountApp("/", homeOnly({ newEpisodes: [ep], recentlyAdded: [item(6)] }), {
       profiles: [{ ...anna, hideSpoilers: true } as Profile],
       stored: anna,
     });
     await screen.findByRole("heading", { name: "New episodes" });
-    expect(document.querySelector('img[src*="/img/23/still"]')).toBeNull();
-    expect(document.body.textContent).not.toContain("The twist.");
+    // Home shows everything, as on the TV; spoilers stay hidden in a series' episode list.
+    await waitFor(() => expect(document.querySelector('img[src*="/img/23/still"]')).not.toBeNull());
+    expect(document.body.textContent).toContain("The twist.");
   });
 
   it("shows the still of a new episode with spoilers allowed", async () => {
