@@ -592,12 +592,6 @@ select.input,
   width: 20px;
   height: 20px;
 }
-.page-foot {
-  font-size: 14px;
-  color: var(--text-secondary);
-  text-align: center;
-  padding-top: 8px;
-}
 
 /* PIN */
 .pin-main {

@@ -184,16 +184,12 @@ describe("sign-in, profiles and PIN", () => {
     expect(await screen.findByRole("heading", { name: "Who's watching?" })).toBeTruthy();
   });
 
-  it("shows 'Manage profiles' only for a managing user", async () => {
+  it("shows no Manage profiles link and no household or server name", async () => {
     stubServer({ profiles: [anna, bob], canManage: true, loggedIn: true });
-    mount("/profiles");
-    const link = await screen.findByRole("link", { name: "Manage profiles" });
-    expect(link.getAttribute("href")).toBe("/web/account/household");
-    cleanup();
-    stubServer({ profiles: [anna, bob], canManage: false, loggedIn: true });
     mount("/profiles");
     await screen.findByRole("heading", { name: "Who's watching?" });
     expect(screen.queryByRole("link", { name: "Manage profiles" })).toBeNull();
+    expect(screen.queryByRole("contentinfo")).toBeNull();
   });
 
   it("returns to the remembered page after login", async () => {

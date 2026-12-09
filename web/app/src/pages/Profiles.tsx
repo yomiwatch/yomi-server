@@ -1,6 +1,5 @@
 // "Who's watching?": the profile choice. While a profile waits for its PIN the
 // same route shows the PIN page.
-import { A } from "@solidjs/router";
 import { createSignal, For, Show, type JSX } from "solid-js";
 import type { Profile } from "@yomiwatch/sdk/api/types";
 import { t } from "../i18n";
@@ -71,15 +70,7 @@ export default function Profiles(): JSX.Element {
             </For>
           </ul>
           <ErrorText message={error()} />
-          <Show when={session.me()?.user.canManage}>
-            <A class="btn btn-outline" href="/account/household">
-              {t("profiles.manage")}
-            </A>
-          </Show>
         </main>
-        <footer class="page-foot">
-          {t("profiles.footer", { household: session.me()?.household.name ?? "", server: session.server()?.name ?? "" })}
-        </footer>
       </div>
     </Show>
   );

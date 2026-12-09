@@ -81,8 +81,6 @@
   "signin.stay": "Stay signed in on this device",
   "signin.submit": "Sign in",
   "profiles.title": "Who's watching?",
-  "profiles.manage": "Manage profiles",
-  "profiles.footer": "Household {household} · {server}",
   "profiles.withPin": "{name}, with PIN",
   "pin.title": "PIN for {name}",
   "pin.sub": "You're signed in. Enter your profile's PIN to watch.",

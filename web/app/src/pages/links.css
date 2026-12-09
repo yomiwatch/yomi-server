@@ -65,8 +65,7 @@
 }
 @media (min-width: 768px) {
   .profiles .topbar,
-  .pin .topbar,
-  .profiles .page-foot {
+  .pin .topbar {
     padding-left: 40px;
     padding-right: 40px;
   }

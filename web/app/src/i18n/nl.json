@@ -81,8 +81,6 @@
   "signin.stay": "Ingelogd blijven op dit apparaat",
   "signin.submit": "Inloggen",
   "profiles.title": "Wie kijkt er?",
-  "profiles.manage": "Profielen beheren",
-  "profiles.footer": "Huishouden {household} · {server}",
   "profiles.withPin": "{name}, met pincode",
   "pin.title": "Pincode voor {name}",
   "pin.sub": "Je bent ingelogd. Voer de pincode van je profiel in om te kijken.",

@@ -23,6 +23,8 @@ under [Unreleased]; a release moves them under its version (`docs/releasing.md`)
 
 - **Movies and Series on the admin Overview.** The Overview now shows separate cards for the number of movies and of series (with their episodes); the Transcoding card is gone, the hardware stays under Admin → Settings → Transcoding.
 
+- **Simpler profile choice.** The web app's Who's watching? page no longer shows the Manage profiles button or the household and server name below it; profiles are still managed under Household in the profile menu.
+
 ### Bug Fixes
 
 - **Fixed posters in another language.** Posters of movies, series and collections are now chosen in your metadata language, then English, then without text; before, a collection without a Dutch poster could get a German one. After updating, Yomi fetches the posters and the collection pictures once more in the background.
