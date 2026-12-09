@@ -87,13 +87,10 @@ func (s alignSyncer) syncAudio(speech []subsync.Interval, sub []cue) outcome {
 	case err != nil:
 		return outcome{kind: unchecked, reason: "error"}
 	}
-	o := outcome{score: res.Score, correction: correctionJSONMethod(res, "audio")}
 	if res.IsIdentity(audioIdentityTol) {
-		o.kind = inSync
-		return o
+		return outcome{kind: inSync, score: res.Score, correction: correctionJSONMethod(asIdentity(res), "audio")}
 	}
-	o.kind, o.cues = corrected, res.Cues
-	return o
+	return outcome{kind: corrected, cues: res.Cues, score: res.Score, correction: correctionJSONMethod(res, "audio")}
 }
 
 func (s alignSyncer) sync(ref, sub []cue) outcome {
@@ -108,13 +105,17 @@ func (s alignSyncer) sync(ref, sub []cue) outcome {
 	case err != nil:
 		return outcome{kind: unchecked, reason: "error"}
 	}
-	o := outcome{score: res.Score, correction: correctionJSON(res)}
 	if res.IsIdentity(identityTol) {
-		o.kind = inSync
-		return o
+		return outcome{kind: inSync, score: res.Score, correction: correctionJSON(asIdentity(res))}
 	}
-	o.kind, o.cues = corrected, res.Cues
-	return o
+	return outcome{kind: corrected, cues: res.Cues, score: res.Score, correction: correctionJSON(res)}
+}
+
+// asIdentity is res as the file is used: as it is, so no offset (res is an
+// identity: one segment, ratio 1).
+func asIdentity(res subsync.Result) subsync.Result {
+	res.Segments = []subsync.Segment{{From: res.Segments[0].From}}
+	return res
 }
 
 // correctionJSON is the stored correction: {ratio, offsetMs (the first

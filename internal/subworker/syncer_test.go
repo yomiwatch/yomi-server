@@ -132,3 +132,32 @@ func TestAlignSyncerAudioOutcomes(t *testing.T) {
 		t.Errorf("reference correction %s", o.correction)
 	}
 }
+
+// A result treated as in sync (file left as is) stores no offset: the
+// admin would otherwise show a shift for a file that was not changed.
+func TestIdentityStoresZeroOffset(t *testing.T) {
+	s := newAlignSyncer()
+	ref := genCues(1, 300, "Line")
+	type corr struct {
+		OffsetMs int64 `json:"offsetMs"`
+		Segments []struct {
+			FromMs, OffsetMs int64
+		} `json:"segments"`
+	}
+	for name, o := range map[string]outcome{
+		"audio":     s.syncAudio(speechOf(ref), shift(ref, -240*time.Millisecond)),
+		"reference": s.sync(ref, shift(ref, -80*time.Millisecond)),
+	} {
+		if o.kind != inSync {
+			t.Errorf("%s: kind %v", name, o.kind)
+			continue
+		}
+		var c corr
+		if err := json.Unmarshal([]byte(o.correction), &c); err != nil {
+			t.Fatal(err)
+		}
+		if c.OffsetMs != 0 || len(c.Segments) != 1 || c.Segments[0].OffsetMs != 0 {
+			t.Errorf("%s: correction %s", name, o.correction)
+		}
+	}
+}
