@@ -118,7 +118,10 @@ func (w *Worker) retryJob(ctx context.Context, r *runState, fileID int64, lang, 
 func (w *Worker) checkSubs(ctx context.Context, r *runState, t target, langs []string) bool {
 	changed := false
 	for _, s := range t.subs {
-		if (s.Kind != "sidecar" && s.Kind != "download") || s.Forced || s.Status != "unchecked" || s.CheckedMtime != 0 ||
+		// One left unchecked for want of a reference (before audio sync,
+		// or while it was off) is checked against the audio now.
+		retry := r.audio && s.CheckNote == reasonNoReference
+		if (s.Kind != "sidecar" && s.Kind != "download") || s.Forced || s.Status != "unchecked" || (s.CheckedMtime != 0 && !retry) ||
 			!slices.Contains(langs, s.Language) || (s.Kind == "download" && !s.WrittenByYomi) {
 			continue
 		}
@@ -156,9 +159,12 @@ func (w *Worker) checkSubs(ctx context.Context, r *runState, t target, langs []s
 			if err != nil {
 				cues = nil
 			}
-			if ref != nil {
+			switch {
+			case ref != nil:
 				o = w.sync.sync(ref, cues)
-			} else {
+			case len(cues) == 0: // nothing to align: no speech needed
+				o = outcome{kind: unchecked, reason: reasonSubtitleSparse}
+			default:
 				// No reference: against the speech in the audio.
 				sp, err := r.speech(ctx, t.file)
 				switch {
@@ -170,7 +176,7 @@ func (w *Worker) checkSubs(ctx context.Context, r *runState, t target, langs []s
 					w.retryJob(ctx, r, t.file.ID, s.Language, "audio_failed")
 					continue
 				case sp == nil: // no audio
-					o = outcome{kind: unchecked, reason: reasonNoReference}
+					o = outcome{kind: unchecked, reason: reasonNoSpeech}
 				default:
 					o = w.sync.syncAudio(sp, cues)
 				}
@@ -234,8 +240,8 @@ func (w *Worker) applyDownloadCheck(ctx context.Context, r *runState, t target, 
 }
 
 // checkNote is why a check left a subtitle unchecked (outcome.reason:
-// no_reference, reference_sparse, subtitle_sparse, error); "" when it
-// decided.
+// no_reference, no_speech, reference_sparse, subtitle_sparse,
+// audio_inconclusive, error); "" when it decided.
 func checkNote(o outcome) string {
 	if o.kind != unchecked {
 		return ""

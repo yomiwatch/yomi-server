@@ -35,7 +35,8 @@ const (
 const (
 	reasonReferenceSparse = "reference_sparse" // the reference has too few cues
 	reasonSubtitleSparse  = "subtitle_sparse"  // the subtitle has too few cues
-	reasonNoReference     = "no_reference"     // nothing to compare with (no reference, too little speech)
+	reasonNoReference     = "no_reference"     // no reference (and no audio check)
+	reasonNoSpeech        = "no_speech"        // no reference, and too little speech in the audio
 	// reasonAudioInconclusive: the subtitle does not clearly fit the audio.
 	reasonAudioInconclusive = "audio_inconclusive"
 )
@@ -78,7 +79,7 @@ func (s alignSyncer) syncAudio(speech []subsync.Interval, sub []cue) outcome {
 	res, err := subsync.AlignAudio(speech, sub, s.audio)
 	switch {
 	case errors.Is(err, subsync.ErrSpeechTooSparse):
-		return outcome{kind: unchecked, reason: reasonNoReference}
+		return outcome{kind: unchecked, reason: reasonNoSpeech}
 	case errors.Is(err, subsync.ErrSubtitleTooSparse):
 		return outcome{kind: unchecked, reason: reasonSubtitleSparse}
 	case errors.Is(err, subsync.ErrAudioInconclusive):

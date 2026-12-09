@@ -14,9 +14,11 @@ import (
 	"time"
 
 	"github.com/yomiwatch/yomi-server/internal/opensubtitles"
+	"github.com/yomiwatch/yomi-server/internal/probe"
 	"github.com/yomiwatch/yomi-server/internal/subprovider"
 	"github.com/yomiwatch/yomi-server/internal/subs"
 	"github.com/yomiwatch/yomi-server/internal/subsettings"
+	"github.com/yomiwatch/yomi-server/internal/subsync"
 )
 
 func TestWorkListRules(t *testing.T) {
@@ -1993,5 +1995,78 @@ func TestSpeechExtractedOncePerRun(t *testing.T) {
 	e.run()
 	if e.speeches != 1 || e.syncer.audioCalls != 2 {
 		t.Errorf("speeches %d, audio syncs %d", e.speeches, e.syncer.audioCalls)
+	}
+}
+
+// A subtitle left unchecked for want of a reference before audio sync (or
+// while it was off) is checked against the audio once it is on.
+func TestOldNoReferenceRowCheckedAgainstAudio(t *testing.T) {
+	e := newEnv(t)
+	_, f, p := e.movie("Dune", 1, probeNoRef, 1)
+	e.sidecar(f, filepath.Join(filepath.Dir(p), "Dune.nl.srt"), "nl", false, srt("SYNC", 30))
+	e.run() // no speech detection: as before audio sync
+	s := one(t, e.subsOf(f), "sidecar")
+	if status, note := e.noteOf(s.ID); status != "unchecked" || note != "no_reference" || s.CheckedMtime == 0 {
+		t.Fatalf("before: %s %q %+v", status, note, s)
+	}
+	e.useSpeech()
+	e.run()
+	s = one(t, e.subsOf(f), "sidecar")
+	if status, note := e.noteOf(s.ID); status != "in_sync" || note != "" || !strings.Contains(s.Correction, `"method":"audio"`) {
+		t.Errorf("after: %s %q %+v", status, note, s)
+	}
+}
+
+func TestAudioOffThenOn(t *testing.T) {
+	e := newEnv(t)
+	e.useSpeech()
+	e.set(subsettings.KeyAudioSync, "off")
+	_, f, p := e.movie("Dune", 1, probeNoRef, 1)
+	e.sidecar(f, filepath.Join(filepath.Dir(p), "Dune.nl.srt"), "nl", false, srt("SHIFT", 30))
+	e.run()
+	s := one(t, e.subsOf(f), "sidecar")
+	if status, note := e.noteOf(s.ID); status != "unchecked" || note != "no_reference" || e.speeches != 0 {
+		t.Fatalf("off: %s %q speeches %d", status, note, e.speeches)
+	}
+	e.exec(`DELETE FROM settings WHERE key = ?`, subsettings.KeyAudioSync)
+	e.run()
+	s = one(t, e.subsOf(f), "sidecar")
+	c := one(t, e.subsOf(f), "corrected")
+	if s.Status != "corrected" || e.speeches != 1 || !strings.Contains(c.Correction, `"method":"audio"`) {
+		t.Errorf("on: sidecar %+v copy %+v speeches %d", s, c, e.speeches)
+	}
+}
+
+// Too little speech (or no audio) is its own note, not checked again.
+func TestNoSpeechNotRetried(t *testing.T) {
+	e := newEnv(t)
+	calls := 0
+	e.w.cfg.Speech = func(ctx context.Context, fileID int64, path string, info probe.Info) ([]subsync.Interval, error) {
+		calls++
+		return nil, nil // no audio
+	}
+	_, f, p := e.movie("Dune", 1, probeNoRef, 1)
+	e.sidecar(f, filepath.Join(filepath.Dir(p), "Dune.nl.srt"), "nl", false, srt("SYNC", 30))
+	e.run()
+	s := one(t, e.subsOf(f), "sidecar")
+	if status, note := e.noteOf(s.ID); status != "unchecked" || note != "no_speech" {
+		t.Fatalf("%s %q", status, note)
+	}
+	e.run()
+	if calls != 1 || e.syncer.audioCalls != 0 {
+		t.Errorf("speech %d, audio syncs %d", calls, e.syncer.audioCalls)
+	}
+}
+
+// A subtitle without readable lines is not worth detecting speech for.
+func TestUnreadableSubtitleSkipsSpeech(t *testing.T) {
+	e := newEnv(t)
+	e.useSpeech()
+	_, f, p := e.movie("Dune", 1, probeNoRef, 1)
+	e.sidecar(f, filepath.Join(filepath.Dir(p), "Dune.nl.srt"), "nl", false, []byte("not a subtitle\n"))
+	e.run()
+	s := one(t, e.subsOf(f), "sidecar")
+	if status, note := e.noteOf(s.ID); status != "unchecked" || note != reasonSubtitleSparse || e.speeches != 0 {
+		t.Errorf("%s %q speeches %d", status, note, e.speeches)
 	}
 }

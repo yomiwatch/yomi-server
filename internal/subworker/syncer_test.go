@@ -121,7 +121,7 @@ func TestAlignSyncerAudioOutcomes(t *testing.T) {
 	if o := s.syncAudio(speech, genCues(99, 300, "Other")); o.kind != unchecked || o.reason != reasonAudioInconclusive {
 		t.Errorf("another film: %+v", o)
 	}
-	if o := s.syncAudio(speech[:5], shift(ref, 0)); o.kind != unchecked || o.reason != "no_reference" {
+	if o := s.syncAudio(speech[:5], shift(ref, 0)); o.kind != unchecked || o.reason != "no_speech" {
 		t.Errorf("little speech: %+v", o)
 	}
 	if o := s.syncAudio(speech, shift(ref[:100], 0)); o.kind != unchecked || o.reason != reasonSubtitleSparse {

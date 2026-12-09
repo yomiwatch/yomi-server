@@ -951,6 +951,7 @@
   "sub.status.out_of_sync": "out of sync",
   "sub.and": "and",
   "sub.note.no_reference": "no embedded text subtitle to compare it with",
+  "sub.note.no_speech": "the audio has too little speech to compare with",
   "sub.note.reference_sparse": "the embedded subtitle has too few lines to compare with",
   "sub.note.subtitle_sparse": "too few lines to compare",
   "sub.note.error": "the check failed",
