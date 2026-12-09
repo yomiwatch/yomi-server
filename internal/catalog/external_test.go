@@ -101,8 +101,8 @@ func TestOfferedSubtitlesRules(t *testing.T) {
 		t.Fatalf("tracks = %+v", d.Subtitles)
 	}
 	// An out-of-sync sidecar without anything better is still offered,
-	// labelled as not checked.
-	if x := got[ExternalBase+int(oos)]; x.Title != "Not checked" {
+	// labelled as not in sync.
+	if x := got[ExternalBase+int(oos)]; x.Title != "Not in sync" || !x.Unchecked {
 		t.Errorf("out of sync = %+v", x)
 	}
 	// Once a download in its language passes, it is hidden.

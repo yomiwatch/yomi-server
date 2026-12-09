@@ -249,9 +249,11 @@ Anything else is `400 invalid_track_index`.
   has (a synced or corrected file over one it has not checked). Its `language` is the code of an
   embedded track in that language when there is one, else the ISO 639-2 code (`nld`), so a
   language the app remembers matches both.
-- A track the server could not check against the video, or found out of sync and could not
-  correct, has the `title` "Not checked" ("Niet gecontroleerd" when the metadata language is
-  Dutch). An out-of-sync one is only offered while nothing else exists in its language.
+- A track the server has not checked against the video has the `title` "Not checked" ("Niet
+  gecontroleerd" when the metadata language is Dutch); one it found out of sync and could not
+  correct "Not in sync" ("Niet synchroon"). An out-of-sync one is only offered while nothing else
+  exists in its language. The tracks chosen from a profile's default prefer a checked or embedded
+  track in the language over these.
 
 **Start position**
 

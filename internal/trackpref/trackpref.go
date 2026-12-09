@@ -75,9 +75,10 @@ func Resolve(audio []catalog.AudioTrack, subtitles []catalog.SubtitleTrack, p Pr
 	default:
 		return c
 	}
-	// Rank: image +2, forced +1, lowest wins; so text before image, then
-	// non-forced before forced (forced text beats non-forced image), and
-	// file order breaks ties.
+	// Rank: image +4, forced +2, unchecked +1, lowest wins; so text before
+	// image, then non-forced before forced (forced text beats non-forced
+	// image), then a subtitle the server found in sync (or an embedded one)
+	// before one it has not (yet), and file order breaks ties.
 	// External tracks (index >= catalog.ExternalBase) are text tracks.
 	best, bestRank := -1, 0
 	for i, s := range subtitles {
@@ -86,9 +87,12 @@ func Resolve(audio []catalog.AudioTrack, subtitles []catalog.SubtitleTrack, p Pr
 		}
 		rank := 0
 		if s.Image {
-			rank += 2
+			rank += 4
 		}
 		if s.Forced {
+			rank += 2
+		}
+		if s.Unchecked {
 			rank++
 		}
 		if best < 0 || rank < bestRank {

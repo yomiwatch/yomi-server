@@ -88,17 +88,18 @@ func externalCodec(path string) string {
 // ExternalTracks lists the external subtitle tracks of a file as clients
 // see them. embedded are the file's own tracks: an external track in the
 // same language reuses their language code, so a language remembered by
-// the client matches both. A record the server could not check, or found
-// out of sync, is titled "Niet gecontroleerd" (Dutch metadata language) or
-// "Not checked".
+// the client matches both. A record the server has not checked is titled
+// "Niet gecontroleerd" (Dutch metadata language) or "Not checked"; one it
+// found out of sync (the check could not fix it) "Niet synchroon" or "Not
+// in sync". Both are Unchecked.
 func (c *Catalog) ExternalTracks(ctx context.Context, fileID int64, embedded []SubtitleTrack) ([]ExternalTrack, error) {
 	all, err := subs.NewStore(c.rd).ForFile(ctx, fileID)
 	if err != nil || len(all) == 0 {
 		return nil, err
 	}
-	notChecked := "Not checked"
+	notChecked, notInSync := "Not checked", "Not in sync"
 	if c.MetadataLanguage != nil && strings.HasPrefix(strings.ToLower(c.MetadataLanguage(ctx)), "nl") {
-		notChecked = "Niet gecontroleerd"
+		notChecked, notInSync = "Niet gecontroleerd", "Niet synchroon"
 	}
 	var out []ExternalTrack
 	for _, s := range OfferedSubtitles(all) {
@@ -113,8 +114,11 @@ func (c *Catalog) ExternalTracks(ctx context.Context, fileID int64, embedded []S
 			}
 		}
 		t := SubtitleTrack{Index: ExternalBase + int(s.ID), Codec: externalCodec(s.Path), Language: lang, Forced: s.Forced}
-		if s.Status == "unchecked" || s.Status == "out_of_sync" {
-			t.Title = notChecked
+		switch s.Status {
+		case "unchecked":
+			t.Title, t.Unchecked = notChecked, true
+		case "out_of_sync":
+			t.Title, t.Unchecked = notInSync, true
 		}
 		out = append(out, ExternalTrack{Track: t, Sub: s})
 	}

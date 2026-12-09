@@ -7,6 +7,8 @@ under [Unreleased]; a release moves them under its version (`docs/releasing.md`)
 
 ### Changes & Improvements
 
+- **"Not in sync" instead of "Not checked".** In the apps, a subtitle that Yomi checked and found out of sync is now labelled Not in sync; Not checked is only for one it has not checked yet. When a profile's default subtitle language has several tracks, a checked or embedded one is chosen over these.
+
 - **Scan title is now called Refresh files.** The menu item of a movie or series reads the files of that title on disk again (new, changed and removed files); the new name says so.
 
 - **Subtitle search shows what it did.** On a title page, Search subtitles shows Searching… while it runs and then says right below what happened: which languages were found, that every wanted subtitle is there already, or why nothing was found (nothing found, waiting for the daily limit, …). This also works for a season, an episode and Try another.

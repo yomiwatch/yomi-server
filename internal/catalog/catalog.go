@@ -127,6 +127,10 @@ type SubtitleTrack struct {
 	Image    bool   `json:"image"`
 	Default  bool   `json:"default"`
 	Forced   bool   `json:"forced"`
+	// Unchecked: an external subtitle the server has not found in sync
+	// (not checked yet, or found out of sync); a track choice prefers
+	// another one in its language.
+	Unchecked bool `json:"-"`
 }
 
 // VideoInfo is the picture of the file that is played: its size and HDR

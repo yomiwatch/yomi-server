@@ -52,6 +52,9 @@ func TestResolveSubtitles(t *testing.T) {
 	s := func(i int, lang string, image, forced bool) catalog.SubtitleTrack {
 		return catalog.SubtitleTrack{Index: i, Language: lang, Image: image, Forced: forced}
 	}
+	unchecked := func(i int, lang string) catalog.SubtitleTrack {
+		return catalog.SubtitleTrack{Index: i, Language: lang, Unchecked: true}
+	}
 	mixed := []catalog.SubtitleTrack{s(1, "nld", true, false), s(2, "nld", false, true), s(3, "nld", false, false)}
 	for _, c := range []struct {
 		name  string
@@ -72,6 +75,9 @@ func TestResolveSubtitles(t *testing.T) {
 		{"foreign, no audio", nil, mixed, Pref{SubtitleMode: "foreign", SubtitleLanguage: "nl"}, 3},
 		{"external track", nil, []catalog.SubtitleTrack{s(1, "eng", false, false), s(1003, "nld", false, false)}, Pref{SubtitleMode: "always", SubtitleLanguage: "nl"}, 1003},
 		{"external ties with embedded text by order", nil, []catalog.SubtitleTrack{s(1003, "nld", false, false), s(2, "nld", false, false)}, Pref{SubtitleMode: "always", SubtitleLanguage: "nl"}, 1003},
+		{"checked before unchecked", nil, []catalog.SubtitleTrack{unchecked(1003, "nld"), s(2, "nld", false, false)}, Pref{SubtitleMode: "always", SubtitleLanguage: "nl"}, 2},
+		{"unchecked text before image", nil, []catalog.SubtitleTrack{s(1, "nld", true, false), unchecked(1003, "nld")}, Pref{SubtitleMode: "always", SubtitleLanguage: "nl"}, 1003},
+		{"unchecked text before forced text", nil, []catalog.SubtitleTrack{s(2, "nld", false, true), unchecked(1003, "nld")}, Pref{SubtitleMode: "always", SubtitleLanguage: "nl"}, 1003},
 		{"unknown mode", nil, mixed, Pref{SubtitleMode: "bogus", SubtitleLanguage: "nl"}, -1},
 	} {
 		got := Resolve(c.audio, c.subs, c.p)
