@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/rand/v2"
 	"slices"
 	"strings"
 	"time"
@@ -50,6 +51,8 @@ type Catalog struct {
 	MetadataLanguage func(ctx context.Context) string
 	// onNewEpisodeCandidate (tests) runs for every series newEpisodes loads.
 	onNewEpisodeCandidate func()
+	// shuffle (tests) replaces rand.Shuffle in Screensaver.
+	shuffle func(n int, swap func(i, j int))
 }
 
 // New creates a Catalog. now is the clock (time.Now in production).
@@ -57,7 +60,7 @@ func New(db *sql.DB, now func() time.Time) *Catalog {
 	if now == nil {
 		now = time.Now
 	}
-	return &Catalog{db: db, rd: db, now: now, ImageURL: func(k string) string { return "/api/v1/images/" + k }}
+	return &Catalog{db: db, rd: db, now: now, ImageURL: func(k string) string { return "/api/v1/images/" + k }, shuffle: rand.Shuffle}
 }
 
 // SetReader makes the catalogue read through r (read-only connections, see
