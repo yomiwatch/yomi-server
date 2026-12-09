@@ -196,6 +196,13 @@ function ProfileMenu(props: { name: string; color: string }): JSX.Element {
     }
   }
   const several = () => (session.server()?.profiles.length ?? 0) > 1;
+  const navigate = useNavigate();
+  // To the profile choice: the account pages need no profile, so dropping it
+  // alone would leave them showing.
+  function otherProfile() {
+    session.switchProfile();
+    navigate("/profiles");
+  }
 
   return (
     <div class="profile-menu" ref={root} onKeyDown={onKeyDown}>
@@ -231,7 +238,7 @@ function ProfileMenu(props: { name: string; color: string }): JSX.Element {
           </Show>
           <Show when={several()}>
             <li>
-              <button type="button" onClick={() => session.switchProfile()}>
+              <button type="button" onClick={otherProfile}>
                 {t("shell.otherProfile")}
               </button>
             </li>

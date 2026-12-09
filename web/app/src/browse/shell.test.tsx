@@ -52,6 +52,19 @@ describe("shell", () => {
     expect(await screen.findByRole("heading", { name: "Who's watching?" })).toBeTruthy();
   });
 
+  it("'Other profile' on an account page opens the profile choice", async () => {
+    const user = userEvent.setup();
+    mountApp("/", routes, { canManage: true, profiles: [anna, bob] });
+    await user.click(await screen.findByRole("button", { name: "Anna" }));
+    await user.click(await screen.findByRole("button", { name: "Profile Anna, open menu" }));
+    await user.click(screen.getByRole("link", { name: "Household" }));
+    await waitFor(() => expect(window.location.pathname).toBe("/web/account/household"));
+    await user.click(await screen.findByRole("button", { name: "Profile Anna, open menu" }));
+    await user.click(screen.getByRole("button", { name: "Other profile" }));
+    expect(await screen.findByRole("heading", { name: "Who's watching?" })).toBeTruthy();
+    expect(window.location.pathname).toBe("/web/profiles");
+  });
+
   it("search field navigates to /search?q=", async () => {
     const user = userEvent.setup();
     mountApp("/", (c) => (c.path.startsWith("/api/v1/search") ? { items: [] } : routes(c)));
