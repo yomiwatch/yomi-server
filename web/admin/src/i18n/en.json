@@ -965,7 +965,7 @@
   "sub.job.waiting_for_quota": "waiting for the daily limit",
   "sub.job.waiting_for_login": "waiting for the login",
   "sub.job.waiting_for_provider": "waiting for the subtitle source",
-  "sub.job.reference_failed": "could not check against the audio track",
+  "sub.job.reference_failed": "could not read the embedded subtitle to check against",
   "sub.job.write_failed": "could not save",
   "sub.job.rejected": "rejected",
   "sub.state.ok": "synced",

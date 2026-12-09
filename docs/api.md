@@ -594,12 +594,13 @@ Base path `/admin/api/v1`.
       video has the name), `""` otherwise; `checkNote` says why a check left it `unchecked`:
       `no_reference` (no embedded, non-forced text subtitle to compare with),
       `no_speech` (no embedded subtitle, and the audio has too little speech to compare with),
-      `reference_sparse` or `subtitle_sparse` (too few lines) or `error`, `""` when not checked
-      yet or decided; `audio_inconclusive`: the audio gave no clear match.
+      `audio_inconclusive` (no embedded subtitle, and the audio gave no clear match),
+      `reference_sparse` or `subtitle_sparse` (too few lines) or `error`; `""` when not checked
+      yet or decided.
     - `subtitleJobs: [{language, lastResult, nextTry}]`: the last search per language.
       `lastResult` is `found`, `not_found` (no provider had anything), `no_match` (nothing that
       fits this video), `waiting_for_quota`, `waiting_for_login` (a provider refused the login or has none),
-      `waiting_for_provider` (a provider could not be reached or its search failed), `audio_failed` (the audio could not be read), `reference_failed` (the embedded track to check
+      `waiting_for_provider` (a provider could not be reached or its search failed), `audio_failed` (the audio could not be read; tried again in a day), `reference_failed` (the embedded track to check
       against could not be read; tried again in a day), `write_failed` (the file could not be
       saved; tried again in a day) or `rejected`. `nextTry` is Unix seconds, `0` = none planned.
   - **Subtitle limits:** a run downloads at most 3 candidates per file and language (so a title

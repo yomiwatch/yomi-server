@@ -965,7 +965,7 @@
   "sub.job.waiting_for_quota": "wacht op daglimiet",
   "sub.job.waiting_for_login": "wacht op inloggen",
   "sub.job.waiting_for_provider": "wacht op de ondertitelbron",
-  "sub.job.reference_failed": "kon niet vergeleken worden met het geluid",
+  "sub.job.reference_failed": "kon de ingebouwde ondertitel om mee te vergelijken niet lezen",
   "sub.job.write_failed": "kon niet opgeslagen worden",
   "sub.job.rejected": "afgewezen",
   "sub.state.ok": "gesynchroniseerd",

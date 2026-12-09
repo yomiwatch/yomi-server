@@ -673,8 +673,8 @@ export interface SubtitleFile {
   location?: "media" | "data";
   /** Why a download is in the data folder, as the server recorded it; "" when not known. */
   locationReason?: "name_taken" | "not_writable" | "";
-  /** Why a check left it unchecked: no embedded text subtitle to compare with, too few lines, an error; "" when not checked yet (or decided). */
-  checkNote?: "no_reference" | "reference_sparse" | "subtitle_sparse" | "error" | "audio_inconclusive" | "";
+  /** Why a check left it unchecked: no embedded text subtitle to compare with, too little speech, no clear match with the audio, too few lines, an error; "" when not checked yet (or decided). */
+  checkNote?: "no_reference" | "no_speech" | "reference_sparse" | "subtitle_sparse" | "error" | "audio_inconclusive" | "";
 }
 
 export interface SubtitleCorrection {
