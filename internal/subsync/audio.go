@@ -21,26 +21,58 @@ var (
 )
 
 // AudioOptions tune AlignAudio. A zero field means "use the
-// DefaultAudioOptions value".
+// DefaultAudioOptions value" (MinWindowScore: only exactly 0, so a negative
+// threshold can be asked for).
 type AudioOptions struct {
 	MinScore       float64 // accept at or above this Score
 	MinWindowScore float64 // and with WorstWindow at or above this
 	MinPeak        float64 // and the centered correlation at the fit at least this many times the best one more than 3 s away
 	MinAgreement   float64 // and at least this share of 120 s windows finding the same offset (within 0.5 s)
+	MaxPartial     float64 // and no head or tail of the subtitle gaining more than this (Score × its share) at another offset ≥ 1 s away
+	MaxSpread      float64 // and the agreeing windows' offsets with an interquartile range of at most this (s)
 }
 
-// DefaultAudioOptions are the acceptance thresholds of AlignAudio.
+// DefaultAudioOptions are the acceptance thresholds of AlignAudio, tuned
+// on real videos (tools/subsync-tune -audio): 43 videos (28 episodes, 15
+// films; 38 with a 5.1 mix, 5 stereo; speech from internal/speech), ground
+// truth Align(embedded text track, sidecar subtitle). 257 right pairs (each
+// embedded track as is; each sidecar as is, +3.7 s, −8 s, ×25/23.976,
+// ×23.976/25), 1806 cross pairs (every video's speech against every other
+// video's sidecar) and 258 partial pairs (each embedded track shifted ±6 s
+// from 30, 50 and 70% of its cues on):
+//
+//	              accepted right        best cross / partial pair passing
+//	              min / median / max    the other four checks
+//	Score         0.276 / 0.657 / —     none / none
+//	peak          1.284 / 2.510 / —     none / none
+//	agreement     0.240 / 0.589 / —     0.105 (2.1× below 0.22) / none
+//	Partial       — / 0.000 / 0.022     none / 0.033 (1.2× above 0.027)
+//	Spread        — / 0.035 / 0.370     none / none
+//	WorstWindow   −1.044 / 0.118 / —    not used: right pairs go far below
+//	                                    the cross pairs' 0.213
+//
+// Agreement is the measure that separates the cross pairs and Partial the
+// one that separates the partial pairs: no cross or partial pair fails only
+// Score, peak or Spread. Accepted: 0 of 1806 cross, 0 of 258 partial pairs.
+// Rejected: 5 right pairs, all of one video (an animated episode with speech
+// detected in 86% of its runtime: agreement 0, peak 1.04).
+//
+// A wrong part under ~15% of the cue time can pass (parts that small are
+// not tested, to keep chance matches of short stretches such as songs out):
+// with ±6 s on the first or last 10%, 128 of 172 were accepted, on 20%
+// 6 of 172. The fit then follows the rest, so the result is no worse than
+// the subtitle was.
+//
+// Spread does not predict the error on this data. MaxSpread 0.4 rejects
+// windows that only agree within agreeTol (uniform in ±0.5 s gives 0.5).
+// Offset error of the 252 accepted right pairs: median 52 ms, max 0.32 s.
+// This leaves out three videos whose embedded track is itself off the audio
+// by 17.4, 1.16 and 0.52 s, as AlignAudio of the track finds. Against that
+// corrected truth their errors are 0.00, 0.29 and 0.07 s. The first two
+// are confirmed by every offset estimator and a raw overlap scan. The
+// 0.52 s rests on AlignAudio's own −0.52 s alone and is unproven.
 func DefaultAudioOptions() AudioOptions {
-	// Provisional until tuned on real videos. Measured on synthetic data
-	// (audio_test.go, 45-minute films, seeds 40–59, right subtitles with and
-	// without music and 10–40% random bursts, wrong ones dense or sparse):
-	//   Score:       right 0.47–0.59, wrong ≤ 0.09
-	//   WorstWindow: right ≥ 0.012 (a window with a third of the lines
-	//                missed), wrong ≤ −0.23; MinWindowScore 0.005 sits
-	//                just above 0 (a zero field means "use the default")
-	//   peak:        right ≥ 1.87, wrong ≤ 1.60
-	//   agreement:   right ≥ 0.98 clean, ≥ 0.58 with noise; wrong ≤ 0.07
-	return AudioOptions{MinScore: 0.35, MinWindowScore: 0.005, MinPeak: 1.5, MinAgreement: 0.8}
+	return AudioOptions{MinScore: 0.2, MinWindowScore: math.Inf(-1), MinPeak: 1.2, MinAgreement: 0.22, MaxPartial: 0.027, MaxSpread: 0.4}
 }
 
 func (o AudioOptions) withDefaults() AudioOptions {
@@ -48,7 +80,7 @@ func (o AudioOptions) withDefaults() AudioOptions {
 	if o.MinScore <= 0 {
 		o.MinScore = d.MinScore
 	}
-	if o.MinWindowScore <= 0 {
+	if o.MinWindowScore == 0 {
 		o.MinWindowScore = d.MinWindowScore
 	}
 	if o.MinPeak <= 0 {
@@ -56,6 +88,12 @@ func (o AudioOptions) withDefaults() AudioOptions {
 	}
 	if o.MinAgreement <= 0 {
 		o.MinAgreement = d.MinAgreement
+	}
+	if o.MaxPartial <= 0 {
+		o.MaxPartial = d.MaxPartial
+	}
+	if o.MaxSpread <= 0 {
+		o.MaxSpread = d.MaxSpread
 	}
 	return o
 }
@@ -70,11 +108,23 @@ const (
 	agreeTol    = 0.5  // s, a window whose own offset is this close to the fit agrees
 )
 
+// Tuned with the AudioOptions (see DefaultAudioOptions).
+const (
+	partialAway    = 1.0  // s, another offset for part of the subtitle is at least this far from the fit
+	partialRange   = 30.0 // s, and at most this far
+	minPartShare   = 0.15 // a part has at least this share of the cue time
+	identityMargin = 0.02 // ratio 1, offset 0 is kept when its Score is within this of the fit's
+	identityMax    = 0.3  // s, and the fit's offset within this of 0
+)
+
 // AlignAudio corrects sub against speech, the stretches of speech detected
 // in the video's audio: one ratio (from the known frame-rate changes) and one
 // offset within ±120 s. It is the fallback when there is no reference
-// subtitle; speech carries no words, so only timing is compared, and jumps
-// (cut or added scenes) are not looked for.
+// subtitle; speech carries no words, so only timing is compared. Jumps (cut
+// or added scenes) are not corrected: a subtitle of which a head or tail
+// fits better at another offset is inconclusive (MaxPartial). A fit within
+// 0.3 s of the subtitle as it is, and scoring hardly better, returns ratio 1
+// and offset 0: the subtitle is left as it is.
 //
 // Cues that are only a sound or music (“[door slams]”, “♪ … ♪”) are not used
 // for the fit but are corrected along. Cues placed before 0 or more than 30 s
@@ -86,15 +136,17 @@ const (
 // ErrSubtitleTooSparse (under 150 cues of speech), and ErrAudioInconclusive
 // with the best attempt when any AudioOptions check fails.
 func AlignAudio(speech []Interval, subIn []Cue, o AudioOptions) (Result, error) {
-	res, _, err := alignAudio(speech, subIn, o)
+	res, _, err := AlignAudioChecks(speech, subIn, o)
 	return res, err
 }
 
-// audioChecks are the acceptance measures besides Score and WorstWindow.
-type audioChecks struct{ peak, agreement float64 }
+// AudioChecks are AlignAudio's acceptance measures besides Score and
+// WorstWindow (see AudioOptions).
+type AudioChecks struct{ Peak, Agreement, Partial, Spread float64 }
 
-// alignAudio also reports the peak sharpness and window agreement.
-func alignAudio(speech []Interval, subIn []Cue, o AudioOptions) (Result, audioChecks, error) {
+// AlignAudioChecks is AlignAudio that also reports the peak sharpness and
+// window agreement, to tune the AudioOptions.
+func AlignAudioChecks(speech []Interval, subIn []Cue, o AudioOptions) (Result, AudioChecks, error) {
 	o = o.withDefaults()
 	var raw []iv
 	for _, s := range speech {
@@ -103,7 +155,7 @@ func alignAudio(speech []Interval, subIn []Cue, o AudioOptions) (Result, audioCh
 	sort.Slice(raw, func(i, j int) bool { return raw[i].s < raw[j].s })
 	raw = union(raw)
 	if length(raw) < minSpeech {
-		return Result{}, audioChecks{}, ErrSpeechTooSparse
+		return Result{}, AudioChecks{}, ErrSpeechTooSparse
 	}
 	var order []int // usable subtitle cues, by start
 	for i, c := range subIn {
@@ -122,7 +174,7 @@ func alignAudio(speech []Interval, subIn []Cue, o AudioOptions) (Result, audioCh
 		}
 	}
 	if len(spoken) < minSubCues {
-		return Result{}, audioChecks{}, ErrSubtitleTooSparse
+		return Result{}, AudioChecks{}, ErrSubtitleTooSparse
 	}
 	rx := newSpeechIndex(raw)
 
@@ -136,9 +188,12 @@ func alignAudio(speech []Interval, subIn []Cue, o AudioOptions) (Result, audioCh
 		}
 	}
 	xs := mergeClose(scale(spoken, r0))
-	// The overlap optimum is pulled by cue ends lingering after the speech;
-	// cue starts sit on speech onsets.
 	b := onsetOffset(raw, xs, b0)
+	// A subtitle that is nearly right stays as it is: the fit is only as
+	// precise as the detected speech edges.
+	if r0 == 1 && math.Abs(b) <= identityMax && rx.audioScore(xs, 0) >= rx.audioScore(xs, b)-identityMargin {
+		b = 0
+	}
 
 	res := Result{Ratio: r0, Segments: []Segment{{Offset: dur(b)}}, Dropped: len(subIn) - len(order)}
 	lastSpeech := raw[len(raw)-1].e
@@ -154,20 +209,22 @@ func alignAudio(speech []Interval, subIn []Cue, o AudioOptions) (Result, audioCh
 	res.Score = rx.audioScore(xs, b)
 	wins := audioWindows(xs)
 	res.WorstWindow = res.Score // min(Score, every window's score)
-	agree := 0
+	var agreeing []float64      // the offsets of the windows agreeing with the fit
 	for _, w := range wins {
 		res.WorstWindow = math.Min(res.WorstWindow, rx.audioScore(w, b))
-		if math.Abs(rx.localOffset(raw, w, b)-b) <= agreeTol {
-			agree++
+		if lo := rx.localOffset(raw, w, b); math.Abs(lo-b) <= agreeTol {
+			agreeing = append(agreeing, lo)
 		}
 	}
-	agreement := 1.0
+	ch := AudioChecks{Peak: rx.peak(xs, b), Agreement: 1}
 	if len(wins) > 0 {
-		agreement = float64(agree) / float64(len(wins))
+		ch.Agreement = float64(len(agreeing)) / float64(len(wins))
 	}
-	ch := audioChecks{peak: rx.peak(xs, b), agreement: agreement}
+	ch.Partial = rx.partialGain(raw, xs, b)
+	ch.Spread = iqr(agreeing)
 
-	if res.Score < o.MinScore || res.WorstWindow < o.MinWindowScore || ch.peak < o.MinPeak || ch.agreement < o.MinAgreement {
+	if res.Score < o.MinScore || res.WorstWindow < o.MinWindowScore || ch.Peak < o.MinPeak || ch.Agreement < o.MinAgreement ||
+		ch.Partial > o.MaxPartial || ch.Spread > o.MaxSpread {
 		return res, ch, ErrAudioInconclusive
 	}
 	return res, ch, nil
@@ -176,12 +233,22 @@ func alignAudio(speech []Interval, subIn []Cue, o AudioOptions) (Result, audioCh
 var bracketRe = regexp.MustCompile(`\[[^\]]*\]|\([^)]*\)`)
 
 // soundOnly reports whether a cue is no speech: only bracketed sound
-// descriptions, a music mark, or nothing.
+// descriptions, music (a ♪ anywhere, or a line starting with "* " or "# "
+// or ending in "*" or " #": lyrics marked without ♪), or nothing. Sung
+// lyrics repeat with the song, so they also match a shifted copy of it.
 func soundOnly(text string) bool {
 	if strings.ContainsAny(text, "♪♫") {
 		return true
 	}
-	rest := bracketRe.ReplaceAllString(tagRe.ReplaceAllString(text, ""), "")
+	plain := tagRe.ReplaceAllString(text, "")
+	for _, l := range strings.Split(plain, "\n") {
+		l = strings.TrimSpace(l)
+		if l == "*" || l == "#" || strings.HasPrefix(l, "* ") || strings.HasPrefix(l, "# ") ||
+			strings.HasSuffix(l, "*") || strings.HasSuffix(l, " #") {
+			return true
+		}
+	}
+	rest := bracketRe.ReplaceAllString(plain, "")
 	return !strings.ContainsFunc(rest, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) })
 }
 
@@ -215,8 +282,14 @@ func mergeClose(in []iv) []iv {
 	return out
 }
 
-// onsetOffset refines offset b: the median distance from each placed cue
-// start to the nearest speech onset, over those within onsetTol.
+// onsetOffset refines offset b (on the raster of the coarse search) halfway
+// towards the speech onsets: by half the median distance from each placed
+// cue start to the nearest speech onset, over those within onsetTol. The
+// overlap optimum is pulled early by cues lingering after the speech, the
+// onsets late where the detector starts speech late; halfway between them
+// is the most precise on 43 real videos (median 0.07 s, max 0.32 s against
+// the ground truth, where the overlap alone reaches 0.65 s, the onsets alone
+// 0.42 s, and cue ends vary with the subtitle's own timing style).
 func onsetOffset(raw, xs []iv, b float64) float64 {
 	var ds []float64
 	for _, c := range xs {
@@ -232,15 +305,70 @@ func onsetOffset(raw, xs []iv, b float64) float64 {
 			ds = append(ds, best)
 		}
 	}
-	if len(ds) == 0 {
-		return b
+	return b + medianOf(ds)/2
+}
+
+// medianOf is the median of xs (sorted in place), 0 if empty.
+func medianOf(xs []float64) float64 {
+	if len(xs) == 0 {
+		return 0
 	}
-	slices.Sort(ds)
-	m := ds[len(ds)/2]
-	if len(ds)%2 == 0 {
-		m = (ds[len(ds)/2-1] + m) / 2
+	slices.Sort(xs)
+	m := xs[len(xs)/2]
+	if len(xs)%2 == 0 {
+		m = (xs[len(xs)/2-1] + m) / 2
 	}
-	return b + m
+	return m
+}
+
+// iqr is the interquartile range of xs (sorted in place), 0 with fewer than 4.
+func iqr(xs []float64) float64 {
+	if len(xs) < 4 {
+		return 0
+	}
+	slices.Sort(xs)
+	q := func(p float64) float64 {
+		f := p * float64(len(xs)-1)
+		i := int(f)
+		if i+1 >= len(xs) {
+			return xs[i]
+		}
+		return xs[i] + (f-float64(i))*(xs[i+1]-xs[i])
+	}
+	return q(0.75) - q(0.25)
+}
+
+// partialGain tests whether part of the subtitle belongs at another
+// offset: for the head and the tail of xs split at every 5% of its
+// intervals, each with at least minPartShare of the cue time, the best
+// offset partialAway to partialRange from the fit b (by
+// centered correlation, refined on the speech onsets), and how much more of
+// the part's time is on speech there than at b, chance-corrected and
+// weighted by the part's share. It returns the largest such gain.
+func (rx *refIndex) partialGain(raw, xs []iv, b float64) float64 {
+	total, best := length(xs), 0.0
+	for step := 1; step < 20; step++ {
+		k := step * len(xs) / 20
+		for _, part := range [2][]iv{xs[:k], xs[k:]} {
+			if len(part) < minWindowCues || length(part) < minPartShare*total {
+				continue
+			}
+			k0, vals := rx.centered(part, b-partialRange, b+partialRange)
+			bi := -1
+			for i, v := range vals {
+				if math.Abs(float64(k0+i)*binSize-b) >= partialAway && (bi < 0 || v > vals[bi]) {
+					bi = i
+				}
+			}
+			if bi < 0 {
+				continue
+			}
+			o := onsetOffset(raw, part, float64(k0+bi)*binSize)
+			gain := (rx.audioScore(part, o) - rx.audioScore(part, b)) * length(part) / total
+			best = max(best, gain)
+		}
+	}
+	return best
 }
 
 // audioScore is the chance-corrected share of u's time on speech at offset

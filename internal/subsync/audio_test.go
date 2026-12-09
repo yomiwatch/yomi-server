@@ -12,15 +12,17 @@ import (
 const episode = 45 * 60.0
 
 // speechFrom is what a speech detector finds for the dialogue of ref: each
-// cue's interval, 0.6 s shorter (cues linger after the line), cut into 2–3
-// bursts when longer than 3 s, 10% of the bursts missed, and every boundary
-// jittered by up to ±0.15 s.
+// cue's interval starting 0.1 s later and ending 0.2 s earlier (cues appear
+// just before the line and linger after it: the medians measured with
+// internal/speech on 40 real videos' in-sync embedded tracks were +0.09 s and
+// −0.19 s), cut into 2–3 bursts when longer than 3 s, 10% of the bursts
+// missed, and every boundary jittered by up to ±0.15 s.
 func speechFrom(ref []Cue, seed uint64) []Interval {
 	r := rand.New(rand.NewPCG(seed, 23))
 	jit := func() float64 { return (r.Float64()*2 - 1) * 0.15 }
 	var out []Interval
 	for _, c := range ref {
-		s, e := c.Start.Seconds(), c.End.Seconds()-0.6
+		s, e := c.Start.Seconds()+0.1, c.End.Seconds()-0.2
 		e = math.Max(e, s+0.3)
 		parts := 1
 		if e-s > 3 {
@@ -71,16 +73,16 @@ func transform(cs []Cue, k, d float64) []Cue {
 	return out
 }
 
-// alignAudioLog runs alignAudio and logs the measures the thresholds act on.
+// alignAudioLog runs AlignAudioChecks and logs the measures the thresholds act on.
 func alignAudioLog(t *testing.T, speech []Interval, sub []Cue) (Result, error) {
 	t.Helper()
-	res, ch, err := alignAudio(speech, sub, AudioOptions{})
+	res, ch, err := AlignAudioChecks(speech, sub, AudioOptions{})
 	off := time.Duration(0)
 	if len(res.Segments) > 0 {
 		off = res.Segments[0].Offset
 	}
 	t.Logf("err %v ratio %.6f offset %v score %.3f worst %.3f dropped %d", err, res.Ratio, off, res.Score, res.WorstWindow, res.Dropped)
-	t.Logf("peak %.3f agreement %.3f", ch.peak, ch.agreement)
+	t.Logf("peak %.3f agreement %.3f", ch.Peak, ch.Agreement)
 	return res, err
 }
 
@@ -200,9 +202,48 @@ func TestSoundOnly(t *testing.T) {
 		"[Anna] Where are you?": false,
 		"(whispering) Go.":      false,
 		"#1 on the list.":       false,
+		// Lyrics marked with * or # instead of ♪.
+		"* They say we're young*":               true,
+		"* And we don't know,\nwon't find out*": true,
+		"# Happy birthday to you #":             true,
+		"<i>* *</i>":                            true,
+		"It's 5 * 3.":                           false,
 	} {
 		if got := soundOnly(text); got != want {
 			t.Errorf("soundOnly(%q) = %v, want %v", text, got, want)
+		}
+	}
+}
+
+// A subtitle of which only a head or tail is in sync is inconclusive, not
+// fitted to its larger part.
+func TestAlignAudioPartial(t *testing.T) {
+	for seed := uint64(60); seed < 66; seed++ {
+		ref := genReference(seed, episode)
+		speech := speechFrom(ref, seed)
+		for _, share := range []float64{0.3, 0.5, 0.7} {
+			sub := append([]Cue(nil), ref...)
+			for i := int(share * float64(len(sub))); i < len(sub); i++ {
+				sub[i].Start += 6 * time.Second
+				sub[i].End += 6 * time.Second
+			}
+			if _, err := alignAudioLog(t, speech, sub); !errors.Is(err, ErrAudioInconclusive) {
+				t.Errorf("seed %d, shifted from %.0f%%: err = %v, want ErrAudioInconclusive", seed, 100*share, err)
+			}
+		}
+	}
+}
+
+// A subtitle that the fit hardly improves (50 ms off) is left as it is.
+func TestAlignAudioNearlyInSync(t *testing.T) {
+	for seed := uint64(70); seed < 76; seed++ {
+		ref := genReference(seed, episode)
+		res, err := alignAudioLog(t, speechFrom(ref, seed), transform(ref, 1, 0.05))
+		if err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+		if res.Ratio != 1 || oneOffset(t, res) != 0 {
+			t.Errorf("seed %d: ratio %v offset %v, want the subtitle as it is", seed, res.Ratio, res.Segments[0].Offset)
 		}
 	}
 }
