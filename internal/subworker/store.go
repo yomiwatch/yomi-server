@@ -28,10 +28,14 @@ type record struct {
 	note        string // unchecked: why (check_note, e.g. no_reference)
 }
 
-// subtitleDir is Yomi's folder for the subtitles of one file.
-func (w *Worker) subtitleDir(fileID int64) string {
-	return filepath.Join(w.cfg.ConfigDir, "subtitles", strconv.FormatInt(fileID, 10))
+// SubtitleDir is Yomi's folder for the subtitles (and the speech cache) of
+// one file, under the config folder.
+func SubtitleDir(configDir string, fileID int64) string {
+	return filepath.Join(configDir, "subtitles", strconv.FormatInt(fileID, 10))
 }
+
+// subtitleDir is SubtitleDir of this worker's config folder.
+func (w *Worker) subtitleDir(fileID int64) string { return SubtitleDir(w.cfg.ConfigDir, fileID) }
 
 func nullInt(v int64) any {
 	if v == 0 {

@@ -281,10 +281,9 @@ func run(cfg config.Config, log *slog.Logger) error {
 			return api.SubtitleVTT(ctx, fileID, path, index)
 		},
 		// Subtitles of a video without a reference subtitle are checked
-		// against its speech, cached in the worker's folder of the file
-		// (Worker.subtitleDir; the worker does not exist yet here).
+		// against its speech, cached in the worker's folder of the file.
 		Speech: speech.Source{FFmpeg: cfg.FFmpeg, CacheDir: func(id int64) string {
-			return filepath.Join(cfg.ConfigDir, "subtitles", strconv.FormatInt(id, 10))
+			return subworker.SubtitleDir(cfg.ConfigDir, id)
 		}}.Speech,
 		Providers:        providers,
 		MetadataLanguage: func(context.Context) string { return api.MetadataLanguage() },
