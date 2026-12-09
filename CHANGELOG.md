@@ -4,3 +4,101 @@ What changed in each release of yomi-server, for the people who run and use Yomi
 under [Unreleased]; a release moves them under its version (`docs/releasing.md`).
 
 ## [Unreleased]
+
+### New Features
+
+- **Scan a single title.** A movie's or series' options menu has Scan title (in the grid, the list and on the title page): it rescans only that title's folders and says what changed, e.g. "Dune scanned: 1 new, 2 updated". New files elsewhere in the library still wait for a library scan.
+- **Set an episode's number by hand.** When a file name gives the wrong season or episode, an episode's options menu on the admin title page has Set episode number; Use number from file name undoes it. The number survives rescans and the row is tagged as set by hand. Watch progress of the old episode is not carried over.
+- **More button for long overviews.** The title page in the admin screen (4 lines) and in the web app (3 lines) shows More / Less when the overview is cut off.
+
+### Changes & Improvements
+
+#### Subtitles
+
+- **Subtitle providers, OpenSubtitles works out of the box.** Admin → Settings → Subtitles now lists subtitle providers with a Set up dialog. OpenSubtitles no longer needs your own API key, and an account is optional: without one you get a few downloads a day, with one more. **Upgrading:** OpenSubtitles is switched on, also on servers where subtitles were off; switch it off on that page if you don't want downloads.
+- **Better OpenSubtitles matches.** A search by TMDB id is only used when the file's hash finds nothing, and the Test button signs in fresh.
+
+#### Admin screen
+
+- **Settings split into pages.** Settings has a submenu with General, Metadata, Transcoding, Network and Subtitles pages.
+- **Edit title opens with the current match.** A matched title shows its match with a View on TMDB link; Search for another match opens the search, filled in with title and year. Until you pick a result the dialog shows the title's current poster, and changing only the age rating no longer contacts TMDB. The button and menu item are now called Edit.
+- **Long subtitle lists folded.** Movie rows in the media list and episode rows on the title page show at most 3 subtitle languages (wanted ones are always shown); a +N button shows the rest.
+- **Scan library left the title menu.** The options menu of a movie or series has Scan title instead; a library scan stays on the Libraries page.
+
+#### Web app
+
+- **Loading placeholders.** Pages show grey shapes of the cards, rows and banners that are coming instead of a spinner.
+- **Watched check like on the TV.** A watched poster is dimmed with an amber check at the top right instead of a Watched pill; the ⋯ menu button moved to the top left.
+- **Simpler household and devices pages.** The household page and its menu item are called Household, and explanatory lines were removed from both pages and from the account panel.
+
+### Bug Fixes
+
+- **Fixed an episode file creating a second series.** An unrecognised file in a series folder (such as "Hawkeye (2021)") now joins the series its other episodes belong to, and a placeholder in a "Season N" folder goes into that season.
+- **Fixed switch labels in the admin settings.** The label of a switch row now sits centred next to the switch.
+
+## [0.3.0] - 2026-12-08
+
+### New Features
+
+#### Subtitles
+
+- **External subtitles.** Subtitle files next to a video (SRT, WebVTT, ASS) are offered as extra tracks in the apps, also with 3-letter language codes or non-UTF-8 text.
+- **Automatic subtitle downloads from OpenSubtitles.** For the languages you want, Yomi downloads missing subtitles for played titles at set times of day, stores them next to the video (or in its data folder when that is not possible) and never touches files it did not write. Set it up under Admin → Settings → Subtitles, with a Test button and the remaining downloads.
+- **Subtitles synced to the video.** Yomi checks downloaded and existing subtitle files against an embedded track and fixes offsets, drift and cut scenes in a corrected copy; a subtitle that doesn't fit the video is rejected.
+- **Subtitles in the media browser.** The admin media list and title pages show subtitle languages per title and file, a filter for titles without subtitles, where a download is stored, and actions to search now or try another subtitle.
+
+#### Playback
+
+- **Default audio and subtitle language per profile.** Set them in the profile dialog of the admin screen or the web app's household page; the server picks the tracks to play from them.
+- **Track choice per title.** A pick in the web app's audio & subtitles panel or in the player is remembered for that title; Use profile default clears it.
+
+#### Network
+
+- **Announce on the local network.** Yomi announces itself over Bonjour so the phone app can find it; switch it under Admin → Settings. Docker needs host networking for this; the switch is hidden on a VPS.
+
+### Changes & Improvements
+
+- **Back returns to where you were.** In the web app, Back and Forward restore the page's scroll position and how far each row was scrolled.
+
+## [0.2.0] - 2026-12-06
+
+### New Features
+
+#### Admin screen
+
+- **Media browser.** Movies and Series in the admin navigation show your library as a poster grid or a table, with search, sort, filter chips and counts. A title page shows files, tracks, codecs, seasons and episodes, and unrecognised items get a suggested TMDB search.
+- **Movie versions.** Files of the same movie (in one folder, or matched to the same TMDB title) become versions of one movie; a broken version no longer marks the movie as a problem. Edit title asks before a match makes a movie a version of another.
+
+#### Web app
+
+- **Mark as watched.** Cards have a ⋯ menu to mark a title watched or not watched, the title page has a watched toggle, Mark season as watched and a check per episode, and watched posters are marked.
+- **Hide spoilers.** A per-profile setting (on by default) blurs the still and hides the description of episodes you have not started. Change it in the profile dialog.
+- **New home rows and collections.** Home shows continue watching, new episodes, collections, favourites, discover and recently added. A collection opens a page with all its movies.
+- **Audio & subtitles panel on the title page.** It always fits the screen and becomes a bottom sheet on phones.
+
+#### Installing
+
+- **Linux install in one command.** `curl -fsSL https://yomi.watch/install.sh | sudo sh` installs the latest release as a systemd service, with ffmpeg, a yomi user and the media folder.
+
+### Changes & Improvements
+
+- **Better title search.** Edit title lists the exact title and year first, like the automatic match.
+- **Faster home screen.** With large libraries the home screen loads in a fraction of the time (3.2 s to 50 ms in a test with 2000 movies).
+- **Web app polish.** A Back button on the title page, hover states on buttons and cards, a clearer search field and better backdrop crops. Password left the profile menu; the account page keeps it.
+- **New logo.** The Yomi mark has a new fold.
+
+### Bug Fixes
+
+- **Fixed audio running ahead after resuming.** When resuming a video that is copied rather than converted, the audio could run seconds ahead for the whole session.
+- **Fixed menus being cut off in the admin screen.** Menus on the title page and in the media table now always open fully visible.
+
+## [0.1.0] - 2026-12-03
+
+### New Features
+
+- **Media server for the Yomi apps.** Yomi scans your movie and series folders, matches them with TMDB in your metadata language and plays them on the TV app, the web app and the iOS app, converting video on the fly (with hardware acceleration) only when a device needs it.
+- **Households, profiles and users.** Profiles with age limits by country rating, users with invitations and password links, household libraries and TVs paired with a code or QR code.
+- **Admin screen.** A first-start setup, libraries with a folder picker, scan status, transcoding and metadata settings, users, devices and an event log.
+- **Reachable over the internet.** Through Yomi Connect the server gets its own https address and certificate on one port, with a live reachability check, an optional custom URL and a quality limit for viewers outside the home so they share your upload.
+- **Install anywhere.** Docker image for amd64 and arm64 with templates for Unraid, plus Docker Compose, Synology, a Linux binary with systemd, a VPS or seedbox and Raspberry Pi.
+- **Signed updates.** The admin screen shows when a new version is out, and `yomi-server update` installs a signed release with rollback.
