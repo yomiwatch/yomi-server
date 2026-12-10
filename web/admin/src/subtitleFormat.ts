@@ -136,7 +136,7 @@ export function subtitleRows(f: TitleFile, wanted: string[], embedded: boolean):
   return rows;
 }
 
-/** The accessible word for a chip state. */
-export function stateText(state: SubtitleState): string {
-  return t(`sub.state.${state}`);
+/** What a chip says in words: "No Dutch subtitle", "Dutch subtitle, synced". */
+export function stateText(state: SubtitleState, language: string): string {
+  return t(`sub.state.${state}`, { lang: languageName(language) });
 }

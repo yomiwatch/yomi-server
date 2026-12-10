@@ -52,9 +52,9 @@ describe("MediaTable subtitle chips", () => {
     const cell = screen.getByText("NL").closest("td")!;
     const chips = [...cell.querySelectorAll(".media-lang")];
     expect(chips.map((c) => [c.textContent, c.className])).toEqual([
-      ["NL (synced)", "media-lang media-lang-ok"],
-      ["EN (not checked)", "media-lang media-lang-pending"],
-      ["DE (none)", "media-lang media-lang-none"],
+      ["NL (Dutch subtitle, synced)", "media-lang media-lang-ok"],
+      ["EN (English subtitle, not checked yet)", "media-lang media-lang-pending"],
+      ["DE (No German subtitle)", "media-lang media-lang-none"],
       ["+1", "media-lang media-lang-more"],
     ]);
     expect(chips[0].querySelector("svg")).toBeTruthy();
@@ -63,7 +63,7 @@ describe("MediaTable subtitle chips", () => {
 
   it("follows the configured language order, not the order of the answer", () => {
     show("movie", [item(1, { subtitleStatus: { en: "ok", nl: "none" } })], vi.fn(), vi.fn(), ["nl", "en"]);
-    expect([...document.querySelectorAll(".media-lang")].map((c) => c.textContent)).toEqual(["NL (none)", "EN (synced)"]);
+    expect([...document.querySelectorAll(".media-lang")].map((c) => c.textContent)).toEqual(["NL (No Dutch subtitle)", "EN (English subtitle, synced)"]);
   });
 
   it("shows the coverage of a series per language", () => {
@@ -77,8 +77,8 @@ describe("MediaTable subtitle chips", () => {
     expect(headers()).toEqual(["Title", "Episodes", "Subtitles", "Age", "Added", "Options"]);
     const chips = [...document.querySelectorAll(".media-lang")];
     expect(chips.map((c) => [c.className, c.textContent])).toEqual([
-      ["media-lang media-lang-partial", "NL14/16 (some episodes)"],
-      ["media-lang media-lang-ok", "EN16/16 (synced)"],
+      ["media-lang media-lang-partial", "NL14/16 (Dutch subtitle in some episodes)"],
+      ["media-lang media-lang-ok", "EN16/16 (English subtitle, synced)"],
     ]);
   });
 
@@ -96,13 +96,13 @@ describe("MediaTable subtitle chips", () => {
   it("folds the other languages past 3 behind a +N button", () => {
     show("movie", [item(1, { subtitleLanguages: ["en", "fr", "de", "es", "it"] })], vi.fn(), vi.fn(), ["nl"]);
     const texts = () => [...document.querySelectorAll(".media-lang")].map((c) => c.textContent);
-    expect(texts()).toEqual(["NL (none)", "EN", "FR", "+3"]);
+    expect(texts()).toEqual(["NL (No Dutch subtitle)", "EN", "FR", "+3"]);
     const more = screen.getByRole("button", { name: "Also: DE, ES, IT" });
     expect(more.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(more);
-    expect(texts()).toEqual(["NL (none)", "EN", "FR", "DE", "ES", "IT", "Show fewer"]);
+    expect(texts()).toEqual(["NL (No Dutch subtitle)", "EN", "FR", "DE", "ES", "IT", "Show fewer"]);
     fireEvent.click(screen.getByRole("button", { name: "Show fewer" }));
-    expect(texts()).toEqual(["NL (none)", "EN", "FR", "+3"]);
+    expect(texts()).toEqual(["NL (No Dutch subtitle)", "EN", "FR", "+3"]);
   });
 });
 

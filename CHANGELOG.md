@@ -13,6 +13,8 @@ under [Unreleased]; a release moves them under its version (`docs/releasing.md`)
 
 - **Original audio is the language the title was made in.** With the audio set to Original, Yomi now plays the track in the movie's or series' original language (from TMDB), not the track the file marks as default, which in some releases is a dubbed one; a chosen language the file does not have now also falls back to the original language first, then to the file's default track. After updating, Yomi fetches the details of your movies and series from TMDB once more to learn their original language.
 
+- **Missing subtitles are clearer in the admin lists.** In the movie and series lists, a subtitle language that a title does not have is now struck through in a dashed outline instead of only dimmed, and hovering a language says what it means, for example "No Dutch subtitle" or "Dutch subtitle, not checked yet".
+
 ## [0.5.0] - 2026-12-09
 
 ### New Features

@@ -4186,9 +4186,14 @@
   color: var(--accent);
 }
 
+/* Missing: struck through in a dashed outline, so it does not read as present. */
 .media-lang-none {
-  background: var(--line);
+  background: transparent;
+  box-shadow: none;
+  outline: 1px dashed rgba(163, 168, 179, 0.55); /* --muted, softer */
+  outline-offset: -1px;
   color: var(--muted);
+  text-decoration: line-through;
 }
 
 .title-subs .title-sub {
