@@ -187,6 +187,35 @@ func TestFFmpegConvertsExternalSRT(t *testing.T) {
 	}
 }
 
+// Every sidecar format converts with the demuxer named for its extension,
+// and an SRT that looks like a playlist is still read as SRT.
+func TestFFmpegConvertsEachSubtitleFormat(t *testing.T) {
+	ffmpeg, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg not installed")
+	}
+	dir := t.TempDir()
+	for name, text := range map[string]string{
+		"a.vtt":   "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHallo\n",
+		"a.ass":   "[Script Info]\nScriptType: v4.00+\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hallo\n",
+		"a.ssa":   "[Script Info]\nScriptType: v4.00+\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hallo\n",
+		"m3u.srt": "#EXTM3U\n1\n00:00:01,000 --> 00:00:02,000\nHallo\n",
+	} {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var out strings.Builder
+		if err := ffmpegSubtitles(ffmpeg)(t.Context(), path, 0, &out); err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if !strings.HasPrefix(out.String(), "WEBVTT") || !strings.Contains(out.String(), "Hallo") {
+			t.Errorf("%s: vtt = %q", name, out.String())
+		}
+	}
+}
+
 func TestFFmpegConvertsLatin1SRT(t *testing.T) {
 	ffmpeg, err := exec.LookPath("ffmpeg")
 	if err != nil {

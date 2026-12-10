@@ -150,7 +150,7 @@ func (w *Worker) checkSubs(ctx context.Context, r *runState, t target, langs []s
 		if ref == nil && !r.audio {
 			o = outcome{kind: unchecked, reason: reasonNoReference}
 		} else {
-			raw, err := os.ReadFile(s.Path)
+			raw, err := subs.ReadFile(s.Path)
 			if err != nil {
 				w.log.Warn("subtitle check: reading a subtitle failed", "path", s.Path, "err", err)
 				continue

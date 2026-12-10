@@ -699,14 +699,19 @@ func (l *limiter) hit(key string, limit int, now time.Time) bool {
 	return w.n <= limit
 }
 
-// ffmpegSubtitles converts a text subtitle track to WebVTT.
+// ffmpegSubtitles converts a text subtitle track to WebVTT. ffmpeg may only
+// read local files, and a subtitle file gets the demuxer of its extension:
+// its text can come from a subtitle provider, and must not make ffmpeg
+// read it as a playlist or anything else.
 func ffmpegSubtitles(ffmpeg string) SubtitleFunc {
 	return func(ctx context.Context, path string, index int, w io.Writer) error {
 		ext := strings.ToLower(filepath.Ext(path))
 		external := subs.IsSubtitleExt(ext)
+		args := []string{"-nostdin", "-v", "error", "-protocol_whitelist", "file"}
 		if external {
+			args = append(args, "-f", subs.FFmpegFormat(ext))
 			// Subtitle files come in any encoding; ffmpeg assumes UTF-8.
-			raw, err := os.ReadFile(path)
+			raw, err := subs.ReadFile(path)
 			if err != nil {
 				return err
 			}
@@ -720,8 +725,8 @@ func ffmpegSubtitles(ffmpeg string) SubtitleFunc {
 				return err
 			}
 		}
-		cmd := exec.CommandContext(ctx, ffmpeg, "-nostdin", "-v", "error", "-i", path,
-			"-map", "0:"+strconv.Itoa(index), "-f", "webvtt", "-")
+		args = append(args, "-i", path, "-map", "0:"+strconv.Itoa(index), "-f", "webvtt", "-")
+		cmd := exec.CommandContext(ctx, ffmpeg, args...)
 		if !external {
 			cmd.Stdout = w
 			return cmd.Run()

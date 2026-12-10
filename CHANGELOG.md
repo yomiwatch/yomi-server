@@ -17,6 +17,7 @@ under [Unreleased]; a release moves them under its version (`docs/releasing.md`)
 - **Pairing a TV through Yomi Connect only works with a current TV app.** A pairing code from Yomi Connect is now accepted only when the TV bound it to itself, so no one else who learns the code (Yomi Connect included) can use it to pair a device. **Upgrading:** a TV with an older Yomi app shows an error when you pair it; update the app on that TV first.
 - **Resetting a password from the console no longer follows a linked database.** `reset-password`, run as root in the container console, now refuses a database file that is a link, and no longer keeps root rights when the database file is root's but its folder is not, so it cannot be made to write somewhere else as root.
 - **The Linux install script checks the release's signature.** `install.sh` now also checks that the release's checksum list is signed with Yomi's release key, as `yomi-server update` already did, so a tampered download is refused.
+- **Subtitle files are handled more strictly.** A subtitle file next to a video that is over 16 MB is no longer read (it is not a real subtitle and could fill the server's memory), and a subtitle file is always read as the format its extension says, so a downloaded file cannot make the converter read anything else.
 
 ## [0.7.0] - 2026-12-10
 
