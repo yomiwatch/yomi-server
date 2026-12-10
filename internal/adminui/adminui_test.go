@@ -8,7 +8,7 @@ import (
 	"testing/fstest"
 )
 
-const wantCSP = "default-src 'self'; img-src 'self' data: https://image.tmdb.org; style-src 'self'; script-src 'self'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+const wantCSP = "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 
 // testFS stands in for a real build: the committed dist only has the
 // placeholder index.html, without assets.

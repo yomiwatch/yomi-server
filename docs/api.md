@@ -495,6 +495,7 @@ Base path `/admin/api/v1`.
 | `DELETE /episodes/{id}/number` | | `{seriesId, episodeId}`: clears it, the files are placed by their names again | `item_not_found`, `library_scanning`, `scan_busy`, `scan_unavailable` |
 | `POST /items/{id}/assign` | `{tmdbId}` | `{itemId}`: matches the item by hand ([versions](#movie-versions)) | `invalid_tmdb_id`, `item_not_found`, `tmdb_id_not_found`, `tmdb_no_key`, `tmdb_unavailable`, `tmdb_failed` |
 | `GET /tmdb/search?kind=movie\|series&q=&year=&item=` | | up to 20 `[{tmdbId, title, year, overview, posterUrl, inLibrary?}]` ([versions](#movie-versions)) | `invalid_query`, `tmdb_no_key`, `tmdb_failed` |
+| `GET /tmdb/posters/{file}` | | the image: a search result's `posterUrl` points here, so the admin screen loads no image from TMDB itself | `image_not_found`, `tmdb_failed` |
 | `GET /items?unrated=true&offset=&limit=` | | `{items, total}`: movies and series without an age rating (limit 50, at most 200) | `invalid_query`, `invalid_paging` |
 | `GET /items?kind=movie\|series&q=&sort=recent\|title\|year&library=&filter=all\|unrecognized\|unrated\|nosubs&offset=&limit=` | | `{items, total, counts}`: the media browser list ([below](#media-browser)) | `invalid_query`, `invalid_paging` |
 | `GET /items/{id}` | | one movie or series, with text, artwork and files or seasons ([below](#media-browser)) | `item_not_found` |

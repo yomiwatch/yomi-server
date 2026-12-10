@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -16,6 +18,7 @@ type fakeSearcher struct {
 	movies, series []tmdb.Result
 	err            error
 	calls          []string
+	imageBase      string // default https://img
 }
 
 func (f *fakeSearcher) SearchMovie(ctx context.Context, title string, year int) ([]tmdb.Result, error) {
@@ -28,7 +31,13 @@ func (f *fakeSearcher) SearchTV(ctx context.Context, title string, year int) ([]
 	return f.series, f.err
 }
 
-func (f *fakeSearcher) ImageURL(size, path string) string { return "https://img/" + size + path }
+func (f *fakeSearcher) ImageURL(size, path string) string {
+	base := f.imageBase
+	if base == "" {
+		base = "https://img"
+	}
+	return base + "/" + size + path
+}
 
 func withSearch(s Searcher) func(*Config) { return func(c *Config) { c.Search = s } }
 
@@ -59,7 +68,7 @@ func TestSearchMapsAndCaps(t *testing.T) {
 		t.Fatalf("got %d results, want 20", len(got))
 	}
 	if got[0].TMDBID != 1 || got[0].Title != "M1" || got[0].Year == nil || *got[0].Year != 2001 ||
-		got[0].Overview != "About it" || got[0].PosterURL == nil || *got[0].PosterURL != "https://img/w185/p.jpg" {
+		got[0].Overview != "About it" || got[0].PosterURL == nil || *got[0].PosterURL != "/admin/api/v1/tmdb/posters/p.jpg" {
 		t.Fatalf("first = %+v", got[0])
 	}
 	if got[1].Year != nil || got[1].PosterURL != nil {
@@ -226,4 +235,47 @@ func TestSearchExactTitleFirst(t *testing.T) {
 	if len(got) != 2 || got[0].TMDBID != 2 || got[1].TMDBID != 1 {
 		t.Fatalf("order = %+v, want Spring before Spring Breakers", got)
 	}
+}
+
+// A search result's poster comes through the server (the admin CSP allows
+// no other site), and only a TMDB file name is passed on.
+func TestTMDBPosterProxy(t *testing.T) {
+	var asked []string
+	tmdbImages := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.URL.Path)
+		switch r.URL.Path {
+		case "/w185/p.jpg":
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, "JPEGDATA")
+		case "/w185/big.jpg":
+			w.Write(make([]byte, maxSearchPoster+1))
+		case "/w185/moved.jpg":
+			http.Redirect(w, r, "http://elsewhere.example/x.jpg", http.StatusFound)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer tmdbImages.Close()
+	e := newEnv(t, withSearch(&fakeSearcher{imageBase: tmdbImages.URL}))
+
+	w := e.adminDo("GET", "/tmdb/posters/p.jpg", nil)
+	wantStatus(t, w, http.StatusOK)
+	if w.Body.String() != "JPEGDATA" || w.Header().Get("Content-Type") != "image/jpeg" ||
+		w.Header().Get("Content-Security-Policy") != "sandbox" {
+		t.Fatalf("poster: %q %v", w.Body, w.Header())
+	}
+	wantStatus(t, e.adminDo("GET", "/tmdb/posters/missing.jpg", nil), http.StatusNotFound)
+	wantStatus(t, e.adminDo("GET", "/tmdb/posters/moved.jpg", nil), http.StatusNotFound)
+	wantStatus(t, e.adminDo("GET", "/tmdb/posters/big.jpg", nil), http.StatusBadGateway)
+	n := len(asked)
+	for _, bad := range []string{"x.svg", "a.jpg.html", "..%2Fx.jpg", "%2E%2E.jpg", "a%2Fb.jpg"} {
+		if w := e.adminDo("GET", "/tmdb/posters/"+bad, nil); w.Code != http.StatusNotFound {
+			t.Errorf("%s: %d", bad, w.Code)
+		}
+	}
+	if len(asked) != n {
+		t.Fatalf("refused names reached TMDB: %v", asked[n:])
+	}
+	// Only for the server administrator.
+	wantStatus(t, e.do(e.h, "GET", "/admin/api/v1/tmdb/posters/p.jpg", nil), http.StatusUnauthorized)
 }

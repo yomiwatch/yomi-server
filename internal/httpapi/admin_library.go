@@ -951,8 +951,7 @@ func (a *API) searchTMDB(w http.ResponseWriter, r *http.Request) {
 			y := t.Year
 			it.Year = &y
 		}
-		if t.PosterPath != "" {
-			u := a.cfg.Search.ImageURL(searchPosterSize, t.PosterPath)
+		if u := searchPosterURL(t.PosterPath); u != "" {
 			it.PosterURL = &u
 		}
 		out = append(out, it)

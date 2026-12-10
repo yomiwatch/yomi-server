@@ -19,7 +19,7 @@ const (
 	// Prefix is where the UI is mounted.
 	Prefix = "/admin/"
 
-	csp = "default-src 'self'; img-src 'self' data: https://image.tmdb.org; style-src 'self'; script-src 'self'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+	csp = "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 )
 
 // Handler serves /admin/assets/* from dist/assets (hashed names, cached for
