@@ -34,8 +34,12 @@ go build ./cmd/yomi-server
 ## Docker image
 
 ```sh
-docker build -t yomi-server --build-arg VERSION=0.1.0 --build-arg YOMI_TMDB_KEY=<key> .
+YOMI_TMDB_KEY=<key> docker build -t yomi-server --build-arg VERSION=0.1.0 \
+  --secret id=YOMI_TMDB_KEY,env=YOMI_TMDB_KEY .
 ```
+
+- **Built-in keys** (`YOMI_TMDB_KEY`, `YOMI_OPENSUBTITLES_KEY`) go in as `--secret`, never as
+  `--build-arg`: build args end up in the image's provenance attestation.
 
 - The image also builds both web UIs.
 - `YOMI_TMDB_KEY` is optional: it is the built-in fallback key.

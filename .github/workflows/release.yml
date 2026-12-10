@@ -176,6 +176,9 @@ jobs:
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           build-args: |
             VERSION=${{ steps.version.outputs.version }}
+          # Secrets, not build args: build args are recorded in the public
+          # provenance attestation.
+          secrets: |
             YOMI_TMDB_KEY=${{ secrets.YOMI_TMDB_KEY }}
             YOMI_OPENSUBTITLES_KEY=${{ secrets.YOMI_OPENSUBTITLES_KEY }}
           labels: |
