@@ -16,7 +16,8 @@ var ErrMetadataRefetchIncomplete = errors.New("some titles could not be fetched 
 // (after it changed), in order of id (the Matcher's lock is held per
 // item): the title, overview, poster and logo of the movie or series, and
 // the names and overviews of its matched seasons and episodes. An image
-// whose TMDB source did not change is kept, not downloaded again. Which
+// whose TMDB source did not change is kept, not downloaded again. The
+// original language of the movie or series is stored too. Which
 // TMDB title an item is matched to never changes, nor do its age rating,
 // year, backdrop and stills. A lookup that fails without an answer (also
 // of one season) keeps the old text and puts the item in the failed list;
@@ -69,8 +70,8 @@ func (m *Matcher) MetadataRefetchProgress() (done, total int, running bool) {
 }
 
 // refetchItem fetches the texts of one movie or series (and its seasons
-// and episodes) again. A season that fails does not stop the others; the
-// first error is returned.
+// and episodes) and its original language again. A season that fails
+// does not stop the others; the first error is returned.
 func (m *Matcher) refetchItem(ctx context.Context, it unrated) error {
 	kind := tmdbKind(it.kind)
 	lang := m.c.Language()
@@ -93,8 +94,15 @@ func (m *Matcher) refetchItem(ctx context.Context, it unrated) error {
 		imgs["logo"] = m.c.ImageURL(sizeLogo, im.Logo(lang))
 	}
 	stored, err := m.storeTexts(ctx, it.id, it.tmdbID, d.Title, d.Overview, lang, imgs)
-	if err != nil || !stored || kind == "movie" {
+	if err != nil || !stored {
 		return err
+	}
+	if _, err := m.db.ExecContext(ctx, `UPDATE items SET original_language = ? WHERE id = ? AND tmdb_id = ?`,
+		d.OriginalLanguage, it.id, it.tmdbID); err != nil {
+		return fmt.Errorf("store original language: %w", err)
+	}
+	if kind == "movie" {
+		return nil
 	}
 	return m.refetchSeasons(ctx, it.id, it.tmdbID, lang)
 }

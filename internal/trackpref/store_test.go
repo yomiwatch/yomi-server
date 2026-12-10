@@ -117,7 +117,7 @@ func TestPrefAndChoice(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, id := range []int64{f.ep1, f.ep2, f.ep3, f.season, f.series} {
-		if p, src := pref(id); p != (Pref{"ja", "always", "en"}) || src != "title" {
+		if p, src := pref(id); p != (Pref{AudioLanguage: "ja", SubtitleMode: "always", SubtitleLanguage: "en"}) || src != "title" {
 			t.Fatalf("item %d = %+v %s", id, p, src)
 		}
 	}
@@ -128,7 +128,7 @@ func TestPrefAndChoice(t *testing.T) {
 	if err := f.s.SetChoice(ctx, f.profile, f.season, "", ""); err != nil {
 		t.Fatal(err)
 	}
-	if p, src := pref(f.ep2); p != (Pref{"", "off", ""}) || src != "title" {
+	if p, src := pref(f.ep2); p != (Pref{SubtitleMode: "off"}) || src != "title" {
 		t.Fatalf("after overwrite = %+v %s", p, src)
 	}
 	if n := f.rows(); n != 1 {
@@ -169,5 +169,29 @@ func TestChoiceCascades(t *testing.T) {
 	f.exec(`DELETE FROM profiles WHERE id = ?`, other)
 	if n := f.rows(); n != 1 {
 		t.Fatalf("after deleting the profile: rows = %d", n)
+	}
+}
+
+func TestPrefOriginalLanguage(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	f.exec(`UPDATE items SET original_language = 'en' WHERE id = ?`, f.movie)
+	f.exec(`UPDATE items SET original_language = 'ja' WHERE id = ?`, f.series)
+	// Episodes and seasons have the series' original language, also with a
+	// per-title choice.
+	if err := f.s.SetChoice(ctx, f.profile, f.ep3, "", "en"); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		item int64
+		want string
+	}{{f.movie, "en"}, {f.series, "ja"}, {f.season, "ja"}, {f.ep1, "ja"}, {f.ep3, "ja"}} {
+		p, _, err := f.s.Pref(ctx, f.profile, c.item)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.Original != c.want {
+			t.Errorf("item %d: original = %q, want %q", c.item, p.Original, c.want)
+		}
 	}
 }

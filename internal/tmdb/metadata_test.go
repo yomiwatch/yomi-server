@@ -32,11 +32,12 @@ func newMetaEnv(t *testing.T) *metaEnv {
 	e.ep2 = e.insert("episode", e.season, "Episode 2", nil, 1, 2, "ok")
 	e.ep3 = e.insert("episode", e.season, "Episode 3", nil, 1, 3, "ok") // not on TMDB: stays unmatched
 	e.enrich(false)
+	e.db.Exec(`UPDATE items SET original_language = ''`) // matched before it was stored
 	e.unmatched = e.insert("movie", nil, "Home video", nil, nil, nil, "unrecognized")
 	e.db.Exec(`UPDATE items SET rating = 12, rating_override = 6 WHERE id = ?`, e.movie)
 
 	e.fake.set("/movie/27205", "de-DE", map[string]any{"id": 27205, "title": "Inception DE", "overview": "",
-		"release_date": "2010-07-15", "poster_path": "/poster-de.jpg", "backdrop_path": "/backdrop-de.jpg"})
+		"release_date": "2010-07-15", "poster_path": "/poster-de.jpg", "backdrop_path": "/backdrop-de.jpg", "original_language": "en"})
 	e.fake.set("/movie/27205", "en-US", map[string]any{"id": 27205, "title": "Inception", "overview": "EN: a thief."})
 	e.fake.set("/movie/27205/images", "", map[string]any{"logos": []map[string]any{
 		{"file_path": "/logo-en.png", "iso_639_1": "en", "vote_average": 5},
@@ -44,7 +45,7 @@ func newMetaEnv(t *testing.T) *metaEnv {
 		{"file_path": "/logo-de.png", "iso_639_1": "de", "vote_average": 1},
 	}})
 	e.fake.set("/tv/1399", "de-DE", map[string]any{"id": 1399, "name": "Game of Thrones DE", "overview": "DE: sieben Königreiche.",
-		"first_air_date": "2011-04-17", "poster_path": "/tvposter-de.jpg"})
+		"first_air_date": "2011-04-17", "poster_path": "/tvposter-de.jpg", "original_language": "en"})
 	e.fake.set("/tv/1399/season/1", "de-DE", map[string]any{"id": 3624, "name": "Staffel 1", "season_number": 1, "overview": "DE: erste Staffel.",
 		"episodes": []map[string]any{
 			{"id": 63056, "episode_number": 1, "name": "Der Winter naht", "overview": "DE 1", "still_path": "/still1-de.jpg"},
@@ -108,6 +109,13 @@ func TestRefetchMetadata(t *testing.T) {
 	}
 	e.image(sr.poster, "/w780/tvposter-de.jpg")
 	e.image(sr.logo, "/original/tvlogo.png") // only a language-neutral one
+	// The original language, also of titles matched before it was stored.
+	if mo, so := e.originalLanguage(e.movie), e.originalLanguage(e.series); mo != "en" || so != "en" {
+		t.Fatalf("original languages %q %q, want en", mo, so)
+	}
+	if so := e.originalLanguage(e.season); so != "" {
+		t.Fatalf("season original language %q, want none", so)
+	}
 	sz := e.item(e.season)
 	if sz.title != "Staffel 1" || sz.overview != "DE: erste Staffel." || sz.tmdbID.Int64 != 3624 || sz.poster != before[e.season].poster {
 		t.Fatalf("season %+v", sz)

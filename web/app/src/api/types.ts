@@ -52,7 +52,7 @@ export interface ManagedProfile extends Profile {
   maxAge: number | null;
   /** Episodes this profile has not watched show no image or description (default on). */
   hideSpoilers: boolean;
-  /** Default audio: "" = Original (the file's default track), else an ISO 639-1 code. */
+  /** Default audio: "" = Original (the track in the title's original language, else the file's default track), else an ISO 639-1 code. */
   audioLanguage: string;
   /** When subtitles show by default: never, always, or only when the audio is in another language. */
   subtitleMode: SubtitleMode;

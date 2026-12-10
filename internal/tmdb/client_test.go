@@ -257,3 +257,11 @@ func TestPosterAndBackdropByLanguage(t *testing.T) {
 		t.Fatalf("poster %q, want none: the caller keeps TMDB's pick", got)
 	}
 }
+
+func TestOriginalLanguage(t *testing.T) {
+	for in, want := range map[string]string{"en": "en", "ja": "ja", "cn": "zh", "xx": "", "": ""} {
+		if got := originalLanguage(in); got != want {
+			t.Errorf("originalLanguage(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

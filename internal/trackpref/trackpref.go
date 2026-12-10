@@ -9,9 +9,12 @@ import (
 
 // Pref is what to play: from a per-title choice or the profile.
 type Pref struct {
-	AudioLanguage    string // "" = Original (the file's default track)
+	AudioLanguage    string // "" = Original (see Resolve)
 	SubtitleMode     string // "off", "always", "foreign"
 	SubtitleLanguage string
+	// Original is the language the title was made in, from TMDB
+	// ("" = unknown); not part of a choice.
+	Original string
 }
 
 // Choice is the resolved tracks.
@@ -35,20 +38,15 @@ func SameLanguage(a, b string) bool {
 }
 
 // Resolve picks the audio and subtitle track for a preference. The audio
-// track is never -1 unless the file has no audio: a missing language falls
-// back to the file's default track, else the first.
+// track is the one in the chosen language; for Original, or when the file
+// has no track in that language, the one in the title's original language;
+// else the file's default track, else the first. It is never -1 unless the
+// file has no audio.
 func Resolve(audio []catalog.AudioTrack, subtitles []catalog.SubtitleTrack, p Pref) Choice {
 	c := Choice{AudioIndex: -1, SubtitleIndex: -1}
-	var chosen *catalog.AudioTrack
-	if p.AudioLanguage != "" {
-		for i := range audio {
-			if !SameLanguage(audio[i].Language, p.AudioLanguage) {
-				continue
-			}
-			if chosen == nil || audio[i].Default && !chosen.Default {
-				chosen = &audio[i]
-			}
-		}
+	chosen := inLanguage(audio, p.AudioLanguage)
+	if chosen == nil {
+		chosen = inLanguage(audio, p.Original)
 	}
 	if chosen == nil {
 		for i := range audio {
@@ -103,4 +101,23 @@ func Resolve(audio []catalog.AudioTrack, subtitles []catalog.SubtitleTrack, p Pr
 		c.SubtitleIndex = subtitles[best].Index
 	}
 	return c
+}
+
+// inLanguage returns the audio track in language lang (the default one
+// when there are more, else the first); nil when there is none or lang
+// is "".
+func inLanguage(audio []catalog.AudioTrack, lang string) *catalog.AudioTrack {
+	if lang == "" {
+		return nil
+	}
+	var chosen *catalog.AudioTrack
+	for i := range audio {
+		if !SameLanguage(audio[i].Language, lang) {
+			continue
+		}
+		if chosen == nil || audio[i].Default && !chosen.Default {
+			chosen = &audio[i]
+		}
+	}
+	return chosen
 }

@@ -77,6 +77,15 @@ func (e *menv) item(id int64) row {
 	return r
 }
 
+func (e *menv) originalLanguage(id int64) string {
+	e.t.Helper()
+	var l string
+	if err := e.db.QueryRow(`SELECT original_language FROM items WHERE id = ?`, id).Scan(&l); err != nil {
+		e.t.Fatal(err)
+	}
+	return l
+}
+
 // image checks that key points to a stored image with the expected content.
 func (e *menv) image(key, want string) {
 	e.t.Helper()
@@ -105,7 +114,7 @@ func (e *menv) setInception() {
 		{"id": 27205, "title": "Inception", "release_date": "2010-07-15", "popularity": 80},
 	}})
 	e.fake.set("/movie/27205", "nl-NL", map[string]any{"id": 27205, "title": "Inception", "overview": "NL: a thief steals secrets.",
-		"release_date": "2010-07-15", "poster_path": "/poster.jpg", "backdrop_path": "/backdrop.jpg"})
+		"release_date": "2010-07-15", "poster_path": "/poster.jpg", "backdrop_path": "/backdrop.jpg", "original_language": "en"})
 	e.fake.set("/movie/27205/images", "", map[string]any{"logos": []map[string]any{
 		{"file_path": "/logo-en.png", "iso_639_1": "en", "vote_average": 5},
 		{"file_path": "/logo-nl.png", "iso_639_1": "nl", "vote_average": 3},
@@ -143,6 +152,9 @@ func TestMovieMatchedAndEnriched(t *testing.T) {
 	e.image(it.poster, "/w780/poster.jpg")
 	e.image(it.backdrop, "/original/backdrop.jpg")
 	e.image(it.logo, "/original/logo-nl.png")
+	if got := e.originalLanguage(id); got != "en" {
+		t.Fatalf("original language %q, want en", got)
+	}
 	if q := e.fake.last("/search/movie").URL.Query(); q.Get("query") != "Inception" || q.Get("year") != "2010" {
 		t.Fatalf("search %v", q)
 	}

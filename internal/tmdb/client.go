@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/yomiwatch/yomi-server/internal/subs"
 )
 
 const (
@@ -307,6 +309,9 @@ type Details struct {
 	Year         int
 	PosterPath   string
 	BackdropPath string
+	// OriginalLanguage is the language the movie or series was made in,
+	// ISO 639-1 ("" = unknown).
+	OriginalLanguage string
 	// Collection is the collection a movie belongs to (nil: none).
 	Collection *CollectionRef
 }
@@ -329,6 +334,7 @@ type detailsResponse struct {
 	FirstAirDate        string         `json:"first_air_date"`
 	PosterPath          string         `json:"poster_path"`
 	BackdropPath        string         `json:"backdrop_path"`
+	OriginalLanguage    string         `json:"original_language"`
 	BelongsToCollection *CollectionRef `json:"belongs_to_collection"`
 }
 
@@ -342,6 +348,7 @@ func (c *Client) details(ctx context.Context, path string) (Details, error) {
 		ID: r.ID, Title: first(r.Title, r.Name), Overview: r.Overview,
 		Year:       yearOf(first(r.ReleaseDate, r.FirstAirDate)),
 		PosterPath: r.PosterPath, BackdropPath: r.BackdropPath,
+		OriginalLanguage: originalLanguage(r.OriginalLanguage),
 	}
 	if r.BelongsToCollection != nil && r.BelongsToCollection.ID != 0 {
 		d.Collection = r.BelongsToCollection
@@ -359,6 +366,16 @@ func (c *Client) details(ctx context.Context, path string) (Details, error) {
 		}
 	}
 	return d, nil
+}
+
+// originalLanguage is TMDB's original_language as ISO 639-1; "" for one
+// it does not know or "xx" (no language). TMDB's own "cn" (Cantonese) is
+// Chinese, as files tag it (chi, zho).
+func originalLanguage(code string) string {
+	if strings.EqualFold(code, "cn") {
+		return "zh"
+	}
+	return subs.ISO1(code)
 }
 
 // Movie fetches movie details in the metadata language; a missing title

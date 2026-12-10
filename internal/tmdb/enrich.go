@@ -314,6 +314,7 @@ func (m *Matcher) applyDetails(ctx context.Context, id int64, kind string, tmdbI
 		title: d.Title, overview: d.Overview, year: d.Year, tmdbID: d.ID,
 		rating: rating, setRating: true,
 		collection: coll, setCollection: kind == "movie",
+		originalLanguage: d.OriginalLanguage, setOriginalLanguage: true,
 		images: map[string]string{
 			"poster":   m.c.ImageURL(sizePoster, first(im.Poster(m.c.Language()), d.PosterPath)),
 			"backdrop": m.c.ImageURL(sizeBackdrop, first(im.Backdrop(m.c.Language()), d.BackdropPath)),
@@ -509,6 +510,9 @@ type meta struct {
 
 	collection    sql.NullInt64 // collections.id (NULL = none); stored only with setCollection
 	setCollection bool          // movies
+
+	originalLanguage    string // ISO 639-1 ("" = unknown); stored only with setOriginalLanguage
+	setOriginalLanguage bool   // movies and series
 }
 
 var imageColumns = map[string]bool{"poster": true, "backdrop": true, "logo": true, "still": true}
@@ -568,6 +572,10 @@ func (m *Matcher) save(ctx context.Context, id int64, md meta) error {
 	if md.setCollection {
 		q += ", collection_id = ?"
 		args = append(args, md.collection)
+	}
+	if md.setOriginalLanguage {
+		q += ", original_language = ?"
+		args = append(args, md.originalLanguage)
 	}
 	for _, col := range imageColumnList {
 		if g, ok := got[col]; ok {

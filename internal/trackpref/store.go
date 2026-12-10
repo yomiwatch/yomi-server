@@ -58,14 +58,26 @@ func (s Store) TitleOf(ctx context.Context, itemID int64) (int64, error) {
 }
 
 // Pref returns what to play for item: the profile's choice for its title
-// (source "title"), else the profile's defaults (source "profile").
+// (source "title"), else the profile's defaults (source "profile"), with
+// the title's original language.
 func (s Store) Pref(ctx context.Context, profileID, itemID int64) (Pref, string, error) {
 	title, err := s.TitleOf(ctx, itemID)
 	if err != nil {
 		return Pref{}, "", err
 	}
+	var original string
+	if err := s.rd().QueryRowContext(ctx, `SELECT original_language FROM items WHERE id = ?`, title).Scan(&original); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return Pref{}, "", fmt.Errorf("read original language: %w", err)
+	}
+	p, source, err := s.pref(ctx, profileID, title)
+	p.Original = original
+	return p, source, err
+}
+
+// pref is Pref without the original language, for title.
+func (s Store) pref(ctx context.Context, profileID, title int64) (Pref, string, error) {
 	var audio, sub string
-	err = s.rd().QueryRowContext(ctx, `SELECT audio_language, subtitle_language FROM track_choices
+	err := s.rd().QueryRowContext(ctx, `SELECT audio_language, subtitle_language FROM track_choices
 		WHERE profile_id = ? AND title_id = ?`, profileID, title).Scan(&audio, &sub)
 	switch {
 	case err == nil:

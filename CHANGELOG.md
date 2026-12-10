@@ -9,6 +9,10 @@ under [Unreleased]; a release moves them under its version (`docs/releasing.md`)
 
 - **Screensaver for the TV app.** The server now picks the titles for the TV app's screensaver: mostly titles the profile has not started, new ones more often, now and then a known one.
 
+### Changes & Improvements
+
+- **Original audio is the language the title was made in.** With the audio set to Original, Yomi now plays the track in the movie's or series' original language (from TMDB), not the track the file marks as default, which in some releases is a dubbed one; a chosen language the file does not have now also falls back to the original language first, then to the file's default track. After updating, Yomi fetches the details of your movies and series from TMDB once more to learn their original language.
+
 ## [0.5.0] - 2026-12-09
 
 ### New Features

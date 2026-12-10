@@ -31,17 +31,22 @@ func TestResolveAudio(t *testing.T) {
 		name  string
 		audio []catalog.AudioTrack
 		lang  string
+		orig  string
 		want  int
 	}{
-		{"original", tracks, "", 1},
-		{"nl", tracks, "nl", 2},
-		{"missing falls back to default", tracks, "fr", 1},
-		{"missing, no default: first", []catalog.AudioTrack{a(3, "eng", false), a(4, "deu", false)}, "nl", 3},
-		{"none", nil, "nl", -1},
-		{"default among matches first", []catalog.AudioTrack{a(1, "nld", false), a(2, "dut", true)}, "nl", 2},
-		{"file order among matches", []catalog.AudioTrack{a(1, "eng", true), a(2, "nld", false), a(3, "dut", false)}, "nl", 2},
+		{"original", tracks, "", "", 1},
+		{"original language over the default track", []catalog.AudioTrack{a(1, "ita", true), a(2, "eng", false)}, "", "en", 2},
+		{"original language missing: default", []catalog.AudioTrack{a(1, "ita", true), a(2, "deu", false)}, "", "en", 1},
+		{"chosen language over the original", []catalog.AudioTrack{a(1, "ita", true), a(2, "eng", false), a(3, "nld", false)}, "nl", "en", 3},
+		{"chosen language missing: original", []catalog.AudioTrack{a(1, "ita", true), a(2, "eng", false)}, "nl", "en", 2},
+		{"nl", tracks, "nl", "", 2},
+		{"missing falls back to default", tracks, "fr", "", 1},
+		{"missing, no default: first", []catalog.AudioTrack{a(3, "eng", false), a(4, "deu", false)}, "nl", "", 3},
+		{"none", nil, "nl", "en", -1},
+		{"default among matches first", []catalog.AudioTrack{a(1, "nld", false), a(2, "dut", true)}, "nl", "", 2},
+		{"file order among matches", []catalog.AudioTrack{a(1, "eng", true), a(2, "nld", false), a(3, "dut", false)}, "nl", "", 2},
 	} {
-		got := Resolve(c.audio, nil, Pref{AudioLanguage: c.lang, SubtitleMode: "off"})
+		got := Resolve(c.audio, nil, Pref{AudioLanguage: c.lang, SubtitleMode: "off", Original: c.orig})
 		if got.AudioIndex != c.want || got.SubtitleIndex != -1 {
 			t.Errorf("%s: got %+v, want audio %d", c.name, got, c.want)
 		}
