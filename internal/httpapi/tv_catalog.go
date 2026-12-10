@@ -45,6 +45,16 @@ func (a *API) home(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, h)
 }
 
+// screensaver: GET /api/v1/screensaver is the titles for the TV screensaver.
+func (a *API) screensaver(w http.ResponseWriter, r *http.Request) {
+	items, err := a.catalog.Screensaver(r.Context(), profileID(r))
+	if err != nil {
+		a.catalogError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
 // listItems: GET /api/v1/items?kind=movie|series&filter=all|unwatched&genre=&sort=recent|title&offset=&limit=
 // genre is accepted but has no effect yet (genres are not stored).
 func (a *API) listItems(w http.ResponseWriter, r *http.Request) {

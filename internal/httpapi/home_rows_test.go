@@ -79,3 +79,25 @@ func TestHomeRowsAndCollection(t *testing.T) {
 	w = e.do(e.h, "GET", "/api/v1/collections/"+itoa(coll), nil)
 	wantStatus(t, w, http.StatusUnauthorized)
 }
+
+// GET /screensaver lists titles with a backdrop; it needs a session.
+func TestScreensaver(t *testing.T) {
+	e := newEnv(t)
+	_, sesTok, _ := e.tvSession()
+	a, _ := e.movie("Alien", probeH264, "")
+	e.movie("Aliens", probeH264, "") // no backdrop
+	if _, err := e.db.Exec(`UPDATE items SET backdrop = 'bk' WHERE id = ?`, a); err != nil {
+		t.Fatal(err)
+	}
+	w := e.do(e.h, "GET", "/api/v1/screensaver", nil, withBearer(sesTok))
+	wantStatus(t, w, 200)
+	got := decodeBody[struct {
+		Items []struct {
+			ID int64 `json:"id"`
+		} `json:"items"`
+	}](t, w)
+	if len(got.Items) != 1 || got.Items[0].ID != a {
+		t.Fatalf("items = %+v, want only %d", got.Items, a)
+	}
+	wantStatus(t, e.do(e.h, "GET", "/api/v1/screensaver", nil), http.StatusUnauthorized)
+}
