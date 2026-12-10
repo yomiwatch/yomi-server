@@ -70,8 +70,8 @@ npm install @yomiwatch/sdk@github:yomiwatch/yomi-sdk-typescript#vX.Y.Z
 | `YOMI_TMDB_KEY` | optional: the built-in TMDB key. CI uses it too |
 | `YOMI_OPENSUBTITLES_KEY` | required for a release: the built-in OpenSubtitles API key |
 
-**Signing keys.** `yomi-server update` only installs a release whose `SHA256SUMS` is signed with
-a key that is built into the binary. Until there is one, the update command refuses with "this
+**Signing keys.** `yomi-server update` and `deploy/install.sh` only install a release whose
+`SHA256SUMS` is signed with a key that is built into the binary (`install.sh`: in `SIGNING_KEYS`). Until there is one, the update command refuses with "this
 build cannot verify updates".
 
 1. Generate two key pairs: one for CI, and a backup that you keep offline (never in the
@@ -84,7 +84,8 @@ build cannot verify updates".
    - the secret `RELEASE_SIGNING_KEY` = the CI key's `private:` value
    - yourself as required reviewer
    - deployments limited to tags matching `v*`
-3. Put both `public:` values in `PublicKeys` in `internal/selfupdate/keys.go`.
+3. Put both `public:` values in `PublicKeys` in `internal/selfupdate/keys.go`, and the same keys as
+   PEM in `SIGNING_KEYS` in `deploy/install.sh` (`TestInstallScriptHasTheReleaseKeys` checks this).
 
 **Changing keys:** add the new public key in one release. Sign with it only from a later release
 on, then remove the old key.

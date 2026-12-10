@@ -20,6 +20,10 @@ REPO="https://github.com/yomiwatch/yomi-server"
 BIN=/usr/local/bin/yomi-server
 UNIT=/etc/systemd/system/yomi-server.service
 ENV_FILE=/etc/yomi/yomi.env
+# The ed25519 keys that sign a release's SHA256SUMS (internal/selfupdate/keys.go),
+# as the base64 of their PEM public key; a test keeps the two lists equal.
+SIGNING_KEYS="MCowBQYDK2VwAyEAIhQbDVN4Nv4W0GuyGA3xsaaeR5mqfg+SdS7zspUcsUo=
+MCowBQYDK2VwAyEAMsf1HqgCG1Ncn5TR9Ihmvx2DoMtQDwBvPAJh/F/kvpg="
 
 say() { printf '\033[1m==> %s\033[0m\n' "$*"; }
 die() {
@@ -78,6 +82,20 @@ create_user() {
 	done
 }
 
+# verify_signature DIR: DIR/SHA256SUMS.sig (base64 of a raw ed25519
+# signature) signs DIR/SHA256SUMS with one of SIGNING_KEYS.
+verify_signature() {
+	base64 -d <"$1/SHA256SUMS.sig" >"$1/sig.bin" 2>/dev/null || return 1
+	for key in $SIGNING_KEYS; do
+		printf -- '-----BEGIN PUBLIC KEY-----\n%s\n-----END PUBLIC KEY-----\n' "$key" >"$1/key.pem"
+		if openssl pkeyutl -verify -pubin -inkey "$1/key.pem" -rawin \
+			-in "$1/SHA256SUMS" -sigfile "$1/sig.bin" >/dev/null 2>&1; then
+			return 0
+		fi
+	done
+	return 1
+}
+
 latest_version() {
 	# releases/latest redirects to .../releases/tag/v1.2.3.
 	url=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$REPO/releases/latest") ||
@@ -129,7 +147,7 @@ main() {
 
 	say "Installing the tools this script needs"
 	apt-get update
-	apt-get install -y curl ca-certificates
+	apt-get install -y curl ca-certificates openssl
 
 	install_ffmpeg
 	create_user
@@ -144,6 +162,10 @@ main() {
 	curl -fsSL -o "$work/$name.tar.gz" "$REPO/releases/download/v$version/$name.tar.gz" ||
 		die "cannot download $name.tar.gz: does version $version exist? See $REPO/releases"
 	curl -fsSL -o "$work/SHA256SUMS" "$REPO/releases/download/v$version/SHA256SUMS"
+	curl -fsSL -o "$work/SHA256SUMS.sig" "$REPO/releases/download/v$version/SHA256SUMS.sig" ||
+		die "release $version has no signature (SHA256SUMS.sig) yet; try again in a few minutes"
+	verify_signature "$work" ||
+		die "the signature of SHA256SUMS does not match Yomi's release keys"
 	(cd "$work" && sha256sum --check --ignore-missing --quiet SHA256SUMS) ||
 		die "the download does not match SHA256SUMS"
 	grep -q " \*\{0,1\}$name.tar.gz\$" "$work/SHA256SUMS" ||
