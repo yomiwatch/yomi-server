@@ -5,6 +5,8 @@ under [Unreleased]; a release moves them under its version (`docs/releasing.md`)
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-10
+
 ### New Features
 
 - **Episodes without a still get one from the video.** When TMDB has no image for an episode, or the episode is not on TMDB, Yomi takes a frame from the video itself (about a fifth of the way in, skipping fades and black frames) and shows it on the TV and in the web app; a still that appears on TMDB later replaces it. This happens in the background after a scan.
