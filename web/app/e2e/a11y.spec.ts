@@ -72,8 +72,8 @@ for (const width of [1280, 390]) {
     }
     await check(page, width, "Profiles without profiles");
 
-    await page.getByRole("link", { name: "Manage profiles" }).click();
-    await expect(page.getByRole("heading", { level: 1, name: `W${width}` })).toBeVisible();
+    await page.getByRole("link", { name: "Add profile" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Household" })).toBeVisible();
     await check(page, width, "Household");
     await page.getByRole("main").getByRole("button", { name: "Add profile" }).first().click();
     await expect(page.getByRole("dialog", { name: "Add profile" })).toBeVisible();

@@ -8,15 +8,26 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { expect, test } from "@playwright/test";
-import { pairUrl } from "@yomiwatch/sdk/pairing/code";
-import { qrMatrix, qrPath } from "@yomiwatch/sdk/qr";
+import { transformWithEsbuild } from "vite";
+import type * as PairingCode from "@yomiwatch/sdk/pairing/code";
+import type * as Qr from "@yomiwatch/sdk/qr";
+
+/**
+ * Loads an SDK module (TypeScript source in node_modules, which Node does not
+ * strip types from) by transforming it first. qr and pairing/code import nothing.
+ */
+async function loadSdk<T>(name: string): Promise<T> {
+  const file = createRequire(import.meta.url).resolve(`@yomiwatch/sdk/${name}`);
+  const { code } = await transformWithEsbuild(readFileSync(file, "utf8"), file, { loader: "ts", format: "esm" });
+  return (await import(`data:text/javascript;base64,${Buffer.from(code).toString("base64")}`)) as T;
+}
 
 const QUIET = 4;
 const SIZE = 380;
 const ORIGIN = "http://qr.test";
 
 /** The SVG the TV's QrCode component renders for `text`. */
-function tvQrSvg(text: string): string {
+function tvQrSvg({ qrMatrix, qrPath }: typeof Qr, text: string): string {
   const m = qrMatrix(text);
   const n = m.length + QUIET * 2;
   return (
@@ -28,6 +39,8 @@ function tvQrSvg(text: string): string {
 const scannerDir = dirname(createRequire(import.meta.url).resolve("qr-scanner/package.json"));
 
 test("the TV's pairing QR code decodes to its /p/ link", async ({ page }) => {
+  const { pairUrl } = await loadSdk<typeof PairingCode>("pairing/code");
+  const qr = await loadSdk<typeof Qr>("qr");
   const text = pairUrl("https://connect.yomi.watch", "K7MQ2F");
   expect(text).toBe("https://connect.yomi.watch/p/K7MQ2F");
 
@@ -77,7 +90,7 @@ test("the TV's pairing QR code decodes to its /p/ link", async ({ page }) => {
       native = (await new g.BarcodeDetector({ formats: ["qr_code"] }).detect(canvas)).map((b) => b.rawValue);
     }
     return { library, native, size: [canvas.width, canvas.height] };
-  }, tvQrSvg(text));
+  }, tvQrSvg(qr, text));
 
   expect(result.size).toEqual([SIZE, SIZE]);
   expect(result.library, "qr-scanner's worker engine").toBe(text);

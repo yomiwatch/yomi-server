@@ -39,7 +39,7 @@ async function signIn(page: Page): Promise<void> {
   const password = "scroll-test-password";
   await page.goto(web.url(`invite/${await web.invite("Scroll")}`));
   await acceptInvitation(page, "scroller", password);
-  await page.getByRole("link", { name: "Manage profiles" }).click();
+  await page.getByRole("link", { name: "Add profile" }).click();
   await addProfile(page, "Sam", undefined, password);
   await page.getByRole("link", { name: "Yomi, to the home page" }).click();
   await page.getByRole("button", { name: "Sam", exact: true }).click();
@@ -80,7 +80,7 @@ test("marking a title watched keeps the scroll position", async ({ page }) => {
   const password = "mark-test-password";
   await page.goto(web.url(`invite/${await web.invite("Mark")}`));
   await acceptInvitation(page, "marker", password);
-  await page.goto(web.url("account/household"));
+  await page.getByRole("link", { name: "Add profile" }).click();
   await addProfile(page, "Mo", undefined, password);
 
   await page.goto(web.url("movies"));

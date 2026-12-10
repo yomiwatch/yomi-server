@@ -67,9 +67,9 @@ test("invitation, profiles with a PIN, playing, and signing out", async ({ brows
 
   // The household has no profiles yet: its manager adds two, one with a PIN
   // (the first change asks for the manager's own password).
-  await page.getByRole("link", { name: "Manage profiles" }).click();
+  await page.getByRole("link", { name: "Add profile" }).click();
   await expect(page).toHaveURL(/\/account\/household$/);
-  await expect(page.getByRole("heading", { level: 1, name: "Bakker" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Household" })).toBeVisible();
   await addProfile(page, "Tom", "1234", password);
   await addProfile(page, "Kids");
 
@@ -125,6 +125,7 @@ test("invitation, profiles with a PIN, playing, and signing out", async ({ brows
 
   // A wrong current password is refused and keeps you signed in.
   await page.getByRole("button", { name: "Profile Tom, open menu" }).click();
+  await page.getByRole("link", { name: "Account", exact: true }).click();
   await page.getByRole("link", { name: "Password", exact: true }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Password" })).toBeVisible();
   await page.getByLabel("Current password").fill("not-my-password");
