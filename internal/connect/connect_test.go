@@ -153,9 +153,9 @@ func (f *fakeConnect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		switch req.Code {
-		case "ABC234":
-			// No body, as an older Connect answers: the code is not bound.
-		case "BND234":
+		case "WXY234":
+			// No body, as an older TV app or Connect answers: the code is not bound.
+		case "ABC234", "BND234":
 			// A code the TV bound to a secret.
 			f.claims = append(f.claims, req.Code)
 			json.NewEncoder(w).Encode(protocol.ClaimResponse{SecretHash: boundHash})
@@ -474,11 +474,15 @@ func TestClaimStoresTheTVsSecretHash(t *testing.T) {
 	if err := e.db.QueryRow(`SELECT secret_hash FROM pairing_codes WHERE code = 'BND234'`).Scan(&hash); err != nil || hash.String != boundHash {
 		t.Fatalf("secret_hash %v %v, want %q", hash, err, boundHash)
 	}
-	if err := s.Claim(t.Context(), "ABC234", auth.PairingTarget{HouseholdID: 1}); err != nil {
-		t.Fatal(err)
+	// A code without a secret (an older TV app or Connect) is refused: the
+	// one redeeming it would not have to prove it is the TV.
+	if err := s.Claim(t.Context(), "WXY234", auth.PairingTarget{HouseholdID: 1}); !errors.Is(err, ErrTVTooOld) {
+		t.Fatalf("unbound code: %v, want ErrTVTooOld", err)
 	}
-	if err := e.db.QueryRow(`SELECT secret_hash FROM pairing_codes WHERE code = 'ABC234'`).Scan(&hash); err != nil || hash.Valid {
-		t.Fatalf("an older Connect's claim: secret_hash %v %v, want NULL", hash, err)
+	var unbound int
+	e.db.QueryRow(`SELECT COUNT(*) FROM pairing_codes WHERE code = 'WXY234'`).Scan(&unbound)
+	if unbound != 0 {
+		t.Fatal("WXY234 was recorded")
 	}
 	// A malformed hash is not stored as an unbound code.
 	if err := s.Claim(t.Context(), "BAD234", auth.PairingTarget{HouseholdID: 1}); err == nil {

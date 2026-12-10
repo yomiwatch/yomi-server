@@ -345,7 +345,7 @@ id from another household gets a `404`.
 | `GET /web/devices` | cookie | `{devices: [{id, name, kind, lockedProfileId, lockedProfileName, lastSeen, current, username, canRemove, canLock}]}` | |
 | `DELETE /web/devices/{id}` | cookie | `204`: removes the device or unpairs the TV ([below](#devices)) | `404 device_not_found`, `403 user_is_manager`, `403 user_is_admin`, `+pw` |
 | `PUT /web/devices/{id}` `{lockedProfileId}` | manager +pw | `204`: locks the TV to a profile (`null` unlocks) | `device_not_found`, `profile_not_found` |
-| `POST /web/devices/claim` `{code}` | cookie | `{source: "local"\|"connect"}`: pairs a TV into the user's household | `pairing_code_unknown`, `pairing_code_expired`, `pairing_code_used`, `connect_not_registered`, `connect_no_address`, `connect_unreachable`, `rate_limited` |
+| `POST /web/devices/claim` `{code}` | cookie | `{source: "local"\|"connect"}`: pairs a TV into the user's household | `pairing_code_unknown`, `pairing_code_expired`, `pairing_code_used`, `tv_app_too_old`, `connect_not_registered`, `connect_no_address`, `connect_unreachable`, `rate_limited` |
 | `GET /web/household` | manager | `{household, ages, ratingSystem, profiles, users, invitations}` | |
 | `POST /web/household/profiles` `{name, color?, pin?, maxAge?, kidsOnly?, hideSpoilers?, audioLanguage?, subtitleMode?, subtitleLanguage?}` | manager +pw | `201` the profile | `profile_name_required`, `invalid_profile_name`, `invalid_color`, `invalid_max_age`, `invalid_audio_language`, `invalid_subtitle_mode`, `invalid_subtitle_language`, `invalid_pin` |
 | `PUT /web/household/profiles/{id}` `{name?, color?, maxAge?, kidsOnly?, hideSpoilers?, audioLanguage?, subtitleMode?, subtitleLanguage?}` | manager +pw | `204` | `profile_not_found`, `invalid_profile_name`, `invalid_color`, `invalid_max_age`, `invalid_audio_language`, `invalid_subtitle_mode`, `invalid_subtitle_language` |
@@ -452,7 +452,7 @@ Base path `/admin/api/v1`.
 | `GET /profiles/{id}/dependents` | | `{users, devices}` that a delete would remove too | `profile_not_found` |
 | `PUT`/`DELETE /profiles/{id}/pin` | `{pin}` | `204` | `profile_not_found`, `invalid_pin` |
 | `GET /devices` | | `[{id, name, householdId, lockedProfileId, createdAt, lastSeen, capabilities, activeFailures, lastFailedAt, pairedBy}]`, TVs only | |
-| `POST /devices/claim` | `{code, householdId?, lockedProfileId?}` | `{source: "local"\|"connect"}` | `household_required`, `household_not_found`, `profile_not_found`, `pairing_code_unknown`, `pairing_code_expired`, `pairing_code_used`, `connect_not_registered`, `connect_no_address`, `connect_unreachable`, `rate_limited` |
+| `POST /devices/claim` | `{code, householdId?, lockedProfileId?}` | `{source: "local"\|"connect"}` | `household_required`, `household_not_found`, `profile_not_found`, `pairing_code_unknown`, `pairing_code_expired`, `pairing_code_used`, `tv_app_too_old`, `connect_not_registered`, `connect_no_address`, `connect_unreachable`, `rate_limited` |
 | `PUT /devices/{id}` | `{name?, householdId?, lockedProfileId?}` | the device | `device_not_found`, `invalid_device_name`, `household_not_found`, `profile_not_found`, `device_locked_to_profile` |
 | `DELETE /devices/{id}` | | `204` | |
 | `GET /devices/{id}/failures` | | `[{signature, count, lastFailedAt, active}]` | `device_not_found` |
@@ -928,6 +928,7 @@ that this table matches that file.
 | `transcode_dir_full` | 507 | less than 2 GiB free in the transcode folder |
 | `transcoder_busy` | 503 | too many transcodes or playback sessions |
 | `transcoding_off` | 409 | needs a video transcode, which is switched off |
+| `tv_app_too_old` | 409 | the TV app is too old to pair through Yomi Connect; update it on the TV |
 | `unauthorized` | 401 | no valid device or session token |
 | `unknown_provider` | 400 | no subtitle provider has this id |
 | `user_is_admin` | 403 | the target user is a server administrator |

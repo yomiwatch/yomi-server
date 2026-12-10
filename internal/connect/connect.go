@@ -40,6 +40,10 @@ var (
 	ErrCodeUsed      = errors.New("pairing code already used")
 	ErrTooMany       = errors.New("too many attempts, try again later")
 	ErrUnavailable   = errors.New("Yomi Connect is unreachable")
+	// ErrTVTooOld: the code is not bound to a TV secret (an older TV app).
+	// Such a code is refused: whoever redeems it, Connect included, would
+	// not have to prove it is the TV that asked for it.
+	ErrTVTooOld = errors.New("the TV app is too old to pair safely; update it")
 )
 
 // Options make the Service testable; zero values give the default.
@@ -420,8 +424,10 @@ func (s *Service) TMDBKey() string {
 
 // Claim links a code shown on the TV to this server and records the claim
 // so the TV can exchange the code; the TV becomes t (household, profile
-// lock, who paired it). A code the TV
-// bound to a secret (through Connect) is only exchanged with that secret. Errors from Yomi Connect are mapped by
+// lock, who paired it). The TV binds the code to a secret through Connect
+// and exchanges it only with that secret; a code without one (an older TV
+// app or Connect) is refused with ErrTVTooOld, so neither Connect nor anyone
+// else who learns the code can redeem it. Errors from Yomi Connect are mapped by
 // their machine code (client.Error.Code), not by message text; an error
 // without a code (an older Yomi Connect) is mapped by its HTTP status.
 func (s *Service) Claim(ctx context.Context, code string, t auth.PairingTarget) error {
@@ -461,8 +467,11 @@ func (s *Service) Claim(ctx context.Context, code string, t auth.PairingTarget) 
 			return ErrUnavailable
 		}
 	}
-	// The hash the TV gave Connect binds the code to that TV (empty from an
-	// older TV or Connect).
+	// The hash the TV gave Connect binds the code to that TV. Empty: an
+	// older TV app or Connect, refused (see ErrTVTooOld).
+	if res.SecretHash == "" {
+		return ErrTVTooOld
+	}
 	return s.auth.RecordConnectClaim(ctx, c, s.now().Add(claimTTL), t, res.SecretHash)
 }
 

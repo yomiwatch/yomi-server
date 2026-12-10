@@ -309,6 +309,7 @@
   "errors.pairing_code_unknown": "This code is unknown. Check the code on your TV.",
   "errors.pairing_code_expired": "This code has expired. Get a new code on your TV.",
   "errors.pairing_code_used": "This code has already been used.",
+  "errors.tv_app_too_old": "The Yomi app on this TV is too old to pair. Update it on the TV and try again.",
   "errors.connect_not_registered": "The server isn't registered with Yomi Connect yet. Try again in a moment.",
   "errors.connect_no_address": "The server has no address at Yomi Connect yet. Try again in a moment.",
   "errors.connect_unreachable": "Can't reach Yomi Connect. Try again in a moment.",

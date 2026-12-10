@@ -12,6 +12,10 @@ under [Unreleased]; a release moves them under its version (`docs/releasing.md`)
 - **Fixed the page jumping up after marking a title watched.** In the web app's Movies and Series (and on Home, Favorites and Search), marking a title (un)watched with its "⋯" menu no longer scrolls the page up; the cards stay where they are and only their check changes.
 - **Fixed slow posters in the web app's Movies and Series.** The web app loaded every poster at full size and kept it for only 5 minutes; it now loads a small version, a sharper one on high-density screens, kept for a day. After updating, Yomi makes the new poster size for your library once in the background; until then a poster may still load at full size.
 
+### Security
+
+- **Pairing a TV through Yomi Connect only works with a current TV app.** A pairing code from Yomi Connect is now accepted only when the TV bound it to itself, so no one else who learns the code (Yomi Connect included) can use it to pair a device. **Upgrading:** a TV with an older Yomi app shows an error when you pair it; update the app on that TV first.
+
 ## [0.7.0] - 2026-12-10
 
 ### New Features

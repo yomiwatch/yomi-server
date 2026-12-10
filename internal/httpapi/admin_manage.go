@@ -736,6 +736,8 @@ func (a *API) writeClaimError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, apierr.CodePairingCodeExpired, err.Error())
 	case errors.Is(err, connect.ErrCodeUsed):
 		writeError(w, http.StatusConflict, apierr.CodePairingCodeUsed, err.Error())
+	case errors.Is(err, connect.ErrTVTooOld):
+		writeError(w, http.StatusConflict, apierr.CodeTVAppTooOld, err.Error())
 	case errors.Is(err, connect.ErrTooMany):
 		writeError(w, http.StatusTooManyRequests, apierr.CodeRateLimited, err.Error())
 	case errors.Is(err, connect.ErrNotRegistered):

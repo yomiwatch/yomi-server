@@ -165,6 +165,8 @@ const (
 	CodePairingCodeExpired = "pairing_code_expired"
 	// CodePairingCodeUsed (409): pairing code already used.
 	CodePairingCodeUsed = "pairing_code_used"
+	// CodeTVAppTooOld (409): the TV app is too old to pair through Yomi Connect safely.
+	CodeTVAppTooOld = "tv_app_too_old"
 	// CodeConnectNotRegistered (503): the server is not registered with Yomi Connect yet.
 	CodeConnectNotRegistered = "connect_not_registered"
 	// CodeConnectNoAddress (503): the server has no address at Yomi Connect yet.

@@ -70,6 +70,7 @@ export const codes = [
   "pairing_code_unknown",
   "pairing_code_expired",
   "pairing_code_used",
+  "tv_app_too_old",
   "connect_not_registered",
   "connect_no_address",
   "connect_unreachable",
