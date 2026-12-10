@@ -24,6 +24,9 @@ const (
 	subtitleTimeout    = 15 * time.Minute // large 4K remuxes have to be read completely
 	maxSubtitleSize    = 16 << 20
 	maxSubtitleWorkers = 2
+	// subtitleHoldCheck: how often a running conversion checks that it is
+	// still wanted (subtitleCache.wanted).
+	subtitleHoldCheck = 30 * time.Second
 )
 
 // isTextTrack: only these tracks get a WebVTT URL; the same rule as play.Decide.
@@ -32,12 +35,15 @@ func isTextTrack(s probe.Subtitle) bool { return !s.Image && play.IsTextSubtitle
 // subtitleCache converts text subtitles to WebVTT once per (file, track)
 // and keeps the result on disk. Concurrent requests for the same key share
 // one extraction; at most maxSubtitleWorkers run at the same time. An
-// extraction does not depend on the request that started it: a TV that
-// gives up leaves the work for the next one.
+// extraction does not depend on the one request that started it: a TV
+// that gives up leaves the work for the next one. But it stops (within
+// holdCheck) once no one wants it any more: no request waits for it and
+// no play session that asked for it is alive.
 type subtitleCache struct {
-	dir string
-	run SubtitleFunc
-	sem chan struct{}
+	dir       string
+	run       SubtitleFunc
+	sem       chan struct{}
+	holdCheck time.Duration
 
 	mu       sync.Mutex
 	inflight map[string]*subtitleJob
@@ -46,13 +52,61 @@ type subtitleCache struct {
 type subtitleJob struct {
 	done chan struct{}
 	err  error // set before close(done)
+
+	// Under subtitleCache.mu: the requests waiting for it (wait) and the
+	// play sessions that asked for the track.
+	waiters  int
+	sessions []string
 }
 
 func newSubtitleCache(dir string, run SubtitleFunc) *subtitleCache {
 	if dir == "" {
 		dir = filepath.Join(os.TempDir(), "yomi-subs")
 	}
-	return &subtitleCache{dir: dir, run: run, sem: make(chan struct{}, maxSubtitleWorkers), inflight: map[string]*subtitleJob{}}
+	return &subtitleCache{dir: dir, run: run, sem: make(chan struct{}, maxSubtitleWorkers), holdCheck: subtitleHoldCheck,
+		inflight: map[string]*subtitleJob{}}
+}
+
+// wait waits for j to finish or ctx to end, counting as one of its
+// waiters meanwhile; false when ctx ended first.
+func (c *subtitleCache) wait(ctx context.Context, j *subtitleJob) bool {
+	c.mu.Lock()
+	j.waiters++
+	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		j.waiters--
+		c.mu.Unlock()
+	}()
+	select {
+	case <-j.done:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// wanted reports whether j still has a waiter or a live play session
+// (alive). When not, it is taken out of inflight under the same lock, so a
+// request that comes now starts a new conversion instead of getting this
+// one's cancellation.
+func (c *subtitleCache) wanted(key string, j *subtitleJob, alive func(string) bool) bool {
+	c.mu.Lock()
+	sessions := slices.Clone(j.sessions)
+	waiting := j.waiters > 0
+	c.mu.Unlock()
+	if waiting || slices.ContainsFunc(sessions, alive) {
+		return true
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if j.waiters > 0 || len(j.sessions) != len(sessions) {
+		return true // someone came meanwhile
+	}
+	if c.inflight[key] == j {
+		delete(c.inflight, key)
+	}
+	return false
 }
 
 func (c *subtitleCache) path(fileID int64, index int) string {
@@ -69,16 +123,24 @@ func exists(p string) bool {
 //
 // index is the track number clients use (the cache key); src and stream are
 // what to convert: a stream of the video file, or stream 0 of an external
-// subtitle file.
-func (a *API) startSubtitle(fileID int64, index int, src string, stream int) *subtitleJob {
+// subtitle file. session ("" for none) is the play session that wants the
+// track: the conversion goes on while it is alive, also with no request
+// waiting (POST /play starts it ahead).
+func (a *API) startSubtitle(fileID int64, index int, src string, stream int, session string) *subtitleJob {
 	c := a.subs
 	key := c.path(fileID, index)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if j, ok := c.inflight[key]; ok {
+		if session != "" && !slices.Contains(j.sessions, session) {
+			j.sessions = append(j.sessions, session)
+		}
 		return j
 	}
 	j := &subtitleJob{done: make(chan struct{})}
+	if session != "" {
+		j.sessions = []string{session}
+	}
 	// The source's size and mtime are part of the key: a subtitle file Yomi
 	// replaced, or a video replaced at the same path (same file id), is
 	// converted again.
@@ -92,26 +154,50 @@ func (a *API) startSubtitle(fileID int64, index int, src string, stream int) *su
 	}
 	c.inflight[key] = j
 	a.background(func(base context.Context) {
+		held, unwanted := context.WithCancel(base)
+		defer unwanted()
 		defer func() {
 			c.mu.Lock()
-			delete(c.inflight, key)
+			if c.inflight[key] == j {
+				delete(c.inflight, key)
+			}
 			c.mu.Unlock()
 			close(j.done)
 		}()
+		stopped := make(chan struct{})
+		go func() {
+			defer close(stopped)
+			t := time.NewTicker(c.holdCheck)
+			defer t.Stop()
+			for {
+				select {
+				case <-held.Done():
+					return
+				case <-t.C:
+					if !c.wanted(key, j, a.cfg.Player.Alive) {
+						unwanted()
+						return
+					}
+				}
+			}
+		}()
+		defer func() { unwanted(); <-stopped }()
 		select {
 		case c.sem <- struct{}{}:
 			defer func() { <-c.sem }()
-		case <-base.Done():
-			j.err = base.Err()
+		case <-held.Done():
+			j.err = held.Err()
 			return
 		}
-		ctx, cancel := context.WithTimeout(base, subtitleTimeout)
+		ctx, cancel := context.WithTimeout(held, subtitleTimeout)
 		defer cancel()
 		j.err = c.extract(ctx, src, stream, key)
-		if j.err == nil {
+		switch {
+		case j.err == nil:
 			os.WriteFile(key+".src", []byte(sig), 0o644)
-		}
-		if j.err != nil {
+		case held.Err() != nil && base.Err() == nil:
+			a.log.Info("subtitle conversion stopped: no one waits for it any more", "file", fileID, "track", index)
+		default:
 			a.log.Warn("converting subtitle failed", "file", fileID, "track", index, "err", j.err)
 		}
 	})
@@ -208,10 +294,8 @@ func (a *API) subtitles(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	j := a.startSubtitle(fileID, index, src, stream)
-	select {
-	case <-j.done:
-	case <-r.Context().Done():
+	j := a.startSubtitle(fileID, index, src, stream, rec.sessionID)
+	if !a.subs.wait(r.Context(), j) {
 		return
 	}
 	if j.err != nil {
@@ -270,10 +354,8 @@ func (a *API) SubtitleVTT(ctx context.Context, fileID int64, path string, index 
 	if index < 0 || index >= catalog.ExternalBase {
 		return nil, errors.New("not an embedded track")
 	}
-	j := a.startSubtitle(fileID, index, path, index)
-	select {
-	case <-j.done:
-	case <-ctx.Done():
+	j := a.startSubtitle(fileID, index, path, index, "")
+	if !a.subs.wait(ctx, j) {
 		return nil, ctx.Err()
 	}
 	if j.err != nil {

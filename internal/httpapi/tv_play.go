@@ -373,7 +373,7 @@ func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 
 	if d.Subtitle == "vtt" {
 		src, idx, _ := subtitleSource(file, external, d.SubtitleIndex)
-		a.startSubtitle(file.ID, d.SubtitleIndex, src, idx)
+		a.startSubtitle(file.ID, d.SubtitleIndex, src, idx, rec.sessionID)
 	}
 
 	base := "/api/v1/stream/" + rec.key + "/" + rec.sessionID + "/"

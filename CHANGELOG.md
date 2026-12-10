@@ -9,6 +9,10 @@ under [Unreleased]; a release moves them under its version (`docs/releasing.md`)
 
 - **Ask for the password before changes in the admin screen.** A new switch in Admin → Settings → General makes changes to users, households, TVs, settings and internet access first ask for your password, then not again for 10 minutes, so a browser that stays signed in is not enough to change them. Off by default.
 
+### Changes & Improvements
+
+- **Subtitle conversions stop when no one needs them.** Converting a subtitle for playback now stops within half a minute once the TV stopped playing and no one waits for it, instead of running on for up to 15 minutes and keeping other subtitles waiting.
+
 ### Bug Fixes
 
 - **Fixed an empty "Who's watching?" for a new household.** After accepting an invitation to a new household, the web app showed the profile choice with nothing to choose and no way on; it now says how profiles work and has an Add profile button to the household page (or, for someone who cannot manage the household, says to ask whoever does).
