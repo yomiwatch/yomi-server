@@ -3937,6 +3937,21 @@
   gap: 6px;
 }
 
+/* A subtitle action running for this episode: spinner and "Searching…". */
+.title-episode-activity {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+/* The result of an episode's subtitle action, under its row. */
+.title-episode-result {
+  margin: 0 20px 12px 52px;
+}
+
 .title-no-episodes {
   padding: 24px clamp(20px, 4vw, 56px) 56px;
   color: var(--muted);

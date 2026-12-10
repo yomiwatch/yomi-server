@@ -264,7 +264,7 @@ describe("subtitles on the series page", () => {
     await userEvent.click(within(li).getByRole("button", { name: /Options for E2/ }));
     await userEvent.click(screen.getByRole("menuitem", { name: "Search subtitles" }));
     await waitFor(() => expect(calls).toContain("POST /items/2/subtitles/search"));
-    // The result of an episode's search shows above the episodes.
+    // The result of an episode's search shows under its row.
     const first = await waitFor(() => {
       const r = document.querySelector(".sub-result");
       expect(r).not.toBeNull();
@@ -277,6 +277,36 @@ describe("subtitles on the series page", () => {
     await waitFor(() => expect(document.querySelector(".sub-result")).not.toBeNull());
     await userEvent.click(screen.getByRole("button", { name: "Search subtitles" }));
     await waitFor(() => expect(calls).toContain("POST /items/7/subtitles/search"));
+  });
+
+  it("shows a spinner on the row of the episode it runs for, then the result under that row", async () => {
+    series();
+    routes["POST /items/2/subtitles/sync"] = () => [202];
+    let running = true;
+    routes["GET /subtitles/status"] = () => [200, { enabled: true, downloadedToday: 0, remaining: 1, nextRun: 0, running, queued: 0 }];
+    start();
+    await screen.findByRole("heading", { level: 1, name: "Dune" });
+    const row = (n: number) => screen.getByRole("button", { name: new RegExp(`^E${n} · Ep ${n}`) }).closest("li")!;
+    await userEvent.click(within(row(2)).getByRole("button", { name: /Options for E2/ }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Sync subtitles" }));
+    const busy = await within(row(2)).findByText("Syncing…");
+    expect(busy.closest("[role=status]")!.querySelector(".spinner")).not.toBeNull();
+    expect(within(row(1)).queryByText("Syncing…")).toBeNull();
+    running = false;
+    await waitFor(() => expect(within(row(2)).getByText(/^No subtitle files to sync/)).toBeTruthy());
+    expect(within(row(2)).queryByText("Syncing…")).toBeNull();
+    expect(row(1).querySelector(".sub-result")).toBeNull();
+  });
+
+  it("shows the spinner on every episode of a searched season", async () => {
+    series();
+    routes["POST /items/11/subtitles/search"] = () => [202];
+    routes["GET /subtitles/status"] = () => [200, { enabled: true, downloadedToday: 0, remaining: 1, nextRun: 0, running: true, queued: 0 }];
+    start();
+    await screen.findByRole("heading", { level: 1, name: "Dune" });
+    await userEvent.click(screen.getByRole("button", { name: "Options for this season" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Search subtitles" }));
+    await waitFor(() => expect(document.querySelectorAll(".title-episode-activity")).toHaveLength(2));
   });
 
   it("lists the subtitle files of an open episode", async () => {

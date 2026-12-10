@@ -19,6 +19,8 @@ under [Unreleased]; a release moves them under its version (`docs/releasing.md`)
 
 - **At most two subtitle languages per row in the admin lists.** In the movie, series and episode lists, a row now shows at most two subtitle languages and folds the rest behind a +N button; your own subtitle languages (Admin → Settings → Subtitles) are always shown.
 
+- **Subtitle work on an episode shows on its row.** On a series page, an episode you search or sync subtitles for shows a spinner with Searching… or Syncing… in its own row (for a season, every episode of it), and the result appears right under that episode instead of above the list.
+
 ### Bug Fixes
 
 - **Fixed movies stuttering every few seconds.** When a video is played without converting it (remux), the picture no longer skips a frame every few seconds; this showed in some files more than others, for example as a steady stutter about every 4 seconds.

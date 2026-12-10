@@ -9,7 +9,7 @@ import { A, useNavigate, useParams, useSearchParams } from "@solidjs/router";
 import { createEffect, createSignal, For, on, Show } from "solid-js";
 import { api, ApiError, toApiError } from "../api/client";
 import type { EpisodeNumberResult, TitleDetail, TitleEpisode, TitleSeason } from "../api/types";
-import EpisodeList, { type EpisodeNumberActions } from "../components/EpisodeList";
+import EpisodeList, { type EpisodeNumberActions, type EpisodeResult, type SubtitleActivity } from "../components/EpisodeList";
 import EpisodeNumberDialog, { episodeCode } from "../dialogs/EpisodeNumberDialog";
 import { createAction } from "../forms";
 import ErrorText from "../components/ErrorText";
@@ -39,8 +39,12 @@ function Seasons(props: {
   sync?: SyncSubtitles;
   busy?: boolean;
   numbers?: EpisodeNumberActions;
-  /** The result of a search for a season or an episode, above the episodes. */
+  /** The result of a search for a season, above the episodes. */
   result?: SubtitleResult;
+  /** The subtitle action running for an episode or a season: a spinner on its rows. */
+  activity?: SubtitleActivity;
+  /** The result of an episode's subtitle action, under its row. */
+  episodeResult?: EpisodeResult;
   onCloseResult?: () => void;
 }) {
   const [params, setParams] = useSearchParams<{ season?: string }>();
@@ -104,7 +108,19 @@ function Seasons(props: {
         <SubtitleResultLine result={props.result} onClose={() => props.onCloseResult?.()} />
         <div id="title-season-panel" role="tabpanel" aria-labelledby={`title-tab-${current()!.season}`} class="title-seasons-panel">
           <Show when={current()} keyed>
-            {(s) => <EpisodeList season={s} wanted={props.wanted} actions={props.actions} sync={props.sync} busy={props.busy} numbers={props.numbers} />}
+            {(s) => (
+              <EpisodeList
+                season={s}
+                wanted={props.wanted}
+                actions={props.actions}
+                sync={props.sync}
+                busy={props.busy}
+                numbers={props.numbers}
+                activity={props.activity}
+                result={props.episodeResult}
+                onCloseResult={props.onCloseResult}
+              />
+            )}
           </Show>
         </div>
       </div>
@@ -190,10 +206,31 @@ export default function Title() {
     else setReload((n) => n + 1);
   });
   // A subtitle search or sync: what it was for and where its result shows (under the hero's
-  // buttons, above the episodes, or above a movie's files), the title as it was before, and the result.
-  type SubSearch = { target: SubtitleTarget; where: "hero" | "seasons" | "files"; before?: TitleDetail; sync?: boolean };
+  // buttons, above the episodes, under an episode's row, or above a movie's files), the episode it
+  // was for, the title as it was before, and the result.
+  type SubSearch = { target: SubtitleTarget; where: "hero" | "seasons" | "episode" | "files"; episodeId?: number; before?: TitleDetail; sync?: boolean };
   let search: SubSearch | undefined;
-  const [subResult, setSubResult] = createSignal<{ where: SubSearch["where"]; result: SubtitleResult }>();
+  const [subResult, setSubResult] = createSignal<{ where: SubSearch["where"]; episodeId?: number; result: SubtitleResult }>();
+  // What runs now, for the spinner on an episode's row (an episode or a season).
+  const [active, setActive] = createSignal<SubtitleActivity>();
+  /** The episode of this series that the target is (or holds the subtitle of); undefined for another target. */
+  const episodeOf = (target: SubtitleTarget): number | undefined => {
+    const episodes = (item()?.seasons ?? []).flatMap((s) => s.episodes);
+    const e =
+      "itemId" in target
+        ? episodes.find((x) => x.id === target.itemId)
+        : episodes.find((x) => x.files.some((f) => (f.subtitleFiles ?? []).some((s) => s.id === target.subtitleId)));
+    return e?.id;
+  };
+  /** Remembers what an action is for and where its result goes; the spinner for an episode or a season. */
+  const begin = (target: SubtitleTarget, fallback: SubSearch["where"], sync: boolean) => {
+    setSubResult(undefined);
+    const episodeId = episodeOf(target);
+    search = { target, where: episodeId === undefined ? fallback : "episode", episodeId, sync };
+    const runsFor = episodeId ?? ("itemId" in target && target.itemId !== item()?.id ? target.itemId : undefined);
+    setActive(runsFor === undefined ? undefined : { itemId: runsFor, kind: sync ? "sync" : "search" });
+  };
+  const activity = () => (subs.busy() ? active() : undefined);
   const subs = createSubtitleActions(
     () => {
       if (search) search.before = item();
@@ -209,7 +246,7 @@ export default function Title() {
           if (s?.before) {
             const result =
               s.sync && "itemId" in s.target ? syncResult(s.before, after, s.target.itemId, stillBusy) : subtitleResult(s.before, after, s.target, stillBusy);
-            setSubResult({ where: s.where, result });
+            setSubResult({ where: s.where, episodeId: s.episodeId, result });
           }
         },
         () => setReload((n) => n + 1),
@@ -222,13 +259,11 @@ export default function Title() {
     if (!a) return undefined;
     return {
       search: (itemId) => {
-        setSubResult(undefined);
-        search = { target: { itemId }, where: itemId === item()?.id ? "hero" : "seasons" };
+        begin({ itemId }, itemId === item()?.id ? "hero" : "seasons", false);
         a.search(itemId);
       },
       reject: (subtitleId) => {
-        setSubResult(undefined);
-        search = { target: { subtitleId }, where: item()?.kind === "series" ? "seasons" : "files" };
+        begin({ subtitleId }, item()?.kind === "series" ? "seasons" : "files", false);
         a.reject(subtitleId);
       },
     };
@@ -238,12 +273,15 @@ export default function Title() {
     const sync = subs.sync();
     if (!sync) return undefined;
     return (itemId) => {
-      setSubResult(undefined);
-      search = { target: { itemId }, where: itemId === item()?.id ? "files" : "seasons", sync: true };
+      begin({ itemId }, itemId === item()?.id ? "files" : "seasons", true);
       sync(itemId);
     };
   };
   const resultAt = (where: SubSearch["where"]) => (subResult()?.where === where ? subResult()!.result : undefined);
+  const episodeResult = (): EpisodeResult | undefined => {
+    const r = subResult();
+    return r?.where === "episode" && r.episodeId !== undefined ? { itemId: r.episodeId, result: r.result } : undefined;
+  };
   const closeResult = () => setSubResult(undefined);
   createEffect(on(() => params.id, closeResult, { defer: true }));
 
@@ -342,6 +380,8 @@ export default function Title() {
                 busy={subs.busy()}
                 numbers={numbers}
                 result={resultAt("seasons")}
+                activity={activity()}
+                episodeResult={episodeResult()}
                 onCloseResult={closeResult}
               />
             </Show>

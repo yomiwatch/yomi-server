@@ -3,8 +3,11 @@
 // subtitle languages and the quality. An open row shows the file the TV
 // plays: its path, a "Plays on TV" chip and four facts, or the problem that
 // keeps it from playing. A number set by hand gets a small "set by hand" tag;
-// the row's ⋯ menu offers Search subtitles (while subtitles are on), Set
-// episode number and, for a number set by hand, Use number from file name.
+// the row's ⋯ menu offers Search subtitles (while subtitles are on), Sync
+// subtitles, Set episode number and, for a number set by hand, Use number
+// from file name. While a subtitle action runs for an episode (or its
+// season) its row shows a spinner with "Searching…" or "Syncing…"; the
+// result of an episode's action shows right under its row.
 import { createSignal, For, Show } from "solid-js";
 import type { TitleEpisode, TitleSeason } from "../api/types";
 import { serverNow } from "../clock";
@@ -12,11 +15,14 @@ import { t } from "../i18n";
 import { addedText, qualityLabels, runtimeText } from "../mediaFormat";
 import { audioText, formatDuration, formatPicture, formatSize, languageShort, mainFile, subtitleText } from "../titleFormat";
 import type { SubtitleActions, SyncSubtitles } from "../subtitleActions";
+import type { SubtitleResult } from "../subtitleResult";
 import FoldedLanguages, { MAX_CHIPS } from "./FoldedLanguages";
 import Icon from "./Icon";
 import MenuButton, { type MenuItem } from "./MenuButton";
 import SubtitleList from "./SubtitleList";
 import SubtitleChip from "./SubtitleChip";
+import SubtitleResultLine from "./SubtitleResultLine";
+import Spinner from "./Spinner";
 
 function episodeName(e: TitleEpisode): string {
   return e.episode === null ? e.title : `E${e.episode} · ${e.title}`;
@@ -36,6 +42,24 @@ interface SubProps {
   /** Syncs an episode's subtitles again; undefined without a subtitle worker. */
   sync?: SyncSubtitles;
   busy?: boolean;
+}
+
+/** A subtitle action running for an episode or a season (by item id). */
+export interface SubtitleActivity {
+  itemId: number;
+  kind: "search" | "sync";
+}
+
+/** The result of a subtitle action for one episode, shown under its row. */
+export interface EpisodeResult {
+  itemId: number;
+  result: SubtitleResult;
+}
+
+interface RowStatus {
+  activity?: SubtitleActivity;
+  result?: EpisodeResult;
+  onCloseResult?: () => void;
 }
 
 /** What the episode menu offers for the episode number. */
@@ -87,8 +111,12 @@ function EpisodePanel(props: SubProps & { episode: TitleEpisode; id: string }) {
   );
 }
 
-function EpisodeRow(props: SubProps & { episode: TitleEpisode; season: number; numbers?: EpisodeNumberActions; open: boolean; onToggle(): void }) {
+function EpisodeRow(
+  props: SubProps & RowStatus & { episode: TitleEpisode; season: number; seasonId: number; numbers?: EpisodeNumberActions; open: boolean; onToggle(): void },
+) {
   const e = () => props.episode;
+  const activity = () => (props.activity && (props.activity.itemId === e().id || props.activity.itemId === props.seasonId) ? props.activity : undefined);
+  const result = () => (props.result?.itemId === e().id ? props.result.result : undefined);
   const panelId = () => `title-episode-${e().id}`;
   const sub = () =>
     [e().durationS > 0 ? runtimeText(e().durationS) : "", addedText(e().addedAt, serverNow())].filter(Boolean).join(" · ");
@@ -134,6 +162,14 @@ function EpisodeRow(props: SubProps & { episode: TitleEpisode; season: number; n
         <span class="title-episode-quality">
           <For each={quality()}>{(q) => <span class="media-badge">{q}</span>}</For>
         </span>
+        <Show when={activity()}>
+          {(a) => (
+            <span class="title-episode-activity" role="status">
+              <Spinner size={14} />
+              {t(a().kind === "sync" ? "sub.syncingShort" : "sub.searchingShort")}
+            </span>
+          )}
+        </Show>
         <Show when={menuItems().length > 0}>
           <MenuButton
             class="title-episode-menu"
@@ -144,6 +180,7 @@ function EpisodeRow(props: SubProps & { episode: TitleEpisode; season: number; n
           />
         </Show>
       </div>
+      <SubtitleResultLine result={result()} onClose={() => props.onCloseResult?.()} class="title-episode-result" />
       <Show when={props.open}>
         <EpisodePanel episode={e()} id={panelId()} wanted={props.wanted} actions={props.actions} busy={props.busy} />
       </Show>
@@ -151,12 +188,28 @@ function EpisodeRow(props: SubProps & { episode: TitleEpisode; season: number; n
   );
 }
 
-export default function EpisodeList(props: SubProps & { season: TitleSeason; numbers?: EpisodeNumberActions }) {
+export default function EpisodeList(props: SubProps & RowStatus & { season: TitleSeason; numbers?: EpisodeNumberActions }) {
   const [open, setOpen] = createSignal<number>();
   return (
     <ul class="title-episodes">
       <For each={props.season.episodes}>
-        {(e) => <EpisodeRow episode={e} season={props.season.season} numbers={props.numbers} wanted={props.wanted} actions={props.actions} sync={props.sync} busy={props.busy} open={open() === e.id} onToggle={() => setOpen(open() === e.id ? undefined : e.id)} />}
+        {(e) => (
+          <EpisodeRow
+            episode={e}
+            season={props.season.season}
+            seasonId={props.season.id}
+            numbers={props.numbers}
+            wanted={props.wanted}
+            actions={props.actions}
+            sync={props.sync}
+            busy={props.busy}
+            activity={props.activity}
+            result={props.result}
+            onCloseResult={props.onCloseResult}
+            open={open() === e.id}
+            onToggle={() => setOpen(open() === e.id ? undefined : e.id)}
+          />
+        )}
       </For>
     </ul>
   );
