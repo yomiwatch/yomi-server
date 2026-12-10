@@ -448,11 +448,14 @@ func run(cfg config.Config, log *slog.Logger) error {
 }
 
 // newServer creates an http.Server. Requests get ctx as their base, so
-// running streams and subtitle extractions stop on shutdown.
+// running streams and subtitle extractions stop on shutdown. Instead of a
+// ReadTimeout and WriteTimeout (one limit for every route), the body is
+// read within bodyReadTimeout (readBodyWithin) and every request gets a
+// write deadline for its kind (writeWithin).
 func newServer(ctx context.Context, port int, h http.Handler, tlsCfg *tls.Config, log *slog.Logger, name string) *http.Server {
 	return &http.Server{
 		Addr:              ":" + strconv.Itoa(port),
-		Handler:           readBodyWithin(h),
+		Handler:           writeWithin(readBodyWithin(h)),
 		TLSConfig:         tlsCfg,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
