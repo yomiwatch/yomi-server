@@ -35,6 +35,7 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/probe"
 	"github.com/yomiwatch/yomi-server/internal/scan"
 	"github.com/yomiwatch/yomi-server/internal/speech"
+	"github.com/yomiwatch/yomi-server/internal/stills"
 	"github.com/yomiwatch/yomi-server/internal/subprovider"
 	"github.com/yomiwatch/yomi-server/internal/subs"
 	"github.com/yomiwatch/yomi-server/internal/subworker"
@@ -255,7 +256,10 @@ func run(cfg config.Config, log *slog.Logger) error {
 	matcher := tmdb.NewMatcher(database, tmdbClient, imgStore)
 	matcher.SetLogger(log)
 	variantWorker := tmdb.NewVariantWorker(database, imgStore, log)
-	matcher.OnImages(variantWorker.Nudge)
+	// Episodes without a still (none on TMDB) get a frame from their video.
+	stillWorker := stills.New(database, imgStore, images.FFmpeg{Path: cfg.FFmpeg}, tmdbClient.HasKey,
+		variantWorker.Nudge, log)
+	matcher.OnImages(func() { variantWorker.Nudge(); stillWorker.Nudge() })
 	scanner := scan.New(database, func(ctx context.Context, path string) (probe.Info, []byte, error) {
 		return probe.Run(ctx, cfg.FFprobe, path)
 	}, time.Now)
@@ -411,6 +415,7 @@ func run(cfg config.Config, log *slog.Logger) error {
 	// startup scan and hardware test usually go first; then after every
 	// round that downloaded images.
 	bg.Go(func() { variantWorker.Run(ctx, 2*time.Minute) })
+	bg.Go(func() { stillWorker.Run(ctx, 3*time.Minute) })
 
 	// Through api, so loop scans can be stopped and their outcome is stored.
 	bg.Go(func() { scanLoop(ctx, database, api, matcher, eventLog, scanInterval, log) })

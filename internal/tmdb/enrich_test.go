@@ -942,3 +942,36 @@ func TestMatcherDefaultRatingCountry(t *testing.T) {
 		t.Fatalf("NL: %q", got)
 	}
 }
+
+// A still made from the video stays while TMDB has none; a TMDB still
+// replaces it.
+func TestFrameStillKeptUntilTMDBHasOne(t *testing.T) {
+	e := newMenv(t)
+	e.setSeries()
+	e.fake.set("/tv/1399/season/1", "nl-NL", map[string]any{"id": 3624, "name": "Season 1", "season_number": 1,
+		"episodes": []map[string]any{{"id": 63056, "episode_number": 1, "name": "NL Winter Is Coming"}}})
+	series := e.insert("series", nil, "Game of Thrones", 2011, nil, nil, "ok")
+	season := e.insert("season", series, "Season 1", nil, 1, nil, "ok")
+	ep1 := e.insert("episode", season, "Episode 1", nil, 1, 1, "ok")
+	frame, err := e.store.Create(".jpg", func(dst string) error { return os.WriteFile(dst, []byte("frame"), 0o644) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.Exec(`UPDATE items SET still = ?, still_src = 'frame' WHERE id = ?`, frame, ep1); err != nil {
+		t.Fatal(err)
+	}
+	e.enrich(false)
+	if a := e.item(ep1); a.tmdbID.Int64 != 63056 || a.still != frame {
+		t.Fatalf("episode %+v, want still %s", a, frame)
+	}
+
+	e.setSeries() // now with a still
+	if err := e.m.Assign(context.Background(), series, 1399); err != nil {
+		t.Fatal(err)
+	}
+	a := e.item(ep1)
+	e.image(a.still, "/original/still1.jpg")
+	if _, ok := e.store.Path(frame); ok {
+		t.Fatal("still from the video not removed")
+	}
+}

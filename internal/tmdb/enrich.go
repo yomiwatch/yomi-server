@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/yomiwatch/yomi-server/internal/images"
+	"github.com/yomiwatch/yomi-server/internal/stills"
 )
 
 // Image sizes as they are downloaded from TMDB (images.Store adds resized
@@ -525,7 +526,7 @@ var imageColumnList = []string{"poster", "backdrop", "logo", "still"}
 
 // storedImage is an image column of an item: the stored image's key and
 // the TMDB URL it was downloaded from ("" for images from before schema
-// version 8).
+// version 8; stills.Source for a still made from the video).
 type storedImage struct{ key, src string }
 
 // storedImages returns the image columns of the item matching where.
@@ -618,6 +619,9 @@ func (m *Matcher) fetchImages(ctx context.Context, id int64, imgs map[string]str
 			continue
 		}
 		if u == "" {
+			if col == "still" && old[col].src == stills.Source {
+				continue // TMDB has none: the still from the video stays
+			}
 			got[col] = storedImage{}
 			continue
 		}

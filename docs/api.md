@@ -302,6 +302,10 @@ Anything else is `400 invalid_track_index`.
 | logo | `640`, `300` | `original` |
 | still | `960` | `original` |
 
+- **An episode without a still on TMDB** (or not on TMDB at all) gets a frame from its video:
+  the most representative keyframe of the 30 seconds from 20% in, HDR tone mapped, at most
+  1920 wide. It is made in the background once matching is done with the episode; a TMDB still
+  that appears later replaces it.
 - **The WebP versions** are made once, in the background, at quality 80. Logos keep their
   transparency, and an image is never enlarged.
 - **A `w` without an exact match** gets the nearest larger version. If there is none (yet), the

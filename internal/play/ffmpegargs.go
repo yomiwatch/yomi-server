@@ -18,8 +18,9 @@ const (
 	// frame's time, and players dropped a frame at every segment. pts and dts
 	// must be given: with duration alone setts sets pts to dts.
 	copyDurations = "setts=pts=PTS:dts=DTS:duration=if(gt(NEXT_DTS\\,DTS)\\,NEXT_DTS-DTS\\,DURATION)"
-	// tonemapCPUChain converts HDR (PQ/HLG) to SDR bt709 in software.
-	tonemapCPUChain = "zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p"
+	// TonemapCPUChain converts HDR (PQ/HLG) to SDR bt709 in software (needs
+	// ffmpeg's zscale filter).
+	TonemapCPUChain = "zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p"
 	tonemapVAAPI    = "tonemap_vaapi=format=nv12:t=bt709:m=bt709:p=bt709"
 	tonemapQSV      = "vpp_qsv=tonemap=1:format=nv12"
 )
@@ -196,7 +197,7 @@ func videoFilter(d Decision, hwInfo hw.Hardware, burnIn bool) (pre, post string)
 		p = append(p, "scale=1920:-2")
 	}
 	if hdr && !hwTonemap {
-		p = append(p, tonemapCPUChain)
+		p = append(p, TonemapCPUChain)
 	}
 	switch hwInfo.Kind {
 	case "vaapi":

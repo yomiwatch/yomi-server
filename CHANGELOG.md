@@ -5,6 +5,10 @@ under [Unreleased]; a release moves them under its version (`docs/releasing.md`)
 
 ## [Unreleased]
 
+### New Features
+
+- **Episodes without a still get one from the video.** When TMDB has no image for an episode, or the episode is not on TMDB, Yomi takes a frame from the video itself (about a fifth of the way in, skipping fades and black frames) and shows it on the TV and in the web app; a still that appears on TMDB later replaces it. This happens in the background after a scan.
+
 ### Changes & Improvements
 
 - **Long device names stay on one line.** In the list of paired devices (Admin → Devices, and Devices on the web), a long name such as a browser with all its versions is cut off with … ; hover it to see the whole name.
