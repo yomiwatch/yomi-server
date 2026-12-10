@@ -5,6 +5,8 @@ under [Unreleased]; a release moves them under its version (`docs/releasing.md`)
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-10
+
 ### New Features
 
 - **Screensaver for the TV app.** The server now picks the titles for the TV app's screensaver: mostly titles the profile has not started, new ones more often, now and then a known one, each with its genres (from TMDB) for the TV to show.
