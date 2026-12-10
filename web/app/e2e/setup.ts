@@ -96,7 +96,10 @@ export async function addProfile(page: Page, name: string, pin?: string, confirm
   await page.getByRole("main").getByRole("button", { name: "Add profile" }).first().click();
   const dialog = page.getByRole("dialog", { name: "Add profile" });
   await dialog.getByLabel("Name").fill(name);
-  if (pin) await dialog.getByLabel("PIN (4 digits)").fill(pin);
+  if (pin) {
+    await dialog.getByRole("switch", { name: "PIN" }).click();
+    await dialog.getByLabel("PIN", { exact: true }).and(dialog.locator("input[type=password]")).fill(pin);
+  }
   await dialog.getByRole("button", { name: "Save" }).click();
   if (confirmWith !== undefined) await confirmPassword(page, confirmWith);
   await expect(dialog).toBeHidden();

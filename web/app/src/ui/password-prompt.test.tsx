@@ -50,15 +50,13 @@ function open(right = "secret-password") {
   return { calls, all };
 }
 
-// Saving with "Remove the PIN" sends PUT /profiles/4, then DELETE /profiles/4/pin.
+// Saving the profile sends PUT /profiles/4.
 const updateCalls = (calls: Call[]) => calls.filter((c) => c.method === "PUT" && c.path === "/api/v1/web/household/profiles/4");
-const clearPinCalls = (calls: Call[]) => calls.filter((c) => c.method === "DELETE" && c.path === "/api/v1/web/household/profiles/4/pin");
 
-async function removePin() {
+async function saveProfile() {
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "Edit Kees" }));
   const dialog = await screen.findByRole("dialog");
-  await user.click(within(dialog).getByRole("checkbox", { name: "Remove the PIN" }));
   await user.click(within(dialog).getByRole("button", { name: "Save" }));
   return user;
 }
@@ -66,7 +64,7 @@ async function removePin() {
 describe("password confirmation", () => {
   it("asks for the password when a change needs it", async () => {
     open();
-    await removePin();
+    await saveProfile();
     const ask = await screen.findByRole("dialog", { name: "Confirm with your password" });
     expect(ask.textContent).toContain("For changes to your household we first ask for your password. Then not again for 10 minutes.");
     expect(within(ask).getByLabelText("Password")).toBeTruthy();
@@ -76,33 +74,31 @@ describe("password confirmation", () => {
 
   it("a right password retries the change once", async () => {
     const s = open();
-    const user = await removePin();
+    const user = await saveProfile();
     const ask = await screen.findByRole("dialog", { name: "Confirm with your password" });
     await user.type(within(ask).getByLabelText("Password"), "secret-password");
     await user.click(within(ask).getByRole("button", { name: "Confirm" }));
-    await waitFor(() => expect(clearPinCalls(s.calls)).toHaveLength(1));
-    expect(updateCalls(s.calls)).toHaveLength(2);
+    await waitFor(() => expect(updateCalls(s.calls)).toHaveLength(2));
     expect(s.calls.find((c) => c.path === "/api/v1/web/me/confirm-password")?.body).toEqual({ password: "secret-password" });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   it("a wrong password stays in the dialog", async () => {
     const s = open();
-    const user = await removePin();
+    const user = await saveProfile();
     const ask = await screen.findByRole("dialog", { name: "Confirm with your password" });
     await user.type(within(ask).getByLabelText("Password"), "wrong");
     await user.click(within(ask).getByRole("button", { name: "Confirm" }));
     expect((await within(ask).findByRole("alert")).textContent).toBe("Your password is wrong.");
     expect(screen.getByRole("dialog", { name: "Confirm with your password" })).toBeTruthy();
     expect(updateCalls(s.calls)).toHaveLength(1);
-    expect(clearPinCalls(s.calls)).toHaveLength(0);
     // Still signed in: a wrong password here is not a sign-out.
     expect(window.location.pathname).toBe("/web/account/household");
   });
 
   it("cancel sends nothing more and leaves the page as it was", async () => {
     const s = open();
-    const user = await removePin();
+    const user = await saveProfile();
     const ask = await screen.findByRole("dialog", { name: "Confirm with your password" });
     await user.click(within(ask).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Confirm with your password" })).toBeNull());
@@ -110,7 +106,6 @@ describe("password confirmation", () => {
     const dialog = screen.getByRole("dialog", { name: "Edit profile Kees" });
     expect(within(dialog).queryByRole("alert")).toBeNull();
     expect(updateCalls(s.calls)).toHaveLength(1);
-    expect(clearPinCalls(s.calls)).toHaveLength(0);
     expect(s.calls.some((c) => c.path === "/api/v1/web/me/confirm-password")).toBe(false);
   });
 

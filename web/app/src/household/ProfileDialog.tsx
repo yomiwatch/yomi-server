@@ -1,13 +1,16 @@
-// Add or edit a profile: name, colour, age limit, only titles for children (when adding it follows
-// the age limit, on at 9 or lower, until it is switched by hand), hide spoilers, default audio and
-// subtitles, and PIN; an existing profile can also be deleted, after a question that lists what
-// goes with it.
+// Add or edit a profile, laid out as in the admin screen: name, age limit, only titles for children
+// (when adding it follows the age limit, on at 9 or lower, until it is switched by hand), colour,
+// hide spoilers, default audio and subtitles, and PIN. Adding: with the PIN switch on, the PIN is
+// typed here and sent along. Editing: the PIN changes at once, outside Save: switching it on or
+// "Change PIN" opens PinDialog, switching it off asks first. An existing profile can also be
+// deleted, after a question that lists what goes with it.
 import { createResource, createSignal, createUniqueId, For, Show, type JSX } from "solid-js";
 import type { ManagedProfile, RatingSystem, SubtitleMode } from "../api/types";
 import { lang, t } from "../i18n";
 import { useSession } from "../state/session";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
+import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { ErrorText, failureText } from "../ui/ErrorText";
 import { Field } from "../ui/Field";
 import { profileColors } from "../ui/profileColors";
@@ -83,8 +86,21 @@ export function ProfileDialog(props: ProfileDialogProps): JSX.Element {
     subtitleMode: subtitleMode(),
     subtitleLanguage: subtitleMode() === "off" ? "" : subtitleLanguage(),
   });
+  // Adding: the PIN switch and its field. Editing: whether the server has a PIN, and its dialogs.
+  const [pinOn, setPinOn] = createSignal(false);
   const [pin, setPin] = createSignal("");
-  const [removePin, setRemovePin] = createSignal(false);
+  const [hasPin, setHasPin] = createSignal(profile?.hasPin ?? false);
+  const [pinDialog, setPinDialog] = createSignal<"set" | "change">();
+  const [removingPin, setRemovingPin] = createSignal(false);
+  const kidsTitle = createUniqueId();
+  const spoilerTitle = createUniqueId();
+  const pinTitle = createUniqueId();
+  const pinHint = createUniqueId();
+  function togglePin(on: boolean) {
+    if (!profile) setPinOn(on);
+    else if (on) setPinDialog("set");
+    else setRemovingPin(true);
+  }
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
   const [deleting, setDeleting] = createSignal(false);
@@ -97,8 +113,7 @@ export function ProfileDialog(props: ProfileDialogProps): JSX.Element {
   async function save(e: SubmitEvent) {
     e.preventDefault();
     if (busy()) return;
-    // Removing the PIN needs no valid new one; the field is ignored then.
-    if (!removePin() && pin() !== "" && !PIN.test(pin())) {
+    if (!profile && pinOn() && !PIN.test(pin())) {
       setError(t("hh.pinInvalid"));
       return;
     }
@@ -114,15 +129,13 @@ export function ProfileDialog(props: ProfileDialogProps): JSX.Element {
           hideSpoilers: hideSpoilers(),
           ...languages(),
         });
-        if (removePin()) await session.web.clearPin(profile.id);
-        else if (pin() !== "") await session.web.setPin(profile.id, pin());
       } else {
         await session.web.createProfile({
           name: name().trim(),
           color: color(),
           hideSpoilers: hideSpoilers(),
           ...languages(),
-          ...(pin() !== "" ? { pin: pin() } : {}),
+          ...(pinOn() ? { pin: pin() } : {}),
           ...(maxAge() !== null ? { maxAge: maxAge() } : {}),
           ...(kidsOnly() !== kidsDefault(maxAge()) ? { kidsOnly: kidsOnly() } : {}),
         });
@@ -150,20 +163,6 @@ export function ProfileDialog(props: ProfileDialogProps): JSX.Element {
             value={name()}
             onInput={(e) => setName(e.currentTarget.value)}
           />
-          <fieldset class="hh-fieldset">
-            <legend>{t("hh.color")}</legend>
-            <div class="hh-colors">
-              <For each={Object.keys(profileColors)}>
-                {(key) => (
-                  <label class="hh-color">
-                    <input type="radio" name="color" value={key} checked={color() === key} onChange={() => setColor(key)} />
-                    <span class={`avatar avatar-${key} hh-swatch`} aria-hidden="true" />
-                    <span class="sr-only">{t(`hh.color.${key}`)}</span>
-                  </label>
-                )}
-              </For>
-            </div>
-          </fieldset>
           <div class="field">
             <label for="hh-age">{t("hh.ageLimit")}</label>
             <select
@@ -187,39 +186,39 @@ export function ProfileDialog(props: ProfileDialogProps): JSX.Element {
               {t("hh.ageHint", { system: props.ratingSystem.name, country: countryName(props.ratingSystem.country) })}
             </span>
           </div>
-          <div class="hh-switch">
-            <label class="check">
-              <input
-                type="checkbox"
-                role="switch"
-                checked={kidsOnly()}
-                aria-describedby={kidsHint}
-                onChange={(e) => {
-                  kidsTouched = true;
-                  setKidsOnly(e.currentTarget.checked);
-                }}
-              />
-              {t("hh.kidsOnly")}
-            </label>
-            <span id={kidsHint} class="hh-hint">
-              {t("hh.kidsOnlyHint")}
-            </span>
-          </div>
-          <div class="hh-switch">
-            <label class="check">
-              <input
-                type="checkbox"
-                role="switch"
-                checked={hideSpoilers()}
-                aria-describedby={spoilerHint}
-                onChange={(e) => setHideSpoilers(e.currentTarget.checked)}
-              />
-              {t("hh.hideSpoilers")}
-            </label>
-            <span id={spoilerHint} class="hh-hint">
-              {t("hh.hideSpoilersHint")}
-            </span>
-          </div>
+          <SwitchRow
+            title={t("hh.kidsOnly")}
+            titleId={kidsTitle}
+            hint={t("hh.kidsOnlyHint")}
+            hintId={kidsHint}
+            checked={kidsOnly()}
+            onChange={(on) => {
+              kidsTouched = true;
+              setKidsOnly(on);
+            }}
+          />
+          <fieldset class="hh-fieldset">
+            <legend>{t("hh.color")}</legend>
+            <div class="hh-colors">
+              <For each={Object.keys(profileColors)}>
+                {(key) => (
+                  <label class="hh-color">
+                    <input type="radio" name="color" value={key} checked={color() === key} onChange={() => setColor(key)} />
+                    <span class={`avatar avatar-${key} hh-swatch`} aria-hidden="true" />
+                    <span class="sr-only">{t(`hh.color.${key}`)}</span>
+                  </label>
+                )}
+              </For>
+            </div>
+          </fieldset>
+          <SwitchRow
+            title={t("hh.hideSpoilers")}
+            titleId={spoilerTitle}
+            hint={t("hh.hideSpoilersHint")}
+            hintId={spoilerHint}
+            checked={hideSpoilers()}
+            onChange={setHideSpoilers}
+          />
           <div class="field">
             <label for="hh-audio">{t("hh.audioLanguage")}</label>
             <select id="hh-audio" class="input" onChange={(e) => setAudioLanguage(e.currentTarget.value)}>
@@ -261,21 +260,27 @@ export function ProfileDialog(props: ProfileDialogProps): JSX.Element {
               </select>
             </div>
           </Show>
-          <Field
-            label={profile?.hasPin ? t("hh.pinChange") : t("hh.pinField")}
-            inputMode="numeric"
-            maxLength={4}
-            autocomplete="off"
-            disabled={removePin()}
-            value={pin()}
-            onInput={(e) => setPin(e.currentTarget.value)}
-          />
-          <Show when={profile?.hasPin}>
-            <label class="check">
-              <input type="checkbox" checked={removePin()} onChange={(e) => setRemovePin(e.currentTarget.checked)} />
-              {t("hh.pinRemove")}
-            </label>
-          </Show>
+          <div class="hh-pin">
+            <SwitchRow
+              title={t("hh.pin")}
+              titleId={pinTitle}
+              hint={t("hh.pinHint")}
+              hintId={pinHint}
+              checked={profile ? hasPin() : pinOn()}
+              onChange={togglePin}
+            />
+            <Show when={!profile && pinOn()}>
+              <PinField value={pin()} onInput={setPin} />
+            </Show>
+            <Show when={profile && hasPin()}>
+              <div class="hh-pin-set">
+                <span>{t("hh.pinSet")}</span>
+                <Button variant="outline" onClick={() => setPinDialog("change")}>
+                  {t("hh.pinChangeButton")}
+                </Button>
+              </div>
+            </Show>
+          </div>
           <ErrorText message={error()} />
           <div class="dialog-actions hh-actions">
             <Show when={profile}>
@@ -283,12 +288,47 @@ export function ProfileDialog(props: ProfileDialogProps): JSX.Element {
                 {t("hh.delete")}
               </Button>
             </Show>
+            <Button variant="outline" onClick={props.onClose}>
+              {t("common.cancel")}
+            </Button>
             <Button type="submit" disabled={busy()}>
               {t("hh.save")}
             </Button>
           </div>
         </form>
       </Dialog>
+      <Show when={profile && pinDialog()}>
+        {(mode) => (
+          <PinDialog
+            profile={profile!}
+            change={mode() === "change"}
+            onSaved={() => {
+              setHasPin(true);
+              props.onChanged();
+            }}
+            onClose={() => setPinDialog(undefined)}
+          />
+        )}
+      </Show>
+      <Show when={profile && removingPin()}>
+        <ConfirmDialog
+          title={t("hh.pinRemoveTitle")}
+          body={t("hh.pinRemoveBody", { name: profile!.name })}
+          confirmLabel={t("hh.pinRemove")}
+          danger
+          onConfirm={async () => {
+            try {
+              await session.web.clearPin(profile!.id);
+            } catch (e) {
+              session.handleAuthError(e);
+              throw e;
+            }
+            setHasPin(false);
+            props.onChanged();
+          }}
+          onClose={() => setRemovingPin(false)}
+        />
+      </Show>
       <Show when={deleting() && profile}>
         {(p) => (
           <DeleteProfileDialog
@@ -302,6 +342,106 @@ export function ProfileDialog(props: ProfileDialogProps): JSX.Element {
         )}
       </Show>
     </>
+  );
+}
+
+/** A setting row as in the admin screen: title and hint left, the on/off switch right. */
+function SwitchRow(props: {
+  title: string;
+  titleId: string;
+  hint: string;
+  hintId: string;
+  checked: boolean;
+  onChange: (on: boolean) => void;
+}): JSX.Element {
+  return (
+    <div class="hh-switch-row">
+      <div class="hh-switch-text">
+        <span id={props.titleId} class="hh-switch-title">
+          {props.title}
+        </span>
+        <span id={props.hintId} class="hh-hint">
+          {props.hint}
+        </span>
+      </div>
+      <input
+        type="checkbox"
+        role="switch"
+        class="switch"
+        checked={props.checked}
+        aria-labelledby={props.titleId}
+        aria-describedby={props.hintId}
+        onChange={(e) => {
+          const on = e.currentTarget.checked;
+          // The parent decides (the PIN switch of a saved profile opens a dialog first).
+          e.currentTarget.checked = props.checked;
+          props.onChange(on);
+        }}
+      />
+    </div>
+  );
+}
+
+/** One PIN field: masked, numeric keyboard, at most 4 characters, not offered to save as a password. */
+function PinField(props: { value: string; onInput: (v: string) => void }): JSX.Element {
+  return (
+    <Field
+      label={t("hh.pin")}
+      type="password"
+      inputMode="numeric"
+      pattern="[0-9]*"
+      maxLength={4}
+      autocomplete="one-time-code"
+      class="hh-pin-input"
+      value={props.value}
+      onInput={(e) => props.onInput(e.currentTarget.value)}
+    />
+  );
+}
+
+/** "Set PIN" / "Change PIN" for a saved profile: one field, saved at once. */
+function PinDialog(props: { profile: ManagedProfile; change: boolean; onSaved: () => void; onClose: () => void }): JSX.Element {
+  const session = useSession();
+  const [pin, setPin] = createSignal("");
+  const [busy, setBusy] = createSignal(false);
+  const [error, setError] = createSignal<string | null>(null);
+
+  async function save(e: SubmitEvent) {
+    e.preventDefault();
+    if (busy()) return;
+    if (!PIN.test(pin())) {
+      setError(t("hh.pinInvalid"));
+      return;
+    }
+    setError(null);
+    setBusy(true);
+    try {
+      await session.web.setPin(props.profile.id, pin());
+    } catch (err) {
+      if (!session.handleAuthError(err)) setError(failureText(err));
+      setBusy(false);
+      return;
+    }
+    props.onSaved();
+    props.onClose();
+  }
+
+  return (
+    <Dialog title={props.change ? t("hh.pinChangeTitle") : t("hh.pinSetTitle")} onClose={props.onClose}>
+      <form class="form hh-form" onSubmit={(e) => void save(e)}>
+        <p class="dialog-message">{t("hh.pinIntro", { name: props.profile.name })}</p>
+        <PinField value={pin()} onInput={setPin} />
+        <ErrorText message={error()} />
+        <div class="dialog-actions">
+          <Button variant="outline" onClick={props.onClose}>
+            {t("common.cancel")}
+          </Button>
+          <Button type="submit" disabled={busy()}>
+            {t("hh.save")}
+          </Button>
+        </div>
+      </form>
+    </Dialog>
   );
 }
 

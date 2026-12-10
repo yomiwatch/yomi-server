@@ -115,7 +115,11 @@ describe("household", () => {
     expect([...age.options].map((o) => o.textContent)).toEqual(["No limit", "Up to 6 years", "Up to 12 years", "Up to 16 years"]);
     expect(within(dialog).getByText(/Uses the Kijkwijzer age ratings/)).toBeTruthy();
     await user.selectOptions(age, "12");
-    await user.type(within(dialog).getByLabelText("PIN (4 digits)"), "1234");
+    await user.click(within(dialog).getByRole("switch", { name: "PIN" }));
+    const pin = within(dialog).getByLabelText("PIN", { selector: "input[type=password]" }) as HTMLInputElement;
+    expect(pin.getAttribute("autocomplete")).toBe("one-time-code");
+    expect(within(dialog).queryByLabelText(/Repeat/)).toBeNull();
+    await user.type(pin, "1234");
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(s.calls.find((c) => c.method === "POST")?.body).toEqual({ name: "Nina", color: "blue", hideSpoilers: true, ...langs, pin: "1234", maxAge: 12 }),
@@ -284,16 +288,48 @@ describe("household", () => {
     expect(screen.getByText(/Works once/)).toBeTruthy();
   });
 
-  it("removes a PIN even when a bad new PIN was typed first", async () => {
+  it("does not add a profile with a PIN that is not 4 digits", async () => {
     const user = userEvent.setup();
-    const s = open((c) => (c.method === "PUT" ? json(200, kid) : c.method === "DELETE" ? json(204, null) : undefined));
+    const s = open();
+    await user.click(await screen.findByRole("button", { name: "Add profile" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByLabelText("Name"), "Nina");
+    await user.click(within(dialog).getByRole("switch", { name: "PIN" }));
+    await user.type(within(dialog).getByLabelText("PIN", { selector: "input[type=password]" }), "12");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(await within(dialog).findByText("A PIN is 4 digits.")).toBeTruthy();
+    expect(s.calls.some((c) => c.method === "POST")).toBe(false);
+  });
+
+  it("changes a PIN at once, in its own dialog with one field", async () => {
+    const user = userEvent.setup();
+    const s = open((c) => (c.method === "PUT" ? json(204, null) : undefined));
     await user.click(await screen.findByRole("button", { name: "Edit Kees" }));
     const dialog = await screen.findByRole("dialog");
-    await user.type(within(dialog).getByLabelText("New PIN (4 digits)"), "12");
-    await user.click(within(dialog).getByRole("checkbox", { name: "Remove the PIN" }));
-    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(within(dialog).getByText("PIN is set")).toBeTruthy();
+    await user.click(within(dialog).getByRole("button", { name: "Change PIN" }));
+    const pinDialog = await screen.findByRole("dialog", { name: "Change PIN" });
+    expect(pinDialog.querySelectorAll("input")).toHaveLength(1);
+    await user.type(within(pinDialog).getByLabelText("PIN"), "4321");
+    await user.click(within(pinDialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(s.calls.find((c) => c.method === "PUT" && c.path.endsWith("/profiles/4/pin"))?.body).toEqual({ pin: "4321" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Change PIN" })).toBeNull());
+  });
+
+  it("removes a PIN after asking, when its switch is turned off", async () => {
+    const user = userEvent.setup();
+    const s = open((c) => (c.method === "DELETE" ? json(204, null) : undefined));
+    await user.click(await screen.findByRole("button", { name: "Edit Kees" }));
+    const dialog = await screen.findByRole("dialog");
+    const toggle = within(dialog).getByRole("switch", { name: "PIN" }) as HTMLInputElement;
+    expect(toggle.checked).toBe(true);
+    await user.click(toggle);
+    expect(toggle.checked).toBe(true);
+    const ask = await screen.findByRole("dialog", { name: "Remove PIN?" });
+    expect(s.calls.some((c) => c.method === "DELETE")).toBe(false);
+    await user.click(within(ask).getByRole("button", { name: "Remove PIN" }));
     await waitFor(() => expect(s.calls.some((c) => c.method === "DELETE" && c.path.endsWith("/profiles/4/pin"))).toBe(true));
-    expect(screen.queryByText("A PIN is 4 digits.")).toBeNull();
+    await waitFor(() => expect(toggle.checked).toBe(false));
   });
 
   it("offers no actions on another managing user", async () => {

@@ -146,6 +146,7 @@
   padding: 0;
   margin-bottom: 8px;
   font-size: 14px;
+  font-weight: 600;
   color: var(--text-soft);
 }
 .hh-colors {
@@ -207,11 +208,45 @@
   font-size: 14px;
   color: var(--text-secondary);
 }
-/* The "Hide spoilers" switch with its hint under it. */
-.hh-switch {
+/* A setting row, as in the admin screen: title (a field label) and hint left, the switch right. */
+.hh-switch-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.hh-switch-text {
+  flex: 1 1 auto;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
+}
+.hh-switch-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-soft);
+}
+/* The PIN switch with what belongs to it: its field, or "PIN is set" with "Change PIN". */
+.hh-pin {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.hh-pin-input {
+  max-width: 160px;
+}
+.hh-pin-set {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 12px 16px;
+  border-radius: 10px;
+  border: 2px solid var(--line);
+  font-size: 14px;
+  color: var(--text-soft);
+}
+.hh-pin-set span {
+  flex: 1 1 160px;
 }
 .hh-card {
   display: flex;
@@ -267,7 +302,7 @@
   gap: 10px;
 }
 .hh-actions {
-  justify-content: space-between;
+  justify-content: flex-end;
 }
 .hh-actions .hh-delete {
   margin-right: auto;

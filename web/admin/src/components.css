@@ -670,6 +670,18 @@
   gap: 4px;
 }
 
+/* In a form, a switch row or a field without an error line (the colour
+   picker) keeps the space a field's reserved error line gives it. */
+.form > .switch-row,
+.form > .field:not(:has(> .field-error)) {
+  margin-bottom: 17px;
+}
+
+/* …but not above what belongs to it (the PIN field, "PIN is set"). */
+.form > .switch-row:has(+ .pin-set, + .field-narrow) {
+  margin-bottom: 0;
+}
+
 /* --- menu button (MenuButton): a small menu right-aligned under its button --- */
 
 .menu-button {
@@ -2435,9 +2447,11 @@
   outline-offset: 3px;
 }
 
+/* The title of a switch row reads as a field label. */
 .switch-row-title {
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 600;
+  color: var(--soft);
 }
 
 /* "PIN is set" with "Change PIN", and a household's TVs and profiles. */

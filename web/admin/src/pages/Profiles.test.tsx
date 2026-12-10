@@ -127,8 +127,8 @@ async function row(name: string): Promise<HTMLElement> {
 }
 
 /** A PIN input (not the switch, which is also labelled "PIN"). */
-function pinInput(scope: HTMLElement, label: "PIN" | "Repeat PIN"): HTMLInputElement {
-  return within(scope).getByLabelText(label, { selector: "input" }) as HTMLInputElement;
+function pinInput(scope: HTMLElement): HTMLInputElement {
+  return within(scope).getByLabelText("PIN", { selector: "input" }) as HTMLInputElement;
 }
 
 async function openEdit(name: string): Promise<HTMLElement> {
@@ -246,14 +246,12 @@ describe("Profiles", () => {
 
     fireEvent.input(within(dialog).getByRole("textbox", { name: "Name" }), { target: { value: "Noor" } });
     fireEvent.click(within(dialog).getByRole("switch", { name: "PIN" }));
-    const pin = pinInput(dialog, "PIN");
+    const pin = pinInput(dialog);
     expect(pin.type).toBe("password");
     expect(pin.getAttribute("inputmode")).toBe("numeric");
     expect(pin.getAttribute("autocomplete")).toBe("one-time-code");
-    expect(pinInput(dialog, "Repeat PIN").getAttribute("autocomplete")).toBe("one-time-code");
     expect(pin.getAttribute("maxlength")).toBe("4");
     fireEvent.input(pin, { target: { value: "1234" } });
-    fireEvent.input(pinInput(dialog, "Repeat PIN"), { target: { value: "1234" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Add profile" }));
 
     await waitFor(() => expect(calls).toContain("POST /profiles"));
@@ -262,7 +260,7 @@ describe("Profiles", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
-  it("does not add a profile with mismatched PINs", async () => {
+  it("does not add a profile with a PIN that is not 4 digits", async () => {
     oneHousehold();
     start();
     await row("Jesse");
@@ -270,10 +268,10 @@ describe("Profiles", () => {
     const dialog = await screen.findByRole("dialog", { name: "Add profile" });
     fireEvent.input(within(dialog).getByRole("textbox", { name: "Name" }), { target: { value: "Noor" } });
     fireEvent.click(within(dialog).getByRole("switch", { name: "PIN" }));
-    fireEvent.input(pinInput(dialog, "PIN"), { target: { value: "1234" } });
-    fireEvent.input(pinInput(dialog, "Repeat PIN"), { target: { value: "4321" } });
+    expect(within(dialog).queryByLabelText("Repeat PIN")).toBeNull();
+    fireEvent.input(pinInput(dialog), { target: { value: "123" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Add profile" }));
-    expect(await within(dialog).findByText("The PINs don't match.")).toBeTruthy();
+    expect(await within(dialog).findByText("Enter exactly 4 digits.")).toBeTruthy();
     expect(calls).not.toContain("POST /profiles");
   });
 
@@ -456,8 +454,7 @@ describe("Profiles", () => {
     const dialog = await openEdit("Jesse");
     fireEvent.click(within(dialog).getByRole("switch", { name: "PIN" }));
     const pinDialog = await screen.findByRole("dialog", { name: "Set PIN" });
-    fireEvent.input(pinInput(pinDialog, "PIN"), { target: { value: "0000" } });
-    fireEvent.input(pinInput(pinDialog, "Repeat PIN"), { target: { value: "0000" } });
+    fireEvent.input(pinInput(pinDialog), { target: { value: "0000" } });
     fireEvent.click(within(pinDialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(calls).toContain("PUT /profiles/1/pin"));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Set PIN" })).toBeNull());
@@ -465,26 +462,20 @@ describe("Profiles", () => {
     expect(within(dialog).getByText("PIN is set")).toBeTruthy();
   });
 
-  it("validates the PIN change dialog: 4 digits and equal", async () => {
+  it("validates the PIN change dialog: 4 digits", async () => {
     start();
     const dialog = await openEdit("Daan");
     fireEvent.click(within(dialog).getByRole("button", { name: "Change PIN" }));
     const pinDialog = await screen.findByRole("dialog", { name: "Change PIN" });
-    const pin = pinInput(pinDialog, "PIN");
-    const repeat = pinInput(pinDialog, "Repeat PIN");
+    const pin = pinInput(pinDialog);
+    expect(within(pinDialog).queryByLabelText("Repeat PIN")).toBeNull();
 
     fireEvent.input(pin, { target: { value: "12a" } });
-    fireEvent.input(repeat, { target: { value: "12a" } });
     fireEvent.click(within(pinDialog).getByRole("button", { name: "Save" }));
     expect(await within(pinDialog).findByText("Enter exactly 4 digits.")).toBeTruthy();
-
-    fireEvent.input(pin, { target: { value: "1234" } });
-    fireEvent.input(repeat, { target: { value: "1235" } });
-    fireEvent.click(within(pinDialog).getByRole("button", { name: "Save" }));
-    expect(await within(pinDialog).findByText("The PINs don't match.")).toBeTruthy();
     expect(calls).not.toContain("PUT /profiles/2/pin");
 
-    fireEvent.input(repeat, { target: { value: "1234" } });
+    fireEvent.input(pin, { target: { value: "1234" } });
     fireEvent.click(within(pinDialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(calls).toContain("PUT /profiles/2/pin"));
     expect(bodies["PUT /profiles/2/pin"]).toEqual({ pin: "1234" });

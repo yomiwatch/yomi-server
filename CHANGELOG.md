@@ -21,6 +21,8 @@ under [Unreleased]; a release moves them under its version (`docs/releasing.md`)
 
 - **At most two subtitle languages per row in the admin lists.** In the movie, series and episode lists, a row now shows at most two subtitle languages and folds the rest behind a +N button; your own subtitle languages (Admin → Settings → Subtitles) are always shown.
 
+- **The profile window looks the same in the admin screen and on the web.** Editing a profile under Household on the web now has the same order, switches and PIN handling as Admin → Profiles; a PIN is typed once instead of twice, and on an existing profile it is set, changed or removed right away.
+
 - **Subtitle work on an episode shows on its row.** On a series page, an episode you search or sync subtitles for shows a spinner with Searching… or Syncing… in its own row (for a season, every episode of it), and the result appears right under that episode instead of above the list.
 
 - **Downloaded subtitles are easier to read on a title page.** Where a downloaded subtitle is stored (for example in the data folder because the media folder is read-only) is now on its own line under the status instead of next to the language, and the Try another button stays on one line.

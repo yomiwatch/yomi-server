@@ -30,7 +30,7 @@ import { createAction } from "../forms";
 import { errorText, t } from "../i18n";
 import { countryName, currentRatingSystem, limitAges, ratingLabel } from "../ratings";
 import { languageName, subtitleLanguageChoices } from "../pages/settings/Subtitles";
-import PinDialog, { checkPin, PinFields } from "./PinDialog";
+import PinDialog, { checkPin, PinField } from "./PinDialog";
 
 /** The age limits offered while the rating system is unknown. */
 const fallbackAges: MaxAge[] = [6, 9, 12, 14, 16];
@@ -176,11 +176,10 @@ export default function ProfileDialog(props: ProfileDialogProps) {
   const [subtitleLanguage, setSubtitleLanguage] = createSignal(start.subtitleLanguage);
   const [nameError, setNameError] = createSignal<string>();
 
-  // Adding: the PIN switch and the two fields.
+  // Adding: the PIN switch and its field.
   const [pinOn, setPinOn] = createSignal(false);
   const [pin, setPin] = createSignal("");
-  const [repeat, setRepeat] = createSignal("");
-  const [pinErrors, setPinErrors] = createSignal<{ pin?: string; repeat?: string }>();
+  const [pinError, setPinError] = createSignal<string>();
 
   // Editing: whether the server has a PIN, and the PIN dialogs.
   const [hasPin, setHasPin] = createSignal(existing?.hasPin ?? false);
@@ -287,8 +286,8 @@ export default function ProfileDialog(props: ProfileDialogProps) {
     e?.preventDefault();
     const nameProblem = name().trim() === "" ? t("errors.profile_name_required") : undefined;
     setNameError(nameProblem);
-    const pinProblem = !existing && pinOn() ? checkPin(pin(), repeat()) : undefined;
-    setPinErrors(pinProblem);
+    const pinProblem = !existing && pinOn() ? checkPin(pin()) : undefined;
+    setPinError(pinProblem);
     if (nameProblem || pinProblem) return;
 
     const b = body();
@@ -305,7 +304,7 @@ export default function ProfileDialog(props: ProfileDialogProps) {
   function togglePin(on: boolean) {
     if (!existing) {
       setPinOn(on);
-      if (!on) setPinErrors(undefined);
+      if (!on) setPinError(undefined);
       return;
     }
     if (on) setPinDialog("set");
@@ -398,7 +397,7 @@ export default function ProfileDialog(props: ProfileDialogProps) {
           />
           <div class="switch-row">
             <div class="switch-row-text">
-              <span class="text-strong switch-row-title" id={kidsLabelId}>
+              <span class="switch-row-title" id={kidsLabelId}>
                 {t("profileDialog.kidsOnly")}
               </span>
               <span class="field-hint" id={kidsHintId}>
@@ -415,7 +414,7 @@ export default function ProfileDialog(props: ProfileDialogProps) {
           </div>
           <div class="switch-row">
             <div class="switch-row-text">
-              <span class="text-strong switch-row-title" id={spoilersLabelId}>
+              <span class="switch-row-title" id={spoilersLabelId}>
                 {t("profileDialog.hideSpoilers")}
               </span>
               <span class="field-hint" id={spoilersHintId}>
@@ -446,7 +445,7 @@ export default function ProfileDialog(props: ProfileDialogProps) {
           </Show>
           <div class="switch-row">
             <div class="switch-row-text">
-              <span class="text-strong switch-row-title" id={pinLabelId}>
+              <span class="switch-row-title" id={pinLabelId}>
                 {t("profileDialog.pin")}
               </span>
               <span class="field-hint" id={pinHintId}>
@@ -461,7 +460,7 @@ export default function ProfileDialog(props: ProfileDialogProps) {
             />
           </div>
           <Show when={!existing && pinOn()}>
-            <PinFields pin={pin()} repeat={repeat()} onPin={setPin} onRepeat={setRepeat} errors={pinErrors()} />
+            <PinField pin={pin()} onPin={setPin} error={pinError()} />
           </Show>
           <Show when={existing && hasPin()}>
             <div class="pin-set">

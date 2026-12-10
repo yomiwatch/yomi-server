@@ -99,7 +99,8 @@ h1 {
 .link-button:focus-visible,
 .profile:focus-visible,
 .key:focus-visible,
-.check input:focus-visible {
+.check input:focus-visible,
+input[role="switch"]:focus-visible {
   outline: 3px solid #fff;
   outline-offset: 3px;
 }
@@ -296,7 +297,7 @@ select.input,
   accent-color: var(--accent);
 }
 /* A checkbox with role="switch" looks like an on/off switch: a track with a knob that moves right when on. */
-.check input[role="switch"] {
+input[role="switch"] {
   flex: none;
   width: 42px;
   height: 24px;
@@ -308,12 +309,12 @@ select.input,
   cursor: pointer;
   transition: background-position 0.15s ease-out;
 }
-.check input[role="switch"]:checked {
+input[role="switch"]:checked {
   background-color: var(--accent);
   background-position: right 2px center;
 }
 @media (prefers-reduced-motion: reduce) {
-  .check input[role="switch"] {
+  input[role="switch"] {
     transition: none;
   }
 }
