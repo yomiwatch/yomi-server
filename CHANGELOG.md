@@ -5,6 +5,10 @@ under [Unreleased]; a release moves them under its version (`docs/releasing.md`)
 
 ## [Unreleased]
 
+### Changes & Improvements
+
+- **Long device names stay on one line.** In the list of paired devices (Admin → Devices, and Devices on the web), a long name such as a browser with all its versions is cut off with … ; hover it to see the whole name.
+
 ## [0.6.0] - 2026-12-10
 
 ### New Features

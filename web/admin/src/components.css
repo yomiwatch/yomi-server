@@ -2515,8 +2515,11 @@
   color: var(--muted);
 }
 
+/* A long name (a browser with all its versions) stays on one line; the full name shows on hover. */
 .device-row .row-title {
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .device-row .chip {

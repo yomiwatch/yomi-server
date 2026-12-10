@@ -174,7 +174,9 @@ export default function Devices(): JSX.Element {
                       </span>
                       <div class="device-text">
                         <span class="device-name">
-                          {d.name}
+                          <span class="device-name-text" title={d.name}>
+                            {d.name}
+                          </span>
                           <Show when={justPaired() === d.id}>
                             <span class="device-paired">{t("devices.paired")}</span>
                           </Show>

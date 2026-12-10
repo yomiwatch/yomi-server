@@ -190,7 +190,9 @@ export default function Devices() {
                       <li class="row device-row">
                         <Icon name="tv" class="device-icon" />
                         <span class="row-main">
-                          <span class="row-title">{d().name}</span>
+                          <span class="row-title" title={d().name}>
+                            {d().name}
+                          </span>
                           <Meta class="row-sub" parts={capabilitiesSummary(d().capabilities)} />
                           <Meta class="row-sub" parts={[lockText(d()), pairedByText(d())]} />
                           <Show when={households().length > 1}>
