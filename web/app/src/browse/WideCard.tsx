@@ -19,19 +19,25 @@ export function WideCard(props: { item: Item; fresh?: boolean }): JSX.Element {
   const item = () => props.item;
   const backdrop = () => imageUrl(session.tv, homeBackdropPath(item()), 960);
   const logo = () => imageUrl(session.tv, item().images.logo, 300);
-  const min = () => (item().progress ? minutesLeft(item().progress!) : 0);
+  // The next episode to watch has not started: no time left to show.
+  const started = () => resumeAt(item().progress) > 0;
+  const min = () => (started() ? minutesLeft(item().progress!) : 0);
   const isEpisode = () => item().kind === "episode";
   const line1 = () => (isEpisode() ? item().title || t("detail.episodeN", { n: item().episode ?? "" }) : item().title);
   const line2 = () =>
     props.fresh && isEpisode()
       ? t("home.newEpisode", { season: item().season ?? "", episode: item().episode ?? "" })
       : isEpisode()
-      ? t("home.episodeLeft", {
-          season: item().season ?? "",
-          episode: item().episode ?? "",
-          min: min(),
-        })
-      : t("home.movieLeft", { min: min() });
+      ? started()
+        ? t("home.episodeLeft", {
+            season: item().season ?? "",
+            episode: item().episode ?? "",
+            min: min(),
+          })
+        : t("home.episodeNext", { season: item().season ?? "", episode: item().episode ?? "" })
+      : started()
+      ? t("home.movieLeft", { min: min() })
+      : t("home.movie");
   const name = () => (isEpisode() ? `${displayTitle(item())}, ${line1()}` : line1());
   const label = () => `${name()}, ${line2()}`;
   const [changed, setChanged] = createSignal<boolean>();

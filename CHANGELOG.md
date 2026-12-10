@@ -13,6 +13,7 @@ under [Unreleased]; a release moves them under its version (`docs/releasing.md`)
 
 - **Watched titles and episodes are no longer dimmed.** In the web app a watched movie, series or episode keeps its full picture; the amber check at the top right shows it is watched.
 - **Episodes are marked watched like movies and series.** On a series page in the web app, an episode now has the same "⋯" menu at the top left to mark it (un)watched and the same round check at the top right, instead of its own check button and a "Watched" label.
+- **No "0 min left" for the next episode.** In Continue watching on Home in the web app, an episode you have not started yet shows only its season and episode.
 - **Lighter blur on hidden spoilers.** With Hide spoilers on, the stills of episodes you have not seen are blurred less, so you can still make out roughly what they show.
 - **Long device names stay on one line.** In the list of paired devices (Admin → Devices, and Devices on the web), a long name such as a browser with all its versions is cut off with … ; hover it to see the whole name.
 

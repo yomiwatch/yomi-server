@@ -83,6 +83,25 @@ describe("home rows", () => {
     expect(within(row).getByRole("button", { name: "Options for Rings, Episode-3" })).toBeTruthy();
   });
 
+  it("continue watching: an unstarted next episode shows no time left, a started one does", async () => {
+    mountApp(
+      "/",
+      homeOnly({
+        continueWatching: [
+          episode(23, 2, 3, { progress: { positionS: 600, durationS: 3000, watched: false } }),
+          episode(24, 2, 4),
+          episode(25, 2, 5, { progress: { positionS: 0, durationS: 3000, watched: false } }),
+        ],
+      }),
+    );
+    await screen.findByRole("heading", { name: "Continue watching" });
+    const row = rowNamed("Continue watching");
+    expect(within(row).getByRole("link", { name: "Rings, Episode-3, S2 · E3 · 40 min left" })).toBeTruthy();
+    expect(within(row).getByRole("link", { name: "Rings, Episode-4, S2 · E4" })).toBeTruthy();
+    expect(within(row).getByRole("link", { name: "Rings, Episode-5, S2 · E5" })).toBeTruthy();
+    expect(row.textContent).not.toMatch(/\b0 min left/);
+  });
+
   it("shows the still and overview of an unstarted new episode also when the profile hides spoilers", async () => {
     const ep = episode(23, 2, 3, { overview: "The twist.", images: { poster: "", backdrop: "", logo: "", still: "/img/23/still" } });
     mountApp("/", homeOnly({ newEpisodes: [ep], recentlyAdded: [item(6)] }), {

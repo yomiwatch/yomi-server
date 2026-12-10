@@ -115,6 +115,7 @@
   "home.series": "Serie",
   "home.seasonEpisode": "Seizoen {season}, aflevering {episode}",
   "home.episodeLeft": "S{season} · E{episode} · nog {min} min",
+  "home.episodeNext": "S{season} · E{episode}",
   "home.movieLeft": "Film · nog {min} min",
   "home.newEpisodes": "Nieuwe afleveringen",
   "home.collections": "Collecties",

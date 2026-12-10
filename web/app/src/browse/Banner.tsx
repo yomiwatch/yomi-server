@@ -60,7 +60,7 @@ export function Banner(props: { item: Item; resuming: boolean }): JSX.Element {
               <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
                 <path d={PLAY_ICON} fill="currentColor" />
               </svg>
-              {props.resuming && item().progress
+              {props.resuming && resumeAt(item().progress) > 0
                 ? t("home.continueButton", { min: minutesLeft(item().progress!) })
                 : t("home.play")}
             </A>
