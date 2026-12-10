@@ -1,7 +1,7 @@
-// Watched state and spoilers: what the "mark as (un)watched" controls show and
-// do, and which episodes hide their still and description.
+// Watched state: what the "mark as (un)watched" controls show and do. Which
+// episodes are spoilers is the SDK's spoilerHidden (api/items).
 import { createSignal } from "solid-js";
-import type { Item, Profile } from "@yomiwatch/sdk/api/types";
+import type { Item } from "@yomiwatch/sdk/api/types";
 import type { TvApi } from "@yomiwatch/sdk/api/tv";
 import { useSession } from "../state/session";
 import { failureText } from "../ui/ErrorText";
@@ -16,18 +16,6 @@ export function isWatched(item: Item): boolean {
     return total > 0 && (item.watchedCount ?? 0) >= total;
   }
   return item.progress?.watched === true;
-}
-
-/** The profile's "hide spoilers" setting; absent (an older server) means off. */
-export function hidesSpoilers(p: Profile | null): boolean {
-  return p?.hideSpoilers === true;
-}
-
-/** With the setting on, an episode not watched and not started shows no still and no description. */
-export function spoilerHidden(ep: Item, hide: boolean): boolean {
-  if (!hide) return false;
-  const p = ep.progress;
-  return !p || (!p.watched && p.positionS <= 0);
 }
 
 // Bumped after every change, so the browse pages' loads fetch again (see load.ts).

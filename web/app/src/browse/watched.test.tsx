@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Detail, Item, Profile } from "@yomiwatch/sdk/api/types";
 import { anna, item, json, mountApp, type Call } from "./test-server";
-import { hidesSpoilers, isWatched, spoilerHidden } from "./watched";
+import { isWatched } from "./watched";
 
 afterEach(() => {
   cleanup();
@@ -29,22 +29,6 @@ describe("isWatched", () => {
     expect(isWatched(series(1, 3, 1))).toBe(false);
     expect(isWatched(series(1, 3, 0))).toBe(false); // watchedCount is left out when 0
     expect(isWatched(series(1, 0, 0))).toBe(false);
-  });
-});
-
-describe("spoilerHidden", () => {
-  it("hides only episodes not watched and not started, and only with the setting on", () => {
-    expect(spoilerHidden(episode(1, 1, 1), true)).toBe(true);
-    expect(spoilerHidden(episode(1, 1, 1, { progress: { positionS: 0, durationS: 3000, watched: false } }), true)).toBe(true);
-    expect(spoilerHidden(episode(1, 1, 1, { progress: watched }), true)).toBe(false);
-    expect(spoilerHidden(episode(1, 1, 1, { progress: started }), true)).toBe(false);
-    expect(spoilerHidden(episode(1, 1, 1), false)).toBe(false);
-  });
-
-  it("follows the profile's hideSpoilers", () => {
-    expect(hidesSpoilers({ ...anna, hideSpoilers: true } as Profile)).toBe(true);
-    expect(hidesSpoilers({ ...anna, hideSpoilers: false } as Profile)).toBe(false);
-    expect(hidesSpoilers(null)).toBe(false);
   });
 });
 

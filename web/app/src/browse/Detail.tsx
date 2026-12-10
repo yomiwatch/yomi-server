@@ -3,7 +3,7 @@
 import { A, useNavigate, useParams } from "@solidjs/router";
 import { createMemo, createSignal, createUniqueId, For, Index, Show, type JSX } from "solid-js";
 import { ApiError } from "@yomiwatch/sdk/api/errors";
-import { backdropPath, displayTitle, minutesLeft, resumeAt } from "@yomiwatch/sdk/api/items";
+import { backdropPath, displayTitle, hidesSpoilers, minutesLeft, resumeAt, spoilerHidden } from "@yomiwatch/sdk/api/items";
 import { imageUrl } from "@yomiwatch/sdk/api/images";
 import type { TvApi } from "@yomiwatch/sdk/api/tv";
 import type { Detail, Item, VideoInfo } from "@yomiwatch/sdk/api/types";
@@ -17,7 +17,7 @@ import { LoadError } from "./LoadError";
 import { Overview } from "./Overview";
 import { TracksPanel } from "./TracksPanel";
 import { CheckIcon } from "./PosterCard";
-import { createWatchedAction, hidesSpoilers, isWatched, spoilerHidden } from "./watched";
+import { createWatchedAction, isWatched } from "./watched";
 import { SkeletonDetail, SkeletonEpisodes } from "../ui/Skeletons";
 
 interface Loaded {
