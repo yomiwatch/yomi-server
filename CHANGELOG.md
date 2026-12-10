@@ -21,6 +21,8 @@ under [Unreleased]; a release moves them under its version (`docs/releasing.md`)
 
 - **Subtitle work on an episode shows on its row.** On a series page, an episode you search or sync subtitles for shows a spinner with Searching… or Syncing… in its own row (for a season, every episode of it), and the result appears right under that episode instead of above the list.
 
+- **Downloaded subtitles are easier to read on a title page.** Where a downloaded subtitle is stored (for example in the data folder because the media folder is read-only) is now on its own line under the status instead of next to the language, and the Try another button stays on one line.
+
 ### Bug Fixes
 
 - **Fixed movies stuttering every few seconds.** When a video is played without converting it (remux), the picture no longer skips a frame every few seconds; this showed in some files more than others, for example as a steady stutter about every 4 seconds.

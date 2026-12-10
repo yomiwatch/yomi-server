@@ -67,6 +67,8 @@ export interface SubtitleRow {
   language: string;
   /** "embedded", "sidecar"… as the translated source text. */
   source: string;
+  /** Where a downloaded file was stored when not next to the video, and why; "" otherwise. */
+  location: string;
   detail: string;
   tone: RowTone;
   /** A downloaded or corrected file that can be replaced by another one. */
@@ -106,21 +108,21 @@ export function subtitleRows(f: TitleFile, wanted: string[], embedded: boolean):
   const rows: SubtitleRow[] = [];
   if (embedded) {
     for (const s of f.subtitles) {
-      rows.push({ key: `e${s.index}`, language: languageName(s.language), source: t("sub.source.embedded"), detail: subtitleDetail(s), tone: "plain", forced: false, default: s.default });
+      rows.push({ key: `e${s.index}`, language: languageName(s.language), source: t("sub.source.embedded"), location: "", detail: subtitleDetail(s), tone: "plain", forced: false, default: s.default });
     }
   }
   const files = f.subtitleFiles ?? [];
   for (const s of files) {
     const tone: RowTone = s.status === "in_sync" ? "ok" : s.status === "unchecked" ? "pending" : s.status === "corrected" ? "plain" : "bad";
-    let source = t(`sub.source.${s.kind}`);
+    let location = "";
     if (s.kind === "download" && s.location === "data") {
-      const why = s.locationReason === "name_taken" ? "sub.location.dataTaken" : s.locationReason === "not_writable" ? "sub.location.dataReadOnly" : "sub.location.data";
-      source = `${source}, ${t(why)}`;
+      location = t(s.locationReason === "name_taken" ? "sub.location.dataTaken" : s.locationReason === "not_writable" ? "sub.location.dataReadOnly" : "sub.location.data");
     }
     rows.push({
       key: `s${s.id}`,
       language: languageName(s.language || undefined),
-      source,
+      source: t(`sub.source.${s.kind}`),
+      location,
       detail: s.status === "unchecked" && uncheckedWhy(s, wanted) ? `${statusText(s)}: ${uncheckedWhy(s, wanted)}` : statusText(s),
       tone,
       rejectId: (s.kind === "download" || s.kind === "corrected") && s.status !== "rejected" ? s.id : undefined,
@@ -131,7 +133,7 @@ export function subtitleRows(f: TitleFile, wanted: string[], embedded: boolean):
     if (fileHasGood(f, w) || (f.subtitleFiles ?? []).some((s) => s.language === w && !s.forced && s.status === "unchecked")) continue;
     const job = (f.subtitleJobs ?? []).find((j: SubtitleJob) => j.language === w);
     if (!job || job.lastResult === "" || job.lastResult === "found") continue;
-    rows.push({ key: `j${w}`, language: languageName(w), source: "", detail: jobText(job.lastResult), tone: "bad", forced: false });
+    rows.push({ key: `j${w}`, language: languageName(w), source: "", location: "", detail: jobText(job.lastResult), tone: "bad", forced: false });
   }
   return rows;
 }

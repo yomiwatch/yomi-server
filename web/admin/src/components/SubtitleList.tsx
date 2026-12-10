@@ -48,6 +48,9 @@ export default function SubtitleList(props: SubtitleListProps) {
                 </Show>
               </span>
               <span class="title-track-detail title-sub-status">{r.detail}</span>
+              <Show when={r.location}>
+                <span class="title-sub-location">{r.location}</span>
+              </Show>
               <Show when={r.rejectId !== undefined && props.actions}>
                 {(actions) => (
                   <button

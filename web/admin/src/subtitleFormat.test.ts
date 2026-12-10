@@ -84,14 +84,14 @@ describe("subtitleRows", () => {
         sub({ id: 8, language: "fr", location: "media", locationReason: "" }),
       ],
     });
-    expect(subtitleRows(f, [], false).map((r) => r.source)).toEqual([
-      "downloaded, in the data folder (the media folder is read-only)",
-      "downloaded, in the data folder (a file next to the video has the name)",
-      "downloaded, in the data folder",
-      "downloaded",
+    expect(subtitleRows(f, [], false).map((r) => [r.source, r.location])).toEqual([
+      ["downloaded", "In the data folder (the media folder is read-only)"],
+      ["downloaded", "In the data folder (a file next to the video has the name)"],
+      ["downloaded", "In the data folder"],
+      ["downloaded", ""],
     ]);
     setLang("nl");
-    expect(subtitleRows(f, [], false)[0].source).toBe("gedownload, in de datamap (mediamap is alleen-lezen)");
+    expect(subtitleRows(f, [], false)[0].location).toBe("In de datamap (mediamap is alleen-lezen)");
   });
 
   it("leaves out the search result once the language is covered", () => {

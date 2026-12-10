@@ -4219,7 +4219,6 @@
 }
 
 .title-sub-source {
-  margin-left: 8px;
   font-size: 13px;
   font-weight: 500;
   color: var(--muted);
@@ -4237,13 +4236,25 @@
   color: var(--danger);
 }
 
-.title-sub-status {
+.title-sub .title-track-name {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+
+.title-sub-status,
+.title-sub-location {
   grid-column: 1;
+}
+
+.title-sub-location {
+  font-size: 12px;
+  color: var(--muted);
 }
 
 .title-sub-btn {
   grid-column: 2;
-  grid-row: 1 / span 2;
+  grid-row: 1 / span 3;
+  white-space: nowrap;
   font: inherit;
   font-size: 13px;
   font-weight: 600;
