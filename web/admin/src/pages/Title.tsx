@@ -23,8 +23,8 @@ import EditTitleDialog from "../dialogs/EditTitleDialog";
 import { errorText, t } from "../i18n";
 import { longDate } from "../events";
 import { qualityLabels, runtimeText } from "../mediaFormat";
-import { createSubtitleActions, type SubtitleActions } from "../subtitleActions";
-import { subtitleResult, type SubtitleResult, type SubtitleTarget } from "../subtitleResult";
+import { createSubtitleActions, type SubtitleActions, type SyncSubtitles } from "../subtitleActions";
+import { subtitleResult, syncResult, type SubtitleResult, type SubtitleTarget } from "../subtitleResult";
 import SubtitleResultLine from "../components/SubtitleResultLine";
 import MenuButton from "../components/MenuButton";
 import { ratingLabel, useRatingSystem } from "../ratings";
@@ -36,6 +36,7 @@ function Seasons(props: {
   seasons: TitleSeason[];
   wanted: string[];
   actions?: SubtitleActions;
+  sync?: SyncSubtitles;
   busy?: boolean;
   numbers?: EpisodeNumberActions;
   /** The result of a search for a season or an episode, above the episodes. */
@@ -103,7 +104,7 @@ function Seasons(props: {
         <SubtitleResultLine result={props.result} onClose={() => props.onCloseResult?.()} />
         <div id="title-season-panel" role="tabpanel" aria-labelledby={`title-tab-${current()!.season}`} class="title-seasons-panel">
           <Show when={current()} keyed>
-            {(s) => <EpisodeList season={s} wanted={props.wanted} actions={props.actions} busy={props.busy} numbers={props.numbers} />}
+            {(s) => <EpisodeList season={s} wanted={props.wanted} actions={props.actions} sync={props.sync} busy={props.busy} numbers={props.numbers} />}
           </Show>
         </div>
       </div>
@@ -188,9 +189,9 @@ export default function Title() {
     if (r.gone) navigate(item()?.kind === "series" ? "/series" : "/movies", { replace: true });
     else setReload((n) => n + 1);
   });
-  // A subtitle search: what it was for and where its result shows (under the hero's buttons, above
-  // the episodes, or above a movie's files), the title as it was before, and the result.
-  type SubSearch = { target: SubtitleTarget; where: "hero" | "seasons" | "files"; before?: TitleDetail };
+  // A subtitle search or sync: what it was for and where its result shows (under the hero's
+  // buttons, above the episodes, or above a movie's files), the title as it was before, and the result.
+  type SubSearch = { target: SubtitleTarget; where: "hero" | "seasons" | "files"; before?: TitleDetail; sync?: boolean };
   let search: SubSearch | undefined;
   const [subResult, setSubResult] = createSignal<{ where: SubSearch["where"]; result: SubtitleResult }>();
   const subs = createSubtitleActions(
@@ -205,7 +206,11 @@ export default function Title() {
         (after) => {
           if (id !== params.id) return;
           setItem(after);
-          if (s?.before) setSubResult({ where: s.where, result: subtitleResult(s.before, after, s.target, stillBusy) });
+          if (s?.before) {
+            const result =
+              s.sync && "itemId" in s.target ? syncResult(s.before, after, s.target.itemId, stillBusy) : subtitleResult(s.before, after, s.target, stillBusy);
+            setSubResult({ where: s.where, result });
+          }
         },
         () => setReload((n) => n + 1),
       );
@@ -226,6 +231,16 @@ export default function Title() {
         search = { target: { subtitleId }, where: item()?.kind === "series" ? "seasons" : "files" };
         a.reject(subtitleId);
       },
+    };
+  };
+  /** Syncs the subtitles of the movie or an episode again; its result shows above the files or the episodes. */
+  const subSync = (): SyncSubtitles | undefined => {
+    const sync = subs.sync();
+    if (!sync) return undefined;
+    return (itemId) => {
+      setSubResult(undefined);
+      search = { target: { itemId }, where: itemId === item()?.id ? "files" : "seasons", sync: true };
+      sync(itemId);
     };
   };
   const resultAt = (where: SubSearch["where"]) => (subResult()?.where === where ? subResult()!.result : undefined);
@@ -298,7 +313,12 @@ export default function Title() {
               subtitlesBusy={subs.busy()}
               subtitleResult={resultAt("hero")}
               onCloseSubtitleResult={closeResult}
-              menu={titleMenuItems({ onScanTitle: () => void titleScan.run(d()) })}
+              menu={[
+                ...titleMenuItems({ onScanTitle: () => void titleScan.run(d()) }),
+                ...(d().kind === "movie" && subSync()
+                  ? [{ label: t("title.syncSubtitles"), onSelect: () => subSync()!(d().id), disabled: subs.busy() }]
+                  : []),
+              ]}
             />
             <Show when={d().kind === "movie"}>
               <div class="title-body">
@@ -318,6 +338,7 @@ export default function Title() {
                 seasons={d().seasons ?? []}
                 wanted={d().subtitleLanguages ?? []}
                 actions={subActions()}
+                sync={subSync()}
                 busy={subs.busy()}
                 numbers={numbers}
                 result={resultAt("seasons")}

@@ -1,10 +1,10 @@
-// What a subtitle search (or "Try another") on the title page did, told by
+// What a subtitle search (or "Try another", or a sync) on the title page did, told by
 // comparing the title before and after: the subtitle files that are new in
 // the searched part, per language, or why a wanted language got none (the
 // worker's last result per language, "not found", "waiting for quota"…).
 import type { TitleDetail, TitleFile } from "./api/types";
 import { t } from "./i18n";
-import { fileHasGood, jobText } from "./subtitleFormat";
+import { fileHasGood, jobText, statusText, uncheckedWhy } from "./subtitleFormat";
 import { languageName } from "./titleFormat";
 
 /** The part of the title a search was for: the title itself, a season or an episode (by item id), or the file of a rejected subtitle. */
@@ -72,4 +72,22 @@ export function subtitleResult(before: TitleDetail, after: TitleDetail, target: 
     return top ? t("sub.result.reason", { language: languageName(l), reason: jobText(top) }) : languageName(l);
   });
   return { text: t("sub.result.none", { reasons: reasons.join("; ") }), tone: "plain" };
+}
+
+/**
+ * The result line after a sync of a movie or episode: per subtitle file next to its video (not
+ * forced, with a language, not rejected) what the check found, or that there was nothing to sync.
+ */
+export function syncResult(before: TitleDetail, after: TitleDetail, itemId: number, stillBusy: boolean): SubtitleResult {
+  if (stillBusy) return { text: t("sub.stillBusy"), tone: "plain" };
+  const files = filesOf(after, { itemId }, before).filter((f) => f.playable);
+  const checked = files.flatMap((f) => (f.subtitleFiles ?? []).filter((s) => s.kind === "sidecar" && !s.forced && s.language && s.status !== "rejected"));
+  if (checked.length === 0) return { text: t("sub.sync.nothing"), tone: "plain" };
+  const wanted = after.subtitleLanguages ?? [];
+  const parts = checked.map((s) => {
+    const why = s.status === "unchecked" ? uncheckedWhy(s, wanted) : "";
+    return t("sub.result.reason", { language: languageName(s.language), reason: why ? `${statusText(s)} (${why})` : statusText(s) });
+  });
+  const good = checked.every((s) => s.status === "in_sync" || s.status === "corrected");
+  return { text: t("sub.sync.result", { results: parts.join("; ") }), tone: good ? "ok" : "plain" };
 }

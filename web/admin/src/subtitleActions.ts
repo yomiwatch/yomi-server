@@ -1,11 +1,13 @@
 // The subtitle actions of the detail page: search for a title, season or
-// episode, and replace a downloaded subtitle by another one. Both are
-// background work on the server (202 / 204). The page follows GET
-// /subtitles/status until the queued work has been seen running and has
-// finished, then reloads. Without an active subtitle provider the server
-// answers 409 subtitles_off and the actions are hidden; that is checked
-// again when the window gets the focus back (a provider may have been
-// switched on elsewhere) and when an action is refused with subtitles_off.
+// episode, replace a downloaded subtitle by another one, and sync the
+// subtitles of a movie or episode again. All are background work on the
+// server (202 / 204). The page follows GET /subtitles/status until the
+// queued work has been seen running and has finished, then reloads.
+// Search and reject need an active subtitle provider (status `enabled`) and
+// are hidden without one; that is checked again when the window gets the
+// focus back (a provider may have been switched on elsewhere) and when an
+// action is refused with subtitles_off. Sync downloads nothing: it is there
+// whenever the server has a subtitle worker (the status answers).
 import { createSignal, onCleanup } from "solid-js";
 import { api, toApiError, type ApiError } from "./api/client";
 import type { SubtitleStatus } from "./api/types";
@@ -17,6 +19,9 @@ export interface SubtitleActions {
   /** Rejects a downloaded or corrected subtitle and looks for another. */
   reject(subtitleId: number): void;
 }
+
+/** Checks the subtitles of a movie or episode again. */
+export type SyncSubtitles = (itemId: number) => void;
 
 /**
  * Between two looks at the worker, the number of looks to give a started job
@@ -33,6 +38,7 @@ function busy(s: SubtitleStatus): boolean {
 /** `onStarted` runs when a request was accepted, `onChanged` when the worker is idle again (or the wait ran out). */
 export function createSubtitleActions(onStarted: () => void, onChanged: (stillBusy: boolean) => void) {
   const [enabled, setEnabled] = createSignal(false);
+  const [reachable, setReachable] = createSignal(false);
   const [working, setWorking] = createSignal(false);
   const [error, setError] = createSignal<ApiError>();
   let alive = true;
@@ -41,16 +47,19 @@ export function createSubtitleActions(onStarted: () => void, onChanged: (stillBu
     window.removeEventListener("focus", check);
   });
 
-  function check() {
-    void api<SubtitleStatus>("GET", "/subtitles/status").then(
-      () => alive && setEnabled(true),
-      () => alive && setEnabled(false), // 409 subtitles_off or no worker: no buttons
-    );
+  function seen(s: SubtitleStatus) {
+    if (!alive) return;
+    setEnabled(s.enabled);
+    setReachable(true);
   }
-  void fetchQuery<SubtitleStatus>("/subtitles/status").then(
-    () => alive && setEnabled(true),
-    () => {},
-  );
+  function check() {
+    void api<SubtitleStatus>("GET", "/subtitles/status").then(seen, () => {
+      if (!alive) return;
+      setEnabled(false); // 409 subtitles_off: no subtitle worker, no buttons
+      setReachable(false);
+    });
+  }
+  void fetchQuery<SubtitleStatus>("/subtitles/status").then(seen, () => {});
   window.addEventListener("focus", check);
 
   async function run(request: () => Promise<unknown>) {
@@ -95,5 +104,6 @@ export function createSubtitleActions(onStarted: () => void, onChanged: (stillBu
     search: (id) => void run(() => api("POST", `/items/${id}/subtitles/search`)),
     reject: (id) => void run(() => api("POST", `/subtitles/${id}/reject`)),
   };
-  return { actions: () => (enabled() ? actions : undefined), busy: working, error };
+  const sync: SyncSubtitles = (id) => void run(() => api("POST", `/items/${id}/subtitles/sync`));
+  return { actions: () => (enabled() ? actions : undefined), sync: () => (reachable() ? sync : undefined), busy: working, error };
 }

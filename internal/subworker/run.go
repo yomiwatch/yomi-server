@@ -87,7 +87,10 @@ type runState struct {
 	stats         Stats
 	jobs          map[jobKey]*job
 	scoped        bool // asked for by the admin: back-offs do not apply
-	refFailures   map[int64]bool
+	// anyLanguage: subtitles in every known language are checked, not only
+	// in the wanted ones (SyncNow).
+	anyLanguage bool
+	refFailures map[int64]bool
 }
 
 // skip leaves a provider out for the rest of the run (logged once).
@@ -186,6 +189,13 @@ func (w *Worker) run(ctx context.Context, scope []int64) (Stats, error) {
 			return r.stats, ctx.Err()
 		}
 		if scope == nil {
+			if items := w.takePendingSync(); len(items) > 0 {
+				st, err := w.check(ctx, items)
+				r.stats.add(st)
+				if err != nil {
+					return r.stats, err
+				}
+			}
 			if items := w.takePendingItems(); len(items) > 0 {
 				st, err := w.run(ctx, items)
 				r.stats.add(st)
@@ -257,6 +267,45 @@ func (w *Worker) run(ctx context.Context, scope []int64) (Stats, error) {
 				return r.stats, err
 			}
 		}
+	}
+	return r.stats, nil
+}
+
+// check is a run that only checks the subtitles of the played files of
+// items again (SyncNow): every sidecar in a known language, also one that
+// was checked before (its corrected copy is replaced), and the downloads
+// that are still unchecked. No provider is needed and nothing is
+// downloaded.
+func (w *Worker) check(ctx context.Context, items []int64) (Stats, error) {
+	get := subsettings.DBGetter(ctx, w.rd)
+	r := &runState{w: w, out: map[string]string{}, refs: map[int64]refResult{}, hashes: map[int64]string{},
+		audio: w.cfg.Speech != nil && subsettings.AudioSync(get), speeches: map[int64]speechResult{}, recheck: map[int64]bool{},
+		scoped: true, anyLanguage: true}
+	ts, err := w.targets(ctx, items)
+	if err != nil {
+		return r.stats, err
+	}
+	fileIDs := make([]int64, len(ts))
+	for i, t := range ts {
+		fileIDs[i] = t.file.ID
+	}
+	if r.jobs, err = w.jobs(ctx, fileIDs); err != nil {
+		return r.stats, err
+	}
+	defer r.logReferenceFailures()
+	for _, t := range ts {
+		if ctx.Err() != nil {
+			return r.stats, ctx.Err()
+		}
+		if _, err := w.db.ExecContext(ctx, `UPDATE subtitles SET status = 'unchecked', checked_mtime = 0, check_note = '',
+			correction = '', score = NULL
+			WHERE file_id = ? AND kind = 'sidecar' AND forced = 0 AND language != '' AND status != 'rejected'`, t.file.ID); err != nil {
+			return r.stats, err
+		}
+		if t.subs, err = w.store.ForFile(ctx, t.file.ID); err != nil {
+			return r.stats, err
+		}
+		w.checkSubs(ctx, r, t, nil)
 	}
 	return r.stats, nil
 }

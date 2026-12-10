@@ -122,7 +122,7 @@ func (w *Worker) checkSubs(ctx context.Context, r *runState, t target, langs []s
 		// or while it was off) is checked against the audio now.
 		retry := r.audio && s.CheckNote == reasonNoReference
 		if (s.Kind != "sidecar" && s.Kind != "download") || s.Forced || s.Status != "unchecked" || (s.CheckedMtime != 0 && !retry) ||
-			!slices.Contains(langs, s.Language) || (s.Kind == "download" && !s.WrittenByYomi) {
+			s.Language == "" || (!r.anyLanguage && !slices.Contains(langs, s.Language)) || (s.Kind == "download" && !s.WrittenByYomi) {
 			continue
 		}
 		if ctx.Err() != nil {

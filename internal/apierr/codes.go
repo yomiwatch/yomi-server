@@ -62,7 +62,7 @@ const (
 	CodeInvalidPaging = "invalid_paging"
 	// CodeInvalidProgress (400): position or duration is invalid.
 	CodeInvalidProgress = "invalid_progress"
-	// CodeNotPlayable (400): progress for an item that is not a movie or episode.
+	// CodeNotPlayable (400): progress for, or syncing the subtitles of, an item that is not a movie or episode.
 	CodeNotPlayable = "not_playable"
 	// CodeNotFavoritable (400): only movies and series can be favourites.
 	CodeNotFavoritable = "not_favoritable"

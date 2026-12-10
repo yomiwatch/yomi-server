@@ -88,6 +88,10 @@ func (a *API) subtitleError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, ErrSubtitlesOff):
 		writeError(w, http.StatusConflict, apierr.CodeSubtitlesOff, "subtitle downloads are not set up: enable a subtitle provider in the settings")
+	case errors.Is(err, subsettings.ErrItemNotFound):
+		writeError(w, http.StatusNotFound, apierr.CodeItemNotFound, "item not found")
+	case errors.Is(err, subsettings.ErrNotPlayable):
+		writeError(w, http.StatusBadRequest, apierr.CodeNotPlayable, "only a movie or an episode can be synced")
 	case errors.Is(err, ErrSubtitleNotFound):
 		writeError(w, http.StatusNotFound, apierr.CodeSubtitleNotFound, "subtitle not found")
 	case errors.Is(err, subsettings.ErrUnknownProvider):
@@ -137,6 +141,24 @@ func (a *API) searchSubtitles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := svc.SearchNow(r.Context(), id); err != nil {
+		a.subtitleError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusAccepted)
+}
+
+// syncSubtitles queues a movie or episode for checking its subtitles
+// again; 202. It needs no active provider.
+func (a *API) syncSubtitles(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	svc := a.subtitleService(w)
+	if svc == nil {
+		return
+	}
+	if err := svc.SyncNow(r.Context(), id); err != nil {
 		a.subtitleError(w, err)
 		return
 	}

@@ -21,6 +21,8 @@ type fakeSubtitles struct {
 	searched  []int64
 	rejected  []int64
 	rejectErr error
+	synced    []int64
+	syncErr   error
 
 	testRemaining *int
 	testErr       error
@@ -37,6 +39,13 @@ func (f *fakeSubtitles) Status(ctx context.Context) (SubtitleStatus, error) {
 }
 func (f *fakeSubtitles) SearchNow(ctx context.Context, itemID int64) error {
 	f.searched = append(f.searched, itemID)
+	return nil
+}
+func (f *fakeSubtitles) SyncNow(ctx context.Context, itemID int64) error {
+	if f.syncErr != nil {
+		return f.syncErr
+	}
+	f.synced = append(f.synced, itemID)
 	return nil
 }
 func (f *fakeSubtitles) Reject(ctx context.Context, id int64) error {
@@ -126,7 +135,7 @@ func TestSubtitleEndpointsOff(t *testing.T) {
 	e := newEnv(t)
 	for _, r := range [][2]string{
 		{"GET", "/subtitles/status"},
-		{"POST", "/items/1/subtitles/search"}, {"POST", "/subtitles/1/reject"},
+		{"POST", "/items/1/subtitles/search"}, {"POST", "/items/1/subtitles/sync"}, {"POST", "/subtitles/1/reject"},
 	} {
 		w := e.adminDo(r[0], r[1], nil)
 		wantStatus(t, w, http.StatusConflict)
@@ -139,7 +148,7 @@ func TestSubtitleEndpointsAuth(t *testing.T) {
 	e.setupAdmin()
 	for _, r := range [][2]string{
 		{"GET", "/subtitles/status"},
-		{"POST", "/items/1/subtitles/search"}, {"POST", "/subtitles/1/reject"},
+		{"POST", "/items/1/subtitles/search"}, {"POST", "/items/1/subtitles/sync"}, {"POST", "/subtitles/1/reject"},
 	} {
 		w := e.do(e.h, r[0], "/admin/api/v1"+r[1], nil, withHeader("Content-Type", "application/json"))
 		if w.Code != http.StatusUnauthorized && w.Code != http.StatusForbidden {
@@ -172,6 +181,22 @@ func TestSubtitleEndpoints(t *testing.T) {
 	wantStatus(t, w, 404)
 	wantError(t, w, "item_not_found")
 	wantStatus(t, e.adminDo("POST", "/items/x/subtitles/search", nil), 404)
+
+	wantStatus(t, e.adminDo("POST", "/items/"+strconv.FormatInt(item, 10)+"/subtitles/sync", nil), http.StatusAccepted)
+	if len(f.synced) != 1 || f.synced[0] != item {
+		t.Fatalf("synced = %v", f.synced)
+	}
+	for _, c := range []struct {
+		err    error
+		status int
+		code   string
+	}{{subsettings.ErrItemNotFound, 404, "item_not_found"}, {subsettings.ErrNotPlayable, 400, "not_playable"}} {
+		f.syncErr = c.err
+		w := e.adminDo("POST", "/items/1/subtitles/sync", nil)
+		wantStatus(t, w, c.status)
+		wantError(t, w, c.code)
+	}
+	f.syncErr = nil
 
 	wantStatus(t, e.adminDo("POST", "/subtitles/7/reject", nil), http.StatusNoContent)
 	if len(f.rejected) != 1 || f.rejected[0] != 7 {

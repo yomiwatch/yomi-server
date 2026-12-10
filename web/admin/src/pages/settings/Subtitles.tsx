@@ -129,9 +129,10 @@ export default function Subtitles() {
 
   async function loadStatus() {
     try {
-      setStatus(await api<SubtitleStatus>("GET", "/subtitles/status"));
+      const st = await api<SubtitleStatus>("GET", "/subtitles/status");
+      setStatus(st.enabled ? st : undefined); // no active provider: the line stays away
     } catch {
-      setStatus(undefined); // subtitles_off: the line stays away
+      setStatus(undefined); // subtitles_off (no subtitle worker): the line stays away
     }
   }
 

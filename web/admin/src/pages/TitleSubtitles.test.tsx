@@ -286,3 +286,62 @@ describe("subtitles on the series page", () => {
     expect(document.querySelector(".title-episode-panel .title-sub")!.textContent).toContain("separate filenot checked");
   });
 });
+
+describe("syncing subtitles", () => {
+  it("syncs a movie from its menu, also without a provider, and says what the check found", async () => {
+    routes["GET /subtitles/status"] = () => [200, { enabled: false, downloadedToday: 0, remaining: null, nextRun: 0, running: false, queued: 0 }];
+    routes["POST /items/7/subtitles/sync"] = () => [202];
+    let reads = 0;
+    routes["GET /items/7"] = () => {
+      reads++;
+      const status = reads > 1 ? "in_sync" : "out_of_sync";
+      return [
+        200,
+        detail({
+          files: [
+            file(1, {
+              subtitleFiles: [
+                sub(5, { kind: "sidecar", status }),
+                sub(6, { kind: "sidecar", language: "fr", status: "unchecked", checkNote: "no_reference" }),
+              ],
+            }),
+          ],
+        }),
+      ];
+    };
+    start();
+    await screen.findByRole("heading", { level: 1, name: "Dune" });
+    expect(screen.queryByRole("button", { name: "Search subtitles" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Options for Dune" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Sync subtitles" }));
+    await waitFor(() => expect(calls).toContain("POST /items/7/subtitles/sync"));
+    const result = await screen.findByText(/^Checked: Dutch: synced; French: not checked \(/);
+    expect(result.closest(".title-files-section")).not.toBeNull();
+  });
+
+  it("syncs an episode from its menu; a season has no sync", async () => {
+    routes["GET /items/7"] = () => [
+      200,
+      detail({ kind: "series", files: undefined, subtitleStatus: undefined, seasons: [{ id: 11, season: 1, episodes: [ep(2, 2, file(20))] }] }),
+    ];
+    routes["POST /items/2/subtitles/sync"] = () => [202];
+    start();
+    await screen.findByRole("heading", { level: 1, name: "Dune" });
+    await userEvent.click(screen.getByRole("button", { name: "Options for this season" }));
+    expect(screen.queryByRole("menuitem", { name: "Sync subtitles" })).toBeNull();
+    await userEvent.keyboard("{Escape}");
+    const li = screen.getByRole("button", { name: /^E2 · Ep 2/ }).closest("li")!;
+    await userEvent.click(within(li).getByRole("button", { name: /Options for E2/ }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Sync subtitles" }));
+    await waitFor(() => expect(calls).toContain("POST /items/2/subtitles/sync"));
+    expect(await screen.findByText(/^No subtitle files to sync/)).toBeTruthy();
+  });
+
+  it("has no sync without a subtitle worker", async () => {
+    routes["GET /subtitles/status"] = () => [409, { error: "off", code: "subtitles_off" }];
+    start();
+    await screen.findByRole("heading", { level: 1, name: "Dune" });
+    await userEvent.click(screen.getByRole("button", { name: "Options for Dune" }));
+    expect(screen.queryByRole("menuitem", { name: "Sync subtitles" })).toBeNull();
+  });
+});

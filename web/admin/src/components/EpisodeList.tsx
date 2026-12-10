@@ -11,7 +11,7 @@ import { serverNow } from "../clock";
 import { t } from "../i18n";
 import { addedText, qualityLabels, runtimeText } from "../mediaFormat";
 import { audioText, formatDuration, formatPicture, formatSize, languageShort, mainFile, subtitleText } from "../titleFormat";
-import type { SubtitleActions } from "../subtitleActions";
+import type { SubtitleActions, SyncSubtitles } from "../subtitleActions";
 import FoldedLanguages, { MAX_CHIPS } from "./FoldedLanguages";
 import Icon from "./Icon";
 import MenuButton, { type MenuItem } from "./MenuButton";
@@ -33,6 +33,8 @@ interface SubProps {
   wanted: string[];
   /** Undefined while subtitles are off. */
   actions?: SubtitleActions;
+  /** Syncs an episode's subtitles again; undefined without a subtitle worker. */
+  sync?: SyncSubtitles;
   busy?: boolean;
 }
 
@@ -98,6 +100,8 @@ function EpisodeRow(props: SubProps & { episode: TitleEpisode; season: number; n
     const items: MenuItem[] = [];
     const subs = props.actions;
     if (subs) items.push({ label: props.busy ? t("sub.searchingShort") : t("title.searchSubtitles"), onSelect: () => subs.search(e().id), disabled: props.busy });
+    const sync = props.sync;
+    if (sync) items.push({ label: t("title.syncSubtitles"), onSelect: () => sync(e().id), disabled: props.busy });
     const numbers = props.numbers;
     if (numbers) {
       items.push({ label: t("episodeNumber.set"), onSelect: () => numbers.set(e(), props.season) });
@@ -152,7 +156,7 @@ export default function EpisodeList(props: SubProps & { season: TitleSeason; num
   return (
     <ul class="title-episodes">
       <For each={props.season.episodes}>
-        {(e) => <EpisodeRow episode={e} season={props.season.season} numbers={props.numbers} wanted={props.wanted} actions={props.actions} busy={props.busy} open={open() === e.id} onToggle={() => setOpen(open() === e.id ? undefined : e.id)} />}
+        {(e) => <EpisodeRow episode={e} season={props.season.season} numbers={props.numbers} wanted={props.wanted} actions={props.actions} sync={props.sync} busy={props.busy} open={open() === e.id} onToggle={() => setOpen(open() === e.id ? undefined : e.id)} />}
       </For>
     </ul>
   );

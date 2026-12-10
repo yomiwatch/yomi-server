@@ -380,7 +380,7 @@ export interface SubtitleProviderTest {
   remaining: number | null;
 }
 
-/** GET /subtitles/status; 409 subtitles_off while no provider is active. */
+/** GET /subtitles/status; without an active provider `enabled` is false and only `running` and `queued` are set. */
 export interface SubtitleStatus {
   enabled: boolean;
   downloadedToday: number;

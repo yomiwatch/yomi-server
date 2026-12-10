@@ -557,8 +557,8 @@ func TestCleanupOfDeletedFiles(t *testing.T) {
 func TestOffWithoutProvider(t *testing.T) {
 	e := newEnv(t)
 	e.exec(`UPDATE settings SET value = '[{"id":"opensubtitles","enabled":false}]' WHERE key = 'subtitle_providers'`)
-	if _, err := e.w.Status(e.ctx); !errors.Is(err, subsettings.ErrOff) {
-		t.Error(err)
+	if st, err := e.w.Status(e.ctx); err != nil || st.Enabled {
+		t.Errorf("status %+v %v", st, err)
 	}
 	if err := e.w.SearchNow(e.ctx, 1); !errors.Is(err, subsettings.ErrOff) {
 		t.Error(err)
@@ -1649,7 +1649,7 @@ func TestRunOffWithoutActiveProvider(t *testing.T) {
 	if _, err := e.w.run(e.ctx, nil); !errors.Is(err, subsettings.ErrOff) {
 		t.Errorf("run: %v", err)
 	}
-	if st, err := e.w.Status(e.ctx); st.Enabled || !errors.Is(err, subsettings.ErrOff) {
+	if st, err := e.w.Status(e.ctx); st.Enabled || err != nil {
 		t.Errorf("status %+v %v", st, err)
 	}
 }
@@ -2094,5 +2094,105 @@ func TestUnreadableSubtitleSkipsSpeech(t *testing.T) {
 	s := one(t, e.subsOf(f), "sidecar")
 	if status, note := e.noteOf(s.ID); status != "unchecked" || note != reasonSubtitleSparse || e.speeches != 0 {
 		t.Errorf("%s %q speeches %d", status, note, e.speeches)
+	}
+}
+
+// SyncNow checks every sidecar of a movie again, also one checked before
+// and one in a language nobody asked for, without a provider and without
+// a search; a rejected one stays rejected.
+func TestSyncNowChecksAgain(t *testing.T) {
+	e := newEnv(t)
+	item, f, p := e.movie("Dune", 1, probeRef, 1)
+	dir := filepath.Dir(p)
+	nl, fr, de := filepath.Join(dir, "Dune.nl.srt"), filepath.Join(dir, "Dune.fr.srt"), filepath.Join(dir, "Dune.de.srt")
+	for path, data := range map[string][]byte{nl: srt("SHIFT", 30), fr: srt("SYNC", 30), de: srt("SYNC", 30)} {
+		if err := os.WriteFile(path, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.w.store.SyncSidecars(e.ctx, f, []subs.Sidecar{{Path: nl, Language: "nl"}, {Path: fr, Language: "fr"}, {Path: de, Language: "de"}}); err != nil {
+		t.Fatal(err)
+	}
+	e.run()
+	oldCopy := one(t, e.subsOf(f), "corrected")
+	byLang := func() map[string]subs.Subtitle {
+		out := map[string]subs.Subtitle{}
+		for _, s := range e.subsOf(f) {
+			if s.Kind == "sidecar" {
+				out[s.Language] = s
+			}
+		}
+		return out
+	}
+	if s := byLang(); s["nl"].Status != "corrected" || s["fr"].Status != "unchecked" {
+		t.Fatalf("after the run: %+v", s)
+	}
+	e.exec(`UPDATE subtitles SET status = 'rejected' WHERE path = ?`, de)
+
+	// Without a provider; nl is in sync now.
+	e.exec(`UPDATE settings SET value = '[{"id":"opensubtitles","enabled":false}]' WHERE key = 'subtitle_providers'`)
+	os.WriteFile(nl, srt("SYNC", 30), 0o644)
+	searches := len(e.client.searched())
+	if err := e.w.SyncNow(e.ctx, item); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := e.w.Status(e.ctx); st.Queued != 1 {
+		t.Errorf("queued %d", st.Queued)
+	}
+	e.w.drain(e.ctx)
+	s := byLang()
+	if s["nl"].Status != "in_sync" || s["fr"].Status != "in_sync" || s["de"].Status != "rejected" {
+		t.Errorf("after SyncNow: nl %s, fr %s, de %s", s["nl"].Status, s["fr"].Status, s["de"].Status)
+	}
+	if _, err := os.Stat(oldCopy.Path); !os.IsNotExist(err) {
+		t.Error("the old corrected copy is still there")
+	}
+	if len(e.client.searched()) != searches {
+		t.Error("SyncNow searched")
+	}
+	if st, _ := e.w.Status(e.ctx); st.Queued != 0 || st.Running {
+		t.Errorf("status after %+v", st)
+	}
+
+	series := e.exec(`INSERT INTO items(kind, library_id, title, sort_title, added_at) VALUES('series', ?, 'S', 's', 1)`, e.lib)
+	sid, _ := series.LastInsertId()
+	if err := e.w.SyncNow(e.ctx, sid); !errors.Is(err, subsettings.ErrNotPlayable) {
+		t.Errorf("series: %v", err)
+	}
+	if err := e.w.SyncNow(e.ctx, 999999); !errors.Is(err, subsettings.ErrItemNotFound) {
+		t.Errorf("unknown: %v", err)
+	}
+}
+
+// A sync asked for during a full run goes between two titles.
+func TestSyncNowServedDuringAFullRun(t *testing.T) {
+	e := newEnv(t)
+	var last int64
+	for i, name := range []string{"A", "B", "C"} {
+		item, f, p := e.movie(name, int64(i+1), probeRef, int64(10-i))
+		lang := "nl"
+		if name == "C" {
+			lang = "fr" // not wanted: only a sync checks it
+		}
+		data := []byte(strings.ReplaceAll(string(srt("SYNC", 30)), "line", name))
+		e.sidecar(f, filepath.Join(filepath.Dir(p), name+"."+lang+".srt"), lang, false, data)
+		last = item
+	}
+	asked := false
+	e.syncer.onSync = func() {
+		if !asked {
+			asked = true
+			if err := e.w.SyncNow(e.ctx, last); err != nil { // while A is checked
+				t.Error(err)
+			}
+		}
+	}
+	e.run()
+	var order []string
+	for _, s := range e.syncer.texts {
+		order = append(order, strings.Fields(s)[1])
+	}
+	if want := []string{"A", "C", "B"}; !reflect.DeepEqual(order, want) {
+		t.Errorf("checked %v, want %v", order, want)
 	}
 }

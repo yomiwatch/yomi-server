@@ -75,6 +75,7 @@ type Worker struct {
 	mu           sync.Mutex
 	pendingAll   bool
 	pendingItems map[int64]bool
+	pendingSync  map[int64]bool // items SyncNow asked for
 	running      bool
 }
 
@@ -99,7 +100,7 @@ func New(cfg Config) *Worker {
 	cat.SetReader(cfg.ReadDB)
 	return &Worker{cfg: cfg, db: cfg.DB, rd: cfg.ReadDB, cat: cat, store: subs.NewStore(cfg.ReadDB),
 		sync: newAlignSyncer(), log: cfg.Logger, now: cfg.Now, loc: cfg.Location,
-		wake: make(chan struct{}, 1), pendingItems: map[int64]bool{}}
+		wake: make(chan struct{}, 1), pendingItems: map[int64]bool{}, pendingSync: map[int64]bool{}}
 }
 
 func (w *Worker) metadataLanguage(ctx context.Context) string {
@@ -138,7 +139,7 @@ func (w *Worker) enabled(ctx context.Context) bool { return len(w.active(ctx)) >
 const tick = time.Minute
 
 // Run runs the schedule until ctx ends: a run at every configured time
-// (local time), plus the runs SearchNow and Reject ask for.
+// (local time), plus the runs SearchNow, Reject and SyncNow ask for.
 func (w *Worker) Run(ctx context.Context) {
 	t := time.NewTicker(tick)
 	defer t.Stop()
@@ -257,14 +258,25 @@ func (w *Worker) nudge() {
 	}
 }
 
-// drain does the pending runs: asked-for items first, then the full run.
+// drain does the pending runs: asked-for checks and items first, then the
+// full run.
 func (w *Worker) drain(ctx context.Context) {
 	for ctx.Err() == nil {
 		w.mu.Lock()
-		all, items := w.pendingAll, w.pendingItems
-		if !all && len(items) == 0 {
+		all, items, sync := w.pendingAll, w.pendingItems, w.pendingSync
+		if !all && len(items) == 0 && len(sync) == 0 {
 			w.mu.Unlock()
 			return
+		}
+		if len(sync) > 0 {
+			w.pendingSync = map[int64]bool{}
+			w.running = true
+			w.mu.Unlock()
+			_, _ = w.record(ctx, nil, func() (Stats, error) { return w.check(ctx, keys(sync)) })
+			w.mu.Lock()
+			w.running = false
+			w.mu.Unlock()
+			continue
 		}
 		var scope []int64
 		if len(items) > 0 {
@@ -284,15 +296,34 @@ func (w *Worker) drain(ctx context.Context) {
 	}
 }
 
+// keys are the ids of a set.
+func keys(set map[int64]bool) []int64 {
+	out := make([]int64, 0, len(set))
+	for id := range set {
+		out = append(out, id)
+	}
+	return out
+}
+
 // runAndRecord does one run and writes its event when it did something.
 func (w *Worker) runAndRecord(ctx context.Context, scope []int64) (Stats, error) {
 	started := w.now()
-	st, err := w.run(ctx, scope)
+	return w.record(ctx, func() {
+		if scope == nil {
+			w.noteFullRun(ctx, started)
+		}
+	}, func() (Stats, error) { return w.run(ctx, scope) })
+}
+
+// record does a run and writes its event when it did something; done,
+// when set, runs after a run that was not off or stopped by shutdown.
+func (w *Worker) record(ctx context.Context, done func(), run func() (Stats, error)) (Stats, error) {
+	st, err := run()
 	if errors.Is(err, subsettings.ErrOff) || ctx.Err() != nil {
 		return st, err // off, or shutting down: nothing to report
 	}
-	if scope == nil {
-		w.noteFullRun(ctx, started)
+	if done != nil {
+		done()
 	}
 	if err != nil && ctx.Err() == nil {
 		w.log.Warn("subtitle run failed", "err", err)
@@ -394,15 +425,21 @@ func (w *Worker) TestProvider(ctx context.Context, id string, cfg subprovider.Co
 	return &n, nil
 }
 
-// Status reports the worker's state; ErrOff without an active provider.
-// The quota is summed over the active providers that have one; Remaining
-// is nil when any of them is unknown (or none has a quota).
+// Status reports the worker's state; without an active provider only
+// whether it is running and what is queued (Enabled false). The quota is
+// summed over the active providers that have one; Remaining is nil when
+// any of them is unknown (or none has a quota).
 func (w *Worker) Status(ctx context.Context) (subsettings.Status, error) {
+	var st subsettings.Status
+	w.mu.Lock()
+	st.Running = w.running
+	st.Queued = len(w.pendingItems) + len(w.pendingSync)
+	w.mu.Unlock()
 	active := w.active(ctx)
 	if len(active) == 0 {
-		return subsettings.Status{}, subsettings.ErrOff
+		return st, nil
 	}
-	st := subsettings.Status{Enabled: true}
+	st.Enabled = true
 	rem, quotas, unknown := 0, 0, false
 	for _, p := range active {
 		info := p.Provider.Info()
@@ -424,10 +461,6 @@ func (w *Worker) Status(ctx context.Context) (subsettings.Status, error) {
 	if n := w.nextRun(w.times(ctx), w.now()); !n.IsZero() {
 		st.NextRun = n.Unix()
 	}
-	w.mu.Lock()
-	st.Running = w.running
-	st.Queued = len(w.pendingItems)
-	w.mu.Unlock()
 	return st, nil
 }
 
@@ -443,6 +476,38 @@ func (w *Worker) SearchNow(ctx context.Context, itemID int64) error {
 	}
 	w.queue(ids)
 	return nil
+}
+
+// SyncNow queues a movie or episode for checking its subtitles again
+// right away (see check): also without an active provider, as nothing is
+// downloaded. ErrNotPlayable for another kind, ErrNotFound for an unknown
+// item.
+func (w *Worker) SyncNow(ctx context.Context, itemID int64) error {
+	var kind string
+	err := w.rd.QueryRowContext(ctx, `SELECT kind FROM items WHERE id = ?`, itemID).Scan(&kind)
+	if errors.Is(err, sql.ErrNoRows) {
+		return subsettings.ErrItemNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if kind != "movie" && kind != "episode" {
+		return subsettings.ErrNotPlayable
+	}
+	w.mu.Lock()
+	w.pendingSync[itemID] = true
+	w.mu.Unlock()
+	w.nudge()
+	return nil
+}
+
+// takePendingSync takes the items SyncNow asked for.
+func (w *Worker) takePendingSync() []int64 {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	out := keys(w.pendingSync)
+	w.pendingSync = map[int64]bool{}
+	return out
 }
 
 // takePendingItems takes the items the admin asked for.

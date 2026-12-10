@@ -41,12 +41,12 @@ const (
 
 // Status is the state of the subtitle worker.
 type Status struct {
-	Enabled         bool  `json:"enabled"`         // a provider is active
+	Enabled         bool  `json:"enabled"`         // a provider is active; when false only Running and Queued are set
 	DownloadedToday int   `json:"downloadedToday"` // over the providers with a quota
 	Remaining       *int  `json:"remaining"`       // sum over the providers with a quota; nil: unknown
 	NextRun         int64 `json:"nextRun"`         // Unix seconds, 0 when none planned
 	Running         bool  `json:"running"`
-	Queued          int   `json:"queued"` // items waiting for SearchNow or Reject work
+	Queued          int   `json:"queued"` // items waiting for SearchNow, Reject or SyncNow work
 }
 
 var (
@@ -59,6 +59,10 @@ var (
 	// ErrProviderUnavailable: the provider is not available in this build
 	// (400 provider_unavailable).
 	ErrProviderUnavailable = errors.New("subtitle provider not available")
+	// ErrItemNotFound: no such item (404 item_not_found).
+	ErrItemNotFound = errors.New("item not found")
+	// ErrNotPlayable: the item is not a movie or episode (400 not_playable).
+	ErrNotPlayable = errors.New("not a movie or episode")
 )
 
 // UpstreamError is an error of a provider itself (502 subtitles_failed);
@@ -79,6 +83,9 @@ type Service interface {
 	// Reject drops a subtitle and queues the next candidate; it works
 	// without an active provider too (nothing is queued then).
 	Reject(ctx context.Context, subtitleID int64) error
+	// SyncNow checks the subtitles of a movie or episode again; it works
+	// without an active provider (nothing is downloaded).
+	SyncNow(ctx context.Context, itemID int64) error
 }
 
 // Getter reads a setting; ok is false when the key is not stored.

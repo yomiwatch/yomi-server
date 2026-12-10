@@ -100,6 +100,7 @@ func (a *API) adminHandler() http.Handler {
 	mux.Handle("POST "+p+"/subtitles/providers/{id}/test", auth(a.testSubtitleProvider))
 	mux.Handle("GET "+p+"/subtitles/status", auth(a.subtitleStatus))
 	mux.Handle("POST "+p+"/items/{id}/subtitles/search", auth(a.searchSubtitles))
+	mux.Handle("POST "+p+"/items/{id}/subtitles/sync", auth(a.syncSubtitles))
 	mux.Handle("POST "+p+"/subtitles/{id}/reject", auth(a.rejectSubtitle))
 	mux.Handle("GET "+p+"/internet", auth(a.getInternet))
 	mux.Handle("PUT "+p+"/internet", auth(a.putInternet))
