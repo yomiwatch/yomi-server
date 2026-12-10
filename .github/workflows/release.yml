@@ -11,10 +11,11 @@ name: Release
 # builds arm64 again and the merge sets the tags for both architectures.
 #
 # The tarball jobs build yomi-server_<version>_linux_<arch>.tar.gz
-# (deploy/package.sh) and attach them and SHA256SUMS to the release. That
+# (deploy/package.sh) without write access; the checksums job attaches them
+# and SHA256SUMS to the release. That
 # needs GitHub's "immutable releases" to stay off for this repository.
-# The sign job then signs SHA256SUMS (SHA256SUMS.sig, for "yomi-server
-# update") in the protected environment release-signing.
+# The sign job then signs that SHA256SUMS (SHA256SUMS.sig, for "yomi-server
+# update" and install.sh) in the protected environment release-signing.
 # The announce job then sends a server-released event to yomiwatch/website
 # (it updates versions.json) when the image tags and the signature are done.
 #
@@ -249,6 +250,8 @@ jobs:
 
   # The Linux binary (deploy/package.sh), independent of the image: a failure
   # here never holds back the image tags. Cross-compiled, so one runner type.
+  # Read-only: the build runs npm install scripts, so it hands its tarball to
+  # the checksums job as a run artifact and cannot touch the release.
   tarball:
     needs: test
     strategy:
@@ -257,7 +260,7 @@ jobs:
         arch: [amd64, arm64]
     runs-on: ubuntu-latest
     permissions:
-      contents: write # attach the tarball to the release
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -278,32 +281,46 @@ jobs:
           YOMI_OPENSUBTITLES_KEY: ${{ secrets.YOMI_OPENSUBTITLES_KEY }}
           ARCH: ${{ matrix.arch }}
         run: deploy/package.sh "${TAG#v}" "$ARCH" dist
-      - name: Attach it to the release
-        working-directory: yomi-server
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" dist/*.tar.gz --clobber --repo "$GITHUB_REPOSITORY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tarball-${{ matrix.arch }}
+          path: yomi-server/dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
 
+  # Writes SHA256SUMS over the tarballs as the tarball jobs built them (run
+  # artifacts, not what is on the release) and attaches both. Its output
+  # sums is that SHA256SUMS, the one the sign job signs.
   checksums:
     needs: tarball
     runs-on: ubuntu-latest
     permissions:
-      contents: write # attach SHA256SUMS to the release
+      contents: write # attach the tarballs and SHA256SUMS to the release
+    outputs:
+      sums: ${{ steps.sums.outputs.sums }}
     steps:
-      - name: Write and attach SHA256SUMS
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: tarball-*
+          path: dist
+          merge-multiple: true
+      - name: Write SHA256SUMS
+        id: sums
+        working-directory: dist
         run: |
-          mkdir dist && cd dist
-          gh release download "$TAG" --pattern '*.tar.gz' --repo "$GITHUB_REPOSITORY"
           sha256sum -- *.tar.gz > SHA256SUMS
           cat SHA256SUMS
-          gh release upload "$TAG" SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
+          printf 'sums=%s\n' "$(base64 -w0 SHA256SUMS)" >> "$GITHUB_OUTPUT"
+      - name: Attach the tarballs and SHA256SUMS
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload --clobber --repo "$GITHUB_REPOSITORY" -- "$TAG" ./*.tar.gz SHA256SUMS
 
-  # Signs SHA256SUMS for "yomi-server update", which refuses a release
-  # without a valid SHA256SUMS.sig. The key lives only in the protected
-  # environment release-signing (docs/releasing.md, "One-time setup"); this job
-  # builds nothing and runs no code from the SDKs.
+  # Signs SHA256SUMS for "yomi-server update" and install.sh, which refuse a
+  # release without a valid SHA256SUMS.sig. The key lives only in the
+  # protected environment release-signing (docs/releasing.md, "One-time
+  # setup"); this job builds nothing and runs no code from the SDKs.
   sign:
     needs: checksums
     runs-on: ubuntu-latest
@@ -323,17 +340,23 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
-        # The SHA256SUMS on the release is not trusted as it is: it is
-        # computed again from the attached tarballs and must match byte for
-        # byte before it is signed. tools/releasesign only uses the standard
-        # library.
+          SUMS: ${{ needs.checksums.outputs.sums }}
+        # What is signed is the checksums job's SHA256SUMS of the tarballs
+        # as built, never the release's own copy: an asset swapped on the
+        # release (by anyone with write access) is not signed. The release's
+        # SHA256SUMS and tarballs must also match it, so what is signed is
+        # what is attached. tools/releasesign only uses the standard library.
         run: |
-          mkdir dist && cd dist
+          mkdir dist release
+          printf '%s' "$SUMS" | base64 -d > dist/SHA256SUMS
+          [ -s dist/SHA256SUMS ] || { echo "::error::no SHA256SUMS from the checksums job"; exit 1; }
+          cd release
           gh release download "$TAG" --pattern 'SHA256SUMS' --pattern '*.tar.gz' --repo "$GITHUB_REPOSITORY"
-          sha256sum -- *.tar.gz > SHA256SUMS.expected
-          if ! cmp -s SHA256SUMS SHA256SUMS.expected; then
-            echo "::error::SHA256SUMS on the release does not match the attached tarballs"
-            diff SHA256SUMS SHA256SUMS.expected || true
+          sha256sum -- *.tar.gz > SHA256SUMS.attached
+          if ! cmp -s SHA256SUMS ../dist/SHA256SUMS || ! cmp -s SHA256SUMS.attached ../dist/SHA256SUMS; then
+            echo "::error::the release's SHA256SUMS or tarballs are not the ones the tarball jobs built"
+            diff ../dist/SHA256SUMS SHA256SUMS || true
+            diff ../dist/SHA256SUMS SHA256SUMS.attached || true
             exit 1
           fi
           cd ..

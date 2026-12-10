@@ -19,8 +19,8 @@ The workflow is `.github/workflows/release.yml`.
 |-----|------|
 | `test` | `go vet`, `go test ./...` and a check that the secret `YOMI_OPENSUBTITLES_KEY` is set |
 | `image`, `merge` | builds `ghcr.io/yomiwatch/yomi-server:<version>` for amd64 and arm64, each on its own runner, with a provenance attestation. `:latest` only moves for a release that is not a prerelease and is still GitHub's latest release |
-| `tarball`, `checksums` | `yomi-server_<version>_linux_{amd64,arm64}.tar.gz` (`deploy/package.sh`) plus `SHA256SUMS`. Each tarball holds `SCHEMA_VERSION` |
-| `sign` | signs `SHA256SUMS` into `SHA256SUMS.sig` (ed25519, base64). Waits for approval |
+| `tarball`, `checksums` | `yomi-server_<version>_linux_{amd64,arm64}.tar.gz` (`deploy/package.sh`, built without write access) plus `SHA256SUMS`, which `checksums` attaches. Each tarball holds `SCHEMA_VERSION` |
+| `sign` | signs the `SHA256SUMS` that `checksums` computed over the built tarballs into `SHA256SUMS.sig` (ed25519, base64), after checking the release's assets match it. Waits for approval |
 | `notes` | fills an empty description from `CHANGELOG.md` (see [Release notes](#release-notes)); then, for a release that is not a prerelease, commits `Changelog: vX.Y.Z` to main |
 | `announce` | sends `server-released` to `yomiwatch/website`, which updates `versions.json` |
 
