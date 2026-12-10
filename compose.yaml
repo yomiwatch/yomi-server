@@ -12,6 +12,8 @@
 #                      in a bridge network the server only sees 172.x
 #   YOMI_TMDB_KEY      built-in TMDB key for the build
 #   YOMI_OPENSUBTITLES_KEY  built-in OpenSubtitles API key for the build
+#                      (both BuildKit secrets, as the Dockerfile reads them,
+#                      so they stay out of the image's build history)
 #
 # Config and transcode files live in Docker volumes (yomi-config,
 # yomi-transcode); "docker compose down -v" starts over with an empty server.
@@ -24,8 +26,9 @@ services:
       dockerfile: Dockerfile
       args:
         VERSION: dev
-        YOMI_TMDB_KEY: ${YOMI_TMDB_KEY:-}
-        YOMI_OPENSUBTITLES_KEY: ${YOMI_OPENSUBTITLES_KEY:-}
+      secrets:
+        - YOMI_TMDB_KEY
+        - YOMI_OPENSUBTITLES_KEY
     image: yomi-server:dev
     ports:
       - "8098:8098"
@@ -40,3 +43,9 @@ services:
 volumes:
   yomi-config:
   yomi-transcode:
+
+secrets:
+  YOMI_TMDB_KEY:
+    environment: YOMI_TMDB_KEY
+  YOMI_OPENSUBTITLES_KEY:
+    environment: YOMI_OPENSUBTITLES_KEY
