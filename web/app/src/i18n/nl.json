@@ -354,6 +354,8 @@
   "hh.invite.oneHint": "Ziet alleen dit profiel, ook op een tv",
   "hh.invite.newHousehold": "Een nieuw huishouden maken kan alleen de beheerder van de server.",
   "hh.invite.make": "Link maken",
+  "hh.kidsOnly": "Alleen kindertitels",
+  "hh.kidsOnlyHint": "Alleen films en series voor kinderen: met het genre Animatie, Familie of Kids, of die de beheerder als geschikt voor kinderen heeft gezet. De leeftijdsgrens geldt ook.",
   "hh.hideSpoilers": "Spoilers verbergen",
   "hh.hideSpoilersHint": "Afleveringen die je nog niet zag tonen geen beeld en beschrijving",
   "hh.audioLanguage": "Audiotaal",

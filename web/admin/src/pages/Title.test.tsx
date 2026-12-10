@@ -317,6 +317,25 @@ describe("Title", () => {
     expect(calls.some((c) => c.startsWith("GET /tmdb/search"))).toBe(false);
   });
 
+  it("sets a title as not for children in Edit title", async () => {
+    routes["GET /items/7"] = () => [200, detail({ kidsOverride: null, kidsByGenre: true })];
+    let sent: unknown;
+    routes["PUT /items/7/kids"] = (b) => {
+      sent = b;
+      return [200, detail({ kidsOverride: false, kidsByGenre: true })];
+    };
+    start();
+    await screen.findByRole("heading", { level: 1, name: "Dune" });
+    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const dialog = await screen.findByRole("dialog");
+    const select = within(dialog).getByRole("combobox", { name: "For children" }) as HTMLSelectElement;
+    expect(select.selectedOptions[0].textContent).toBe("Automatic: yes (a genre for children)");
+    await userEvent.selectOptions(select, "no");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(sent).toEqual({ kidsOverride: false }));
+    expect(calls).not.toContain("PUT /items/7/rating");
+  });
+
   it("goes to the surviving movie when the title became a version of it", async () => {
     routes["GET /tmdb/search?kind=movie&q=Dune&year=2021&item=7"] = () => [
       200,

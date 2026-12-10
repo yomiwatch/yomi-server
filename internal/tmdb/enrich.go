@@ -323,6 +323,9 @@ func (m *Matcher) applyDetails(ctx context.Context, id int64, kind string, tmdbI
 	}); err != nil {
 		return err
 	}
+	if err := m.storeGenres(ctx, id, d.ID, d.Genres); err != nil {
+		return err
+	}
 	if kind == "movie" {
 		return m.setCollectionPending(ctx, id, collPending)
 	}

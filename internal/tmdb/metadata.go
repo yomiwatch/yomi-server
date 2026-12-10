@@ -17,7 +17,7 @@ var ErrMetadataRefetchIncomplete = errors.New("some titles could not be fetched 
 // item): the title, overview, poster and logo of the movie or series, and
 // the names and overviews of its matched seasons and episodes. An image
 // whose TMDB source did not change is kept, not downloaded again. The
-// original language of the movie or series is stored too. Which
+// original language and genres of the movie or series are stored too. Which
 // TMDB title an item is matched to never changes, nor do its age rating,
 // year, backdrop and stills. A lookup that fails without an answer (also
 // of one season) keeps the old text and puts the item in the failed list;
@@ -70,7 +70,7 @@ func (m *Matcher) MetadataRefetchProgress() (done, total int, running bool) {
 }
 
 // refetchItem fetches the texts of one movie or series (and its seasons
-// and episodes) and its original language again. A season that fails
+// and episodes), its original language and genres again. A season that fails
 // does not stop the others; the first error is returned.
 func (m *Matcher) refetchItem(ctx context.Context, it unrated) error {
 	kind := tmdbKind(it.kind)
@@ -100,6 +100,9 @@ func (m *Matcher) refetchItem(ctx context.Context, it unrated) error {
 	if _, err := m.db.ExecContext(ctx, `UPDATE items SET original_language = ? WHERE id = ? AND tmdb_id = ?`,
 		d.OriginalLanguage, it.id, it.tmdbID); err != nil {
 		return fmt.Errorf("store original language: %w", err)
+	}
+	if err := m.storeGenres(ctx, it.id, it.tmdbID, d.Genres); err != nil {
+		return err
 	}
 	if kind == "movie" {
 		return nil

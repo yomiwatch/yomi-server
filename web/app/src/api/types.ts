@@ -50,6 +50,8 @@ export interface WebDevice {
 
 export interface ManagedProfile extends Profile {
   maxAge: number | null;
+  /** Sees only titles for children (a genre for children, or set by hand in the admin screen), within maxAge. */
+  kidsOnly: boolean;
   /** Episodes this profile has not watched show no image or description (default on). */
   hideSpoilers: boolean;
   /** Default audio: "" = Original (the track in the title's original language, else the file's default track), else an ISO 639-1 code. */
@@ -102,6 +104,8 @@ export interface ProfileBody {
   name?: string;
   color?: string;
   maxAge?: number | null;
+  /** Absent when creating: on with an age limit of 9 or lower. */
+  kidsOnly?: boolean;
   hideSpoilers?: boolean;
   audioLanguage?: string;
   subtitleMode?: SubtitleMode;

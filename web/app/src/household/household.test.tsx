@@ -14,8 +14,8 @@ afterEach(() => {
 const expiresAt = new Date(Date.now() + 5 * 86_400_000).toISOString();
 
 const langs = { audioLanguage: "", subtitleMode: "off" as const, subtitleLanguage: "" };
-const grandma = { id: 3, name: "Grandma", color: "pink", hasPin: false, maxAge: null, hideSpoilers: true, ...langs };
-const kid = { id: 4, name: "Kees", color: "blue", hasPin: true, maxAge: 12, hideSpoilers: false, audioLanguage: "nl", subtitleMode: "always" as const, subtitleLanguage: "nl" };
+const grandma = { id: 3, name: "Grandma", color: "pink", hasPin: false, maxAge: null, kidsOnly: false, hideSpoilers: true, ...langs };
+const kid = { id: 4, name: "Kees", color: "blue", hasPin: true, maxAge: 12, kidsOnly: false, hideSpoilers: false, audioLanguage: "nl", subtitleMode: "always" as const, subtitleLanguage: "nl" };
 
 function user(id: number, username: string, over: Partial<ManagedUser> = {}): ManagedUser {
   return { id, username, profileId: null, canManage: false, lastLoginAt: null, locked: false, self: false, isAdmin: false, ...over };
@@ -126,6 +126,21 @@ describe("household", () => {
     await waitFor(() => expect(s.all.filter((c) => c.path === "/api/v1/server")).toHaveLength(2));
   });
 
+  it("turns only titles for children on with an age limit of 6, and sends it only when switched off", async () => {
+    const user = userEvent.setup();
+    const s = open((c) => (c.method === "POST" ? json(201, { ...grandma, id: 5, name: "Nina" }) : undefined));
+    await user.click(await screen.findByRole("button", { name: "Add profile" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByLabelText("Name"), "Nina");
+    const kids = within(dialog).getByRole("switch", { name: "Only titles for children" }) as HTMLInputElement;
+    expect(kids.checked).toBe(false);
+    await user.selectOptions(within(dialog).getByLabelText("Age limit"), "6");
+    expect(kids.checked).toBe(true);
+    await user.click(kids);
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(s.calls.find((c) => c.method === "POST")?.body).toMatchObject({ maxAge: 6, kidsOnly: false }));
+  });
+
   it("edits a profile's hide-spoilers switch, saved with the profile", async () => {
     const user = userEvent.setup();
     const s = open((c) => (c.method === "PUT" ? json(204, null) : undefined));
@@ -140,7 +155,7 @@ describe("household", () => {
     await user.click(toggle);
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() =>
-      expect(s.calls.find((c) => c.method === "PUT")?.body).toEqual({ name: "Grandma", color: "pink", maxAge: null, hideSpoilers: false, ...langs }),
+      expect(s.calls.find((c) => c.method === "PUT")?.body).toEqual({ name: "Grandma", color: "pink", maxAge: null, kidsOnly: false, hideSpoilers: false, ...langs }),
     );
     expect(s.calls.find((c) => c.method === "PUT")?.path).toBe("/api/v1/web/household/profiles/3");
   });

@@ -61,7 +61,42 @@ func (c *Catalog) Screensaver(ctx context.Context, profileID int64) ([]Item, err
 		return nil, err
 	}
 	slices.SortFunc(items, func(a, b Item) int { return pos[a.ID] - pos[b.ID] })
+	genres, err := c.genresOf(ctx, picked)
+	if err != nil {
+		return nil, err
+	}
+	for i := range items {
+		items[i].Genres = genres[items[i].ID]
+	}
 	return items, nil
+}
+
+// genresOf returns the genre names of the movies and series ids, in
+// TMDB's order; an item without genres is missing.
+func (c *Catalog) genresOf(ctx context.Context, ids []int64) (map[int64][]string, error) {
+	out := map[int64][]string{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	rows, err := c.rd.QueryContext(ctx, `SELECT ig.item_id, g.name FROM item_genres ig JOIN genres g ON g.id = ig.genre_id
+		WHERE ig.item_id IN (?`+strings.Repeat(`,?`, len(ids)-1)+`) AND g.name != '' ORDER BY ig.item_id, ig.position`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("query genres: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, err
+		}
+		out[id] = append(out[id], name)
+	}
+	return out, rows.Err()
 }
 
 // screensaverPools sorts the candidate titles into new (not started, added

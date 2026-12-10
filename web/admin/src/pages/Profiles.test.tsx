@@ -25,14 +25,14 @@ const deVries: Household = { id: 2, name: "Family de Vries", profileCount: 2, de
 const grandma: Household = { id: 3, name: "Grandma", profileCount: 0, deviceCount: 0, libraryIds: [] };
 
 const homeProfiles: Profile[] = [
-  { id: 1, name: "Jesse", color: "amber", hasPin: false, householdId: 1, maxAge: null, hideSpoilers: true, audioLanguage: "", subtitleMode: "off", subtitleLanguage: "" },
-  { id: 2, name: "Daan", color: "blue", hasPin: true, householdId: 1, maxAge: null, hideSpoilers: true, audioLanguage: "", subtitleMode: "off", subtitleLanguage: "" },
-  { id: 3, name: "Kids", color: "purple", hasPin: false, householdId: 1, maxAge: 9, hideSpoilers: true, audioLanguage: "", subtitleMode: "off", subtitleLanguage: "" },
+  { id: 1, name: "Jesse", color: "amber", hasPin: false, householdId: 1, maxAge: null, kidsOnly: false, hideSpoilers: true, audioLanguage: "", subtitleMode: "off", subtitleLanguage: "" },
+  { id: 2, name: "Daan", color: "blue", hasPin: true, householdId: 1, maxAge: null, kidsOnly: false, hideSpoilers: true, audioLanguage: "", subtitleMode: "off", subtitleLanguage: "" },
+  { id: 3, name: "Kids", color: "purple", hasPin: false, householdId: 1, maxAge: 9, kidsOnly: true, hideSpoilers: true, audioLanguage: "", subtitleMode: "off", subtitleLanguage: "" },
 ];
 
 const deVriesProfiles: Profile[] = [
-  { id: 4, name: "Mark", color: "green", hasPin: false, householdId: 2, maxAge: null, hideSpoilers: true, audioLanguage: "", subtitleMode: "off", subtitleLanguage: "" },
-  { id: 5, name: "Lotte", color: "pink", hasPin: false, householdId: 2, maxAge: 12, hideSpoilers: true, audioLanguage: "", subtitleMode: "off", subtitleLanguage: "" },
+  { id: 4, name: "Mark", color: "green", hasPin: false, householdId: 2, maxAge: null, kidsOnly: false, hideSpoilers: true, audioLanguage: "", subtitleMode: "off", subtitleLanguage: "" },
+  { id: 5, name: "Lotte", color: "pink", hasPin: false, householdId: 2, maxAge: 12, kidsOnly: false, hideSpoilers: true, audioLanguage: "", subtitleMode: "off", subtitleLanguage: "" },
 ];
 
 const device = (id: number, name: string, householdId: number): Device => ({
@@ -195,7 +195,7 @@ describe("Profiles", () => {
 
   it("labels age limits with the rating country's labels", async () => {
     usCountry();
-    profiles = [...profiles, { id: 6, name: "Noor", color: "lime", hasPin: false, householdId: 2, maxAge: 13, hideSpoilers: true, audioLanguage: "", subtitleMode: "off", subtitleLanguage: "" }];
+    profiles = [...profiles, { id: 6, name: "Noor", color: "lime", hasPin: false, householdId: 2, maxAge: 13, kidsOnly: false, hideSpoilers: true, audioLanguage: "", subtitleMode: "off", subtitleLanguage: "" }];
     start();
     // Exact label, else the nearest lower one (12: PG).
     await waitFor(async () => expect(within(await row("Noor")).getByText("up to PG-13")).toBeTruthy());
@@ -332,6 +332,38 @@ describe("Profiles", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Add profile" }));
     await waitFor(() => expect(calls).toContain("POST /profiles"));
     expect(bodies["POST /profiles"]).toMatchObject({ name: "Noor", hideSpoilers: false });
+  });
+
+  it("turns only titles for children on with an age limit of 9 when adding, until it is switched by hand", async () => {
+    start();
+    await row("Jesse");
+    await chooseAdd("Profile");
+    const dialog = await screen.findByRole("dialog", { name: "Add profile" });
+    const sw = () => within(dialog).getByRole("switch", { name: "Only titles for children" });
+    const age = within(dialog).getByRole("combobox", { name: "Age limit" }) as HTMLSelectElement;
+    expect(sw().getAttribute("aria-checked")).toBe("false");
+    fireEvent.change(age, { target: { value: "9" } });
+    expect(sw().getAttribute("aria-checked")).toBe("true");
+    fireEvent.change(age, { target: { value: "12" } });
+    expect(sw().getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(sw()); // on by hand: stays on
+    fireEvent.change(age, { target: { value: "16" } });
+    expect(sw().getAttribute("aria-checked")).toBe("true");
+    fireEvent.input(within(dialog).getByRole("textbox", { name: "Name" }), { target: { value: "Noor" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add profile" }));
+    await waitFor(() => expect(calls).toContain("POST /profiles"));
+    expect(bodies["POST /profiles"]).toMatchObject({ name: "Noor", maxAge: 16, kidsOnly: true });
+  });
+
+  it("switches only titles for children off and sends only that in PUT", async () => {
+    start();
+    const dialog = await openEdit("Kids");
+    const sw = within(dialog).getByRole("switch", { name: "Only titles for children" });
+    expect(sw.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(sw);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(calls).toContain("PUT /profiles/3"));
+    expect(bodies["PUT /profiles/3"]).toEqual({ kidsOnly: false });
   });
 
   it("shows the language selects and sends only the changed fields in PUT", async () => {

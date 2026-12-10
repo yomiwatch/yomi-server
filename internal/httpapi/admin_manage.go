@@ -47,6 +47,9 @@ type adminProfileJSON struct {
 	HasPin      bool   `json:"hasPin"`
 	HouseholdID int64  `json:"householdId"`
 	MaxAge      *int   `json:"maxAge"` // null: no limit
+	// KidsOnly: the profile sees only titles for children (a genre for
+	// children, Animation, Family or Kids, or set by hand), within MaxAge.
+	KidsOnly bool `json:"kidsOnly"`
 	// HideSpoilers: episodes not watched yet show no image or description.
 	HideSpoilers bool `json:"hideSpoilers"`
 	// AudioLanguage is the default audio language (ISO 639-1), "" = original.
@@ -58,7 +61,7 @@ type adminProfileJSON struct {
 }
 
 func (a *API) adminProfiles(ctx context.Context) ([]adminProfileJSON, error) {
-	rows, err := a.rd.QueryContext(ctx, `SELECT id, name, color, pin_hash IS NOT NULL, household_id, max_age, hide_spoilers,
+	rows, err := a.rd.QueryContext(ctx, `SELECT id, name, color, pin_hash IS NOT NULL, household_id, max_age, kids_only, hide_spoilers,
 		audio_language, subtitle_mode, subtitle_language FROM profiles ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -68,7 +71,7 @@ func (a *API) adminProfiles(ctx context.Context) ([]adminProfileJSON, error) {
 	for rows.Next() {
 		var p adminProfileJSON
 		var maxAge sql.NullInt64
-		if err := rows.Scan(&p.ID, &p.Name, &p.Color, &p.HasPin, &p.HouseholdID, &maxAge, &p.HideSpoilers,
+		if err := rows.Scan(&p.ID, &p.Name, &p.Color, &p.HasPin, &p.HouseholdID, &maxAge, &p.KidsOnly, &p.HideSpoilers,
 			&p.AudioLanguage, &p.SubtitleMode, &p.SubtitleLanguage); err != nil {
 			return nil, err
 		}
@@ -98,6 +101,9 @@ type profileBody struct {
 	// MaxAge is the age limit: absent = unchanged (no limit when creating),
 	// null = no limit. checkProfile parses it into maxAge.
 	MaxAge json.RawMessage `json:"maxAge"`
+	// KidsOnly: absent = unchanged (when creating: on with an age limit of
+	// 6 or 9, see kidsOnlyDefault).
+	KidsOnly *bool `json:"kidsOnly"`
 	// HideSpoilers: absent = unchanged (on when creating).
 	HideSpoilers *bool `json:"hideSpoilers"`
 	// AudioLanguage, SubtitleMode and SubtitleLanguage: absent = unchanged
@@ -109,6 +115,10 @@ type profileBody struct {
 
 	maxAge *int
 }
+
+// kidsOnlyDefault reports whether a new profile with age limit maxAge
+// sees only titles for children: with a limit of 9 or lower.
+func kidsOnlyDefault(maxAge *int) bool { return maxAge != nil && *maxAge <= 9 }
 
 // validLanguage reports whether code is a known 2-letter (ISO 639-1)
 // language code.
@@ -232,12 +242,16 @@ func (a *API) insertProfile(ctx context.Context, householdID int64, b *profileBo
 		color = *b.Color
 	}
 	hide := b.HideSpoilers == nil || *b.HideSpoilers
+	kids := kidsOnlyDefault(b.maxAge)
+	if b.KidsOnly != nil {
+		kids = *b.KidsOnly
+	}
 	if err := a.resolveLanguages(ctx, 0, b); err != nil {
 		return adminProfileJSON{}, err
 	}
-	res, err := a.db.ExecContext(ctx, `INSERT INTO profiles(name, color, household_id, max_age, hide_spoilers,
-		audio_language, subtitle_mode, subtitle_language) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
-		*b.Name, color, householdID, b.maxAge, hide, *b.AudioLanguage, *b.SubtitleMode, *b.SubtitleLanguage)
+	res, err := a.db.ExecContext(ctx, `INSERT INTO profiles(name, color, household_id, max_age, kids_only, hide_spoilers,
+		audio_language, subtitle_mode, subtitle_language) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		*b.Name, color, householdID, b.maxAge, kids, hide, *b.AudioLanguage, *b.SubtitleMode, *b.SubtitleLanguage)
 	if err != nil {
 		return adminProfileJSON{}, err
 	}
@@ -254,7 +268,7 @@ func (a *API) insertProfile(ctx context.Context, householdID int64, b *profileBo
 		}
 	}
 	return adminProfileJSON{ID: id, Name: *b.Name, Color: color,
-		HasPin: b.Pin != "", HouseholdID: householdID, MaxAge: b.maxAge, HideSpoilers: hide,
+		HasPin: b.Pin != "", HouseholdID: householdID, MaxAge: b.maxAge, KidsOnly: kids, HideSpoilers: hide,
 		AudioLanguage: *b.AudioLanguage, SubtitleMode: *b.SubtitleMode, SubtitleLanguage: *b.SubtitleLanguage}, nil
 }
 
@@ -291,7 +305,7 @@ func (a *API) updateProfile(w http.ResponseWriter, r *http.Request) {
 		a.pinError(w, err) // maps ErrUnknownProfile to 404
 		return
 	}
-	if b.HouseholdID != nil || b.MaxAge != nil {
+	if b.HouseholdID != nil || b.MaxAge != nil || b.KidsOnly != nil {
 		a.stopDisallowedPlays(r.Context())
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -309,7 +323,7 @@ func (a *API) deleteProfile(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// changeProfile sets the name, colour, age limit, spoiler setting and
+// changeProfile sets the name, colour, age limit, kids-only, spoiler setting and
 // language settings of profile id where b has them (checked already);
 // auth.ErrUnknownProfile if there is no such profile.
 func (a *API) changeProfile(ctx context.Context, id int64, b *profileBody) error {
@@ -317,9 +331,9 @@ func (a *API) changeProfile(ctx context.Context, id int64, b *profileBody) error
 		return err
 	}
 	res, err := a.db.ExecContext(ctx, `UPDATE profiles SET name = COALESCE(?, name), color = COALESCE(?, color),
-		max_age = CASE WHEN ? THEN ? ELSE max_age END, hide_spoilers = COALESCE(?, hide_spoilers),
+		max_age = CASE WHEN ? THEN ? ELSE max_age END, kids_only = COALESCE(?, kids_only), hide_spoilers = COALESCE(?, hide_spoilers),
 		audio_language = ?, subtitle_mode = ?, subtitle_language = ?
-		WHERE id = ?`, b.Name, b.Color, b.MaxAge != nil, b.maxAge, b.HideSpoilers,
+		WHERE id = ?`, b.Name, b.Color, b.MaxAge != nil, b.maxAge, b.KidsOnly, b.HideSpoilers,
 		*b.AudioLanguage, *b.SubtitleMode, *b.SubtitleLanguage, id)
 	if err != nil {
 		return err

@@ -91,23 +91,26 @@ type Progress struct {
 
 // Item is a movie, series, season or episode as the TV shows it.
 type Item struct {
-	ID           int64     `json:"id"`
-	Kind         string    `json:"kind"`
-	Title        string    `json:"title"`
-	Year         int       `json:"year,omitempty"`
-	Overview     string    `json:"overview,omitempty"`
-	Season       *int      `json:"season,omitempty"`
-	Episode      *int      `json:"episode,omitempty"`
-	ParentID     int64     `json:"parentId,omitempty"`
-	SeriesID     int64     `json:"seriesId,omitempty"`
-	SeriesTitle  string    `json:"seriesTitle,omitempty"`
-	AddedAt      int64     `json:"addedAt"`
-	Images       Images    `json:"images"`
-	Progress     *Progress `json:"progress,omitempty"`
-	Favorite     bool      `json:"favorite"`
-	SeasonCount  int       `json:"seasonCount,omitempty"`
-	EpisodeCount int       `json:"episodeCount,omitempty"`
-	WatchedCount int       `json:"watchedCount,omitempty"`
+	ID          int64     `json:"id"`
+	Kind        string    `json:"kind"`
+	Title       string    `json:"title"`
+	Year        int       `json:"year,omitempty"`
+	Overview    string    `json:"overview,omitempty"`
+	Season      *int      `json:"season,omitempty"`
+	Episode     *int      `json:"episode,omitempty"`
+	ParentID    int64     `json:"parentId,omitempty"`
+	SeriesID    int64     `json:"seriesId,omitempty"`
+	SeriesTitle string    `json:"seriesTitle,omitempty"`
+	AddedAt     int64     `json:"addedAt"`
+	Images      Images    `json:"images"`
+	Progress    *Progress `json:"progress,omitempty"`
+	Favorite    bool      `json:"favorite"`
+	// Genres are the names of a movie's or series' genres (TMDB, in the
+	// metadata language); only on the screensaver's titles.
+	Genres       []string `json:"genres,omitempty"`
+	SeasonCount  int      `json:"seasonCount,omitempty"`
+	EpisodeCount int      `json:"episodeCount,omitempty"`
+	WatchedCount int      `json:"watchedCount,omitempty"`
 }
 
 // AudioTrack is an audio track of the file to be played.
@@ -207,6 +210,10 @@ const goodFile = `fl.problem = '' AND fl.probe_json != ''`
 // profileMaxAge: the age limit of profile @pid (NULL: no limit).
 const profileMaxAge = `(SELECT pa.max_age FROM profiles pa WHERE pa.id = @pid)`
 
+// profileKidsOnly: 1 when profile @pid sees only titles for children
+// (0 also for an unknown profile).
+const profileKidsOnly = `COALESCE((SELECT pk.kids_only FROM profiles pk WHERE pk.id = @pid), 0)`
+
 // libraryOK: item alias x is in a library of profile @pid's household. The
 // unary + keeps SQLite from looking items up through items_library_id
 // (without statistics it prefers that index): a library holds nearly every
@@ -218,14 +225,20 @@ func libraryOK(x string) string {
 		WHERE hl.household_id = (SELECT pl.household_id FROM profiles pl WHERE pl.id = @pid))`
 }
 
+// KidsGenreList are the TMDB genres of titles for children, for SQL:
+// Animation (16), Family (10751) and, for series, Kids (10762).
+const KidsGenreList = `16, 10751, 10762`
+
 // ageOK returns the access condition for item alias x and profile @pid. It
 // holds if the item's library is one of the profile's household's libraries
-// (an episode or season has the library of its series), and if the profile
+// (an episode or season has the library of its series), if the profile
 // has no age limit or the effective rating (manual override, else TMDB) of
-// the item's root is known and at most the limit. The root is the item
-// itself for a movie or series and its series for a season or episode, so a
-// series is visible or hidden as a whole. Every catalogue query and
-// Allowed use it, so both rules apply everywhere.
+// the item's root is known and at most the limit, and if the profile does
+// not see only titles for children or the root is one: set by hand
+// (kids_override), else by one of its genres (KidsGenreList). The root is the
+// item itself for a movie or series and its series for a season or
+// episode, so a series is visible or hidden as a whole. Every catalogue
+// query and Allowed use it, so the rules apply everywhere.
 //
 // Parameters: SQLite numbers @pid at its first appearance and each
 // anonymous ? after the highest number so far, while positional arguments
@@ -238,7 +251,9 @@ func ageOK(x string) string {
 		ELSE ` + x + `.id END`
 	return `(` + libraryOK(x) + `
 		AND (` + profileMaxAge + ` IS NULL OR COALESCE((SELECT COALESCE(r.rating_override, r.rating) FROM items r
-		WHERE r.id = ` + root + `) <= ` + profileMaxAge + `, 0)))`
+		WHERE r.id = ` + root + `) <= ` + profileMaxAge + `, 0))
+		AND (` + profileKidsOnly + ` = 0 OR COALESCE((SELECT k.kids_override FROM items k WHERE k.id = ` + root + `),
+			EXISTS (SELECT 1 FROM item_genres kg WHERE kg.item_id = ` + root + ` AND kg.genre_id IN (` + KidsGenreList + `))) = 1))`
 }
 
 // playableCond: movie or episode i with at least one usable file, allowed

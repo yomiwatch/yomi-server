@@ -24,9 +24,9 @@ const libraries: Library[] = [
   { id: 2, kind: "series", path: "/media/series", itemCount: 1, scanning: false, progress: null, lastScanAt: null, lastScanResult: null },
 ];
 const profiles: Profile[] = [
-  { id: 1, name: "Jesse", color: "amber", hasPin: false, householdId: 1, maxAge: null, hideSpoilers: true, audioLanguage: "", subtitleMode: "off", subtitleLanguage: "" },
-  { id: 2, name: "Daan", color: "blue", hasPin: false, householdId: 1, maxAge: null, hideSpoilers: true, audioLanguage: "", subtitleMode: "off", subtitleLanguage: "" },
-  { id: 5, name: "Lotte", color: "pink", hasPin: false, householdId: 2, maxAge: 12, hideSpoilers: true, audioLanguage: "", subtitleMode: "off", subtitleLanguage: "" },
+  { id: 1, name: "Jesse", color: "amber", hasPin: false, householdId: 1, maxAge: null, kidsOnly: false, hideSpoilers: true, audioLanguage: "", subtitleMode: "off", subtitleLanguage: "" },
+  { id: 2, name: "Daan", color: "blue", hasPin: false, householdId: 1, maxAge: null, kidsOnly: false, hideSpoilers: true, audioLanguage: "", subtitleMode: "off", subtitleLanguage: "" },
+  { id: 5, name: "Lotte", color: "pink", hasPin: false, householdId: 2, maxAge: 12, kidsOnly: false, hideSpoilers: true, audioLanguage: "", subtitleMode: "off", subtitleLanguage: "" },
 ];
 
 const user = (id: number, username: string, over: Partial<User> = {}): User => ({

@@ -1,9 +1,10 @@
 // "Edit title": match a movie or series with
-// TMDB by hand and set its age rating. The TMDB search is pre-filled with
+// TMDB by hand, set its age rating and whether it is for children. The TMDB search is pre-filled with
 // the item's suggested query and year (the title for an item from
 // GET /items/{id}) and runs 400 ms after typing stops, or with Search; the
 // kind is the item's. Picking a result only chooses it: Save sends what
-// changed, POST /items/{id}/assign first, then PUT /items/{id}/rating.
+// changed, POST /items/{id}/assign first, then PUT /items/{id}/rating and
+// PUT /items/{id}/kids.
 // A movie result that another movie of the library already has as its match
 // (inLibrary, from the search with ?item=) asks first: the item becomes a
 // version of that movie and is merged into it; the assign answers with the
@@ -99,6 +100,9 @@ export default function EditTitleDialog(props: EditTitleDialogProps) {
   const [tmdbId, setTmdbId] = createSignal(item.tmdbId);
   const initialRating = item.rating === null ? "" : String(item.rating);
   const [rating, setRating] = createSignal(initialRating);
+  // For children: "" by its genres, "yes" or "no" by hand.
+  const initialKids = item.kidsOverride === true ? "yes" : item.kidsOverride === false ? "no" : "";
+  const [kids, setKids] = createSignal(initialKids);
   // The search is open from the start only for a title without a match (or
   // whose file name was not understood).
   const [searchOpen, setSearchOpen] = createSignal(item.tmdbId === null || item.status === "unrecognized");
@@ -192,6 +196,7 @@ export default function EditTitleDialog(props: EditTitleDialogProps) {
   // when Save is retried after a later part failed.
   const [assigned, setAssigned] = createSignal<number>();
   const [savedRating, setSavedRating] = createSignal(initialRating);
+  const [savedKids, setSavedKids] = createSignal(initialKids);
   // The item's id on the server: the surviving movie's after a merge.
   const [target, setTarget] = createSignal(item.id);
   // The movie the picked match would make the item a version of, while
@@ -200,7 +205,7 @@ export default function EditTitleDialog(props: EditTitleDialogProps) {
   let changed = false;
   // The step of Save that failed last; with a saved match, a failed rating
   // says so in its error.
-  let failedStep: "assign" | "rating" = "assign";
+  let failedStep: "assign" | "rating" | "kids" = "assign";
 
   const save = createAction(async () => {
     try {
@@ -218,6 +223,13 @@ export default function EditTitleDialog(props: EditTitleDialogProps) {
       if (r !== savedRating()) {
         await api<Item>("PUT", `/items/${target()}/rating`, { rating: r === "" ? null : Number(r) });
         setSavedRating(r);
+        changed = true;
+      }
+      const k = kids();
+      failedStep = "kids";
+      if (k !== savedKids()) {
+        await api<Item>("PUT", `/items/${target()}/kids`, { kidsOverride: k === "" ? null : k === "yes" });
+        setSavedKids(k);
         changed = true;
       }
     } finally {
@@ -247,8 +259,13 @@ export default function EditTitleDialog(props: EditTitleDialogProps) {
   // is not input worth keeping).
   const dirty = () => {
     const p = picked();
-    return (p !== undefined && p.tmdbId !== assigned()) || rating() !== savedRating();
+    return (p !== undefined && p.tmdbId !== assigned()) || rating() !== savedRating() || kids() !== savedKids();
   };
+  const kidsOptions = () => [
+    { value: "", label: t(item.kidsByGenre ? "editTitle.kids.autoYes" : "editTitle.kids.autoNo") },
+    { value: "yes", label: t("editTitle.kids.yes") },
+    { value: "no", label: t("editTitle.kids.no") },
+  ];
   const guard = createDiscardGuard(dirty, () => props.onClose());
 
   // The system's ratings, plus the item's own when it has no label of its own.
@@ -420,6 +437,7 @@ export default function EditTitleDialog(props: EditTitleDialogProps) {
         onChange={setRating}
         hint={[sourceText(), t("editTitle.ratingHint")].filter(Boolean).join(". ")}
       />
+      <Select label={t("editTitle.kids")} options={kidsOptions()} value={kids()} onChange={setKids} hint={t("editTitle.kidsHint")} />
 
       <TmdbErrorText
         error={save.error()}

@@ -312,8 +312,16 @@ type Details struct {
 	// OriginalLanguage is the language the movie or series was made in,
 	// ISO 639-1 ("" = unknown).
 	OriginalLanguage string
+	// Genres are the genres in TMDB's order, named in the metadata language.
+	Genres []Genre
 	// Collection is the collection a movie belongs to (nil: none).
 	Collection *CollectionRef
+}
+
+// Genre is a TMDB genre: its id (the same in every language) and name.
+type Genre struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
 }
 
 // CollectionRef is a movie's belongs_to_collection: the collection's id,
@@ -335,6 +343,7 @@ type detailsResponse struct {
 	PosterPath          string         `json:"poster_path"`
 	BackdropPath        string         `json:"backdrop_path"`
 	OriginalLanguage    string         `json:"original_language"`
+	Genres              []Genre        `json:"genres"`
 	BelongsToCollection *CollectionRef `json:"belongs_to_collection"`
 }
 
@@ -348,7 +357,7 @@ func (c *Client) details(ctx context.Context, path string) (Details, error) {
 		ID: r.ID, Title: first(r.Title, r.Name), Overview: r.Overview,
 		Year:       yearOf(first(r.ReleaseDate, r.FirstAirDate)),
 		PosterPath: r.PosterPath, BackdropPath: r.BackdropPath,
-		OriginalLanguage: originalLanguage(r.OriginalLanguage),
+		OriginalLanguage: originalLanguage(r.OriginalLanguage), Genres: r.Genres,
 	}
 	if r.BelongsToCollection != nil && r.BelongsToCollection.ID != 0 {
 		d.Collection = r.BelongsToCollection

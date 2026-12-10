@@ -240,6 +240,8 @@ const (
 	CodeInvalidRating = "invalid_rating"
 	// CodeNotRateable (400): only movies and series have a rating (seasons and episodes inherit it).
 	CodeNotRateable = "not_rateable"
+	// CodeInvalidKidsOverride (400): kidsOverride is not true, false or null.
+	CodeInvalidKidsOverride = "invalid_kids_override"
 
 	// --- admin API: profiles ---
 

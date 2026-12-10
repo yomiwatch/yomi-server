@@ -77,6 +77,18 @@ func (e *menv) item(id int64) row {
 	return r
 }
 
+// genres are the genres of item id: "id name,id name" in order.
+func (e *menv) genres(id int64) string {
+	e.t.Helper()
+	var s sql.NullString
+	if err := e.db.QueryRow(`SELECT group_concat(g.id || ' ' || g.name, ',') FROM
+		(SELECT ig.genre_id, ig.position FROM item_genres ig WHERE ig.item_id = ? ORDER BY ig.position) x
+		JOIN genres g ON g.id = x.genre_id`, id).Scan(&s); err != nil {
+		e.t.Fatal(err)
+	}
+	return s.String
+}
+
 func (e *menv) originalLanguage(id int64) string {
 	e.t.Helper()
 	var l string
@@ -114,7 +126,8 @@ func (e *menv) setInception() {
 		{"id": 27205, "title": "Inception", "release_date": "2010-07-15", "popularity": 80},
 	}})
 	e.fake.set("/movie/27205", "nl-NL", map[string]any{"id": 27205, "title": "Inception", "overview": "NL: a thief steals secrets.",
-		"release_date": "2010-07-15", "poster_path": "/poster.jpg", "backdrop_path": "/backdrop.jpg", "original_language": "en"})
+		"release_date": "2010-07-15", "poster_path": "/poster.jpg", "backdrop_path": "/backdrop.jpg", "original_language": "en",
+		"genres": []map[string]any{{"id": 28, "name": "Actie"}, {"id": 878, "name": "Sciencefiction"}}})
 	e.fake.set("/movie/27205/images", "", map[string]any{"logos": []map[string]any{
 		{"file_path": "/logo-en.png", "iso_639_1": "en", "vote_average": 5},
 		{"file_path": "/logo-nl.png", "iso_639_1": "nl", "vote_average": 3},
@@ -154,6 +167,9 @@ func TestMovieMatchedAndEnriched(t *testing.T) {
 	e.image(it.logo, "/original/logo-nl.png")
 	if got := e.originalLanguage(id); got != "en" {
 		t.Fatalf("original language %q, want en", got)
+	}
+	if got := e.genres(id); got != "28 Actie,878 Sciencefiction" {
+		t.Fatalf("genres %q", got)
 	}
 	if q := e.fake.last("/search/movie").URL.Query(); q.Get("query") != "Inception" || q.Get("year") != "2010" {
 		t.Fatalf("search %v", q)

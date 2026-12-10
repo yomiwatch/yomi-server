@@ -1,6 +1,8 @@
 // "Add profile" / "Edit profile": name, household (only with several), age
 // limit (with the rating country's labels once loaded, see ratings.ts),
-// colour, "hide spoilers" (on by default; sent only when it is off or changed) and PIN.
+// "only titles for children" (when adding it follows the age limit, on at 9
+// or lower, until it is switched by hand), colour, "hide spoilers" (on by
+// default; sent only when it is off or changed) and PIN.
 // Adding: with the PIN switch on, the PIN is typed here and sent along in
 // POST /profiles {…, pin}.
 // Editing: Save sends PUT /profiles/{id} with only the changed fields
@@ -126,6 +128,7 @@ export interface ProfileDialogProps {
 }
 
 type Draft = { name: string; householdId: number; maxAge: MaxAge | null; color: ColorKey;
+  kidsOnly: boolean;
   hideSpoilers: boolean;
   audioLanguage: string;
   subtitleMode: SubtitleMode;
@@ -135,7 +138,7 @@ type Draft = { name: string; householdId: number; maxAge: MaxAge | null; color: 
 export default function ProfileDialog(props: ProfileDialogProps) {
   const existing = props.existing;
   const start: Draft = existing
-    ? { name: existing.name, householdId: existing.householdId, maxAge: existing.maxAge, color: existing.color, hideSpoilers: existing.hideSpoilers,
+    ? { name: existing.name, householdId: existing.householdId, maxAge: existing.maxAge, color: existing.color, kidsOnly: existing.kidsOnly, hideSpoilers: existing.hideSpoilers,
         audioLanguage: existing.audioLanguage,
         subtitleMode: existing.subtitleMode,
         subtitleLanguage: existing.subtitleLanguage,
@@ -145,6 +148,7 @@ export default function ProfileDialog(props: ProfileDialogProps) {
         householdId: props.households[0]?.id ?? 0,
         maxAge: null,
         color: firstFreeColor(props.profiles.map((p) => p.color)),
+        kidsOnly: false,
         hideSpoilers: true,
         audioLanguage: "",
         subtitleMode: "off",
@@ -156,6 +160,17 @@ export default function ProfileDialog(props: ProfileDialogProps) {
   const [maxAge, setMaxAge] = createSignal<MaxAge | null>(start.maxAge);
   const [color, setColor] = createSignal<ColorKey>(start.color);
   const [hideSpoilers, setHideSpoilers] = createSignal(start.hideSpoilers);
+  const [kidsOnly, setKidsOnly] = createSignal(start.kidsOnly);
+  // Adding: the switch follows the age limit until it is switched by hand.
+  let kidsTouched = false;
+  const chooseMaxAge = (age: MaxAge | null) => {
+    setMaxAge(age);
+    if (!existing && !kidsTouched) setKidsOnly(age !== null && age <= 9);
+  };
+  const chooseKidsOnly = (on: boolean) => {
+    kidsTouched = true;
+    setKidsOnly(on);
+  };
   const [audioLanguage, setAudioLanguage] = createSignal(start.audioLanguage);
   const [subtitleMode, setSubtitleMode] = createSignal<SubtitleMode>(start.subtitleMode);
   const [subtitleLanguage, setSubtitleLanguage] = createSignal(start.subtitleLanguage);
@@ -179,6 +194,8 @@ export default function ProfileDialog(props: ProfileDialogProps) {
   const pinHintId = createUniqueId();
   const spoilersLabelId = createUniqueId();
   const spoilersHintId = createUniqueId();
+  const kidsLabelId = createUniqueId();
+  const kidsHintId = createUniqueId();
 
   const chooseHousehold = () => props.households.length > 1;
 
@@ -222,6 +239,9 @@ export default function ProfileDialog(props: ProfileDialogProps) {
       b.color = color();
       if (chooseHousehold()) b.householdId = householdId();
       if (maxAge() !== null) b.maxAge = maxAge();
+      // The server's default: on with an age limit of 9 or lower.
+      const age = maxAge();
+      if (kidsOnly() !== (age !== null && age <= 9)) b.kidsOnly = kidsOnly();
       if (!hideSpoilers()) b.hideSpoilers = false;
       if (audioLanguage() !== "") b.audioLanguage = audioLanguage();
       if (subtitleMode() !== "off") {
@@ -235,6 +255,7 @@ export default function ProfileDialog(props: ProfileDialogProps) {
     if (color() !== existing.color) b.color = color();
     if (householdId() !== existing.householdId) b.householdId = householdId();
     if (maxAge() !== existing.maxAge) b.maxAge = maxAge();
+    if (kidsOnly() !== existing.kidsOnly) b.kidsOnly = kidsOnly();
     if (hideSpoilers() !== existing.hideSpoilers) b.hideSpoilers = hideSpoilers();
     if (audioLanguage() !== existing.audioLanguage) b.audioLanguage = audioLanguage();
     if (subtitleMode() !== existing.subtitleMode || subtitleLanguage() !== existing.subtitleLanguage) {
@@ -251,6 +272,7 @@ export default function ProfileDialog(props: ProfileDialogProps) {
       name().trim() !== "" ||
       householdId() !== start.householdId ||
       maxAge() !== start.maxAge ||
+      kidsOnly() !== start.kidsOnly ||
       color() !== start.color ||
       hideSpoilers() !== start.hideSpoilers ||
       audioLanguage() !== start.audioLanguage ||
@@ -371,9 +393,20 @@ export default function ProfileDialog(props: ProfileDialogProps) {
             label={t("profileDialog.maxAge")}
             options={ageOptions()}
             value={maxAge() === null ? "" : String(maxAge())}
-            onChange={(v) => setMaxAge(v === "" ? null : Number(v))}
+            onChange={(v) => chooseMaxAge(v === "" ? null : (Number(v) as MaxAge))}
             hint={ageHint()}
           />
+          <div class="switch-row">
+            <div class="switch-row-text">
+              <span class="text-strong switch-row-title" id={kidsLabelId}>
+                {t("profileDialog.kidsOnly")}
+              </span>
+              <span class="field-hint" id={kidsHintId}>
+                {t("profileDialog.kidsOnlyHint")}
+              </span>
+            </div>
+            <Switch checked={kidsOnly()} onChange={chooseKidsOnly} labelledBy={kidsLabelId} describedBy={kidsHintId} />
+          </div>
           <div class="field">
             <span class="field-label" id={colorLabelId}>
               {t("profileDialog.color")}

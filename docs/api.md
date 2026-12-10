@@ -110,6 +110,7 @@ Base path `/api/v1`. **Auth:** `–` none · `device` device token, user cookie 
 | `GET /items/{id}` | session | movie, series, season or episode ([below](#items)) |
 | `GET /search?q=` | session | `{items}`, matched by title |
 | `GET /collections/{id}` | session | `{id, name, overview, images: {poster, backdrop}, items}`: a TMDB collection with the movies the profile may see, by year (unknown last) then title. `404 item_not_found` when it sees none |
+| `GET /screensaver` | session | `{items}`: up to 20 movies and series with a backdrop for the screensaver, a new random mix per call (mostly titles the profile has not started, new ones more often, now and then a started one). Each item also has `genres`: the names of its TMDB genres in the metadata language, left out when it has none |
 | `GET /favorites`, `PUT`/`DELETE /favorites/{id}` | session | favourites (movies and series only) |
 | `PUT /items/{id}/track-choice` `{audioLanguage, subtitleLanguage}`, `DELETE /items/{id}/track-choice` | session | `204`: stores or removes the profile's track choice for the item's title ([Items](#items)) |
 | `PUT /progress/{itemId}` `{positionS, durationS, sessionId?}` | session | saves progress; counts as watched from 90 %. With `sessionId` it also works as a keepalive |
@@ -200,6 +201,10 @@ matched before this feature get theirs once, in the background after the upgrade
 - **Age limit:** for a profile with `maxAge`, titles without a rating or above the limit are left
   out of every list. `GET /items/{id}` then answers `404 item_not_found` and `POST /play` answers
   `403 age_restricted`.
+- **Titles for children:** a profile that sees only titles for children (`kidsOnly`, set in the
+  admin and on the web) gets the same treatment for every title that is not for children: one set
+  as not for children by hand, or, when not set by hand, one without a TMDB genre for children
+  (Animation, Family, Kids). A series counts as a whole, with its seasons and episodes.
 
 ### Playback
 
@@ -338,8 +343,8 @@ id from another household gets a `404`.
 | `PUT /web/devices/{id}` `{lockedProfileId}` | manager +pw | `204`: locks the TV to a profile (`null` unlocks) | `device_not_found`, `profile_not_found` |
 | `POST /web/devices/claim` `{code}` | cookie | `{source: "local"\|"connect"}`: pairs a TV into the user's household | `pairing_code_unknown`, `pairing_code_expired`, `pairing_code_used`, `connect_not_registered`, `connect_no_address`, `connect_unreachable`, `rate_limited` |
 | `GET /web/household` | manager | `{household, ages, ratingSystem, profiles, users, invitations}` | |
-| `POST /web/household/profiles` `{name, color?, pin?, maxAge?, hideSpoilers?, audioLanguage?, subtitleMode?, subtitleLanguage?}` | manager +pw | `201` the profile | `profile_name_required`, `invalid_profile_name`, `invalid_color`, `invalid_max_age`, `invalid_audio_language`, `invalid_subtitle_mode`, `invalid_subtitle_language`, `invalid_pin` |
-| `PUT /web/household/profiles/{id}` `{name?, color?, maxAge?, hideSpoilers?, audioLanguage?, subtitleMode?, subtitleLanguage?}` | manager +pw | `204` | `profile_not_found`, `invalid_profile_name`, `invalid_color`, `invalid_max_age`, `invalid_audio_language`, `invalid_subtitle_mode`, `invalid_subtitle_language` |
+| `POST /web/household/profiles` `{name, color?, pin?, maxAge?, kidsOnly?, hideSpoilers?, audioLanguage?, subtitleMode?, subtitleLanguage?}` | manager +pw | `201` the profile | `profile_name_required`, `invalid_profile_name`, `invalid_color`, `invalid_max_age`, `invalid_audio_language`, `invalid_subtitle_mode`, `invalid_subtitle_language`, `invalid_pin` |
+| `PUT /web/household/profiles/{id}` `{name?, color?, maxAge?, kidsOnly?, hideSpoilers?, audioLanguage?, subtitleMode?, subtitleLanguage?}` | manager +pw | `204` | `profile_not_found`, `invalid_profile_name`, `invalid_color`, `invalid_max_age`, `invalid_audio_language`, `invalid_subtitle_mode`, `invalid_subtitle_language` |
 | `DELETE /web/household/profiles/{id}` | manager +pw | `204`; also removes the users tied to it and the TVs locked to it | `profile_not_found` |
 | `GET /web/household/profiles/{id}/dependents` | manager | `{users, devices}` that a delete would remove too | `profile_not_found` |
 | `PUT`/`DELETE /web/household/profiles/{id}/pin` `{pin}` | manager +pw | `204`: sets (4 digits) or clears the PIN | `profile_not_found`, `invalid_pin` |
@@ -436,9 +441,9 @@ Base path `/admin/api/v1`.
 | `POST /households` | `{name, libraryIds?}` | `201`; without `libraryIds` it sees every library | `invalid_household_name`, `library_not_found` |
 | `PUT /households/{id}` | `{name, libraryIds?}` | the household | `household_not_found`, `invalid_household_name`, `library_not_found` |
 | `DELETE /households/{id}` | | `204`; only for a household without profiles or TVs. Its users and invitations go with it | `household_not_found`, `household_not_empty`, `last_household`, `last_admin` |
-| `GET /profiles` | | `[{id, name, color, hasPin, householdId, maxAge, hideSpoilers, audioLanguage, subtitleMode, subtitleLanguage}]` | |
-| `POST /profiles` | `{name, color?, householdId?, maxAge?, hideSpoilers?, audioLanguage?, subtitleMode?, subtitleLanguage?, pin?}` | `201` the profile | `profile_name_required`, `invalid_profile_name`, `invalid_color`, `invalid_max_age`, `invalid_audio_language`, `invalid_subtitle_mode`, `invalid_subtitle_language`, `invalid_pin`, `household_required`, `household_not_found` |
-| `PUT /profiles/{id}` | `{name?, color?, householdId?, maxAge?, hideSpoilers?, audioLanguage?, subtitleMode?, subtitleLanguage?}` | `204` | `profile_not_found`, `invalid_profile_name`, `invalid_color`, `invalid_max_age`, `invalid_audio_language`, `invalid_subtitle_mode`, `invalid_subtitle_language`, `household_not_found`, `profile_has_dependents` |
+| `GET /profiles` | | `[{id, name, color, hasPin, householdId, maxAge, kidsOnly, hideSpoilers, audioLanguage, subtitleMode, subtitleLanguage}]` | |
+| `POST /profiles` | `{name, color?, householdId?, maxAge?, kidsOnly?, hideSpoilers?, audioLanguage?, subtitleMode?, subtitleLanguage?, pin?}` | `201` the profile | `profile_name_required`, `invalid_profile_name`, `invalid_color`, `invalid_max_age`, `invalid_audio_language`, `invalid_subtitle_mode`, `invalid_subtitle_language`, `invalid_pin`, `household_required`, `household_not_found` |
+| `PUT /profiles/{id}` | `{name?, color?, householdId?, maxAge?, kidsOnly?, hideSpoilers?, audioLanguage?, subtitleMode?, subtitleLanguage?}` | `204` | `profile_not_found`, `invalid_profile_name`, `invalid_color`, `invalid_max_age`, `invalid_audio_language`, `invalid_subtitle_mode`, `invalid_subtitle_language`, `household_not_found`, `profile_has_dependents` |
 | `DELETE /profiles/{id}` | | `204`; the users tied to it and the TVs locked to it go with it | `profile_not_found` |
 | `GET /profiles/{id}/dependents` | | `{users, devices}` that a delete would remove too | `profile_not_found` |
 | `PUT`/`DELETE /profiles/{id}/pin` | `{pin}` | `204` | `profile_not_found`, `invalid_pin` |
@@ -454,6 +459,9 @@ Base path `/admin/api/v1`.
 - **Colours:** `amber` (the default), `green`, `blue`, `purple`, `pink`, `coral`, `lime`, `sand`.
 - **Age limits:** `maxAge` is an age from [Age ratings](https://yomi.watch/docs/configuration#age-ratings)
   other than 0 and 18, or `null`. A PIN is 4 digits.
+- **Titles for children:** `kidsOnly` (bool): the profile sees only titles for children (see
+  [Items](#items)), within `maxAge`. When creating, it defaults to `true` with a `maxAge` of 9 or
+  lower, else `false`; changing `maxAge` later leaves it as it is.
 - **Effects on running sessions:** moving a TV or profile to another household, changing a lock, or
   changing which libraries a household sees ends the sessions and playback that are no longer
   allowed.
@@ -472,7 +480,7 @@ Base path `/admin/api/v1`.
 | `POST /libraries/{id}/scan` | | `202 {status: "started"}`: scan, then TMDB matching | `library_not_found`, `library_scanning`, `scan_unavailable` |
 | `POST /libraries/{id}/scan/stop` | | `204` | `library_not_found`, `scan_not_running` |
 | `GET /folders?path=&q=` | | `{path, parent, folders: [{name, path, hasSubfolders, inUse}], videoFiles, subfolders, truncated}` | `path_outside_media`, `path_not_folder`, `folder_not_found`, `folder_not_readable` |
-| `GET /unmatched` | | `[{id, kind, title, year, libraryId, path, tmdbId, rating, ratingSource, status, suggestedQuery, suggestedYear}]` | |
+| `GET /unmatched` | | `[{id, kind, title, year, libraryId, path, tmdbId, rating, ratingSource, kidsOverride, kidsByGenre, status, suggestedQuery, suggestedYear}]`: `kidsOverride` is whether the title is for children by hand (`null`: by its genres), `kidsByGenre` whether it has a TMDB genre for children (Animation, Family, Kids) | |
 | `POST /items/{id}/scan` | | `{added, updated, removed, problems, gone}`: scans only this movie's or series' folders ([title scan](#title-scan)); `gone` = no files left, the title was removed | `item_not_found`, `library_scanning`, `scan_busy`, `scan_unavailable`, `title_scan_failed` |
 | `PUT /episodes/{id}/number` | `{season, episode}` | `{seriesId, episodeId}`: sets the episode's number by hand ([episode numbers](#episode-numbers)); the series and episode that now hold its files | `invalid_episode_number`, `item_not_found`, `library_scanning`, `scan_busy`, `scan_unavailable` |
 | `DELETE /episodes/{id}/number` | | `{seriesId, episodeId}`: clears it, the files are placed by their names again | `item_not_found`, `library_scanning`, `scan_busy`, `scan_unavailable` |
@@ -482,6 +490,7 @@ Base path `/admin/api/v1`.
 | `GET /items?kind=movie\|series&q=&sort=recent\|title\|year&library=&filter=all\|unrecognized\|unrated\|nosubs&offset=&limit=` | | `{items, total, counts}`: the media browser list ([below](#media-browser)) | `invalid_query`, `invalid_paging` |
 | `GET /items/{id}` | | one movie or series, with text, artwork and files or seasons ([below](#media-browser)) | `item_not_found` |
 | `PUT /items/{id}/rating` | `{rating}` (`null` clears it) | the item | `item_not_found`, `not_rateable`, `invalid_rating` |
+| `PUT /items/{id}/kids` | `{kidsOverride}`: `true` shows the movie or series to profiles that see only titles for children, `false` hides it from them, `null` lets its genres decide again | the item | `item_not_found`, `not_rateable`, `invalid_kids_override` |
 | `POST /items/{id}/subtitles/search` | | `202`: queues the played files of a movie, episode, season or series for a subtitle search (the back-off does not apply; the limits do) | `item_not_found`, `subtitles_off` |
 | `POST /items/{id}/subtitles/sync` | | `202`: queues a movie or episode for checking its subtitles again right away: every subtitle file next to the played file in a known language (any language, also one checked before; a corrected copy is replaced) and its downloads that are not checked yet; nothing is downloaded, so no provider needs to be active | `item_not_found`, `not_playable` (a series or season), `subtitles_off` (the server runs without the subtitle worker) |
 | `GET /subtitles/providers` | | `[{id, name, enabled, available, configured, quota, remaining, fields: [{name, secret, optional, max, value?, set}]}]`, in the order the providers are tried. `available`: the provider can work in this build; `configured`: every field that is not `optional` has a value; `quota`: the provider limits downloads per day; `remaining`: the last known quota, `null` while unknown (also once the provider's reset has passed) or without a quota. A field's `value` is only sent for a non-secret field; `set` says whether it has a value | |
@@ -560,7 +569,7 @@ Base path `/admin/api/v1`.
     rejected or out of sync; a file whose tracks the server has not read yet (just after an
     upgrade) is not counted.
   - Each item has the fields of the other item routes (`id`, `kind`, `title`, `year`, `libraryId`,
-    `path`, `tmdbId`, `rating`, `ratingSource`, `status`) plus `poster` (image URL, `""` for
+    `path`, `tmdbId`, `rating`, `ratingSource`, `kidsOverride`, `kidsByGenre`, `status`) plus `poster` (image URL, `""` for
     none), `addedAt` (for a series, when its newest episode was added), `episodeCount` (episodes
     of a series, specials (season 0) left out, `0` for a movie), `seasonCount` (seasons with
     episodes of a series, specials left out, `0` for a movie), `durationS` (runtime of the played file, `0` for a series or a movie without a usable
@@ -871,7 +880,8 @@ that this table matches that file.
 | `not_found` | 404 | unknown route, or a malformed id in the path |
 | `not_household_manager` | 403 | the user may not manage the household |
 | `not_playable` | 400 | progress for, or syncing the subtitles of, something that is not a movie or episode |
-| `not_rateable` | 400 | only movies and series have a rating |
+| `not_rateable` | 400 | only movies and series have a rating, or are set as for children |
+| `invalid_kids_override` | 400 | `kidsOverride` must be `true`, `false` or `null` |
 | `origin_mismatch` | 403 | the `Origin` header is not the request's own origin ([request checks](#request-checks)) |
 | `pairing_code_expired` | 404 | the code has expired at Yomi Connect |
 | `pairing_code_unknown` | 404 | the code is not known here or at Yomi Connect |

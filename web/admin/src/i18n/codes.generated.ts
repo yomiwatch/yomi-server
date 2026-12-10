@@ -103,6 +103,7 @@ export const apiCodes: string[] = [
   "tmdb_failed",
   "invalid_rating",
   "not_rateable",
+  "invalid_kids_override",
   "profile_has_dependents",
   "invalid_device_name",
   "device_locked_to_profile",

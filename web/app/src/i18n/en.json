@@ -354,6 +354,8 @@
   "hh.invite.oneHint": "Sees only this profile, also on a TV",
   "hh.invite.newHousehold": "A new household can only be made by the server's administrator.",
   "hh.invite.make": "Create link",
+  "hh.kidsOnly": "Only titles for children",
+  "hh.kidsOnlyHint": "Only movies and series for children: with the genre Animation, Family or Kids, or set as for children by the administrator. The age limit applies too.",
   "hh.hideSpoilers": "Hide spoilers",
   "hh.hideSpoilersHint": "Episodes you have not watched show no image or description",
   "hh.audioLanguage": "Audio language",

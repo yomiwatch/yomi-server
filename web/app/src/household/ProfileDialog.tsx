@@ -1,5 +1,7 @@
-// Add or edit a profile: name, colour, age limit, hide spoilers, default audio and subtitles, and
-// PIN; an existing profile can also be deleted, after a question that lists what goes with it.
+// Add or edit a profile: name, colour, age limit, only titles for children (when adding it follows
+// the age limit, on at 9 or lower, until it is switched by hand), hide spoilers, default audio and
+// subtitles, and PIN; an existing profile can also be deleted, after a question that lists what
+// goes with it.
 import { createResource, createSignal, createUniqueId, For, Show, type JSX } from "solid-js";
 import type { ManagedProfile, RatingSystem, SubtitleMode } from "../api/types";
 import { lang, t } from "../i18n";
@@ -58,6 +60,15 @@ export function ProfileDialog(props: ProfileDialogProps): JSX.Element {
   const [maxAge, setMaxAge] = createSignal(profile?.maxAge ?? null);
   const [hideSpoilers, setHideSpoilers] = createSignal(profile?.hideSpoilers ?? true);
   const spoilerHint = createUniqueId();
+  const [kidsOnly, setKidsOnly] = createSignal(profile?.kidsOnly ?? false);
+  const kidsHint = createUniqueId();
+  // Adding: the switch follows the age limit until it is switched by hand.
+  let kidsTouched = false;
+  const kidsDefault = (age: number | null) => age !== null && age <= 9;
+  const chooseMaxAge = (age: number | null) => {
+    setMaxAge(age);
+    if (!profile && !kidsTouched) setKidsOnly(kidsDefault(age));
+  };
   const [audioLanguage, setAudioLanguage] = createSignal(profile?.audioLanguage ?? "");
   const [subtitleMode, setSubtitleMode] = createSignal<SubtitleMode>(profile?.subtitleMode ?? "off");
   // Kept while subtitles are off, so turning them on again offers the last language; sent as "" then.
@@ -99,6 +110,7 @@ export function ProfileDialog(props: ProfileDialogProps): JSX.Element {
           name: name().trim(),
           color: color(),
           maxAge: maxAge(),
+          kidsOnly: kidsOnly(),
           hideSpoilers: hideSpoilers(),
           ...languages(),
         });
@@ -112,6 +124,7 @@ export function ProfileDialog(props: ProfileDialogProps): JSX.Element {
           ...languages(),
           ...(pin() !== "" ? { pin: pin() } : {}),
           ...(maxAge() !== null ? { maxAge: maxAge() } : {}),
+          ...(kidsOnly() !== kidsDefault(maxAge()) ? { kidsOnly: kidsOnly() } : {}),
         });
       }
     } catch (err) {
@@ -157,7 +170,7 @@ export function ProfileDialog(props: ProfileDialogProps): JSX.Element {
               id="hh-age"
               class="input"
               aria-describedby="hh-age-hint"
-              onChange={(e) => setMaxAge(e.currentTarget.value === "" ? null : Number(e.currentTarget.value))}
+              onChange={(e) => chooseMaxAge(e.currentTarget.value === "" ? null : Number(e.currentTarget.value))}
             >
               <option value="" selected={maxAge() === null}>
                 {t("hh.noAgeLimit")}
@@ -172,6 +185,24 @@ export function ProfileDialog(props: ProfileDialogProps): JSX.Element {
             </select>
             <span id="hh-age-hint" class="hh-hint">
               {t("hh.ageHint", { system: props.ratingSystem.name, country: countryName(props.ratingSystem.country) })}
+            </span>
+          </div>
+          <div class="hh-switch">
+            <label class="check">
+              <input
+                type="checkbox"
+                role="switch"
+                checked={kidsOnly()}
+                aria-describedby={kidsHint}
+                onChange={(e) => {
+                  kidsTouched = true;
+                  setKidsOnly(e.currentTarget.checked);
+                }}
+              />
+              {t("hh.kidsOnly")}
+            </label>
+            <span id={kidsHint} class="hh-hint">
+              {t("hh.kidsOnlyHint")}
             </span>
           </div>
           <div class="hh-switch">

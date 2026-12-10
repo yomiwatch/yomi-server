@@ -7,7 +7,9 @@ under [Unreleased]; a release moves them under its version (`docs/releasing.md`)
 
 ### New Features
 
-- **Screensaver for the TV app.** The server now picks the titles for the TV app's screensaver: mostly titles the profile has not started, new ones more often, now and then a known one.
+- **Screensaver for the TV app.** The server now picks the titles for the TV app's screensaver: mostly titles the profile has not started, new ones more often, now and then a known one, each with its genres (from TMDB) for the TV to show.
+
+- **Only titles for children.** A profile can now be set to see only movies and series for children: titles with the genre Animation, Family or Kids at TMDB, within its age limit; switch it under Admin → Profiles (or Household on the web), and set a single title as for children or not under Edit title → For children. **Upgrading:** profiles with an age limit of 9 or lower get it switched on, and Yomi fetches the details of your movies and series from TMDB once more to learn their genres; until that is done, such profiles see fewer titles.
 
 - **Sync subtitles for a movie or episode.** On a movie's page (⋯ menu) and in an episode's menu, Sync subtitles checks the subtitle files next to the video again right away and corrects them where needed, in every language and also ones that were checked before; afterwards a line says what it found per language. It downloads nothing, so it also works without a subtitle source switched on.
 

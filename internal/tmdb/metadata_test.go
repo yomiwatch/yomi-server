@@ -37,7 +37,8 @@ func newMetaEnv(t *testing.T) *metaEnv {
 	e.db.Exec(`UPDATE items SET rating = 12, rating_override = 6 WHERE id = ?`, e.movie)
 
 	e.fake.set("/movie/27205", "de-DE", map[string]any{"id": 27205, "title": "Inception DE", "overview": "",
-		"release_date": "2010-07-15", "poster_path": "/poster-de.jpg", "backdrop_path": "/backdrop-de.jpg", "original_language": "en"})
+		"release_date": "2010-07-15", "poster_path": "/poster-de.jpg", "backdrop_path": "/backdrop-de.jpg", "original_language": "en",
+		"genres": []map[string]any{{"id": 878, "name": "Science Fiction"}, {"id": 53, "name": ""}}})
 	e.fake.set("/movie/27205", "en-US", map[string]any{"id": 27205, "title": "Inception", "overview": "EN: a thief."})
 	e.fake.set("/movie/27205/images", "", map[string]any{"logos": []map[string]any{
 		{"file_path": "/logo-en.png", "iso_639_1": "en", "vote_average": 5},
@@ -112,6 +113,9 @@ func TestRefetchMetadata(t *testing.T) {
 	// The original language, also of titles matched before it was stored.
 	if mo, so := e.originalLanguage(e.movie), e.originalLanguage(e.series); mo != "en" || so != "en" {
 		t.Fatalf("original languages %q %q, want en", mo, so)
+	}
+	if g := e.genres(e.movie); g != "878 Science Fiction,53 " {
+		t.Fatalf("movie genres %q", g)
 	}
 	if so := e.originalLanguage(e.season); so != "" {
 		t.Fatalf("season original language %q, want none", so)

@@ -105,6 +105,10 @@ export interface Item {
   tmdbId: number | null;
   rating: Rating | null;
   ratingSource: "manual" | "tmdb" | null;
+  /** For children by hand (shown to profiles that see only titles for children); null: by its genres. */
+  kidsOverride?: boolean | null;
+  /** It has a TMDB genre for children (Animation, Family, Kids). */
+  kidsByGenre?: boolean;
   /** "ok", "unrecognized" or "problem". */
   status: string;
 }
@@ -171,6 +175,8 @@ export interface Profile {
   householdId: number;
   /** null: no limit. */
   maxAge: MaxAge | null;
+  /** Sees only titles for children (a genre for children, or set by hand), within maxAge. */
+  kidsOnly: boolean;
   /** Episodes not watched yet show no image or description. */
   hideSpoilers: boolean;
   /** ISO 639-1 code; "" = the original audio. */

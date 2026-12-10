@@ -70,6 +70,7 @@ func (a *API) adminHandler() http.Handler {
 	mux.Handle("GET "+p+"/items", auth(a.listAdminItems))
 	mux.Handle("GET "+p+"/items/{id}", auth(a.getAdminItem))
 	mux.Handle("PUT "+p+"/items/{id}/rating", auth(a.setItemRating))
+	mux.Handle("PUT "+p+"/items/{id}/kids", auth(a.setItemKids))
 	// Open: static data the setup page offers before anyone is signed in.
 	mux.Handle("GET "+p+"/rating-systems", open(a.listRatingSystems))
 

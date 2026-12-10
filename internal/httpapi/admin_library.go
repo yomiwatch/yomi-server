@@ -700,7 +700,13 @@ type adminItemJSON struct {
 	TMDBID       *int64  `json:"tmdbId"`
 	Rating       *int    `json:"rating"`       // effective age: the manual rating, else TMDB's
 	RatingSource *string `json:"ratingSource"` // "manual", "tmdb" or null
-	Status       string  `json:"status"`
+	// KidsOverride: whether a movie or series is for children by hand
+	// (shown to profiles that see only titles for children); null: by its
+	// genres, see KidsByGenre.
+	KidsOverride *bool `json:"kidsOverride"`
+	// KidsByGenre: it has a genre for children (Animation, Family, Kids).
+	KidsByGenre bool   `json:"kidsByGenre"`
+	Status      string `json:"status"`
 
 	year          int    // 0 when unknown; for suggestions
 	libPath, file string // for suggestions; not shown
@@ -709,7 +715,9 @@ type adminItemJSON struct {
 // adminItemColumns are the columns scanAdminItem reads; adminItemFrom is
 // the FROM clause they need (items i joined with its library l).
 const adminItemColumns = `SELECT i.id, i.kind, i.title, COALESCE(i.year, 0), i.library_id, i.tmdb_id,
-	i.rating, i.rating_override, i.status, l.path,
+	i.rating, i.rating_override, i.kids_override,
+	EXISTS (SELECT 1 FROM item_genres kg WHERE kg.item_id = i.id AND kg.genre_id IN (` + catalog.KidsGenreList + `)),
+	i.status, l.path,
 	COALESCE(CASE i.kind
 		WHEN 'movie' THEN (SELECT f.path FROM files f WHERE f.item_id = i.id ORDER BY f.id LIMIT 1)
 		WHEN 'series' THEN (SELECT f.path FROM files f JOIN items ep ON ep.id = f.item_id
@@ -728,9 +736,10 @@ const adminItemSelect = adminItemColumns + adminItemFrom
 func scanAdminItem(rows interface{ Scan(...any) error }, extra ...any) (adminItemJSON, error) {
 	var it adminItemJSON
 	var tmdbID, rating, override sql.NullInt64
+	var kids sql.NullBool
 	var libPath, file string
 	dest := append([]any{&it.ID, &it.Kind, &it.Title, &it.year, &it.LibraryID, &tmdbID,
-		&rating, &override, &it.Status, &libPath, &file}, extra...)
+		&rating, &override, &kids, &it.KidsByGenre, &it.Status, &libPath, &file}, extra...)
 	if err := rows.Scan(dest...); err != nil {
 		return it, err
 	}
@@ -740,6 +749,9 @@ func scanAdminItem(rows interface{ Scan(...any) error }, extra ...any) (adminIte
 	}
 	if tmdbID.Valid {
 		it.TMDBID = &tmdbID.Int64
+	}
+	if kids.Valid {
+		it.KidsOverride = &kids.Bool
 	}
 	src := ""
 	switch {
@@ -1488,6 +1500,52 @@ func (a *API) setItemRating(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := a.db.ExecContext(r.Context(), `UPDATE items SET rating_override = ? WHERE id = ?`, rating, id); err != nil {
+		a.internal(w, err)
+		return
+	}
+	a.stopDisallowedPlays(r.Context())
+	if it, ok := a.adminItem(w, r.Context(), id); ok {
+		writeJSON(w, http.StatusOK, it)
+	}
+}
+
+// setItemKids: PUT /admin/api/v1/items/{id}/kids {kidsOverride} sets
+// whether a movie or series is for children by hand: true shows it to
+// profiles that see only titles for children, false hides it from them,
+// null lets its genres decide again. Seasons and episodes go with their
+// series.
+func (a *API) setItemKids(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	var b struct {
+		KidsOverride json.RawMessage `json:"kidsOverride"`
+	}
+	if !decode(w, r, &b) {
+		return
+	}
+	var v *bool
+	if b.KidsOverride == nil || json.Unmarshal(b.KidsOverride, &v) != nil {
+		writeError(w, http.StatusBadRequest, apierr.CodeInvalidKidsOverride, "kidsOverride must be true, false or null")
+		return
+	}
+	var kind string
+	err := a.rd.QueryRowContext(r.Context(), `SELECT kind FROM items WHERE id = ?`, id).Scan(&kind)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, apierr.CodeItemNotFound, "movie or series not found")
+		return
+	}
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	if kind != "movie" && kind != "series" {
+		writeError(w, http.StatusBadRequest, apierr.CodeNotRateable,
+			"only movies and series are set as for children; seasons and episodes go with their series")
+		return
+	}
+	if _, err := a.db.ExecContext(r.Context(), `UPDATE items SET kids_override = ? WHERE id = ?`, v, id); err != nil {
 		a.internal(w, err)
 		return
 	}
