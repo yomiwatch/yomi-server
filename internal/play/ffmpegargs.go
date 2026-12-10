@@ -11,6 +11,13 @@ import (
 
 const (
 	keyframeExpr = "expr:gte(t,n_forced*4)"
+	// copyDurations gives a copied video packet the time to the next one as
+	// its duration. MKV files often store a longer one (83 ms for a 23.976
+	// frame before a keyframe); the fMP4 muxer starts the next segment where
+	// that duration ends, so its keyframe came out a frame late, on another
+	// frame's time, and players dropped a frame at every segment. pts and dts
+	// must be given: with duration alone setts sets pts to dts.
+	copyDurations = "setts=pts=PTS:dts=DTS:duration=if(gt(NEXT_DTS\\,DTS)\\,NEXT_DTS-DTS\\,DURATION)"
 	// tonemapCPUChain converts HDR (PQ/HLG) to SDR bt709 in software.
 	tonemapCPUChain = "zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p"
 	tonemapVAAPI    = "tonemap_vaapi=format=nv12:t=bt709:m=bt709:p=bt709"
@@ -79,7 +86,7 @@ func BuildArgs(path string, d Decision, startS float64, hwInfo hw.Hardware, outD
 	// Video encoder.
 	hevcOut := false
 	if !transcode {
-		a = append(a, "-c:v", "copy")
+		a = append(a, "-c:v", "copy", "-bsf:v", copyDurations)
 		hevcOut = d.SourceVideoCodec == "hevc"
 	} else {
 		hevc := d.VideoCodec == "hevc"
