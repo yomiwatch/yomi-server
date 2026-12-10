@@ -27,8 +27,8 @@ export function CheckIcon(props: { size?: number }): JSX.Element {
  * A poster (2:3) with the title and the kind and year under it; links to the title's page. No logo
  * over the poster: most posters have the title printed on them already. The poster's alt is empty
  * because the title is text right under it; the card's name is the title and the caption.
- * A watched title is dimmed with a round check at the top right, as on the TV; the "⋯" menu at
- * the top left marks it (un)watched.
+ * A watched title has a round check at the top right; the "⋯" menu at the top left marks it
+ * (un)watched.
  */
 export function PosterCard(props: { item: Item }): JSX.Element {
   const session = useSession();
@@ -40,7 +40,7 @@ export function PosterCard(props: { item: Item }): JSX.Element {
   return (
     <div class="tile" classList={{ "tile-menu-open": menuOpen() }}>
       <A class="poster" href={`/title/${props.item.id}`}>
-        <span class="poster-image" classList={{ "poster-image-watched": watched() }}>
+        <span class="poster-image">
           <Show when={src()} fallback={<span class="poster-fallback">{displayTitle(props.item)}</span>}>
             {(s) => <img src={s()} alt="" loading="lazy" decoding="async" />}
           </Show>

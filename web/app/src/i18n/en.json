@@ -153,8 +153,6 @@
   "tracks.choiceNotSaved": "Couldn't remember this choice",
   "detail.markSeasonWatched": "Mark season as watched",
   "detail.markSeasonUnwatched": "Mark season as unwatched",
-  "detail.markEpisodeWatched": "Mark {title} as watched",
-  "detail.markEpisodeUnwatched": "Mark {title} as unwatched",
   "browse.movies": "Movies",
   "browse.series": "Series",
   "browse.sort": "Sort by",

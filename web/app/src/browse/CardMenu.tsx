@@ -1,5 +1,5 @@
-// The "⋯" button on a poster or wide card and its menu: mark the title watched
-// or not. Keyboard: the button opens it with focus on the first entry, arrows
+// The "⋯" button on a poster, wide or episode card and its menu: mark the title
+// or episode watched or not. Keyboard: the button opens it with focus on the first entry, arrows
 // move, Escape closes and returns to the button, Tab or a click outside closes.
 // After a change the list reloads with new cards; the new card of the same
 // title takes the focus back (see claimFocus).
@@ -44,10 +44,12 @@ export function CardMenu(props: {
   onChanged: (watched: boolean) => void;
   /** When the menu opens or closes: the card keeps its hover look while it is open. */
   onOpenChange?: (open: boolean) => void;
+  /** The page's action, so its other watched controls wait for this one (and the other way round). */
+  action?: ReturnType<typeof createWatchedAction>;
 }): JSX.Element {
   const [open, setOpen] = createSignal(false);
   const [error, setError] = createSignal("");
-  const action = createWatchedAction(setError);
+  const action = props.action ?? createWatchedAction(setError);
   const id = createUniqueId();
   let root: HTMLDivElement | undefined;
   let button: HTMLButtonElement | undefined;
@@ -98,7 +100,7 @@ export function CardMenu(props: {
     // Set before the request: the reload can be quicker than this function's next step.
     settle();
     refocus = id;
-    if (!(await action.set(id, next))) {
+    if (!(await action.set(id, next, setError))) {
       if (refocus === id) settle();
       return;
     }

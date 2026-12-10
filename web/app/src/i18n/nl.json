@@ -153,8 +153,6 @@
   "tracks.choiceNotSaved": "Kon deze keuze niet onthouden",
   "detail.markSeasonWatched": "Seizoen als gezien markeren",
   "detail.markSeasonUnwatched": "Seizoen als niet gezien markeren",
-  "detail.markEpisodeWatched": "{title} als gezien markeren",
-  "detail.markEpisodeUnwatched": "{title} als niet gezien markeren",
   "browse.movies": "Films",
   "browse.series": "Series",
   "browse.sort": "Sorteren op",

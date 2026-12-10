@@ -332,25 +332,27 @@
     transition: none;
   }
 }
-/* Hover counts on the whole card (its tile, or the episode's item), so pointing at the "⋯"
-   button or the check, which sit beside the link, keeps the ring. An open "⋯" menu keeps it too,
+/* Hover counts on the whole card (its tile), so pointing at the "⋯" button, which sits beside
+   the link, keeps the ring. An open "⋯" menu keeps it too,
    with a pointer or touch (the tile-menu-open class, set by the menu). */
 .tile.tile-menu-open .poster-image,
-.tile.tile-menu-open .wide-image {
+.tile.tile-menu-open .wide-image,
+.tile.tile-menu-open .episode-image {
   outline: 3px solid #fff;
   outline-offset: 3px;
   filter: brightness(1.12);
 }
 @media (prefers-reduced-motion: no-preference) {
   .tile.tile-menu-open .poster-image,
-  .tile.tile-menu-open .wide-image {
+  .tile.tile-menu-open .wide-image,
+  .tile.tile-menu-open .episode-image {
     transform: translateY(-4px);
   }
 }
 @media (hover: hover) {
   .tile:hover .poster-image,
   .tile:hover .wide-image,
-  .episode-item:hover .episode-image {
+  .tile:hover .episode-image {
     outline: 3px solid #fff;
     outline-offset: 3px;
     filter: brightness(1.12);
@@ -359,7 +361,7 @@
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
   .tile:hover .poster-image,
   .tile:hover .wide-image,
-  .episode-item:hover .episode-image {
+  .tile:hover .episode-image {
     transform: translateY(-4px);
   }
 }
@@ -739,10 +741,7 @@
   flex-direction: column;
   gap: 4px;
 }
-/* A watched episode is dimmed; the one in progress has a white ring. */
-.episode-watched .episode-image img {
-  opacity: 0.6;
-}
+/* The episode in progress has a white ring. */
 .episode-current .episode-image {
   outline: 3px solid #fff;
   outline-offset: 3px;
@@ -769,24 +768,6 @@
   font-size: 14px;
   color: var(--text-secondary);
 }
-/* "Watched" on an episode: a pill with a check at the top right. */
-.badge {
-  position: absolute;
-  z-index: 3;
-  right: 10px;
-  top: 10px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 26px;
-  padding: 0 10px;
-  border-radius: 999px;
-  background: rgba(11, 13, 16, 0.8);
-  color: var(--text-soft);
-  font-size: 12px;
-  font-weight: 600;
-}
-
 /* The "⋯" menu over a poster or wide card (CardMenu). The tile wraps the card's link and the menu: a button can't sit inside a link. */
 .tile {
   position: relative;
@@ -813,16 +794,11 @@
   outline: 3px solid #fff;
   outline-offset: 2px;
 }
-/* The small round controls get a 44px hit area around them for touch: the inset counts from the
-   padding box, so 36px "⋯" (no border) needs 4px, the 32px check (2px border, 28px inside) 8px. */
-.card-more::before,
-.episode-mark::before {
+/* The 36px "⋯" gets a 44px hit area around it for touch. */
+.card-more::before {
   content: "";
   position: absolute;
   inset: -4px;
-}
-.episode-mark::before {
-  inset: -8px;
 }
 /* The menu opens over the card's picture, under the button. It stays inside the card, so the
    scrolling row (overflow) never clips it: at most the card's height below the button, scrolling
@@ -851,11 +827,8 @@
   font-size: 13px;
   text-align: left;
 }
-/* A watched title, as on the TV: the poster dimmed, an amber check in a dark circle at the top
-   right (the "⋯" has the top left). */
-.poster-image-watched img {
-  opacity: 0.55;
-}
+/* A watched title or episode: an amber check in a dark circle at the top right (the "⋯" has the
+   top left). The picture is not dimmed. */
 .poster-watched {
   position: absolute;
   z-index: 3;
@@ -890,40 +863,9 @@
 }
 /* While a mark is being saved, the other watched controls on the page wait. */
 .season-mark[aria-disabled="true"],
-.btn-icon[aria-disabled="true"],
-.episode-mark[aria-disabled="true"] {
+.btn-icon[aria-disabled="true"] {
   opacity: 0.6;
   cursor: progress;
-}
-/* An episode card with its own "mark watched" check at the top left of the still. */
-.episode-item {
-  position: relative;
-}
-.episode-mark {
-  position: absolute;
-  z-index: 3;
-  top: 10px;
-  left: 10px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border: 2px solid rgba(255, 255, 255, 0.85);
-  border-radius: 50%;
-  background: rgba(11, 13, 16, 0.6);
-  color: #fff;
-  cursor: pointer;
-}
-.episode-mark.on {
-  border-color: #fff;
-  background: #fff;
-  color: var(--on-accent);
-}
-.episode-mark:focus-visible {
-  outline: 3px solid var(--accent);
-  outline-offset: 2px;
 }
 .episode-overview {
   display: -webkit-box;
@@ -936,8 +878,8 @@
 }
 /* Hide spoilers: the still of an episode not watched and not started is blurred, also on hover and focus. */
 .episode-spoiler .episode-image img {
-  filter: blur(18px);
-  transform: scale(1.15);
+  filter: blur(8px);
+  transform: scale(1.08);
 }
 
 @media (max-width: 767px) {
@@ -1035,22 +977,16 @@
     background: #e3e5ea;
   }
   /* With a mouse the card's "⋯" and the episode's check show on hover and focus; on touch they always show. */
-  .card-more,
-  .episode-mark:not(.on) {
+  .card-more {
     opacity: 0;
     transition: opacity 0.15s ease-out;
   }
   .tile:hover .card-more,
   .tile:focus-within .card-more,
-  .card-menu.open .card-more,
-  .episode-item:hover .episode-mark,
-  .episode-item:focus-within .episode-mark {
+  .card-menu.open .card-more {
     opacity: 1;
   }
   .card-more:hover {
     background: rgba(11, 13, 16, 0.92);
-  }
-  .episode-mark:hover {
-    border-color: #fff;
   }
 }

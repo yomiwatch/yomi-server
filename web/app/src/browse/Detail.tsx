@@ -16,6 +16,7 @@ import { createLoad, playHref } from "./load";
 import { LoadError } from "./LoadError";
 import { Overview } from "./Overview";
 import { TracksPanel } from "./TracksPanel";
+import { CardMenu } from "./CardMenu";
 import { CheckIcon } from "./PosterCard";
 import { createWatchedAction, isWatched } from "./watched";
 import { SkeletonDetail, SkeletonEpisodes } from "../ui/Skeletons";
@@ -387,12 +388,12 @@ function Title(props: { data: Loaded; /** The quiet reload after a watched chang
                       {(ep) => {
                         const hidden = () => spoilerHidden(ep(), hide());
                         const watched = () => isWatched(ep());
+                        const [menuOpen, setMenuOpen] = createSignal(false);
                         return (
-                          <li class="episode-item">
+                          <li class="tile episode-item" classList={{ "tile-menu-open": menuOpen() }}>
                             <A
                               class="episode"
                               classList={{
-                                "episode-watched": watched(),
                                 "episode-current": resumeAt(ep().progress) > 0,
                                 "episode-spoiler": hidden(),
                               }}
@@ -411,14 +412,18 @@ function Title(props: { data: Loaded; /** The quiet reload after a watched chang
                                   />
                                 </Show>
                                 <Show when={watched()}>
-                                  <span class="badge">
-                                    <CheckIcon />
-                                    {t("detail.watched")}
+                                  <span class="poster-watched" aria-hidden="true">
+                                    <CheckIcon size={20} />
                                   </span>
                                 </Show>
                               </span>
                               <span class="episode-text">
-                                <span class="episode-title">{epName(ep())}</span>
+                                <span class="episode-title">
+                                  {epName(ep())}
+                                  <Show when={watched()}>
+                                    <span class="sr-only">, {t("detail.watched")}</span>
+                                  </Show>
+                                </span>
                                 <span class="episode-info">
                                   <Show
                                     when={resumeAt(ep().progress) > 0}
@@ -440,17 +445,14 @@ function Title(props: { data: Loaded; /** The quiet reload after a watched chang
                                 </Show>
                               </span>
                             </A>
-                            <button
-                              type="button"
-                              class="episode-mark"
-                              classList={{ on: watched() }}
-                              aria-label={t(watched() ? "detail.markEpisodeUnwatched" : "detail.markEpisodeWatched", { title: epName(ep()) })}
-                              title={t(watched() ? "detail.markEpisodeUnwatched" : "detail.markEpisodeWatched", { title: epName(ep()) })}
-                              aria-disabled={watchedAction.busy() !== null}
-                              onClick={() => void watchedAction.set(ep().id, !watched(), showEpisodes)}
-                            >
-                              <CheckIcon size={16} />
-                            </button>
+                            <CardMenu
+                              item={ep()}
+                              title={epName(ep())}
+                              watched={watched()}
+                              action={watchedAction}
+                              onChanged={() => {}}
+                              onOpenChange={setMenuOpen}
+                            />
                           </li>
                         );
                       }}

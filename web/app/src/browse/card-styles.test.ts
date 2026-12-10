@@ -16,13 +16,14 @@ describe("card hover styles", () => {
     expect(browse).toMatch(/\.tile:hover \.poster-image/);
     expect(browse).toMatch(/\.tile:hover \.wide-image/);
     expect(browse).toMatch(/\.tile:hover \.wide-play/);
-    expect(browse).toMatch(/\.episode-item:hover \.episode-image/);
+    expect(browse).toMatch(/\.tile:hover \.episode-image/);
   });
 
   it("keep the card's look while its menu is open", () => {
     expect(browse).toMatch(/\.tile\.tile-menu-open \.poster-image/);
     expect(browse).toMatch(/\.tile\.tile-menu-open \.wide-image/);
     expect(browse).toMatch(/\.tile\.tile-menu-open \.wide-play/);
+    expect(browse).toMatch(/\.tile\.tile-menu-open \.episode-image/);
   });
 });
 
