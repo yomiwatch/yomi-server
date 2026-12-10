@@ -192,6 +192,29 @@ describe("sign-in, profiles and PIN", () => {
     expect(screen.queryByRole("contentinfo")).toBeNull();
   });
 
+  it("with no profiles yet, a manager gets Add profile, to the household", async () => {
+    stubServer({ profiles: [], canManage: true, loggedIn: true });
+    mount("/profiles");
+    const add = await screen.findByRole("link", { name: "Add profile" });
+    expect(add.getAttribute("href")).toBe("/web/account/household");
+    expect(screen.getByText(/Add the first one/)).toBeTruthy();
+  });
+
+  it("with no profiles yet, a user who cannot manage is told to ask", async () => {
+    stubServer({ profiles: [], canManage: false, loggedIn: true });
+    mount("/profiles");
+    expect(await screen.findByText(/Ask whoever manages it/)).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Add profile" })).toBeNull();
+  });
+
+  it("with profiles, no empty-state text", async () => {
+    stubServer({ profiles: [anna, bob], canManage: true, loggedIn: true });
+    mount("/profiles");
+    await screen.findByRole("button", { name: "Bob, with PIN" });
+    expect(screen.queryByText(/Add the first one/)).toBeNull();
+    expect(screen.queryByRole("link", { name: "Add profile" })).toBeNull();
+  });
+
   it("returns to the remembered page after login", async () => {
     stubServer({ profiles: [anna, bob] });
     mount("/title/3");

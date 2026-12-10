@@ -357,14 +357,17 @@ function SwitchRow(props: {
   return (
     <div class="hh-switch-row">
       <div class="hh-switch-text">
-        <span id={props.titleId} class="hh-switch-title">
+        {/* A real label (not only aria-labelledby): it counts as visible also when the dialog has
+            scrolled it out of view, and clicking the title flips the switch. */}
+        <label id={props.titleId} for={`${props.titleId}-switch`} class="hh-switch-title">
           {props.title}
-        </span>
+        </label>
         <span id={props.hintId} class="hh-hint">
           {props.hint}
         </span>
       </div>
       <input
+        id={`${props.titleId}-switch`}
         type="checkbox"
         role="switch"
         class="switch"

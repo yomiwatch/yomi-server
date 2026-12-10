@@ -82,6 +82,7 @@
   "signin.submit": "Sign in",
   "profiles.title": "Who's watching?",
   "profiles.withPin": "{name}, with PIN",
+  "profiles.noneAsk": "There are no profiles in your household yet. Ask whoever manages it to add one.",
   "pin.title": "PIN for {name}",
   "pin.sub": "You're signed in. Enter your profile's PIN to watch.",
   "pin.progress": "PIN, {filled} of 4 entered",

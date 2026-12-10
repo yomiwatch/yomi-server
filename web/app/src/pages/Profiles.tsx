@@ -1,5 +1,6 @@
 // "Who's watching?": the profile choice. While a profile waits for its PIN the
 // same route shows the PIN page.
+import { A } from "@solidjs/router";
 import { createSignal, For, Show, type JSX } from "solid-js";
 import type { Profile } from "@yomiwatch/sdk/api/types";
 import { t } from "../i18n";
@@ -13,6 +14,8 @@ export default function Profiles(): JSX.Element {
   const session = useSession();
   const [error, setError] = createSignal<string | null>(null);
   const profiles = () => session.server()?.profiles ?? [];
+  // A new household has no profiles yet: who may manage it adds the first one there.
+  const canManage = () => session.me()?.user.canManage === true || session.me()?.user.isAdmin === true;
 
   async function pick(p: Profile) {
     setError(null);
@@ -37,6 +40,16 @@ export default function Profiles(): JSX.Element {
         </header>
         <main class="profiles-main">
           <h1>{t("profiles.title")}</h1>
+          <Show when={session.server() && profiles().length === 0}>
+            <div class="profiles-empty">
+              <p>{canManage() ? t("hh.noProfilesText") : t("profiles.noneAsk")}</p>
+              <Show when={canManage()}>
+                <A class="btn btn-primary" href="/account/household">
+                  {t("hh.addProfile")}
+                </A>
+              </Show>
+            </div>
+          </Show>
           <ul class="profile-list">
             <For each={profiles()}>
               {(p) => (

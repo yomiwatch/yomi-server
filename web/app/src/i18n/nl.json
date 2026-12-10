@@ -82,6 +82,7 @@
   "signin.submit": "Inloggen",
   "profiles.title": "Wie kijkt er?",
   "profiles.withPin": "{name}, met pincode",
+  "profiles.noneAsk": "Je huishouden heeft nog geen profielen. Vraag degene die het beheert om er een toe te voegen.",
   "pin.title": "Pincode voor {name}",
   "pin.sub": "Je bent ingelogd. Voer de pincode van je profiel in om te kijken.",
   "pin.progress": "Pincode, {filled} van 4 ingevuld",
