@@ -340,6 +340,7 @@ describe("Devices unsaved changes", () => {
     expect(bodies["PUT /devices/7"]).toEqual({ lockedProfileId: 2 });
     // The list is reloaded; the next Change reads the lock from it.
     await waitFor(() => expect(calls.filter((c) => c === "GET /devices")).toHaveLength(2));
+    await waitFor(async () => expect((await row("Living room")).textContent).toContain("Kids"));
 
     fireEvent.click(within(await row("Living room")).getByRole("button", { name: "Change Living room" }));
     const again = await screen.findByRole("dialog", { name: "Change device" });

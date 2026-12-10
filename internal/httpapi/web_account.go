@@ -42,6 +42,19 @@ func (a *API) requireConfirmed(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// requireAdminConfirmed is requireConfirmed for the admin API, only while
+// the setting adminConfirmPassword is on (default off). It goes inside
+// requireAdmin; POST /admin/api/v1/confirm-password confirms.
+func (a *API) requireAdminConfirmed(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if a.adminConfirmPassword(r.Context()) && !a.sessionConfirmed(r) {
+			writeConfirmationRequired(w)
+			return
+		}
+		next(w, r)
+	}
+}
+
 func (a *API) sessionConfirmed(r *http.Request) bool {
 	return currentUser(r).session.Confirmed(a.now())
 }

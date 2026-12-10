@@ -826,6 +826,10 @@ type settingsJSON struct {
 	// SubtitleAudioSync: videos without a built-in subtitle are checked
 	// against the audio (default on).
 	SubtitleAudioSync bool `json:"subtitleAudioSync"`
+	// AdminConfirmPassword: changes in the admin screen to accounts,
+	// access, TVs and settings need the password, at most every 10
+	// minutes (default off).
+	AdminConfirmPassword bool `json:"adminConfirmPassword"`
 }
 
 const (
@@ -845,9 +849,18 @@ const (
 	settingUpdateCheck = "update_check"
 	// settingAnnounceLAN is "off" when the Bonjour announcement is
 	// disabled; unset or anything else: on.
-	settingAnnounceLAN   = "announce_lan"
+	settingAnnounceLAN = "announce_lan"
+	// settingAdminConfirm is "on" when admin changes need a confirmed
+	// password; unset or anything else: off.
+	settingAdminConfirm  = "admin_confirm"
 	defaultMaxTranscodes = 2
 )
+
+// adminConfirmPassword reports whether admin changes need a confirmed
+// password (requireAdminConfirmed).
+func (a *API) adminConfirmPassword(ctx context.Context) bool {
+	return a.setting(ctx, settingAdminConfirm) == "on"
+}
 
 // onboardingDone reports whether the web UI's onboarding is finished.
 func (a *API) onboardingDone(ctx context.Context) bool {
@@ -904,6 +917,7 @@ func (a *API) currentSettings(r *http.Request) settingsJSON {
 	s.SubtitleLanguages = a.SubtitleLanguages(ctx)
 	s.SubtitleTimes = a.SubtitleTimes(ctx)
 	s.SubtitleAudioSync = subsettings.AudioSync(a.subGetter(ctx))
+	s.AdminConfirmPassword = a.adminConfirmPassword(ctx)
 	switch {
 	case a.setting(ctx, "tmdb_key") != "":
 		s.HasOwnTMDBKey, s.TMDBKeySource = true, "own"
@@ -948,6 +962,8 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 		SubtitleLanguages *[]string `json:"subtitleLanguages"`
 		SubtitleTimes     *[]string `json:"subtitleTimes"`
 		SubtitleAudioSync *bool     `json:"subtitleAudioSync"`
+
+		AdminConfirmPassword *bool `json:"adminConfirmPassword"`
 	}
 	if !decode(w, r, &b) {
 		return
@@ -1036,6 +1052,13 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 			clearKeys = append(clearKeys, subsettings.KeyAudioSync)
 		} else {
 			set[subsettings.KeyAudioSync] = "off"
+		}
+	}
+	if b.AdminConfirmPassword != nil {
+		if *b.AdminConfirmPassword {
+			set[settingAdminConfirm] = "on"
+		} else {
+			clearKeys = append(clearKeys, settingAdminConfirm)
 		}
 	}
 	if b.UpdateCheck != nil {

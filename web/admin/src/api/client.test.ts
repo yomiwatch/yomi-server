@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api, ApiError, onAuthError } from "./client";
+import { api, ApiError, onAuthError, onConfirmationRequired } from "./client";
 
 type Call = { url: string; init: RequestInit };
 
@@ -22,6 +22,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   onAuthError(undefined);
+  onConfirmationRequired(undefined);
 });
 
 function header(c: Call, name: string): string | null {
@@ -164,5 +165,37 @@ describe("api", () => {
     reply = () => json(401, { error: "wrong password", code: "invalid_credentials" });
     await expect(api("POST", "/setup", {})).rejects.toBeInstanceOf(ApiError);
     expect(hook).not.toHaveBeenCalled();
+  });
+
+  describe("password confirmation", () => {
+    const required = () => json(403, { error: "confirm your password first", code: "password_confirmation_required" });
+
+    it("asks for the password, confirms it and sends the change again", async () => {
+      const replies = [required(), new Response(null, { status: 204 }), json(200, { serverName: "Home" })];
+      reply = () => replies.shift()!;
+      onConfirmationRequired(async (confirm) => {
+        await confirm("secret");
+        return true;
+      });
+      expect(await api("PUT", "/settings", { serverName: "Home" })).toEqual({ serverName: "Home" });
+      expect(calls.map((c) => `${c.init.method} ${c.url}`)).toEqual([
+        "PUT /admin/api/v1/settings",
+        "POST /admin/api/v1/confirm-password",
+        "PUT /admin/api/v1/settings",
+      ]);
+      expect(calls[1].init.body).toBe('{"password":"secret"}');
+    });
+
+    it("rejects with the error when cancelled", async () => {
+      reply = required;
+      onConfirmationRequired(async () => false);
+      await expect(api("PUT", "/settings", {})).rejects.toMatchObject({ code: "password_confirmation_required" });
+      expect(calls).toHaveLength(1);
+    });
+
+    it("rejects without a handler", async () => {
+      reply = required;
+      await expect(api("PUT", "/settings", {})).rejects.toMatchObject({ code: "password_confirmation_required" });
+    });
   });
 });

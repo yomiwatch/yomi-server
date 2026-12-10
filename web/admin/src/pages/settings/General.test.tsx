@@ -288,6 +288,16 @@ describe("General unsaved changes", () => {
     await waitFor(() => expect(srv.bodies["PUT /settings"]).toEqual({ announceLan: false }));
   });
 
+  it("password before changes: shown off by default, sends true when turned on", async () => {
+    start();
+    await loaded();
+    const sw = screen.getByRole("switch", { name: "Ask for the password before changes" });
+    expect(sw.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(sw);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(srv.bodies["PUT /settings"]).toEqual({ adminConfirmPassword: true }));
+  });
+
   it("hides the announce switch on a VPS", async () => {
     srv.routes["GET /internet"] = () => [200, { vps: true, available: true, reason: "", enabled: true, adminEnabled: true }];
     start();

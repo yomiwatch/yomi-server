@@ -400,6 +400,10 @@ Base path `/admin/api/v1`.
   the cookie of a server administrator. That cookie comes from `POST /setup` or `POST /api/v1/web/login`.
 - **Open routes:** `GET /session`, `GET /setup`, `POST /setup` and `GET /rating-systems` work
   without signing in.
+- **Password confirmation:** with the setting `adminConfirmPassword` on, every change to users,
+  invitations, households, profiles, TVs, settings, subtitle providers and internet access answers
+  `403 password_confirmation_required` unless the password was confirmed in the last 10 minutes
+  (`POST /confirm-password`, or `POST /api/v1/web/me/confirm-password`: the same session).
 - **Errors that any route can give, and that the tables leave out:**
   - from the [request checks](#request-checks)
   - `415 json_required`
@@ -412,6 +416,7 @@ Base path `/admin/api/v1`.
 |-------|------|---------|--------|
 | `GET /session` | | `{setUp, onboardingDone, user}`. `user` is `{id, username, isAdmin, mustChangePassword}`, or `null` when not signed in (never `401`) | |
 | `GET /setup` | | `{setUp, onboardingDone, apiLevel}` | |
+| `POST /confirm-password` | `{password}` | `204`: the password counts as confirmed for 10 min | `invalid_credentials`, `rate_limited` |
 | `POST /setup` | `{serverName, username, password, language?, metadataLanguage?, ratingCountry?}` | `201 {user}` and the cookie | `409 already_set_up`, `username_taken`, `invalid_server_name`, `invalid_metadata_language`, `invalid_rating_country`, `invalid_username`, `password_too_short`, `password_too_long`, `rate_limited` |
 | `GET /users` | | `{users: [user]}`, sorted by household and name | |
 | `PUT /users/{id}` | `{householdId, profileId, canManage}` | the user; their sessions end | `not_found`, `household_not_found`, `profile_not_found`, `invalid_binding` |
@@ -674,6 +679,7 @@ Fields marked **ro** can only be read; leave a field out of `PUT` to keep its va
 | `ratingCountry` | a country from `GET /rating-systems` (default `US`). Changing it looks up all ratings again in the background |
 | `metadataLanguage` | `xx-YY`, e.g. `nl-NL` (default `en-US`). Changing it fetches all titles again in the background |
 | `updateCheck` | `false` = never contact the update server (default `true`) |
+| `adminConfirmPassword` | `true` = changes in the admin screen need a confirmed password (see above; default `false`) |
 | `announceLan` | `false` = do not announce on the local network (Bonjour, for the iPhone app; default `true`) |
 | `subtitleLanguages` | up to 6 ISO 639-1 codes like `["nl", "en"]`, lower-cased and without duplicates. Default: the language of `metadataLanguage` (`nl-NL` gives `nl`); `[]` = none |
 | `subtitleAudioSync` | `false` = never check subtitles against the audio (default `true`); only videos without an embedded text subtitle are checked that way, which reads the audio once per video |
@@ -891,7 +897,7 @@ that this table matches that file.
 | `pairing_code_unknown` | 404 | the code is not known here or at Yomi Connect |
 | `pairing_code_used` | 409 | the code has already been used or approved |
 | `password_change_required` | 403 | change the temporary password first (`PUT /web/me/password`) |
-| `password_confirmation_required` | 403 | confirm your password first (`POST /web/me/confirm-password`) |
+| `password_confirmation_required` | 403 | confirm your password first (`POST /web/me/confirm-password`; admin: `POST /confirm-password`) |
 | `password_link_invalid` | 410 | the password link is unknown, used or expired |
 | `password_too_long` | 400 | the password is longer than 1024 bytes |
 | `password_too_short` | 400 | the password has fewer than 10 characters |

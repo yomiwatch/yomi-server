@@ -305,6 +305,8 @@ export interface Settings {
   updateCheck?: boolean;
   /** Whether the server announces itself on the local network (Bonjour). Optional only for older servers (on). */
   announceLan?: boolean;
+  /** Whether admin changes need a confirmed password. Optional only for older servers (off). */
+  adminConfirmPassword?: boolean;
   hasOwnTmdbKey: boolean;
   tmdbKeySource: "own" | "connect" | "builtin" | "";
   /** The stored setting; with addressMode "custom" it is applied right away. */

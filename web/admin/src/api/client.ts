@@ -60,6 +60,26 @@ export function onAuthError(handler: AuthHandler | undefined): void {
   authHandler = handler;
 }
 
+/**
+ * Asks the user for their password: calls `confirm` with it (POST
+ * /confirm-password) until it succeeds, and resolves true; false when
+ * cancelled.
+ */
+export type AskPassword = (confirm: (password: string) => Promise<void>) => Promise<boolean>;
+let askPassword: AskPassword | undefined;
+
+/**
+ * Sets the handler for 403 `password_confirmation_required` (the setting
+ * adminConfirmPassword is on and the password was not confirmed in the last
+ * 10 minutes). After it confirmed, the request is sent once more; cancelled,
+ * the request rejects with that error. Pass undefined to remove it.
+ */
+export function onConfirmationRequired(handler: AskPassword | undefined): void {
+  askPassword = handler;
+}
+
+const confirmPassword = (password: string) => api<void>("POST", "/confirm-password", { password });
+
 type SuccessListener = (method: Method, path: string, data: unknown) => void;
 const successListeners: SuccessListener[] = [];
 
@@ -86,9 +106,22 @@ function isAuthError(err: ApiError): boolean {
  * JSON, or `undefined` for 204 / an empty body; rejects with an ApiError.
  * A call that takes longer than `options.timeoutMs` (default 30 s) is
  * aborted with code `timeout`; pass more for slow calls (hardware test).
- * Aborting `options.signal` rejects with code `aborted`.
+ * Aborting `options.signal` rejects with code `aborted`. A change that needs
+ * the password confirmed first asks for it (onConfirmationRequired) and is
+ * then sent again.
  */
 export async function api<T>(method: Method, path: string, body?: unknown, options?: ApiOptions): Promise<T> {
+  try {
+    return await send<T>(method, path, body, options);
+  } catch (e) {
+    const ask = askPassword;
+    if (!(e instanceof ApiError && e.code === "password_confirmation_required") || !ask) throw e;
+    if (!(await ask(confirmPassword))) throw e;
+    return send<T>(method, path, body, options);
+  }
+}
+
+async function send<T>(method: Method, path: string, body?: unknown, options?: ApiOptions): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json" };
   if (method !== "GET") headers["Content-Type"] = "application/json";
 

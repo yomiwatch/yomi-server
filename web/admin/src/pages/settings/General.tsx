@@ -1,6 +1,6 @@
 // Settings → General: server name, the language of titles and
-// descriptions, the rating country, the update check and the announcement
-// on the local network. At the top, outside Save, the admin screen's
+// descriptions, the rating country, the update check, the announcement
+// on the local network and the password confirmation before changes. At the top, outside Save, the admin screen's
 // language (per browser, applies at once).
 import { createSignal, createUniqueId, onMount, Show } from "solid-js";
 import { api } from "../../api/client";
@@ -23,6 +23,7 @@ interface GeneralChanges {
   ratingCountry?: string;
   updateCheck?: boolean;
   announceLan?: boolean;
+  adminConfirmPassword?: boolean;
 }
 
 // Errors of Save shown at their field; the rest in the save bar.
@@ -40,6 +41,7 @@ export default function General() {
   const ratings = useRatingSystems();
   const [updateCheck, setUpdateCheck] = createSignal(true);
   const [announceLan, setAnnounceLan] = createSignal(true);
+  const [adminConfirm, setAdminConfirm] = createSignal(false);
   // On a VPS (GET /internet) the server never announces, so the switch would do nothing.
   const [vps, setVps] = createSignal(false);
   onMount(() => {
@@ -51,6 +53,7 @@ export default function General() {
 
   const updateCheckId = createUniqueId();
   const announceLanId = createUniqueId();
+  const adminConfirmId = createUniqueId();
   const focus = createPageFocus();
 
   const form = createSettingsForm<GeneralChanges>({
@@ -60,6 +63,7 @@ export default function General() {
       setRatingCountry(s.ratingCountry ?? "");
       setUpdateCheck(s.updateCheck !== false);
       setAnnounceLan(s.announceLan !== false);
+      setAdminConfirm(s.adminConfirmPassword === true);
     },
     changes(s) {
       const c: GeneralChanges = {};
@@ -68,6 +72,7 @@ export default function General() {
       if (ratingCountry() !== (s.ratingCountry ?? "")) c.ratingCountry = ratingCountry();
       if (updateCheck() !== (s.updateCheck !== false)) c.updateCheck = updateCheck();
       if (announceLan() !== (s.announceLan !== false)) c.announceLan = announceLan();
+      if (adminConfirm() !== (s.adminConfirmPassword === true)) c.adminConfirmPassword = adminConfirm();
       return c;
     },
     onSaved(s, c) {
@@ -157,6 +162,19 @@ export default function General() {
               {t("settings.announceLanHint")}
             </p>
           </Show>
+          <div class="settings-row">
+            <Switch
+              id={adminConfirmId}
+              labelledBy={`${adminConfirmId}-text`}
+              describedBy={`${adminConfirmId}-hint`}
+              checked={adminConfirm()}
+              onChange={setAdminConfirm}
+            />
+            <span id={`${adminConfirmId}-text`}>{t("settings.adminConfirm")}</span>
+          </div>
+          <p class="settings-note" id={`${adminConfirmId}-hint`}>
+            {t("settings.adminConfirmHint")}
+          </p>
           <Show when={ratings.failed()}>
             <div class="form-actions">
               <span class="field-hint">{t("settings.ratingSystemsFailed")}</span>
