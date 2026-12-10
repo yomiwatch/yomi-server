@@ -5,6 +5,10 @@ under [Unreleased]; a release moves them under its version (`docs/releasing.md`)
 
 ## [Unreleased]
 
+### Bug Fixes
+
+- **Fixed slow posters in the web app's Movies and Series.** The web app loaded every poster at full size and kept it for only 5 minutes; it now loads a small version, a sharper one on high-density screens, kept for a day. After updating, Yomi makes the new poster size for your library once in the background; until then a poster may still load at full size.
+
 ## [0.7.0] - 2026-12-10
 
 ### New Features

@@ -76,7 +76,7 @@ func TestMakeVariantsPerKind(t *testing.T) {
 		alpha  bool
 	}{
 		{"backdrop", []string{"w1920", "w960"}, false},
-		{"poster", []string{"w248"}, false},
+		{"poster", []string{"w500", "w248"}, false},
 		{"logo", []string{"w640", "w300"}, true},
 		{"still", []string{"w960"}, false},
 	} {
@@ -241,7 +241,7 @@ func TestRemoveDeletesVariants(t *testing.T) {
 	s.MakeVariants(context.Background(), key, "backdrop")
 	s.MakeVariants(context.Background(), other, "poster")
 	s.Remove(key)
-	want := []string{other + ".jpg", other + ".w248.webp"}
+	want := []string{other + ".jpg", other + ".w248.webp", other + ".w500.webp"}
 	if got := files(t, s.Dir); !slices.Equal(got, want) {
 		t.Fatalf("files = %v, want %v", got, want)
 	}

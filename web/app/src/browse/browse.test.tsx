@@ -225,6 +225,16 @@ describe("poster card", () => {
     expect(card.querySelector(".poster-caption")?.textContent).toBe("Movie · 2026");
   });
 
+  // The server keeps posters 248 and 500 wide; the browser picks by the card's size and the screen's density.
+  it("offers the 248 and 500 wide poster in a srcset", async () => {
+    mountApp("/movies", (c) => (c.path.startsWith("/api/v1/items?") ? { total: 1, items: [item(3)] } : undefined));
+    const card = await screen.findByRole("link", { name: /Title 3/ });
+    const img = card.querySelector("img")!;
+    expect(img.getAttribute("src")).toBe("/img/3/poster?w=248");
+    expect(img.getAttribute("srcset")).toBe("/img/3/poster?w=248 248w, /img/3/poster?w=500 500w");
+    expect(img.getAttribute("sizes")).toBe("(max-width: 767px) 45vw, 248px");
+  });
+
   // Most posters have the title printed on them: a logo on top doubled it. The title is text under the poster.
   it("shows the title under the poster, not a logo over it", async () => {
     const withLogo = item(5, { year: 2026 });

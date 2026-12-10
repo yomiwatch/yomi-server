@@ -298,7 +298,7 @@ Anything else is `400 invalid_track_index`.
 | Kind | WebP widths (`w`) | Downloaded from TMDB at |
 |------|-------------------|-------------------------|
 | backdrop | `1920`, `960` | `original` |
-| poster | `248` | `w780` |
+| poster | `500`, `248` | `w780` |
 | logo | `640`, `300` | `original` |
 | still | `960` | `original` |
 

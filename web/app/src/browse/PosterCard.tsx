@@ -14,6 +14,17 @@ export function posterCaption(item: Item): string {
   return item.year ? `${kind} · ${item.year}` : kind;
 }
 
+/**
+ * A poster's src and srcset: 248 wide (as on the TV), 500 for high-density screens. `sizes` is
+ * the card's widest: up to ~250px in the grid, ~45vw on a phone (2 or 3 columns).
+ */
+export function posterImage(tv: Parameters<typeof imageUrl>[0], path: string): { src: string; srcset: string } | null {
+  const small = imageUrl(tv, path, 248);
+  const large = imageUrl(tv, path, 500);
+  return small && large ? { src: small, srcset: `${small} 248w, ${large} 500w` } : null;
+}
+export const POSTER_SIZES = "(max-width: 767px) 45vw, 248px";
+
 /** The check of a watched title or episode. */
 export function CheckIcon(props: { size?: number }): JSX.Element {
   return (
@@ -32,7 +43,7 @@ export function CheckIcon(props: { size?: number }): JSX.Element {
  */
 export function PosterCard(props: { item: Item }): JSX.Element {
   const session = useSession();
-  const src = () => imageUrl(session.tv, props.item.images.poster, 300);
+  const src = () => posterImage(session.tv, props.item.images.poster);
   // Set after a change here: the page reloads its list, but a card on a later grid page keeps its item.
   const [changed, setChanged] = createSignal<boolean>();
   const watched = () => changed() ?? isWatched(props.item);
@@ -42,7 +53,7 @@ export function PosterCard(props: { item: Item }): JSX.Element {
       <A class="poster" href={`/title/${props.item.id}`}>
         <span class="poster-image">
           <Show when={src()} fallback={<span class="poster-fallback">{displayTitle(props.item)}</span>}>
-            {(s) => <img src={s()} alt="" loading="lazy" decoding="async" />}
+            {(s) => <img src={s().src} srcset={s().srcset} sizes={POSTER_SIZES} alt="" loading="lazy" decoding="async" />}
           </Show>
           <Show when={watched()}>
             <span class="poster-watched" aria-hidden="true">

@@ -19,7 +19,7 @@ import (
 // than a width is never upscaled: that variant keeps the source size.
 var Widths = map[string][]int{
 	"backdrop": {1920, 960},
-	"poster":   {248},
+	"poster":   {500, 248}, // 500: the web app on high-density screens (srcset)
 	"logo":     {640, 300},
 	"still":    {960},
 }

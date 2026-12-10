@@ -129,22 +129,22 @@ func TestVariantSweep(t *testing.T) {
 		t.Fatalf("sweep made %d, want 4 images", n)
 	}
 	for _, c := range []struct{ key, want string }{
-		{poster, "[w248.webp]"}, {backdrop, "[w1920.webp w960.webp]"}, {logo, "[w300.webp w640.webp]"},
+		{poster, "[w248.webp w500.webp]"}, {backdrop, "[w1920.webp w960.webp]"}, {logo, "[w300.webp w640.webp]"},
 		{svg, "[]"}, {still, "[w960.webp]"},
 	} {
 		if got := fmt.Sprint(e.variants(c.key)); got != c.want {
 			t.Errorf("variants of %s = %s, want %s", c.key, got, c.want)
 		}
 	}
-	if r.n != 6 {
+	if r.n != 7 {
 		t.Fatalf("resizes %d", r.n)
 	}
-	// Nothing missing: no work. A new image: only that one.
-	if n := w.Sweep(context.Background()); n != 0 || r.n != 6 {
+	// Nothing missing: no work. A new image: only that one (a poster: two widths).
+	if n := w.Sweep(context.Background()); n != 0 || r.n != 7 {
 		t.Fatalf("second sweep made %d, resizes %d", n, r.n)
 	}
 	e.setImages(c, e.storedImage("new", ".jpg"), "", "", "")
-	if n := w.Sweep(context.Background()); n != 1 || r.n != 7 {
+	if n := w.Sweep(context.Background()); n != 1 || r.n != 9 {
 		t.Fatalf("third sweep made %d, resizes %d", n, r.n)
 	}
 }
@@ -180,13 +180,14 @@ func TestVariantSweepTriesFailedImagesOncePerStart(t *testing.T) {
 	w, log := newWorker(e)
 	w.Sweep(context.Background())
 	w.Sweep(context.Background())
-	if calls != 1 || !strings.Contains(log.String(), "resizing image failed") {
+	// One attempt: both poster widths, once.
+	if calls != 2 || !strings.Contains(log.String(), "resizing image failed") {
 		t.Fatalf("calls %d, log %s", calls, log)
 	}
 	// A new start (a new worker) tries again.
 	w2, _ := newWorker(e)
 	w2.Sweep(context.Background())
-	if calls != 2 {
+	if calls != 4 {
 		t.Fatalf("calls after restart %d", calls)
 	}
 }
@@ -213,9 +214,10 @@ func TestVariantSweepStopsOnCancel(t *testing.T) {
 	if r.n != 3 {
 		t.Fatalf("resizes after cancel %d", r.n)
 	}
-	// Cancelled ones do not count as failed: the next sweep does them.
-	if n := w.Sweep(context.Background()); n != 8 {
-		t.Fatalf("next sweep made %d, want 8", n)
+	// Cancelled ones do not count as failed: the next sweep does them. Two
+	// resizes per poster: the first was done, the second cancelled halfway.
+	if n := w.Sweep(context.Background()); n != 9 {
+		t.Fatalf("next sweep made %d, want 9", n)
 	}
 }
 
@@ -375,7 +377,7 @@ func TestVariantSweepCollections(t *testing.T) {
 	if n := w.Sweep(context.Background()); n != 2 {
 		t.Fatalf("sweep made %d, want 2 images", n)
 	}
-	if got := fmt.Sprint(e.variants(poster)); got != "[w248.webp]" {
+	if got := fmt.Sprint(e.variants(poster)); got != "[w248.webp w500.webp]" {
 		t.Errorf("poster variants = %s", got)
 	}
 	if got := fmt.Sprint(e.variants(backdrop)); got != "[w1920.webp w960.webp]" {
