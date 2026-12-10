@@ -43,7 +43,11 @@ const (
 	// sessionIdle: a session token unused for this long is no longer valid.
 	// The TV app keeps it only in memory, so this only means choosing the
 	// profile (and entering its PIN) again after a long pause.
-	sessionIdle  = 12 * time.Hour
+	sessionIdle = 12 * time.Hour
+	// tvIdle: a TV's device token unused for this long no longer works,
+	// so a token left on an old or lost TV does not stay valid for ever;
+	// the TV has to be paired again.
+	tvIdle       = 180 * 24 * time.Hour
 	maxNameRunes = 64
 
 	devicePrefix  = "yd_"

@@ -48,7 +48,7 @@ The reasons behind these choices are in [design.md](design.md). Error codes are 
 
 | Credential | Looks like | Obtained from | Sent as | Ends |
 |------------|------------|---------------|---------|------|
-| Device token | `yd_…` | `POST /devices/exchange` | `Authorization: Bearer` | when the TV is unpaired |
+| Device token | `yd_…` | `POST /devices/exchange` | `Authorization: Bearer` | when the TV is unpaired, or after 180 days unused (then `401`: pair again) |
 | Session token (one profile) | `ys_…` | `POST /profiles/{id}/select` | `Authorization: Bearer` | after 12 h unused, or when the user session behind it ends |
 | User cookie | `__Host-yomi_user` (https) / `yomi_user` (http) | `POST /web/login`, accepting an invitation, a password link, `POST /setup` | cookie | 30 days with `staySignedIn`, otherwise a browser-session cookie that also expires after 12 h unused |
 | App token (iOS) | `yu_…` | the same routes with `"client": "ios"` | `Authorization: Bearer` on the web API and the device routes | 90 days after its last use |

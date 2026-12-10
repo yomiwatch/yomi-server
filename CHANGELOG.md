@@ -27,6 +27,7 @@ under [Unreleased]; a release moves them under its version (`docs/releasing.md`)
 - **The Linux install script checks the release's signature.** `install.sh` now also checks that the release's checksum list is signed with Yomi's release key, as `yomi-server update` already did, so a tampered download is refused.
 - **Subtitle files are handled more strictly.** A subtitle file next to a video that is over 16 MB is no longer read (it is not a real subtitle and could fill the server's memory), and a subtitle file is always read as the format its extension says, so a downloaded file cannot make the converter read anything else.
 - **The admin screen loads no images from other sites.** Posters in the title search (Edit title) now come through your server instead of straight from TMDB, so the admin screen only loads images from your own server and your browser no longer contacts TMDB.
+- **A TV unused for 6 months has to be paired again.** A TV's sign-in now stops working after 180 days without use, so it does not stay valid for ever on an old, sold or lost TV. Such a TV asks to be paired again; it still shows in Admin → Devices until you remove it.
 
 ## [0.7.0] - 2026-12-10
 

@@ -172,6 +172,23 @@ func TestSessionExpiresWhenIdle(t *testing.T) {
 	}
 }
 
+// A TV's device token stops working after tvIdle unused; used now and
+// then it stays valid.
+func TestTVTokenExpiresWhenIdle(t *testing.T) {
+	s, _, c := newTest(t)
+	tok, _ := pairDevice(t, s, "tv")
+	h := s.RequireDevice(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	for range 3 {
+		c.add(tvIdle - 24*time.Hour)
+		if w := do(t, h, tok); w.Code != 200 {
+			t.Fatalf("used token: status %d", w.Code)
+		}
+		s.WaitTouches()
+	}
+	c.add(tvIdle + time.Minute)
+	expect401(t, do(t, h, tok), "idle TV token")
+}
+
 func TestRequireDeviceCookie(t *testing.T) {
 	s, _, _ := newTest(t)
 	tok, dev := pairDevice(t, s, "tv")

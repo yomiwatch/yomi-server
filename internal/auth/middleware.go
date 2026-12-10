@@ -241,6 +241,9 @@ func (s *Service) lookupDevice(ctx context.Context, raw string) (Device, error) 
 	if err != nil {
 		return Device{}, fmt.Errorf("look up device: %w", err)
 	}
+	if d.Kind == "tv" && seen <= s.now().Add(-tvIdle).Unix() {
+		return Device{}, ErrInvalidToken
+	}
 	s.TouchDevice(d.ID, seen)
 	return d, nil
 }
