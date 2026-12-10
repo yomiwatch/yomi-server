@@ -24,37 +24,10 @@ const (
 // Screensaver picks the titles (movies and series with a backdrop, visible
 // to the profile) for the TV screensaver, in a random order per call.
 func (c *Catalog) Screensaver(ctx context.Context, profileID int64) ([]Item, error) {
-	rows, err := c.rd.QueryContext(ctx, `SELECT i.id, `+SortAdded+`, CASE WHEN i.kind = 'movie'
-			THEN EXISTS (SELECT 1 FROM progress pd WHERE pd.item_id = i.id AND pd.profile_id = @pid)
-			ELSE EXISTS (SELECT 1 FROM items z2 JOIN items e2 ON e2.parent_id = z2.id
-				JOIN progress pd ON pd.item_id = e2.id AND pd.profile_id = @pid WHERE z2.parent_id = i.id) END
-		FROM items i WHERE i.kind IN ('movie', 'series') AND `+visibleCond+` AND i.backdrop != ''`,
-		sql.Named("pid", profileID))
+	newer, fresh, known, err := c.screensaverPools(ctx, profileID)
 	if err != nil {
-		return nil, fmt.Errorf("query screensaver: %w", err)
-	}
-	defer rows.Close()
-	cutoff := c.now().Add(-screensaverNewDays * 24 * time.Hour).Unix()
-	var fresh, newer, known []int64
-	for rows.Next() {
-		var id, added int64
-		var started bool
-		if err := rows.Scan(&id, &added, &started); err != nil {
-			return nil, err
-		}
-		switch {
-		case started:
-			known = append(known, id)
-		case added >= cutoff:
-			newer = append(newer, id)
-		default:
-			fresh = append(fresh, id)
-		}
-	}
-	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	rows.Close()
 
 	var picked []int64
 	for _, p := range [][]int64{newer, fresh, known} {
@@ -89,4 +62,40 @@ func (c *Catalog) Screensaver(ctx context.Context, profileID int64) ([]Item, err
 	}
 	slices.SortFunc(items, func(a, b Item) int { return pos[a.ID] - pos[b.ID] })
 	return items, nil
+}
+
+// screensaverPools sorts the candidate titles into new (not started, added
+// in the last screensaverNewDays days; a series by its newest episode),
+// fresh (other not started) and known (started) ones.
+func (c *Catalog) screensaverPools(ctx context.Context, profileID int64) (newer, fresh, known []int64, err error) {
+	rows, err := c.rd.QueryContext(ctx, `SELECT i.id, `+SortAdded+`, CASE WHEN i.kind = 'movie'
+			THEN EXISTS (SELECT 1 FROM progress pd WHERE pd.item_id = i.id AND pd.profile_id = @pid)
+			ELSE EXISTS (SELECT 1 FROM items z2 JOIN items e2 ON e2.parent_id = z2.id
+				JOIN progress pd ON pd.item_id = e2.id AND pd.profile_id = @pid WHERE z2.parent_id = i.id) END
+		FROM items i WHERE i.kind IN ('movie', 'series') AND `+visibleCond+` AND i.backdrop != ''`,
+		sql.Named("pid", profileID))
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("query screensaver: %w", err)
+	}
+	defer rows.Close()
+	cutoff := c.now().Add(-screensaverNewDays * 24 * time.Hour).Unix()
+	for rows.Next() {
+		var id, added int64
+		var started bool
+		if err := rows.Scan(&id, &added, &started); err != nil {
+			return nil, nil, nil, err
+		}
+		switch {
+		case started:
+			known = append(known, id)
+		case added >= cutoff:
+			newer = append(newer, id)
+		default:
+			fresh = append(fresh, id)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, nil, err
+	}
+	return newer, fresh, known, nil
 }

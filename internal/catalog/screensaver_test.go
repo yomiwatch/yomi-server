@@ -115,15 +115,14 @@ func TestScreensaverSeriesNewByNewestEpisode(t *testing.T) {
 	ep2 := s.episode(show, "Show", 2)
 	s.addedAt(s.clock.Unix()-2*86400, ep2)
 	s.movies("Old", 30, 1000)
-	// 1 new title, 30 older not started: the series must be picked as new.
-	for range 5 {
-		items, err := c.Screensaver(t.Context(), pid)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !slices.Contains(ids(items), show) {
-			t.Fatalf("series with a new episode missing from %v", ids(items))
-		}
+	// The series counts as new by its newest episode (2 days old), not by its own old date.
+	newer, fresh, known, err := c.screensaverPools(t.Context(), pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(newer, []int64{show}) || slices.Contains(fresh, show) || len(known) != 0 || len(fresh) != 30 {
+		t.Fatalf("pools: new %v, fresh %d titles (series in it: %v), started %v; want the series as the only new one",
+			newer, len(fresh), slices.Contains(fresh, show), known)
 	}
 }
 
