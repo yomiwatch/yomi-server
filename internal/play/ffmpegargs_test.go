@@ -36,15 +36,15 @@ func TestBuildArgs(t *testing.T) {
 		{"remux h264 aac",
 			Decision{Method: "remux", VideoCopy: true, VideoCodec: "copy", AudioIndex: 1, AudioCodec: "copy", AudioChannels: 2, SubtitleIndex: -1, SourceVideoCodec: "h264", SourceWidth: 1920},
 			0, cpu,
-			args(pre, []string{"-readrate", "2", "-readrate_initial_burst", "60", "-i", "/m/a.mkv", "-map", "0:V:0", "-map", "0:1", "-c:v", "copy", "-c:a", "copy"}, out)},
+			args(pre, []string{"-readrate", "2", "-readrate_initial_burst", "60", "-i", "/m/a.mkv", "-map", "0:V:0", "-map", "0:1", "-c:v", "copy", "-bsf:v", copyDurations, "-c:a", "copy"}, out)},
 		{"copied aac gets aac_adtstoasc (ADTS from MPEG-TS cannot go into fMP4 as is)",
 			Decision{Method: "remux", VideoCopy: true, VideoCodec: "copy", AudioIndex: 1, AudioCodec: "copy", AudioChannels: 2, SubtitleIndex: -1, SourceVideoCodec: "h264", SourceWidth: 1920, SourceAudioCodec: "aac"},
 			0, cpu,
-			args(pre, []string{"-readrate", "2", "-readrate_initial_burst", "60", "-i", "/m/a.mkv", "-map", "0:V:0", "-map", "0:1", "-c:v", "copy", "-c:a", "copy", "-bsf:a", "aac_adtstoasc"}, out)},
+			args(pre, []string{"-readrate", "2", "-readrate_initial_burst", "60", "-i", "/m/a.mkv", "-map", "0:V:0", "-map", "0:1", "-c:v", "copy", "-bsf:v", copyDurations, "-c:a", "copy", "-bsf:a", "aac_adtstoasc"}, out)},
 		{"hevc copy + eac3",
 			Decision{Method: "audio", VideoCopy: true, VideoCodec: "copy", AudioIndex: 2, AudioCodec: "eac3", AudioChannels: 6, SubtitleIndex: -1, SourceVideoCodec: "hevc", SourceHDR: "hdr10", SourceWidth: 3840},
 			0, cpu,
-			args(pre, []string{"-readrate", "2", "-readrate_initial_burst", "60", "-i", "/m/a.mkv", "-map", "0:V:0", "-map", "0:2", "-c:v", "copy", "-tag:v", "hvc1", "-c:a", "eac3", "-b:a", "640k", "-ac", "6"}, out)},
+			args(pre, []string{"-readrate", "2", "-readrate_initial_burst", "60", "-i", "/m/a.mkv", "-map", "0:V:0", "-map", "0:2", "-c:v", "copy", "-bsf:v", copyDurations, "-tag:v", "hvc1", "-c:a", "eac3", "-b:a", "640k", "-ac", "6"}, out)},
 		// A copied video can only start on a keyframe. Without
 		// -noaccurate_seek the converted audio starts exactly at -ss, up to a
 		// GOP later than the video; hls.js closes that gap by pulling the
@@ -52,7 +52,7 @@ func TestBuildArgs(t *testing.T) {
 		{"remux with -ss seeks audio to the video keyframe (A/V sync)",
 			Decision{Method: "audio", VideoCopy: true, VideoCodec: "copy", AudioIndex: 1, AudioCodec: "aac", AudioChannels: 2, SubtitleIndex: -1, SourceVideoCodec: "h264", SourceWidth: 1920},
 			600.5, cpu,
-			args(pre, []string{"-noaccurate_seek", "-ss", "600.5", "-readrate", "2", "-readrate_initial_burst", "60", "-i", "/m/a.mkv", "-map", "0:V:0", "-map", "0:1", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ac", "2"}, out)},
+			args(pre, []string{"-noaccurate_seek", "-ss", "600.5", "-readrate", "2", "-readrate_initial_burst", "60", "-i", "/m/a.mkv", "-map", "0:V:0", "-map", "0:1", "-c:v", "copy", "-bsf:v", copyDurations, "-c:a", "aac", "-b:a", "192k", "-ac", "2"}, out)},
 		{"video h264 libx264 with -ss",
 			Decision{Method: "video", VideoCodec: "h264", AudioIndex: 1, AudioCodec: "aac", AudioChannels: 2, SubtitleIndex: -1, SourceVideoCodec: "av1", SourceWidth: 1920},
 			12.3456, cpu,
@@ -115,11 +115,11 @@ func TestBuildArgs(t *testing.T) {
 		{"eac3 without channel count",
 			Decision{Method: "audio", VideoCopy: true, VideoCodec: "copy", AudioIndex: 1, AudioCodec: "eac3", SubtitleIndex: -1, SourceVideoCodec: "h264", SourceWidth: 1920},
 			0, cpu,
-			args(pre, []string{"-readrate", "2", "-readrate_initial_burst", "60", "-i", "/m/a.mkv", "-map", "0:V:0", "-map", "0:1", "-c:v", "copy", "-c:a", "eac3", "-b:a", "640k"}, out)},
+			args(pre, []string{"-readrate", "2", "-readrate_initial_burst", "60", "-i", "/m/a.mkv", "-map", "0:V:0", "-map", "0:1", "-c:v", "copy", "-bsf:v", copyDurations, "-c:a", "eac3", "-b:a", "640k"}, out)},
 		{"vtt subtitle is not ffmpeg's job + no audio",
 			Decision{Method: "remux", VideoCopy: true, VideoCodec: "copy", AudioIndex: -1, Subtitle: "vtt", SubtitleIndex: 2, SourceVideoCodec: "h264", SourceWidth: 1280},
 			0, cpu,
-			args(pre, []string{"-readrate", "2", "-readrate_initial_burst", "60", "-i", "/m/a.mkv", "-map", "0:V:0", "-an", "-c:v", "copy"}, out)},
+			args(pre, []string{"-readrate", "2", "-readrate_initial_burst", "60", "-i", "/m/a.mkv", "-map", "0:V:0", "-an", "-c:v", "copy", "-bsf:v", copyDurations}, out)},
 
 		// Limited sessions (VideoKbps > 0): scale into the step's box and cap the bitrate.
 		{"limited cpu 4k → 720p",

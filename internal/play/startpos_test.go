@@ -140,3 +140,53 @@ func TestStreamStartMatchesRemux(t *testing.T) {
 		}
 	}
 }
+
+// TestRemuxKeepsFrameTimes: MKV files often store a packet duration longer
+// than the frame (the frame before a keyframe at 83 ms in a 23.976 film).
+// The fMP4 muxer starts each segment where the previous one's last packet
+// ends by that duration, so the segment's keyframe came out a frame late, on
+// the time of another frame, and players dropped a frame at every segment.
+// The remuxed frames must stay one frame apart.
+func TestRemuxKeepsFrameTimes(t *testing.T) {
+	ffmpeg, ffprobe := ffTools(t)
+	dir := t.TempDir()
+	mkv := filepath.Join(dir, "src.mkv")
+	gen := exec.Command(ffmpeg, "-nostdin", "-v", "error", "-y",
+		"-f", "lavfi", "-i", "testsrc2=size=160x120:rate=24000/1001:duration=30",
+		"-c:v", "libx264", "-bf", "2", "-g", "90", "-keyint_min", "90", "-sc_threshold", "0",
+		"-bsf:v", "setts=pts=PTS:dts=DTS:duration=DURATION*2", mkv)
+	if b, err := gen.CombinedOutput(); err != nil {
+		t.Skipf("cannot make a test file (libx264?): %v: %s", err, b)
+	}
+	d := Decision{Method: "remux", VideoCopy: true, VideoCodec: "copy", AudioIndex: -1, SubtitleIndex: -1, SourceVideoCodec: "h264"}
+	for _, at := range []float64{0, 10} {
+		out := filepath.Join(dir, fmt.Sprintf("out-%v", at))
+		os.MkdirAll(out, 0o755)
+		if b, err := exec.Command(ffmpeg, BuildArgs(mkv, d, at, hw.Hardware{Kind: "cpu"}, out)...).CombinedOutput(); err != nil {
+			t.Fatalf("at=%v: remux: %v: %s", at, err, b)
+		}
+		playlist := filepath.Join(out, "index.m3u8")
+		// B-frames keep their order: in decode order the shown time goes back now and then.
+		decoded, err := exec.Command(ffprobe, "-v", "error", "-select_streams", "v:0",
+			"-show_entries", "packet=pts_time", "-of", "csv=p=0", playlist).Output()
+		if err != nil {
+			t.Fatalf("at=%v: ffprobe: %v", at, err)
+		}
+		reordered, last := false, math.Inf(-1)
+		for _, line := range strings.Fields(string(decoded)) {
+			v, _ := strconv.ParseFloat(line, 64)
+			reordered = reordered || v < last
+			last = v
+		}
+		if !reordered {
+			t.Errorf("at=%v: frames lost their B-frame order (shown time = decode time)", at)
+		}
+		frames, _ := packets(t, ffprobe, playlist, "v:0")
+		const frame = 1001.0 / 24000
+		for i := 1; i < len(frames); i++ {
+			if step := frames[i].pts - frames[i-1].pts; math.Abs(step-frame) > 0.002 {
+				t.Errorf("at=%v: frame at %.3f is %.0f ms after the previous one, want %.0f ms", at, frames[i].pts, step*1000, frame*1000)
+			}
+		}
+	}
+}
