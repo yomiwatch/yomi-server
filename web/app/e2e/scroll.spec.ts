@@ -73,3 +73,27 @@ test("Back returns to the same spot", async ({ page }) => {
   await expect(page).toHaveURL(/\/movies$/);
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(600);
 });
+
+// Marking reloads the list; replacing all its cards at once used to shorten the
+// page for a moment and lose the scroll.
+test("marking a title watched keeps the scroll position", async ({ page }) => {
+  const password = "mark-test-password";
+  await page.goto(web.url(`invite/${await web.invite("Mark")}`));
+  await acceptInvitation(page, "marker", password);
+  await page.goto(web.url("account/household"));
+  await addProfile(page, "Mo", undefined, password);
+
+  await page.goto(web.url("movies"));
+  await expect(page.getByRole("link", { name: /^Film 30/ })).toBeAttached();
+  await page.evaluate(() => window.scrollTo(0, 600));
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(600);
+  const card = page.locator(".tile").filter({ has: page.getByRole("link", { name: /^Film 20 / }) });
+  await card.hover();
+  const before = await page.evaluate(() => window.scrollY);
+  await card.getByRole("button", { name: /^Options for/ }).click();
+  await page.getByRole("menuitem", { name: "Mark as watched" }).click();
+  await expect(card.locator(".poster-watched")).toBeVisible();
+  // The list reloads after the mark; the page must not jump while it does.
+  await page.waitForTimeout(1000);
+  expect(await page.evaluate(() => window.scrollY)).toBe(before);
+});

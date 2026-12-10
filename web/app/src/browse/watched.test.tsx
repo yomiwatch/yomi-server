@@ -122,6 +122,25 @@ describe("card menu", () => {
     expect(within(again.menu).getByRole("menuitem").textContent).toBe("Mark as unwatched");
   });
 
+  // Replacing every card at once shortened the page for a moment, and the browser lost the scroll.
+  it("keeps the grid's cards in place when the list reloads after marking", async () => {
+    let done = false;
+    mountApp("/movies", (c) => {
+      if (c.path.startsWith("/api/v1/items?"))
+        return { total: 2, items: [item(1, done ? { progress: { positionS: 0, durationS: 60, watched: true } } : {}), item(2)] };
+      const r = watchedRoute(c);
+      if (r) done = true;
+      return r;
+    });
+    const other = await screen.findByRole("link", { name: /^Title 2/ });
+    const marked = screen.getByRole("link", { name: /^Title 1/ });
+    const { user, menu } = await openMenu("Options for Title 1");
+    await user.click(within(menu).getByRole("menuitem", { name: "Mark as watched" }));
+    await waitFor(() => expect(marked.querySelector(".poster-watched")).not.toBeNull());
+    expect(screen.getByRole("link", { name: /^Title 1/ })).toBe(marked);
+    expect(screen.getByRole("link", { name: /^Title 2/ })).toBe(other);
+  });
+
   it("does not pull the focus back when it was moved during the reload", async () => {
     let release: (() => void) | undefined;
     let homes = 0;
@@ -139,8 +158,10 @@ describe("card menu", () => {
     const elsewhere = screen.getByRole("button", { name: "Options for Title 2" });
     elsewhere.focus();
     release!();
-    await waitFor(() => expect(screen.getByRole("button", { name: "Options for Title 2" })).not.toBe(elsewhere));
-    expect(document.activeElement?.getAttribute("aria-label")).not.toBe("Options for Title 1");
+    await new Promise((r) => setTimeout(r, 50));
+    // The cards stay (the reload merges by id), and so does the focus where it was moved.
+    expect(screen.getByRole("button", { name: "Options for Title 2" })).toBe(elsewhere);
+    expect(document.activeElement).toBe(elsewhere);
   });
 
   it("after a failed reload, a later card of that title does not take the focus", async () => {

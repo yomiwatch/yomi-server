@@ -1,5 +1,6 @@
 // Loading helpers for the browse pages.
 import { createEffect, createSignal, on, onCleanup, untrack } from "solid-js";
+import { createStore, reconcile } from "solid-js/store";
 import type { Item } from "@yomiwatch/sdk/api/types";
 import { useSession } from "../state/session";
 import { reloadStarted, watchedVersion } from "./watched";
@@ -25,10 +26,17 @@ export interface Load<T> {
  * After something was marked (un)watched it fetches again but keeps showing
  * the old answer until the new one is there (no spinner, no lost scroll); if
  * that fetch fails, the old answer stays and the failure is in staleError().
+ * The new answer is merged into the old one by id (reconcile): an item that is
+ * still there keeps its object, so a list's cards stay in place and only
+ * change what changed. Replacing all cards at once shortened the page for a
+ * moment, and the browser then lost the scroll position.
  */
 export function createLoad<T>(fetch: (signal: AbortSignal) => Promise<T>): Load<T> {
   const session = useSession();
-  const [data, setData] = createSignal<T>();
+  const [store, setStore] = createStore<{ v?: T }>({});
+  const data = () => store.v;
+  const setData = (v: T | undefined, merge = false) =>
+    merge ? setStore("v", reconcile(v, { key: "id" }) as never) : setStore({ v });
   const [error, setError] = createSignal<unknown>();
   const [attempt, setAttempt] = createSignal(0);
   const [staleError, setStaleError] = createSignal<unknown>();
@@ -56,7 +64,7 @@ export function createLoad<T>(fetch: (signal: AbortSignal) => Promise<T>): Load<
       (v) => {
         if (ctl.signal.aborted) return;
         setStaleError(undefined);
-        setData(() => v);
+        setData(v, quiet);
         ended();
       },
       (e: unknown) => {
