@@ -15,6 +15,8 @@ under [Unreleased]; a release moves them under its version (`docs/releasing.md`)
 
 - **Missing subtitles are clearer in the admin lists.** In the movie and series lists, a subtitle language that a title does not have is now struck through in a dashed outline instead of only dimmed, and hovering a language says what it means, for example "No Dutch subtitle" or "Dutch subtitle, not checked yet".
 
+- **At most two subtitle languages per row in the admin lists.** In the movie, series and episode lists, a row now shows at most two subtitle languages and folds the rest behind a +N button; your own subtitle languages (Admin → Settings → Subtitles) are always shown.
+
 ### Bug Fixes
 
 - **Fixed movies stuttering every few seconds.** When a video is played without converting it (remux), the picture no longer skips a frame every few seconds; this showed in some files more than others, for example as a steady stutter about every 4 seconds.

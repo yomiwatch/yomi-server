@@ -87,22 +87,22 @@ describe("MediaTable subtitle chips", () => {
     expect(screen.getByText("EN").className).toBe("media-lang");
   });
 
-  it("shows every chip when there are 3 or fewer", () => {
-    show("movie", [item(1, { subtitleLanguages: ["en", "fr"] })], vi.fn(), vi.fn(), ["nl"]);
-    expect(document.querySelectorAll(".media-lang")).toHaveLength(3);
+  it("shows every chip when there are 2 or fewer", () => {
+    show("movie", [item(1, { subtitleLanguages: ["en"] })], vi.fn(), vi.fn(), ["nl"]);
+    expect(document.querySelectorAll(".media-lang")).toHaveLength(2);
     expect(screen.queryByRole("button", { name: /^Also:/ })).toBeNull();
   });
 
-  it("folds the other languages past 3 behind a +N button", () => {
+  it("folds the other languages past 2 behind a +N button", () => {
     show("movie", [item(1, { subtitleLanguages: ["en", "fr", "de", "es", "it"] })], vi.fn(), vi.fn(), ["nl"]);
     const texts = () => [...document.querySelectorAll(".media-lang")].map((c) => c.textContent);
-    expect(texts()).toEqual(["NL (No Dutch subtitle)", "EN", "FR", "+3"]);
-    const more = screen.getByRole("button", { name: "Also: DE, ES, IT" });
+    expect(texts()).toEqual(["NL (No Dutch subtitle)", "EN", "+4"]);
+    const more = screen.getByRole("button", { name: "Also: FR, DE, ES, IT" });
     expect(more.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(more);
     expect(texts()).toEqual(["NL (No Dutch subtitle)", "EN", "FR", "DE", "ES", "IT", "Show fewer"]);
     fireEvent.click(screen.getByRole("button", { name: "Show fewer" }));
-    expect(texts()).toEqual(["NL (No Dutch subtitle)", "EN", "FR", "+3"]);
+    expect(texts()).toEqual(["NL (No Dutch subtitle)", "EN", "+4"]);
   });
 });
 

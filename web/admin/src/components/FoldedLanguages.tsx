@@ -5,7 +5,7 @@ import { createSignal, For, Show } from "solid-js";
 import { t } from "../i18n";
 
 /** At most this many language chips in a row, wanted ones included. */
-export const MAX_CHIPS = 3;
+export const MAX_CHIPS = 2;
 
 export interface FoldedLanguagesProps {
   /** The labels of the other languages, in order. */
