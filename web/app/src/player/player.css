@@ -261,9 +261,15 @@
   align-items: center;
 }
 
+/* The drawing is inset by half a thumb on each side: the range input's thumb
+   (16px, as the drawn one) never leaves the bar, so a value maps to
+   8px + value × (width − 16px). Drawn the same way, the thumb lands under
+   the pointer wherever the bar is clicked. */
 .pl-bar-svg {
   display: block;
   overflow: visible;
+  width: calc(100% - 16px);
+  margin: 0 8px;
 }
 
 .pl-bar-track {
@@ -291,6 +297,24 @@
   margin: 0;
   opacity: 0;
   cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+}
+
+/* The invisible thumb is exactly as wide as the drawn one (see .pl-bar-svg). */
+.pl-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border: 0;
+}
+
+.pl-range::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border: 0;
 }
 
 .pl-bar:focus-within .pl-bar-thumb {

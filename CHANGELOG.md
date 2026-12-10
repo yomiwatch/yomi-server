@@ -9,6 +9,10 @@ under [Unreleased]; a release moves them under its version (`docs/releasing.md`)
 
 - **Long device names stay on one line.** In the list of paired devices (Admin → Devices, and Devices on the web), a long name such as a browser with all its versions is cut off with … ; hover it to see the whole name.
 
+### Bug Fixes
+
+- **Fixed the seek bar's dot landing beside the pointer.** In the web app's player, clicking or dragging on the seek bar now puts the dot exactly under the pointer; before, it landed up to a dot's width to the side, most near the ends.
+
 ## [0.6.0] - 2026-12-10
 
 ### New Features
