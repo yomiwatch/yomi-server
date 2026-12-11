@@ -1014,5 +1014,7 @@
   "providers.removeTitle": "Remove provider",
   "providers.removeMessage": "Remove {name}? Its login is deleted and it is no longer used for {kind}.",
   "subprovider.tmdb.key": "Own API key",
-  "subprovider.tmdb.key.hint": "Empty: Yomi's key is used"
+  "subprovider.tmdb.key.hint": "Empty: Yomi's key is used",
+  "subprovider.theintrodb.apiKey": "API key",
+  "subprovider.theintrodb.apiKey.hint": "Optional: a free key from theintrodb.org raises the daily limit"
 }

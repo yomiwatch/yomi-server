@@ -1014,5 +1014,7 @@
   "providers.removeTitle": "Provider verwijderen",
   "providers.removeMessage": "{name} verwijderen? De inloggegevens worden gewist en de provider wordt niet meer gebruikt voor {kind}.",
   "subprovider.tmdb.key": "Eigen API-sleutel",
-  "subprovider.tmdb.key.hint": "Leeg: de sleutel van Yomi wordt gebruikt"
+  "subprovider.tmdb.key.hint": "Leeg: de sleutel van Yomi wordt gebruikt",
+  "subprovider.theintrodb.apiKey": "API-sleutel",
+  "subprovider.theintrodb.apiKey.hint": "Optioneel: een gratis sleutel van theintrodb.org verhoogt de daglimiet"
 }
