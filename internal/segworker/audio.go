@@ -4,6 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/yomiwatch/yomi-server/internal/audioseg"
@@ -16,9 +19,8 @@ import (
 // at a time, after the per-file sources of a wake.
 const (
 	// audioBudget is how long one wake may spend on audio; the next wake
-	// goes on. It is checked between seasons: a season once started is
-	// finished (unless someone starts watching), so one large season can
-	// run past it.
+	// goes on. It is checked before each file: a season stopped half way
+	// stores nothing, and the next wake goes on with the cached prints.
 	audioBudget = 5 * time.Minute
 	// watchingFor: progress stored this recently means someone is watching,
 	// and the audio work waits.
@@ -27,6 +29,10 @@ const (
 	// compare.
 	minSeasonFiles = 2
 )
+
+// watchEvery: how often a running fingerprint checks whether someone
+// started watching (a var for tests).
+var watchEvery = 10 * time.Second
 
 // audioFrom are the played files of the episodes the audio source looks
 // at (i the episode, s its series, pf the file, l its audio lookup).
@@ -42,6 +48,8 @@ type audioFile struct {
 	fileID    int64
 	path      string
 	probeJSON string
+	due       bool // its audio lookup is due (none, or an error to retry)
+	retry     bool // due as an error to retry
 }
 
 // audio analyses due seasons until the budget of this wake is spent or
@@ -60,8 +68,8 @@ func (r *run) audio(ctx context.Context, queued []int64, sources []string) (more
 	w.mu.Unlock()
 	start := w.now()
 	done := map[seasonKey]bool{}
-	for w.now().Sub(start) < audioBudget {
-		if ctx.Err() != nil {
+	for {
+		if r.yield(ctx, start) {
 			return true
 		}
 		k, isQueued, ok, err := w.nextSeason(ctx, pending, sources)
@@ -87,11 +95,24 @@ func (r *run) audio(ctx context.Context, queued []int64, sources []string) (more
 			return false // still due after its analysis (storing failed): next wake
 		}
 		done[k] = true
-		if !r.season(ctx, k, sources) {
+		if !r.season(ctx, k, sources, start) {
 			return true
 		}
 	}
-	return true
+}
+
+// yield reports whether the audio work of this wake stops for now: ctx
+// ended, the budget (from start) is spent, an item was queued (its
+// per-file lookups go first, in the next wake) or someone watches.
+func (r *run) yield(ctx context.Context, start time.Time) bool {
+	w := r.w
+	if ctx.Err() != nil || w.now().Sub(start) >= audioBudget {
+		return true
+	}
+	w.mu.Lock()
+	queued := len(w.pending) > 0
+	w.mu.Unlock()
+	return queued || w.watching(ctx)
 }
 
 // audioDue is true for a file (in audioFrom) due for audio analysis: no
@@ -100,10 +121,11 @@ const audioDue = `(l.file_id IS NULL OR l.result = 'error' AND l.checked_at <= @
 
 // nextSeason gives the next season due for audio analysis: one of its
 // files has no audio lookup, or an error older than retryError. In order:
-// seasons of queued items, seasons with an episode lacking a certain
-// intro or certain credits from an enabled source, then newest added
-// first (within a series the earlier season first, so a season's first
-// episode can use the stored audio of the season before).
+// seasons of queued items, then per series: series with a due season
+// lacking a certain intro or certain credits from an enabled source
+// first, then the series with the newest added episode; within a series
+// the earlier season first, so a season's first episode can use the
+// stored audio of the season before.
 func (w *Worker) nextSeason(ctx context.Context, queued []int64, sources []string) (k seasonKey, isQueued, ok bool, err error) {
 	errBefore := sql.Named("error", w.now().Add(-retryError).Unix())
 	// Cheap first: most wakes nothing is due.
@@ -115,9 +137,10 @@ func (w *Worker) nextSeason(ctx context.Context, queued []int64, sources []strin
 	src, _ := json.Marshal(sources)
 	err = w.rd.QueryRowContext(ctx, `SELECT s.id, i.season,
 			MAX(i.id IN (SELECT value FROM json_each(@queued))) AS queued,
-			MAX((SELECT COUNT(DISTINCT sg.kind) FROM segments sg WHERE sg.file_id = pf.id AND sg.certain
-				AND sg.kind IN ('intro', 'credits') AND sg.source IN (SELECT value FROM json_each(@sources))) < 2) AS lacking,
-			MAX(i.added_at) AS newest
+			MAX(MAX((SELECT COUNT(DISTINCT sg.kind) FROM segments sg WHERE sg.file_id = pf.id AND sg.certain
+				AND sg.kind IN ('intro', 'credits') AND sg.source IN (SELECT value FROM json_each(@sources))) < 2))
+				OVER (PARTITION BY s.id) AS lacking,
+			MAX(MAX(i.added_at)) OVER (PARTITION BY s.id) AS newest
 		`+audioFrom+`
 		GROUP BY s.id, i.season
 		HAVING MAX`+audioDue+`
@@ -148,7 +171,8 @@ func (w *Worker) lastBefore(ctx context.Context, k seasonKey) (*audioFile, error
 }
 
 func (w *Worker) audioFiles(ctx context.Context, where string, args ...any) ([]audioFile, error) {
-	rows, err := w.rd.QueryContext(ctx, `SELECT pf.id, pf.path, pf.probe_json `+audioFrom+` `+where, args...)
+	rows, err := w.rd.QueryContext(ctx, `SELECT pf.id, pf.path, pf.probe_json,
+		COALESCE(l.result, ''), COALESCE(l.checked_at, 0), l.file_id IS NOT NULL `+audioFrom+` `+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -156,17 +180,24 @@ func (w *Worker) audioFiles(ctx context.Context, where string, args ...any) ([]a
 	var out []audioFile
 	for rows.Next() {
 		var f audioFile
-		if err := rows.Scan(&f.fileID, &f.path, &f.probeJSON); err != nil {
+		var result string
+		var checked int64
+		var looked bool
+		if err := rows.Scan(&f.fileID, &f.path, &f.probeJSON, &result, &checked, &looked); err != nil {
 			return nil, err
 		}
+		f.retry = looked && result == resultError && checked <= w.now().Add(-retryError).Unix()
+		f.due = !looked || f.retry
 		out = append(out, f)
 	}
 	return out, rows.Err()
 }
 
 // season analyses the audio of season k and stores the result per file;
-// false when it stopped (someone watches, or ctx ended) before storing.
-func (r *run) season(ctx context.Context, k seasonKey, sources []string) bool {
+// false when it stopped (see yield) before storing. When the only due files
+// are errors to retry, only their prints are retried first: the season is
+// analysed again only when one succeeds.
+func (r *run) season(ctx context.Context, k seasonKey, sources []string, start time.Time) bool {
 	w := r.w
 	files, err := w.seasonFiles(ctx, k)
 	if err != nil {
@@ -177,7 +208,7 @@ func (r *run) season(ctx context.Context, k seasonKey, sources []string) bool {
 	}
 	if len(files) < minSeasonFiles {
 		for _, f := range files {
-			r.storeAudio(ctx, f.fileID, nil)
+			r.storeAudio(ctx, f, nil)
 		}
 		return true
 	}
@@ -192,16 +223,41 @@ func (r *run) season(ctx context.Context, k seasonKey, sources []string) bool {
 		}
 	}
 	eps := make([]audioseg.Episode, len(files))
+	printed := make([]bool, len(files))
 	failed := map[int64]bool{}
-	for i, f := range files {
-		ep, ok, stop := r.episode(ctx, f, others, true)
+	// get fingerprints file i; false: stop.
+	get := func(i int) bool {
+		if r.yield(ctx, start) {
+			return false
+		}
+		ep, ok, stop := r.episode(ctx, files[i], others, true)
 		if stop {
 			return false
 		}
 		if !ok {
-			failed[f.fileID] = true
+			failed[files[i].fileID] = true
 		}
-		eps[i] = ep
+		eps[i], printed[i] = ep, true
+		return true
+	}
+	if onlyRetries(files) {
+		succeeded := false
+		for i, f := range files {
+			if f.due {
+				if !get(i) {
+					return false
+				}
+				succeeded = succeeded || !failed[f.fileID]
+			}
+		}
+		if !succeeded {
+			return true // marked error again
+		}
+	}
+	for i := range files {
+		if !printed[i] && !get(i) {
+			return false
+		}
 	}
 	var before *audioseg.Episode
 	prev, err := w.lastBefore(ctx, k)
@@ -209,6 +265,9 @@ func (r *run) season(ctx context.Context, k seasonKey, sources []string) bool {
 		w.log.Warn("reading files for audio analysis failed", "err", err)
 	}
 	if prev != nil {
+		if r.yield(ctx, start) {
+			return false
+		}
 		ep, ok, stop := r.episode(ctx, *prev, all, false)
 		if stop {
 			return false
@@ -228,11 +287,23 @@ func (r *run) season(ctx context.Context, k seasonKey, sources []string) bool {
 				sane = append(sane, s)
 			}
 		}
-		if !r.storeAudio(ctx, f.fileID, sane) {
+		if !r.storeAudio(ctx, f, sane) {
 			return false
 		}
 	}
 	return true
+}
+
+// onlyRetries reports whether the due files are all errors to retry.
+func onlyRetries(files []audioFile) bool {
+	due := false
+	for _, f := range files {
+		if f.due && !f.retry {
+			return false
+		}
+		due = due || f.due
+	}
+	return due
 }
 
 // analyse is audioseg.Analyse; tests look at what it gets.
@@ -240,14 +311,11 @@ var analyse = audioseg.Analyse
 
 // episode fingerprints f and reads its stored segments of the sources
 // given (merged). ok false: the file failed (marked error when mark is set; the
-// last episode of the previous season is not). stop: someone watches or
-// ctx ended; nothing is marked.
+// last episode of the previous season is not). stop: someone started
+// watching during the fingerprint or ctx ended; nothing is marked.
 func (r *run) episode(ctx context.Context, f audioFile, others []segments.Source, mark bool) (ep audioseg.Episode, ok, stop bool) {
 	w := r.w
 	ep.FileID = f.fileID
-	if w.watching(ctx) || ctx.Err() != nil {
-		return ep, false, true
-	}
 	info, err := probe.Parse([]byte(f.probeJSON))
 	if err != nil {
 		w.log.Warn("reading the probe of a file failed", "file", f.fileID, "err", err)
@@ -257,9 +325,9 @@ func (r *run) episode(ctx context.Context, f audioFile, others []segments.Source
 		return ep, false, false
 	}
 	ep.DurationS = info.DurationS
-	ep.Print, err = w.cfg.Print(ctx, f.fileID, f.path, info)
+	ep.Print, err = r.print(ctx, f, info)
 	if err != nil {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || errors.Is(err, errWatching) {
 			return ep, false, true
 		}
 		w.log.Warn("fingerprinting audio failed", "file", f.fileID, "err", err)
@@ -303,10 +371,51 @@ func (r *run) episode(ctx context.Context, f audioFile, others []segments.Source
 	return ep, true, false
 }
 
-// storeAudio stores the audio segments of a file: found with segments,
-// else not_found. false when storing failed.
-func (r *run) storeAudio(ctx context.Context, fileID int64, segs []segments.Segment) bool {
+// errWatching: a fingerprint was stopped because someone started watching.
+var errWatching = errors.New("someone started watching")
+
+// print fingerprints f, checking every watchEvery whether someone started
+// watching; then it stops ffmpeg and returns errWatching.
+func (r *run) print(ctx context.Context, f audioFile, info probe.Info) ([]uint32, error) {
 	w := r.w
+	pctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var watched atomic.Bool
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		t := time.NewTicker(watchEvery)
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-t.C:
+				if ctx.Err() == nil && w.watching(ctx) {
+					watched.Store(true)
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	out, err := w.cfg.Print(pctx, f.fileID, f.path, info)
+	close(done)
+	wg.Wait()
+	if err != nil && watched.Load() {
+		return nil, errWatching
+	}
+	return out, err
+}
+
+// storeAudio stores the audio segments of a file: found with segments,
+// else not_found; counted in the run when its lookup was due. false when
+// storing failed.
+func (r *run) storeAudio(ctx context.Context, f audioFile, segs []segments.Segment) bool {
+	w := r.w
+	fileID := f.fileID
 	result := resultNotFound
 	if len(segs) > 0 {
 		result = resultFound
@@ -317,9 +426,11 @@ func (r *run) storeAudio(ctx context.Context, fileID int64, segs []segments.Segm
 		}
 		return false
 	}
-	if result == resultFound {
+	switch {
+	case !f.due:
+	case result == resultFound:
 		r.st.found++
-	} else {
+	default:
 		r.st.notFound++
 	}
 	return true

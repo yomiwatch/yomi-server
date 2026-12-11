@@ -445,3 +445,171 @@ func TestAudioSkipHoldsPreviewAndCreditsToEnd(t *testing.T) {
 		t.Fatalf("skip = %+v, want credits 1300 to the end and the preview", got)
 	}
 }
+
+// An item queued while a season is analysed gets its per-file lookups
+// before the season goes on: the season stops, nothing of it is stored.
+func TestAudioSeasonYieldsToQueue(t *testing.T) {
+	a := newAudioEnv(t)
+	var movie int64
+	seen := map[int]string{} // the movie's chapters lookup at each print call
+	a.prints.onCall = func(n int) {
+		if n == 1 {
+			item, f := a.movie("Queued", 0, probeAudio, 99)
+			movie = f
+			a.w.Queue(item)
+			return
+		}
+		r, _ := a.lookup(movie, segments.SourceChapters)
+		seen[n] = r
+	}
+	a.wake()
+	if c := a.prints.called(); len(c) != 1 {
+		t.Fatalf("fingerprinted %v, want the season to stop after the first file", c)
+	}
+	for _, f := range a.s1 {
+		if r, _ := a.lookup(f, segments.SourceAudio); r != "" {
+			t.Fatalf("file %d: lookup %q of a stopped season", f, r)
+		}
+	}
+	a.wake()
+	if r := seen[2]; r != "not_found" {
+		t.Fatalf("queued movie lookup %q when the season went on, want it done first", r)
+	}
+	for _, f := range a.s1 {
+		if r, _ := a.lookup(f, segments.SourceAudio); r != "found" {
+			t.Fatalf("file %d: lookup %q", f, r)
+		}
+	}
+}
+
+// The audio budget is checked per file: a season stops when it is spent,
+// and the next wake goes on.
+func TestAudioSeasonStopsAtBudget(t *testing.T) {
+	a := newAudioEnv(t)
+	a.prints.onCall = func(n int) {
+		if n == 1 {
+			a.now = a.now.Add(audioBudget + time.Second)
+		}
+	}
+	a.wake()
+	if c := a.prints.called(); len(c) != 1 {
+		t.Fatalf("fingerprinted %v, want the season to stop after the first file", c)
+	}
+	if r, _ := a.lookup(a.s1[0], segments.SourceAudio); r != "" {
+		t.Fatalf("lookup %q of a stopped season", r)
+	}
+	a.prints.onCall = nil
+	a.wake()
+	for _, f := range a.s1 {
+		if r, _ := a.lookup(f, segments.SourceAudio); r != "found" {
+			t.Fatalf("file %d: lookup %q in the next wake", f, r)
+		}
+	}
+}
+
+// When the only due files of a season are error retries, only their print
+// is retried; the season runs again only when one succeeds.
+func TestAudioRetryOnlyFailedPrint(t *testing.T) {
+	a := newAudioEnv(t)
+	a.prints.fail[a.s1[1]] = true
+	_, f := a.episode(a.season1, 1, 4, probeAudio, 10)
+	a.wake()
+	first := a.now.Unix()
+	a.prints.reset()
+	a.now = a.now.Add(61 * time.Minute)
+	a.wake()
+	if c := a.prints.called(); !slices.Equal(c, []int64{a.s1[1]}) {
+		t.Fatalf("fingerprinted %v, want only the failing file", c)
+	}
+	if r, at := a.lookup(a.s1[1], segments.SourceAudio); r != "error" || at != a.now.Unix() {
+		t.Fatalf("failing file: lookup %q at %d, want error now", r, at)
+	}
+	for _, id := range []int64{a.s1[0], a.s1[2], f} {
+		if r, at := a.lookup(id, segments.SourceAudio); r != "found" || at != first {
+			t.Fatalf("file %d: lookup %q at %d, want untouched", id, r, at)
+		}
+	}
+	a.prints.reset()
+	a.prints.fail = map[int64]bool{}
+	a.now = a.now.Add(61 * time.Minute)
+	a.wake()
+	if c := a.prints.called(); len(c) != 4 {
+		t.Fatalf("fingerprinted %v, want the whole season", c)
+	}
+	if r, _ := a.lookup(a.s1[1], segments.SourceAudio); r != "found" {
+		t.Fatalf("after the retry: lookup %q", r)
+	}
+	if ev := a.lastEvent(); ev == nil || ev.Data["found"].(float64) != 1 {
+		t.Fatalf("event = %+v, want 1 found (the retried file)", ev)
+	}
+}
+
+// Only the files whose lookup was due count in the run's numbers.
+func TestAudioCountsOnlyDueFiles(t *testing.T) {
+	a := newAudioEnv(t)
+	a.wake()
+	a.now = a.now.Add(time.Minute)
+	a.episode(a.season1, 1, 4, probeAudio, 20)
+	a.wake()
+	if ev := a.lastEvent(); ev == nil || ev.Data["found"].(float64) != 1 {
+		t.Fatalf("event = %+v, want 1 found", ev)
+	}
+}
+
+// A running fingerprint stops when someone starts watching; the file is
+// not marked and the next wake retries it.
+func TestAudioPrintCancelledWhenWatching(t *testing.T) {
+	a := newAudioEnv(t)
+	orig := watchEvery
+	watchEvery = 10 * time.Millisecond
+	t.Cleanup(func() { watchEvery = orig })
+	blocked := false
+	a.w.cfg.Print = func(ctx context.Context, fileID int64, path string, info probe.Info) ([]uint32, error) {
+		if blocked {
+			return a.prints.Print(ctx, fileID, path, info)
+		}
+		blocked = true
+		a.watchNow()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(5 * time.Second):
+			return nil, errors.New("not cancelled")
+		}
+	}
+	a.wake()
+	if r, _ := a.lookup(a.s1[0], segments.SourceAudio); r != "" {
+		t.Fatalf("lookup %q of a cancelled fingerprint", r)
+	}
+	if c := a.prints.called(); len(c) != 0 {
+		t.Fatalf("fingerprinted %v while watching", c)
+	}
+	a.now = a.now.Add(2 * time.Minute)
+	a.wake()
+	for _, f := range a.s1 {
+		if r, _ := a.lookup(f, segments.SourceAudio); r != "found" {
+			t.Fatalf("file %d: lookup %q after watching", f, r)
+		}
+	}
+}
+
+// Within a series the earlier season goes first, also when a later one
+// lacks segments and the earlier one does not.
+func TestAudioEarlierSeasonFirst(t *testing.T) {
+	a := newAudioEnv(t)
+	var season2 int64
+	if err := a.db.QueryRow(`SELECT id FROM items WHERE kind = 'season' AND season = 2`).Scan(&season2); err != nil {
+		t.Fatal(err)
+	}
+	_, f := a.episode(season2, 2, 2, probeAudio, 30)
+	for _, id := range a.s1 {
+		a.exec(`INSERT INTO segments(file_id, source, kind, start_s, end_s, certain) VALUES(?, 'chapters', 'intro', 0, 60, 1),
+			(?, 'chapters', 'credits', 1400, NULL, 1)`, id, id)
+		a.exec(`INSERT INTO segment_lookups(file_id, source, checked_at, result) VALUES(?, 'chapters', ?, 'found')`, id, a.now.Unix())
+	}
+	a.wake()
+	got := a.prints.called()
+	if len(got) < 3 || !slices.Equal(got[:3], a.s1) {
+		t.Fatalf("fingerprinted %v, want season 1 %v first (season 2 has %d, %d)", got, a.s1, a.s2, f)
+	}
+}
