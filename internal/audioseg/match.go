@@ -77,3 +77,24 @@ func runs(a, b []uint32, minLen int) []run {
 	}
 	return out
 }
+
+// flat reports whether run r of a and b is self-similar in either print
+// (silence or a steady sound rather than something that repeats).
+func flat(a, b []uint32, r run) bool {
+	return selfSimilar(a[r.a:r.a+r.n]) || selfSimilar(b[r.b:r.b+r.n])
+}
+
+// selfSimilar reports whether more than maxSelfSimilar of the values of p
+// match the value selfLag values later.
+func selfSimilar(p []uint32) bool {
+	if len(p) <= selfLag {
+		return false
+	}
+	n := 0
+	for i := 0; i+selfLag < len(p); i++ {
+		if same(p[i], p[i+selfLag]) {
+			n++
+		}
+	}
+	return float64(n) > maxSelfSimilar*float64(len(p)-selfLag)
+}

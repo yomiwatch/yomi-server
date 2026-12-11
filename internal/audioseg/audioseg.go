@@ -29,6 +29,12 @@ const (
 	toEndS         = 30 // credits ending this close to the end run to the end
 
 	partnersEachSide = 2 // episodes before and after one is compared with
+
+	// Silence, a black screen or a steady hum gives near-constant values that
+	// match at any offset. A run is dropped when more than maxSelfSimilar of
+	// its values match the value selfLag values (about 1 s) later.
+	selfLag        = 8
+	maxSelfSimilar = 0.5
 )
 
 // onCompare, when set, is called for every pair of episodes compared (tests).
@@ -95,7 +101,7 @@ func (f *found) compare(season []Episode, i, j int) {
 
 	wa, _ := introWindow(a)
 	wb, _ := introWindow(b)
-	if r, ok := longestRun(wa, wb); ok {
+	if r, ok := longestRun(wa, wb); ok && !flat(wa, wb, r) {
 		if l := float64(r.n) * step; l >= introMinS && l <= introMaxS {
 			f.intro[i] = append(f.intro[i], span(r.a, r.n))
 			f.intro[j] = append(f.intro[j], span(r.b, r.n))
@@ -104,7 +110,7 @@ func (f *found) compare(season []Episode, i, j int) {
 
 	wa, oa := creditsWindow(a)
 	wb, ob := creditsWindow(b)
-	if r, ok := longestRun(wa, wb); ok {
+	if r, ok := longestRun(wa, wb); ok && !flat(wa, wb, r) {
 		if float64(r.n)*step >= creditsMinS {
 			f.credits[i] = append(f.credits[i], span(oa+r.a, r.n))
 			f.credits[j] = append(f.credits[j], span(ob+r.b, r.n))

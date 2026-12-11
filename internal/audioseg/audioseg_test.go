@@ -175,3 +175,73 @@ func TestPartnersBounded(t *testing.T) {
 		}
 	}
 }
+
+// pair gives three episodes of 1500 s of noise: the middle one (X) shares
+// block p with the first and block q with the last, each at the same
+// position in both episodes.
+func pair(seed int64, pAt, pLen, qAt, qLen float64) []Episode {
+	r := rand.New(rand.NewSource(seed))
+	eps := []Episode{episode(r, 1, 1500), episode(r, 2, 1500), episode(r, 3, 1500)}
+	p, q := noise(r, at(pLen)), noise(r, at(qLen))
+	paste(r, eps[0].Print, at(pAt), p, 3)
+	paste(r, eps[1].Print, at(pAt), p, 3)
+	paste(r, eps[1].Print, at(qAt), q, 3)
+	paste(r, eps[2].Print, at(qAt), q, 3)
+	return eps
+}
+
+func TestIntroPartnersDisagreeUnsure(t *testing.T) {
+	eps := pair(19, 30, 60, 200, 60)
+	got := Analyse(eps, nil)
+	in := find(got[2], segments.KindIntro)
+	if in == nil {
+		t.Fatalf("X: no intro (%+v)", got[2])
+	}
+	if in.Certain {
+		t.Fatalf("X: intro %+v certain while its two partners match different stretches", in)
+	}
+}
+
+func TestCreditsToEndOnePartnerAgreesUnsure(t *testing.T) {
+	eps := pair(20, 1430, 60, 1200, 30) // p runs to 10 s before the end
+	got := Analyse(eps, nil)
+	c := find(got[2], segments.KindCredits)
+	if c == nil {
+		t.Fatalf("X: no credits (%+v)", got[2])
+	}
+	if c.Certain || c.EndS != nil || !within(c.StartS, 1430, 1) {
+		t.Fatalf("X: credits %+v end %v, want unsure from 1430 to the end", c, c.EndS)
+	}
+}
+
+// silence gives n near-constant values, as chromaprint gives for silence
+// or a steady hum: one value with a bit flipped now and then.
+func silence(r *rand.Rand, n int) []uint32 {
+	base := r.Uint32()
+	out := make([]uint32, n)
+	for i := range out {
+		out[i] = base
+		if i%20 == 0 {
+			base ^= 1 << uint(r.Intn(32))
+		}
+	}
+	return out
+}
+
+func TestSilenceGivesNothing(t *testing.T) {
+	r := rand.New(rand.NewSource(21))
+	quiet := silence(r, at(40))
+	var eps []Episode
+	for i, s := range []float64{40, 100, 160, 220} {
+		ep := episode(r, int64(i+1), 1500)
+		copy(ep.Print[at(s):], quiet)      // intro window
+		copy(ep.Print[at(1150+s):], quiet) // credits window
+		eps = append(eps, ep)
+	}
+	got := Analyse(eps, nil)
+	for _, ep := range eps {
+		if len(got[ep.FileID]) != 0 {
+			t.Fatalf("episode %d: %+v from silence", ep.FileID, got[ep.FileID])
+		}
+	}
+}
