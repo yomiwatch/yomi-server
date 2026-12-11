@@ -3,7 +3,6 @@
 package fingerprint
 
 import (
-	"bytes"
 	"context"
 	"encoding/binary"
 	"fmt"
@@ -85,7 +84,7 @@ func (s Source) Print(ctx context.Context, fileID int64, path string, info probe
 func (s Source) extract(ctx context.Context, path string, index int) ([]uint32, error) {
 	cmd := exec.CommandContext(ctx, s.FFmpeg, ffmpegArgs(path, index)...)
 	cmd.WaitDelay = 2 * time.Second
-	var stderr tail
+	var stderr speech.Tail
 	cmd.Stderr = &stderr
 	out, err := cmd.StdoutPipe()
 	if err != nil {
@@ -118,19 +117,6 @@ func (s Source) extract(ctx context.Context, path string, index int) ([]uint32, 
 	}
 	return v, nil
 }
-
-// tail keeps the last 2 KB written to it.
-type tail struct{ b []byte }
-
-func (t *tail) Write(p []byte) (int, error) {
-	t.b = append(t.b, p...)
-	if len(t.b) > 2048 {
-		t.b = t.b[len(t.b)-2048:]
-	}
-	return len(p), nil
-}
-
-func (t *tail) String() string { return string(bytes.ToValidUTF8(t.b, nil)) }
 
 func readCache(file string, size, mtime int64) ([]uint32, bool) {
 	b, err := os.ReadFile(file)

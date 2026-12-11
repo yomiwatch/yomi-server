@@ -99,7 +99,7 @@ func (s Source) Speech(ctx context.Context, fileID int64, path string, info prob
 func (s Source) extract(ctx context.Context, path string, index, channels int) ([]subsync.Interval, error) {
 	cmd := exec.CommandContext(ctx, s.FFmpeg, ffmpegArgs(path, index, channels)...)
 	cmd.WaitDelay = 2 * time.Second
-	var stderr tail
+	var stderr Tail
 	cmd.Stderr = &stderr
 	out, err := cmd.StdoutPipe()
 	if err != nil {
@@ -125,10 +125,10 @@ func (s Source) extract(ctx context.Context, path string, index, channels int) (
 	return iv, nil
 }
 
-// tail keeps the last 2 KB written to it.
-type tail struct{ b []byte }
+// Tail keeps the last 2 KB written to it.
+type Tail struct{ b []byte }
 
-func (t *tail) Write(p []byte) (int, error) {
+func (t *Tail) Write(p []byte) (int, error) {
 	t.b = append(t.b, p...)
 	if len(t.b) > 2048 {
 		t.b = t.b[len(t.b)-2048:]
@@ -136,7 +136,7 @@ func (t *tail) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func (t *tail) String() string { return string(bytes.ToValidUTF8(t.b, nil)) }
+func (t *Tail) String() string { return string(bytes.ToValidUTF8(t.b, nil)) }
 
 func readCache(file string, size, mtime int64) ([]subsync.Interval, bool) {
 	b, err := os.ReadFile(file)
