@@ -137,6 +137,18 @@ func TestAlignTwoJumpsWithDrift(t *testing.T) {
 	check(t, ref, gs, r, -2, want{r, []float64{-2, 28, 40}})
 }
 
+// A subtitle made for a version without the short gaps at the ad breaks of
+// this one: a staircase of 2 s jumps every 8 minutes, which looks like drift
+// from afar. Each step must be found, with ratio 1.
+func TestAlignAdBreakStaircase(t *testing.T) {
+	ref := genReference(40, 57*60)
+	gs := translateCues(41, ref, cleanTrans)
+	for at := 6 * 480.0; at >= 480; at -= 480 {
+		gs = cutFromRelease(gs, at, 2)
+	}
+	check(t, ref, gs, 1, -6, want{1, []float64{-6, -4, -2, 0, 2, 4, 6}})
+}
+
 func TestAlignCutScene(t *testing.T) {
 	ref := genReference(13, film)
 	gs := addToRelease(14, translateCues(14, ref, cleanTrans), 3500, 60, 15)

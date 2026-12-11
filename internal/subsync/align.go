@@ -76,8 +76,12 @@ func DefaultOptions() Options {
 	// at most −0.014; right pairs at least 0.535 and 0.172. MinScore stays
 	// at 0.25 (over twice the best wrong pair) so very loosely timed right
 	// subtitles (±0.8 s, ~0.28) still pass; MinWindowScore sits in the
-	// middle of its gap.
-	return Options{MinScore: 0.25, MinWindowScore: 0.07, MaxSegments: 4, SplitPenalty: 6}
+	// middle of its gap. MaxSegments went from 4 to 8 (beyond 4 only with
+	// jumps of at most 10 s) after a check on 102 pairs of one library
+	// (76 right, 26 out of sync under 4, many of those a staircase of
+	// 2 s jumps at the ad breaks): all right pairs still pass, 17 of the 26
+	// now pass, and none of the 10302 cross pairs.
+	return Options{MinScore: 0.25, MinWindowScore: 0.07, MaxSegments: 8, SplitPenalty: 6}
 }
 
 func (o Options) withDefaults() Options {
@@ -125,6 +129,9 @@ const (
 	minAnchors      = 8     // well-placed cues a segment needs to exist
 	anchorTol       = 0.5   // s, a boundary this close is an anchor
 	snapTol         = 0.25  // s, snap the ratio to a known one if it moves the end less
+	mergeTol        = 0.15  // s, neighbouring segments this close in offset are merged
+	fewSegments     = 4     // the small segment budget align also tries
+	maxSmallJump    = 10.0  // s, jumps beyond the small budget must be this small (ad breaks: 1–3 s)
 )
 
 // iv is an interval in seconds.
@@ -360,9 +367,13 @@ func align(ref, subIn []Cue, o Options) (Result, []bool, error) {
 
 	// 1. Global fit: best ratio and offset by overlap.
 	r0, b0, bestQ := 1.0, 0.0, -1.0
+	b1 := 0.0 // the best offset at ratio 1
 	for _, r := range ratios {
 		u := union(scale(ts, r))
 		off, ov := rx.bestOffset(u, -maxOffset, maxOffset)
+		if r == 1 {
+			b1 = off
+		}
 		if q := ov / length(u); q > bestQ+1e-6 {
 			r0, b0, bestQ = r, off, q
 		}
@@ -388,6 +399,76 @@ func align(ref, subIn []Cue, o Options) (Result, []bool, error) {
 	}
 	cands := candidates(wins, a, b)
 
+	// Hypotheses; the best placement of all is kept:
+	//   - the line above;
+	//   - flat: ratio 1, no slope, the jumps as candidates, small jumps only.
+	//     A staircase of small jumps (a short gap at each ad break) looks like
+	//     drift to the line and the global ratio.
+	// Each with the full segment budget and with a small one: more segments
+	// can buy a higher Score by dropping a stretch for which no segment is
+	// left, which a few segments place well. Only small jumps may use more
+	// than the small budget: with large ones, that many segments fit a wrong
+	// subtitle nearly well enough to pass. An accepted placement beats one
+	// that is not; then the higher Score wins.
+	type hyp struct {
+		xs       []iv
+		r0, a, b float64
+		cands    []float64
+		small    bool // only small jumps
+	}
+	hyps := []hyp{{xs, r0, a, b, cands, false}}
+	if r0 != 1 || a != 0 {
+		w1 := localOffsets(rx, ts, b1)
+		hyps = append(hyps, hyp{ts, 1, 0, b1, candidates(w1, 0, b1), true})
+	}
+	budgets := []int{o.MaxSegments}
+	if o.MaxSegments > fewSegments {
+		budgets = append(budgets, fewSegments)
+	}
+	accepted := func(r Result) bool {
+		return r.Score >= o.MinScore && r.WorstWindow >= o.MinWindowScore && r.Score*math.Sqrt(float64(n)) >= minSignificance
+	}
+	var res Result
+	var keep []bool
+	for _, h := range hyps {
+		for _, m := range budgets {
+			ho := o
+			ho.MaxSegments = m
+			r, k := place(rx, ts, h.xs, sig, subIn, order, h.r0, h.a, h.b, h.cands, ho)
+			if (h.small || len(r.Segments) > fewSegments) && !smallJumps(r.Segments) {
+				continue
+			}
+			if keep == nil || accepted(r) && !accepted(res) || accepted(r) == accepted(res) && r.Score > res.Score {
+				res, keep = r, k
+			}
+		}
+	}
+
+	keepIn := make([]bool, len(subIn))
+	for k, i := range order {
+		keepIn[i] = keep[k]
+	}
+	if !accepted(res) {
+		return res, keepIn, ErrNoMatch
+	}
+	return res, keepIn, nil
+}
+
+// smallJumps reports whether no jump between segments exceeds
+// maxSmallJump.
+func smallJumps(segs []Segment) bool {
+	for i := 1; i < len(segs); i++ {
+		if (segs[i].Offset - segs[i-1].Offset).Abs() > dur(maxSmallJump) {
+			return false
+		}
+	}
+	return true
+}
+
+// place runs steps 3–5 of align for one hypothesis: ratio r0, the line
+// a·x+b and the jump candidates cands relative to it.
+func place(rx *refIndex, ts, xs []iv, sig []signals, subIn []Cue, order []int, r0, a, b float64, cands []float64, o Options) (Result, []bool) {
+	n := len(ts)
 	// 3. Segments: a Viterbi pass over the cues, each cue placed with one
 	// candidate offset or dropped; a change of offset costs SplitPenalty.
 	nc := len(cands)
@@ -450,6 +531,30 @@ func align(ref, subIn []Cue, o Options) (Result, []bool, error) {
 		bs[g] = b + cands[k]
 	}
 	alpha, bs, fw := fitSegments(ax, ay, aw, ag, a, bs, 0.5)
+	// Neighbouring segments that ended up at (nearly) one offset are one
+	// segment: the Viterbi pass followed a drift in steps. Merge them and
+	// fit again.
+	for {
+		g := 1
+		for g < len(bs) && math.Abs(bs[g]-bs[g-1]) >= mergeTol {
+			g++
+		}
+		if g >= len(bs) {
+			break
+		}
+		for i := range seg {
+			if seg[i] >= g {
+				seg[i]--
+			}
+		}
+		for i := range ag {
+			if ag[i] >= g {
+				ag[i]--
+			}
+		}
+		bs = slices.Delete(bs, g, g+1)
+		alpha, bs, fw = fitSegments(ax, ay, aw, ag, a, bs, 0.5)
+	}
 	if math.Abs(alpha) > maxSlope {
 		alpha = a
 	}
@@ -502,15 +607,7 @@ func align(ref, subIn []Cue, o Options) (Result, []bool, error) {
 	}
 	sort.SliceStable(res.Cues, func(i, j int) bool { return res.Cues[i].Start < res.Cues[j].Start })
 	res.Score, res.WorstWindow = rx.score(placed, keep, len(subIn)-n)
-
-	keepIn := make([]bool, len(subIn))
-	for k, i := range order {
-		keepIn[i] = keep[k]
-	}
-	if res.Score < o.MinScore || res.WorstWindow < o.MinWindowScore || res.Score*math.Sqrt(float64(n)) < minSignificance {
-		return res, keepIn, ErrNoMatch
-	}
-	return res, keepIn, nil
+	return res, keep
 }
 
 // snapRatio returns the known ratio nearest the fitted one if using it moves
