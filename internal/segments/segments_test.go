@@ -220,3 +220,68 @@ func TestForgetItem(t *testing.T) {
 		t.Fatal("another item's lookup went")
 	}
 }
+
+var introAudio = []Source{{SourceTheIntroDB, true}, {SourceAudio, true}}
+
+func creditsStarts(t *testing.T, srcs map[string][]Segment) []Public {
+	t.Helper()
+	d, id := setup(t)
+	ctx := context.Background()
+	for src, segs := range srcs {
+		if err := Replace(ctx, d, id, src, segs, "ok", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := ForFile(ctx, d, id, 3000, introAudio)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func TestForFileCertainBeatsUnsure(t *testing.T) {
+	got := creditsStarts(t, map[string][]Segment{
+		SourceTheIntroDB: {{Kind: KindCredits, StartS: 2600}},
+		SourceAudio:      {{Kind: KindCredits, StartS: 2620, Certain: true}},
+	})
+	want := []Public{{KindCredits, 2620, nil, true}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v want %+v", got, want)
+	}
+}
+
+func TestForFileUnsureWhenNoneCertain(t *testing.T) {
+	got := creditsStarts(t, map[string][]Segment{
+		SourceTheIntroDB: {{Kind: KindCredits, StartS: 2600}},
+		SourceAudio:      {{Kind: KindCredits, StartS: 2620}},
+	})
+	want := []Public{{KindCredits, 2600, nil, false}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v want %+v", got, want)
+	}
+}
+
+func TestForFileOrderAmongCertain(t *testing.T) {
+	got := creditsStarts(t, map[string][]Segment{
+		SourceTheIntroDB: {{Kind: KindCredits, StartS: 2600, Certain: true}},
+		SourceAudio:      {{Kind: KindCredits, StartS: 2620, Certain: true}},
+	})
+	want := []Public{{KindCredits, 2600, nil, true}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v want %+v", got, want)
+	}
+}
+
+func TestForFileTwoIntroPartsOneSource(t *testing.T) {
+	got := creditsStarts(t, map[string][]Segment{
+		SourceTheIntroDB: {
+			{Kind: KindIntro, StartS: 10, EndS: fp(40), Certain: true},
+			{Kind: KindIntro, StartS: 100, EndS: fp(130), Certain: true},
+		},
+		SourceAudio: {{Kind: KindIntro, StartS: 12, EndS: fp(50), Certain: true}},
+	})
+	want := []Public{{KindIntro, 10, fp(40), false}, {KindIntro, 100, fp(130), false}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v want %+v", got, want)
+	}
+}
