@@ -8,6 +8,7 @@ under [Unreleased]; a release moves them under its version (`docs/releasing.md`)
 ### New Features
 
 - **Skip intros and recaps in the browser.** The web player skips a recap Yomi is sure about, has a button for intros and other recaps, and shows "Next episode" when the credits start.
+- **Segments.** Yomi now finds intros, recaps and credits, from the chapters in your files and from TheIntroDB, so viewers can skip them; see Admin → Settings → Segments.
 
 ### Changes & Improvements
 

@@ -419,6 +419,28 @@ export interface SubtitleStatus {
   queued?: number;
 }
 
+/** GET /segments/sources entry: `chapters` and the added segment providers, in the order they are used. */
+export interface SegmentSource {
+  id: string;
+  name: string;
+  enabled: boolean;
+}
+
+/** GET /segments/status. */
+export interface SegmentStatus {
+  /** A source is on. */
+  enabled: boolean;
+  /** Movies and episodes with a playable file. */
+  files: number;
+  /** Of those, the files with a segment of an enabled source. */
+  withSegments: number;
+  /** Items a TV opened that wait for a lookup. */
+  queued: number;
+  running: boolean;
+  /** Unix seconds: TheIntroDB's daily limit ends and its lookups go on; 0 = not stopped. */
+  stoppedUntil: number;
+}
+
 /** A label of an age rating system and the age (0–18) it stands for. */
 export interface RatingLevel {
   label: string;
