@@ -109,3 +109,12 @@ func BenchmarkLongestRun(b *testing.B) {
 		longestRun(x, y)
 	}
 }
+
+func BenchmarkSane(b *testing.B) {
+	r := rand.New(rand.NewSource(5))
+	x, y := noise(r, 4800), noise(r, 4800)
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		sane(x, y, introMinS, introMaxS)
+	}
+}

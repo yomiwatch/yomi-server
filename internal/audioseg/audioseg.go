@@ -92,7 +92,8 @@ func Analyse(season []Episode, before *Episode) map[int64][]segments.Segment {
 }
 
 // compare matches the intro windows and the credits windows of episodes i
-// and j, and keeps a match of a sane length for both.
+// and j, and keeps for both the longest match of a sane length that is not
+// silence.
 func (f *found) compare(season []Episode, i, j int) {
 	a, b := season[i], season[j]
 	if onCompare != nil {
@@ -101,21 +102,28 @@ func (f *found) compare(season []Episode, i, j int) {
 
 	wa, _ := introWindow(a)
 	wb, _ := introWindow(b)
-	if r, ok := longestRun(wa, wb); ok && !flat(wa, wb, r) {
-		if l := float64(r.n) * step; l >= introMinS && l <= introMaxS {
-			f.intro[i] = append(f.intro[i], span(r.a, r.n))
-			f.intro[j] = append(f.intro[j], span(r.b, r.n))
-		}
+	if r, ok := sane(wa, wb, introMinS, introMaxS); ok {
+		f.intro[i] = append(f.intro[i], span(r.a, r.n))
+		f.intro[j] = append(f.intro[j], span(r.b, r.n))
 	}
 
 	wa, oa := creditsWindow(a)
 	wb, ob := creditsWindow(b)
-	if r, ok := longestRun(wa, wb); ok && !flat(wa, wb, r) {
-		if float64(r.n)*step >= creditsMinS {
-			f.credits[i] = append(f.credits[i], span(oa+r.a, r.n))
-			f.credits[j] = append(f.credits[j], span(ob+r.b, r.n))
+	if r, ok := sane(wa, wb, creditsMinS, math.Inf(1)); ok {
+		f.credits[i] = append(f.credits[i], span(oa+r.a, r.n))
+		f.credits[j] = append(f.credits[j], span(ob+r.b, r.n))
+	}
+}
+
+// sane gives the longest run of a and b from minS to maxS seconds long that
+// is not flat (silence); false when there is none.
+func sane(a, b []uint32, minS, maxS float64) (run, bool) {
+	for _, r := range runs(a, b, int(math.Ceil(minS/step))) {
+		if float64(r.n)*step <= maxS && !flat(a, b, r) {
+			return r, true
 		}
 	}
+	return run{}, false
 }
 
 func introOf(matches []Span) (segments.Segment, bool) {

@@ -245,3 +245,39 @@ func TestSilenceGivesNothing(t *testing.T) {
 		}
 	}
 }
+
+// introNextTo gives 4 episodes of 1500 s with the same 90 s intro at 30 s
+// and, per episode, block other pasted at otherAt[i].
+func introNextTo(seed int64, other []uint32, otherAt ...float64) []Episode {
+	r := rand.New(rand.NewSource(seed))
+	intro := noise(r, at(90))
+	var eps []Episode
+	for i, s := range otherAt {
+		ep := episode(r, int64(i+1), 1500)
+		paste(r, ep.Print, at(30), intro, 3)
+		copy(ep.Print[at(s):], other)
+		eps = append(eps, ep)
+	}
+	return eps
+}
+
+func wantIntroAt30(t *testing.T, eps []Episode) {
+	t.Helper()
+	got := Analyse(eps, nil)
+	for _, ep := range eps {
+		in := find(got[ep.FileID], segments.KindIntro)
+		if in == nil || !in.Certain || !within(in.StartS, 30, 1) || !within(*in.EndS-in.StartS, 90, 2) {
+			t.Fatalf("episode %d: intro %+v, want certain 30-120 (%+v)", ep.FileID, in, got[ep.FileID])
+		}
+	}
+}
+
+func TestIntroFoundNextToLongerSilence(t *testing.T) {
+	r := rand.New(rand.NewSource(22))
+	wantIntroAt30(t, introNextTo(23, silence(r, at(120)), 150, 170, 190, 210))
+}
+
+func TestIntroFoundNextToTooLongScene(t *testing.T) {
+	r := rand.New(rand.NewSource(24))
+	wantIntroAt30(t, introNextTo(25, noise(r, at(200)), 150, 150, 150, 150))
+}
