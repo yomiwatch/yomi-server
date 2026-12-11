@@ -132,9 +132,11 @@ func TestRecapNeedsIntroForCertain(t *testing.T) {
 func TestRecapLowCoverageUnsure(t *testing.T) {
 	r := rand.New(rand.NewSource(47))
 	eps := withIntro(r, 1, 60, 60, 60)
-	copyClip(r, eps[1], 0, eps[0], 600, 10)
-	copyClip(r, eps[1], 40, eps[0], 800, 10)
-	wantRecap(t, recapOfFile(t, Analyse(eps, nil), 2), 0, 50, false)
+	// 18 s of 54, gaps of 18 s: one cluster.
+	copyClip(r, eps[1], 0, eps[0], 600, 6)
+	copyClip(r, eps[1], 24, eps[0], 800, 6)
+	copyClip(r, eps[1], 48, eps[0], 1000, 6)
+	wantRecap(t, recapOfFile(t, Analyse(eps, nil), 2), 0, 54, false)
 }
 
 func TestRecapShortClipIgnored(t *testing.T) {
@@ -259,5 +261,49 @@ func TestRecapPreviewAfterCreditsDropped(t *testing.T) {
 	}
 	if rc := recapOfFile(t, got, 2); rc != nil && rc.Certain {
 		t.Fatalf("recap %+v from E1's preview, want none or unsure", rc)
+	}
+}
+
+// storedIntro gives E1, E2 and E3 without audio intro, with a stored intro
+// at 360-450 s: the recap stretch is 0-360 s and the intro known.
+func storedIntro(r *rand.Rand) []Episode {
+	eps := withIntro(r, 1, -1, -1, -1)
+	for i := range eps {
+		eps[i].Intro = &Span{360, 450}
+	}
+	return eps
+}
+
+// Scattered short clips (reused score music) far from the recap are left
+// out: the recap is the dense cluster.
+func TestRecapDenseClusterOnly(t *testing.T) {
+	r := rand.New(rand.NewSource(58))
+	eps := storedIntro(r)
+	previously(r, eps[1], 0, eps[0])
+	copyClip(r, eps[1], 120, eps[0], 900, 5)
+	copyClip(r, eps[1], 200, eps[0], 1100, 5)
+	copyClip(r, eps[1], 280, eps[0], 1300, 5)
+	wantRecap(t, recapOfFile(t, Analyse(eps, nil), 2), 0, 45, true)
+}
+
+// A cluster longer than recapMaxS is no recap at all.
+func TestRecapTooLongDropped(t *testing.T) {
+	r := rand.New(rand.NewSource(59))
+	eps := storedIntro(r)
+	for k := 0; k <= 15; k++ { // 15 s clips 5 s apart: 0-315 s
+		copyClip(r, eps[1], float64(20*k), eps[0], float64(500+40*k), 15)
+	}
+	if rc := recapOfFile(t, Analyse(eps, nil), 2); rc != nil {
+		t.Fatalf("recap %+v longer than %v s, want none", rc, recapMaxS)
+	}
+}
+
+// A cluster shorter than recapMinS is no recap at all, not even unsure.
+func TestRecapTooShortDropped(t *testing.T) {
+	r := rand.New(rand.NewSource(60))
+	eps := storedIntro(r)
+	copyClip(r, eps[1], 0, eps[0], 600, 10)
+	if rc := recapOfFile(t, Analyse(eps, nil), 2); rc != nil {
+		t.Fatalf("recap %+v shorter than %v s, want none", rc, recapMinS)
 	}
 }

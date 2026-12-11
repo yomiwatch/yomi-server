@@ -44,12 +44,18 @@ const (
 	// The intro is known (a certain recap possible) only for the first two.
 	// Clips at the same position in an earlier episode as here (within
 	// agreeS), or at the same position in sameAtMatches earlier episodes,
-	// are repeated material (theme, sting, bumper) and dropped.
+	// are repeated material (theme, sting, bumper) and dropped. Reused
+	// score music gives scattered short clips: the clips form clusters
+	// (more than clusterGapS between clips ends one), and the recap is the
+	// cluster with the most clip seconds; outside recapMinS-recapMaxS
+	// there is no recap at all.
 	recapPartners = 2
 	recapClipMinS = 3   // shorter matches are no clip
-	voiceOverS    = 10  // a first clip starting this close to 0 starts the recap at 0
+	clusterGapS   = 20  // a longer gap between clips ends a cluster
+	voiceOverS    = 10  // a cluster whose first clip starts this close to 0 starts at 0
 	recapCoverage = 0.5 // share of the recap the clips must cover for a certain recap
-	recapMinS     = 15  // a certain recap is at least this long
+	recapMinS     = 15  // a shorter recap is none
+	recapMaxS     = 300 // a longer recap is none
 	insideShare   = 0.5 // a clip with this share inside earlier segments is dropped
 	sameAtMatches = 2   // earlier episodes with a clip at the same position: repeated material
 )
@@ -57,14 +63,17 @@ const (
 // onCompare, when set, is called for every pair of episodes compared (tests).
 var onCompare func(a, b int64)
 
+// Span is a stretch of an episode, in seconds from its start.
 type Span struct{ StartS, EndS float64 }
 
+// Episode is one episode file to analyse: its audio fingerprint and what
+// other sources already hold of it.
 type Episode struct {
 	FileID    int64
 	DurationS float64
 	Print     []uint32 // nil: no audio; the episode gets nothing and is no partner
-	Intro     *Span    // stored intro from chapters or TheIntroDB (Task 4 uses it)
-	Skip      []Span   // stored intro, recap and credits from other sources (Task 4)
+	Intro     *Span    // stored intro of another source: bounds the recap and makes it known
+	Skip      []Span   // stored intro, recap, credits (to the end) and preview: no recap source
 }
 
 // found holds, per episode of the season, the matches its partners gave.
@@ -197,19 +206,41 @@ func recapOf(ep Episode, intro *Span, known bool, partners []earlier) (segments.
 	if len(spans) == 0 {
 		return segments.Segment{}, false
 	}
-	spans = merged(spans)
-	start, end, covered := spans[0].StartS, spans[len(spans)-1].EndS, 0.0
-	for _, s := range spans {
+	c := densest(merged(spans))
+	start, end, covered := c[0].StartS, c[len(c)-1].EndS, 0.0
+	for _, s := range c {
 		covered += s.EndS - s.StartS
 	}
 	if start <= voiceOverS {
 		start = 0
 	}
+	if end-start < recapMinS || end-start > recapMaxS {
+		return segments.Segment{}, false
+	}
 	return segments.Segment{
 		Kind: segments.KindRecap, StartS: start, EndS: &end,
-		Certain: covered >= recapCoverage*(end-start) && end-start >= recapMinS && known,
+		Certain: covered >= recapCoverage*(end-start) && known,
 		Source:  segments.SourceAudio,
 	}, true
+}
+
+// densest splits clips (merged, not empty) into clusters where a gap of
+// more than clusterGapS lies between clips, and gives the cluster with the
+// most clip seconds (the first on a tie).
+func densest(clips []Span) []Span {
+	var best []Span
+	bestS := -1.0
+	for i := 0; i < len(clips); {
+		j, sum := i, 0.0
+		for ; j < len(clips) && (j == i || clips[j].StartS-clips[j-1].EndS <= clusterGapS); j++ {
+			sum += clips[j].EndS - clips[j].StartS
+		}
+		if sum > bestS {
+			best, bestS = clips[i:j], sum
+		}
+		i = j
+	}
+	return best
 }
 
 // repeated reports whether clip c is repeated material (a theme, a sting, a
