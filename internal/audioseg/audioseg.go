@@ -1,10 +1,12 @@
-// Package audioseg finds the intro and credits of the episodes of a season by
-// comparing their audio fingerprints: what repeats across episodes near the
-// start is the intro, near the end the credits.
+// Package audioseg finds the intro, recap and credits of the episodes of a
+// season by comparing their audio fingerprints: what repeats across episodes
+// near the start is the intro, near the end the credits; clips of earlier
+// episodes before the intro are the recap.
 package audioseg
 
 import (
 	"math"
+	"sort"
 
 	"github.com/yomiwatch/yomi-server/internal/segments"
 )
@@ -35,6 +37,21 @@ const (
 	// its values match the value selfLag values (about 1 s) later.
 	selfLag        = 8
 	maxSelfSimilar = 0.5
+
+	// Recap: clips of the previous recapPartners episodes before the intro.
+	// The recap ends at a certain audio intro of this pass, else the stored
+	// Intro, else an unsure audio intro, else the end of the intro window.
+	// The intro is known (a certain recap possible) only for the first two.
+	// Clips at the same position in an earlier episode as here (within
+	// agreeS), or at the same position in sameAtMatches earlier episodes,
+	// are repeated material (theme, sting, bumper) and dropped.
+	recapPartners = 2
+	recapClipMinS = 3   // shorter matches are no clip
+	voiceOverS    = 10  // a first clip starting this close to 0 starts the recap at 0
+	recapCoverage = 0.5 // share of the recap the clips must cover for a certain recap
+	recapMinS     = 15  // a certain recap is at least this long
+	insideShare   = 0.5 // a clip with this share inside earlier segments is dropped
+	sameAtMatches = 2   // earlier episodes with a clip at the same position: repeated material
 )
 
 // onCompare, when set, is called for every pair of episodes compared (tests).
@@ -74,11 +91,25 @@ func Analyse(season []Episode, before *Episode) map[int64][]segments.Segment {
 		}
 	}
 
+	// The episodes before each one, oldest first, with what they hold. Only
+	// episodes with audio: the recap partners are the previous 2 with audio.
+	var prev []earlier
+	if before != nil && len(before.Print) > 0 {
+		prev = append(prev, earlier{*before, merged(before.Skip)})
+	}
 	out := map[int64][]segments.Segment{}
 	for _, i := range withAudio {
 		ep := season[i]
 		var segs []segments.Segment
+		bound, known := ep.Intro, ep.Intro != nil
 		if s, ok := introOf(f.intro[i]); ok {
+			segs = append(segs, s)
+			if s.Certain || bound == nil {
+				bound = &Span{s.StartS, *s.EndS}
+				known = known || s.Certain
+			}
+		}
+		if s, ok := recapOf(ep, bound, known, prev[max(0, len(prev)-recapPartners):]); ok {
 			segs = append(segs, s)
 		}
 		if s, ok := creditsOf(f.credits[i], duration(ep)); ok {
@@ -87,8 +118,124 @@ func Analyse(season []Episode, before *Episode) map[int64][]segments.Segment {
 		if len(segs) > 0 {
 			out[ep.FileID] = segs
 		}
+		prev = append(prev, earlier{ep, taken(ep, segs)})
 	}
 	return out
+}
+
+// earlier is an episode before the one analysed, with its intro, recap and
+// credits: audio's of this pass and those of other sources.
+type earlier struct {
+	ep    Episode
+	taken []Span
+}
+
+// taken gives the spans of ep held by other sources and by segs, merged:
+// sorted and not overlapping.
+func taken(ep Episode, segs []segments.Segment) []Span {
+	all := append([]Span(nil), ep.Skip...)
+	for _, s := range segs {
+		end := duration(ep)
+		if s.EndS != nil {
+			end = *s.EndS
+		}
+		all = append(all, Span{s.StartS, end})
+	}
+	return merged(all)
+}
+
+// merged gives the union of spans, sorted and not overlapping.
+func merged(spans []Span) []Span {
+	sorted := append([]Span(nil), spans...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].StartS < sorted[j].StartS })
+	var out []Span
+	for _, s := range sorted {
+		if n := len(out); n > 0 && s.StartS <= out[n-1].EndS {
+			out[n-1].EndS = max(out[n-1].EndS, s.EndS)
+		} else {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// clip is a run of the recap stretch of an episode and the print of
+// partner p.
+type clip struct {
+	run
+	p int
+}
+
+// recapOf finds the recap of ep before intro (the intro window when nil):
+// clips of the earlier episodes, without the repeated material. known: the
+// intro is certain, so the recap can be.
+func recapOf(ep Episode, intro *Span, known bool, partners []earlier) (segments.Segment, bool) {
+	endS := windowS(ep)
+	if intro != nil {
+		endS = intro.StartS
+	}
+	stretch := ep.Print[:index(ep, endS)]
+	minLen := int(math.Ceil(recapClipMinS / step))
+	if len(stretch) < minLen {
+		return segments.Segment{}, false
+	}
+	var all []clip
+	for p, e := range partners {
+		for _, r := range runs(stretch, e.ep.Print, minLen) {
+			if !flat(stretch, e.ep.Print, r) {
+				all = append(all, clip{r, p})
+			}
+		}
+	}
+	var spans []Span
+	for _, c := range all {
+		if !repeated(c, all) && !inside(span(c.b, c.n), partners[c.p].taken) {
+			spans = append(spans, span(c.a, c.n))
+		}
+	}
+	if len(spans) == 0 {
+		return segments.Segment{}, false
+	}
+	spans = merged(spans)
+	start, end, covered := spans[0].StartS, spans[len(spans)-1].EndS, 0.0
+	for _, s := range spans {
+		covered += s.EndS - s.StartS
+	}
+	if start <= voiceOverS {
+		start = 0
+	}
+	return segments.Segment{
+		Kind: segments.KindRecap, StartS: start, EndS: &end,
+		Certain: covered >= recapCoverage*(end-start) && end-start >= recapMinS && known,
+		Source:  segments.SourceAudio,
+	}, true
+}
+
+// repeated reports whether clip c is repeated material (a theme, a sting, a
+// "Previously on" bumper): it sits at the same position in its earlier
+// episode as here, or it matches sameAtMatches earlier episodes at the same
+// position (the clips overlap here and their offsets agree within agreeS).
+func repeated(c clip, all []clip) bool {
+	if math.Abs(float64(c.b-c.a))*step <= agreeS {
+		return true
+	}
+	seen := map[int]bool{c.p: true}
+	for _, o := range all {
+		if !seen[o.p] && c.a < o.a+o.n && o.a < c.a+c.n &&
+			math.Abs(float64((c.b-c.a)-(o.b-o.a)))*step <= agreeS {
+			seen[o.p] = true
+		}
+	}
+	return len(seen) >= sameAtMatches
+}
+
+// inside reports whether at least insideShare of s lies in spans (merged).
+func inside(s Span, spans []Span) bool {
+	in := 0.0
+	for _, o := range spans {
+		in += max(0, min(s.EndS, o.EndS)-max(s.StartS, o.StartS))
+	}
+	return in >= insideShare*(s.EndS-s.StartS)
 }
 
 // compare matches the intro windows and the credits windows of episodes i
