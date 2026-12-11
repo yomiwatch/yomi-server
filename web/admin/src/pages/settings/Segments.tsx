@@ -83,10 +83,13 @@ export default function Segments() {
     void loadStatus();
   });
 
+  /** The name of a source: chapters is Yomi's own, translated; a provider keeps its name. */
+  const sourceName = (s: SegmentSource) => (s.id === "chapters" ? t("segments.chapters") : s.name);
+
   /** A source in the shape of the provider list's rows, with the switch as typed. */
   const provider = (id: string): SubtitleProvider => {
     const s = sources()!.find((x) => x.id === id)!;
-    return { id, name: s.name, enabled: enabled()[id] ?? s.enabled, available: true, configured: true, quota: false, remaining: null };
+    return { id, name: sourceName(s), enabled: enabled()[id] ?? s.enabled, available: true, configured: true, quota: false, remaining: null };
   };
 
   function move(id: string, by: -1 | 1) {
@@ -107,7 +110,12 @@ export default function Segments() {
   };
   const stoppedText = () => {
     const until = status()?.stoppedUntil;
-    return until ? t("segments.stopped", { when: new Date(until * 1000).toLocaleTimeString(lang(), { hour: "2-digit", minute: "2-digit" }) }) : undefined;
+    if (!until) return undefined;
+    // The time of day; with the date when that is not today.
+    const at = new Date(until * 1000);
+    const today = at.toDateString() === new Date().toDateString();
+    const when = new Intl.DateTimeFormat(lang(), today ? { timeStyle: "short" } : { dateStyle: "medium", timeStyle: "short" }).format(at);
+    return t("segments.stopped", { when });
   };
 
   return (

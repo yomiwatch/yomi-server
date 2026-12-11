@@ -10,7 +10,7 @@ let status: SegmentStatus;
 
 beforeEach(() => {
   sources = [
-    { id: "chapters", name: "Chapters in the file", enabled: true },
+    { id: "chapters", name: "Chapters", enabled: true }, // the server's English name: shown translated
     { id: "theintrodb", name: "TheIntroDB", enabled: true },
   ];
   status = { enabled: true, files: 1800, withSegments: 1234, queued: 12, running: false, stoppedUntil: 0 };
@@ -61,6 +61,24 @@ describe("Segments", () => {
     open("settings/segments");
     await screen.findByText(/TheIntroDB reached its daily limit; lookups go on at/);
     expect(screen.queryByText(/waiting/)).toBeNull();
+  });
+
+  it("adds the date when lookups go on another day", async () => {
+    const at = Math.floor(Date.now() / 1000) + 2 * 86_400;
+    status = { ...status, queued: 0, stoppedUntil: at };
+    open("settings/segments");
+    const date = new Intl.DateTimeFormat("en", { dateStyle: "medium" }).format(at * 1000);
+    const el = await screen.findByText(/lookups go on at/);
+    expect(el.textContent).toContain(date);
+  });
+
+  it("gives only the time when lookups go on today", async () => {
+    const now = new Date();
+    const later = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59).getTime() / 1000;
+    status = { ...status, queued: 0, stoppedUntil: Math.floor(later) };
+    open("settings/segments");
+    const el = await screen.findByText(/lookups go on at/);
+    expect(el.textContent).not.toContain(String(now.getFullYear()));
   });
 
   it("leaves the status away when the server has no segment worker", async () => {
