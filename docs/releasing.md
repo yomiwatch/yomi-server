@@ -5,8 +5,13 @@
 1. Create a GitHub release with the tag `vMAJOR.MINOR.PATCH` or `vMAJOR.MINOR.PATCH-suffix`
    (e.g. `v0.2.0`, `v0.3.0-rc.1`). Leave the description empty: the notes come from `CHANGELOG.md`.
 2. Approve the `sign` job (environment `release-signing`).
-3. Done. The image, the tarballs, the signature and `versions.json` on the website all follow
+3. The image, the tarballs, the signature and `versions.json` on the website all follow
    automatically.
+4. For a release that is not a prerelease: publish its documentation. In the docs repo
+   (`yomiwatch/docs`), merge `main` into `0.x` and push: commit `Merge main into 0.x: server
+   X.Y.Z`. `main` holds the docs of what is new; the push to `0.x` deploys them to yomi.watch.
+   The first release of a new major version gets its own docs branch (`1.x`) and an entry in the
+   website's docs `versions.json` instead.
 
 Unraid users get the update through *Check for updates* → *Apply update*. A prerelease is only
 available under its own tag.
