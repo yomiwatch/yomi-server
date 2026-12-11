@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	fpcache "github.com/yomiwatch/yomi-server/internal/fingerprint"
 )
 
 // record is a new row of the subtitles table, written by Yomi.
@@ -431,7 +433,7 @@ func (w *Worker) cleanup(ctx context.Context) error {
 		return err
 	}
 	// The per-file folders of the subtitles and of the audio fingerprints.
-	for _, dir := range []string{"subtitles", "fingerprints"} {
+	for _, dir := range []string{"subtitles", fpcache.DirName} {
 		if err := w.removeOrphanDirs(ctx, filepath.Join(w.cfg.ConfigDir, dir)); err != nil {
 			return err
 		}

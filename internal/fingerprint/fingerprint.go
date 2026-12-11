@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,6 +21,16 @@ import (
 
 // Step is the duration in seconds of one fingerprint value.
 const Step = 4096.0 / 3 / 11025
+
+// DirName is the name of the folder under the config folder that holds the
+// fingerprint caches, one subfolder per file.
+const DirName = "fingerprints"
+
+// Dir is Yomi's folder for the fingerprint cache of one file, under the
+// config folder.
+func Dir(configDir string, fileID int64) string {
+	return filepath.Join(configDir, DirName, strconv.FormatInt(fileID, 10))
+}
 
 const cacheFile = "fingerprint.bin"
 

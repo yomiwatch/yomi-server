@@ -8,14 +8,14 @@ import (
 	"math"
 	"sort"
 
+	"github.com/yomiwatch/yomi-server/internal/fingerprint"
 	"github.com/yomiwatch/yomi-server/internal/segments"
 )
 
-const (
-	// step is the length of one fingerprint value in seconds; it equals
-	// fingerprint.Step.
-	step = 4096.0 / 3 / 11025
+// step is the length of one fingerprint value in seconds.
+const step = fingerprint.Step
 
+const (
 	maxBitDiff = 6 // values match when at most this many of 32 bits differ
 	maxGap     = 5 // non-matching values in a row a run may contain
 

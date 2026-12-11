@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	fpcache "github.com/yomiwatch/yomi-server/internal/fingerprint"
 	"github.com/yomiwatch/yomi-server/internal/opensubtitles"
 	"github.com/yomiwatch/yomi-server/internal/probe"
 	"github.com/yomiwatch/yomi-server/internal/subprovider"
@@ -559,9 +560,9 @@ func TestCleanupOfDeletedFiles(t *testing.T) {
 func TestCleanupOfFingerprintFolders(t *testing.T) {
 	e := newEnv(t)
 	_, f, _ := e.movie("Dune", 1, probeRef, 1)
-	live := filepath.Join(e.config, "fingerprints", strconv.FormatInt(f, 10))
-	gone := filepath.Join(e.config, "fingerprints", strconv.FormatInt(f+1000, 10))
-	other := filepath.Join(e.config, "fingerprints", "notanumber")
+	live := fpcache.Dir(e.config, f)
+	gone := fpcache.Dir(e.config, f+1000)
+	other := filepath.Join(e.config, fpcache.DirName, "notanumber")
 	for _, d := range []string{live, gone, other} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)

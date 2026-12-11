@@ -315,7 +315,7 @@ func run(cfg config.Config, log *slog.Logger) error {
 		DB: database, ReadDB: readDB, FFprobe: cfg.FFprobe, Client: introClient,
 		Providers: segProviders, Events: eventLog, Logger: log,
 		Print: fingerprint.Source{FFmpeg: cfg.FFmpeg, CacheDir: func(id int64) string {
-			return filepath.Join(cfg.ConfigDir, "fingerprints", strconv.FormatInt(id, 10))
+			return fingerprint.Dir(cfg.ConfigDir, id)
 		}}.Print,
 		AudioAvailable: audioAvailable,
 	})
