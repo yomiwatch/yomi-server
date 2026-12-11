@@ -48,6 +48,7 @@ export function guardTarget(s: AuthState, path: string): string | undefined {
     case "signedIn":
       if (path === "/setup") return s.onboardingDone ? "/" : "/setup/languages";
       if (path === "/" && !s.onboardingDone) return "/setup/languages";
+      if (path === "/setup/languages" && s.onboardingDone) return "/";
       return undefined;
   }
 }

@@ -61,6 +61,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   setLang("en");
   localStorage.clear();
+  sessionStorage.clear();
 });
 
 function start(path: string) {
@@ -148,6 +149,30 @@ describe("first start: languages", () => {
     await waitFor(() => expect(select.getAttribute("aria-invalid")).toBe("true"));
     expect(screen.getByText("Choose a language from the list.")).toBeTruthy();
     expect(window.location.pathname).toBe("/admin/setup/languages");
+  });
+
+  it("shows the saved choice again after going back", async () => {
+    browser(["nl-BE"]);
+    persistSettings();
+    routes["GET /rating-systems"] = () => [200, ratingSystems];
+    const user = start("/admin/setup/languages");
+    const rating = (await screen.findByLabelText("Age ratings")) as HTMLSelectElement;
+    await waitFor(() => expect(rating.value).toBe("BE"));
+    await user.selectOptions(screen.getByLabelText("Language of titles and descriptions"), "fr-FR");
+    await user.selectOptions(rating, "FR");
+    await user.click(screen.getByRole("button", { name: "Next: network" }));
+    await at("/admin/setup/address");
+    window.history.back();
+    await at("/admin/setup/languages");
+    const again = (await screen.findByLabelText("Age ratings")) as HTMLSelectElement;
+    await waitFor(() => expect(again.value).toBe("FR"));
+    expect((screen.getByLabelText("Language of titles and descriptions") as HTMLSelectElement).value).toBe("fr-FR");
+  });
+
+  it("leads to the overview once the first start is done", async () => {
+    routes["GET /session"] = () => [200, { setUp: true, onboardingDone: true, user: { id: 1, username: "jesse", isAdmin: true, mustChangePassword: false } }];
+    start("/admin/setup/languages");
+    await at("/admin");
   });
 
   it("switches the admin language at once", async () => {

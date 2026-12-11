@@ -1,7 +1,8 @@
 // First start, step 2: the languages. The admin screen's language applies at
 // once (stored in the browser); the language of titles and descriptions and
 // the rating country (prefilled from the browser) are saved with
-// PUT /settings. Then on to the network step.
+// PUT /settings. Then on to the network step. Going back shows the saved
+// choice; after the first start the guard leads away from this page.
 import { useNavigate } from "@solidjs/router";
 import { createSignal, onMount, Show } from "solid-js";
 import { api } from "../api/client";
@@ -21,6 +22,27 @@ interface LanguageChanges {
   ratingCountry?: string;
 }
 
+// The choice saved by this step (this tab only), so going back shows it
+// instead of the browser's suggestions.
+const savedKey = "yomi.setupLanguages";
+
+function savedChoice(): LanguageChanges | undefined {
+  try {
+    const v = JSON.parse(sessionStorage.getItem(savedKey) ?? "null") as LanguageChanges | null;
+    return v && typeof v.metadataLanguage === "string" ? v : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function rememberChoice(c: LanguageChanges): void {
+  try {
+    sessionStorage.setItem(savedKey, JSON.stringify(c));
+  } catch {
+    // Not remembered; going back shows the suggestions again.
+  }
+}
+
 // Server errors shown at a field; others go below the form.
 const fieldOf: Record<string, "metadataLanguage" | "ratingCountry"> = {
   invalid_metadata_language: "metadataLanguage",
@@ -29,7 +51,8 @@ const fieldOf: Record<string, "metadataLanguage" | "ratingCountry"> = {
 
 export default function SetupLanguages() {
   const navigate = useNavigate();
-  const [metadataLanguage, setMetadataLanguage] = createSignal(suggestMetadataLanguage(browserLanguages()));
+  const saved = savedChoice();
+  const [metadataLanguage, setMetadataLanguage] = createSignal(saved?.metadataLanguage ?? suggestMetadataLanguage(browserLanguages()));
   // The rating countries (GET /rating-systems); without them the select is
   // left out and the server's country stays.
   const [systems, setSystems] = createSignal<RatingSystem[]>();
@@ -39,7 +62,9 @@ export default function SetupLanguages() {
       (s) => {
         if (!Array.isArray(s) || s.length === 0) return;
         setSystems(s);
-        setRatingCountry(suggestRatingCountry(browserLanguages(), s.map((x) => x.country)));
+        const countries = s.map((x) => x.country);
+        const c = saved?.ratingCountry;
+        setRatingCountry(c && countries.includes(c) ? c : suggestRatingCountry(browserLanguages(), countries));
       },
       () => {},
     );
@@ -58,8 +83,10 @@ export default function SetupLanguages() {
   async function submit(e: SubmitEvent) {
     e.preventDefault();
     const country = systems() ? ratingCountry() : "";
-    await save.run({ metadataLanguage: metadataLanguage(), ...(country ? { ratingCountry: country } : {}) });
+    const c: LanguageChanges = { metadataLanguage: metadataLanguage(), ...(country ? { ratingCountry: country } : {}) };
+    await save.run(c);
     if (save.error()) return;
+    rememberChoice(c);
     navigate("/setup/address");
   }
 
