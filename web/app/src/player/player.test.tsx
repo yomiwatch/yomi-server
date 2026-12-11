@@ -318,9 +318,9 @@ describe("player", () => {
       expect(await screen.findByRole("button", { name: "Next episode" })).toBeTruthy();
     });
 
-    it("keeps Next at 30 seconds from the end for credits that start too early", async () => {
+    it("keeps Next at 30 seconds from the end for uncertain credits", async () => {
       const next = episode(7);
-      const { playbacks } = await play({ nextEpisode: next, segments: [{ kind: "credits", startS: 1000, endS: null, auto: false }] });
+      const { playbacks } = await play({ nextEpisode: next, segments: [{ kind: "credits", startS: 3264, endS: null, auto: false }] });
       playbacks[0].setPosition(3600);
       await vi.advanceTimersByTimeAsync(600);
       expect(screen.queryByRole("button", { name: "Next episode" })).toBeNull();

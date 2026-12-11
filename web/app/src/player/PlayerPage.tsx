@@ -260,9 +260,10 @@ function Player(props: { itemId: number; makePlayback: NonNullable<PlayerPagePro
     const d = detail();
     return d?.kind === "episode" ? (d.nextEpisode ?? null) : null;
   };
+  // countdownAt, not showAt: the web app has no countdown, so Next appears when it would start (credits start if certain, else 30 s before the end).
   const showNext = createMemo(() => {
     const k = kind();
-    return !!nextItem() && dur() > 0 && pos() >= nextCard(detail()?.segments, dur()).showAt && (k === "playing" || k === "paused" || k === "ended");
+    return !!nextItem() && dur() > 0 && pos() >= nextCard(detail()?.segments, dur()).countdownAt && (k === "playing" || k === "paused" || k === "ended");
   });
   // A certain recap is skipped by itself; when the viewer goes back into it, it plays (no button).
   const skip = createMemo(() => {
