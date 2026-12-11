@@ -30,9 +30,9 @@ type speechCache struct {
 	Intervals [][2]int64 `json:"intervals"`
 }
 
-// audioTrack picks the default audio track, else the first, skipping tracks
+// AudioTrack picks the default audio track, else the first, skipping tracks
 // whose title contains "commentary".
-func audioTrack(info probe.Info) (index, channels int, ok bool) {
+func AudioTrack(info probe.Info) (index, channels int, ok bool) {
 	var first *probe.Audio
 	for i := range info.Audio {
 		a := &info.Audio[i]
@@ -68,7 +68,7 @@ func ffmpegArgs(path string, index, channels int) []string {
 // Speech returns the speech intervals of the video's audio, or nil, nil when
 // it has no audio.
 func (s Source) Speech(ctx context.Context, fileID int64, path string, info probe.Info) ([]subsync.Interval, error) {
-	index, channels, ok := audioTrack(info)
+	index, channels, ok := AudioTrack(info)
 	if !ok {
 		return nil, nil
 	}

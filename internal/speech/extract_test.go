@@ -21,17 +21,17 @@ func TestAudioTrackChoice(t *testing.T) {
 		{Index: 1, Channels: 2},
 		{Index: 2, Channels: 6, Default: true},
 	}}
-	if i, c, ok := audioTrack(info); !ok || i != 2 || c != 6 {
+	if i, c, ok := AudioTrack(info); !ok || i != 2 || c != 6 {
 		t.Errorf("default: got %d %d %v", i, c, ok)
 	}
 	info = probe.Info{Audio: []probe.Audio{
 		{Index: 1, Channels: 2, Default: true, Title: "Director's Commentary"},
 		{Index: 2, Channels: 1},
 	}}
-	if i, _, ok := audioTrack(info); !ok || i != 2 {
+	if i, _, ok := AudioTrack(info); !ok || i != 2 {
 		t.Errorf("commentary: got %d %v", i, ok)
 	}
-	if _, _, ok := audioTrack(probe.Info{}); ok {
+	if _, _, ok := AudioTrack(probe.Info{}); ok {
 		t.Error("no audio: want ok false")
 	}
 }
