@@ -24,6 +24,11 @@ type Status struct {
 	// StoppedUntil: TheIntroDB's daily limit was reached; lookups go on
 	// then (Unix seconds). 0: not stopped.
 	StoppedUntil int64 `json:"stoppedUntil"`
+	// AudioAvailable: ffmpeg can fingerprint audio, so the audio source
+	// can work.
+	AudioAvailable bool `json:"audioAvailable"`
+	AudioChecked   int  `json:"audioChecked"` // of AudioTotal, the ones whose file has an audio lookup
+	AudioTotal     int  `json:"audioTotal"`   // episodes (season > 0) with a playable file
 }
 
 // Service is the segment worker as the admin and TV API see it.
@@ -48,7 +53,7 @@ func AddedProviders(get providers.Getter, all []providers.Entry) []string {
 }
 
 // Sources are the segment sources in their order, with their switches:
-// chapters and the added segment providers.
+// chapters, the added segment providers and audio.
 func Sources(get providers.Getter, all []providers.Entry) []segments.Source {
 	return segments.Sources(get, AddedProviders(get, all))
 }

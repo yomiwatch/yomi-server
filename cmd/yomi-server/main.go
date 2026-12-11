@@ -25,6 +25,7 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/connect"
 	"github.com/yomiwatch/yomi-server/internal/db"
 	"github.com/yomiwatch/yomi-server/internal/events"
+	"github.com/yomiwatch/yomi-server/internal/fingerprint"
 	"github.com/yomiwatch/yomi-server/internal/httpapi"
 	"github.com/yomiwatch/yomi-server/internal/hw"
 	"github.com/yomiwatch/yomi-server/internal/images"
@@ -299,14 +300,24 @@ func run(cfg config.Config, log *slog.Logger) error {
 		RunBudget: 2 * time.Hour,
 	})
 
-	// Segments (intro, recap, credits) from the files' chapters and from
-	// TheIntroDB: every minute, and the items a TV opens first. TheIntroDB
-	// is a provider on the Providers page (added by default, anonymous).
+	// Segments (intro, recap, credits) from the files' chapters, from
+	// TheIntroDB and from the audio of the episodes of a season: every
+	// minute, and the items a TV opens first. TheIntroDB is a provider on
+	// the Providers page (added by default, anonymous). Audio analysis
+	// needs ffmpeg with the chromaprint muxer.
+	audioAvailable := fingerprint.Available(ctx, cfg.FFmpeg)
+	if !audioAvailable {
+		log.Warn("ffmpeg cannot fingerprint audio (no chromaprint muxer): audio analysis of segments is not available", "ffmpeg", cfg.FFmpeg)
+	}
 	introClient := theintrodb.New("Yomi v" + version)
 	segProviders := []providers.Entry{segworker.Entry(introClient)}
 	segWorker := segworker.New(segworker.Config{
 		DB: database, ReadDB: readDB, FFprobe: cfg.FFprobe, Client: introClient,
 		Providers: segProviders, Events: eventLog, Logger: log,
+		Print: fingerprint.Source{FFmpeg: cfg.FFmpeg, CacheDir: func(id int64) string {
+			return filepath.Join(cfg.ConfigDir, "fingerprints", strconv.FormatInt(id, 10))
+		}}.Print,
+		AudioAvailable: audioAvailable,
 	})
 
 	api = httpapi.New(httpapi.Config{

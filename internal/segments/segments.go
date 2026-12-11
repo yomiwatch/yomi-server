@@ -51,11 +51,11 @@ type Source struct {
 }
 
 // Sources gives the sources in priority order: the stored order (ids that
-// are neither chapters nor an added provider dropped), then chapters and
-// added providers that are not stored yet, enabled. Chapters comes first
-// when nothing is stored.
+// are neither chapters, audio nor an added provider dropped), then
+// chapters, added providers and audio that are not stored yet, enabled.
+// Chapters comes first when nothing is stored, audio last.
 func Sources(get func(string) (string, bool), added []string) []Source {
-	known := map[string]bool{SourceChapters: true}
+	known := map[string]bool{SourceChapters: true, SourceAudio: true}
 	for _, a := range added {
 		known[a] = true
 	}
@@ -71,7 +71,8 @@ func Sources(get func(string) (string, bool), added []string) []Source {
 			out = append(out, s)
 		}
 	}
-	for _, id := range append([]string{SourceChapters}, added...) {
+	builtIn := append(append([]string{SourceChapters}, added...), SourceAudio)
+	for _, id := range builtIn {
 		if !seen[id] {
 			seen[id] = true
 			out = append(out, Source{ID: id, Enabled: true})
