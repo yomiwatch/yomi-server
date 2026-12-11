@@ -395,6 +395,8 @@
   "overview.metadataRefetch": "Fetching titles and descriptions again",
   "overview.recent": "Recent",
   "overview.recentEmpty": "Nothing has happened yet.",
+  "overview.noLibraries": "No libraries yet. Add a folder with movies or series to fill Yomi.",
+  "overview.addLibrary": "Add a library",
   "status.problems.no_libraries": "No library added yet",
   "status.problems.no_tmdb_key": "No TMDB key: titles aren't recognised",
   "status.problems.connect_not_registered": "Not registered with Yomi Connect",

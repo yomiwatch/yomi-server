@@ -395,6 +395,8 @@
   "overview.metadataRefetch": "Titels en beschrijvingen opnieuw ophalen",
   "overview.recent": "Recent",
   "overview.recentEmpty": "Er is nog niets gebeurd.",
+  "overview.noLibraries": "Nog geen bibliotheken. Voeg een map met films of series toe om Yomi te vullen.",
+  "overview.addLibrary": "Bibliotheek toevoegen",
   "status.problems.no_libraries": "Nog geen bibliotheek toegevoegd",
   "status.problems.no_tmdb_key": "Geen TMDB-sleutel: titels worden niet herkend",
   "status.problems.connect_not_registered": "Niet aangemeld bij Yomi Connect",

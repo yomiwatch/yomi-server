@@ -96,6 +96,31 @@ function card(name: string) {
 }
 
 describe("Overview", () => {
+  it("points to Libraries while there are none", async () => {
+    routes["GET /libraries"] = () => [200, []];
+    start();
+    const link = (await screen.findByRole("link", { name: "Add a library" })) as HTMLAnchorElement;
+    expect(link.getAttribute("href")).toBe("/admin/libraries");
+    expect(screen.getByText(/No libraries yet\./)).toBeTruthy();
+  });
+
+  it("shows no library hint with a library", async () => {
+    start();
+    await screen.findByRole("region", { name: "Movies" });
+    await waitFor(() => expect(calls).toContain("GET /libraries"));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByRole("link", { name: "Add a library" })).toBeNull();
+  });
+
+  it("shows no library hint when /libraries fails", async () => {
+    routes["GET /libraries"] = () => [500, { error: "boom", code: "internal" }];
+    start();
+    await screen.findByRole("region", { name: "Movies" });
+    await waitFor(() => expect(calls).toContain("GET /libraries"));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByRole("link", { name: "Add a library" })).toBeNull();
+  });
+
   it("marks a remote viewer with its quality", async () => {
     status = { ...idle, watching: [{ ...idle.watching[0], method: "video", remote: true, quality: { height: 720, kbps: 4192 } }] };
     start();

@@ -87,6 +87,9 @@ export default function Overview() {
   // Kept from an earlier visit: shown at once, refreshed on mount.
   const keptEvents = cachedQuery<EventsResponse>(recentPath);
   const [libraries, setLibraries] = createSignal<Library[]>(cachedQuery<Library[]>("/libraries") ?? []);
+  // Whether the libraries are known (cached or answered): only then does
+  // an empty list mean there are none.
+  const [librariesKnown, setLibrariesKnown] = createSignal(cachedQuery<Library[]>("/libraries") !== undefined);
   const [events, setEvents] = createSignal<Event[] | undefined>(keptEvents && eventsOf(keptEvents).events.slice(0, recentLimit));
   const [eventsError, setEventsError] = createSignal<ApiError>();
   const [customHost, setCustomHost] = createSignal("");
@@ -109,7 +112,10 @@ export default function Overview() {
     const n = ++librariesSeq;
     try {
       const libs = await fetchQuery<Library[]>("/libraries");
-      if (n === librariesSeq) setLibraries(libs);
+      if (n === librariesSeq) {
+        setLibraries(libs);
+        setLibrariesKnown(true);
+      }
     } catch {
       // The names stay as they were; the next status or reload tries again.
     }
@@ -342,6 +348,14 @@ export default function Overview() {
         {(s) => (
           <>
             <div class="ov-notices">
+              <Show when={librariesKnown() && libraries().length === 0}>
+                <p class="notice">
+                  <Icon name="folder" size={18} />
+                  <span>
+                    {t("overview.noLibraries")} <A href="/libraries">{t("overview.addLibrary")}</A>
+                  </span>
+                </p>
+              </Show>
               <Show when={s().update}>{(u) => <UpdateBanner update={u()} install={s().install ?? "docker"} />}</Show>
               <Show when={problems(s()).includes("connect_server_too_old")}>
                 <ServerTooOldNotice install={s().install ?? "docker"} />
