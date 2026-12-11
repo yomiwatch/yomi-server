@@ -755,7 +755,7 @@ func (c *Catalog) SaveProgress(ctx context.Context, profileID, itemID int64, pos
 	watched := 0
 	if positionS >= watchedFraction*durationS {
 		watched = 1
-	} else if c.atCredits(ctx, itemID, positionS) {
+	} else if c.atCredits(ctx, itemID, positionS, durationS) {
 		watched = 1
 	}
 	if _, err := c.db.ExecContext(ctx, `INSERT INTO progress(profile_id, item_id, position_s, duration_s, watched, updated_at)
@@ -769,9 +769,14 @@ func (c *Catalog) SaveProgress(ctx context.Context, profileID, itemID int64, pos
 	return nil
 }
 
-// atCredits: the position is at or past the start of a certain credits
-// segment of the played file.
-func (c *Catalog) atCredits(ctx context.Context, itemID int64, positionS float64) bool {
+// creditsMinFraction: credits that start before this fraction of the
+// duration are not the end credits (the SDK's CREDITS_MIN_FRACTION, where
+// the players put the Next card).
+const creditsMinFraction = 0.8
+
+// atCredits: the position is at or past the start of the certain end
+// credits of the played file (starting at 80 % of durationS or later).
+func (c *Catalog) atCredits(ctx context.Context, itemID int64, positionS, durationS float64) bool {
 	if c.segmentSources == nil {
 		return false
 	}
@@ -784,7 +789,7 @@ func (c *Catalog) atCredits(ctx context.Context, itemID int64, positionS float64
 		return false
 	}
 	for _, s := range segs {
-		if s.Kind == segments.KindCredits && s.Auto && positionS >= s.StartS {
+		if s.Kind == segments.KindCredits && s.Auto && s.StartS >= creditsMinFraction*durationS && positionS >= s.StartS {
 			return true
 		}
 	}

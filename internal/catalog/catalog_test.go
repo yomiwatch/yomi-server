@@ -639,12 +639,16 @@ func TestSaveProgressWatchedAtCertainCredits(t *testing.T) {
 	s.segment(s.file(certain, "/m/a.mkv", probe4000, ""), "chapters", "credits", 3500, nil, 1)
 	unsure := s.item("movie", 0, "Unsure", nil, nil)
 	s.segment(s.file(unsure, "/m/b.mkv", probe4000, ""), "chapters", "credits", 3500, nil, 0)
+	// Certain credits before 80 % of the duration are not the end credits
+	// (as the players' Next card has it).
+	early := s.item("movie", 0, "Early", nil, nil)
+	s.segment(s.file(early, "/m/c.mkv", probe4000, ""), "chapters", "credits", 3100, nil, 1)
 
 	for _, tc := range []struct {
 		id      int64
 		pos     float64
 		watched bool
-	}{{certain, 3490, false}, {certain, 3510, true}, {unsure, 3510, false}, {unsure, 3600, true}} {
+	}{{certain, 3490, false}, {certain, 3510, true}, {unsure, 3510, false}, {unsure, 3600, true}, {early, 3150, false}, {early, 3600, true}} {
 		if err := c.SaveProgress(ctx, pid, tc.id, tc.pos, 4000); err != nil {
 			t.Fatal(err)
 		}
