@@ -35,7 +35,8 @@ type Entry struct {
 	// Test checks cfg; nil = the provider has no test. remaining is as in
 	// subprovider.Provider.Test.
 	Test func(ctx context.Context, cfg subprovider.Config) (remaining *int, err error)
-	// DefaultAdded: added while KeyAdded is not stored (upgrade). nil = false.
+	// DefaultAdded: added while KeyAdded is not stored (upgrade, new
+	// install); the server stores KeyAdded from it once at the start. nil = false.
 	DefaultAdded func(get Getter) bool
 }
 

@@ -62,6 +62,7 @@ func TestProvidersList(t *testing.T) {
 func TestProvidersHideSecrets(t *testing.T) {
 	e := providersEnv(t, &fakeSubtitles{})
 	ctx := context.Background()
+	wantStatus(t, e.adminDo("POST", "/providers/a", nil), 200)
 	for k, v := range map[string]string{"subprovider.a.username": "u", "subprovider.a.password": "p", "tmdb_key": "k"} {
 		if err := e.api.setSetting(ctx, k, v); err != nil {
 			t.Fatal(err)

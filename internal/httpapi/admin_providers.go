@@ -289,3 +289,23 @@ func (a *API) testProvider(w http.ResponseWriter, r *http.Request) {
 		Remaining *int `json:"remaining"`
 	}{rem})
 }
+
+// storeProvidersAdded stores the added providers once, when that setting
+// is absent (an upgrade or a new install), from what DefaultAdded says now.
+// From then on only the Providers page changes it: switching a provider off
+// or clearing its fields no longer takes it off the list.
+func (a *API) storeProvidersAdded(ctx context.Context) {
+	all := a.providerEntries()
+	added := providers.Added(providers.Getter(a.subGetter(ctx)), all)
+	ids := []string{}
+	for _, e := range all { // registry order, as changeProvider stores it
+		if added[e.ID] {
+			ids = append(ids, e.ID)
+		}
+	}
+	stored, _ := json.Marshal(ids)
+	if _, err := a.db.ExecContext(ctx, `INSERT INTO settings(key, value) VALUES(?, ?)
+		ON CONFLICT(key) DO NOTHING`, providers.KeyAdded, string(stored)); err != nil {
+		a.log.Error("storing the added providers", "err", err)
+	}
+}
