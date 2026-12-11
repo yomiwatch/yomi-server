@@ -419,7 +419,7 @@ export interface SubtitleStatus {
   queued?: number;
 }
 
-/** GET /segments/sources entry: `chapters`, `audio` and the added segment providers, in the order they are used. */
+/** GET /segments/sources entry: `chapters`, the added segment providers and `audio`, in the order they are used. */
 export interface SegmentSource {
   id: string;
   name: string;
@@ -443,7 +443,7 @@ export interface SegmentStatus {
   stoppedUntil: number;
   /** The server's ffmpeg has Chromaprint (audio analysis can run). */
   audioAvailable: boolean;
-  /** Episodes of seasons with at least 2 episodes, checked by audio analysis, of `audioTotal`. */
+  /** Episodes (season above 0, with a playable file) audio analysis has looked at, of `audioTotal`; one alone in its season counts once marked not found. */
   audioChecked: number;
   audioTotal: number;
 }
