@@ -5,6 +5,8 @@ under [Unreleased]; a release moves them under its version (`docs/releasing.md`)
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-11
+
 ### New Features
 
 - **Skip intros and recaps in the browser.** The web player skips a recap Yomi is sure about, has a button for intros and other recaps, and shows "Next episode" when the credits start.
