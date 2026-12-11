@@ -145,7 +145,7 @@
 
 .pl-btn:focus-visible,
 .pl-next:focus-visible,
-.pl-skip:focus-visible,
+.pl-skipseg:focus-visible,
 .pl-option:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -223,8 +223,9 @@
   cursor: pointer;
 }
 
-.pl-skip {
+.pl-skipseg {
   position: absolute;
+  z-index: 1;
   right: max(24px, env(safe-area-inset-right));
   bottom: 110px;
   font: inherit;

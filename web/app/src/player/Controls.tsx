@@ -52,6 +52,7 @@ const percent = (v: number, of: number) => `${of > 0 ? Math.min(100, Math.max(0,
 export function Controls(props: ControlsProps): JSX.Element {
   const valueOf = (e: Event) => Number((e.currentTarget as HTMLInputElement).value);
   return (
+    <>
     <div class="pl-ui" classList={{ "pl-ui-hidden": !props.visible }}>
       <div class="pl-top">
         <button type="button" class="pl-btn pl-back" aria-label={t("player.back")} onClick={() => props.onBack()}>
@@ -119,14 +120,6 @@ export function Controls(props: ControlsProps): JSX.Element {
         </svg>
       </button>
 
-      <Show when={props.skip}>
-        {(skip) => (
-          <button type="button" class="pl-skip" onClick={() => skip().onSkip()}>
-            {t(skip().kind === "recap" ? "player.skip.recap" : "player.skip.intro")}
-          </button>
-        )}
-      </Show>
-
       <Show when={props.showNext}>
         <button type="button" class="pl-next" onClick={() => props.onNext()}>
           {t("player.next")}
@@ -193,5 +186,14 @@ export function Controls(props: ControlsProps): JSX.Element {
 
       {props.children}
     </div>
+      {/* Outside .pl-ui: stays visible while the controls are idle. */}
+      <Show when={props.skip}>
+        {(skip) => (
+          <button type="button" class="pl-skipseg" onClick={() => skip().onSkip()}>
+            {t(skip().kind === "recap" ? "player.skip.recap" : "player.skip.intro")}
+          </button>
+        )}
+      </Show>
+    </>
   );
 }

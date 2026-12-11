@@ -8,7 +8,7 @@ import type { Decision, Detail } from "@yomiwatch/sdk/api/types";
 import type { Playback, PlaybackApi, PlaybackState } from "@yomiwatch/sdk/player/session";
 import { errorText } from "../i18n";
 import { SessionContext, type WebSession } from "../state/session";
-import { PlayerPage } from "./PlayerPage";
+import { HIDE_CONTROLS_MS, PlayerPage } from "./PlayerPage";
 
 afterEach(() => {
   cleanup();
@@ -285,6 +285,17 @@ describe("player", () => {
       await vi.advanceTimersByTimeAsync(600);
       fireEvent.click(await screen.findByRole("button", { name: "Skip intro" }));
       expect(playbacks[0].seekTo).toHaveBeenCalledWith(120);
+    });
+
+    it("keeps the skip button while the controls are idle", async () => {
+      const { playbacks } = await play({ segments: [{ kind: "intro", startS: 30, endS: 120, auto: false }] });
+      playbacks[0].setPosition(40);
+      await vi.advanceTimersByTimeAsync(600);
+      await screen.findByRole("button", { name: "Skip intro" });
+      await vi.advanceTimersByTimeAsync(HIDE_CONTROLS_MS + 500);
+      expect(document.querySelector(".pl-ui-hidden")).not.toBeNull();
+      const btn = screen.getByRole("button", { name: "Skip intro" });
+      expect(btn.closest(".pl-ui")).toBeNull();
     });
 
     it("skips a certain recap once, with a notice and no button", async () => {
