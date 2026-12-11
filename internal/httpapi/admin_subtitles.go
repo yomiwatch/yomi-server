@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/yomiwatch/yomi-server/internal/apierr"
+	"github.com/yomiwatch/yomi-server/internal/providers"
 	"github.com/yomiwatch/yomi-server/internal/subprovider"
 	"github.com/yomiwatch/yomi-server/internal/subsettings"
 )
@@ -193,34 +194,30 @@ type providerFieldJSON struct {
 }
 
 type providerJSON struct {
-	ID         string              `json:"id"`
-	Name       string              `json:"name"`
-	Enabled    bool                `json:"enabled"`
-	Available  bool                `json:"available"`
-	Configured bool                `json:"configured"`
-	Quota      bool                `json:"quota"`
-	Remaining  *int                `json:"remaining"` // last known; nil: unknown or no quota
-	Fields     []providerFieldJSON `json:"fields"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Enabled    bool   `json:"enabled"`
+	Available  bool   `json:"available"`
+	Configured bool   `json:"configured"`
+	Quota      bool   `json:"quota"`
+	Remaining  *int   `json:"remaining"` // last known; nil: unknown or no quota
 }
 
-// providerList is the providers in their stored order, as the admin sees them.
+// providerList is the added providers in their stored order, as the admin
+// sees them. The fields are on the Providers page.
 func (a *API) providerList(ctx context.Context) []providerJSON {
 	get := a.subGetter(ctx)
+	added := providers.Added(providers.Getter(get), a.providerEntries())
 	out := []providerJSON{}
 	for _, s := range subsettings.Providers(get, a.cfg.SubtitleProviders) {
 		info := s.Provider.Info()
+		if !added[info.ID] {
+			continue
+		}
 		p := providerJSON{ID: info.ID, Name: info.Name, Enabled: s.Enabled, Available: s.Provider.Available(),
-			Configured: s.Configured(), Quota: info.Quota, Fields: []providerFieldJSON{}}
+			Configured: s.Configured(), Quota: info.Quota}
 		if info.Quota {
 			p.Remaining = subsettings.ReadQuota(get, info.ID, a.now()).Remaining
-		}
-		for _, f := range info.Fields {
-			v := s.Config[f.Name]
-			pf := providerFieldJSON{Name: f.Name, Secret: f.Secret, Optional: f.Optional, Max: f.Max, Set: v != ""}
-			if !f.Secret {
-				pf.Value = v
-			}
-			p.Fields = append(p.Fields, pf)
 		}
 		out = append(out, p)
 	}
@@ -303,61 +300,47 @@ func (a *API) updateSettings(ctx context.Context, set map[string]string, clear [
 	return tx.Commit()
 }
 
-// putSubtitleProviders changes the order, the switches and the fields of
-// the providers, all or nothing. Order lists ids first; the others follow in
-// their order. A field "" clears it; a missing field stays.
+// putSubtitleProviders changes the order and the switches of the added
+// providers, all or nothing. Order lists ids first; the others follow in
+// their order. The fields are set on /providers/{id}.
 func (a *API) putSubtitleProviders(w http.ResponseWriter, r *http.Request) {
 	var b struct {
-		Order   []string                     `json:"order"`
-		Enabled map[string]bool              `json:"enabled"`
-		Fields  map[string]map[string]string `json:"fields"`
+		Order   []string        `json:"order"`
+		Enabled map[string]bool `json:"enabled"`
 	}
 	if !decode(w, r, &b) {
 		return
 	}
 	ctx := r.Context()
-	unknown := func() { writeError(w, http.StatusBadRequest, apierr.CodeUnknownProvider, "unknown subtitle provider") }
-	for _, id := range b.Order {
+	added := providers.Added(providers.Getter(a.subGetter(ctx)), a.providerEntries())
+	check := func(id string) bool {
 		if a.provider(id) == nil {
-			unknown()
+			writeError(w, http.StatusBadRequest, apierr.CodeUnknownProvider, "unknown subtitle provider")
+			return false
+		}
+		if !added[id] {
+			writeError(w, http.StatusBadRequest, apierr.CodeProviderNotAdded, "add the provider first")
+			return false
+		}
+		return true
+	}
+	for _, id := range b.Order {
+		if !check(id) {
 			return
 		}
 	}
 	for id := range b.Enabled {
-		p := a.provider(id)
-		if p == nil {
-			unknown()
+		if !check(id) {
 			return
 		}
-		if b.Enabled[id] && !p.Available() {
+		if b.Enabled[id] && !a.provider(id).Available() {
 			writeError(w, http.StatusBadRequest, apierr.CodeProviderUnavailable, "this subtitle provider is not available")
 			return
 		}
 	}
-	set := map[string]string{}
-	var clearKeys []string
-	for id, fields := range b.Fields {
-		p := a.provider(id)
-		if p == nil {
-			unknown()
-			return
-		}
-		for name, v := range fields {
-			f, v, ok := providerField(p.Info().Fields, name, v)
-			if !ok {
-				writeError(w, http.StatusBadRequest, apierr.CodeInvalidProviderField, "invalid value for "+id+" "+name)
-				return
-			}
-			if v == "" {
-				clearKeys = append(clearKeys, f.Key(id))
-			} else {
-				set[f.Key(id)] = v
-			}
-		}
-	}
 	// The stored order and switches are read, merged and written in one
 	// transaction, so concurrent PUTs do not lose each other's changes.
-	err := a.updateSettings(ctx, set, clearKeys, func(get subsettings.Getter) (map[string]string, error) {
+	err := a.updateSettings(ctx, nil, nil, func(get subsettings.Getter) (map[string]string, error) {
 		if b.Order == nil && b.Enabled == nil {
 			return nil, nil
 		}
@@ -393,49 +376,4 @@ func (a *API) putSubtitleProviders(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, a.providerList(ctx))
-}
-
-// testSubtitleProvider tests a provider with the stored settings, the typed
-// ones over them; nothing is saved.
-func (a *API) testSubtitleProvider(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	p := a.provider(id)
-	if p == nil {
-		writeError(w, http.StatusBadRequest, apierr.CodeUnknownProvider, "unknown subtitle provider")
-		return
-	}
-	var b struct {
-		Fields map[string]string `json:"fields"`
-	}
-	if !decode(w, r, &b) {
-		return
-	}
-	cfg := subprovider.Config{}
-	for _, s := range subsettings.Providers(a.subGetter(r.Context()), a.cfg.SubtitleProviders) {
-		if s.Provider.Info().ID == id {
-			for k, v := range s.Config {
-				cfg[k] = v
-			}
-		}
-	}
-	for name, v := range b.Fields {
-		_, v, ok := providerField(p.Info().Fields, name, v)
-		if !ok {
-			writeError(w, http.StatusBadRequest, apierr.CodeInvalidProviderField, "invalid value for "+name)
-			return
-		}
-		cfg[name] = v
-	}
-	svc := a.subtitleService(w)
-	if svc == nil {
-		return
-	}
-	rem, err := svc.TestProvider(r.Context(), id, cfg)
-	if err != nil {
-		a.subtitleError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, struct {
-		Remaining *int `json:"remaining"`
-	}{rem})
 }

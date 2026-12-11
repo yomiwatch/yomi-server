@@ -307,8 +307,6 @@ export interface Settings {
   announceLan?: boolean;
   /** Whether admin changes need a confirmed password. Optional only for older servers (off). */
   adminConfirmPassword?: boolean;
-  hasOwnTmdbKey: boolean;
-  tmdbKeySource: "own" | "connect" | "builtin" | "";
   /** The stored setting; with addressMode "custom" it is applied right away. */
   customUrl: string;
   /** The custom URL in use now ("" if none): YOMI_CUSTOM_URL, or the setting in "custom" mode. */
@@ -352,8 +350,8 @@ export interface Settings {
   subtitleAudioSync?: boolean;
 }
 
-/** A field of a subtitle provider's settings (GET /subtitles/providers). */
-export interface SubtitleProviderField {
+/** A field of a provider's settings (GET /providers). */
+export interface ProviderField {
   name: string;
   /** Write-only (a password): its value is never sent. */
   secret: boolean;
@@ -367,24 +365,45 @@ export interface SubtitleProviderField {
   set: boolean;
 }
 
-/** GET /subtitles/providers entry, in the order the providers are tried. */
-export interface SubtitleProvider {
+export type ProviderKind = "metadata" | "subtitles" | "segments";
+
+/** GET /providers entry: every provider of every kind, added or not. */
+export interface Provider {
   id: string;
+  kind: ProviderKind;
   name: string;
-  enabled: boolean;
+  /** The provider is added (used by the server). */
+  added: boolean;
   /** The provider can work in this build. */
   available: boolean;
   /** Every field has a value. */
   configured: boolean;
+  /** The provider can be removed (not for TMDB). */
+  removable: boolean;
+  /** The provider has a Test (POST /providers/{id}/test). */
+  testable: boolean;
   /** The provider limits downloads per day. */
   quota: boolean;
   /** The last known downloads left today; null: unknown or no quota. */
   remaining: number | null;
-  fields: SubtitleProviderField[];
+  /** TMDB only: where the key in use comes from. */
+  keySource?: "own" | "connect" | "builtin" | "";
+  fields: ProviderField[];
 }
 
-/** POST /subtitles/providers/{id}/test: the downloads left today (null: unknown or no quota). */
-export interface SubtitleProviderTest {
+/** POST /providers/{id}/test: the downloads left today (null: unknown or no quota). */
+export interface ProviderTest {
+  remaining: number | null;
+}
+
+/** GET /subtitles/providers entry (only the added providers, in the order they are tried). */
+export interface SubtitleProvider {
+  id: string;
+  name: string;
+  enabled: boolean;
+  available: boolean;
+  configured: boolean;
+  quota: boolean;
   remaining: number | null;
 }
 

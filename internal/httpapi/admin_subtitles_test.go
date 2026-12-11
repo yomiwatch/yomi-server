@@ -2,11 +2,9 @@ package httpapi
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -252,13 +250,15 @@ type providerOut struct {
 	Configured bool   `json:"configured"`
 	Quota      bool   `json:"quota"`
 	Remaining  *int   `json:"remaining"`
-	Fields     []struct {
-		Name   string  `json:"name"`
-		Secret bool    `json:"secret"`
-		Max    int     `json:"max"`
-		Value  *string `json:"value"`
-		Set    bool    `json:"set"`
-	} `json:"fields"`
+}
+
+// addProviders adds the providers on the Providers page (and switches
+// them on when they are available).
+func (e *env) addProviders(ids ...string) {
+	e.t.Helper()
+	for _, id := range ids {
+		wantStatus(e.t, e.adminDo("POST", "/providers/"+id, nil), 200)
+	}
 }
 
 func (e *env) providers() []providerOut {
@@ -283,29 +283,66 @@ func TestGetProvidersHidesSecrets(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	e.addProviders("a", "b")
 	w := e.adminDo("GET", "/subtitles/providers", nil)
 	wantStatus(t, w, 200)
-	if strings.Contains(w.Body.String(), "s3cret") {
-		t.Fatalf("secret returned: %s", w.Body)
+	if strings.Contains(w.Body.String(), "s3cret") || strings.Contains(w.Body.String(), `"fields"`) {
+		t.Fatalf("secret or fields returned: %s", w.Body)
 	}
 	ps := decodeBody[[]providerOut](t, w)
-	if len(ps) != 2 || ps[0].ID != "a" || ps[0].Name != "Provider a" || !ps[0].Available || !ps[0].Configured || !ps[0].Quota || ps[0].Enabled {
+	if len(ps) != 2 || ps[0].ID != "a" || ps[0].Name != "Provider a" || !ps[0].Available || !ps[0].Configured || !ps[0].Quota || !ps[0].Enabled {
 		t.Fatalf("a = %+v", ps)
 	}
-	if ps[1].Available || ps[1].Configured || ps[1].Quota {
+	if ps[1].Available || ps[1].Configured || ps[1].Quota || ps[1].Enabled {
 		t.Fatalf("b = %+v", ps[1])
 	}
-	u, p := ps[0].Fields[0], ps[0].Fields[1]
-	if u.Name != "username" || u.Secret || u.Max != 128 || u.Value == nil || *u.Value != "anna" || !u.Set {
-		t.Fatalf("username = %+v", u)
+}
+
+func TestSubtitleProvidersOnlyAdded(t *testing.T) {
+	e := providersEnv(t, nil)
+	if ps := e.providers(); len(ps) != 0 {
+		t.Fatalf("nothing added: %+v", ps)
 	}
-	if p.Name != "password" || !p.Secret || p.Max != 256 || p.Value != nil || !p.Set {
-		t.Fatalf("password = %+v", p)
+	e.addProviders("b")
+	if ps := e.providers(); providerIDs(ps) != "b" {
+		t.Fatalf("after adding b = %s", providerIDs(ps))
+	}
+}
+
+// A server from before the Providers page has subtitle_providers but no
+// providers_added: a provider that was switched on stays added.
+func TestSubtitleProvidersUpgradeKeepsOpenSubtitles(t *testing.T) {
+	e := newEnv(t, func(c *Config) {
+		c.SubtitleProviders = []subprovider.Provider{fakeProvider{id: "opensubtitles", available: true}}
+	})
+	if err := e.api.setSetting(context.Background(), subsettings.KeyProviders, `[{"id":"opensubtitles","enabled":true}]`); err != nil {
+		t.Fatal(err)
+	}
+	ps := e.providers()
+	if len(ps) != 1 || ps[0].ID != "opensubtitles" || !ps[0].Enabled {
+		t.Fatalf("providers = %+v", ps)
+	}
+}
+
+func TestAddSubtitleProviderSwitchesItOn(t *testing.T) {
+	e := providersEnv(t, nil)
+	e.addProviders("b") // not available: stays off
+	e.addProviders("a")
+	ps := e.providers()
+	if providerIDs(ps) != "a,b" || !ps[0].Enabled || ps[1].Enabled {
+		t.Fatalf("providers = %+v", ps)
+	}
+	// Removing switches it off; adding again switches it on.
+	wantStatus(t, e.adminDo("DELETE", "/providers/a", nil), 204)
+	e.addProviders("a")
+	if ps := e.providers(); !ps[0].Enabled {
+		t.Fatalf("re-added = %+v", ps)
 	}
 }
 
 func TestGetProvidersRemaining(t *testing.T) {
 	e := providersEnv(t, nil)
+	e.addProviders("a")
 	if ps := e.providers(); ps[0].Remaining != nil {
 		t.Fatalf("unknown remaining = %v", *ps[0].Remaining)
 	}
@@ -328,6 +365,8 @@ func TestGetProvidersRemaining(t *testing.T) {
 
 func TestPutProvidersOrderAndEnable(t *testing.T) {
 	e := providersEnv(t, nil)
+	e.addProviders("a", "b")
+	wantStatus(t, e.adminDo("PUT", "/subtitles/providers", map[string]any{"enabled": map[string]bool{"a": false}}), 200)
 	w := e.adminDo("PUT", "/subtitles/providers", map[string]any{"order": []string{"b", "a"}, "enabled": map[string]bool{"a": true}})
 	wantStatus(t, w, 200)
 	ps := decodeBody[[]providerOut](t, w)
@@ -345,10 +384,16 @@ func TestPutProvidersOrderAndEnable(t *testing.T) {
 	if ps := e.providers(); providerIDs(ps) != "b,a" || ps[1].Enabled {
 		t.Fatalf("after disable = %+v", ps)
 	}
+	// A fields key is ignored.
+	wantStatus(t, e.adminDo("PUT", "/subtitles/providers", map[string]any{"fields": map[string]map[string]string{"a": {"username": "x"}}}), 200)
+	if e.api.setting(context.Background(), "subprovider.a.username") != "" {
+		t.Fatal("fields were stored")
+	}
 }
 
 func TestPutProvidersOrderMustListKnownIds(t *testing.T) {
 	e := providersEnv(t, nil)
+	e.addProviders("a", "b")
 	w := e.adminDo("PUT", "/subtitles/providers", map[string]any{"order": []string{"a", "zzz"}})
 	wantStatus(t, w, 400)
 	wantError(t, w, "unknown_provider")
@@ -364,140 +409,38 @@ func TestPutProvidersOrderMustListKnownIds(t *testing.T) {
 	w = e.adminDo("PUT", "/subtitles/providers", map[string]any{"enabled": map[string]bool{"zzz": false}})
 	wantStatus(t, w, 400)
 	wantError(t, w, "unknown_provider")
-	w = e.adminDo("PUT", "/subtitles/providers", map[string]any{"fields": map[string]map[string]string{"zzz": {"username": "x"}}})
-	wantStatus(t, w, 400)
-	wantError(t, w, "unknown_provider")
+}
+
+func TestPutSubtitleProvidersRejectsNotAdded(t *testing.T) {
+	e := providersEnv(t, nil)
+	before := e.api.setting(context.Background(), subsettings.KeyProviders)
+	for _, body := range []map[string]any{
+		{"enabled": map[string]bool{"a": true}},
+		{"enabled": map[string]bool{"a": false}},
+		{"order": []string{"a"}},
+	} {
+		w := e.adminDo("PUT", "/subtitles/providers", body)
+		wantStatus(t, w, 400)
+		wantError(t, w, "provider_not_added")
+	}
+	if v := e.api.setting(context.Background(), subsettings.KeyProviders); v != before {
+		t.Fatalf("stored %s", v)
+	}
 }
 
 func TestPutProvidersEnableUnavailable(t *testing.T) {
 	e := providersEnv(t, nil)
+	e.addProviders("b")
 	w := e.adminDo("PUT", "/subtitles/providers", map[string]any{"enabled": map[string]bool{"b": true}})
 	wantStatus(t, w, 400)
 	wantError(t, w, "provider_unavailable")
 	wantStatus(t, e.adminDo("PUT", "/subtitles/providers", map[string]any{"enabled": map[string]bool{"b": false}}), 200)
 }
 
-func TestPutProvidersFields(t *testing.T) {
-	e := providersEnv(t, nil)
-	put := func(a map[string]string) *httptest.ResponseRecorder {
-		return e.adminDo("PUT", "/subtitles/providers", map[string]any{"fields": map[string]map[string]string{"a": a}})
-	}
-	wantStatus(t, put(map[string]string{"username": " anna ", "password": "p w"}), 200)
-	ctx := context.Background()
-	if e.api.setting(ctx, "subprovider.a.username") != "anna" || e.api.setting(ctx, "subprovider.a.password") != "p w" {
-		t.Fatal("fields not stored (user name is trimmed, password is not)")
-	}
-	// Omitted secret: unchanged.
-	wantStatus(t, put(map[string]string{"username": "bob"}), 200)
-	if e.api.setting(ctx, "subprovider.a.username") != "bob" || e.api.setting(ctx, "subprovider.a.password") != "p w" {
-		t.Fatal("omitted secret changed")
-	}
-	// "" clears.
-	w := put(map[string]string{"password": ""})
-	wantStatus(t, w, 200)
-	ps := decodeBody[[]providerOut](t, w)
-	if ps[0].Configured || ps[0].Fields[1].Set {
-		t.Fatalf("after clear = %+v", ps[0])
-	}
-	for _, bad := range []map[string]string{
-		{"username": strings.Repeat("x", 129)},
-		{"username": "a b"},
-		{"password": "a\tb"},
-		{"nope": "x"},
-	} {
-		w := put(bad)
-		wantStatus(t, w, 400)
-		wantError(t, w, "invalid_provider_field")
-	}
-	if e.api.setting(ctx, "subprovider.a.username") != "bob" {
-		t.Fatal("a rejected request stored something")
-	}
-	// A request is all or nothing.
-	w = e.adminDo("PUT", "/subtitles/providers", map[string]any{"order": []string{"b", "a"}, "fields": map[string]map[string]string{"a": {"username": strings.Repeat("x", 129)}}})
-	wantStatus(t, w, 400)
-	if ps := e.providers(); providerIDs(ps) != "a,b" {
-		t.Fatalf("order changed by a rejected request: %s", providerIDs(ps))
-	}
-}
-
-func TestTestProviderMergesTyped(t *testing.T) {
-	five := 5
-	f := &fakeSubtitles{testRemaining: &five}
-	e := providersEnv(t, f)
-	ctx := context.Background()
-	if err := e.api.setSetting(ctx, "subprovider.a.username", "u"); err != nil {
-		t.Fatal(err)
-	}
-	if err := e.api.setSetting(ctx, "subprovider.a.password", "p1"); err != nil {
-		t.Fatal(err)
-	}
-	w := e.adminDo("POST", "/subtitles/providers/a/test", map[string]any{"fields": map[string]string{"password": "p2"}})
-	wantStatus(t, w, 200)
-	if got := decodeBody[struct{ Remaining *int }](t, w); got.Remaining == nil || *got.Remaining != 5 {
-		t.Fatalf("answer = %s", w.Body)
-	}
-	if f.testID != "a" || !reflect.DeepEqual(f.testCfg, subprovider.Config{"username": "u", "password": "p2"}) {
-		t.Fatalf("service got %q %v", f.testID, f.testCfg)
-	}
-	if e.api.setting(ctx, "subprovider.a.password") != "p1" {
-		t.Fatal("the test stored something")
-	}
-	// No body: the stored values.
-	wantStatus(t, e.adminDo("POST", "/subtitles/providers/a/test", nil), 200)
-	if !reflect.DeepEqual(f.testCfg, subprovider.Config{"username": "u", "password": "p1"}) {
-		t.Fatalf("service got %v", f.testCfg)
-	}
-	// Typed values are validated like PUT.
-	w = e.adminDo("POST", "/subtitles/providers/a/test", map[string]any{"fields": map[string]string{"username": "a b"}})
-	wantStatus(t, w, 400)
-	wantError(t, w, "invalid_provider_field")
-	w = e.adminDo("POST", "/subtitles/providers/a/test", map[string]any{"fields": map[string]string{"nope": "x"}})
-	wantStatus(t, w, 400)
-	wantError(t, w, "invalid_provider_field")
-	// null remaining.
-	f.testRemaining = nil
-	w = e.adminDo("POST", "/subtitles/providers/a/test", nil)
-	wantStatus(t, w, 200)
-	if !strings.Contains(w.Body.String(), `"remaining":null`) {
-		t.Fatalf("answer = %s", w.Body)
-	}
-}
-
-func TestTestProviderErrors(t *testing.T) {
-	f := &fakeSubtitles{}
-	e := providersEnv(t, f)
-	w := e.adminDo("POST", "/subtitles/providers/zzz/test", nil)
-	wantStatus(t, w, 400)
-	wantError(t, w, "unknown_provider")
-	f.testErr = subsettings.ErrUnknownProvider
-	w = e.adminDo("POST", "/subtitles/providers/a/test", nil)
-	wantStatus(t, w, 400)
-	wantError(t, w, "unknown_provider")
-	f.testErr = subsettings.ErrProviderUnavailable
-	w = e.adminDo("POST", "/subtitles/providers/a/test", nil)
-	wantStatus(t, w, 400)
-	wantError(t, w, "provider_unavailable")
-	f.testErr = &subsettings.UpstreamError{Err: errors.New("login refused")}
-	w = e.adminDo("POST", "/subtitles/providers/a/test", nil)
-	wantStatus(t, w, http.StatusBadGateway)
-	wantError(t, w, "subtitles_failed")
-	f.testErr = fmt.Errorf("wrapped: %w", subprovider.ErrNotConfigured)
-	w = e.adminDo("POST", "/subtitles/providers/a/test", nil)
-	wantStatus(t, w, 400)
-	wantError(t, w, "invalid_provider_field")
-	// Not the provider's fault: an internal error.
-	f.testErr = errors.New("database is locked")
-	w = e.adminDo("POST", "/subtitles/providers/a/test", nil)
-	wantStatus(t, w, http.StatusInternalServerError)
-	if strings.Contains(w.Body.String(), "locked") {
-		t.Fatalf("internal error leaked: %s", w.Body)
-	}
-}
-
 func TestProviderEndpointsAuth(t *testing.T) {
 	e := providersEnv(t, &fakeSubtitles{})
 	e.setupAdmin()
-	for _, r := range [][2]string{{"GET", "/subtitles/providers"}, {"PUT", "/subtitles/providers"}, {"POST", "/subtitles/providers/a/test"}} {
+	for _, r := range [][2]string{{"GET", "/subtitles/providers"}, {"PUT", "/subtitles/providers"}} {
 		w := e.do(e.h, r[0], "/admin/api/v1"+r[1], nil, withHeader("Content-Type", "application/json"))
 		if w.Code != http.StatusUnauthorized && w.Code != http.StatusForbidden {
 			t.Fatalf("%v without login: %d", r, w.Code)
@@ -510,13 +453,6 @@ func TestSubtitlesTestRemoved(t *testing.T) {
 	if w := e.adminDo("POST", "/subtitles/test", nil); w.Code != http.StatusNotFound && w.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("POST /subtitles/test = %d", w.Code)
 	}
-}
-
-func TestTestProviderWithoutServiceIsOff(t *testing.T) {
-	e := providersEnv(t, nil)
-	w := e.adminDo("POST", "/subtitles/providers/a/test", nil)
-	wantStatus(t, w, 409)
-	wantError(t, w, "subtitles_off")
 }
 
 func TestSubtitleAudioSyncSetting(t *testing.T) {

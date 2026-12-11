@@ -134,9 +134,13 @@ func TestAddProvider(t *testing.T) {
 func TestRemoveProviderDisablesIt(t *testing.T) {
 	e := providersEnv(t, &fakeSubtitles{})
 	ctx := context.Background()
-	wantStatus(t, e.adminDo("PUT", "/subtitles/providers", map[string]any{
-		"enabled": map[string]bool{"a": true}, "fields": map[string]any{"a": map[string]string{"username": "u", "password": "p"}},
+	wantStatus(t, e.adminDo("POST", "/providers/a", nil), 200) // added and switched on
+	wantStatus(t, e.adminDo("PUT", "/providers/a", map[string]any{
+		"fields": map[string]string{"username": "u", "password": "p"},
 	}), 200)
+	if !strings.Contains(e.api.setting(ctx, "subtitle_providers"), `{"id":"a","enabled":true}`) {
+		t.Fatalf("not switched on: %q", e.api.setting(ctx, "subtitle_providers"))
+	}
 	wantStatus(t, e.adminDo("DELETE", "/providers/a", nil), 204)
 	if !strings.Contains(e.api.setting(ctx, "subtitle_providers"), `{"id":"a","enabled":false}`) {
 		t.Fatalf("subtitle_providers = %q", e.api.setting(ctx, "subtitle_providers"))

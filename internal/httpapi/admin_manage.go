@@ -781,10 +781,8 @@ func (a *API) deleteDevice(w http.ResponseWriter, r *http.Request) {
 // --- settings ---
 
 type settingsJSON struct {
-	ServerName    string `json:"serverName"`
-	HasOwnTMDBKey bool   `json:"hasOwnTmdbKey"`
-	TMDBKeySource string `json:"tmdbKeySource"` // "own", "connect", "builtin" or ""
-	CustomURL     string `json:"customUrl"`     // stored setting
+	ServerName string `json:"serverName"`
+	CustomURL  string `json:"customUrl"` // stored setting
 	// CustomURLEffective is the custom URL in use ("" if none);
 	// CustomURLSource says where it came from: "env", "setting" or "".
 	CustomURLEffective string `json:"customUrlEffective"`
@@ -918,8 +916,6 @@ func (a *API) currentSettings(r *http.Request) settingsJSON {
 	s.SubtitleTimes = a.SubtitleTimes(ctx)
 	s.SubtitleAudioSync = subsettings.AudioSync(a.subGetter(ctx))
 	s.AdminConfirmPassword = a.adminConfirmPassword(ctx)
-	s.TMDBKeySource = a.tmdbKeySource(ctx)
-	s.HasOwnTMDBKey = s.TMDBKeySource == "own"
 	return s
 }
 
@@ -942,14 +938,13 @@ func (a *API) getSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, a.currentSettings(r))
 }
 
-// putSettings only changes the fields that are sent. tmdbKey "" clears the
-// own key, customUrl "" clears the custom URL. A changed addressMode, or
-// customUrl while the mode is custom, takes effect right away (not with
-// YOMI_CUSTOM_URL, which always wins).
+// putSettings only changes the fields that are sent. customUrl "" clears
+// the custom URL. A changed addressMode, or customUrl while the mode is
+// custom, takes effect right away (not with YOMI_CUSTOM_URL, which always
+// wins).
 func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 	var b struct {
 		ServerName *string `json:"serverName"`
-		TMDBKey    *string `json:"tmdbKey"`
 		CustomURL  *string `json:"customUrl"`
 		// AddressMode: "unset", "connect" or "custom" (needs a custom URL).
 		AddressMode *string `json:"addressMode"`
@@ -1008,14 +1003,6 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		set["server_name"] = n
-	}
-	if b.TMDBKey != nil {
-		k := strings.TrimSpace(*b.TMDBKey)
-		if len(k) > 512 || strings.ContainsAny(k, " \t\r\n") {
-			writeError(w, http.StatusBadRequest, apierr.CodeInvalidTMDBKey, "invalid TMDB key")
-			return
-		}
-		set["tmdb_key"] = k
 	}
 	if b.CustomURL != nil {
 		u := strings.TrimSpace(*b.CustomURL)
@@ -1133,8 +1120,6 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case refetch:
 		a.restartRatingRefetch() // after storing the country, under the re-fetch lock
-	case set["tmdb_key"] != "":
-		a.ResumeRatingRefetch()
 	}
 	if b.MetadataLanguage != nil {
 		a.forgetMetadataLanguage()
@@ -1142,8 +1127,6 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case refetchMetadata:
 		a.restartMetadataRefetch() // after storing the language, under the re-fetch lock
-	case set["tmdb_key"] != "":
-		a.ResumeMetadataRefetch()
 	}
 	writeJSON(w, http.StatusOK, a.currentSettings(r))
 }

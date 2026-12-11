@@ -5,6 +5,14 @@ under [Unreleased]; a release moves them under its version (`docs/releasing.md`)
 
 ## [Unreleased]
 
+### New Features
+
+- **Skip intros and recaps in the browser.** The web player skips a recap Yomi is sure about, has a button for intros and other recaps, and shows "Next episode" when the credits start.
+
+### Changes & Improvements
+
+- **Providers in one place.** TMDB, OpenSubtitles and other sources are now added, set up and removed under Admin → Settings → Providers; the Metadata and Subtitles pages use the providers you added.
+
 ## [0.8.0] - 2026-12-11
 
 ### New Features

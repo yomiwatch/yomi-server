@@ -278,8 +278,6 @@ const (
 	CodeInvalidRatingCountry = "invalid_rating_country"
 	// CodeInvalidMetadataLanguage (400): metadataLanguage must be a TMDB language like nl-NL or en-US.
 	CodeInvalidMetadataLanguage = "invalid_metadata_language"
-	// CodeInvalidTMDBKey (400): the TMDB key is too long or contains whitespace.
-	CodeInvalidTMDBKey = "invalid_tmdb_key"
 	// CodeInvalidCustomURL (400): the custom URL is not acceptable (the message says why).
 	CodeInvalidCustomURL = "invalid_custom_url"
 	// CodeInvalidAddressMode (400): addressMode must be unset, connect or custom.

@@ -1,12 +1,13 @@
-import { fireEvent, screen, waitFor, within } from "@solidjs/testing-library";
+import { fireEvent, screen, waitFor } from "@solidjs/testing-library";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Settings, SubtitleProvider } from "../../api/types";
-import { setLang } from "../../i18n";
 import { baseSettings, open, srv, useFakeServer, type Reply } from "./testServer";
 
 useFakeServer();
 
-const opensubtitles: SubtitleProvider = {
+type Row = SubtitleProvider;
+
+const opensubtitles: Row = {
   id: "opensubtitles",
   name: "OpenSubtitles.com",
   enabled: true,
@@ -14,12 +15,8 @@ const opensubtitles: SubtitleProvider = {
   configured: true,
   quota: true,
   remaining: 14,
-  fields: [
-    { name: "username", secret: false, max: 128, optional: true, value: "me", set: true },
-    { name: "password", secret: true, max: 256, optional: true, set: true },
-  ],
 };
-const gone: SubtitleProvider = {
+const gone: Row = {
   id: "gone",
   name: "Gone Subs",
   enabled: false,
@@ -27,9 +24,8 @@ const gone: SubtitleProvider = {
   configured: true,
   quota: false,
   remaining: null,
-  fields: [],
 };
-const fresh: SubtitleProvider = {
+const fresh: Row = {
   id: "fresh",
   name: "Fresh Subs",
   enabled: false,
@@ -37,27 +33,14 @@ const fresh: SubtitleProvider = {
   configured: false,
   quota: false,
   remaining: null,
-  fields: [{ name: "apiKey", secret: true, max: 64, set: false }],
 };
 
-let providers: SubtitleProvider[];
+let providers: Row[];
 
 /** What the server does with a PUT /subtitles/providers body (roughly). */
-function applyProviders(b: { order?: string[]; enabled?: Record<string, boolean>; fields?: Record<string, Record<string, string>> }): SubtitleProvider[] {
+function applyProviders(b: { order?: string[]; enabled?: Record<string, boolean> }): Row[] {
   let list = providers.map((p) => ({ ...p, enabled: b.enabled?.[p.id] ?? p.enabled }));
   if (b.order) list = [...b.order.map((id) => list.find((p) => p.id === id)!), ...list.filter((p) => !b.order!.includes(p.id))];
-  for (const [id, fields] of Object.entries(b.fields ?? {})) {
-    list = list.map((p) =>
-      p.id !== id
-        ? p
-        : {
-            ...p,
-            fields: p.fields.map((f) =>
-              f.name in fields ? { ...f, set: fields[f.name] !== "", value: f.secret ? undefined : fields[f.name] } : f,
-            ),
-          },
-    );
-  }
   providers = list;
   return list;
 }
@@ -265,7 +248,7 @@ describe("Subtitles: providers", () => {
     fireEvent.change(screen.getByLabelText("Add a language"), { target: { value: "en" } });
     fireEvent.click(screen.getByRole("switch", { name: "Fresh Subs" }));
     fireEvent.click(button("Save"));
-    expect(await screen.findByText("This subtitle provider isn't available in this build.")).toBeTruthy();
+    expect(await screen.findByText("This provider isn't available in this build.")).toBeTruthy();
     expect(srv.settings.subtitleLanguages).toEqual(["en"]);
     expect(screen.getByText("English")).toBeTruthy();
     expect(screen.getByText("You have unsaved changes")).toBeTruthy();
@@ -284,7 +267,7 @@ describe("Subtitles: providers", () => {
     await loaded();
     fireEvent.click(screen.getByRole("switch", { name: "Fresh Subs" }));
     fireEvent.click(button("Save"));
-    expect(await screen.findByText("This subtitle provider isn't available in this build.")).toBeTruthy();
+    expect(await screen.findByText("This provider isn't available in this build.")).toBeTruthy();
     expect(screen.getByText("You have unsaved changes")).toBeTruthy();
   });
 
@@ -309,171 +292,22 @@ describe("Subtitles: providers", () => {
   });
 });
 
-describe("Subtitles: Set up dialog", () => {
-  async function openDialog(name: string) {
+describe("Subtitles: managing providers", () => {
+  it("has no Set up button and links to Providers", async () => {
     start();
     await loaded();
-    const row = screen.getByText(name).closest("li")!;
-    fireEvent.click(within(row as HTMLElement).getByRole("button", { name: "Set up" }));
-    return screen.findByRole("dialog", { name: `Set up ${name}` });
-  }
-
-  it("shows the provider's fields, a secret one empty", async () => {
-    const dialog = await openDialog("OpenSubtitles.com");
-    expect((within(dialog).getByLabelText("User name") as HTMLInputElement).value).toBe("me");
-    const password = within(dialog).getByLabelText("Password") as HTMLInputElement;
-    expect(password.value).toBe("");
-    expect(password.type).toBe("password");
-    expect(within(dialog).getByText("Saved")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Set up" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Manage providers" }).getAttribute("href")).toBe("/admin/settings/providers");
+    expect(srv.calls).not.toContain("GET /providers");
   });
 
-  it("marks an optional account and says what it is for", async () => {
-    const dialog = await openDialog("OpenSubtitles.com");
-    expect(within(dialog).getByText(/Without an account OpenSubtitles allows only a few downloads a day/)).toBeTruthy();
-    // The user name is optional; the saved password shows "Saved" instead.
-    expect(within(dialog).getAllByText("Optional")).toHaveLength(1);
-  });
-
-  it("falls back to the field name for an unknown provider", async () => {
-    const dialog = await openDialog("Fresh Subs");
-    const key = within(dialog).getByLabelText("apiKey") as HTMLInputElement;
-    expect(key.type).toBe("password");
-    expect(within(dialog).queryByText("Saved")).toBeNull();
-  });
-
-  it("speaks Dutch", async () => {
-    setLang("nl");
+  it("says so when no provider is added, and hides the list", async () => {
+    providers = [];
     start();
-    await screen.findByText("OpenSubtitles.com");
-    fireEvent.click(screen.getAllByRole("button", { name: "Instellen" })[0]);
-    const dialog = await screen.findByRole("dialog", { name: "OpenSubtitles.com instellen" });
-    expect(within(dialog).getByLabelText("Gebruikersnaam")).toBeTruthy();
-    expect(within(dialog).getByLabelText("Wachtwoord")).toBeTruthy();
-  });
-
-  it("tests what is typed and shows the downloads left", async () => {
-    srv.routes["POST /subtitles/providers/opensubtitles/test"] = () => [200, { remaining: 12 }];
-    const dialog = await openDialog("OpenSubtitles.com");
-    fireEvent.input(within(dialog).getByLabelText("User name"), { target: { value: "other" } });
-    fireEvent.input(within(dialog).getByLabelText("Password"), { target: { value: "pw" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Test" }));
-    expect(await within(dialog).findByText("Works. Downloads left today: 12.")).toBeTruthy();
-    expect(srv.bodies["POST /subtitles/providers/opensubtitles/test"]).toEqual({ fields: { username: "other", password: "pw" } });
-    expect(srv.calls).not.toContain("PUT /subtitles/providers");
-  });
-
-  it("tests with the saved secret when none is typed", async () => {
-    srv.routes["POST /subtitles/providers/opensubtitles/test"] = () => [200, { remaining: null }];
-    const dialog = await openDialog("OpenSubtitles.com");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Test" }));
-    expect(await within(dialog).findByText("Works.")).toBeTruthy();
-    expect(srv.bodies["POST /subtitles/providers/opensubtitles/test"]).toEqual({ fields: { username: "me" } });
-  });
-
-  it("shows a failed test", async () => {
-    srv.routes["POST /subtitles/providers/opensubtitles/test"] = (): Reply => [502, { error: "refused", code: "subtitles_failed" }];
-    const dialog = await openDialog("OpenSubtitles.com");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Test" }));
-    expect(await within(dialog).findByText(/refused the login/)).toBeTruthy();
-  });
-
-  it("saves only the changed fields", async () => {
-    const dialog = await openDialog("OpenSubtitles.com");
-    fireEvent.input(within(dialog).getByLabelText("User name"), { target: { value: " new " } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(srv.bodies["PUT /subtitles/providers"]).toEqual({ fields: { opensubtitles: { username: "new" } } }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  });
-
-  it("reloads today's downloads after a save and after a Remove", async () => {
-    const statusCalls = () => srv.calls.filter((c) => c === "GET /subtitles/status").length;
-    const dialog = await openDialog("OpenSubtitles.com");
-    await waitFor(() => expect(statusCalls()).toBe(1));
-    fireEvent.click(within(dialog).getByRole("button", { name: "Remove Password" }));
-    await waitFor(() => expect(statusCalls()).toBe(2));
-    fireEvent.input(within(dialog).getByLabelText("User name"), { target: { value: "new" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    await waitFor(() => expect(statusCalls()).toBe(3));
-  });
-
-  it("saves a typed secret", async () => {
-    const dialog = await openDialog("Fresh Subs");
-    fireEvent.input(within(dialog).getByLabelText("apiKey"), { target: { value: "k3y" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(srv.bodies["PUT /subtitles/providers"]).toEqual({ fields: { fresh: { apiKey: "k3y" } } }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  });
-
-  it("keeps the page's unsaved order when the dialog saves", async () => {
-    start();
-    await loaded();
-    fireEvent.click(button("Move OpenSubtitles.com down"));
-    const row = screen.getByText("Fresh Subs").closest("li")!;
-    fireEvent.click(within(row as HTMLElement).getByRole("button", { name: "Set up" }));
-    const dialog = await screen.findByRole("dialog", { name: "Set up Fresh Subs" });
-    fireEvent.input(within(dialog).getByLabelText("apiKey"), { target: { value: "k3y" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(rowNames()).toEqual(["Gone Subs", "OpenSubtitles.com", "Fresh Subs"]);
-    expect(screen.getByText("You have unsaved changes")).toBeTruthy();
-    expect(srv.bodies["PUT /subtitles/providers"]).toEqual({ fields: { fresh: { apiKey: "k3y" } } });
-  });
-
-  it("closes without a request when nothing changed", async () => {
-    const dialog = await openDialog("OpenSubtitles.com");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(srv.calls).not.toContain("PUT /subtitles/providers");
-  });
-
-  it("removes a saved password at once, keeping the dialog open", async () => {
-    srv.routes["PUT /subtitles/providers"] = (b) => {
-      const list = applyProviders(b as Parameters<typeof applyProviders>[0]);
-      providers = list.map((p) => (p.id === "opensubtitles" ? { ...p, configured: false } : p));
-      return [200, providers];
-    };
-    const dialog = await openDialog("OpenSubtitles.com");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Remove Password" }));
-    await waitFor(() => expect(srv.bodies["PUT /subtitles/providers"]).toEqual({ fields: { opensubtitles: { password: "" } } }));
-    await waitFor(() => expect(within(dialog).queryByRole("button", { name: "Remove Password" })).toBeNull());
-    expect(within(dialog).queryByText("Saved")).toBeNull();
-    expect(screen.getByRole("dialog", { name: "Set up OpenSubtitles.com" })).toBe(dialog);
-    const row = screen.getByText("OpenSubtitles.com", { selector: ".provider-name" }).closest("li")!;
-    expect(within(row as HTMLElement).getByText("Not set up")).toBeTruthy();
-  });
-
-  it("offers no Remove for a secret that is not saved", async () => {
-    const dialog = await openDialog("Fresh Subs");
-    expect(within(dialog).queryByRole("button", { name: /^Remove/ })).toBeNull();
-  });
-
-  it("asks before dropping typed values on Cancel", async () => {
-    const dialog = await openDialog("OpenSubtitles.com");
-    fireEvent.input(within(dialog).getByLabelText("User name"), { target: { value: "other" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    const ask = await screen.findByRole("dialog", { name: "Discard changes?" });
-    fireEvent.click(within(ask).getByRole("button", { name: "Keep editing" }));
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Discard changes?" })).toBeNull());
-    expect((within(dialog).getByLabelText("User name") as HTMLInputElement).value).toBe("other");
-    fireEvent.keyDown(within(dialog).getByLabelText("User name"), { key: "Escape" });
-    const again = await screen.findByRole("dialog", { name: "Discard changes?" });
-    fireEvent.click(within(again).getByRole("button", { name: "Discard" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(srv.calls).not.toContain("PUT /subtitles/providers");
-  });
-
-  it("closes at once on Cancel when nothing was typed", async () => {
-    const dialog = await openDialog("OpenSubtitles.com");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  });
-
-  it("shows a field error in the dialog", async () => {
-    srv.routes["PUT /subtitles/providers"] = () => [400, { error: "bad", code: "invalid_provider_field" }];
-    const dialog = await openDialog("OpenSubtitles.com");
-    fireEvent.input(within(dialog).getByLabelText("User name"), { target: { value: "x" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
-    expect(await within(dialog).findByText(/Check the fields/)).toBeTruthy();
+    await screen.findByLabelText("Add a language");
+    expect(await screen.findByText("No subtitle provider added yet.")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Manage providers" }).getAttribute("href")).toBe("/admin/settings/providers");
+    expect(document.querySelector(".provider-list")).toBeNull();
+    expect(screen.queryByText("Yomi tries the providers that are on, from top to bottom.")).toBeNull();
   });
 });

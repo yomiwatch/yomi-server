@@ -116,7 +116,6 @@ export const apiCodes: string[] = [
   "invalid_server_name",
   "invalid_rating_country",
   "invalid_metadata_language",
-  "invalid_tmdb_key",
   "invalid_custom_url",
   "invalid_address_mode",
   "internet_unavailable",

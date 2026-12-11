@@ -8,7 +8,7 @@ import type { Decision, Detail } from "@yomiwatch/sdk/api/types";
 import type { Playback, PlaybackApi, PlaybackState } from "@yomiwatch/sdk/player/session";
 import { errorText } from "../i18n";
 import { SessionContext, type WebSession } from "../state/session";
-import { PlayerPage } from "./PlayerPage";
+import { HIDE_CONTROLS_MS, PlayerPage } from "./PlayerPage";
 
 afterEach(() => {
   cleanup();
@@ -266,6 +266,79 @@ describe("player", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  describe("segments", () => {
+    async function play(over: Partial<Detail>, at = 0) {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const m = mount(`/watch/5?t=${at}`, { 5: episode(5, over), 7: episode(7) });
+      await waitFor(() => expect(m.playbacks[0]?.state().kind).toBe("playing"));
+      await screen.findByText("S2 · E3 · Episode 5");
+      return m;
+    }
+    afterEach(() => vi.useRealTimers());
+
+    it("skips an intro with its button", async () => {
+      const { playbacks } = await play({ segments: [{ kind: "intro", startS: 30, endS: 120, auto: false }] });
+      expect(screen.queryByRole("button", { name: "Skip intro" })).toBeNull();
+      playbacks[0].setPosition(40);
+      await vi.advanceTimersByTimeAsync(600);
+      fireEvent.click(await screen.findByRole("button", { name: "Skip intro" }));
+      expect(playbacks[0].seekTo).toHaveBeenCalledWith(120);
+    });
+
+    it("keeps the skip button while the controls are idle", async () => {
+      const { playbacks } = await play({ segments: [{ kind: "intro", startS: 30, endS: 120, auto: false }] });
+      playbacks[0].setPosition(40);
+      await vi.advanceTimersByTimeAsync(600);
+      await screen.findByRole("button", { name: "Skip intro" });
+      await vi.advanceTimersByTimeAsync(HIDE_CONTROLS_MS + 500);
+      expect(document.querySelector(".pl-ui-hidden")).not.toBeNull();
+      const btn = screen.getByRole("button", { name: "Skip intro" });
+      expect(btn.closest(".pl-ui")).toBeNull();
+    });
+
+    it("skips a certain recap once, with a notice and no button", async () => {
+      const { playbacks } = await play({ segments: [{ kind: "recap", startS: 0, endS: 60, auto: true }] });
+      playbacks[0].setPosition(5);
+      await vi.advanceTimersByTimeAsync(600);
+      expect(playbacks[0].seekTo).toHaveBeenCalledWith(60);
+      expect(await screen.findByText("Recap skipped")).toBeTruthy();
+      playbacks[0].setPosition(5);
+      await vi.advanceTimersByTimeAsync(600);
+      expect(playbacks[0].seekTo).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole("button", { name: "Skip recap" })).toBeNull();
+    });
+
+    it("offers a button for an uncertain recap", async () => {
+      const { playbacks } = await play({ segments: [{ kind: "recap", startS: 0, endS: 60, auto: false }] });
+      playbacks[0].setPosition(5);
+      await vi.advanceTimersByTimeAsync(600);
+      expect(await screen.findByRole("button", { name: "Skip recap" })).toBeTruthy();
+      expect(playbacks[0].seekTo).not.toHaveBeenCalled();
+    });
+
+    it("shows Next when certain credits start", async () => {
+      const next = episode(7);
+      const { playbacks } = await play({ nextEpisode: next, segments: [{ kind: "credits", startS: 3500, endS: null, auto: true }] });
+      playbacks[0].setPosition(3400);
+      await vi.advanceTimersByTimeAsync(600);
+      expect(screen.queryByRole("button", { name: "Next episode" })).toBeNull();
+      playbacks[0].setPosition(3510);
+      await vi.advanceTimersByTimeAsync(600);
+      expect(await screen.findByRole("button", { name: "Next episode" })).toBeTruthy();
+    });
+
+    it("keeps Next at 30 seconds from the end for uncertain credits", async () => {
+      const next = episode(7);
+      const { playbacks } = await play({ nextEpisode: next, segments: [{ kind: "credits", startS: 3264, endS: null, auto: false }] });
+      playbacks[0].setPosition(3600);
+      await vi.advanceTimersByTimeAsync(600);
+      expect(screen.queryByRole("button", { name: "Next episode" })).toBeNull();
+      playbacks[0].setPosition(3815);
+      await vi.advanceTimersByTimeAsync(600);
+      expect(await screen.findByRole("button", { name: "Next episode" })).toBeTruthy();
+    });
   });
 
   it("shows the error and a retry for a failed playback", async () => {

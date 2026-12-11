@@ -287,7 +287,7 @@ func TestRatingRefetchResumesWithKey(t *testing.T) {
 	e.setupAdmin()
 	e.db.Exec(`INSERT INTO settings(key, value) VALUES('rating_refetch', '{"country":"US","after":3}')`)
 	e.db.Exec(`INSERT INTO settings(key, value) VALUES('rating_country', 'US')`)
-	wantStatus(t, e.adminDo("PUT", "/settings", map[string]any{"tmdbKey": "abc"}), http.StatusOK)
+	wantStatus(t, e.adminDo("PUT", "/providers/tmdb", map[string]any{"fields": map[string]string{"key": "abc"}}), http.StatusOK)
 	e.api.Wait()
 	if got := fmt.Sprint(e.matcher.refetchAfter); got != "[3]" {
 		t.Fatalf("refetch calls after %s", got)

@@ -45,8 +45,6 @@ const oneHousehold: Household[] = [{ id: 1, name: "Home", profileCount: 2, devic
 
 const freshSettings: Settings = {
   serverName: "Home server",
-  hasOwnTmdbKey: false,
-  tmdbKeySource: "builtin",
   customUrl: "",
   customUrlEffective: "",
   customUrlSource: "",
