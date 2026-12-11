@@ -415,3 +415,33 @@ func TestAudioBadProbeNotMarkedWhileWatching(t *testing.T) {
 		t.Fatalf("lookup %q after watching", r)
 	}
 }
+
+// Stored credits count to the end of the file and a stored preview is
+// skipped: a "next time" preview holds the next episode's audio.
+func TestAudioSkipHoldsPreviewAndCreditsToEnd(t *testing.T) {
+	a := newAudioEnv(t)
+	f := a.s1[0]
+	a.exec(`INSERT INTO segments(file_id, source, kind, start_s, end_s, certain) VALUES(?, 'chapters', 'credits', 1300, 1400, 1),
+		(?, 'chapters', 'preview', 1420, 1480, 1)`, f, f)
+	a.exec(`INSERT INTO segment_lookups(file_id, source, checked_at, result) VALUES(?, 'chapters', ?, 'found')`, f, a.now.Unix())
+	var got []audioseg.Span
+	orig := analyse
+	analyse = func(season []audioseg.Episode, before *audioseg.Episode) map[int64][]segments.Segment {
+		for _, ep := range season {
+			if ep.FileID == f {
+				got = slices.Clone(ep.Skip)
+			}
+		}
+		return orig(season, before)
+	}
+	t.Cleanup(func() { analyse = orig })
+	a.wake()
+	has := func(s, e float64) bool {
+		return slices.ContainsFunc(got, func(sp audioseg.Span) bool {
+			return math.Abs(sp.StartS-s) < 0.01 && math.Abs(sp.EndS-e) < 0.01
+		})
+	}
+	if !has(1300, audioDurS) || !has(1420, 1480) {
+		t.Fatalf("skip = %+v, want credits 1300 to the end and the preview", got)
+	}
+}

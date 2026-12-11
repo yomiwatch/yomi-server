@@ -281,8 +281,10 @@ func (r *run) episode(ctx context.Context, f audioFile, others []segments.Source
 		return ep, true, false // analysed without them
 	}
 	for _, s := range stored {
+		// Credits count to the end of the file: a "next time" preview
+		// after them holds the next episode's audio, no recap.
 		end := info.DurationS
-		if s.EndS != nil {
+		if s.EndS != nil && s.Kind != segments.KindCredits {
 			end = *s.EndS
 		}
 		span := audioseg.Span{StartS: s.StartS, EndS: end}
@@ -294,7 +296,7 @@ func (r *run) episode(ctx context.Context, f audioFile, others []segments.Source
 				ep.Intro.StartS, ep.Intro.EndS = min(ep.Intro.StartS, span.StartS), max(ep.Intro.EndS, span.EndS)
 			}
 			ep.Skip = append(ep.Skip, span)
-		case segments.KindRecap, segments.KindCredits:
+		case segments.KindRecap, segments.KindCredits, segments.KindPreview:
 			ep.Skip = append(ep.Skip, span)
 		}
 	}

@@ -242,3 +242,22 @@ func BenchmarkRecapClips(b *testing.B) {
 		runs(stretch, whole, at(recapClipMinS))
 	}
 }
+
+// A "next time" preview after E1's credits holds E2's cold open: the tail
+// after credits that end before the file does is no recap source.
+func TestRecapPreviewAfterCreditsDropped(t *testing.T) {
+	r := rand.New(rand.NewSource(56))
+	eps := withIntro(r, 1, 60, 60, 60)
+	credits := noise(r, at(100))
+	for i := range eps {
+		paste(r, eps[i].Print, at(1300), credits, 3)
+	}
+	copyClip(r, eps[0], 1430, eps[1], 0, 40)
+	got := Analyse(eps, nil)
+	if cr := find(got[1], segments.KindCredits); cr == nil || cr.EndS == nil {
+		t.Fatalf("E1 credits %+v, the test needs credits ending before the file", cr)
+	}
+	if rc := recapOfFile(t, got, 2); rc != nil && rc.Certain {
+		t.Fatalf("recap %+v from E1's preview, want none or unsure", rc)
+	}
+}

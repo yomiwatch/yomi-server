@@ -131,12 +131,13 @@ type earlier struct {
 }
 
 // taken gives the spans of ep held by other sources and by segs, merged:
-// sorted and not overlapping.
+// sorted and not overlapping. Credits run to the end of the file: a "next
+// time" preview after them holds the next episode's audio, no recap.
 func taken(ep Episode, segs []segments.Segment) []Span {
 	all := append([]Span(nil), ep.Skip...)
 	for _, s := range segs {
 		end := duration(ep)
-		if s.EndS != nil {
+		if s.EndS != nil && s.Kind != segments.KindCredits {
 			end = *s.EndS
 		}
 		all = append(all, Span{s.StartS, end})
