@@ -6,7 +6,7 @@
 import { useNavigate } from "@solidjs/router";
 import { createSignal, onMount, Show } from "solid-js";
 import { api } from "../api/client";
-import type { RatingSystem, Settings } from "../api/types";
+import type { Household, RatingSystem, Settings } from "../api/types";
 import AuthFrame from "../components/AuthFrame";
 import Button from "../components/Button";
 import ErrorText from "../components/ErrorText";
@@ -40,6 +40,25 @@ function rememberChoice(c: LanguageChanges): void {
     sessionStorage.setItem(savedKey, JSON.stringify(c));
   } catch {
     // Not remembered; going back shows the suggestions again.
+  }
+}
+
+// The default household's name per admin language, as the first start gives
+// it (POST /setup, from the language of the account step).
+const defaultHouseholdNames: Record<Lang, string> = { en: "Home", nl: "Thuis" };
+
+/**
+ * Renames the one household to the default name of `l` while it has the
+ * other language's default name (a name of its own stays). Best effort.
+ */
+async function renameDefaultHousehold(l: Lang): Promise<void> {
+  try {
+    const hs = await api<Household[]>("GET", "/households");
+    const want = defaultHouseholdNames[l];
+    if (hs.length !== 1 || hs[0].name === want || !Object.values(defaultHouseholdNames).includes(hs[0].name)) return;
+    await api("PUT", `/households/${hs[0].id}`, { name: want });
+  } catch {
+    // The name stays; it can be changed under Profiles.
   }
 }
 
@@ -84,9 +103,11 @@ export default function SetupLanguages() {
     e.preventDefault();
     const country = systems() ? ratingCountry() : "";
     const c: LanguageChanges = { metadataLanguage: metadataLanguage(), ...(country ? { ratingCountry: country } : {}) };
+    if (save.pending()) return;
     await save.run(c);
     if (save.error()) return;
     rememberChoice(c);
+    await renameDefaultHousehold(lang());
     navigate("/setup/address");
   }
 

@@ -255,6 +255,13 @@ describe("signing in through the web app", () => {
     await waitFor(() => expect(assign).toHaveBeenCalledWith("/web/new-password?next=%2Fadmin%2Fdevices"));
   });
 
+  it("sends a signed-in admin with onboarding pending from /setup to the languages step", async () => {
+    routes["GET /session"] = () => session({ onboardingDone: false });
+    start("/admin/setup");
+    await at("/admin/setup/languages");
+    expect(assign).not.toHaveBeenCalled();
+  });
+
   it("sends a signed-in admin with onboarding pending to the languages step", async () => {
     routes["GET /session"] = () => session({ onboardingDone: false });
     start("/admin/");

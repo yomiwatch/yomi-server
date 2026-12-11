@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from "@solidjs/testing-library";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
@@ -173,6 +173,53 @@ describe("first start: languages", () => {
     routes["GET /session"] = () => [200, { setUp: true, onboardingDone: true, user: { id: 1, username: "jesse", isAdmin: true, mustChangePassword: false } }];
     start("/admin/setup/languages");
     await at("/admin");
+  });
+
+  const household = (name: string) => [{ id: 1, name, profileCount: 1, deviceCount: 0, libraryIds: [] }];
+
+  it("renames the default household to the admin language chosen here", async () => {
+    browser(["en-US"]);
+    persistSettings();
+    routes["GET /households"] = () => [200, household("Home")];
+    routes["PUT /households/1"] = (b) => [200, { ...household("Home")[0], ...(b as object) }];
+    const user = start("/admin/setup/languages");
+    await user.selectOptions(await screen.findByLabelText("Admin screen language"), "nl");
+    await user.click(screen.getByRole("button", { name: "Volgende: netwerk" }));
+    await at("/admin/setup/address");
+    expect(called("PUT", "/households/1").map((c) => c.body)).toEqual([{ name: "Thuis" }]);
+  });
+
+  it("leaves the household alone when its name already fits or is its own", async () => {
+    for (const name of ["Home", "Villa"]) {
+      browser(["en-US"]);
+      persistSettings();
+      routes["GET /households"] = () => [200, household(name)];
+      const user = start("/admin/setup/languages");
+      await user.click(await screen.findByRole("button", { name: "Next: network" }));
+      await at("/admin/setup/address");
+      cleanup();
+      sessionStorage.clear();
+    }
+    expect(called("PUT", "/households/1")).toEqual([]);
+  });
+
+  it("goes on only once the languages are saved, even when sent twice", async () => {
+    browser(["en-US"]);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    routes["PUT /settings"] = async (b) => {
+      await gate;
+      return [200, { ...freshSettings, ...(b as object) }];
+    };
+    start("/admin/setup/languages");
+    const button = await screen.findByRole("button", { name: "Next: network" });
+    const form = button.closest("form")!;
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(window.location.pathname).toBe("/admin/setup/languages");
+    release();
+    await at("/admin/setup/address");
   });
 
   it("switches the admin language at once", async () => {
