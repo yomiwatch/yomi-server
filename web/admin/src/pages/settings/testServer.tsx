@@ -116,6 +116,11 @@ export function fakeProviders() {
 function applyChanges(b: Record<string, unknown>): Settings {
   const { maxTranscodes, uploadMbps, ...rest } = b;
   srv.settings = { ...srv.settings, ...(rest as Partial<Settings>) };
+  // As the server: the address in use follows the address mode (YOMI_CUSTOM_URL wins).
+  if (rest.addressMode !== undefined && srv.settings.customUrlSource !== "env") {
+    const custom = rest.addressMode === "custom";
+    srv.settings = { ...srv.settings, customUrlEffective: custom ? srv.settings.customUrl : "", customUrlSource: custom ? "setting" : "" };
+  }
   if (maxTranscodes === null) srv.settings = { ...srv.settings, maxTranscodes: 2, maxTranscodesSource: "default" };
   else if (typeof maxTranscodes === "number") srv.settings = { ...srv.settings, maxTranscodes, maxTranscodesSource: "setting" };
   if (uploadMbps === null) srv.settings = { ...srv.settings, uploadMbps: 0 };

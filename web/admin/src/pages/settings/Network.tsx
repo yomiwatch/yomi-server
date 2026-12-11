@@ -13,6 +13,7 @@ import { longDate } from "../../events";
 import { t } from "../../i18n";
 import { createSettingsForm } from "../../settingsForm";
 import { refreshStatus, useStatus } from "../../status";
+import { nav } from "../../webApp";
 import InternetSection from "../InternetSection";
 import SettingsPage, { createPageFocus, createSaveErrors } from "./SettingsPage";
 
@@ -26,6 +27,12 @@ interface NetworkChanges {
 const fieldOf: Record<string, string> = {
   invalid_custom_url: "customUrl",
 };
+
+/** Whether this page was loaded through an SSH tunnel (loopback), where the admin screen always answers. */
+function onLoopback(host: string): boolean {
+  const name = host.replace(/:\d+$/, "");
+  return name === "localhost" || name === "[::1]" || name.startsWith("127.");
+}
 
 /** The address mode the server has (YOMI_CUSTOM_URL forces "custom"). */
 function savedMode(s: Settings): AddressMode {
@@ -46,6 +53,8 @@ export default function Network() {
   // lock everyone out, and a wrong own address makes the admin screen
   // unreachable: Save asks first (the changes waiting for that answer).
   const [vps, setVps] = createSignal(false);
+  // The server's port on a VPS (GET /internet): the port of <id>.yomi.direct.
+  const [vpsPort, setVpsPort] = createSignal(0);
   const [vpsAddress, setVpsAddress] = createSignal<NetworkChanges>();
   const focus = createPageFocus();
 
@@ -78,9 +87,19 @@ export default function Network() {
       }
       return true;
     },
-    // The pairing status depends on the address.
-    onSaved(_s, c) {
-      if (c.addressMode !== undefined) void refreshStatus();
+    // The pairing status depends on the address. On a VPS the admin
+    // screen only answers on the address in use: go there.
+    onSaved(s, c) {
+      if (c.addressMode === undefined) return;
+      if (vps()) {
+        const origin = adminOrigin(s);
+        const here = nav.host();
+        if (origin && new URL(origin).host !== here && !onLoopback(here)) {
+          nav.assign(`${origin}/admin/settings/network`);
+          return;
+        }
+      }
+      void refreshStatus();
     },
     onError: () => {
       if (errors.atField()) focus.firstInvalid();
@@ -89,6 +108,19 @@ export default function Network() {
   });
   const errors = createSaveErrors(form, fieldOf, addressEmpty);
   const settings = form.settings;
+
+  /** Where the admin screen answers on a VPS with settings s: the own address, else <id>.yomi.direct on the server's port. */
+  function adminOrigin(s: Settings): string | undefined {
+    if (s.customUrlEffective) {
+      try {
+        return new URL(s.customUrlEffective).origin;
+      } catch {
+        return undefined;
+      }
+    }
+    const host = status()?.connect?.hostname;
+    return host && vpsPort() ? `https://${host}:${vpsPort()}` : undefined;
+  }
 
   /** Confirms the own address on a VPS and saves. */
   async function confirmVpsAddress() {
@@ -299,7 +331,12 @@ export default function Network() {
             </Show>
           </section>
 
-          <InternetSection onInfo={(i) => setVps(i.vps === true)} />
+          <InternetSection
+            onInfo={(i) => {
+              setVps(i.vps === true);
+              setVpsPort(i.port ?? 0);
+            }}
+          />
         </>
       )}
     </SettingsPage>

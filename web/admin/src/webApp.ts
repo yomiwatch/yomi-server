@@ -5,6 +5,8 @@
 /** Indirection so tests can observe a full-page navigation (jsdom's location.assign cannot be spied on). */
 export const nav = {
   assign: (url: string): void => location.assign(url),
+  /** The host (and port) this page was loaded from. */
+  host: (): string => location.host,
 };
 
 /** The web app's home. */

@@ -1,5 +1,6 @@
 import { fireEvent, screen, waitFor, within } from "@solidjs/testing-library";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { nav } from "../../webApp";
 import { baseSettings, open, srv, status, useFakeServer } from "./testServer";
 
 useFakeServer();
@@ -309,5 +310,58 @@ describe("Network unsaved changes", () => {
     fireEvent.input(screen.getByLabelText("HTTPS address"), { target: { value: "https://yomi.example.org" } });
     fireEvent.click(screen.getByRole("link", { name: "Devices" }));
     expect(await screen.findByRole("dialog", { name: "Discard changes?" })).toBeTruthy();
+  });
+});
+
+// On a VPS the admin screen only answers on the address in use, so after a
+// change of address the page goes to the admin screen at the new one.
+describe("Network on a VPS: going to the new address", () => {
+  const vpsInternet = { vps: true, available: true, reason: "", enabled: true, adminEnabled: true, port: 8098 };
+
+  afterEach(() => vi.restoreAllMocks());
+
+  function at(host: string) {
+    vi.spyOn(nav, "host").mockReturnValue(host);
+    return vi.spyOn(nav, "assign").mockImplementation(() => {});
+  }
+
+  it("opens the admin screen at the own address after switching to it", async () => {
+    const assign = at("abc.yomi.direct:8098");
+    srv.routes["GET /internet"] = () => [200, vpsInternet];
+    start();
+    await loaded();
+    await waitFor(() => expect(screen.queryByRole("radio", { name: /Not set up/ })).toBeNull());
+    fireEvent.click(screen.getByRole("radio", { name: /Own address/ }));
+    fireEvent.input(screen.getByLabelText("HTTPS address"), { target: { value: "https://media.example.com" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    const dialog = await screen.findByRole("dialog", { name: "Use this address?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Use this address" }));
+    await waitFor(() => expect(assign).toHaveBeenCalledWith("https://media.example.com/admin/settings/network"));
+  });
+
+  it("opens the admin screen at the Yomi Connect address after switching back", async () => {
+    const assign = at("media.example.com");
+    srv.settings = { ...baseSettings, addressMode: "custom", customUrl: "https://media.example.com", customUrlEffective: "https://media.example.com", customUrlSource: "setting" };
+    srv.routes["GET /internet"] = () => [200, vpsInternet];
+    start();
+    await loaded();
+    await waitFor(() => expect(screen.queryByRole("radio", { name: /Not set up/ })).toBeNull());
+    fireEvent.click(screen.getByRole("radio", { name: /Automatic via Yomi Connect/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(assign).toHaveBeenCalledWith("https://abc.yomi.direct:8098/admin/settings/network"));
+  });
+
+  it("stays through an SSH tunnel, where the admin screen keeps working", async () => {
+    const assign = at("127.0.0.1:8098");
+    srv.routes["GET /internet"] = () => [200, vpsInternet];
+    start();
+    await loaded();
+    await waitFor(() => expect(screen.queryByRole("radio", { name: /Not set up/ })).toBeNull());
+    fireEvent.click(screen.getByRole("radio", { name: /Own address/ }));
+    fireEvent.input(screen.getByLabelText("HTTPS address"), { target: { value: "https://media.example.com" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Use this address?" })).getByRole("button", { name: "Use this address" }));
+    expect(await screen.findByText("Settings saved.")).toBeTruthy();
+    expect(assign).not.toHaveBeenCalled();
   });
 });

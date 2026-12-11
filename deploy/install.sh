@@ -208,7 +208,7 @@ main() {
 
 Yomi $version is running on this VPS.
 
-  Setup link:    in a minute or two: journalctl -u yomi-server | grep "setup link"
+  Setup link:    in a minute or two: journalctl -u yomi-server | grep "setup link" | tail -n 1
   Settings:      $ENV_FILE (then: sudo systemctl restart yomi-server)
   Media folder:  $media_dir
   Logs:          journalctl -u yomi-server -f

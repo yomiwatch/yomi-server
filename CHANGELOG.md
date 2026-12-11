@@ -5,6 +5,11 @@ under [Unreleased]; a release moves them under its version (`docs/releasing.md`)
 
 ## [Unreleased]
 
+### Bug Fixes
+
+- **Fixed the admin screen after changing the address on a VPS.** Saving another address in Admin → Settings → Network left you on a page that no longer worked; the admin screen now opens at the new address, where you sign in again.
+- **Fixed the setup link command of the Linux install script.** On a VPS it now shows only the newest setup link; the log also keeps the links of earlier starts, which no longer work.
+
 ## [0.9.0] - 2026-12-11
 
 ### New Features
