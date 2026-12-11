@@ -140,7 +140,7 @@ func TestSegmentsCascadeWithFile(t *testing.T) {
 func TestSources(t *testing.T) {
 	none := func(string) (string, bool) { return "", false }
 	got := Sources(none, []string{"theintrodb"})
-	want := []Source{{"chapters", true}, {"theintrodb", true}}
+	want := []Source{{"chapters", true}, {"theintrodb", true}, {"audio", true}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("default: %+v", got)
 	}
@@ -148,13 +148,38 @@ func TestSources(t *testing.T) {
 		return `[{"id":"theintrodb","enabled":false},{"id":"gone","enabled":true},{"id":"chapters","enabled":true}]`, true
 	}
 	got = Sources(stored, []string{"theintrodb"})
-	want = []Source{{"theintrodb", false}, {"chapters", true}}
+	want = []Source{{"theintrodb", false}, {"chapters", true}, {"audio", true}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("stored: %+v", got)
 	}
 	got = Sources(stored, []string{"theintrodb", "other"})
-	if len(got) != 3 || got[2] != (Source{"other", true}) {
+	if len(got) != 4 || got[2] != (Source{"other", true}) || got[3] != (Source{"audio", true}) {
 		t.Fatalf("added: %+v", got)
+	}
+}
+
+func TestSourcesAppendsAudio(t *testing.T) {
+	none := func(string) (string, bool) { return "", false }
+	got := Sources(none, []string{"theintrodb"})
+	want := []Source{{"chapters", true}, {"theintrodb", true}, {"audio", true}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("default: %+v", got)
+	}
+	stored := func(string) (string, bool) {
+		return `[{"id":"theintrodb","enabled":true},{"id":"chapters","enabled":false}]`, true
+	}
+	got = Sources(stored, []string{"theintrodb"})
+	want = []Source{{"theintrodb", true}, {"chapters", false}, {"audio", true}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("stored: %+v", got)
+	}
+	audioFirst := func(string) (string, bool) {
+		return `[{"id":"audio","enabled":false},{"id":"chapters","enabled":true}]`, true
+	}
+	got = Sources(audioFirst, nil)
+	want = []Source{{"audio", false}, {"chapters", true}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("audio stored: %+v", got)
 	}
 }
 
@@ -218,5 +243,70 @@ func TestForgetItem(t *testing.T) {
 	}
 	if n := countRows(t, d, `SELECT COUNT(*) FROM segment_lookups WHERE file_id = 1`); n != 1 {
 		t.Fatal("another item's lookup went")
+	}
+}
+
+var introAudio = []Source{{SourceTheIntroDB, true}, {SourceAudio, true}}
+
+func creditsStarts(t *testing.T, srcs map[string][]Segment) []Public {
+	t.Helper()
+	d, id := setup(t)
+	ctx := context.Background()
+	for src, segs := range srcs {
+		if err := Replace(ctx, d, id, src, segs, "ok", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := ForFile(ctx, d, id, 3000, introAudio)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func TestForFileCertainBeatsUnsure(t *testing.T) {
+	got := creditsStarts(t, map[string][]Segment{
+		SourceTheIntroDB: {{Kind: KindCredits, StartS: 2600}},
+		SourceAudio:      {{Kind: KindCredits, StartS: 2620, Certain: true}},
+	})
+	want := []Public{{KindCredits, 2620, nil, true}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v want %+v", got, want)
+	}
+}
+
+func TestForFileUnsureWhenNoneCertain(t *testing.T) {
+	got := creditsStarts(t, map[string][]Segment{
+		SourceTheIntroDB: {{Kind: KindCredits, StartS: 2600}},
+		SourceAudio:      {{Kind: KindCredits, StartS: 2620}},
+	})
+	want := []Public{{KindCredits, 2600, nil, false}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v want %+v", got, want)
+	}
+}
+
+func TestForFileOrderAmongCertain(t *testing.T) {
+	got := creditsStarts(t, map[string][]Segment{
+		SourceTheIntroDB: {{Kind: KindCredits, StartS: 2600, Certain: true}},
+		SourceAudio:      {{Kind: KindCredits, StartS: 2620, Certain: true}},
+	})
+	want := []Public{{KindCredits, 2600, nil, true}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v want %+v", got, want)
+	}
+}
+
+func TestForFileTwoIntroPartsOneSource(t *testing.T) {
+	got := creditsStarts(t, map[string][]Segment{
+		SourceTheIntroDB: {
+			{Kind: KindIntro, StartS: 10, EndS: fp(40), Certain: true},
+			{Kind: KindIntro, StartS: 100, EndS: fp(130), Certain: true},
+		},
+		SourceAudio: {{Kind: KindIntro, StartS: 12, EndS: fp(50), Certain: true}},
+	})
+	want := []Public{{KindIntro, 10, fp(40), false}, {KindIntro, 100, fp(130), false}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v want %+v", got, want)
 	}
 }

@@ -419,11 +419,13 @@ export interface SubtitleStatus {
   queued?: number;
 }
 
-/** GET /segments/sources entry: `chapters` and the added segment providers, in the order they are used. */
+/** GET /segments/sources entry: `chapters`, the added segment providers and `audio`, in the order they are used. */
 export interface SegmentSource {
   id: string;
   name: string;
   enabled: boolean;
+  /** False for `audio` when the server's ffmpeg has no Chromaprint: it cannot be switched on. */
+  available: boolean;
 }
 
 /** GET /segments/status. */
@@ -439,6 +441,11 @@ export interface SegmentStatus {
   running: boolean;
   /** Unix seconds: TheIntroDB's daily limit ends and its lookups go on; 0 = not stopped. */
   stoppedUntil: number;
+  /** The server's ffmpeg has Chromaprint (audio analysis can run). */
+  audioAvailable: boolean;
+  /** Episodes (season above 0, with a playable file) audio analysis has looked at, of `audioTotal`; one alone in its season counts once marked not found. */
+  audioChecked: number;
+  audioTotal: number;
 }
 
 /** A label of an age rating system and the age (0–18) it stands for. */

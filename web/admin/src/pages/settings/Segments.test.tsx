@@ -10,10 +10,11 @@ let status: SegmentStatus;
 
 beforeEach(() => {
   sources = [
-    { id: "chapters", name: "Chapters", enabled: true }, // the server's English name: shown translated
-    { id: "theintrodb", name: "TheIntroDB", enabled: true },
+    { id: "chapters", name: "Chapters", enabled: true, available: true }, // the server's English name: shown translated
+    { id: "theintrodb", name: "TheIntroDB", enabled: true, available: true },
+    { id: "audio", name: "Audio analysis", enabled: true, available: true },
   ];
-  status = { enabled: true, files: 1800, withSegments: 1234, queued: 12, running: false, stoppedUntil: 0 };
+  status = { enabled: true, files: 1800, withSegments: 1234, queued: 12, running: false, stoppedUntil: 0, audioAvailable: true, audioChecked: 40, audioTotal: 120 };
   srv.routes["GET /segments/sources"] = () => [200, sources];
   srv.routes["PUT /segments/sources"] = (b) => {
     const body = b as { order?: string[]; enabled?: Record<string, boolean> };
@@ -32,8 +33,8 @@ describe("Segments", () => {
     open("settings/segments");
     await screen.findByText("TheIntroDB");
     expect(screen.getByRole("heading", { level: 1, name: "Segments" })).toBeTruthy();
-    expect(names()).toEqual(["Chapters in the file", "TheIntroDB"]);
-    expect(screen.getAllByRole("switch").length).toBe(2);
+    expect(names()).toEqual(["Chapters in the file", "TheIntroDB", "Audio analysis"]);
+    expect(screen.getAllByRole("switch").length).toBe(3);
     const link = screen.getByRole("link", { name: "TheIntroDB (theintrodb.org)" }) as HTMLAnchorElement;
     expect(link.href).toBe("https://theintrodb.org/");
     expect(screen.getByText(/Segment timestamps from/)).toBeTruthy();
@@ -46,8 +47,36 @@ describe("Segments", () => {
     fireEvent.click(screen.getAllByRole("switch")[1]);
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(srv.calls).toContain("PUT /segments/sources"));
-    expect(srv.bodies["PUT /segments/sources"]).toEqual({ order: ["theintrodb", "chapters"], enabled: { chapters: false } });
+    expect(srv.bodies["PUT /segments/sources"]).toEqual({ order: ["theintrodb", "chapters", "audio"], enabled: { chapters: false } });
     await screen.findByText("Settings saved.");
+  });
+
+  it("explains audio analysis and counts the episodes checked", async () => {
+    open("settings/segments");
+    await screen.findByText(/Audio analysis finds intros, recaps and credits/);
+    expect(screen.getByText("Audio analysis: 40 of 120 episodes checked")).toBeTruthy();
+    expect(screen.queryByText(/ffmpeg has no Chromaprint/)).toBeNull();
+    expect((screen.getAllByRole("switch")[2] as HTMLInputElement).disabled).toBe(false);
+  });
+
+  it("disables audio analysis without Chromaprint, shows it off and leaves its counts away", async () => {
+    sources[2] = { ...sources[2], enabled: true, available: false }; // switched on before ffmpeg lost Chromaprint
+    status = { ...status, audioAvailable: false, audioChecked: 0, audioTotal: 0 };
+    open("settings/segments");
+    await screen.findByText(/Audio analysis finds intros/);
+    expect(screen.getByText("Not available in this build")).toBeTruthy();
+    expect(screen.queryByText(/ffmpeg has no Chromaprint/)).toBeNull(); // "not available" once
+    const sw = screen.getAllByRole("switch")[2];
+    expect(sw.hasAttribute("disabled") || sw.getAttribute("aria-disabled") === "true").toBe(true);
+    expect(sw.getAttribute("aria-checked") === "true" || (sw as HTMLInputElement).checked === true).toBe(false);
+    expect(screen.queryByText(/episodes checked/)).toBeNull();
+  });
+
+  it("leaves the audio counts away when audio analysis is switched off", async () => {
+    sources[2] = { ...sources[2], enabled: false };
+    open("settings/segments");
+    await screen.findByText(/1,234 of 1,800/);
+    expect(screen.queryByText(/episodes checked/)).toBeNull();
   });
 
   it("shows the counts and the files waiting", async () => {

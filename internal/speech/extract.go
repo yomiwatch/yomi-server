@@ -30,9 +30,9 @@ type speechCache struct {
 	Intervals [][2]int64 `json:"intervals"`
 }
 
-// audioTrack picks the default audio track, else the first, skipping tracks
+// AudioTrack picks the default audio track, else the first, skipping tracks
 // whose title contains "commentary".
-func audioTrack(info probe.Info) (index, channels int, ok bool) {
+func AudioTrack(info probe.Info) (index, channels int, ok bool) {
 	var first *probe.Audio
 	for i := range info.Audio {
 		a := &info.Audio[i]
@@ -68,7 +68,7 @@ func ffmpegArgs(path string, index, channels int) []string {
 // Speech returns the speech intervals of the video's audio, or nil, nil when
 // it has no audio.
 func (s Source) Speech(ctx context.Context, fileID int64, path string, info probe.Info) ([]subsync.Interval, error) {
-	index, channels, ok := audioTrack(info)
+	index, channels, ok := AudioTrack(info)
 	if !ok {
 		return nil, nil
 	}
@@ -99,7 +99,7 @@ func (s Source) Speech(ctx context.Context, fileID int64, path string, info prob
 func (s Source) extract(ctx context.Context, path string, index, channels int) ([]subsync.Interval, error) {
 	cmd := exec.CommandContext(ctx, s.FFmpeg, ffmpegArgs(path, index, channels)...)
 	cmd.WaitDelay = 2 * time.Second
-	var stderr tail
+	var stderr Tail
 	cmd.Stderr = &stderr
 	out, err := cmd.StdoutPipe()
 	if err != nil {
@@ -125,10 +125,10 @@ func (s Source) extract(ctx context.Context, path string, index, channels int) (
 	return iv, nil
 }
 
-// tail keeps the last 2 KB written to it.
-type tail struct{ b []byte }
+// Tail keeps the last 2 KB written to it.
+type Tail struct{ b []byte }
 
-func (t *tail) Write(p []byte) (int, error) {
+func (t *Tail) Write(p []byte) (int, error) {
 	t.b = append(t.b, p...)
 	if len(t.b) > 2048 {
 		t.b = t.b[len(t.b)-2048:]
@@ -136,7 +136,7 @@ func (t *tail) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func (t *tail) String() string { return string(bytes.ToValidUTF8(t.b, nil)) }
+func (t *Tail) String() string { return string(bytes.ToValidUTF8(t.b, nil)) }
 
 func readCache(file string, size, mtime int64) ([]subsync.Interval, bool) {
 	b, err := os.ReadFile(file)

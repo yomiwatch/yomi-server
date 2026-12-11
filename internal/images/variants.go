@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/yomiwatch/yomi-server/internal/lowprio"
 )
 
 // Widths are the widths of the resized WebP versions ("variants") of each
@@ -78,7 +80,7 @@ func (f FFmpeg) Resize(ctx context.Context, src, dst string, width int, alpha bo
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("resize image: %w", err)
 	}
-	lowerPriority(cmd.Process.Pid)
+	lowprio.Process(cmd.Process.Pid)
 	if err := cmd.Wait(); err != nil {
 		return fmt.Errorf("resize image: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}

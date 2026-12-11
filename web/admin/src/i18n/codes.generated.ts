@@ -138,4 +138,5 @@ export const apiCodes: string[] = [
   "subtitles_off",
   "subtitles_failed",
   "segments_off",
+  "segment_source_unavailable",
 ];

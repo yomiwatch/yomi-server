@@ -21,6 +21,7 @@ const (
 
 const (
 	SourceChapters   = "chapters"
+	SourceAudio      = "audio"
 	SourceTheIntroDB = "theintrodb"
 )
 
@@ -50,11 +51,11 @@ type Source struct {
 }
 
 // Sources gives the sources in priority order: the stored order (ids that
-// are neither chapters nor an added provider dropped), then chapters and
-// added providers that are not stored yet, enabled. Chapters comes first
-// when nothing is stored.
+// are neither chapters, audio nor an added provider dropped), then
+// chapters, added providers and audio that are not stored yet, enabled.
+// Chapters comes first when nothing is stored, audio last.
 func Sources(get func(string) (string, bool), added []string) []Source {
-	known := map[string]bool{SourceChapters: true}
+	known := map[string]bool{SourceChapters: true, SourceAudio: true}
 	for _, a := range added {
 		known[a] = true
 	}
@@ -70,7 +71,8 @@ func Sources(get func(string) (string, bool), added []string) []Source {
 			out = append(out, s)
 		}
 	}
-	for _, id := range append([]string{SourceChapters}, added...) {
+	builtIn := append(append([]string{SourceChapters}, added...), SourceAudio)
+	for _, id := range builtIn {
 		if !seen[id] {
 			seen[id] = true
 			out = append(out, Source{ID: id, Enabled: true})
@@ -163,7 +165,8 @@ func Sane(s Segment, durationS float64) bool {
 }
 
 // ForFile merges the stored segments of the enabled sources: per kind the
-// first source (in order) with a sane segment of that kind wins.
+// first source (in order) with a certain sane segment of that kind wins;
+// only when none is certain, the first with an unsure sane one wins.
 func ForFile(ctx context.Context, rd *sql.DB, fileID int64, durationS float64, sources []Source) ([]Public, error) {
 	rows, err := rd.QueryContext(ctx, `SELECT source,kind,start_s,end_s,certain FROM segments WHERE file_id=? ORDER BY start_s`, fileID)
 	if err != nil {
@@ -191,24 +194,44 @@ func ForFile(ctx context.Context, rd *sql.DB, fileID int64, durationS float64, s
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	taken := map[Kind]bool{}
 	out := []Public{}
-	for _, src := range sources {
-		if !src.Enabled {
-			continue
-		}
-		var kinds []Kind
-		for _, s := range bySource[src.ID] {
-			if !taken[s.Kind] {
+	taken := map[Kind]bool{}
+	// Two passes: a source with a certain segment of a kind wins it from any
+	// source before it that is only unsure; only when none is certain the
+	// first source with an unsure one wins. A winner gives all its rows of
+	// that kind.
+	for _, wantCertain := range []bool{true, false} {
+		for _, src := range sources {
+			if !src.Enabled {
+				continue
+			}
+			var kinds []Kind
+			for _, s := range bySource[src.ID] {
+				if taken[s.Kind] {
+					continue
+				}
+				if wantCertain && !hasCertain(bySource[src.ID], s.Kind) {
+					continue
+				}
 				kinds = append(kinds, s.Kind)
 				out = append(out, Public{Kind: s.Kind, StartS: s.StartS, EndS: s.EndS,
 					Auto: s.Certain && (s.Kind == KindRecap || s.Kind == KindCredits)})
 			}
-		}
-		for _, k := range kinds {
-			taken[k] = true
+			for _, k := range kinds {
+				taken[k] = true
+			}
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].StartS < out[j].StartS })
 	return out, nil
+}
+
+// hasCertain reports whether segs has a certain segment of kind k.
+func hasCertain(segs []Segment, k Kind) bool {
+	for _, s := range segs {
+		if s.Kind == k && s.Certain {
+			return true
+		}
+	}
+	return false
 }

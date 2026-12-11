@@ -5,6 +5,10 @@ under [Unreleased]; a release moves them under its version (`docs/releasing.md`)
 
 ## [Unreleased]
 
+### New Features
+
+- **Yomi finds intros, recaps and credits in the audio.** For episodes, Yomi now compares the audio of the episodes of a season to find intros, recaps and credits that the chapters and TheIntroDB don't have, and to confirm times TheIntroDB isn't sure about; see Admin → Settings → Segments (Audio analysis). The first run takes a while and pauses while someone watches. A time Yomi is sure about now also wins over an unsure one from a source higher in the list.
+
 ### Changes & Improvements
 
 - **The web app's sign-in page no longer shows the server's name.** Only the Yomi logo sits above the sign-in form.

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	fpcache "github.com/yomiwatch/yomi-server/internal/fingerprint"
 	"github.com/yomiwatch/yomi-server/internal/opensubtitles"
 	"github.com/yomiwatch/yomi-server/internal/probe"
 	"github.com/yomiwatch/yomi-server/internal/subprovider"
@@ -551,6 +552,33 @@ func TestCleanupOfDeletedFiles(t *testing.T) {
 	e.run()
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Errorf("folder of a deleted file still there: %v", err)
+	}
+}
+
+// The fingerprint folders of the audio analysis go with their file, like the
+// subtitle folders; the ones of existing files stay.
+func TestCleanupOfFingerprintFolders(t *testing.T) {
+	e := newEnv(t)
+	_, f, _ := e.movie("Dune", 1, probeRef, 1)
+	live := fpcache.Dir(e.config, f)
+	gone := fpcache.Dir(e.config, f+1000)
+	other := filepath.Join(e.config, fpcache.DirName, "notanumber")
+	for _, d := range []string{live, gone, other} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		os.WriteFile(filepath.Join(d, "fingerprint.bin"), []byte("x"), 0o644)
+	}
+	if err := e.w.cleanup(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(gone); !os.IsNotExist(err) {
+		t.Errorf("orphaned fingerprint folder still there: %v", err)
+	}
+	for _, d := range []string{live, other} {
+		if _, err := os.Stat(d); err != nil {
+			t.Errorf("folder removed: %v", err)
+		}
 	}
 }
 
