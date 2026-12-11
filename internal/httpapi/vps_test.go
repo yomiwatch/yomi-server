@@ -3,6 +3,8 @@ package httpapi
 import (
 	"net/http"
 	"testing"
+
+	"github.com/yomiwatch/yomi-server/internal/connect"
 )
 
 // withVPS is VPS mode: a server on a public address, where "local" is
@@ -96,5 +98,22 @@ func TestVPSAddressUnsetRefused(t *testing.T) {
 	wantStatus(t, w, http.StatusOK)
 	if got := decodeBody[map[string]any](t, w)["addressMode"]; got != "connect" {
 		t.Fatalf("addressMode = %v, want connect", got)
+	}
+}
+
+// An own address on a VPS: Connect reports internet access always on and
+// refuses to change the port (ErrVPSFixed), which must not stop the switch.
+func TestVPSAddressCustom(t *testing.T) {
+	e := vpsEnv(t)
+	if _, err := e.db.Exec(`INSERT INTO settings(key, value) VALUES('internet_port', '8098')`); err != nil {
+		t.Fatal(err)
+	}
+	e.connect.setErr = connect.ErrVPSFixed
+	w := e.adminDo("PUT", "/settings", map[string]any{"addressMode": "custom", "customUrl": "https://yomi.example.com"}, loopback)
+	wantStatus(t, w, http.StatusOK)
+	w = e.adminDo("GET", "/settings", nil, loopback)
+	wantStatus(t, w, http.StatusOK)
+	if got := decodeBody[map[string]any](t, w)["addressMode"]; got != "custom" {
+		t.Fatalf("addressMode = %v, want custom", got)
 	}
 }

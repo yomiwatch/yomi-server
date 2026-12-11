@@ -13,6 +13,10 @@ under [Unreleased]; a release moves them under its version (`docs/releasing.md`)
 
 - **Providers in one place.** TMDB, OpenSubtitles and other sources are now added, set up and removed under Admin → Settings → Providers; the Metadata and Subtitles pages use the providers you added.
 
+### Bug Fixes
+
+- **Fixed switching a VPS to an own address.** On a VPS, choosing Own address in Admin → Settings → Network failed with "Something went wrong on the server"; it now saves.
+
 ## [0.8.0] - 2026-12-11
 
 ### New Features

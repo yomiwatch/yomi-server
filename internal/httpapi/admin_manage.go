@@ -1188,10 +1188,12 @@ func (a *API) applyAddress(w http.ResponseWriter, r *http.Request, mode, customU
 	// update without the public port, so <id>.yomi.direct points back at
 	// the LAN IP before Connect stops (nothing would update it after).
 	// A Connect failure is only logged by the service; a local one stops
-	// the change here, before anything changed.
+	// the change here, before anything changed. On a VPS the port is
+	// fixed and the public IP is the only one, so there is nothing to undo.
 	leaving := cur.mode == AddressConnect && next.mode != AddressConnect
 	if leaving && a.cfg.Connect != nil && a.cfg.Connect.Internet().Port > 0 {
-		if err := a.cfg.Connect.SetInternetPort(r.Context(), 0); err != nil && !errors.Is(err, connect.ErrNotRegistered) {
+		if err := a.cfg.Connect.SetInternetPort(r.Context(), 0); err != nil &&
+			!errors.Is(err, connect.ErrNotRegistered) && !errors.Is(err, connect.ErrVPSFixed) {
 			a.internal(w, err)
 			return nil, false
 		}
