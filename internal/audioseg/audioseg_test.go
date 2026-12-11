@@ -1,0 +1,177 @@
+package audioseg
+
+import (
+	"math"
+	"math/rand"
+	"testing"
+
+	"github.com/yomiwatch/yomi-server/internal/segments"
+)
+
+// episode gives an episode of durS seconds of noise.
+func episode(r *rand.Rand, id int64, durS float64) Episode {
+	return Episode{FileID: id, DurationS: durS, Print: noise(r, int(durS/step))}
+}
+
+// at gives the value index of second s.
+func at(s float64) int { return int(math.Round(s / step)) }
+
+// season gives one episode of durS per start, with the same block of lenS
+// seconds pasted at each start (seconds), copies with 3 bits flipped.
+func season(seed int64, durS, lenS float64, starts ...float64) []Episode {
+	r := rand.New(rand.NewSource(seed))
+	block := noise(r, at(lenS))
+	var out []Episode
+	for i, s := range starts {
+		ep := episode(r, int64(i+1), durS)
+		paste(r, ep.Print, at(s), block, 3)
+		out = append(out, ep)
+	}
+	return out
+}
+
+func find(segs []segments.Segment, k segments.Kind) *segments.Segment {
+	for i := range segs {
+		if segs[i].Kind == k {
+			return &segs[i]
+		}
+	}
+	return nil
+}
+
+func within(got, want, tol float64) bool { return math.Abs(got-want) <= tol }
+
+func TestIntroCertainInThreeEpisodes(t *testing.T) {
+	starts := []float64{60, 75, 60, 120}
+	eps := season(10, 1500, 90, starts...)
+	got := Analyse(eps, nil)
+	for i, ep := range eps {
+		in := find(got[ep.FileID], segments.KindIntro)
+		if in == nil {
+			t.Fatalf("episode %d: no intro (%+v)", i+1, got[ep.FileID])
+		}
+		if !within(in.StartS, starts[i], 1) || in.EndS == nil || !within(*in.EndS-in.StartS, 90, 2) {
+			t.Fatalf("episode %d: intro %+v end %v, want start %v length 90", i+1, in, in.EndS, starts[i])
+		}
+		if !in.Certain || in.Source != segments.SourceAudio {
+			t.Fatalf("episode %d: intro %+v, want certain audio", i+1, in)
+		}
+	}
+}
+
+func TestIntroUnsureWithOnePartner(t *testing.T) {
+	eps := season(11, 1500, 90, 60, 75)
+	got := Analyse(eps, nil)
+	for i, ep := range eps {
+		in := find(got[ep.FileID], segments.KindIntro)
+		if in == nil {
+			t.Fatalf("episode %d: no intro", i+1)
+		}
+		if in.Certain {
+			t.Fatalf("episode %d: intro certain with one partner", i+1)
+		}
+	}
+}
+
+func TestIntroTooShortOrLong(t *testing.T) {
+	for _, lenS := range []float64{10, 200} {
+		eps := season(12, 1500, lenS, 60, 60, 60, 60)
+		got := Analyse(eps, nil)
+		for i, ep := range eps {
+			if in := find(got[ep.FileID], segments.KindIntro); in != nil {
+				t.Fatalf("block of %v s, episode %d: intro %+v", lenS, i+1, in)
+			}
+		}
+	}
+}
+
+func TestIntroOutsideWindow(t *testing.T) {
+	eps := season(13, 1500, 90, 600, 600, 600, 600) // 40 %
+	got := Analyse(eps, nil)
+	for i, ep := range eps {
+		if len(got[ep.FileID]) != 0 {
+			t.Fatalf("episode %d: %+v", i+1, got[ep.FileID])
+		}
+	}
+}
+
+func TestCreditsCertainToEnd(t *testing.T) {
+	eps := season(14, 1500, 60, 1430, 1430, 1430, 1430) // ends 10 s before the end
+	got := Analyse(eps, nil)
+	for i, ep := range eps {
+		c := find(got[ep.FileID], segments.KindCredits)
+		if c == nil {
+			t.Fatalf("episode %d: no credits", i+1)
+		}
+		if !within(c.StartS, 1430, 1) || c.EndS != nil || !c.Certain {
+			t.Fatalf("episode %d: credits %+v end %v, want certain from 1430 to the end", i+1, c, c.EndS)
+		}
+	}
+}
+
+func TestCreditsNotToEndUnsure(t *testing.T) {
+	eps := season(15, 1500, 60, 1320, 1320, 1320, 1320) // ends 120 s before the end
+	got := Analyse(eps, nil)
+	for i, ep := range eps {
+		c := find(got[ep.FileID], segments.KindCredits)
+		if c == nil {
+			t.Fatalf("episode %d: no credits", i+1)
+		}
+		if c.Certain || c.EndS == nil || !within(c.StartS, 1320, 1) || !within(*c.EndS, 1380, 2) {
+			t.Fatalf("episode %d: credits %+v end %v, want unsure 1320-1380", i+1, c, c.EndS)
+		}
+	}
+}
+
+func TestUnrelatedSeasonFindsNothing(t *testing.T) {
+	r := rand.New(rand.NewSource(16))
+	var eps []Episode
+	for i := 0; i < 5; i++ {
+		eps = append(eps, episode(r, int64(i+1), 1500))
+	}
+	got := Analyse(eps, nil)
+	for _, ep := range eps {
+		if len(got[ep.FileID]) != 0 {
+			t.Fatalf("episode %d: %+v", ep.FileID, got[ep.FileID])
+		}
+	}
+}
+
+func TestNoAudioEpisodeSkipped(t *testing.T) {
+	eps := season(17, 1500, 90, 60, 60, 60, 60, 60)
+	eps[2].Print = nil
+	got := Analyse(eps, nil)
+	if len(got[eps[2].FileID]) != 0 {
+		t.Fatalf("episode without audio: %+v", got[eps[2].FileID])
+	}
+	for i, ep := range eps {
+		if i == 2 {
+			continue
+		}
+		in := find(got[ep.FileID], segments.KindIntro)
+		if in == nil || !in.Certain {
+			t.Fatalf("episode %d: intro %+v, want certain", i+1, in)
+		}
+	}
+}
+
+func TestPartnersBounded(t *testing.T) {
+	r := rand.New(rand.NewSource(18))
+	var eps []Episode
+	for i := 0; i < 30; i++ {
+		eps = append(eps, episode(r, int64(i+1), 400))
+	}
+	count := map[int64]int{}
+	onCompare = func(a, b int64) { count[a]++; count[b]++ }
+	defer func() { onCompare = nil }()
+
+	Analyse(eps, nil)
+	if len(count) != 30 {
+		t.Fatalf("%d episodes compared, want 30", len(count))
+	}
+	for id, n := range count {
+		if n > 4 {
+			t.Fatalf("episode %d compared %d times, want at most 4", id, n)
+		}
+	}
+}
