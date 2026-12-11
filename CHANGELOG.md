@@ -5,6 +5,8 @@ under [Unreleased]; a release moves them under its version (`docs/releasing.md`)
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-11
+
 ### New Features
 
 - **Ask for the password before changes in the admin screen.** A new switch in Admin → Settings → General makes changes to users, households, TVs, settings and internet access first ask for your password, then not again for 10 minutes, so a browser that stays signed in is not enough to change them. Off by default.
