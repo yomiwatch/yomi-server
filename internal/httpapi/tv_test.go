@@ -297,10 +297,10 @@ func TestItemSegmentsAndWatchedAtCredits(t *testing.T) {
 	e := newEnv(t)
 	_, sesTok, _ := e.tvSession()
 	item, file := e.movie("Alpha", probeH264, "")
-	if _, err := e.db.Exec(`INSERT INTO segments(file_id, source, kind, start_s, end_s, certain) VALUES(?, 'chapters', 'credits', 3500, NULL, 1)`, file); err != nil {
+	if _, err := e.db.Exec(`INSERT INTO segments(file_id, source, kind, start_s, end_s, certain) VALUES(?, 'chapters', 'credits', 5000, NULL, 1)`, file); err != nil {
 		t.Fatal(err)
 	}
-	wantStatus(t, e.do(e.h, "PUT", "/api/v1/progress/"+itoa(item), map[string]float64{"positionS": 3600, "durationS": 6000}, withBearer(sesTok)), http.StatusNoContent)
+	wantStatus(t, e.do(e.h, "PUT", "/api/v1/progress/"+itoa(item), map[string]float64{"positionS": 5100, "durationS": 6000}, withBearer(sesTok)), http.StatusNoContent)
 	w := e.do(e.h, "GET", "/api/v1/items/"+itoa(item), nil, withBearer(sesTok))
 	wantStatus(t, w, 200)
 	d := decodeBody[struct {
