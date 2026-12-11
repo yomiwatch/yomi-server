@@ -997,6 +997,9 @@
   "events.subtitlesSkipped.unauthorized": "login refused",
   "errors.unknown_provider": "This subtitle provider is unknown.",
   "errors.provider_unavailable": "This subtitle provider isn't available in this build.",
+  "errors.provider_not_added": "Add this provider first.",
+  "errors.provider_not_removable": "This provider can't be removed.",
+  "errors.provider_not_testable": "This provider can't be tested.",
   "errors.invalid_provider_field": "Check the fields: one is empty, too long or has characters that aren't allowed.",
   "subprovider.removeSecret": "Remove"
 }

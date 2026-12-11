@@ -306,12 +306,18 @@ const (
 	CodeInvalidSubtitleLanguages = "invalid_subtitle_languages"
 	// CodeInvalidSubtitleTimes (400): subtitleTimes must be 1 to 6 times of day as HH:MM (24 hours).
 	CodeInvalidSubtitleTimes = "invalid_subtitle_times"
-	// CodeUnknownProvider (400): no subtitle provider has this id.
+	// CodeUnknownProvider (400): no provider has this id.
 	CodeUnknownProvider = "unknown_provider"
-	// CodeProviderUnavailable (400): this subtitle provider cannot be switched on or tested, it is not available in this build.
+	// CodeProviderUnavailable (400): this provider cannot be switched on or tested, it is not available in this build.
 	CodeProviderUnavailable = "provider_unavailable"
-	// CodeInvalidProviderField (400): a subtitle provider field is unknown, too long or contains characters that are not allowed (or, when testing, a field of the provider is not set).
+	// CodeInvalidProviderField (400): a provider field is unknown, too long or contains characters that are not allowed (or, when testing, a field of the provider is not set).
 	CodeInvalidProviderField = "invalid_provider_field"
+	// CodeProviderNotAdded (400): the provider is not added yet; add it first.
+	CodeProviderNotAdded = "provider_not_added"
+	// CodeProviderNotRemovable (409): this provider is always there and cannot be removed.
+	CodeProviderNotRemovable = "provider_not_removable"
+	// CodeProviderNotTestable (400): this provider has no test.
+	CodeProviderNotTestable = "provider_not_testable"
 	// CodeSubtitlesOff (409): subtitle downloads are not set up: no subtitle provider is active, or the server runs without the subtitle worker.
 	CodeSubtitlesOff = "subtitles_off"
 	// CodeSubtitlesFailed (502): the subtitle provider refused the login or could not be reached; the message says why.

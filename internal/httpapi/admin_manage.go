@@ -918,15 +918,23 @@ func (a *API) currentSettings(r *http.Request) settingsJSON {
 	s.SubtitleTimes = a.SubtitleTimes(ctx)
 	s.SubtitleAudioSync = subsettings.AudioSync(a.subGetter(ctx))
 	s.AdminConfirmPassword = a.adminConfirmPassword(ctx)
+	s.TMDBKeySource = a.tmdbKeySource(ctx)
+	s.HasOwnTMDBKey = s.TMDBKeySource == "own"
+	return s
+}
+
+// tmdbKeySource says where the TMDB key in use comes from: "own", "connect",
+// "builtin" or "" (none).
+func (a *API) tmdbKeySource(ctx context.Context) string {
 	switch {
 	case a.setting(ctx, "tmdb_key") != "":
-		s.HasOwnTMDBKey, s.TMDBKeySource = true, "own"
+		return "own"
 	case a.cfg.Connect != nil && a.cfg.Connect.TMDBKey() != "":
-		s.TMDBKeySource = "connect"
+		return "connect"
 	case a.cfg.BuiltinTMDBKey != "":
-		s.TMDBKeySource = "builtin"
+		return "builtin"
 	}
-	return s
+	return ""
 }
 
 // getSettings returns the settings; the TMDB key itself is never returned.

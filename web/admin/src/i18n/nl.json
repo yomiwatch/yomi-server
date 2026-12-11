@@ -997,6 +997,9 @@
   "events.subtitlesSkipped.unauthorized": "inloggen geweigerd",
   "errors.unknown_provider": "Deze ondertitelprovider is onbekend.",
   "errors.provider_unavailable": "Deze ondertitelprovider is niet beschikbaar in deze versie.",
+  "errors.provider_not_added": "Voeg deze provider eerst toe.",
+  "errors.provider_not_removable": "Deze provider kan niet worden verwijderd.",
+  "errors.provider_not_testable": "Deze provider kan niet worden getest.",
   "errors.invalid_provider_field": "Controleer de velden: er is er een leeg, te lang of bevat tekens die niet mogen.",
   "subprovider.removeSecret": "Verwijderen"
 }

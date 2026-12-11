@@ -504,6 +504,16 @@ Base path `/admin/api/v1`.
 | `GET /subtitles/providers` | | `[{id, name, enabled, available, configured, quota, remaining, fields: [{name, secret, optional, max, value?, set}]}]`, in the order the providers are tried. `available`: the provider can work in this build; `configured`: every field that is not `optional` has a value; `quota`: the provider limits downloads per day; `remaining`: the last known quota, `null` while unknown (also once the provider's reset has passed) or without a quota. A field's `value` is only sent for a non-secret field; `set` says whether it has a value | |
 | `PUT /subtitles/providers` | `{order?, enabled?, fields?}`: `order` is provider ids (the others follow in their order), `enabled` is `{id: bool}`, `fields` is `{id: {name: value}}`. A field left out stays, `""` clears it; a value without spaces is trimmed. All or nothing | like `GET` | `unknown_provider`, `provider_unavailable` (switching on a provider that is not available), `invalid_provider_field` |
 | `POST /subtitles/providers/{id}/test` | `{fields?: {name: value}}`: the values typed in the dialog, used over the stored ones (checked like `PUT`); nothing is saved | `{remaining}`: logs in at the provider and reads today's remaining downloads (`null` = unknown or no quota) | `unknown_provider`, `provider_unavailable` (the provider is not available in this build), `invalid_provider_field` (also when a field of the provider is not set), `subtitles_off`, `subtitles_failed` |
+
+**Providers** (every kind: metadata, subtitles; the Providers page)
+
+| Request | Body | Answer | Errors |
+|---|---|---|---|
+| `GET /providers` | | `[{id, kind, name, added, available, configured, removable, testable, quota, remaining, keySource?, fields: [{name, secret, optional, max, value?, set}]}]`, ordered by `kind` (`metadata`, `subtitles`, `segments`), then as registered. `added`: the provider is on the page (a provider that cannot be removed is always added); `testable`: `POST .../test` works; `keySource` only for `tmdb`: `own`, `connect`, `builtin` or `""`. The other fields are as in `GET /subtitles/providers` | |
+| `POST /providers/{id}` | | the provider, now `added`; adding twice is fine. A subtitle provider is not switched on by this | `unknown_provider` |
+| `DELETE /providers/{id}` | | `204`: takes the provider off the page. A subtitle provider is also switched off and its fields are cleared | `unknown_provider`, `provider_not_removable` |
+| `PUT /providers/{id}` | `{fields: {name: value}}`: `""` clears a field, a field left out stays; a value without spaces is trimmed | the provider | `unknown_provider`, `provider_not_added`, `invalid_provider_field` |
+| `POST /providers/{id}/test` | `{fields?: {name: value}}`: the values typed in the dialog, used over the stored ones (checked like `PUT`); nothing is saved | `{remaining}`: as `POST /subtitles/providers/{id}/test` | `unknown_provider`, `provider_not_testable`, `invalid_provider_field`, `provider_unavailable`, `subtitles_off`, `subtitles_failed` |
 | `GET /subtitles/status` | | `{enabled, downloadedToday, remaining, nextRun, running, queued}`: `enabled` is true when a provider is active; `downloadedToday` and `remaining` are summed over the active providers with a quota, `remaining` is `null` while any of them is unknown (also once its daily reset has passed), `nextRun` is Unix seconds (`0` = none planned), `queued` counts the movies and episodes waiting for a search or check asked for with `subtitles/search`, `subtitles/sync` or `reject`. Without an active provider `enabled` is false and only `running` and `queued` are set | `subtitles_off` (the server runs without the subtitle worker) |
 | `POST /subtitles/{id}/reject` | | `204`: rejects this subtitle (a downloaded or corrected file of the server is deleted, a sidecar is only marked rejected) and queues the next candidate. Works without an active provider too (then nothing is queued) | `subtitle_not_found` |
 
@@ -857,7 +867,7 @@ that this table matches that file.
 | `invalid_pin` | 400 | a PIN is exactly 4 digits |
 | `invalid_profile_name` | 400 | a profile name must have 1–64 characters |
 | `invalid_progress` | 400 | invalid position or duration |
-| `invalid_provider_field` | 400 | a subtitle provider field is unknown, too long or has characters that are not allowed (or, when testing, a field of the provider is not set) |
+| `invalid_provider_field` | 400 | a provider field is unknown, too long or has characters that are not allowed (or, when testing, a field of the provider is not set) |
 | `invalid_query` | 400 | an invalid query parameter |
 | `invalid_rating` | 400 | `rating` must be an age from `GET /rating-systems`, or `null` |
 | `invalid_rating_country` | 400 | not a country from `GET /rating-systems` |
@@ -908,7 +918,10 @@ that this table matches that file.
 | `profile_locked` | 403 | the device is locked to another profile |
 | `profile_name_required` | 400 | `name` is missing |
 | `profile_not_found` | 404 | the profile does not exist |
-| `provider_unavailable` | 400 | this subtitle provider cannot be switched on or tested: it is not available in this build |
+| `provider_not_added` | 400 | the provider is not added yet; add it first |
+| `provider_not_removable` | 409 | this provider is always there and cannot be removed |
+| `provider_not_testable` | 400 | this provider has no test |
+| `provider_unavailable` | 400 | this provider cannot be switched on or tested: it is not available in this build |
 | `rate_limited` | 429 | too many attempts ([Rate limits](#rate-limits)) |
 | `scan_busy` | 409 | a title scan or a hand-set episode number while a library is being scanned |
 | `scan_not_running` | 409 | the library is not being scanned |
@@ -934,7 +947,7 @@ that this table matches that file.
 | `transcoding_off` | 409 | needs a video transcode, which is switched off |
 | `tv_app_too_old` | 409 | the TV app is too old to pair through Yomi Connect; update it on the TV |
 | `unauthorized` | 401 | no valid device or session token |
-| `unknown_provider` | 400 | no subtitle provider has this id |
+| `unknown_provider` | 400 | no provider has this id |
 | `user_is_admin` | 403 | the target user is a server administrator |
 | `user_is_manager` | 403 | the target user may manage the household |
 | `user_unauthorized` | 401 | web API: not signed in |
