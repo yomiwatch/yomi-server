@@ -224,12 +224,6 @@ describe("first start: library", () => {
     await user.click(await screen.findByRole("link", { name: "Next: address" }));
     await at("/admin/setup/address");
   });
-
-  it("shows three steps with the library one current", async () => {
-    start("/admin/setup/library");
-    const steps = await screen.findByRole("list", { name: "Steps" });
-    expect(within(steps).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Account", "2Add a library", "3Address"]);
-  });
 });
 
 /** PUT /settings stores the changes; GET /settings returns them. */
@@ -247,6 +241,72 @@ function stepTexts(): string[] {
     .getAllByRole("listitem")
     .map((li) => li.textContent ?? "");
 }
+
+describe("first start: languages", () => {
+  const ratingSystems = ["NL", "US", "GB", "DE", "FR", "BE"].map((country) => ({ country, name: `${country} system`, levels: [] }));
+  const browser = (languages: string[]) => vi.spyOn(navigator, "languages", "get").mockReturnValue(languages);
+  afterEach(() => vi.restoreAllMocks());
+
+  it("is step 2 of 3 and prefills from the browser", async () => {
+    browser(["de-AT", "de", "en"]);
+    routes["GET /rating-systems"] = () => [200, ratingSystems];
+    start("/admin/setup/languages");
+    expect(await screen.findByRole("heading", { name: "Languages" })).toBeTruthy();
+    expect(stepTexts()).toEqual(["Account", "2Languages", "3Network"]);
+    expect((screen.getByLabelText("Admin screen language") as HTMLSelectElement).value).toBe("en");
+    expect((screen.getByLabelText("Language of titles and descriptions") as HTMLSelectElement).value).toBe("de-DE");
+    const rating = (await screen.findByLabelText("Age ratings")) as HTMLSelectElement;
+    await waitFor(() => expect(rating.value).toBe("DE"));
+    expect(within(rating).getByRole("option", { name: "Germany (DE system)" })).toBeTruthy();
+  });
+
+  it("saves metadata language and country and goes on to the network step", async () => {
+    browser(["nl-BE"]);
+    persistSettings();
+    routes["GET /rating-systems"] = () => [200, ratingSystems];
+    const user = start("/admin/setup/languages");
+    const rating = (await screen.findByLabelText("Age ratings")) as HTMLSelectElement;
+    await waitFor(() => expect(rating.value).toBe("BE"));
+    await user.selectOptions(screen.getByLabelText("Language of titles and descriptions"), "fr-FR");
+    await user.selectOptions(rating, "FR");
+    await user.click(screen.getByRole("button", { name: "Next: network" }));
+    await at("/admin/setup/address");
+    expect(called("PUT", "/settings").map((c) => c.body)).toEqual([{ metadataLanguage: "fr-FR", ratingCountry: "FR" }]);
+  });
+
+  it("leaves the country out when /rating-systems fails", async () => {
+    browser(["en-US"]);
+    persistSettings();
+    routes["GET /rating-systems"] = () => [500, { error: "boom", code: "internal" }];
+    const user = start("/admin/setup/languages");
+    await screen.findByRole("heading", { name: "Languages" });
+    await waitFor(() => expect(called("GET", "/rating-systems").length).toBe(1));
+    expect(screen.queryByLabelText("Age ratings")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Next: network" }));
+    await at("/admin/setup/address");
+    expect(called("PUT", "/settings")[0].body).toEqual({ metadataLanguage: "en-US" });
+  });
+
+  it("shows invalid_metadata_language at the field and stays", async () => {
+    browser(["en-US"]);
+    routes["PUT /settings"] = () => [400, { error: "bad", code: "invalid_metadata_language" }];
+    const user = start("/admin/setup/languages");
+    const select = (await screen.findByLabelText("Language of titles and descriptions")) as HTMLSelectElement;
+    await user.click(screen.getByRole("button", { name: "Next: network" }));
+    await waitFor(() => expect(select.getAttribute("aria-invalid")).toBe("true"));
+    expect(screen.getByText("Choose a language from the list.")).toBeTruthy();
+    expect(window.location.pathname).toBe("/admin/setup/languages");
+  });
+
+  it("switches the admin language at once", async () => {
+    browser(["en-US"]);
+    const user = start("/admin/setup/languages");
+    await user.selectOptions(await screen.findByLabelText("Admin screen language"), "nl");
+    expect(await screen.findByRole("heading", { name: "Talen" })).toBeTruthy();
+    expect(localStorage.getItem("yomi.lang")).toBe("nl");
+    expect((screen.getByLabelText("Taal van titels en beschrijvingen") as HTMLSelectElement).value).toBe("en-US");
+  });
+});
 
 describe("first start: address", () => {
   it("hides the choices and Done until /internet has answered", async () => {
@@ -300,7 +360,7 @@ describe("first start: address", () => {
     const user = start("/admin/setup/address");
     await screen.findByRole("heading", { name: "How does your TV reach the server?" });
     expect((screen.getByRole("radio", { name: /Automatic via Yomi Connect/ }) as HTMLInputElement).checked).toBe(true);
-    expect(stepTexts()).toEqual(["Account", "Add a library", "3Address"]);
+    expect(stepTexts()).toEqual(["Account", "Languages", "3Network"]);
     expect(screen.queryByLabelText("HTTPS address")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Done, go to the overview" }));
     await at("/admin");
@@ -352,7 +412,7 @@ describe("first start: address", () => {
     routes["GET /session"] = () => [200, { setUp: true, onboardingDone: done, user: { id: 1, username: "jesse", isAdmin: true, mustChangePassword: false } }];
     const user = start("/admin/setup/address");
     await user.click(await screen.findByRole("radio", { name: /Set up later/ }));
-    expect(stepTexts()).toEqual(["Account", "Add a library", "3Address"]);
+    expect(stepTexts()).toEqual(["Account", "Languages", "3Network"]);
     await user.click(screen.getByRole("button", { name: "Done, go to the overview" }));
     await at("/admin");
     expect(called("PUT", "/settings")[0].body).toEqual({ onboardingDone: true });

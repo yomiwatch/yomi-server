@@ -11,7 +11,7 @@ import { usePage } from "./page";
 import logoUrl from "../brand/yomi-logo.svg";
 
 /** The first-start steps, in order (1-based `step`). */
-const setupSteps = ["setup.steps.account", "setup.steps.library", "setup.steps.address"];
+const setupSteps = ["setup.steps.account", "setup.steps.languages", "setup.steps.network"];
 
 export interface AuthFrameProps {
   /** Card heading (h1); without it only the brand and children are shown. */

@@ -18,6 +18,7 @@ import Overview from "./pages/Overview";
 import Profiles from "./pages/Profiles";
 import SetupAccount from "./pages/SetupAccount";
 import SetupAddress from "./pages/SetupAddress";
+import SetupLanguages from "./pages/SetupLanguages";
 import SetupLibrary from "./pages/SetupLibrary";
 import SettingsGeneral from "./pages/settings/General";
 import SettingsMetadata from "./pages/settings/Metadata";
@@ -123,6 +124,7 @@ export default function AppRouter() {
   return (
     <Router base={routerBase} root={Guard}>
       <Route path="/setup" component={SetupAccount} />
+      <Route path="/setup/languages" component={SetupLanguages} />
       <Route path="/setup/library" component={SetupLibrary} />
       <Route path="/setup/address" component={SetupAddress} />
       <Route path="/" component={Overview} />
