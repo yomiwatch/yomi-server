@@ -140,7 +140,7 @@ func TestSegmentsCascadeWithFile(t *testing.T) {
 func TestSources(t *testing.T) {
 	none := func(string) (string, bool) { return "", false }
 	got := Sources(none, []string{"theintrodb"})
-	want := []Source{{"chapters", true}, {"theintrodb", true}}
+	want := []Source{{"chapters", true}, {"theintrodb", true}, {"audio", true}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("default: %+v", got)
 	}
@@ -148,13 +148,38 @@ func TestSources(t *testing.T) {
 		return `[{"id":"theintrodb","enabled":false},{"id":"gone","enabled":true},{"id":"chapters","enabled":true}]`, true
 	}
 	got = Sources(stored, []string{"theintrodb"})
-	want = []Source{{"theintrodb", false}, {"chapters", true}}
+	want = []Source{{"theintrodb", false}, {"chapters", true}, {"audio", true}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("stored: %+v", got)
 	}
 	got = Sources(stored, []string{"theintrodb", "other"})
-	if len(got) != 3 || got[2] != (Source{"other", true}) {
+	if len(got) != 4 || got[2] != (Source{"other", true}) || got[3] != (Source{"audio", true}) {
 		t.Fatalf("added: %+v", got)
+	}
+}
+
+func TestSourcesAppendsAudio(t *testing.T) {
+	none := func(string) (string, bool) { return "", false }
+	got := Sources(none, []string{"theintrodb"})
+	want := []Source{{"chapters", true}, {"theintrodb", true}, {"audio", true}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("default: %+v", got)
+	}
+	stored := func(string) (string, bool) {
+		return `[{"id":"theintrodb","enabled":true},{"id":"chapters","enabled":false}]`, true
+	}
+	got = Sources(stored, []string{"theintrodb"})
+	want = []Source{{"theintrodb", true}, {"chapters", false}, {"audio", true}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("stored: %+v", got)
+	}
+	audioFirst := func(string) (string, bool) {
+		return `[{"id":"audio","enabled":false},{"id":"chapters","enabled":true}]`, true
+	}
+	got = Sources(audioFirst, nil)
+	want = []Source{{"audio", false}, {"chapters", true}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("audio stored: %+v", got)
 	}
 }
 

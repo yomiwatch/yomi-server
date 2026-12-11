@@ -69,8 +69,14 @@ type Config struct {
 	// Providers page); the theintrodb entry holds the API key.
 	Providers []providers.Entry
 	Events    *events.Log // nil: no events
-	Logger    *slog.Logger
-	Now       func() time.Time
+	// Print fingerprints the audio of a file (fingerprint.Source.Print):
+	// nil, nil without audio. It is called one file at a time.
+	Print func(ctx context.Context, fileID int64, path string, info probe.Info) ([]uint32, error)
+	// AudioAvailable: ffmpeg can fingerprint (fingerprint.Available).
+	// False or a nil Print: the audio source does nothing.
+	AudioAvailable bool
+	Logger         *slog.Logger
+	Now            func() time.Time
 }
 
 // Worker looks up segments, one wake at a time.
@@ -88,11 +94,12 @@ type Worker struct {
 	mu           sync.Mutex
 	pending      map[int64]bool
 	running      bool
-	stoppedUntil time.Time // TheIntroDB's daily limit
-	windowUntil  time.Time // TheIntroDB's 10 s window (a 429 that is not the daily limit)
-	refusedKey   string    // the API key TheIntroDB refused
-	refusedAt    time.Time // zero: none refused
-	acc          stats     // of the wakes since the last event
+	stoppedUntil time.Time      // TheIntroDB's daily limit
+	windowUntil  time.Time      // TheIntroDB's 10 s window (a 429 that is not the daily limit)
+	refusedKey   string         // the API key TheIntroDB refused
+	refusedAt    time.Time      // zero: none refused
+	acc          stats          // of the wakes since the last event
+	audioPending map[int64]bool // queued items whose season audio analyses first
 }
 
 type stats struct {
@@ -115,7 +122,7 @@ func New(cfg Config) *Worker {
 	cat := catalog.New(cfg.DB, cfg.Now)
 	cat.SetReader(cfg.ReadDB)
 	w := &Worker{cfg: cfg, db: cfg.DB, rd: cfg.ReadDB, cat: cat, log: cfg.Logger, now: cfg.Now, batch: batchSize,
-		wake: make(chan struct{}, 1), pending: map[int64]bool{}}
+		wake: make(chan struct{}, 1), pending: map[int64]bool{}, audioPending: map[int64]bool{}}
 	if v, ok := w.getter(context.Background())(segsettings.KeyStoppedUntil); ok {
 		if n, err := strconv.ParseInt(v, 10, 64); err == nil && n > 0 {
 			w.stoppedUntil = time.Unix(n, 0)
@@ -149,17 +156,21 @@ func Entry(client *theintrodb.Client) providers.Entry {
 	}
 }
 
-// enabled are the ids of the sources to look up with, in order: chapters
-// and the added segment providers the worker knows, switched on.
+// enabled are the ids of the sources to look up with, in order: chapters,
+// the added segment providers the worker knows and audio (when
+// available), switched on.
 func (w *Worker) enabled(ctx context.Context) []string {
 	var out []string
 	for _, s := range segsettings.Sources(providers.Getter(w.getter(ctx)), w.cfg.Providers) {
-		if s.Enabled && (s.ID == segments.SourceChapters || s.ID == segments.SourceTheIntroDB && w.cfg.Client != nil) {
+		if s.Enabled && (s.ID == segments.SourceChapters || s.ID == segments.SourceTheIntroDB && w.cfg.Client != nil ||
+			s.ID == segments.SourceAudio && w.audioAvailable()) {
 			out = append(out, s.ID)
 		}
 	}
 	return out
 }
+
+func (w *Worker) audioAvailable() bool { return w.cfg.AudioAvailable && w.cfg.Print != nil }
 
 func (w *Worker) apiKey(ctx context.Context) string {
 	e, ok := providers.Find(w.cfg.Providers, segments.SourceTheIntroDB)
@@ -237,16 +248,26 @@ func (w *Worker) wakeUp(ctx context.Context) {
 	}
 }
 
-// round looks up the queued items, then a batch of due files per source.
-// more: a source had a full batch, so more files may be due.
+// round looks up the queued items, then a batch of due files per source,
+// then analyses the audio of due seasons. more: a source had a full
+// batch, or audio stopped with seasons left, so more may be due.
 func (w *Worker) round(ctx context.Context) (st stats, more bool) {
 	w.mu.Lock()
 	queued := keys(w.pending)
 	w.pending = map[int64]bool{}
 	w.mu.Unlock()
-	sources := w.enabled(ctx)
-	if len(sources) == 0 {
+	enabled := w.enabled(ctx)
+	if len(enabled) == 0 {
 		return st, false
+	}
+	var sources []string // per file
+	audio := false
+	for _, src := range enabled {
+		if src == segments.SourceAudio {
+			audio = true
+		} else {
+			sources = append(sources, src)
+		}
 	}
 	r := &run{w: w, st: &st, key: w.apiKey(ctx)}
 	for i, id := range queued {
@@ -299,6 +320,9 @@ func (w *Worker) round(ctx context.Context) (st stats, more bool) {
 		if done == w.batch {
 			more = true
 		}
+	}
+	if audio && ctx.Err() == nil && r.audio(ctx, queued, enabled) {
+		more = true
 	}
 	return st, more
 }
@@ -612,5 +636,10 @@ func (w *Worker) Status(ctx context.Context) (segsettings.Status, error) {
 	err := w.rd.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(`+with+`), 0)
 		FROM items i JOIN files pf ON pf.id = `+playedFile+`
 		WHERE i.kind IN ('movie', 'episode') AND pf.problem = ''`, args...).Scan(&st.Files, &st.WithSegments)
+	if err != nil {
+		return st, err
+	}
+	st.AudioAvailable = w.audioAvailable()
+	st.AudioChecked, st.AudioTotal, err = w.audioCounts(ctx)
 	return st, err
 }
