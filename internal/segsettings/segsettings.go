@@ -5,7 +5,6 @@ package segsettings
 
 import (
 	"context"
-	"errors"
 
 	"github.com/yomiwatch/yomi-server/internal/providers"
 	"github.com/yomiwatch/yomi-server/internal/segments"
@@ -26,9 +25,6 @@ type Status struct {
 	// then (Unix seconds). 0: not stopped.
 	StoppedUntil int64 `json:"stoppedUntil"`
 }
-
-// ErrOff: the server runs without the segment worker (409 segments_off).
-var ErrOff = errors.New("segments are off")
 
 // Service is the segment worker as the admin and TV API see it.
 type Service interface {

@@ -89,6 +89,7 @@ type Worker struct {
 	pending      map[int64]bool
 	running      bool
 	stoppedUntil time.Time // TheIntroDB's daily limit
+	windowUntil  time.Time // TheIntroDB's 10 s window (a 429 that is not the daily limit)
 	refusedKey   string    // the API key TheIntroDB refused
 	refusedAt    time.Time // zero: none refused
 	acc          stats     // of the wakes since the last event
@@ -248,17 +249,26 @@ func (w *Worker) round(ctx context.Context) (st stats, more bool) {
 		return st, false
 	}
 	r := &run{w: w, st: &st, key: w.apiKey(ctx)}
-	for _, id := range queued {
+	for i, id := range queued {
 		f, err := w.cat.PlayableFile(ctx, id)
-		if err != nil || f.Problem != "" {
+		if errors.Is(err, catalog.ErrNotFound) || err == nil && f.Problem != "" {
 			continue // gone, or nothing to play
+		}
+		if err != nil {
+			w.requeue(queued[i:])
+			if ctx.Err() == nil {
+				w.log.Warn("reading files for segments failed", "err", err)
+			}
+			return st, false
 		}
 		for _, src := range sources {
 			if ctx.Err() != nil {
+				w.requeue(queued[i:])
 				return st, false
 			}
 			ts, err := w.targets(ctx, src, f.ID, 1)
 			if err != nil {
+				w.requeue(queued[i:])
 				w.log.Warn("reading files for segments failed", "err", err)
 				return st, false
 			}
@@ -293,6 +303,18 @@ func (w *Worker) round(ctx context.Context) (st stats, more bool) {
 	return st, more
 }
 
+// requeue puts items back in the queue (a round that could not finish
+// them).
+func (w *Worker) requeue(ids []int64) {
+	w.mu.Lock()
+	for _, id := range ids {
+		if len(w.pending) < maxQueued {
+			w.pending[id] = true
+		}
+	}
+	w.mu.Unlock()
+}
+
 func keys(m map[int64]bool) []int64 {
 	out := make([]int64, 0, len(m))
 	for id := range m {
@@ -321,6 +343,10 @@ func (r *run) theIntroDBOn(ctx context.Context) bool {
 	now := w.now()
 	w.mu.Lock()
 	ended := false
+	if now.Before(w.windowUntil) {
+		w.mu.Unlock()
+		return false
+	}
 	if !w.stoppedUntil.IsZero() {
 		if now.Before(w.stoppedUntil) {
 			w.mu.Unlock()
@@ -349,6 +375,7 @@ func (r *run) lookup(ctx context.Context, source string, t target) bool {
 	info, err := probe.Parse([]byte(t.probeJSON))
 	if err != nil {
 		w.log.Warn("reading the probe of a file failed", "file", t.fileID, "err", err)
+		r.mark(ctx, t.fileID, source, resultError) // tried again after the error interval
 		return true
 	}
 	var segs []segments.Segment
@@ -428,7 +455,11 @@ func (r *run) introError(ctx context.Context, t target, err error) bool {
 		w.setSetting(ctx, segsettings.KeyStoppedUntil, strconv.FormatInt(lim.Until.Unix(), 10))
 		r.st.stopped = stoppedDailyLimit
 	case lim != nil:
-		// The 10 s window: the next wake goes on.
+		// The 10 s window: not asked again before it ends (the client
+		// only paces, and a queued item wakes the worker at once).
+		w.mu.Lock()
+		w.windowUntil = lim.Until
+		w.mu.Unlock()
 	case errors.Is(err, theintrodb.ErrUnauthorized):
 		w.log.Warn("TheIntroDB refused the API key")
 		w.mu.Lock()

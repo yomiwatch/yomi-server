@@ -24,7 +24,7 @@ type segmentSourceJSON struct {
 
 // segmentSources are the sources in their order: chapters and the added
 // segment providers.
-func (a *API) segmentSources(ctx context.Context, get subsettings.Getter) []segmentSourceJSON {
+func (a *API) segmentSources(get subsettings.Getter) []segmentSourceJSON {
 	all := a.providerEntries()
 	out := []segmentSourceJSON{}
 	for _, s := range segsettings.Sources(providers.Getter(get), all) {
@@ -38,7 +38,7 @@ func (a *API) segmentSources(ctx context.Context, get subsettings.Getter) []segm
 }
 
 func (a *API) getSegmentSources(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, a.segmentSources(r.Context(), a.subGetter(r.Context())))
+	writeJSON(w, http.StatusOK, a.segmentSources(a.subGetter(r.Context())))
 }
 
 // putSegmentSources changes the order and the switches of the sources.
@@ -102,7 +102,7 @@ func (a *API) putSegmentSources(w http.ResponseWriter, r *http.Request) {
 		a.internal(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, a.segmentSources(ctx, a.subGetter(ctx)))
+	writeJSON(w, http.StatusOK, a.segmentSources(a.subGetter(ctx)))
 }
 
 func (a *API) segmentStatus(w http.ResponseWriter, r *http.Request) {

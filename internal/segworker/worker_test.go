@@ -681,3 +681,61 @@ func TestWorkerRunWakesOnQueue(t *testing.T) {
 	cancel()
 	<-done
 }
+
+func TestWorkerWaitsOutRateWindow(t *testing.T) {
+	e := newEnv(t)
+	e.onlyTheIntroDB()
+	e.respond = func(url.Values) reply {
+		return reply{status: 429, body: `{"error":"slow down"}`, header: map[string]string{"X-RateLimit-Reset": "5"}}
+	}
+	item, f := e.movie("A", 1, probeNoChapters, 2)
+	e.wake()
+	if len(e.requests()) != 1 {
+		t.Fatalf("requests = %d", len(e.requests()))
+	}
+	if r, _ := e.lookup(f, segments.SourceTheIntroDB); r != "" {
+		t.Fatalf("lookup stored at the window limit: %q", r)
+	}
+	if st, _ := e.w.Status(e.ctx); st.StoppedUntil != 0 {
+		t.Fatalf("a window limit shows as a daily stop: %d", st.StoppedUntil)
+	}
+	e.respond = func(url.Values) reply { return reply{status: 200, body: introReply} }
+	// A TV opens the item inside the window: not asked yet.
+	e.w.Queue(item)
+	e.wake()
+	if len(e.requests()) != 1 {
+		t.Fatal("asked inside the rate window")
+	}
+	e.now = e.now.Add(10 * time.Second)
+	e.w.Queue(item)
+	e.wake()
+	if len(e.requests()) != 2 {
+		t.Fatalf("requests after the window = %d", len(e.requests()))
+	}
+	if r, _ := e.lookup(f, segments.SourceTheIntroDB); r != "found" {
+		t.Fatalf("lookup = %q", r)
+	}
+}
+
+func TestWorkerBadProbeIsError(t *testing.T) {
+	e := newEnv(t)
+	e.onlyChapters()
+	_, f := e.movie("Bad", 1, `{not json`, 1)
+	e.wake()
+	if r, _ := e.lookup(f, segments.SourceChapters); r != "error" {
+		t.Fatalf("lookup = %q", r)
+	}
+}
+
+func TestWorkerKeepsQueueOnError(t *testing.T) {
+	e := newEnv(t)
+	e.onlyTheIntroDB()
+	item, _ := e.movie("A", 1, probeNoChapters, 2)
+	e.w.Queue(item)
+	ctx, cancel := context.WithCancel(e.ctx)
+	cancel() // the work list cannot be read
+	e.w.round(ctx)
+	if st, _ := e.w.Status(e.ctx); st.Queued != 1 {
+		t.Fatalf("queued after a failed round = %d", st.Queued)
+	}
+}
