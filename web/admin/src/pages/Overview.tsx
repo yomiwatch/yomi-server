@@ -201,6 +201,7 @@ export default function Overview() {
   );
 
   const libraryName = (id: number | null) => libraryNamer(libraries())(id);
+  const libraryKind = (id: number | null) => libraries().find((l) => l.id === id)?.kind;
 
   // --- the pill ---
   const problems = (s: Status) => s.problems ?? [];
@@ -431,7 +432,7 @@ export default function Overview() {
               <ul class="card-list ov-recent-list">
                 <For each={list()}>
                   {(e) => {
-                    const r = () => eventText(e, { libraryName });
+                    const r = () => eventText(e, { libraryName, libraryKind });
                     return (
                       <li class="ov-recent-row">
                         <time class="ov-time" datetime={e.at}>

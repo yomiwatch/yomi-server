@@ -186,7 +186,7 @@ describe("Overview", () => {
     expect(within(recent).getByText("No match found for film_2019_final.mkv")).toBeTruthy();
     expect(within(recent).getAllByText("2 minutes ago")).toHaveLength(3);
     const link = within(recent).getByRole("link", { name: "Match manually" });
-    expect(link.getAttribute("href")).toBe("/admin/libraries?item=12#unmatched");
+    expect(link.getAttribute("href")).toBe("/admin/titles/12");
   });
 
   it("computes the relative times against the server's clock", async () => {

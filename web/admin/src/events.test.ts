@@ -9,7 +9,10 @@ function ev(kind: string, data: Record<string, unknown> | null, ids: Partial<Eve
   return { id: 1, at: "2026-11-23T10:00:00Z", kind, itemId: null, libraryId: null, deviceId: null, data, ...ids };
 }
 
-const ctx = { libraryName: (id: number | null) => (id === 2 ? "Series" : "a library") };
+const ctx = {
+  libraryName: (id: number | null) => (id === 2 ? "Series" : "a library"),
+  libraryKind: (id: number | null) => (id === 2 ? ("series" as const) : id === 1 ? ("movies" as const) : undefined),
+};
 
 describe("eventText", () => {
   it("items_added with a title, one and more", () => {
@@ -27,21 +30,24 @@ describe("eventText", () => {
   it("unrecognized by name and without a match, with Match manually", () => {
     const byName = eventText(ev("unrecognized", { path: "/media/films/x/film_2019_final.mkv", reason: "name" }, { itemId: 12, libraryId: 2 }), ctx);
     expect(byName.text).toBe("Couldn't make out the name of film_2019_final.mkv");
-    expect(byName.action).toEqual({ label: "Match manually", href: "/libraries?item=12#unmatched" });
+    expect(byName.action).toEqual({ label: "Match manually", href: "/titles/12" });
     const noMatch = eventText(ev("unrecognized", { path: "/media/films/film_2019_final.mkv", reason: "no_match" }, { itemId: 13 }), ctx);
     expect(noMatch.text).toBe("No match found for film_2019_final.mkv");
-    expect(noMatch.action?.href).toBe("/libraries?item=13#unmatched");
+    expect(noMatch.action?.href).toBe("/titles/13");
   });
 
   it("unrecognized without an item (gone) has no action", () => {
     expect(eventText(ev("unrecognized", { path: "/media/a.mkv", reason: "no_match" }), ctx)).toEqual({ text: "No match found for a.mkv" });
   });
 
-  it("unrecognized summary counts the titles and links to the list", () => {
+  it("unrecognized summary counts the titles and links to the unrecognized ones of its library", () => {
     expect(eventText(ev("unrecognized", { count: 8 }, { libraryId: 2 }), ctx)).toEqual({
       text: "8 new titles in Series weren't recognised",
-      action: { label: "Match manually", href: "/libraries#unmatched" },
+      action: { label: "Match manually", href: "/series?filter=unrecognized&library=2" },
     });
+    expect(eventText(ev("unrecognized", { count: 3 }, { libraryId: 1 }), ctx).action?.href).toBe("/movies?filter=unrecognized&library=1");
+    // A library that is gone: all unrecognized movies.
+    expect(eventText(ev("unrecognized", { count: 3 }, { libraryId: 9 }), ctx).action?.href).toBe("/movies?filter=unrecognized");
   });
 
   it("scan_failed with the translated code", () => {

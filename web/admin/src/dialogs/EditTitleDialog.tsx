@@ -30,7 +30,7 @@ import Select from "../components/Select";
 import Spinner from "../components/Spinner";
 import { createAction } from "../forms";
 import { errorText, t } from "../i18n";
-import { currentRatingSystem, ratingAges, ratingLabel } from "../ratings";
+import { currentRatingSystem, ratingAges, ratingLabel, useRatingSystem } from "../ratings";
 
 /** Typing pause before the search runs. */
 export const searchDebounceMs = 400;
@@ -86,6 +86,8 @@ function yearText(year: number | null): string {
 }
 
 export default function EditTitleDialog(props: EditTitleDialogProps) {
+  // The rating labels of the rating country (loaded once, shared).
+  useRatingSystem();
   const item = props.item;
   const hint: Partial<UnmatchedItem> = item;
   const suggested = hint.suggestedQuery !== undefined;

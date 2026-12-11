@@ -1,6 +1,6 @@
 // The "Recent" list: events are data (docs/api.md "Events"), turned into
 // translated sentences here, with an action where one helps.
-import type { Event, EventsResponse, Library, Time } from "./api/types";
+import type { Event, EventsResponse, Library, LibraryKind, Time } from "./api/types";
 import { hasKey, lang, t } from "./i18n";
 
 export interface EventText {
@@ -11,6 +11,8 @@ export interface EventText {
 export interface EventContext {
   /** Display name of a library; a generic name when unknown or gone (null). */
   libraryName(id: number | null): string;
+  /** Kind of a library; undefined when unknown or gone (null). */
+  libraryKind?(id: number | null): LibraryKind | undefined;
 }
 
 function str(v: unknown): string {
@@ -62,12 +64,16 @@ export function hardwareName(kind: string): string {
   return hasKey(`hardware.kind.${kind}`) ? t(`hardware.kind.${kind}`) : kind;
 }
 
-/** "Match manually" in the Libraries screen's unmatched list. */
-function matchAction(itemId: number | null): EventText["action"] {
-  return {
-    label: t("events.matchManually"),
-    href: itemId === null ? "/libraries#unmatched" : `/libraries?item=${itemId}#unmatched`,
-  };
+/**
+ * "Match manually": the title's page (with Edit title), or without one the
+ * unrecognised titles of the library in Movies or Series.
+ */
+function matchAction(itemId: number | null, libraryId: number | null, ctx: EventContext): EventText["action"] {
+  if (itemId !== null) return { label: t("events.matchManually"), href: `/titles/${itemId}` };
+  const kind = ctx.libraryKind?.(libraryId);
+  const page = kind === "series" ? "/series" : "/movies";
+  const library = kind !== undefined && libraryId !== null ? `&library=${libraryId}` : "";
+  return { label: t("events.matchManually"), href: `${page}?filter=unrecognized${library}` };
 }
 
 /** The translated sentence (and action) for an event. */
@@ -84,12 +90,12 @@ export function eventText(e: Event, ctx: EventContext): EventText {
       if (typeof d.path !== "string") {
         return {
           text: t("events.unrecognizedCount", { count: num(d.count), library: ctx.libraryName(e.libraryId) }),
-          action: matchAction(null),
+          action: matchAction(null, e.libraryId, ctx),
         };
       }
       const file = baseName(d.path);
       const text = d.reason === "name" ? t("events.unrecognizedName", { file }) : t("events.unrecognizedNoMatch", { file });
-      return e.itemId === null ? { text } : { text, action: matchAction(e.itemId) };
+      return e.itemId === null ? { text } : { text, action: matchAction(e.itemId, e.libraryId, ctx) };
     }
     case "scan_failed": {
       const library = ctx.libraryName(e.libraryId);

@@ -29,8 +29,6 @@ const answers: Record<string, unknown> = {
   "GET /settings": { serverName: "Home server", customUrl: "", addressMode: "connect", ratingCountry: "NL", onboardingDone: true },
   "GET /status": status,
   "GET /libraries": [],
-  "GET /unmatched": [],
-  "GET /items?unrated=true&offset=0&limit=50": { items: [], total: 0 },
   "GET /events?limit=20": [],
   "GET /rating-systems": [],
   "GET /households": [{ id: 1, name: "Home", profileCount: 0, deviceCount: 1 }],
@@ -90,7 +88,7 @@ const base = ["GET /session", "GET /settings", "GET /status"];
 
 const pages: [string, string, string[]][] = [
   ["Overview", "/", ["GET /events?limit=20", "GET /libraries"]],
-  ["Libraries", "/libraries", ["GET /items?unrated=true&offset=0&limit=50", "GET /libraries", "GET /rating-systems", "GET /unmatched"]],
+  ["Libraries", "/libraries", ["GET /libraries"]],
   ["Profiles", "/profiles", ["GET /households", "GET /profiles", "GET /rating-systems"]],
   ["Devices", "/devices", ["GET /devices", "GET /households", "GET /profiles"]],
   ["Settings: General", "/settings/general", ["GET /internet", "GET /rating-systems"]],

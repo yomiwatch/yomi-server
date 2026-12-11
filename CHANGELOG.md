@@ -11,6 +11,7 @@ under [Unreleased]; a release moves them under its version (`docs/releasing.md`)
 
 ### Changes & Improvements
 
+- **Unrecognized titles and titles without an age rating are only in Movies and Series.** Admin → Libraries no longer lists them; use the Not recognized and Without age rating filters in Movies and Series instead. Match manually in Overview's recent activity now opens the title itself, or the unrecognized titles of that library.
 - **Subtitle conversions stop when no one needs them.** Converting a subtitle for playback now stops within half a minute once the TV stopped playing and no one waits for it, instead of running on for up to 15 minutes and keeping other subtitles waiting.
 
 ### Bug Fixes
