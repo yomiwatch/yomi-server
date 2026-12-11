@@ -244,8 +244,8 @@ func (a *API) provider(id string) subprovider.Provider {
 // providerField validates and normalises a typed value of a provider field
 // (white space around a value without spaces is dropped). ok is false when
 // the field is unknown or the value invalid.
-func providerField(p subprovider.Provider, name, value string) (subprovider.Field, string, bool) {
-	for _, f := range p.Info().Fields {
+func providerField(fields []subprovider.Field, name, value string) (subprovider.Field, string, bool) {
+	for _, f := range fields {
 		if f.Name != name {
 			continue
 		}
@@ -343,7 +343,7 @@ func (a *API) putSubtitleProviders(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		for name, v := range fields {
-			f, v, ok := providerField(p, name, v)
+			f, v, ok := providerField(p.Info().Fields, name, v)
 			if !ok {
 				writeError(w, http.StatusBadRequest, apierr.CodeInvalidProviderField, "invalid value for "+id+" "+name)
 				return
@@ -419,7 +419,7 @@ func (a *API) testSubtitleProvider(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	for name, v := range b.Fields {
-		_, v, ok := providerField(p, name, v)
+		_, v, ok := providerField(p.Info().Fields, name, v)
 		if !ok {
 			writeError(w, http.StatusBadRequest, apierr.CodeInvalidProviderField, "invalid value for "+name)
 			return

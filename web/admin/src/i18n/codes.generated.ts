@@ -133,6 +133,9 @@ export const apiCodes: string[] = [
   "unknown_provider",
   "provider_unavailable",
   "invalid_provider_field",
+  "provider_not_added",
+  "provider_not_removable",
+  "provider_not_testable",
   "subtitles_off",
   "subtitles_failed",
 ];
