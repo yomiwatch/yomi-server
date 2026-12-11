@@ -113,7 +113,7 @@ Base path `/api/v1`. **Auth:** `–` none · `device` device token, user cookie 
 | `GET /screensaver` | session | `{items}`: up to 20 movies and series with a backdrop for the screensaver, a new random mix per call (mostly titles the profile has not started, new ones more often, now and then a started one). Each item also has `genres`: the names of its TMDB genres in the metadata language, left out when it has none |
 | `GET /favorites`, `PUT`/`DELETE /favorites/{id}` | session | favourites (movies and series only) |
 | `PUT /items/{id}/track-choice` `{audioLanguage, subtitleLanguage}`, `DELETE /items/{id}/track-choice` | session | `204`: stores or removes the profile's track choice for the item's title ([Items](#items)) |
-| `PUT /progress/{itemId}` `{positionS, durationS, sessionId?}` | session | saves progress; counts as watched from 90 %. With `sessionId` it also works as a keepalive |
+| `PUT /progress/{itemId}` `{positionS, durationS, sessionId?}` | session | saves progress; counts as watched from 90 %, or from the start of a certain credits segment of the played file ([Items](#items)). With `sessionId` it also works as a keepalive |
 | `PUT /watched/{itemId}` `{watched: true|false}` | session | marks a movie, episode, season or series (every playable episode the profile may see, specials included) watched or not for this profile; answers 204. `true` keeps a known duration, puts the position at its end and sets watched, so the item leaves continue watching and next-episode skips it; `false` deletes the progress (not started). A hidden or unknown item is 404 `item_not_found`; a missing `watched` is 400 `invalid_json` |
 | `POST /play` `{itemId, startSeconds, audioIndex?, subtitleIndex?, bandwidthKbps?}` | session | `{sessionId, playlistUrl, startSeconds, actualStartSeconds, durationS, decision, subtitles}` ([Playback](#playback)) |
 | `POST /play/{session}/failed` `{stage?: "video"\|"audio"}` | session | `204`, or `409 no_heavier_step` |
@@ -179,6 +179,10 @@ matched before this feature get theirs once, in the background after the upgrade
   series). An unrecognised one there gets no episode number, in season N under a `Season N` folder,
   else season 0.
 - `GET /items/{id}` also returns:
+  - `segments` `[{kind, startS, endS, auto}]` for a movie or episode with a playable file (absent
+    when there are none): `kind` is `intro`, `recap`, `credits` or `preview`; `endS` is `null` for
+    the end of the file; `auto` is true for a recap or credits that is certain, which the client may
+    skip without asking. They come from the enabled segment sources of the played file.
   - `video` `{width, height, hdr?}`, where `hdr` is `hdr10`, `hlg`, `dv` or `dv-hdr10`. For a series,
     this describes the file of the next episode.
   - `rating` (the effective age rating) and `ratingLabel` (that rating's label in the server's

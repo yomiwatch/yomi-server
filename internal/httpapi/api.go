@@ -34,6 +34,7 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/play"
 	"github.com/yomiwatch/yomi-server/internal/providers"
 	"github.com/yomiwatch/yomi-server/internal/scan"
+	"github.com/yomiwatch/yomi-server/internal/segments"
 	"github.com/yomiwatch/yomi-server/internal/segsettings"
 	"github.com/yomiwatch/yomi-server/internal/subprovider"
 	"github.com/yomiwatch/yomi-server/internal/subs"
@@ -436,6 +437,9 @@ func New(cfg Config) *API {
 	a.ratingRefetch = newRatingRefetch(a)
 	a.metadataRefetch = newMetadataRefetch(a)
 	a.catalog.MetadataLanguage = a.metadataLanguage
+	a.catalog.SetSegmentSources(func(ctx context.Context) []segments.Source {
+		return segsettings.Sources(providers.Getter(a.subGetter(ctx)), a.providerEntries())
+	})
 	return a
 }
 
