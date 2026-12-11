@@ -406,7 +406,7 @@ describe("first start: address", () => {
     expect(field.readOnly).toBe(true);
     expect((screen.getByRole("radio", { name: /Own address/ }) as HTMLInputElement).checked).toBe(true);
     expect((screen.getByRole("radio", { name: /Set up later/ }) as HTMLInputElement).disabled).toBe(true);
-    expect(screen.getByText("Set in the Docker/Unraid container settings (YOMI_CUSTOM_URL).")).toBeTruthy();
+    expect(screen.getByText("Set with YOMI_CUSTOM_URL in the container settings, or in /etc/yomi/yomi.env for the Linux binary.")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Done, go to the overview" }));
     await at("/admin");
     expect(called("PUT", "/settings").map((c) => c.body)).toEqual([{ onboardingDone: true }]);

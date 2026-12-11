@@ -16,6 +16,8 @@ under [Unreleased]; a release moves them under its version (`docs/releasing.md`)
 ### Bug Fixes
 
 - **Fixed switching a VPS to an own address.** On a VPS, choosing Own address in Admin → Settings → Network failed with "Something went wrong on the server"; it now saves.
+- **Fixed the address shown with an own address.** Admin → Overview and Admin → Settings → Network showed the yomi.direct address and "Waiting for the certificate" while TVs use your own address; they now show your address and no certificate.
+- **Fixed advice for VPS hosting.** The Linux install script now says on a VPS to use the setup link instead of opening the admin screen over http, which is refused there; the first-start screen no longer says to use the admin pages on your home network only; and the hint for an address set with YOMI_CUSTOM_URL also names the Linux binary's settings file.
 
 ## [0.8.0] - 2026-12-11
 

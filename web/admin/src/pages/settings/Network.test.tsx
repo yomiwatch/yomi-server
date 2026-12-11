@@ -209,7 +209,7 @@ describe("Network custom URL in effect", () => {
     const field = screen.getByLabelText("HTTPS address") as HTMLInputElement;
     expect(field.value).toBe("https://env.example.org");
     expect(field.readOnly).toBe(true);
-    expect(screen.getByText("Set in the Docker/Unraid container settings (YOMI_CUSTOM_URL).")).toBeTruthy();
+    expect(screen.getByText("Set with YOMI_CUSTOM_URL in the container settings, or in /etc/yomi/yomi.env for the Linux binary.")).toBeTruthy();
     expect((screen.getByRole("radio", { name: /Automatic via Yomi Connect/ }) as HTMLInputElement).disabled).toBe(true);
     expect((screen.getByRole("radio", { name: /Not set up/ }) as HTMLInputElement).disabled).toBe(true);
     expect(await screen.findByText("Not used (own address)")).toBeTruthy();
@@ -254,6 +254,23 @@ describe("Network custom URL in effect", () => {
     expect(screen.queryByText("Not registered")).toBeNull();
     expect(screen.queryByText("Registering with Yomi Connect failed.")).toBeNull();
     expect(screen.getByText("https://tv.example.com", { selector: "code" })).toBeTruthy();
+  });
+
+  it("shows the own address and no certificate while Yomi Connect only handles pairing", async () => {
+    srv.settings = {
+      ...baseSettings,
+      addressMode: "custom",
+      customUrl: "https://tv.example.com",
+      customUrlEffective: "https://tv.example.com",
+      customUrlSource: "setting",
+    };
+    srv.routes["GET /status"] = () => [200, { ...status, connect: { ...status.connect!, certificateExpiresAt: null } }];
+    start();
+    await loaded();
+    expect(await screen.findByText("https://tv.example.com", { selector: "code" })).toBeTruthy();
+    expect(screen.getByText("Connected")).toBeTruthy();
+    expect(screen.queryByText("abc.yomi.direct")).toBeNull();
+    expect(screen.queryByText("Waiting for the certificate")).toBeNull();
   });
 });
 

@@ -250,7 +250,9 @@ export default function Network() {
                 const address = () => {
                   const x = c();
                   if (notSetUp(x)) return "";
-                  if (unused()) return settings()?.customUrlEffective ?? "";
+                  // With an own address TVs get that address; Yomi Connect
+                  // only handles pairing then and requests no certificate.
+                  if (ownAddressInEffect()) return settings()?.customUrlEffective ?? "";
                   return x ? x.hostname || x.address : "";
                 };
                 return (
@@ -269,14 +271,16 @@ export default function Network() {
                     <Show when={!unused() && !notSetUp(c()) && c()}>
                       {(x) => (
                         <>
-                          <dt>{t("settings.certificate")}</dt>
-                          <dd>
-                            {x().certificateExpiresAt
-                              ? t("settings.certificateUntil", { date: longDate(x().certificateExpiresAt!) })
-                              : x().state === "starting"
-                                ? t("settings.certificateRequesting")
-                                : t("settings.certificateWaiting")}
-                          </dd>
+                          <Show when={!ownAddressInEffect()}>
+                            <dt>{t("settings.certificate")}</dt>
+                            <dd>
+                              {x().certificateExpiresAt
+                                ? t("settings.certificateUntil", { date: longDate(x().certificateExpiresAt!) })
+                                : x().state === "starting"
+                                  ? t("settings.certificateRequesting")
+                                  : t("settings.certificateWaiting")}
+                            </dd>
+                          </Show>
                           <Show when={x().lastError}>
                             <dt>{t("settings.lastError")}</dt>
                             <dd class="settings-error">

@@ -200,6 +200,26 @@ main() {
 		die "Yomi did not start. See why with: journalctl -u yomi-server -n 50"
 	fi
 
+	# On a VPS (Yomi logs its hosting mode at startup) plain http from
+	# outside is refused: the first administrator comes from the setup link.
+	if journalctl -u yomi-server -n 200 -o cat 2>/dev/null |
+		grep '"msg":"hosting"' | tail -n 1 | grep -q '"mode":"vps"'; then
+		cat <<EOF
+
+Yomi $version is running on this VPS.
+
+  Setup link:    in a minute or two: journalctl -u yomi-server | grep "setup link"
+  Settings:      $ENV_FILE (then: sudo systemctl restart yomi-server)
+  Media folder:  $media_dir
+  Logs:          journalctl -u yomi-server -f
+  Update:        sudo yomi-server update
+
+Do not open http://<ip>:8098 from outside: it is refused.
+Next: https://yomi.watch/docs/vps
+EOF
+		return
+	fi
+
 	ip=$(hostname -I 2>/dev/null | awk '{print $1}')
 	cat <<EOF
 

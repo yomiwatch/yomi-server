@@ -176,9 +176,9 @@ export default function Overview() {
       // first loadRecent.
       if (lastSignature !== undefined && (s.scans?.length ?? 0) > 0) void loadLibraries();
       lastSignature = sig;
-      // Without (a registered) Yomi Connect the pairing card shows the host
-      // of the custom URL in effect, if any, or that no address is set up.
-      if (!s.connect?.registered && !settingsAsked) {
+      // The pairing card shows the host of the custom URL in effect, if
+      // any (with or without Yomi Connect), or that no address is set up.
+      if (!settingsAsked) {
         settingsAsked = true;
         loadSettings().then(
           (st) => {
@@ -272,6 +272,9 @@ export default function Overview() {
     if (c.lastError) {
       lines.push(connectErrorText("overview", c));
     }
+    // With an own address TVs get that address; Yomi Connect only handles
+    // pairing then and requests no certificate.
+    if (customHost() !== "") return [...lines, customHost()];
     if (c.hostname || c.address) lines.push(c.hostname || c.address);
     const until = c.certificateExpiresAt ? longDate(c.certificateExpiresAt) : "";
     if (until) lines.push(t("overview.certificateUntil", { date: until }));

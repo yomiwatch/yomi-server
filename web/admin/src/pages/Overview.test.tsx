@@ -171,6 +171,19 @@ describe("Overview", () => {
     expect(within(connect).queryByText("Connection problem")).toBeNull();
   });
 
+  it("shows the own address and no certificate while Yomi Connect only handles pairing", async () => {
+    status = { ...idle, connect: { ...idle.connect!, certificateExpiresAt: null } };
+    routes["GET /settings"] = () => [
+      200,
+      { serverName: "Home server", customUrl: "https://yomi.example.org/", customUrlEffective: "https://yomi.example.org/", customUrlSource: "setting", onboardingDone: true },
+    ];
+    start();
+    const connect = await screen.findByRole("region", { name: "Pairing service" });
+    expect(await within(connect).findByText("yomi.example.org")).toBeTruthy();
+    expect(within(connect).queryByText("abc.yomi.direct")).toBeNull();
+    expect(within(connect).queryByText(/certificate/i)).toBeNull();
+  });
+
   it("shows Not used without Yomi Connect and without a custom URL", async () => {
     status = { ...idle, connect: null };
     start();
