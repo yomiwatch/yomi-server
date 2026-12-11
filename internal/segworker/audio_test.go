@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yomiwatch/yomi-server/internal/audioseg"
 	"github.com/yomiwatch/yomi-server/internal/fingerprint"
 	"github.com/yomiwatch/yomi-server/internal/probe"
 	"github.com/yomiwatch/yomi-server/internal/segments"
@@ -29,10 +30,12 @@ var (
 // fakePrints makes the fingerprints of the files: noise per file with the
 // same intro block pasted at audioIntro. It records the calls in order.
 type fakePrints struct {
-	mu    sync.Mutex
-	calls []int64
-	fail  map[int64]bool
-	block []uint32
+	mu     sync.Mutex
+	calls  []int64
+	fail   map[int64]bool
+	silent map[int64]bool // no audio track: nil, nil
+	onCall func(n int)    // after the nth call (from 1), when set
+	block  []uint32
 }
 
 func newFakePrints() *fakePrints {
@@ -41,13 +44,19 @@ func newFakePrints() *fakePrints {
 	for i := range block {
 		block[i] = r.Uint32()
 	}
-	return &fakePrints{fail: map[int64]bool{}, block: block}
+	return &fakePrints{fail: map[int64]bool{}, silent: map[int64]bool{}, block: block}
 }
 
 func (f *fakePrints) Print(_ context.Context, fileID int64, _ string, _ probe.Info) ([]uint32, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, fileID)
+	if f.onCall != nil {
+		f.onCall(len(f.calls))
+	}
+	if f.silent[fileID] {
+		return nil, nil
+	}
 	if f.fail[fileID] {
 		return nil, errors.New("ffmpeg failed")
 	}
@@ -287,5 +296,122 @@ func TestAudioPreviousSeasonsLastEpisode(t *testing.T) {
 	}
 	if n := len(slices.DeleteFunc(slices.Clone(got), func(id int64) bool { return id != a.s1[2] })); n != 2 {
 		t.Fatalf("last episode of season 1 fingerprinted %d times: %v", n, got)
+	}
+}
+
+// watchNow stores progress updated now: someone is watching.
+func (a *audioEnv) watchNow() {
+	a.t.Helper()
+	r := a.exec(`INSERT INTO profiles(name) VALUES('P')`)
+	profile, _ := r.LastInsertId()
+	a.exec(`INSERT INTO progress(profile_id, item_id, position_s, updated_at) VALUES(?, ?, 100, ?)`,
+		profile, a.s1Items[0], a.now.Unix())
+}
+
+func TestAudioNoTrackOthersStored(t *testing.T) {
+	a := newAudioEnv(t)
+	a.prints.silent[a.s1[1]] = true
+	// A fourth episode, so the others keep two partners.
+	_, f := a.episode(a.season1, 1, 4, probeAudio, 10)
+	a.wake()
+	if r, _ := a.lookup(a.s1[1], segments.SourceAudio); r != "not_found" {
+		t.Fatalf("file without audio: lookup %q", r)
+	}
+	for _, id := range []int64{a.s1[0], a.s1[2], f} {
+		if r, _ := a.lookup(id, segments.SourceAudio); r != "found" {
+			t.Fatalf("file %d: lookup %q", id, r)
+		}
+	}
+}
+
+func TestAudioStopsWhenWatchingStarts(t *testing.T) {
+	a := newAudioEnv(t)
+	a.prints.onCall = func(n int) {
+		if n == 2 {
+			a.watchNow()
+		}
+	}
+	a.wake()
+	if c := a.prints.called(); len(c) != 2 || slices.Contains(c, a.s1[2]) {
+		t.Fatalf("fingerprinted %v, want the first two only", c)
+	}
+	for _, f := range a.s1 {
+		if r, _ := a.lookup(f, segments.SourceAudio); r != "" {
+			t.Fatalf("file %d: lookup %q while watching", f, r)
+		}
+	}
+	a.prints.onCall = nil
+	a.now = a.now.Add(2 * time.Minute)
+	a.wake()
+	for _, f := range a.s1 {
+		if r, _ := a.lookup(f, segments.SourceAudio); r != "found" {
+			t.Fatalf("file %d: lookup %q after watching", f, r)
+		}
+	}
+}
+
+func TestAudioBeforeUsesItsAudioSegments(t *testing.T) {
+	a := newAudioEnv(t)
+	a.wake() // season 1 analysed; season 2 has one file
+	var got *audioseg.Episode
+	orig := analyse
+	analyse = func(season []audioseg.Episode, before *audioseg.Episode) map[int64][]segments.Segment {
+		if before != nil {
+			b := *before
+			got = &b
+		}
+		return orig(season, before)
+	}
+	t.Cleanup(func() { analyse = orig })
+	var season2 int64
+	if err := a.db.QueryRow(`SELECT id FROM items WHERE kind = 'season' AND season = 2`).Scan(&season2); err != nil {
+		t.Fatal(err)
+	}
+	a.episode(season2, 2, 2, probeAudio, 10)
+	a.wake()
+	if got == nil || got.FileID != a.s1[2] {
+		t.Fatalf("before = %+v", got)
+	}
+	if got.Intro == nil || math.Abs(got.Intro.StartS-audioIntro) > 1 {
+		t.Fatalf("before's intro = %+v", got.Intro)
+	}
+	found := false
+	for _, sp := range got.Skip {
+		found = found || math.Abs(sp.StartS-audioIntro) <= 1
+	}
+	if !found {
+		t.Fatalf("before's skip = %+v", got.Skip)
+	}
+}
+
+// A season whose episodes have a certain intro and certain credits (but no
+// recap) waits behind a season lacking them, though it was added later.
+func TestAudioSeasonsWithGapsFirst(t *testing.T) {
+	a := newAudioEnv(t)
+	_, season := a.series("Newer", 8, 1)
+	for n := 1; n <= 2; n++ {
+		_, f := a.episode(season, 1, n, probeAudio, 50)
+		a.exec(`INSERT INTO segments(file_id, source, kind, start_s, end_s, certain) VALUES(?, 'chapters', 'intro', 0, 60, 1),
+			(?, 'chapters', 'credits', 1400, NULL, 1)`, f, f)
+		a.exec(`INSERT INTO segment_lookups(file_id, source, checked_at, result) VALUES(?, 'chapters', ?, 'found')`, f, a.now.Unix())
+	}
+	a.wake()
+	if got := a.prints.called(); len(got) != 5 || !slices.Equal(got[:3], a.s1) {
+		t.Fatalf("fingerprinted %v, want %v first", got, a.s1)
+	}
+}
+
+func TestAudioBadProbeNotMarkedWhileWatching(t *testing.T) {
+	a := newAudioEnv(t)
+	a.exec(`UPDATE files SET probe_json = '{' WHERE id = ?`, a.s1[0])
+	a.watchNow()
+	a.wake()
+	if r, _ := a.lookup(a.s1[0], segments.SourceAudio); r != "" {
+		t.Fatalf("lookup %q while watching", r)
+	}
+	a.now = a.now.Add(2 * time.Minute)
+	a.wake()
+	if r, _ := a.lookup(a.s1[0], segments.SourceAudio); r != "error" {
+		t.Fatalf("lookup %q after watching", r)
 	}
 }

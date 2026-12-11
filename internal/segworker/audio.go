@@ -16,7 +16,9 @@ import (
 // at a time, after the per-file sources of a wake.
 const (
 	// audioBudget is how long one wake may spend on audio; the next wake
-	// goes on.
+	// goes on. It is checked between seasons: a season once started is
+	// finished (unless someone starts watching), so one large season can
+	// run past it.
 	audioBudget = 5 * time.Minute
 	// watchingFor: progress stored this recently means someone is watching,
 	// and the audio work waits.
@@ -92,24 +94,36 @@ func (r *run) audio(ctx context.Context, queued []int64, sources []string) (more
 	return true
 }
 
+// audioDue is true for a file (in audioFrom) due for audio analysis: no
+// audio lookup, or an error older than @error.
+const audioDue = `(l.file_id IS NULL OR l.result = 'error' AND l.checked_at <= @error)`
+
 // nextSeason gives the next season due for audio analysis: one of its
 // files has no audio lookup, or an error older than retryError. In order:
 // seasons of queued items, seasons with an episode lacking a certain
-// intro, recap or credits from an enabled source, then newest added first.
+// intro or certain credits from an enabled source, then newest added
+// first (within a series the earlier season first, so a season's first
+// episode can use the stored audio of the season before).
 func (w *Worker) nextSeason(ctx context.Context, queued []int64, sources []string) (k seasonKey, isQueued, ok bool, err error) {
+	errBefore := sql.Named("error", w.now().Add(-retryError).Unix())
+	// Cheap first: most wakes nothing is due.
+	var due bool
+	if err := w.rd.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 `+audioFrom+` AND `+audioDue+`)`, errBefore).Scan(&due); err != nil || !due {
+		return k, false, false, err
+	}
 	q, _ := json.Marshal(queued)
 	src, _ := json.Marshal(sources)
 	err = w.rd.QueryRowContext(ctx, `SELECT s.id, i.season,
 			MAX(i.id IN (SELECT value FROM json_each(@queued))) AS queued,
 			MAX((SELECT COUNT(DISTINCT sg.kind) FROM segments sg WHERE sg.file_id = pf.id AND sg.certain
-				AND sg.kind IN ('intro', 'recap', 'credits') AND sg.source IN (SELECT value FROM json_each(@sources))) < 3) AS lacking,
+				AND sg.kind IN ('intro', 'credits') AND sg.source IN (SELECT value FROM json_each(@sources))) < 2) AS lacking,
 			MAX(i.added_at) AS newest
 		`+audioFrom+`
 		GROUP BY s.id, i.season
-		HAVING MAX(l.file_id IS NULL OR l.result = 'error' AND l.checked_at <= @error)
-		ORDER BY queued DESC, lacking DESC, newest DESC, s.id DESC, i.season DESC
-		LIMIT 1`, sql.Named("queued", string(q)), sql.Named("sources", string(src)),
-		sql.Named("error", w.now().Add(-retryError).Unix())).Scan(&k.series, &k.season, &isQueued, new(bool), new(int64))
+		HAVING MAX`+audioDue+`
+		ORDER BY queued DESC, lacking DESC, newest DESC, s.id DESC, i.season
+		LIMIT 1`, sql.Named("queued", string(q)), sql.Named("sources", string(src)), errBefore).
+		Scan(&k.series, &k.season, &isQueued, new(bool), new(int64))
 	if err == sql.ErrNoRows {
 		return k, false, false, nil
 	}
@@ -167,8 +181,12 @@ func (r *run) season(ctx context.Context, k seasonKey, sources []string) bool {
 		}
 		return true
 	}
-	var others []segments.Source
+	// The episodes of this season get Intro and Skip from the other
+	// sources (their audio rows are what this pass replaces); the episode
+	// before from all of them, its own audio included.
+	var others, all []segments.Source
 	for _, id := range sources {
+		all = append(all, segments.Source{ID: id, Enabled: true})
 		if id != segments.SourceAudio {
 			others = append(others, segments.Source{ID: id, Enabled: true})
 		}
@@ -191,7 +209,7 @@ func (r *run) season(ctx context.Context, k seasonKey, sources []string) bool {
 		w.log.Warn("reading files for audio analysis failed", "err", err)
 	}
 	if prev != nil {
-		ep, ok, stop := r.episode(ctx, *prev, others, false)
+		ep, ok, stop := r.episode(ctx, *prev, all, false)
 		if stop {
 			return false
 		}
@@ -199,7 +217,7 @@ func (r *run) season(ctx context.Context, k seasonKey, sources []string) bool {
 			before = &ep
 		}
 	}
-	found := audioseg.Analyse(eps, before)
+	found := analyse(eps, before)
 	for i, f := range files {
 		if failed[f.fileID] {
 			continue
@@ -217,13 +235,19 @@ func (r *run) season(ctx context.Context, k seasonKey, sources []string) bool {
 	return true
 }
 
-// episode fingerprints f and reads its stored segments of the other
-// sources. ok false: the file failed (marked error when mark is set; the
+// analyse is audioseg.Analyse; tests look at what it gets.
+var analyse = audioseg.Analyse
+
+// episode fingerprints f and reads its stored segments of the sources
+// given (merged). ok false: the file failed (marked error when mark is set; the
 // last episode of the previous season is not). stop: someone watches or
 // ctx ended; nothing is marked.
 func (r *run) episode(ctx context.Context, f audioFile, others []segments.Source, mark bool) (ep audioseg.Episode, ok, stop bool) {
 	w := r.w
 	ep.FileID = f.fileID
+	if w.watching(ctx) || ctx.Err() != nil {
+		return ep, false, true
+	}
 	info, err := probe.Parse([]byte(f.probeJSON))
 	if err != nil {
 		w.log.Warn("reading the probe of a file failed", "file", f.fileID, "err", err)
@@ -233,9 +257,6 @@ func (r *run) episode(ctx context.Context, f audioFile, others []segments.Source
 		return ep, false, false
 	}
 	ep.DurationS = info.DurationS
-	if w.watching(ctx) || ctx.Err() != nil {
-		return ep, false, true
-	}
 	ep.Print, err = w.cfg.Print(ctx, f.fileID, f.path, info)
 	if err != nil {
 		if ctx.Err() != nil {
