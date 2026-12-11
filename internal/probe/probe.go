@@ -207,9 +207,23 @@ var timeout = 30 * time.Second
 
 // Run runs ffprobe (30 s timeout) and returns the parsed info plus the raw JSON.
 func Run(ctx context.Context, ffprobe, path string) (Info, []byte, error) {
+	return runInfo(ctx, ffprobe, path, "-show_format", "-show_streams", "-show_chapters")
+}
+
+// RunChapters reads only the chapters of a file (for files probed before chapters were stored).
+func RunChapters(ctx context.Context, ffprobe, path string) ([]Chapter, error) {
+	info, _, err := runInfo(ctx, ffprobe, path, "-show_chapters")
+	if err != nil {
+		return nil, err
+	}
+	return info.Chapters, nil
+}
+
+func runInfo(ctx context.Context, ffprobe, path string, flags ...string) (Info, []byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, ffprobe, "-v", "error", "-print_format", "json", "-show_format", "-show_streams", "-show_chapters", path)
+	args := append([]string{"-v", "error", "-print_format", "json"}, flags...)
+	cmd := exec.CommandContext(ctx, ffprobe, append(args, path)...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	cmd.WaitDelay = time.Second
@@ -224,25 +238,4 @@ func Run(ctx context.Context, ffprobe, path string) (Info, []byte, error) {
 		return Info{}, nil, err
 	}
 	return info, stdout.Bytes(), nil
-}
-
-// RunChapters reads only the chapters of a file (for files probed before chapters were stored).
-func RunChapters(ctx context.Context, ffprobe, path string) ([]Chapter, error) {
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, ffprobe, "-v", "error", "-print_format", "json", "-show_chapters", path)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	cmd.WaitDelay = time.Second
-	if err := cmd.Run(); err != nil {
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return nil, fmt.Errorf("ffprobe: timed out after %s: %w", timeout, ctx.Err())
-		}
-		return nil, fmt.Errorf("ffprobe failed: %w: %s", err, strings.TrimSpace(stderr.String()))
-	}
-	info, err := Parse(stdout.Bytes())
-	if err != nil {
-		return nil, err
-	}
-	return info.Chapters, nil
 }

@@ -197,3 +197,19 @@ func TestHasChapterInfo(t *testing.T) {
 		}
 	}
 }
+
+func TestRunChapters(t *testing.T) {
+	script := filepath.Join(t.TempDir(), "ffprobe.sh")
+	body := "#!/bin/sh\necho '{\"chapters\":[{\"start_time\":\"1.5\",\"end_time\":\"9\",\"tags\":{\"title\":\"Credits\"}}]}'\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got, err := RunChapters(context.Background(), script, "x.mkv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Chapter{{StartS: 1.5, EndS: 9, Title: "Credits"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+}
