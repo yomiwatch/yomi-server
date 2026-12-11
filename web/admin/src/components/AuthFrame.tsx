@@ -23,7 +23,7 @@ export interface AuthFrameProps {
   note?: string;
   /** Wider card (the first-start form). */
   wide?: boolean;
-  /** Widest card (the first-start library and address steps). */
+  /** Widest card (the first-start address step). */
   xwide?: boolean;
   /** Below the card, above the note (e.g. "Later" and "Next"). */
   footer?: JSX.Element;

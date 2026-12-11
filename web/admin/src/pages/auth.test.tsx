@@ -104,11 +104,10 @@ describe("startup", () => {
 describe("autocomplete", () => {
   const ac = (label: string) => screen.getByLabelText(label).getAttribute("autocomplete");
 
-  it("is off in the first start form, except for the account (for password managers)", async () => {
+  it("names the account fields in the first start form (for password managers)", async () => {
     routes = { "GET /session": freshServer };
     start("/admin/setup");
     await screen.findByRole("heading", { name: "Welcome to Yomi" });
-    expect(ac("Server name")).toBe("off");
     expect(ac("Username")).toBe("username");
     expect(ac("Password")).toBe("new-password");
     expect(ac("Repeat password")).toBe("new-password");
@@ -124,117 +123,16 @@ describe("first start", () => {
     const user = start("/admin/");
     expect(await screen.findByRole("heading", { name: "Welcome to Yomi" })).toBeTruthy();
     await at("/admin/setup");
-    const name = screen.getByLabelText("Server name") as HTMLInputElement;
-    expect(name.value).toBe("Yomi");
+    expect(screen.queryByLabelText("Server name")).toBeNull();
+    expect(screen.queryByLabelText("Admin screen language")).toBeNull();
     await user.type(screen.getByLabelText("Username"), "jesse");
     await user.type(screen.getByLabelText("Password"), "secret1234");
     await user.type(screen.getByLabelText("Repeat password"), "secret1234");
     await user.click(screen.getByRole("button", { name: "Create account and continue" }));
-    await at("/admin/setup/library");
-    // Without rating systems (GET /rating-systems failed) the server
-    // derives the rating country from the language.
-    expect(called("POST", "/setup")[0].body).toEqual({
-      serverName: "Yomi",
-      username: "jesse",
-      password: "secret1234",
-      language: "en",
-      metadataLanguage: "en-US",
-    });
-  });
-
-  describe("language and region", () => {
-    const ratingSystems = ["NL", "US", "GB", "DE", "FR", "BE"].map((country) => ({ country, name: `${country} system`, levels: [] }));
-    const browser = (languages: string[]) => vi.spyOn(navigator, "languages", "get").mockReturnValue(languages);
-    afterEach(() => vi.restoreAllMocks());
-
-    async function fill(user: ReturnType<typeof userEvent.setup>) {
-      await user.type(screen.getByLabelText(/Username|Gebruikersnaam/), "jesse");
-      await user.type(screen.getByLabelText(/^(Password|Wachtwoord)$/), "secret1234");
-      await user.type(screen.getByLabelText(/Repeat password|Herhaal wachtwoord/), "secret1234");
-    }
-
-    it("is prefilled from the browser and sent along", async () => {
-      browser(["de-AT", "de", "en"]);
-      routes = {
-        "GET /session": freshServer,
-        "GET /rating-systems": () => [200, ratingSystems],
-        "POST /setup": () => [201, { user: sessionUser }],
-      };
-      const user = start("/admin/setup");
-      const region = await screen.findByRole("group", { name: "Language and region" });
-      expect((within(region).getByLabelText("Admin screen language") as HTMLSelectElement).value).toBe("en");
-      expect((within(region).getByLabelText("Language of titles and descriptions") as HTMLSelectElement).value).toBe("de-DE");
-      const rating = (await within(region).findByLabelText("Age ratings")) as HTMLSelectElement;
-      await waitFor(() => expect(rating.value).toBe("DE"));
-      expect(within(rating).getByRole("option", { name: "Germany (DE system)" })).toBeTruthy();
-      await fill(user);
-      await user.click(screen.getByRole("button", { name: "Create account and continue" }));
-      await at("/admin/setup/library");
-      expect(called("POST", "/setup")[0].body).toEqual({
-        serverName: "Yomi",
-        username: "jesse",
-        password: "secret1234",
-        language: "en",
-        metadataLanguage: "de-DE",
-        ratingCountry: "DE",
-      });
-    });
-
-    it("sends what was changed", async () => {
-      browser(["nl-BE"]);
-      routes = {
-        "GET /session": freshServer,
-        "GET /rating-systems": () => [200, ratingSystems],
-        "POST /setup": () => [201, { user: sessionUser }],
-      };
-      const user = start("/admin/setup");
-      const region = await screen.findByRole("group", { name: "Language and region" });
-      const rating = (await within(region).findByLabelText("Age ratings")) as HTMLSelectElement;
-      await waitFor(() => expect(rating.value).toBe("BE"));
-      expect((within(region).getByLabelText("Language of titles and descriptions") as HTMLSelectElement).value).toBe("nl-BE");
-      await user.selectOptions(within(region).getByLabelText("Language of titles and descriptions"), "fr-FR");
-      await user.selectOptions(rating, "FR");
-      await fill(user);
-      await user.click(screen.getByRole("button", { name: "Create account and continue" }));
-      await at("/admin/setup/library");
-      expect(called("POST", "/setup")[0].body).toMatchObject({ language: "en", metadataLanguage: "fr-FR", ratingCountry: "FR" });
-    });
-
-    it("switches the admin screen's language live", async () => {
-      browser(["en-US"]);
-      routes = {
-        "GET /session": freshServer,
-        "GET /rating-systems": () => [200, ratingSystems],
-        "POST /setup": () => [201, { user: sessionUser }],
-      };
-      const user = start("/admin/setup");
-      const region = await screen.findByRole("group", { name: "Language and region" });
-      await user.selectOptions(within(region).getByLabelText("Admin screen language"), "nl");
-      expect(await screen.findByRole("heading", { name: "Welkom bij Yomi" })).toBeTruthy();
-      expect(screen.getByRole("group", { name: "Taal en regio" })).toBeTruthy();
-      expect(localStorage.getItem("yomi.lang")).toBe("nl");
-      // The browser's own suggestions stay.
-      expect((screen.getByLabelText("Taal van titels en beschrijvingen") as HTMLSelectElement).value).toBe("en-US");
-      await fill(user);
-      await user.click(screen.getByRole("button", { name: "Account maken en verder" }));
-      await at("/admin/setup/library");
-      expect(called("POST", "/setup")[0].body).toMatchObject({ language: "nl", metadataLanguage: "en-US", ratingCountry: "US" });
-    });
-
-    it("shows a refused metadata language at its field", async () => {
-      browser(["en-US"]);
-      routes = {
-        "GET /session": freshServer,
-        "GET /rating-systems": () => [200, ratingSystems],
-        "POST /setup": () => [400, { error: "bad", code: "invalid_metadata_language" }],
-      };
-      const user = start("/admin/setup");
-      const select = (await screen.findByLabelText("Language of titles and descriptions")) as HTMLSelectElement;
-      await fill(user);
-      await user.click(screen.getByRole("button", { name: "Create account and continue" }));
-      await waitFor(() => expect(select.getAttribute("aria-invalid")).toBe("true"));
-      expect(screen.getByText("Choose a language from the list.")).toBeTruthy();
-    });
+    await at("/admin/setup/languages");
+    // The server names itself Yomi and derives the languages from `language`
+    // until the next step saves them.
+    expect(called("POST", "/setup")[0].body).toEqual({ username: "jesse", password: "secret1234", language: "en" });
   });
 
   it("checks the password before calling the server", async () => {
@@ -357,10 +255,10 @@ describe("signing in through the web app", () => {
     await waitFor(() => expect(assign).toHaveBeenCalledWith("/web/new-password?next=%2Fadmin%2Fdevices"));
   });
 
-  it("sends a signed-in admin with onboarding pending to the library step", async () => {
+  it("sends a signed-in admin with onboarding pending to the languages step", async () => {
     routes["GET /session"] = () => session({ onboardingDone: false });
     start("/admin/");
-    await at("/admin/setup/library");
+    await at("/admin/setup/languages");
     expect(assign).not.toHaveBeenCalled();
   });
 });

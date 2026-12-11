@@ -65,36 +65,38 @@ test("first start, profiles, pairing and a second server admin", async ({ page, 
   await page.goto(server.adminURL);
   await expect(page).toHaveURL(/\/admin\/setup$/);
   await expect(page.getByRole("heading", { name: "Welcome to Yomi" })).toBeVisible();
-  await page.getByLabel("Server name").fill("Home");
   await page.getByLabel("Username").fill("jesse");
   await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByLabel("Repeat password").fill(password);
   await page.getByRole("button", { name: "Create account and continue" }).click();
 
-  // First start: a library, chosen in the folder picker (a click opens a
-  // folder, "Use this folder" chooses it).
-  await expect(page).toHaveURL(/\/admin\/setup\/library$/);
-  await page.getByRole("button", { name: "Browse" }).click();
-  const folders = page.getByRole("group", { name: /^Folders in / });
-  await folders.getByRole("button", { name: /^Movies/ }).click();
-  await expect(page.getByRole("navigation", { name: "Location" })).toContainText("Movies");
-  await page.getByRole("button", { name: "Use this folder" }).click();
-  await expect(page.getByLabel("Folder", { exact: true })).toHaveValue(`${server.mediaDir}/Movies`);
-  await expect(page.getByText(`Chosen: ${server.mediaDir}/Movies`)).toBeVisible();
-  await page.getByRole("button", { name: "Add and scan" }).click();
-  const added = page.getByRole("region", { name: "Added" });
-  await expect(added).toContainText(`${server.mediaDir}/Movies`);
-  await expect(added).toContainText("1 title", { timeout: 30_000 });
-
-  // "Later" on the library step leads to the address step, the last one. The
-  // test server runs with YOMI_CUSTOM_URL, so the address is fixed (read-only,
-  // the other choices disabled); Done finishes the first start.
-  await page.getByRole("link", { name: "Do this later" }).click();
+  // First start: languages (prefilled from the browser), then the address
+  // step, the last one. The test server runs with YOMI_CUSTOM_URL, so the
+  // address is fixed (read-only, the other choices disabled); Done finishes
+  // the first start.
+  await expect(page).toHaveURL(/\/admin\/setup\/languages$/);
+  await page.getByRole("button", { name: "Next: network" }).click();
   await expect(page).toHaveURL(/\/admin\/setup\/address$/);
   await expect(page.getByRole("radio", { name: /Own address/ })).toBeChecked();
   await expect(page.getByRole("radio", { name: /Set up later/ })).toBeDisabled();
   await page.getByRole("button", { name: "Done, go to the overview" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
+
+  // A library, on Libraries, chosen in the folder picker (a click opens a
+  // folder, "Use this folder" chooses it).
+  await goTo(page, "Libraries");
+  await page.getByRole("main").getByRole("button", { name: "Add library" }).click();
+  const libraryDialog = page.getByRole("dialog", { name: "Add library" });
+  await libraryDialog.getByRole("button", { name: "Browse" }).click();
+  const folders = libraryDialog.getByRole("group", { name: /^Folders in / });
+  await folders.getByRole("button", { name: /^Movies/ }).click();
+  await expect(libraryDialog.getByRole("navigation", { name: "Location" })).toContainText("Movies");
+  await libraryDialog.getByRole("button", { name: "Use this folder" }).click();
+  await expect(libraryDialog.getByLabel("Folder", { exact: true })).toHaveValue(`${server.mediaDir}/Movies`);
+  await expect(libraryDialog.getByText(`Chosen: ${server.mediaDir}/Movies`)).toBeVisible();
+  await libraryDialog.getByRole("button", { name: "Add and scan" }).click();
+  await expect(libraryDialog).toBeHidden();
+  await goTo(page, "Overview");
   await expect(page.getByRole("region", { name: "Movies", exact: true })).toContainText("1", { timeout: 30_000 });
 
   // Sign out and in again, through the web app's sign-in page.

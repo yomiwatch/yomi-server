@@ -191,24 +191,16 @@ export async function signOut(): Promise<void> {
   await webSignOut();
 }
 
-/** What POST /setup chooses besides the account. */
-export interface SetupRegion {
-  /** The admin screen's language ("nl" or "en"); also names the default household. */
-  language: string;
-  /** TMDB language of titles and descriptions ("de-DE"). */
-  metadataLanguage: string;
-  /** Omitted: the server derives it from `language`. */
-  ratingCountry?: string;
-}
-
 /**
  * POST /setup: creates the first user, with the server admin right, and
- * signs in (onboarding pending), with the language and region chosen.
+ * signs in (onboarding pending). The server names itself Yomi and takes its
+ * first languages from `language` (the admin screen's, "nl" or "en"; it also
+ * names the default household); the next step saves the chosen ones.
  */
-export async function completeSetup(serverName: string, username: string, password: string, region: SetupRegion): Promise<void> {
+export async function completeSetup(username: string, password: string, language: string): Promise<void> {
   let res: SetupResponse;
   try {
-    res = await api<SetupResponse>("POST", "/setup", { serverName, username, password, ...region });
+    res = await api<SetupResponse>("POST", "/setup", { username, password, language });
   } catch (e) {
     // Someone else finished the first start meanwhile: sign in at the web app.
     if (e instanceof ApiError && e.code === "already_set_up") nav.assign(signInURL("/admin/"));

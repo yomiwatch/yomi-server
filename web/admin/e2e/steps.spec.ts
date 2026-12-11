@@ -67,13 +67,12 @@ test("the first-start steps fit within the card", async ({ browser }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.reload();
   const password = "a-long-password";
-  await page.getByLabel("Server name").fill("Home");
   await page.getByLabel("Username").fill("jesse");
   await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByLabel("Repeat password").fill(password);
   await page.getByRole("button", { name: "Create account and continue" }).click();
-  await expect(page).toHaveURL(/\/admin\/setup\/library$/);
-  await checkSteps(page, "library step");
+  await expect(page).toHaveURL(/\/admin\/setup\/languages$/);
+  await checkSteps(page, "languages step");
 
   await page.goto(url("setup/address"));
   await checkSteps(page, "address step");

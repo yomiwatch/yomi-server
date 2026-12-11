@@ -19,7 +19,6 @@ import Profiles from "./pages/Profiles";
 import SetupAccount from "./pages/SetupAccount";
 import SetupAddress from "./pages/SetupAddress";
 import SetupLanguages from "./pages/SetupLanguages";
-import SetupLibrary from "./pages/SetupLibrary";
 import SettingsGeneral from "./pages/settings/General";
 import SettingsMetadata from "./pages/settings/Metadata";
 import SettingsNetwork from "./pages/settings/Network";
@@ -35,7 +34,7 @@ export const routerBase = "/admin";
 /**
  * Where the guard sends `path` (relative to /admin) in state `s`, or
  * undefined to show it: setup → /setup; signed in, an unfinished first start
- * leads from / to /setup/library. Without a session there is no page here:
+ * leads from / to /setup/languages. Without a session there is no page here:
  * auth.ts sends the browser to the web app's sign-in. notAdmin shows the
  * No access page on every path.
  */
@@ -47,8 +46,8 @@ export function guardTarget(s: AuthState, path: string): string | undefined {
     case "setup":
       return path === "/setup" ? undefined : "/setup";
     case "signedIn":
-      if (path === "/setup") return s.onboardingDone ? "/" : "/setup/library";
-      if (path === "/" && !s.onboardingDone) return "/setup/library";
+      if (path === "/setup") return s.onboardingDone ? "/" : "/setup/languages";
+      if (path === "/" && !s.onboardingDone) return "/setup/languages";
       return undefined;
   }
 }
@@ -125,7 +124,6 @@ export default function AppRouter() {
     <Router base={routerBase} root={Guard}>
       <Route path="/setup" component={SetupAccount} />
       <Route path="/setup/languages" component={SetupLanguages} />
-      <Route path="/setup/library" component={SetupLibrary} />
       <Route path="/setup/address" component={SetupAddress} />
       <Route path="/" component={Overview} />
       <Route path="/movies" component={Movies} />

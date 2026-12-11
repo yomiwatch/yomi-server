@@ -12,6 +12,7 @@ under [Unreleased]; a release moves them under its version (`docs/releasing.md`)
 
 ### Changes & Improvements
 
+- **First start in three steps: account, languages, network.** Setting up a new server now asks for your account first, then the languages, then how TVs reach the server. The server is called Yomi (rename it in Admin → Settings → General); add your libraries afterwards under Libraries, the Overview points you there.
 - **Providers in one place.** TMDB, OpenSubtitles and other sources are now added, set up and removed under Admin → Settings → Providers; the Metadata and Subtitles pages use the providers you added.
 
 ### Bug Fixes
