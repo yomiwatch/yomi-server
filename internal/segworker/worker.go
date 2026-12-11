@@ -537,7 +537,9 @@ const seriesJoin = `LEFT JOIN items s ON i.kind = 'episode' AND s.kind = 'series
 // targets are up to limit played files due for a lookup by source, in
 // order: items added in the last week, episodes of series a profile has
 // progress in, then newest added first. fileID > 0: only that file (of a
-// queued item).
+// queued item). TheIntroDB gets only files with a TMDB match (and an
+// episode's number): an item not matched yet is left for after its match,
+// which forgets its lookups (segments.ForgetItem).
 func (w *Worker) targets(ctx context.Context, source string, fileID int64, limit int) ([]target, error) {
 	now := w.now()
 	ago := func(d time.Duration) int64 { return now.Add(-d).Unix() }
@@ -554,11 +556,14 @@ func (w *Worker) targets(ctx context.Context, source string, fileID int64, limit
 		` + seriesJoin + `
 		LEFT JOIN segment_lookups l ON l.file_id = pf.id AND l.source = @source
 		WHERE i.kind IN ('movie', 'episode') AND pf.problem = '' AND pf.probe_json != ''
+			AND (@source != @intro OR i.kind = 'movie' AND i.tmdb_id > 0
+				OR i.kind = 'episode' AND s.tmdb_id > 0 AND i.season IS NOT NULL AND i.episode IS NOT NULL)
 			AND (l.file_id IS NULL OR l.checked_at <= CASE l.result
 				WHEN 'found' THEN @found WHEN 'not_found' THEN @notFound WHEN 'gone' THEN @gone ELSE @error END)
 		ORDER BY i.added_at >= @recent DESC, COALESCE(s.id IN (SELECT id FROM watched), 0) DESC, i.added_at DESC, i.id DESC
 		LIMIT @limit`
 	rows, err := w.rd.QueryContext(ctx, q, sql.Named("file", fileID), sql.Named("source", source),
+		sql.Named("intro", segments.SourceTheIntroDB),
 		sql.Named("found", ago(refreshFound)), sql.Named("notFound", ago(retryNotFound)),
 		sql.Named("gone", ago(retryGone)), sql.Named("error", ago(retryError)),
 		sql.Named("recent", ago(recent)), sql.Named("limit", limit))

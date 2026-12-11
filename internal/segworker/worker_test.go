@@ -356,21 +356,33 @@ func TestWorkerLooksUpEpisode(t *testing.T) {
 	}
 }
 
-func TestWorkerWithoutTMDBIsGone(t *testing.T) {
+// A file without a TMDB match (or an episode without its number) is not
+// looked up with TheIntroDB and nothing is recorded: once it is matched
+// (which forgets the file's lookups) it is looked up.
+func TestWorkerWaitsForTMDBMatch(t *testing.T) {
 	e := newEnv(t)
 	e.onlyTheIntroDB()
-	_, f := e.movie("Unmatched", 0, probeNoChapters, 1)
+	e.respond = func(url.Values) reply { return reply{status: 200, body: introReply} }
+	movie, f := e.movie("Unmatched", 0, probeNoChapters, e.now.Unix()) // recent: first in line
 	_, season := e.series("Show", 1396, 1)
 	id, g := e.episode(season, 1, 1, probeNoChapters, 1)
 	e.exec(`UPDATE items SET episode = NULL WHERE id = ?`, id)
+	unmatched, season2 := e.series("Other", 0, 1)
+	_, h := e.episode(season2, 1, 1, probeNoChapters, 1)
+	e.exec(`UPDATE items SET tmdb_id = NULL WHERE id = ?`, unmatched)
 	e.wake()
 	if len(e.requests()) != 0 {
 		t.Fatalf("requests = %v", e.requests())
 	}
-	for _, id := range []int64{f, g} {
-		if r, _ := e.lookup(id, segments.SourceTheIntroDB); r != "gone" {
+	for _, id := range []int64{f, g, h} {
+		if r, _ := e.lookup(id, segments.SourceTheIntroDB); r != "" {
 			t.Fatalf("lookup %d = %q", id, r)
 		}
+	}
+	e.exec(`UPDATE items SET tmdb_id = 603 WHERE id = ?`, movie)
+	e.wake()
+	if r, _ := e.lookup(f, segments.SourceTheIntroDB); r != "found" || len(e.segs(f, segments.SourceTheIntroDB)) == 0 {
+		t.Fatalf("matched movie: lookup = %q", r)
 	}
 }
 

@@ -108,6 +108,38 @@ func Replace(ctx context.Context, db *sql.DB, fileID int64, source string, segs 
 	return tx.Commit()
 }
 
+// Execer runs a statement: a *sql.DB or a *sql.Tx.
+type Execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+// Forget drops the segments and lookups of files whose video or match
+// changed (replaced at the same path, moved to another item), so every
+// source looks them up again.
+func Forget(ctx context.Context, ex Execer, fileIDs ...int64) error {
+	for _, id := range fileIDs {
+		for _, q := range []string{`DELETE FROM segments WHERE file_id = ?`, `DELETE FROM segment_lookups WHERE file_id = ?`} {
+			if _, err := ex.ExecContext(ctx, q, id); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// ForgetItem is Forget for the files of an item whose match or number
+// changed, and of its seasons and episodes (a series).
+func ForgetItem(ctx context.Context, ex Execer, itemID int64) error {
+	const files = `SELECT f.id FROM files f JOIN items i ON i.id = f.item_id
+		WHERE i.id = ?1 OR i.parent_id = ?1 OR i.parent_id IN (SELECT id FROM items WHERE parent_id = ?1)`
+	for _, table := range []string{"segments", "segment_lookups"} {
+		if _, err := ex.ExecContext(ctx, `DELETE FROM `+table+` WHERE file_id IN (`+files+`)`, itemID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Sane reports whether a segment is plausible for a file of durationS
 // seconds (0 = unknown, then only the order of start and end is checked).
 func Sane(s Segment, durationS float64) bool {

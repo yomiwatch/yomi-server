@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/yomiwatch/yomi-server/internal/images"
+	"github.com/yomiwatch/yomi-server/internal/segments"
 	"github.com/yomiwatch/yomi-server/internal/stills"
 )
 
@@ -593,6 +594,11 @@ func (m *Matcher) save(ctx context.Context, id int64, md meta) error {
 		return fmt.Errorf("store item: %w", err)
 	}
 	m.removeReplaced(old, got)
+	if !sameTitle { // segments are looked up by the match
+		if err := segments.ForgetItem(ctx, m.db, id); err != nil {
+			return fmt.Errorf("reset segments: %w", err)
+		}
+	}
 	if fetched {
 		m.imagesChanged()
 	}

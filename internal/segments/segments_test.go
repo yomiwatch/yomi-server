@@ -157,3 +157,66 @@ func TestSources(t *testing.T) {
 		t.Fatalf("added: %+v", got)
 	}
 }
+
+func countRows(t *testing.T, d *sql.DB, q string, args ...any) int {
+	t.Helper()
+	var n int
+	if err := d.QueryRow(q, args...).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestForget(t *testing.T) {
+	d, id := setup(t)
+	ctx := context.Background()
+	if _, err := d.Exec(`INSERT INTO files(id,item_id,path,size,mtime) VALUES(2,1,'/m/b.mkv',1,1)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []int64{id, 2} {
+		Replace(ctx, d, f, SourceChapters, []Segment{{Kind: KindIntro, StartS: 10, EndS: fp(60), Certain: true}}, "found", time.Now())
+		Replace(ctx, d, f, SourceTheIntroDB, nil, "not_found", time.Now())
+	}
+	if err := Forget(ctx, d, id); err != nil {
+		t.Fatal(err)
+	}
+	if n := countRows(t, d, `SELECT COUNT(*) FROM segments WHERE file_id = 1`) + countRows(t, d, `SELECT COUNT(*) FROM segment_lookups WHERE file_id = 1`); n != 0 {
+		t.Fatalf("file 1 kept %d rows", n)
+	}
+	if n := countRows(t, d, `SELECT COUNT(*) FROM segment_lookups WHERE file_id = 2`); n != 2 {
+		t.Fatalf("file 2 lookups = %d", n)
+	}
+	if err := Forget(ctx, d); err != nil { // nothing to forget
+		t.Fatal(err)
+	}
+}
+
+// ForgetItem forgets the files of the item and of its seasons and episodes.
+func TestForgetItem(t *testing.T) {
+	d, _ := setup(t)
+	ctx := context.Background()
+	for _, s := range []string{
+		`INSERT INTO items(id,kind,library_id,title) VALUES(10,'series',1,'S')`,
+		`INSERT INTO items(id,kind,parent_id,library_id,title,season) VALUES(11,'season',10,1,'S1',1)`,
+		`INSERT INTO items(id,kind,parent_id,library_id,title,season,episode) VALUES(12,'episode',11,1,'E1',1,1)`,
+		`INSERT INTO items(id,kind,parent_id,library_id,title,season,episode) VALUES(13,'episode',10,1,'E2',0,2)`,
+		`INSERT INTO files(id,item_id,path,size,mtime) VALUES(12,12,'/m/e1.mkv',1,1)`,
+		`INSERT INTO files(id,item_id,path,size,mtime) VALUES(13,13,'/m/e2.mkv',1,1)`,
+	} {
+		if _, err := d.Exec(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range []int64{1, 12, 13} {
+		Replace(ctx, d, f, SourceTheIntroDB, nil, "gone", time.Now())
+	}
+	if err := ForgetItem(ctx, d, 10); err != nil {
+		t.Fatal(err)
+	}
+	if n := countRows(t, d, `SELECT COUNT(*) FROM segment_lookups WHERE file_id IN (12, 13)`); n != 0 {
+		t.Fatalf("episodes kept %d lookups", n)
+	}
+	if n := countRows(t, d, `SELECT COUNT(*) FROM segment_lookups WHERE file_id = 1`); n != 1 {
+		t.Fatal("another item's lookup went")
+	}
+}

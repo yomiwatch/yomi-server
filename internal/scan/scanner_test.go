@@ -964,9 +964,14 @@ func TestReplacedVideoResetsItsSubtitleChecks(t *testing.T) {
 	mustExec(`INSERT INTO subtitles(file_id, kind, path, language, written_by_yomi, provider, provider_ref, status, score, checked_mtime, fingerprint)
 		VALUES(?, 'download', '/cfg/subtitles/1/en.srt', 'en', 1, 'opensubtitles', '7', 'in_sync', 0.9, 5, '3:4')`, fid)
 	mustExec(`INSERT INTO subtitle_jobs(file_id, language, next_try, rejected) VALUES(?, 'fr', 999, '["opensubtitles:1"]')`, fid)
+	mustExec(`INSERT INTO segments(file_id, source, kind, start_s, end_s, certain) VALUES(?, 'theintrodb', 'intro', 10, 60, 1)`, fid)
+	mustExec(`INSERT INTO segment_lookups(file_id, source, checked_at, result) VALUES(?, 'theintrodb', 5, 'found')`, fid)
 
 	// Unchanged video: nothing is reset.
 	e.scan(lib)
+	if n := e.count(`SELECT COUNT(*) FROM segment_lookups`); n != 1 {
+		t.Fatal("segments reset without a change")
+	}
 	if n := e.count(`SELECT COUNT(*) FROM subtitles WHERE checked_mtime = 0`); n != 0 {
 		t.Fatalf("%d reset without a change", n)
 	}
@@ -988,6 +993,9 @@ func TestReplacedVideoResetsItsSubtitleChecks(t *testing.T) {
 	}
 	if n := e.count(`SELECT COUNT(*) FROM subtitle_jobs WHERE next_try = 0 AND rejected = '["opensubtitles:1"]'`); n != 1 {
 		t.Error("back-off not ended")
+	}
+	if n := e.count(`SELECT COUNT(*) FROM segments`) + e.count(`SELECT COUNT(*) FROM segment_lookups`); n != 0 {
+		t.Error("segments of the old video kept")
 	}
 	if n := e.count(`SELECT COUNT(*) FROM files WHERE id = ?`, fid); n != 1 {
 		t.Fatal("file id changed")
