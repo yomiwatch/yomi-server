@@ -230,6 +230,9 @@ type Config struct {
 	// SegmentService is the segment worker; nil: GET /segments/status
 	// answers 409 segments_off and opening an item queues nothing.
 	SegmentService segsettings.Service
+	// AudioAvailable: the server's ffmpeg has Chromaprint, so the audio
+	// analysis source can be switched on.
+	AudioAvailable bool
 	// SubtitleProviders are all subtitle providers, the same ones the
 	// subtitle worker uses (the admin lists and configures them).
 	SubtitleProviders []subprovider.Provider

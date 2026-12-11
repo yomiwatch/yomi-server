@@ -322,4 +322,6 @@ const (
 	CodeSubtitlesFailed = "subtitles_failed"
 	// CodeSegmentsOff (409): the server runs without the segment worker.
 	CodeSegmentsOff = "segments_off"
+	// CodeSegmentSourceUnavailable (400): this segment source cannot be switched on here: audio analysis needs an ffmpeg with Chromaprint.
+	CodeSegmentSourceUnavailable = "segment_source_unavailable"
 )

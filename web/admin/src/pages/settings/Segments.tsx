@@ -1,5 +1,5 @@
 // Settings → Segments: the sources of intro, recap and credits timestamps
-// (the chapters in the file and the segment providers added), on or off and
+// (the chapters in the file, audio analysis and the segment providers added), on or off and
 // in the order they are used, with how many files have segments. One Save
 // bar: the order and switches go with PUT /segments/sources. Adding and
 // setting up providers is done under Settings → Providers (linked here).
@@ -83,13 +83,16 @@ export default function Segments() {
     void loadStatus();
   });
 
-  /** The name of a source: chapters is Yomi's own, translated; a provider keeps its name. */
-  const sourceName = (s: SegmentSource) => (s.id === "chapters" ? t("segments.chapters") : s.name);
+  /** The name of a source: chapters and audio are Yomi's own, translated; a provider keeps its name. */
+  const sourceName = (s: SegmentSource) =>
+    s.id === "chapters" ? t("segments.chapters") : s.id === "audio" ? t("segments.audio") : s.name;
+
+  const audio = () => sources()?.find((s) => s.id === "audio");
 
   /** A source in the shape of the provider list's rows, with the switch as typed. */
   const provider = (id: string): SubtitleProvider => {
     const s = sources()!.find((x) => x.id === id)!;
-    return { id, name: sourceName(s), enabled: enabled()[id] ?? s.enabled, available: true, configured: true, quota: false, remaining: null };
+    return { id, name: sourceName(s), enabled: enabled()[id] ?? s.enabled, available: s.available !== false, configured: true, quota: false, remaining: null };
   };
 
   function move(id: string, by: -1 | 1) {
@@ -107,6 +110,11 @@ export default function Segments() {
     if (!st) return undefined;
     const counts = t("segments.counts", { n: number(st.withSegments), total: number(st.files) });
     return st.queued > 0 ? `${counts} · ${t("segments.waiting", { n: number(st.queued) })}` : counts;
+  };
+  const audioCountsText = () => {
+    const st = status();
+    if (!st || !st.audioAvailable || !(enabled().audio ?? audio()?.enabled)) return undefined;
+    return t("segments.audioCounts", { n: number(st.audioChecked), total: number(st.audioTotal) });
   };
   const stoppedText = () => {
     const until = status()?.stoppedUntil;
@@ -147,6 +155,16 @@ export default function Segments() {
                 </Show>
               )}
             </Show>
+            <Show when={audio()}>
+              {(a) => (
+                <>
+                  <p class="field-hint">{t("segments.audioHint")}</p>
+                  <Show when={!a().available}>
+                    <p class="field-hint">{t("segments.audioUnavailable")}</p>
+                  </Show>
+                </>
+              )}
+            </Show>
             <p class="settings-note">
               <A href="/settings/providers">{t("providers.manage")}</A>
             </p>
@@ -158,6 +176,7 @@ export default function Segments() {
               <p class="settings-note" role="status">
                 {countsText()}
               </p>
+              <Show when={audioCountsText()}>{(txt) => <p class="settings-note">{txt()}</p>}</Show>
               <Show when={stoppedText()}>{(txt) => <p class="settings-note">{txt()}</p>}</Show>
             </section>
           </Show>
