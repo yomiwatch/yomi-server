@@ -207,6 +207,15 @@ func (s *Store) ForFiles(ctx context.Context, ids []int64) (map[int64][]Subtitle
 	return out, nil
 }
 
+// RecheckOutOfSync sets the sidecars marked out of sync back to unchecked,
+// so the next subtitle run checks them again (upgrade task
+// "subsync_staircase": the sync now corrects more of them).
+func RecheckOutOfSync(ctx context.Context, db *sql.DB) error {
+	_, err := db.ExecContext(ctx, `UPDATE subtitles SET status = 'unchecked', checked_mtime = 0, check_note = '',
+		correction = '', score = NULL WHERE kind = 'sidecar' AND status = 'out_of_sync'`)
+	return err
+}
+
 // VideoReplaced resets what was checked against the old video of a file
 // whose video changed at the same path: its sidecars and downloads are
 // checked again (a rejected one stays rejected), its corrected copies go

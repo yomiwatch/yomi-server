@@ -412,6 +412,9 @@ func run(cfg config.Config, log *slog.Logger) error {
 		{Name: "collections", Run: matcher.BackfillCollections},
 		// Version 24: the subtitle languages and width of files scanned before it.
 		{Name: "file_sub_langs", Run: func(ctx context.Context) error { return subs.BackfillProbeColumns(ctx, database) }},
+		// The sync follows a staircase of small jumps (ad breaks): sidecars
+		// marked out of sync before are checked again.
+		{Name: "subsync_staircase", Run: func(ctx context.Context) error { return subs.RecheckOutOfSync(ctx, database) }},
 	}
 	bg.Go(func() {
 		if dbCreated {

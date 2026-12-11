@@ -8,7 +8,7 @@ under [Unreleased]; a release moves them under its version (`docs/releasing.md`)
 ### Changes & Improvements
 
 - **The web app's sign-in page no longer shows the server's name.** Only the Yomi logo sits above the sign-in form.
-- **Subtitles that shift a little further at every ad break are synced.** A subtitle made for a version with (or without) short pauses at the ad breaks now gets corrected, with up to 7 jumps, instead of being marked out of sync. To fix one that was marked out of sync before, use Sync subtitles in the episode's options menu or on the movie's page.
+- **Subtitles that shift a little further at every ad break are synced.** A subtitle made for a version with (or without) short pauses at the ad breaks now gets corrected, with up to 7 jumps, instead of being marked out of sync. Subtitle files marked out of sync before are checked again after updating.
 
 ### Bug Fixes
 

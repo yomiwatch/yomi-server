@@ -229,3 +229,42 @@ func TestSyncSidecarsSkipsVanishedAndMovesOnReplace(t *testing.T) {
 		t.Fatalf("sidecar did not move: %+v", got)
 	}
 }
+
+func TestRecheckOutOfSync(t *testing.T) {
+	_, d, _ := newStore(t)
+	addFile(t, d, 1, "/m/a.mkv")
+	for _, r := range []struct{ kind, path, status string }{
+		{"sidecar", "/m/a.nl.srt", "out_of_sync"},
+		{"sidecar", "/m/a.en.srt", "rejected"},
+		{"sidecar", "/m/a.de.srt", "in_sync"},
+		{"download", "/c/1/fr.srt", "out_of_sync"},
+	} {
+		if _, err := d.Exec(`INSERT INTO subtitles(file_id,kind,path,language,status,correction,score,checked_mtime,check_note)
+			VALUES(1,?,?,'nl',?,'{}',0.4,5,'x')`, r.kind, r.path, r.status); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := RecheckOutOfSync(context.Background(), d); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"/m/a.nl.srt": "unchecked", "/m/a.en.srt": "rejected", "/m/a.de.srt": "in_sync", "/c/1/fr.srt": "out_of_sync"}
+	rows, err := d.Query(`SELECT path, status, checked_mtime, correction, score IS NULL, check_note FROM subtitles`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var path, status, corr, note string
+		var mtime int64
+		var noScore bool
+		if err := rows.Scan(&path, &status, &mtime, &corr, &noScore, &note); err != nil {
+			t.Fatal(err)
+		}
+		if status != want[path] {
+			t.Errorf("%s: status %s, want %s", path, status, want[path])
+		}
+		if status == "unchecked" && (mtime != 0 || corr != "" || !noScore || note != "") {
+			t.Errorf("%s: not reset: mtime %d correction %q score cleared %v note %q", path, mtime, corr, noScore, note)
+		}
+	}
+}
