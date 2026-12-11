@@ -99,10 +99,18 @@ func TestLookupNotCertain(t *testing.T) {
 	}
 }
 
-func TestLookupMissingGroupDuration(t *testing.T) {
-	res, _ := newTest(t, serve(`{"intro":[{"start_ms":0,"end_ms":30000,"confidence":0.9,"submission_count":5}]}`, 200)).Lookup(context.Background(), "", ep)
-	if res.Status != "found" || len(res.Segments) != 1 || res.Segments[0].Certain {
-		t.Errorf("%+v", res)
+// A release that cannot be compared (no group_duration_ms, or a file of
+// unknown duration) is not used.
+func TestLookupCannotCompare(t *testing.T) {
+	res, err := newTest(t, serve(`{"intro":[{"start_ms":0,"end_ms":30000,"confidence":0.9,"submission_count":5}]}`, 200)).Lookup(context.Background(), "", ep)
+	if err != nil || res.Status != "not_found" || len(res.Segments) != 0 {
+		t.Errorf("no group duration: %+v %v", res, err)
+	}
+	unknown := ep
+	unknown.DurationS = 0
+	res, err = newTest(t, serve(body("2820000", "0.9", "5"), 200)).Lookup(context.Background(), "", unknown)
+	if err != nil || res.Status != "not_found" || len(res.Segments) != 0 {
+		t.Errorf("no file duration: %+v %v", res, err)
 	}
 }
 
@@ -165,6 +173,17 @@ func TestLookupLimits(t *testing.T) {
 	_, err = h("X-RateLimit-Reset", "5", `{"error":"slow"}`).Lookup(context.Background(), "", ep)
 	if !errors.As(err, &le) || le.Daily || !le.Until.Equal(now.Add(5*time.Second)) {
 		t.Errorf("window: %v", err)
+	}
+	// Without the header: retry_after of the body, a text like "8.4 hours".
+	for _, tc := range []struct {
+		retry string
+		want  time.Duration
+	}{{"8.4 hours", 8*time.Hour + 24*time.Minute}, {"30 minutes", 30 * time.Minute}, {"1 hour", time.Hour},
+		{"45 seconds", 45 * time.Second}, {"soon", defaultDailyWait}} {
+		_, err = h("X-Other", "1", `{"code":"usage_limit_exceeded","retry_after":"`+tc.retry+`"}`).Lookup(context.Background(), "", ep)
+		if !errors.As(err, &le) || !le.Daily || !le.Until.Equal(now.Add(tc.want)) {
+			t.Errorf("retry_after %q: %v, want until %v", tc.retry, err, now.Add(tc.want))
+		}
 	}
 }
 

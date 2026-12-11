@@ -99,7 +99,7 @@ func New(userAgent string, opts ...Option) *Client {
 }
 
 // Query identifies a lookup. Season and Episode are set for TV, both or neither.
-// DurationS is the file length (0 = unknown, the release is then not checked).
+// DurationS is the file length (0 = unknown: nothing found is used).
 type Query struct {
 	TMDBID          int64
 	Season, Episode *int
@@ -130,8 +130,31 @@ type mediaReply struct {
 }
 
 type errReply struct {
-	Code       string  `json:"code"`
-	RetryAfter float64 `json:"retry_after"`
+	Code string `json:"code"`
+	// RetryAfter is a text like "8.4 hours" (see retryAfter).
+	RetryAfter string `json:"retry_after"`
+}
+
+// retryAfter reads a retry_after text: a number and hours, minutes or
+// seconds ("8.4 hours", "1 minute"); false when it is not one.
+func retryAfter(s string) (time.Duration, bool) {
+	num, unit, ok := strings.Cut(strings.TrimSpace(s), " ")
+	n, err := strconv.ParseFloat(num, 64)
+	if !ok || err != nil || n < 0 || math.IsInf(n, 0) || math.IsNaN(n) {
+		return 0, false
+	}
+	var u time.Duration
+	switch strings.TrimSuffix(strings.ToLower(strings.TrimSpace(unit)), "s") {
+	case "hour":
+		u = time.Hour
+	case "minute":
+		u = time.Minute
+	case "second":
+		u = time.Second
+	default:
+		return 0, false
+	}
+	return time.Duration(n * float64(u)), true
 }
 
 func (c *Client) wait(ctx context.Context, apiKey string) error {
@@ -236,8 +259,8 @@ func (c *Client) limit(h http.Header, body []byte) error {
 	}
 	if n, err := strconv.ParseFloat(strings.TrimSpace(h.Get(hdr)), 64); err == nil && n >= 0 {
 		wait = time.Duration(n * float64(time.Second))
-	} else if e.RetryAfter > 0 {
-		wait = time.Duration(e.RetryAfter * float64(time.Second))
+	} else if d, ok := retryAfter(e.RetryAfter); ok {
+		wait = d
 	}
 	return &LimitError{Until: c.now().Add(wait), Daily: daily}
 }
@@ -250,15 +273,17 @@ func (c *Client) parse(b []byte, q Query) (Result, error) {
 	if len(m.Episodes) > 0 && string(m.Episodes) != "null" {
 		return Result{Status: "not_found"}, nil // their fallback: no data for this episode
 	}
-	// Without group_duration_ms the release cannot be compared: usable, not certain.
-	closeEnough := false
-	if m.GroupDurationMs != nil && q.DurationS > 0 {
-		diff := math.Abs(*m.GroupDurationMs/1000 - q.DurationS)
-		if diff > maxReleaseDiffS {
-			return Result{Status: "not_found"}, nil
-		}
-		closeEnough = diff <= certainDiffS
+	// Used only for a release within maxReleaseDiffS of the file; one that
+	// cannot be compared (no group_duration_ms, or a file of unknown
+	// duration) is not used either.
+	if m.GroupDurationMs == nil || q.DurationS <= 0 {
+		return Result{Status: "not_found"}, nil
 	}
+	diff := math.Abs(*m.GroupDurationMs/1000 - q.DurationS)
+	if diff > maxReleaseDiffS {
+		return Result{Status: "not_found"}, nil
+	}
+	closeEnough := diff <= certainDiffS
 	var out []segments.Segment
 	for _, k := range []struct {
 		kind    segments.Kind
