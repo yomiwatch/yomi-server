@@ -322,4 +322,6 @@ const (
 	CodeSubtitlesOff = "subtitles_off"
 	// CodeSubtitlesFailed (502): the subtitle provider refused the login or could not be reached; the message says why.
 	CodeSubtitlesFailed = "subtitles_failed"
+	// CodeSegmentsOff (409): the server runs without the segment worker.
+	CodeSegmentsOff = "segments_off"
 )

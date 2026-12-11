@@ -120,6 +120,17 @@ describe("eventText", () => {
     expect(eventText(ev("subtitles_run", { stopped: "unauthorized" }), ctx).text).toBe("Subtitles: every subtitle source refused the login");
   });
 
+  it("segments_run sums up the lookups", () => {
+    expect(eventText(ev("segments_run", { found: 120, notFound: 30 }), ctx).text).toBe("Segments: 120 found, 30 not found");
+    expect(eventText(ev("segments_run", { found: 5, notFound: 0, stopped: "daily_limit" }), ctx).text).toBe(
+      "Segments: 5 found, 0 not found, TheIntroDB's daily limit reached",
+    );
+    expect(eventText(ev("segments_run", { found: 0, notFound: 0, stopped: "unauthorized" }), ctx).text).toBe(
+      "Segments: TheIntroDB refused the API key",
+    );
+    expect(eventText(ev("segments_run", { stopped: "something_new" }), ctx).text).toBe("Segments: TheIntroDB stopped for now");
+  });
+
   it("an unknown kind still says something", () => {
     expect(eventText(ev("new_kind", null), ctx).text).toBe("Event: new_kind");
   });
@@ -139,6 +150,9 @@ describe("eventText", () => {
     );
     expect(eventText(ev("subtitles_run", { found: 14, notFound: 3, checked: 1, stopped: "quota" }), ctx).text).toBe(
       "Ondertitels: 14 gevonden, 3 niet gevonden, 1 bestaande ondertitel gecontroleerd, quotum bereikt",
+    );
+    expect(eventText(ev("segments_run", { found: 3, notFound: 1, stopped: "daily_limit" }), ctx).text).toBe(
+      "Segmenten: 3 gevonden, 1 niet gevonden, daglimiet van TheIntroDB bereikt",
     );
   });
 });

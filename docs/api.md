@@ -189,6 +189,8 @@ matched before this feature get theirs once, in the background after the upgrade
     `null` for no subtitles. `source` is `title` (the profile's track choice for this title) or
     `profile` (the profile's `audioLanguage` and subtitle setting). `audioIndex` is `-1` only for
     a file without audio; a language the file lacks falls back to its default audio track.
+- Opening a movie or episode whose played file TheIntroDB was not asked about yet queues it for
+  the segment worker, ahead of the rest; the answer does not wait for it.
 - **Track choice:** `PUT /items/{id}/track-choice` `{audioLanguage, subtitleLanguage}` stores the
   languages a profile picked for a title: the movie, or the series for a season or episode, so a
   choice on one episode applies to every episode, matched by language whatever the track
@@ -505,7 +507,7 @@ Base path `/admin/api/v1`.
 | `PUT /subtitles/providers` | `{order?, enabled?, fields?}`: `order` is provider ids (the others follow in their order), `enabled` is `{id: bool}`, `fields` is `{id: {name: value}}`. A field left out stays, `""` clears it; a value without spaces is trimmed. All or nothing | like `GET` | `unknown_provider`, `provider_unavailable` (switching on a provider that is not available), `invalid_provider_field` |
 | `POST /subtitles/providers/{id}/test` | `{fields?: {name: value}}`: the values typed in the dialog, used over the stored ones (checked like `PUT`); nothing is saved | `{remaining}`: logs in at the provider and reads today's remaining downloads (`null` = unknown or no quota) | `unknown_provider`, `provider_unavailable` (the provider is not available in this build), `invalid_provider_field` (also when a field of the provider is not set), `subtitles_off`, `subtitles_failed` |
 
-**Providers** (every kind: metadata, subtitles; the Providers page)
+**Providers** (every kind: metadata, subtitles, segments; the Providers page)
 
 | Request | Body | Answer | Errors |
 |---|---|---|---|
@@ -513,9 +515,17 @@ Base path `/admin/api/v1`.
 | `POST /providers/{id}` | | the provider, now `added`; adding twice is fine. A subtitle provider is not switched on by this | `unknown_provider` |
 | `DELETE /providers/{id}` | | `204`: takes the provider off the page. A subtitle provider is also switched off and its fields are cleared | `unknown_provider`, `provider_not_removable` |
 | `PUT /providers/{id}` | `{fields: {name: value}}`: `""` clears a field, a field left out stays; a value without spaces is trimmed | the provider | `unknown_provider`, `provider_not_added`, `invalid_provider_field` |
-| `POST /providers/{id}/test` | `{fields?: {name: value}}`: the values typed in the dialog, used over the stored ones (checked like `PUT`); nothing is saved | `{remaining}`: as `POST /subtitles/providers/{id}/test` | `unknown_provider`, `provider_not_testable`, `invalid_provider_field`, `provider_unavailable`, `subtitles_off`, `subtitles_failed` |
+| `POST /providers/{id}/test` | `{fields?: {name: value}}`: the values typed in the dialog, used over the stored ones (checked like `PUT`); nothing is saved | `{remaining}`: as `POST /subtitles/providers/{id}/test`; `theintrodb` makes one known lookup with the key (or without one), `remaining` `null`, and a refused key or an unreachable TheIntroDB is `subtitles_failed` | `unknown_provider`, `provider_not_testable`, `invalid_provider_field`, `provider_unavailable`, `subtitles_off`, `subtitles_failed` |
 | `GET /subtitles/status` | | `{enabled, downloadedToday, remaining, nextRun, running, queued}`: `enabled` is true when a provider is active; `downloadedToday` and `remaining` are summed over the active providers with a quota, `remaining` is `null` while any of them is unknown (also once its daily reset has passed), `nextRun` is Unix seconds (`0` = none planned), `queued` counts the movies and episodes waiting for a search or check asked for with `subtitles/search`, `subtitles/sync` or `reject`. Without an active provider `enabled` is false and only `running` and `queued` are set | `subtitles_off` (the server runs without the subtitle worker) |
 | `POST /subtitles/{id}/reject` | | `204`: rejects this subtitle (a downloaded or corrected file of the server is deleted, a sidecar is only marked rejected) and queues the next candidate. Works without an active provider too (then nothing is queued) | `subtitle_not_found` |
+
+**Segments** (intro, recap, credits and preview of the played files; the Segments page)
+
+| Request | Body | Answer | Errors |
+|---|---|---|---|
+| `GET /segments/sources` | | `[{id, name, enabled}]`: the sources in their order: `chapters` (the file's own chapters) and the added segment providers (`theintrodb`). For each kind of segment the first enabled source that has it wins | |
+| `PUT /segments/sources` | `{order?, enabled?}`: `order` is source ids (the others follow in their order), `enabled` is `{id: bool}` | like `GET` | `unknown_provider` (not `chapters` nor a segment provider), `provider_not_added` |
+| `GET /segments/status` | | `{enabled, files, withSegments, queued, running, stoppedUntil}`: `enabled` is true when a source is on; `files` counts the movies and episodes with a playable file, `withSegments` those whose file has a segment of an enabled source; `queued` counts the items a TV opened that wait for a lookup; `stoppedUntil` is when TheIntroDB's daily limit ends and its lookups go on (Unix seconds, `0` = not stopped). The worker looks files up every minute (up to 200 per source): items a TV opened first, then items added in the last 7 days, then episodes of series someone is watching, then newest added first. TheIntroDB lookups are repeated after 30 days when found, 7 days when not found, 30 days for an unknown title and 1 hour after an error | `segments_off` (the server runs without the segment worker) |
 
 <a id="movie-versions"></a>
 
@@ -804,6 +814,7 @@ apply or the thing it points to is gone. `limit` defaults to 50, with a maximum 
 | `pin_locked` | `{profile, device}` | `deviceId` |
 | `versions_merged` | `{title, versions, merged}`: movies with the same TMDB match became one movie with that many versions; `merged` is `[{itemId, fileIds}]`, each merged-away movie's old id and the files that moved | `itemId`, `libraryId` |
 | `subtitles_run` | `{found, notFound, checked, corrected, outOfSync, stopped?, skipped?}`: a subtitle run that did something: subtitles downloaded, file/language pairs without a usable one, sidecars (and downloads of a replaced video) checked, of which corrected or out of sync; `stopped` is `quota`, `unavailable`, `unauthorized`, `storage` or `time` (the run's time budget) when the run ended early; `skipped` is `[{provider, name, reason}]`, the providers left out for the rest of the run (`provider` the id, `name` its display name, `reason` `quota`, `unavailable` or `unauthorized`), also when the run went on | none |
+| `segments_run` | `{found, notFound, stopped?}`: segment lookups (per file and source) since the last such event, written when the files due are done or TheIntroDB stopped, and only when something was found or it stopped; `notFound` includes titles TheIntroDB does not know; `stopped` is `daily_limit` (TheIntroDB's daily limit; lookups go on at `stoppedUntil` of `GET /segments/status`) or `unauthorized` (TheIntroDB refused the API key; tried again after a day or when the key changes) | none |
 | `user_added` | `{username, household}` | |
 | `user_removed` | `{username, byUser?}` | |
 | `invitation_created` | `{label, household, byUser?}` | |
@@ -927,6 +938,7 @@ that this table matches that file.
 | `scan_not_running` | 409 | the library is not being scanned |
 | `scan_unavailable` | 503 | scanning is not available |
 | `session_not_found` | 404 | unknown playback session, or a wrong key in the URL |
+| `segments_off` | 409 | the server runs without the segment worker (`GET /segments/status`) |
 | `session_stopped` | 404 | the playback session has stopped |
 | `stream_file_not_found` | 404 | not a playlist or segment of this session |
 | `stream_file_not_ready` | 404 | the segment does not exist (yet) |

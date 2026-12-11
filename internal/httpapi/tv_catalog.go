@@ -100,6 +100,7 @@ func (a *API) itemDetail(w http.ResponseWriter, r *http.Request) {
 	if d.Rating != nil {
 		label = tmdb.RatingLabel(a.ratingCountry(r.Context()), *d.Rating)
 	}
+	a.queueSegments(r.Context(), d.ID, d.Kind)
 	tracks, err := a.detailTracks(r.Context(), profileID(r), d)
 	if err != nil {
 		a.catalogError(w, err)

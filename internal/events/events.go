@@ -26,6 +26,9 @@
 //	                                     stopped: quota, unavailable, unauthorized, storage or time when it ended early;
 //	                                     skipped: [{provider, name, reason}] providers left out for the rest of the run
 //	                                     (reason quota, unavailable or unauthorized), also when the run went on
+//	segments_run        {found, notFound, stopped?} segment lookups since the last such event, written when the
+//	                                     backlog is done or TheIntroDB stopped, and only when something was found or it
+//	                                     stopped; stopped: daily_limit or unauthorized (TheIntroDB is not asked for a while)
 package events
 
 import (
@@ -59,6 +62,7 @@ const (
 	KindInvitationCreated  = "invitation_created"
 	KindVersionsMerged     = "versions_merged"
 	KindSubtitlesRun       = "subtitles_run"
+	KindSegmentsRun        = "segments_run"
 )
 
 const (

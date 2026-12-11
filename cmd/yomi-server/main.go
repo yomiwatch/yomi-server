@@ -33,12 +33,15 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/opensubtitles"
 	"github.com/yomiwatch/yomi-server/internal/play"
 	"github.com/yomiwatch/yomi-server/internal/probe"
+	"github.com/yomiwatch/yomi-server/internal/providers"
 	"github.com/yomiwatch/yomi-server/internal/scan"
+	"github.com/yomiwatch/yomi-server/internal/segworker"
 	"github.com/yomiwatch/yomi-server/internal/speech"
 	"github.com/yomiwatch/yomi-server/internal/stills"
 	"github.com/yomiwatch/yomi-server/internal/subprovider"
 	"github.com/yomiwatch/yomi-server/internal/subs"
 	"github.com/yomiwatch/yomi-server/internal/subworker"
+	"github.com/yomiwatch/yomi-server/internal/theintrodb"
 	"github.com/yomiwatch/yomi-server/internal/tmdb"
 	"github.com/yomiwatch/yomi-server/internal/updates"
 	"github.com/yomiwatch/yomi-server/internal/upgrade"
@@ -276,7 +279,7 @@ func run(cfg config.Config, log *slog.Logger) error {
 	// demand. Always wired: without an active provider it answers
 	// subtitles_off, and settings saved later take effect without a restart.
 	// The worker and the admin API share the providers.
-	providers := []subprovider.Provider{
+	subProviders := []subprovider.Provider{
 		opensubtitles.NewProvider(cmp.Or(cfg.OpenSubtitlesKey, builtinOpenSubtitlesKey), "Yomi v"+version),
 	}
 	subWorker := subworker.New(subworker.Config{
@@ -289,11 +292,21 @@ func run(cfg config.Config, log *slog.Logger) error {
 		Speech: speech.Source{FFmpeg: cfg.FFmpeg, CacheDir: func(id int64) string {
 			return subworker.SubtitleDir(cfg.ConfigDir, id)
 		}}.Speech,
-		Providers:        providers,
+		Providers:        subProviders,
 		MetadataLanguage: func(context.Context) string { return api.MetadataLanguage() },
 		Events:           eventLog, Logger: log,
 		// A big library's first run goes on at the next run time.
 		RunBudget: 2 * time.Hour,
+	})
+
+	// Segments (intro, recap, credits) from the files' chapters and from
+	// TheIntroDB: every minute, and the items a TV opens first. TheIntroDB
+	// is a provider on the Providers page (added by default, anonymous).
+	introClient := theintrodb.New("Yomi v" + version)
+	segProviders := []providers.Entry{segworker.Entry(introClient)}
+	segWorker := segworker.New(segworker.Config{
+		DB: database, ReadDB: readDB, FFprobe: cfg.FFprobe, Client: introClient,
+		Providers: segProviders, Events: eventLog, Logger: log,
 	})
 
 	api = httpapi.New(httpapi.Config{
@@ -306,7 +319,8 @@ func run(cfg config.Config, log *slog.Logger) error {
 			return hw.Detect(ctx, cfg.FFmpeg, hw.DefaultRunner)
 		},
 		SubtitleDir:     filepath.Join(cfg.TranscodeDir, "subs"),
-		SubtitleService: subWorker, SubtitleProviders: providers,
+		SubtitleService: subWorker, SubtitleProviders: subProviders,
+		SegmentService: segWorker, Providers: segProviders,
 		AdminHosts:     cfg.AdminHosts,
 		TrustedProxies: cfg.TrustedProxies,
 		MediaDir:       cfg.MediaDir, CustomURL: cfg.CustomURL, CustomURLSource: customURLSource, CustomURLRejected: customURLRejected, BuiltinTMDBKey: cfg.BuiltinTMDBKey,
@@ -423,6 +437,8 @@ func run(cfg config.Config, log *slog.Logger) error {
 	bg.Go(func() { checker.Run(ctx) })
 
 	bg.Go(func() { subWorker.Run(ctx) })
+
+	bg.Go(func() { segWorker.Run(ctx) })
 
 	var runErr error
 	select {
