@@ -173,15 +173,30 @@ for (const width of [1280, 390]) {
     await expect(page.getByRole("region", { name: "Covers and descriptions (TMDB)" })).toBeVisible();
     await check(page, width, "Settings: Metadata");
 
+    await page.goto(url("settings/providers"));
+    await expect(page.getByRole("heading", { level: 1, name: "Providers" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Metadata" })).toContainText("TMDB");
+    await expect(page.getByRole("region", { name: "Segments" })).toContainText("No providers for segments yet");
+    const subtitlesCard = page.getByRole("region", { name: "Subtitles" });
+    if (!(await subtitlesCard.getByText("OpenSubtitles.com").isVisible())) {
+      await subtitlesCard.getByRole("button", { name: "Add provider" }).click();
+      await page.getByRole("menuitem", { name: "OpenSubtitles.com" }).click();
+      await expect(page.getByRole("dialog", { name: "Set up OpenSubtitles.com" })).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("dialog")).toBeHidden();
+    }
+    await expect(subtitlesCard).toContainText("OpenSubtitles.com");
+    await check(page, width, "Settings: Providers");
+    await subtitlesCard.getByRole("button", { name: "Set up" }).click();
+    await expect(page.getByRole("dialog", { name: "Set up OpenSubtitles.com" })).toBeVisible();
+    await check(page, width, "Settings: Providers with the Set up dialog");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toBeHidden();
+
     await page.goto(url("settings/subtitles"));
     await expect(page.getByRole("heading", { level: 1, name: "Subtitles" })).toBeVisible();
     await expect(page.getByRole("region", { name: "Providers" })).toContainText("OpenSubtitles.com");
     await check(page, width, "Settings: Subtitles");
-    await page.getByRole("region", { name: "Providers" }).getByRole("button", { name: "Set up" }).first().click();
-    await expect(page.getByRole("dialog", { name: "Set up OpenSubtitles.com" })).toBeVisible();
-    await check(page, width, "Settings: Subtitles with the Set up dialog");
-    await page.keyboard.press("Escape");
-    await expect(page.getByRole("dialog")).toBeHidden();
 
     await page.goto(url("settings/transcoding"));
     await expect(page.getByRole("heading", { level: 1, name: "Transcoding" })).toBeVisible();

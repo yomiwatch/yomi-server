@@ -5,7 +5,7 @@
 import { cleanup, render } from "@solidjs/testing-library";
 import { afterEach, beforeEach, vi } from "vitest";
 import App from "../../App";
-import type { RatingSystem, Settings, Status } from "../../api/types";
+import type { Provider, RatingSystem, Settings, Status } from "../../api/types";
 import { forgetServerInfo } from "../../auth";
 import { setLang } from "../../i18n";
 
@@ -60,7 +60,59 @@ export const srv = {
   bodies: {} as Record<string, unknown>,
   settings: baseSettings,
   signals: {} as Record<string, AbortSignal | undefined>,
+  providers: [] as Provider[],
 };
+
+/** The providers of the fake server (GET /providers): TMDB, OpenSubtitles.com (not added) and a new one. */
+export function baseProviders(): Provider[] {
+  return [
+    {
+      id: "tmdb", kind: "metadata", name: "TMDB", added: true, available: true, configured: true, removable: false, testable: false,
+      quota: false, remaining: null, keySource: "builtin", fields: [{ name: "key", secret: true, optional: true, max: 512, set: false }],
+    },
+    {
+      id: "opensubtitles", kind: "subtitles", name: "OpenSubtitles.com", added: false, available: true, configured: false, removable: true,
+      testable: true, quota: true, remaining: null,
+      fields: [
+        { name: "username", secret: false, optional: true, max: 128, set: false },
+        { name: "password", secret: true, optional: true, max: 256, set: false },
+      ],
+    },
+  ];
+}
+
+/**
+ * Installs fake /providers routes (GET, POST add, DELETE, PUT fields, POST test)
+ * that keep their state in `srv.providers`.
+ */
+export function fakeProviders() {
+  srv.providers = baseProviders();
+  const find = (path: string) => srv.providers.find((p) => p.id === path)!;
+  srv.routes["GET /providers"] = () => [200, srv.providers];
+  for (const base of srv.providers) {
+    const id = base.id;
+    srv.routes[`POST /providers/${id}`] = () => {
+      Object.assign(find(id), { added: true });
+      return [200, find(id)];
+    };
+    srv.routes[`DELETE /providers/${id}`] = () => {
+      const p = find(id);
+      if (!p.removable) return [409, { error: "no", code: "provider_not_removable" }];
+      Object.assign(p, { added: false, configured: false, fields: p.fields.map((f) => ({ ...f, set: false, value: undefined })) });
+      return [204];
+    };
+    srv.routes[`PUT /providers/${id}`] = (b) => {
+      const p = find(id);
+      const fields = (b as { fields: Record<string, string> }).fields;
+      p.fields = p.fields.map((f) => (f.name in fields ? { ...f, set: fields[f.name] !== "", value: f.secret ? undefined : fields[f.name] } : f));
+      p.configured = p.fields.every((f) => f.optional || f.set);
+      if (id === "tmdb") p.keySource = p.fields[0].set ? "own" : "builtin";
+      return [200, p];
+    };
+    srv.routes[`POST /providers/${id}/test`] = () =>
+      find(id).testable ? [200, { remaining: 12 }] : [400, { error: "no", code: "provider_not_testable" }];
+  }
+}
 
 /** What the server does with a PUT /settings body (roughly). */
 function applyChanges(b: Record<string, unknown>): Settings {

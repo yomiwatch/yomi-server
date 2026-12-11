@@ -61,8 +61,8 @@ describe("Nav settings submenu", () => {
     const sub = nav.querySelector(".nav-sublist")!;
     const links = within(sub as HTMLElement).getAllByRole("link");
     expect(links.map((a) => a.getAttribute("href"))).toEqual(settingsSections.map((s) => `/admin/settings/${s}`));
-    expect(links.map((a) => a.textContent)).toEqual(["General", "Metadata", "Subtitles", "Transcoding", "Network"]);
-    expect(links.map((a) => a.getAttribute("aria-current"))).toEqual([null, null, "page", null, null]);
+    expect(links.map((a) => a.textContent)).toEqual(["General", "Providers", "Metadata", "Subtitles", "Transcoding", "Network"]);
+    expect(links.map((a) => a.getAttribute("aria-current"))).toEqual([null, null, null, "page", null, null]);
     expect(screen.getByRole("link", { name: "Settings" }).getAttribute("aria-current")).toBe("true");
   });
 

@@ -1,12 +1,15 @@
 import { fireEvent, screen, waitFor, within } from "@solidjs/testing-library";
 import { beforeEach, describe, expect, it } from "vitest";
-import type { Settings, SubtitleProvider } from "../../api/types";
+import type { Provider, Settings, SubtitleProvider } from "../../api/types";
 import { setLang } from "../../i18n";
 import { baseSettings, open, srv, useFakeServer, type Reply } from "./testServer";
 
 useFakeServer();
 
-const opensubtitles: SubtitleProvider = {
+/** A subtitle provider row with the fields GET /providers adds. */
+type Row = SubtitleProvider & { fields: Provider["fields"] };
+
+const opensubtitles: Row = {
   id: "opensubtitles",
   name: "OpenSubtitles.com",
   enabled: true,
@@ -19,7 +22,7 @@ const opensubtitles: SubtitleProvider = {
     { name: "password", secret: true, max: 256, optional: true, set: true },
   ],
 };
-const gone: SubtitleProvider = {
+const gone: Row = {
   id: "gone",
   name: "Gone Subs",
   enabled: false,
@@ -29,7 +32,7 @@ const gone: SubtitleProvider = {
   remaining: null,
   fields: [],
 };
-const fresh: SubtitleProvider = {
+const fresh: Row = {
   id: "fresh",
   name: "Fresh Subs",
   enabled: false,
@@ -40,10 +43,12 @@ const fresh: SubtitleProvider = {
   fields: [{ name: "apiKey", secret: true, max: 64, set: false }],
 };
 
-let providers: SubtitleProvider[];
+let providers: Row[];
+
+const full = (p: Row): Provider => ({ ...p, kind: "subtitles", added: true, removable: true, testable: true });
 
 /** What the server does with a PUT /subtitles/providers body (roughly). */
-function applyProviders(b: { order?: string[]; enabled?: Record<string, boolean>; fields?: Record<string, Record<string, string>> }): SubtitleProvider[] {
+function applyProviders(b: { order?: string[]; enabled?: Record<string, boolean>; fields?: Record<string, Record<string, string>> }): Row[] {
   let list = providers.map((p) => ({ ...p, enabled: b.enabled?.[p.id] ?? p.enabled }));
   if (b.order) list = [...b.order.map((id) => list.find((p) => p.id === id)!), ...list.filter((p) => !b.order!.includes(p.id))];
   for (const [id, fields] of Object.entries(b.fields ?? {})) {
@@ -67,6 +72,13 @@ beforeEach(() => {
   providers = [opensubtitles, gone, fresh];
   srv.routes["GET /subtitles/providers"] = () => [200, providers];
   srv.routes["PUT /subtitles/providers"] = (b) => [200, applyProviders(b as Parameters<typeof applyProviders>[0])];
+  srv.routes["GET /providers"] = () => [200, providers.map(full)];
+  for (const id of ["opensubtitles", "gone", "fresh"]) {
+    srv.routes[`PUT /providers/${id}`] = (b) => {
+      applyProviders({ fields: { [id]: (b as { fields: Record<string, string> }).fields } });
+      return [200, full(providers.find((p) => p.id === id)!)];
+    };
+  }
   srv.routes["GET /subtitles/status"] = () => [200, { enabled: true, downloadedToday: 3, remaining: 17, nextRun: 0, running: false }];
 });
 
@@ -265,7 +277,7 @@ describe("Subtitles: providers", () => {
     fireEvent.change(screen.getByLabelText("Add a language"), { target: { value: "en" } });
     fireEvent.click(screen.getByRole("switch", { name: "Fresh Subs" }));
     fireEvent.click(button("Save"));
-    expect(await screen.findByText("This subtitle provider isn't available in this build.")).toBeTruthy();
+    expect(await screen.findByText("This provider isn't available in this build.")).toBeTruthy();
     expect(srv.settings.subtitleLanguages).toEqual(["en"]);
     expect(screen.getByText("English")).toBeTruthy();
     expect(screen.getByText("You have unsaved changes")).toBeTruthy();
@@ -284,7 +296,7 @@ describe("Subtitles: providers", () => {
     await loaded();
     fireEvent.click(screen.getByRole("switch", { name: "Fresh Subs" }));
     fireEvent.click(button("Save"));
-    expect(await screen.findByText("This subtitle provider isn't available in this build.")).toBeTruthy();
+    expect(await screen.findByText("This provider isn't available in this build.")).toBeTruthy();
     expect(screen.getByText("You have unsaved changes")).toBeTruthy();
   });
 
@@ -352,26 +364,26 @@ describe("Subtitles: Set up dialog", () => {
   });
 
   it("tests what is typed and shows the downloads left", async () => {
-    srv.routes["POST /subtitles/providers/opensubtitles/test"] = () => [200, { remaining: 12 }];
+    srv.routes["POST /providers/opensubtitles/test"] = () => [200, { remaining: 12 }];
     const dialog = await openDialog("OpenSubtitles.com");
     fireEvent.input(within(dialog).getByLabelText("User name"), { target: { value: "other" } });
     fireEvent.input(within(dialog).getByLabelText("Password"), { target: { value: "pw" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Test" }));
     expect(await within(dialog).findByText("Works. Downloads left today: 12.")).toBeTruthy();
-    expect(srv.bodies["POST /subtitles/providers/opensubtitles/test"]).toEqual({ fields: { username: "other", password: "pw" } });
+    expect(srv.bodies["POST /providers/opensubtitles/test"]).toEqual({ fields: { username: "other", password: "pw" } });
     expect(srv.calls).not.toContain("PUT /subtitles/providers");
   });
 
   it("tests with the saved secret when none is typed", async () => {
-    srv.routes["POST /subtitles/providers/opensubtitles/test"] = () => [200, { remaining: null }];
+    srv.routes["POST /providers/opensubtitles/test"] = () => [200, { remaining: null }];
     const dialog = await openDialog("OpenSubtitles.com");
     fireEvent.click(within(dialog).getByRole("button", { name: "Test" }));
     expect(await within(dialog).findByText("Works.")).toBeTruthy();
-    expect(srv.bodies["POST /subtitles/providers/opensubtitles/test"]).toEqual({ fields: { username: "me" } });
+    expect(srv.bodies["POST /providers/opensubtitles/test"]).toEqual({ fields: { username: "me" } });
   });
 
   it("shows a failed test", async () => {
-    srv.routes["POST /subtitles/providers/opensubtitles/test"] = (): Reply => [502, { error: "refused", code: "subtitles_failed" }];
+    srv.routes["POST /providers/opensubtitles/test"] = (): Reply => [502, { error: "refused", code: "subtitles_failed" }];
     const dialog = await openDialog("OpenSubtitles.com");
     fireEvent.click(within(dialog).getByRole("button", { name: "Test" }));
     expect(await within(dialog).findByText(/refused the login/)).toBeTruthy();
@@ -381,7 +393,7 @@ describe("Subtitles: Set up dialog", () => {
     const dialog = await openDialog("OpenSubtitles.com");
     fireEvent.input(within(dialog).getByLabelText("User name"), { target: { value: " new " } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(srv.bodies["PUT /subtitles/providers"]).toEqual({ fields: { opensubtitles: { username: "new" } } }));
+    await waitFor(() => expect(srv.bodies["PUT /providers/opensubtitles"]).toEqual({ fields: { username: "new" } }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
@@ -401,7 +413,7 @@ describe("Subtitles: Set up dialog", () => {
     const dialog = await openDialog("Fresh Subs");
     fireEvent.input(within(dialog).getByLabelText("apiKey"), { target: { value: "k3y" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(srv.bodies["PUT /subtitles/providers"]).toEqual({ fields: { fresh: { apiKey: "k3y" } } }));
+    await waitFor(() => expect(srv.bodies["PUT /providers/fresh"]).toEqual({ fields: { apiKey: "k3y" } }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
@@ -417,7 +429,7 @@ describe("Subtitles: Set up dialog", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(rowNames()).toEqual(["Gone Subs", "OpenSubtitles.com", "Fresh Subs"]);
     expect(screen.getByText("You have unsaved changes")).toBeTruthy();
-    expect(srv.bodies["PUT /subtitles/providers"]).toEqual({ fields: { fresh: { apiKey: "k3y" } } });
+    expect(srv.bodies["PUT /providers/fresh"]).toEqual({ fields: { apiKey: "k3y" } });
   });
 
   it("closes without a request when nothing changed", async () => {
@@ -428,19 +440,19 @@ describe("Subtitles: Set up dialog", () => {
   });
 
   it("removes a saved password at once, keeping the dialog open", async () => {
-    srv.routes["PUT /subtitles/providers"] = (b) => {
-      const list = applyProviders(b as Parameters<typeof applyProviders>[0]);
+    srv.routes["PUT /providers/opensubtitles"] = (b) => {
+      const list = applyProviders({ fields: { opensubtitles: (b as { fields: Record<string, string> }).fields } });
       providers = list.map((p) => (p.id === "opensubtitles" ? { ...p, configured: false } : p));
-      return [200, providers];
+      return [200, full(providers[0])];
     };
     const dialog = await openDialog("OpenSubtitles.com");
     fireEvent.click(within(dialog).getByRole("button", { name: "Remove Password" }));
-    await waitFor(() => expect(srv.bodies["PUT /subtitles/providers"]).toEqual({ fields: { opensubtitles: { password: "" } } }));
+    await waitFor(() => expect(srv.bodies["PUT /providers/opensubtitles"]).toEqual({ fields: { password: "" } }));
     await waitFor(() => expect(within(dialog).queryByRole("button", { name: "Remove Password" })).toBeNull());
     expect(within(dialog).queryByText("Saved")).toBeNull();
     expect(screen.getByRole("dialog", { name: "Set up OpenSubtitles.com" })).toBe(dialog);
     const row = screen.getByText("OpenSubtitles.com", { selector: ".provider-name" }).closest("li")!;
-    expect(within(row as HTMLElement).getByText("Not set up")).toBeTruthy();
+    expect(await within(row as HTMLElement).findByText("Not set up")).toBeTruthy();
   });
 
   it("offers no Remove for a secret that is not saved", async () => {
@@ -470,7 +482,7 @@ describe("Subtitles: Set up dialog", () => {
   });
 
   it("shows a field error in the dialog", async () => {
-    srv.routes["PUT /subtitles/providers"] = () => [400, { error: "bad", code: "invalid_provider_field" }];
+    srv.routes["PUT /providers/opensubtitles"] = () => [400, { error: "bad", code: "invalid_provider_field" }];
     const dialog = await openDialog("OpenSubtitles.com");
     fireEvent.input(within(dialog).getByLabelText("User name"), { target: { value: "x" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));

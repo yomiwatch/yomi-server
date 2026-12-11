@@ -5,6 +5,10 @@ under [Unreleased]; a release moves them under its version (`docs/releasing.md`)
 
 ## [Unreleased]
 
+### Changes & Improvements
+
+- **Providers in one place.** TMDB, OpenSubtitles and other sources are now added, set up and removed under Admin → Settings → Providers; the Metadata and Subtitles pages use the providers you added.
+
 ## [0.8.0] - 2026-12-11
 
 ### New Features

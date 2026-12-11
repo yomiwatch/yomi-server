@@ -6,7 +6,7 @@
 // dialog.
 import { createSignal, createUniqueId, For, onMount, Show } from "solid-js";
 import { api, ApiError, toApiError } from "../../api/client";
-import type { SubtitleProvider, SubtitleStatus } from "../../api/types";
+import type { Provider, SubtitleProvider, SubtitleStatus } from "../../api/types";
 import Button from "../../components/Button";
 import ErrorText from "../../components/ErrorText";
 import ProviderDialog from "../../components/ProviderDialog";
@@ -58,8 +58,8 @@ export default function Subtitles() {
   const [providersError, setProvidersError] = createSignal<ApiError>();
   const [order, setOrder] = createSignal<string[]>([]);
   const [enabled, setEnabled] = createSignal<Record<string, boolean>>({});
-  // The provider whose Set up dialog is open (its id: the dialog follows the list).
-  const [setUp, setSetUp] = createSignal<string>();
+  // The provider whose Set up dialog is open, with its fields (from GET /providers).
+  const [setUp, setSetUp] = createSignal<Provider>();
   const [status, setStatus] = createSignal<SubtitleStatus>();
   const focus = createPageFocus();
 
@@ -127,6 +127,26 @@ export default function Subtitles() {
     }
   }
 
+  /** Opens the Set up dialog of a provider (the list of this page has no fields). */
+  async function openSetUp(id: string) {
+    try {
+      const p = (await api<Provider[]>("GET", "/providers")).find((x) => x.id === id);
+      if (p) setSetUp(p);
+    } catch (e) {
+      setProvidersError(toApiError(e));
+    }
+  }
+
+  /** The rows as the server has them now; the page's order and switches stay. */
+  async function refreshProviders() {
+    try {
+      setProviders(await api<SubtitleProvider[]>("GET", "/subtitles/providers"));
+    } catch (e) {
+      setProvidersError(toApiError(e));
+    }
+    void loadStatus(); // a new login can change today's downloads
+  }
+
   async function loadStatus() {
     try {
       const st = await api<SubtitleStatus>("GET", "/subtitles/status");
@@ -190,18 +210,17 @@ export default function Subtitles() {
       barError={errors.bar()}
       dialogs={
         <Show when={setUp()}>
-          {(id) => (
+          {(p) => (
             <ProviderDialog
-              provider={provider(id())}
+              provider={p()}
               onClose={() => setSetUp(undefined)}
-              onSaved={(list) => {
-                setProviders(list);
+              onSaved={() => {
                 setSetUp(undefined);
-                void loadStatus(); // a new login can change today's downloads
+                void refreshProviders();
               }}
-              onChanged={(list) => {
-                setProviders(list);
-                void loadStatus();
+              onChanged={(updated) => {
+                setSetUp(updated);
+                void refreshProviders();
               }}
             />
           )}
@@ -268,7 +287,7 @@ export default function Subtitles() {
                 provider={provider}
                 onToggle={(id, on) => setEnabled({ ...enabled(), [id]: on })}
                 onMove={move}
-                onSetUp={(p) => setSetUp(p.id)}
+                onSetUp={(p) => void openSetUp(p.id)}
               />
             </Show>
           </section>

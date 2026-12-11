@@ -1,12 +1,12 @@
-// "Set up" of a subtitle provider: its fields (labels from i18n
+// "Set up" of a provider: its fields (labels from i18n
 // subprovider.<id>.<field>, else the field name), a Test of what is typed
-// (nothing is saved; shows the downloads left today) and Save, which sends
-// only the changed fields with PUT /subtitles/providers. A secret field
+// when the provider has one (nothing is saved; shows the downloads left
+// today) and Save, which sends only the changed fields with PUT /providers/{id}. A secret field
 // starts empty ("Saved" when it has a value) and is only sent when typed;
 // Remove clears a saved one at once. Closing with typed input asks first.
 import { createSignal, For, Show } from "solid-js";
 import { api } from "../api/client";
-import type { SubtitleProvider, SubtitleProviderField, SubtitleProviderTest } from "../api/types";
+import type { Provider, ProviderField, ProviderTest } from "../api/types";
 import { createAction } from "../forms";
 import { errorText, hasKey, t } from "../i18n";
 import Button from "./Button";
@@ -16,12 +16,12 @@ import ErrorText from "./ErrorText";
 import Field from "./Field";
 
 export interface ProviderDialogProps {
-  provider: SubtitleProvider;
+  provider: Provider;
   onClose: () => void;
-  /** The fields were saved: the providers as the server has them now (the dialog is done). */
-  onSaved: (providers: SubtitleProvider[]) => void;
-  /** A saved secret was removed: the providers as the server has them now (the dialog stays). */
-  onChanged: (providers: SubtitleProvider[]) => void;
+  /** The fields were saved: the provider as the server has it now (the dialog is done). */
+  onSaved: (provider: Provider) => void;
+  /** A saved secret was removed: the provider as the server has it now (the dialog stays). */
+  onChanged: (provider: Provider) => void;
 }
 
 /** The label of a provider's field; the field name when not translated. */
@@ -36,7 +36,7 @@ export default function ProviderDialog(props: ProviderDialogProps) {
   const [values, setValues] = createSignal<Record<string, string>>(
     Object.fromEntries(props.provider.fields.map((f) => [f.name, f.secret ? "" : (f.value ?? "")])),
   );
-  const value = (f: SubtitleProviderField) => values()[f.name] ?? "";
+  const value = (f: ProviderField) => values()[f.name] ?? "";
 
   /** The typed fields: a secret one only when typed, the others trimmed. */
   function typed(onlyChanged: boolean): Record<string, string> {
@@ -48,27 +48,34 @@ export default function ProviderDialog(props: ProviderDialogProps) {
     return out;
   }
 
+  /** The hint under a field: "Saved", else what the provider says about it, else "Optional". */
+  const fieldHint = (f: ProviderField) => {
+    if (f.secret && f.set) return t("subprovider.saved");
+    if (hasKey(`subprovider.${p().id}.${f.name}.hint`)) return t(`subprovider.${p().id}.${f.name}.hint`);
+    return f.optional ? t("subprovider.optional") : undefined;
+  };
+
   const dirty = () => Object.keys(typed(true)).length > 0;
   const guard = createDiscardGuard(dirty, () => props.onClose());
 
   const remove = createAction(async (name: string) => {
-    const list = await api<SubtitleProvider[]>("PUT", "/subtitles/providers", { fields: { [p().id]: { [name]: "" } } });
-    props.onChanged(list);
-    return list;
+    const updated = await api<Provider>("PUT", `/providers/${p().id}`, { fields: { [name]: "" } });
+    props.onChanged(updated);
+    return updated;
   });
 
-  const [tested, setTested] = createSignal<SubtitleProviderTest>();
+  const [tested, setTested] = createSignal<ProviderTest>();
   const test = createAction(async () => {
     setTested(undefined);
-    const r = await api<SubtitleProviderTest>("POST", `/subtitles/providers/${p().id}/test`, { fields: typed(false) });
+    const r = await api<ProviderTest>("POST", `/providers/${p().id}/test`, { fields: typed(false) });
     setTested(r);
     return r;
   });
 
   const save = createAction(async (fields: Record<string, string>) => {
-    const list = await api<SubtitleProvider[]>("PUT", "/subtitles/providers", { fields: { [p().id]: fields } });
-    props.onSaved(list);
-    return list;
+    const updated = await api<Provider>("PUT", `/providers/${p().id}`, { fields });
+    props.onSaved(updated);
+    return updated;
   });
 
   function submit(e: SubmitEvent) {
@@ -114,7 +121,7 @@ export default function ProviderDialog(props: ProviderDialogProps) {
               type={f.secret ? "password" : "text"}
               autocomplete={f.secret ? "new-password" : "off"}
               label={fieldLabel(p().id, f.name)}
-              hint={f.secret && f.set ? t("subprovider.saved") : f.optional ? t("subprovider.optional") : undefined}
+              hint={fieldHint(f)}
               maxLength={f.max > 0 ? f.max : undefined}
               value={value(f)}
               onInput={(e) => setValues({ ...values(), [f.name]: e.currentTarget.value })}
@@ -134,19 +141,21 @@ export default function ProviderDialog(props: ProviderDialogProps) {
           )}
         </For>
         <ErrorText>{remove.error() && errorText(remove.error()!)}</ErrorText>
-        <div class="form-actions">
-          <Button size="sm" busy={test.pending()} onClick={() => void test.run()}>
-            {t("subprovider.test")}
-          </Button>
-          <Show when={testText()}>
-            {(txt) => (
-              <span class="success-text" role="status">
-                {txt()}
-              </span>
-            )}
-          </Show>
-          <ErrorText>{test.error() && errorText(test.error()!)}</ErrorText>
-        </div>
+        <Show when={p().testable}>
+          <div class="form-actions">
+            <Button size="sm" busy={test.pending()} onClick={() => void test.run()}>
+              {t("subprovider.test")}
+            </Button>
+            <Show when={testText()}>
+              {(txt) => (
+                <span class="success-text" role="status">
+                  {txt()}
+                </span>
+              )}
+            </Show>
+            <ErrorText>{test.error() && errorText(test.error()!)}</ErrorText>
+          </div>
+        </Show>
         <ErrorText>{save.error() && errorText(save.error()!)}</ErrorText>
       </form>
       {guard.confirm}

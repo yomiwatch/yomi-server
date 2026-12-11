@@ -4,7 +4,7 @@
 // and the switches are the page's input (saved with its Save bar); "Set up"
 // opens the provider's dialog.
 import { createUniqueId, For } from "solid-js";
-import type { SubtitleProvider } from "../api/types";
+import type { Provider, SubtitleProvider } from "../api/types";
 import { t } from "../i18n";
 import Button from "./Button";
 import Switch from "./Switch";
@@ -21,7 +21,7 @@ export interface ProviderListProps {
 }
 
 /** The state of a provider in its row. */
-export function providerState(p: SubtitleProvider): string {
+export function providerState(p: Pick<Provider, "available" | "configured" | "quota" | "remaining">): string {
   if (!p.available) return t("subprovider.unavailable");
   if (!p.configured) return t("subprovider.notSetUp");
   if (p.quota && p.remaining !== null) return t("subprovider.left", { count: p.remaining });
