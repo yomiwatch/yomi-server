@@ -554,6 +554,33 @@ func TestCleanupOfDeletedFiles(t *testing.T) {
 	}
 }
 
+// The fingerprint folders of the audio analysis go with their file, like the
+// subtitle folders; the ones of existing files stay.
+func TestCleanupOfFingerprintFolders(t *testing.T) {
+	e := newEnv(t)
+	_, f, _ := e.movie("Dune", 1, probeRef, 1)
+	live := filepath.Join(e.config, "fingerprints", strconv.FormatInt(f, 10))
+	gone := filepath.Join(e.config, "fingerprints", strconv.FormatInt(f+1000, 10))
+	other := filepath.Join(e.config, "fingerprints", "notanumber")
+	for _, d := range []string{live, gone, other} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		os.WriteFile(filepath.Join(d, "fingerprint.bin"), []byte("x"), 0o644)
+	}
+	if err := e.w.cleanup(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(gone); !os.IsNotExist(err) {
+		t.Errorf("orphaned fingerprint folder still there: %v", err)
+	}
+	for _, d := range []string{live, other} {
+		if _, err := os.Stat(d); err != nil {
+			t.Errorf("folder removed: %v", err)
+		}
+	}
+}
+
 func TestOffWithoutProvider(t *testing.T) {
 	e := newEnv(t)
 	e.exec(`UPDATE settings SET value = '[{"id":"opensubtitles","enabled":false}]' WHERE key = 'subtitle_providers'`)

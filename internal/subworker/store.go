@@ -430,7 +430,17 @@ func (w *Worker) cleanup(ctx context.Context) error {
 	if err := w.sweepOrphans(ctx); err != nil {
 		return err
 	}
-	root := filepath.Join(w.cfg.ConfigDir, "subtitles")
+	// The per-file folders of the subtitles and of the audio fingerprints.
+	for _, dir := range []string{"subtitles", "fingerprints"} {
+		if err := w.removeOrphanDirs(ctx, filepath.Join(w.cfg.ConfigDir, dir)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// removeOrphanDirs removes the folders <root>/<fileID> whose file row is gone.
+func (w *Worker) removeOrphanDirs(ctx context.Context, root string) error {
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return nil // nothing written yet

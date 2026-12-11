@@ -320,6 +320,13 @@ func run(cfg config.Config, log *slog.Logger) error {
 		AudioAvailable: audioAvailable,
 	})
 
+	// Audio analysis (intros, recaps and credits found by comparing the
+	// episodes of a season) needs ffmpeg with the chromaprint muxer.
+	audioAvailable := fingerprint.Available(ctx, cfg.FFmpeg)
+	if !audioAvailable {
+		log.Warn("audio analysis is not available: this ffmpeg has no chromaprint muxer", "ffmpeg", cfg.FFmpeg)
+	}
+
 	api = httpapi.New(httpapi.Config{
 		Updates: checker, Install: cfg.Install, Deprecated: deprecated,
 		DB: database, ReadDB: readDB, Auth: authSvc, Player: httpapi.NewManagerPlayer(mgr), Connect: addr,
@@ -332,6 +339,7 @@ func run(cfg config.Config, log *slog.Logger) error {
 		SubtitleDir:     filepath.Join(cfg.TranscodeDir, "subs"),
 		SubtitleService: subWorker, SubtitleProviders: subProviders,
 		SegmentService: segWorker, Providers: segProviders,
+		AudioAvailable: audioAvailable,
 		AdminHosts:     cfg.AdminHosts,
 		TrustedProxies: cfg.TrustedProxies,
 		MediaDir:       cfg.MediaDir, CustomURL: cfg.CustomURL, CustomURLSource: customURLSource, CustomURLRejected: customURLRejected, BuiltinTMDBKey: cfg.BuiltinTMDBKey,

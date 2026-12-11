@@ -20,19 +20,28 @@ type segmentSourceJSON struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
 	Enabled bool   `json:"enabled"`
+	// Available is false for audio analysis when this server's ffmpeg has no
+	// Chromaprint: listed, but it cannot be switched on.
+	Available bool `json:"available"`
 }
 
-// segmentSources are the sources in their order: chapters and the added
-// segment providers.
+// segmentSources are the sources in their order: chapters, audio analysis
+// and the added segment providers.
 func (a *API) segmentSources(get subsettings.Getter) []segmentSourceJSON {
 	all := a.providerEntries()
 	out := []segmentSourceJSON{}
 	for _, s := range segsettings.Sources(providers.Getter(get), all) {
-		name := "Chapters"
-		if e, ok := providers.Find(all, s.ID); ok {
-			name = e.Name
+		name, available := "Chapters", true
+		switch s.ID {
+		case segments.SourceChapters:
+		case segments.SourceAudio:
+			name, available = "Audio analysis", a.cfg.AudioAvailable
+		default:
+			if e, ok := providers.Find(all, s.ID); ok {
+				name = e.Name
+			}
 		}
-		out = append(out, segmentSourceJSON{ID: s.ID, Name: name, Enabled: s.Enabled})
+		out = append(out, segmentSourceJSON{ID: s.ID, Name: name, Enabled: s.Enabled, Available: available})
 	}
 	return out
 }
@@ -60,6 +69,13 @@ func (a *API) putSegmentSources(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, id := range ids {
 		if id == segments.SourceChapters {
+			continue
+		}
+		if id == segments.SourceAudio {
+			if b.Enabled[id] && !a.cfg.AudioAvailable {
+				writeError(w, http.StatusBadRequest, apierr.CodeSegmentSourceUnavailable, "this server's ffmpeg has no Chromaprint")
+				return
+			}
 			continue
 		}
 		if e, ok := providers.Find(all, id); !ok || e.Kind != providers.KindSegments {

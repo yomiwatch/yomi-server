@@ -32,9 +32,13 @@ func (f *fakeSegments) queue() []int64 {
 }
 
 // segmentsEnv has TheIntroDB as an extra provider; f nil: no segment worker.
-func segmentsEnv(t *testing.T, f *fakeSegments) *env {
+func segmentsEnv(t *testing.T, f *fakeSegments) *env { return segmentsEnvAudio(t, f, true) }
+
+// segmentsEnvAudio is segmentsEnv with ffmpeg having Chromaprint or not.
+func segmentsEnvAudio(t *testing.T, f *fakeSegments, audio bool) *env {
 	t.Helper()
 	return newEnv(t, func(c *Config) {
+		c.AudioAvailable = audio
 		c.Providers = []providers.Entry{{ID: "theintrodb", Name: "TheIntroDB", Kind: providers.KindSegments,
 			Fields: []subprovider.Field{{Name: "apiKey", Secret: true, Optional: true, Max: 256}}, Removable: true,
 			DefaultAdded: func(providers.Getter) bool { return true }}}
@@ -48,13 +52,14 @@ type segmentSourceOut struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
 	Enabled bool   `json:"enabled"`
+	Avail   bool   `json:"available"`
 }
 
 func TestSegmentSourcesGet(t *testing.T) {
 	e := segmentsEnv(t, &fakeSegments{})
 	w := e.adminDo("GET", "/segments/sources", nil)
 	wantStatus(t, w, 200)
-	want := []segmentSourceOut{{"chapters", "Chapters", true}, {"theintrodb", "TheIntroDB", true}}
+	want := []segmentSourceOut{{"chapters", "Chapters", true, true}, {"theintrodb", "TheIntroDB", true, true}, {"audio", "Audio analysis", true, true}}
 	if got := decodeBody[[]segmentSourceOut](t, w); !reflect.DeepEqual(got, want) {
 		t.Fatalf("sources = %+v", got)
 	}
@@ -64,7 +69,7 @@ func TestSegmentSourcesPut(t *testing.T) {
 	e := segmentsEnv(t, nil)
 	w := e.adminDo("PUT", "/segments/sources", map[string]any{"order": []string{"theintrodb"}, "enabled": map[string]bool{"chapters": false}})
 	wantStatus(t, w, 200)
-	want := []segmentSourceOut{{"theintrodb", "TheIntroDB", true}, {"chapters", "Chapters", false}}
+	want := []segmentSourceOut{{"theintrodb", "TheIntroDB", true, true}, {"chapters", "Chapters", false, true}, {"audio", "Audio analysis", true, true}}
 	if got := decodeBody[[]segmentSourceOut](t, w); !reflect.DeepEqual(got, want) {
 		t.Fatalf("answer = %+v", got)
 	}
@@ -74,7 +79,7 @@ func TestSegmentSourcesPut(t *testing.T) {
 	// Only the switch: the order stays.
 	w = e.adminDo("PUT", "/segments/sources", map[string]any{"enabled": map[string]bool{"theintrodb": false}})
 	wantStatus(t, w, 200)
-	want = []segmentSourceOut{{"theintrodb", "TheIntroDB", false}, {"chapters", "Chapters", false}}
+	want = []segmentSourceOut{{"theintrodb", "TheIntroDB", false, true}, {"chapters", "Chapters", false, true}, {"audio", "Audio analysis", true, true}}
 	if got := decodeBody[[]segmentSourceOut](t, w); !reflect.DeepEqual(got, want) {
 		t.Fatalf("answer = %+v", got)
 	}
@@ -93,8 +98,45 @@ func TestSegmentSourcesPut(t *testing.T) {
 	w = e.adminDo("PUT", "/segments/sources", map[string]any{"order": []string{"theintrodb", "chapters"}})
 	wantStatus(t, w, 400)
 	wantError(t, w, "provider_not_added")
-	if got := decodeBody[[]segmentSourceOut](t, e.adminDo("GET", "/segments/sources", nil)); !reflect.DeepEqual(got, []segmentSourceOut{{"chapters", "Chapters", false}}) {
+	if got := decodeBody[[]segmentSourceOut](t, e.adminDo("GET", "/segments/sources", nil)); !reflect.DeepEqual(got, []segmentSourceOut{{"chapters", "Chapters", false, true}, {"audio", "Audio analysis", true, true}}) {
 		t.Fatalf("sources after removal = %+v", got)
+	}
+}
+
+// Audio analysis is listed without Chromaprint, as not available.
+func TestSegmentSourcesAudioUnavailable(t *testing.T) {
+	e := segmentsEnvAudio(t, &fakeSegments{}, false)
+	w := e.adminDo("GET", "/segments/sources", nil)
+	wantStatus(t, w, 200)
+	want := []segmentSourceOut{{"chapters", "Chapters", true, true}, {"theintrodb", "TheIntroDB", true, true}, {"audio", "Audio analysis", true, false}}
+	if got := decodeBody[[]segmentSourceOut](t, w); !reflect.DeepEqual(got, want) {
+		t.Fatalf("sources = %+v", got)
+	}
+	// Switching it on is refused, also with other changes in the request.
+	w = e.adminDo("PUT", "/segments/sources", map[string]any{"enabled": map[string]bool{"audio": true, "chapters": false}})
+	wantStatus(t, w, 400)
+	wantError(t, w, "segment_source_unavailable")
+	if got := decodeBody[[]segmentSourceOut](t, e.adminDo("GET", "/segments/sources", nil)); !reflect.DeepEqual(got, want) {
+		t.Fatalf("sources after refusal = %+v", got)
+	}
+	// Switching it off, or ordering it, is fine.
+	w = e.adminDo("PUT", "/segments/sources", map[string]any{"order": []string{"audio"}, "enabled": map[string]bool{"audio": false}})
+	wantStatus(t, w, 200)
+	want = []segmentSourceOut{{"audio", "Audio analysis", false, false}, {"chapters", "Chapters", true, true}, {"theintrodb", "TheIntroDB", true, true}}
+	if got := decodeBody[[]segmentSourceOut](t, w); !reflect.DeepEqual(got, want) {
+		t.Fatalf("answer = %+v", got)
+	}
+}
+
+// With Chromaprint, audio analysis can be switched on and ordered.
+func TestSegmentSourcesAudioPut(t *testing.T) {
+	e := segmentsEnv(t, nil)
+	wantStatus(t, e.adminDo("PUT", "/segments/sources", map[string]any{"enabled": map[string]bool{"audio": false}}), 200)
+	w := e.adminDo("PUT", "/segments/sources", map[string]any{"order": []string{"audio", "chapters"}, "enabled": map[string]bool{"audio": true}})
+	wantStatus(t, w, 200)
+	want := []segmentSourceOut{{"audio", "Audio analysis", true, true}, {"chapters", "Chapters", true, true}, {"theintrodb", "TheIntroDB", true, true}}
+	if got := decodeBody[[]segmentSourceOut](t, w); !reflect.DeepEqual(got, want) {
+		t.Fatalf("answer = %+v", got)
 	}
 }
 
