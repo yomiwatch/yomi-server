@@ -178,9 +178,15 @@ var schemaV28 string
 //go:embed schema_v29.sql
 var schemaV29 string
 
+// schemaV30: segments (intro, recap, credits, preview) per file and the
+// lookups done per source.
+//
+//go:embed schema_v30.sql
+var schemaV30 string
+
 // migrations[i] takes the schema from version i to version i+1.
 // Append new migrations at the end; never change existing ones.
-var migrations = []string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5, schemaV6, schemaV7, schemaV8, schemaV9, schemaV10, schemaV11, schemaV12, schemaV13, schemaV14, schemaV15, schemaV16, schemaV17, schemaV18, schemaV19, schemaV20, schemaV21, schemaV22, schemaV23, schemaV24, schemaV25, schemaV26, schemaV27, schemaV28, schemaV29}
+var migrations = []string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5, schemaV6, schemaV7, schemaV8, schemaV9, schemaV10, schemaV11, schemaV12, schemaV13, schemaV14, schemaV15, schemaV16, schemaV17, schemaV18, schemaV19, schemaV20, schemaV21, schemaV22, schemaV23, schemaV24, schemaV25, schemaV26, schemaV27, schemaV28, schemaV29, schemaV30}
 
 // Open opens (and migrates) the database at path. ":memory:" gives an
 // in-memory database. The returned handle is the only writer: it has one
