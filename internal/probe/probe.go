@@ -41,6 +41,13 @@ type Info struct {
 	Video     Video
 	Audio     []Audio
 	Subtitles []Subtitle
+	Chapters  []Chapter
+}
+
+// Chapter is one chapter mark of a file.
+type Chapter struct {
+	StartS, EndS float64
+	Title        string
 }
 
 type rawStream struct {
@@ -68,6 +75,11 @@ type rawOutput struct {
 		Duration   string `json:"duration"`
 		BitRate    string `json:"bit_rate"`
 	} `json:"format"`
+	Chapters []struct {
+		StartTime string            `json:"start_time"`
+		EndTime   string            `json:"end_time"`
+		Tags      map[string]string `json:"tags"`
+	} `json:"chapters"`
 }
 
 var imageSubs = map[string]bool{"hdmv_pgs_subtitle": true, "dvd_subtitle": true, "dvb_subtitle": true, "xsub": true}
@@ -106,7 +118,21 @@ func Parse(ffprobeJSON []byte) (Info, error) {
 			})
 		}
 	}
+	for _, c := range raw.Chapters {
+		start, _ := strconv.ParseFloat(c.StartTime, 64)
+		end, _ := strconv.ParseFloat(c.EndTime, 64)
+		info.Chapters = append(info.Chapters, Chapter{StartS: start, EndS: end, Title: c.Tags["title"]})
+	}
 	return info, nil
+}
+
+// HasChapterInfo reports whether stored ffprobe JSON was made with -show_chapters
+// (it has a "chapters" key, possibly empty); older probes lack it.
+func HasChapterInfo(ffprobeJSON []byte) bool {
+	var raw struct {
+		Chapters json.RawMessage `json:"chapters"`
+	}
+	return json.Unmarshal(ffprobeJSON, &raw) == nil && raw.Chapters != nil
 }
 
 func language(s rawStream) string {
@@ -183,7 +209,7 @@ var timeout = 30 * time.Second
 func Run(ctx context.Context, ffprobe, path string) (Info, []byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, ffprobe, "-v", "error", "-print_format", "json", "-show_format", "-show_streams", path)
+	cmd := exec.CommandContext(ctx, ffprobe, "-v", "error", "-print_format", "json", "-show_format", "-show_streams", "-show_chapters", path)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	cmd.WaitDelay = time.Second
@@ -198,4 +224,25 @@ func Run(ctx context.Context, ffprobe, path string) (Info, []byte, error) {
 		return Info{}, nil, err
 	}
 	return info, stdout.Bytes(), nil
+}
+
+// RunChapters reads only the chapters of a file (for files probed before chapters were stored).
+func RunChapters(ctx context.Context, ffprobe, path string) ([]Chapter, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, ffprobe, "-v", "error", "-print_format", "json", "-show_chapters", path)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	cmd.WaitDelay = time.Second
+	if err := cmd.Run(); err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, fmt.Errorf("ffprobe: timed out after %s: %w", timeout, ctx.Err())
+		}
+		return nil, fmt.Errorf("ffprobe failed: %w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	info, err := Parse(stdout.Bytes())
+	if err != nil {
+		return nil, err
+	}
+	return info.Chapters, nil
 }
