@@ -170,3 +170,46 @@ func TestParsePacketsAndFirstKeyframe(t *testing.T) {
 		t.Error("keyframe found without one")
 	}
 }
+
+func TestParseChapters(t *testing.T) {
+	info, err := Parse([]byte(`{"streams":[],"format":{},"chapters":[{"start_time":"0.000","end_time":"62.5","tags":{"title":"Intro"}}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Chapter{{StartS: 0, EndS: 62.5, Title: "Intro"}}
+	if !reflect.DeepEqual(info.Chapters, want) {
+		t.Fatalf("Chapters = %+v, want %+v", info.Chapters, want)
+	}
+}
+
+func TestHasChapterInfo(t *testing.T) {
+	for _, c := range []struct {
+		json string
+		want bool
+	}{
+		{`{"streams":[],"chapters":[{"start_time":"0","end_time":"1"}]}`, true},
+		{`{"streams":[]}`, false},
+		{`{"chapters":[]}`, true},
+		{`not json`, false},
+	} {
+		if got := HasChapterInfo([]byte(c.json)); got != c.want {
+			t.Errorf("HasChapterInfo(%s) = %v, want %v", c.json, got, c.want)
+		}
+	}
+}
+
+func TestRunChapters(t *testing.T) {
+	script := filepath.Join(t.TempDir(), "ffprobe.sh")
+	body := "#!/bin/sh\necho '{\"chapters\":[{\"start_time\":\"1.5\",\"end_time\":\"9\",\"tags\":{\"title\":\"Credits\"}}]}'\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got, err := RunChapters(context.Background(), script, "x.mkv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Chapter{{StartS: 1.5, EndS: 9, Title: "Credits"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+}

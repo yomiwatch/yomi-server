@@ -324,6 +324,49 @@ func TestSubtitleProvidersUpgradeKeepsOpenSubtitles(t *testing.T) {
 	}
 }
 
+// An upgraded server (or a new install: OpenSubtitles is on by default)
+// has no providers_added yet. The start stores it once, so switching
+// OpenSubtitles off does not take it off the list, and it can be switched
+// on again.
+func TestSubtitleProvidersUpgradeSwitchOffAndOn(t *testing.T) {
+	e := newEnv(t, func(c *Config) {
+		c.SubtitleProviders = []subprovider.Provider{fakeProvider{id: "opensubtitles", available: true}}
+	})
+	ctx := context.Background()
+	if _, err := e.db.ExecContext(ctx, `DELETE FROM settings WHERE key = 'providers_added'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.api.setSetting(ctx, subsettings.KeyProviders, `[{"id":"opensubtitles","enabled":true}]`); err != nil {
+		t.Fatal(err)
+	}
+	e.api.storeProvidersAdded(ctx) // what New does at the start
+	if got := e.api.setting(ctx, "providers_added"); got != `["tmdb","opensubtitles"]` {
+		t.Fatalf("providers_added = %q", got)
+	}
+	wantStatus(t, e.adminDo("PUT", "/subtitles/providers", map[string]any{"enabled": map[string]bool{"opensubtitles": false}}), 200)
+	if ps := e.providers(); len(ps) != 1 || ps[0].Enabled {
+		t.Fatalf("switched off = %+v", ps)
+	}
+	wantStatus(t, e.adminDo("PUT", "/subtitles/providers", map[string]any{"enabled": map[string]bool{"opensubtitles": true}}), 200)
+	if ps := e.providers(); len(ps) != 1 || !ps[0].Enabled {
+		t.Fatalf("switched on again = %+v", ps)
+	}
+	// A later start keeps what is stored.
+	wantStatus(t, e.adminDo("DELETE", "/providers/opensubtitles", nil), 204)
+	e.api.storeProvidersAdded(ctx)
+	if ps := e.providers(); len(ps) != 0 {
+		t.Fatalf("removed = %+v", ps)
+	}
+}
+
+// A new install stores providers_added at once.
+func TestProvidersAddedStoredAtStart(t *testing.T) {
+	e := providersEnv(t, nil)
+	if got := e.api.setting(context.Background(), "providers_added"); got != `["tmdb"]` {
+		t.Fatalf("providers_added = %q", got)
+	}
+}
+
 func TestAddSubtitleProviderSwitchesItOn(t *testing.T) {
 	e := providersEnv(t, nil)
 	e.addProviders("b") // not available: stays off

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/yomiwatch/yomi-server/internal/probe"
+	"github.com/yomiwatch/yomi-server/internal/segments"
 )
 
 var (
@@ -53,6 +54,8 @@ type Catalog struct {
 	onNewEpisodeCandidate func()
 	// shuffle (tests) replaces rand.Shuffle in Screensaver.
 	shuffle func(n int, swap func(i, j int))
+	// segmentSources (optional) are the enabled segment sources in order; nil: no segments.
+	segmentSources func(ctx context.Context) []segments.Source
 }
 
 // New creates a Catalog. now is the clock (time.Now in production).
@@ -70,6 +73,21 @@ func (c *Catalog) SetReader(r *sql.DB) {
 	if r != nil {
 		c.rd = r
 	}
+}
+
+// SetSegmentSources sets where the segment sources come from (settings and
+// added providers; the catalogue does not know those). Without it items
+// have no segments.
+func (c *Catalog) SetSegmentSources(f func(ctx context.Context) []segments.Source) {
+	c.segmentSources = f
+}
+
+// playedSegments are the segments of a file, merged by the sources.
+func (c *Catalog) playedSegments(ctx context.Context, fileID int64, durationS float64) ([]segments.Public, error) {
+	if c.segmentSources == nil {
+		return nil, nil
+	}
+	return segments.ForFile(ctx, c.rd, fileID, durationS, c.segmentSources(ctx))
 }
 
 // Images are the image URLs of an item. Episodes and seasons inherit logo,
@@ -162,6 +180,8 @@ type Detail struct {
 	Seasons     []Item          `json:"seasons,omitempty"`
 	Episodes    []Item          `json:"episodes,omitempty"`
 	NextEpisode *Item           `json:"nextEpisode,omitempty"`
+	// Segments: of the played file for a movie or episode (see segments.ForFile).
+	Segments []segments.Public `json:"segments,omitempty"`
 }
 
 // Home holds the rows of the home screen, in the order the apps show them
@@ -500,6 +520,9 @@ func (c *Catalog) Detail(ctx context.Context, profileID, id int64) (Detail, erro
 				d.Subtitles = append(d.Subtitles, e.Track)
 			}
 			d.Video = VideoOf(f.Info)
+			if d.Segments, err = c.playedSegments(ctx, f.ID, f.Info.DurationS); err != nil {
+				return Detail{}, err
+			}
 		}
 		if d.Kind == "episode" {
 			eps, err := c.seriesEpisodes(ctx, profileID, d.SeriesID)
@@ -716,7 +739,7 @@ func nextEpisode(eps []Item) *Item {
 }
 
 // SaveProgress stores a profile's position in a movie or episode. From
-// 90 % on the item counts as watched (and stays so).
+// 90 % on, or from a certain credits segment on, the item counts as watched (and stays so).
 func (c *Catalog) SaveProgress(ctx context.Context, profileID, itemID int64, positionS, durationS float64) error {
 	if !finite(positionS) || !finite(durationS) || positionS < 0 || durationS <= 0 {
 		return ErrInvalidProgress
@@ -732,6 +755,8 @@ func (c *Catalog) SaveProgress(ctx context.Context, profileID, itemID int64, pos
 	watched := 0
 	if positionS >= watchedFraction*durationS {
 		watched = 1
+	} else if c.atCredits(ctx, itemID, positionS, durationS) {
+		watched = 1
 	}
 	if _, err := c.db.ExecContext(ctx, `INSERT INTO progress(profile_id, item_id, position_s, duration_s, watched, updated_at)
 		VALUES(?, ?, ?, ?, ?, ?)
@@ -742,6 +767,33 @@ func (c *Catalog) SaveProgress(ctx context.Context, profileID, itemID int64, pos
 		return fmt.Errorf("store progress: %w", err)
 	}
 	return nil
+}
+
+// creditsMinFraction: credits that start before this fraction of the
+// duration are not the end credits (the SDK's CREDITS_MIN_FRACTION, where
+// the players put the Next card).
+const creditsMinFraction = 0.8
+
+// atCredits: the position is at or past the start of the certain end
+// credits of the played file (starting at 80 % of durationS or later).
+func (c *Catalog) atCredits(ctx context.Context, itemID int64, positionS, durationS float64) bool {
+	if c.segmentSources == nil {
+		return false
+	}
+	f, err := c.PlayableFile(ctx, itemID)
+	if err != nil || f.Problem != "" {
+		return false
+	}
+	segs, err := c.playedSegments(ctx, f.ID, f.Info.DurationS)
+	if err != nil {
+		return false
+	}
+	for _, s := range segs {
+		if s.Kind == segments.KindCredits && s.Auto && s.StartS >= creditsMinFraction*durationS && positionS >= s.StartS {
+			return true
+		}
+	}
+	return false
 }
 
 // SetWatched marks a movie or episode watched or not for a profile; for a

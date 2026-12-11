@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/yomiwatch/yomi-server/internal/probe"
+	"github.com/yomiwatch/yomi-server/internal/segments"
 	"github.com/yomiwatch/yomi-server/internal/subs"
 )
 
@@ -787,6 +788,9 @@ func (s *Scanner) updateFile(ctx context.Context, libKind string, k knownFile, f
 		if err := subs.VideoReplaced(ctx, tx, k.id); err != nil {
 			return fmt.Errorf("reset subtitle checks: %w", err)
 		}
+		if err := segments.Forget(ctx, tx, k.id); err != nil {
+			return fmt.Errorf("reset segments: %w", err)
+		}
 	}
 	if err := refreshStatus(ctx, tx, k.itemID, s.place(libKind, f.rel, f.path).baseStatus); err != nil {
 		return err
@@ -1089,6 +1093,9 @@ func (s *Scanner) renumber(ctx context.Context, episodeID int64, num *epNumber) 
 		if ep != episodeID {
 			if _, err := tx.ExecContext(ctx, `UPDATE files SET item_id = ? WHERE id = ?`, ep, f.id); err != nil {
 				return 0, 0, fmt.Errorf("move file: %w", err)
+			}
+			if err := segments.Forget(ctx, tx, f.id); err != nil { // looked up by its old number
+				return 0, 0, fmt.Errorf("reset segments: %w", err)
 			}
 		}
 		if err := refreshStatus(ctx, tx, ep, pl.baseStatus); err != nil {

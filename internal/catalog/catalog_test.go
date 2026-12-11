@@ -1,12 +1,15 @@
 package catalog
 
 import (
+	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/yomiwatch/yomi-server/internal/db"
+	"github.com/yomiwatch/yomi-server/internal/segments"
 )
 
 const probeH264 = `{"format":{"format_name":"matroska,webm","duration":"6000.0","bit_rate":"5000000"},
@@ -579,5 +582,82 @@ func TestFilesOf(t *testing.T) {
 	}
 	if m, err := c.FilesOf(t.Context(), nil); err != nil || len(m) != 0 {
 		t.Fatalf("empty: %v %v", m, err)
+	}
+}
+
+func (s *seed) segment(file int64, source, kind string, start float64, end *float64, certain int) {
+	s.t.Helper()
+	if _, err := s.d.Exec(`INSERT INTO segments(file_id, source, kind, start_s, end_s, certain) VALUES(?, ?, ?, ?, ?, ?)`,
+		file, source, kind, start, end, certain); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+func chaptersOnly(context.Context) []segments.Source {
+	return []segments.Source{{ID: segments.SourceChapters, Enabled: true}}
+}
+
+var probe4000 = strings.Replace(probeH264, `"duration":"6000.0"`, `"duration":"4000.0"`, 1)
+
+func TestDetailSegments(t *testing.T) {
+	c, s := newSeed(t)
+	c.SetSegmentSources(chaptersOnly)
+	ctx := t.Context()
+	pid := s.profile("Anna")
+	series, eps := s.series("Show", 1)
+	var f int64
+	if err := s.d.QueryRow(`SELECT id FROM files WHERE item_id = ?`, eps[0]).Scan(&f); err != nil {
+		t.Fatal(err)
+	}
+	end := 90.0
+	s.segment(f, "chapters", "intro", 10, &end, 0)
+	s.segment(f, "chapters", "credits", 3500, nil, 1)
+
+	d, err := c.Detail(ctx, pid, eps[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Segments) != 2 || d.Segments[0].Kind != "intro" || d.Segments[0].Auto ||
+		d.Segments[1].Kind != "credits" || !d.Segments[1].Auto || d.Segments[1].EndS != nil {
+		t.Fatalf("segments = %+v", d.Segments)
+	}
+	if d, err = c.Detail(ctx, pid, series); err != nil || len(d.Segments) != 0 {
+		t.Fatalf("series segments = %+v, %v", d.Segments, err)
+	}
+	c.SetSegmentSources(nil)
+	if d, _ = c.Detail(ctx, pid, eps[0]); len(d.Segments) != 0 {
+		t.Fatalf("no sources: %+v", d.Segments)
+	}
+}
+
+func TestSaveProgressWatchedAtCertainCredits(t *testing.T) {
+	c, s := newSeed(t)
+	c.SetSegmentSources(chaptersOnly)
+	ctx := t.Context()
+	pid := s.profile("Anna")
+	certain := s.item("movie", 0, "Certain", nil, nil)
+	s.segment(s.file(certain, "/m/a.mkv", probe4000, ""), "chapters", "credits", 3500, nil, 1)
+	unsure := s.item("movie", 0, "Unsure", nil, nil)
+	s.segment(s.file(unsure, "/m/b.mkv", probe4000, ""), "chapters", "credits", 3500, nil, 0)
+	// Certain credits before 80 % of the duration are not the end credits
+	// (as the players' Next card has it).
+	early := s.item("movie", 0, "Early", nil, nil)
+	s.segment(s.file(early, "/m/c.mkv", probe4000, ""), "chapters", "credits", 3100, nil, 1)
+
+	for _, tc := range []struct {
+		id      int64
+		pos     float64
+		watched bool
+	}{{certain, 3490, false}, {certain, 3510, true}, {unsure, 3510, false}, {unsure, 3600, true}, {early, 3150, false}, {early, 3600, true}} {
+		if err := c.SaveProgress(ctx, pid, tc.id, tc.pos, 4000); err != nil {
+			t.Fatal(err)
+		}
+		d, err := c.Detail(ctx, pid, tc.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := d.Progress != nil && d.Progress.Watched; got != tc.watched {
+			t.Fatalf("item %d at %v: watched = %v, want %v", tc.id, tc.pos, got, tc.watched)
+		}
 	}
 }

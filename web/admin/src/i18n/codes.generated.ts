@@ -137,4 +137,5 @@ export const apiCodes: string[] = [
   "provider_not_testable",
   "subtitles_off",
   "subtitles_failed",
+  "segments_off",
 ];

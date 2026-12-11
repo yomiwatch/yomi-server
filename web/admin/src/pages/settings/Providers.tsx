@@ -108,6 +108,14 @@ export default function Providers() {
                                   {p.name}
                                 </span>
                                 <span class="field-hint">{rowState(p)}</span>
+                                <Show when={p.id === "theintrodb"}>
+                                  <span class="field-hint">
+                                    {t("segments.credit")}{" "}
+                                    <a href="https://theintrodb.org" target="_blank" rel="noreferrer">
+                                      theintrodb.org
+                                    </a>
+                                  </span>
+                                </Show>
                               </div>
                               <Button size="sm" aria-describedby={`provider-${p.id}`} onClick={() => setSetUp(p.id)}>
                                 {t("subprovider.setUp")}

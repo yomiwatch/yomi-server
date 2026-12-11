@@ -402,6 +402,66 @@ func TestAssignSeriesRefreshesEpisodes(t *testing.T) {
 	}
 }
 
+// lookups counts the segment lookups of the files of item id.
+func (e *menv) lookups(id int64) int {
+	e.t.Helper()
+	var n int
+	if err := e.db.QueryRow(`SELECT COUNT(*) FROM segment_lookups l JOIN files f ON f.id = l.file_id WHERE f.item_id = ?`, id).Scan(&n); err != nil {
+		e.t.Fatal(err)
+	}
+	return n
+}
+
+// withLookup gives item id a file with a stored TheIntroDB lookup.
+func (e *menv) withLookup(id int64) {
+	e.t.Helper()
+	var f int64
+	if e.db.QueryRow(`SELECT id FROM files WHERE item_id = ?`, id).Scan(&f) != nil {
+		res, err := e.db.Exec(`INSERT INTO files(item_id, path, size, mtime) VALUES(?, ?, 1, 1)`, id, fmt.Sprintf("/media/%d.mkv", id))
+		if err != nil {
+			e.t.Fatal(err)
+		}
+		f, _ = res.LastInsertId()
+	}
+	if _, err := e.db.Exec(`INSERT INTO segment_lookups(file_id, source, checked_at, result) VALUES(?, 'theintrodb', 1, 'gone')`, f); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// Segments are looked up by the TMDB match: a new match forgets them, the
+// same one keeps them.
+func TestMatchForgetsSegments(t *testing.T) {
+	e := newMenv(t)
+	e.setInception()
+	movie := e.insert("movie", nil, "Inception", nil, nil, nil, "ok")
+	e.withLookup(movie)
+	if err := e.m.Assign(context.Background(), movie, 27205); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.lookups(movie); n != 0 {
+		t.Fatalf("matched movie kept %d lookups", n)
+	}
+	e.withLookup(movie)
+	if err := e.m.Assign(context.Background(), movie, 27205); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.lookups(movie); n != 1 {
+		t.Fatalf("same match: lookups = %d", n)
+	}
+
+	e.setSeries()
+	series := e.insert("series", nil, "GoT", nil, nil, nil, "ok")
+	season := e.insert("season", series, "Season 1", nil, 1, nil, "ok")
+	ep1 := e.insert("episode", season, "Episode 1", nil, 1, 1, "ok")
+	e.withLookup(ep1)
+	if err := e.m.Assign(context.Background(), series, 1399); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.lookups(ep1); n != 0 {
+		t.Fatalf("episode of a re-matched series kept %d lookups", n)
+	}
+}
+
 func TestAssignErrors(t *testing.T) {
 	e := newMenv(t)
 	e.setSeries()

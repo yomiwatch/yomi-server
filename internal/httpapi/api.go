@@ -34,6 +34,8 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/play"
 	"github.com/yomiwatch/yomi-server/internal/providers"
 	"github.com/yomiwatch/yomi-server/internal/scan"
+	"github.com/yomiwatch/yomi-server/internal/segments"
+	"github.com/yomiwatch/yomi-server/internal/segsettings"
 	"github.com/yomiwatch/yomi-server/internal/subprovider"
 	"github.com/yomiwatch/yomi-server/internal/subs"
 	"github.com/yomiwatch/yomi-server/internal/tmdb"
@@ -225,6 +227,9 @@ type Config struct {
 	// SubtitleService is the subtitle worker; nil: not configured, and the
 	// subtitle endpoints answer 409 subtitles_off.
 	SubtitleService SubtitleService
+	// SegmentService is the segment worker; nil: GET /segments/status
+	// answers 409 segments_off and opening an item queues nothing.
+	SegmentService segsettings.Service
 	// SubtitleProviders are all subtitle providers, the same ones the
 	// subtitle worker uses (the admin lists and configures them).
 	SubtitleProviders []subprovider.Provider
@@ -432,6 +437,10 @@ func New(cfg Config) *API {
 	a.ratingRefetch = newRatingRefetch(a)
 	a.metadataRefetch = newMetadataRefetch(a)
 	a.catalog.MetadataLanguage = a.metadataLanguage
+	a.storeProvidersAdded(context.Background())
+	a.catalog.SetSegmentSources(func(ctx context.Context) []segments.Source {
+		return segsettings.Sources(providers.Getter(a.subGetter(ctx)), a.providerEntries())
+	})
 	return a
 }
 

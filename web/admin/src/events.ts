@@ -134,6 +134,8 @@ export function eventText(e: Event, ctx: EventContext): EventText {
       return { text: t("events.invitationCreated", { label: str(d.label), household: str(d.household) }) };
     case "subtitles_run":
       return { text: subtitlesRunText(d) };
+    case "segments_run":
+      return { text: segmentsRunText(d) };
     default:
       return { text: t("events.unknown", { kind: e.kind }) };
   }
@@ -161,6 +163,19 @@ function subtitlesRunText(d: Record<string, unknown>): string {
     parts.push(hasKey(`events.subtitlesStopped.${stopped}`) ? t(`events.subtitlesStopped.${stopped}`) : t("events.subtitlesStopped"));
   }
   return t("events.subtitlesRun", { parts: parts.join(", ") });
+}
+
+/** "Segments: 120 found, 30 not found, TheIntroDB's daily limit reached". */
+function segmentsRunText(d: Record<string, unknown>): string {
+  const found = num(d.found);
+  const notFound = num(d.notFound);
+  const parts: string[] = [];
+  if (found + notFound > 0) parts.push(t("events.segmentsFound", { found, notFound }));
+  const stopped = str(d.stopped);
+  if (stopped) {
+    parts.push(hasKey(`events.segmentsStopped.${stopped}`) ? t(`events.segmentsStopped.${stopped}`) : t("events.segmentsStopped"));
+  }
+  return t("events.segmentsRun", { parts: parts.join(", ") });
 }
 
 /**

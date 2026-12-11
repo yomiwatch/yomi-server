@@ -176,7 +176,7 @@ for (const width of [1280, 390]) {
     await page.goto(url("settings/providers"));
     await expect(page.getByRole("heading", { level: 1, name: "Providers" })).toBeVisible();
     await expect(page.getByRole("region", { name: "Metadata" })).toContainText("TMDB");
-    await expect(page.getByRole("region", { name: "Segments" })).toContainText("No providers for segments yet");
+    await expect(page.getByRole("region", { name: "Segments" })).toContainText("Segment timestamps from");
     const subtitlesCard = page.getByRole("region", { name: "Subtitles" });
     if (!(await subtitlesCard.getByText("OpenSubtitles.com").isVisible())) {
       await subtitlesCard.getByRole("button", { name: "Add provider" }).click();
@@ -197,6 +197,11 @@ for (const width of [1280, 390]) {
     await expect(page.getByRole("heading", { level: 1, name: "Subtitles" })).toBeVisible();
     await expect(page.getByRole("region", { name: "Providers" })).toContainText("OpenSubtitles.com");
     await check(page, width, "Settings: Subtitles");
+
+    await page.goto(url("settings/segments"));
+    await expect(page.getByRole("heading", { level: 1, name: "Segments" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Sources" })).toContainText("TheIntroDB");
+    await check(page, width, "Settings: Segments");
 
     await page.goto(url("settings/transcoding"));
     await expect(page.getByRole("heading", { level: 1, name: "Transcoding" })).toBeVisible();

@@ -173,3 +173,28 @@ func TestEpisodeNumberErrors(t *testing.T) {
 		t.Errorf("during a scan: %v", err)
 	}
 }
+
+// Segments are looked up by the episode's number: a file moved to another
+// episode loses the ones of its old number.
+func TestSetEpisodeNumberForgetsSegments(t *testing.T) {
+	e := newEnv(t)
+	lib := e.library("series", "tv")
+	e.write("tv/Show/Season 1/Show.S01E01.mkv", "a")
+	e.write("tv/Show/Season 1/Show.S01E02.mkv", "a")
+	e.scan(lib)
+	if _, err := e.db.Exec(`INSERT INTO segments(file_id, source, kind, start_s, end_s, certain)
+			SELECT id, 'theintrodb', 'intro', 10, 60, 1 FROM files;
+		INSERT INTO segment_lookups(file_id, source, checked_at, result) SELECT id, 'theintrodb', 1, 'found' FROM files`); err != nil {
+		t.Fatal(err)
+	}
+	e.setNumber(e.episodeOfFile("Show.S01E01.mkv").id, 2, 3)
+	if n := e.count(`SELECT COUNT(*) FROM segment_lookups l JOIN files f ON f.id = l.file_id WHERE f.path LIKE '%S01E01.mkv'`); n != 0 {
+		t.Errorf("moved file kept its lookup")
+	}
+	if n := e.count(`SELECT COUNT(*) FROM segments s JOIN files f ON f.id = s.file_id WHERE f.path LIKE '%S01E01.mkv'`); n != 0 {
+		t.Errorf("moved file kept its segments")
+	}
+	if n := e.count(`SELECT COUNT(*) FROM segment_lookups l JOIN files f ON f.id = l.file_id WHERE f.path LIKE '%S01E02.mkv'`); n != 1 {
+		t.Errorf("the other file lost its lookup")
+	}
+}

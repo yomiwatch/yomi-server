@@ -29,6 +29,18 @@ describe("Providers", () => {
     expect(within(card("Segments")).queryByRole("button", { name: "Add provider" })).toBeNull();
   });
 
+  it("credits TheIntroDB in its row", async () => {
+    srv.providers.push({
+      id: "theintrodb", kind: "segments", name: "TheIntroDB", added: true, available: true, configured: true, removable: true,
+      testable: false, quota: false, remaining: null, fields: [],
+    });
+    open("settings/providers");
+    await loaded();
+    const link = within(card("Segments")).getByRole("link", { name: "theintrodb.org" }) as HTMLAnchorElement;
+    expect(link.href).toBe("https://theintrodb.org/");
+    expect(within(card("Segments")).getByText(/Segment timestamps from/)).toBeTruthy();
+  });
+
   it("adds a provider and opens its dialog when it is not set up", async () => {
     open("settings/providers");
     await loaded();
