@@ -29,7 +29,7 @@
     "@playwright/test": "1.65.1",
     "@solidjs/testing-library": "0.8.10",
     "@testing-library/user-event": "14.6.1",
-    "@types/node": "24.19.2",
+    "@types/node": "26.6.11",
     "jsdom": "26.1.0",
     "typescript": "7.0.2",
     "vite": "6.4.6",
