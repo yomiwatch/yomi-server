@@ -103,7 +103,6 @@ func (a *API) adminHandler() http.Handler {
 	mux.Handle("PUT "+p+"/settings", change(a.putSettings))
 	mux.Handle("GET "+p+"/subtitles/providers", auth(a.getSubtitleProviders))
 	mux.Handle("PUT "+p+"/subtitles/providers", change(a.putSubtitleProviders))
-	mux.Handle("POST "+p+"/subtitles/providers/{id}/test", auth(a.testSubtitleProvider))
 	mux.Handle("GET "+p+"/providers", auth(a.getProviders))
 	mux.Handle("POST "+p+"/providers/{id}", change(a.addProvider))
 	mux.Handle("DELETE "+p+"/providers/{id}", change(a.removeProvider))

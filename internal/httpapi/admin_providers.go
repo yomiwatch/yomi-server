@@ -112,16 +112,17 @@ func (a *API) entry(w http.ResponseWriter, r *http.Request) (providers.Entry, bo
 }
 
 // changeProvider writes set and clearKeys, adds or removes e in the added
-// ids (when add is set) and switches a subtitle provider off (disable), in
-// one transaction.
-func (a *API) changeProvider(ctx context.Context, e providers.Entry, set map[string]string, clearKeys []string, add *bool, disable bool) error {
+// ids (when add is set) and switches a subtitle provider on or off (when
+// enable is set), in one transaction.
+func (a *API) changeProvider(ctx context.Context, e providers.Entry, set map[string]string, clearKeys []string, add *bool, enable *bool) error {
 	all := a.providerEntries()
 	return a.updateSettings(ctx, set, clearKeys, func(get subsettings.Getter) (map[string]string, error) {
 		more := map[string]string{}
 		if add != nil {
 			ids := []string{}
+			now := providers.Added(providers.Getter(get), all)
 			for _, x := range all { // registry order, so the list is stable
-				on := providers.Added(providers.Getter(get), all)[x.ID]
+				on := now[x.ID]
 				if x.ID == e.ID {
 					on = *add
 				}
@@ -132,7 +133,7 @@ func (a *API) changeProvider(ctx context.Context, e providers.Entry, set map[str
 			stored, _ := json.Marshal(ids)
 			more[providers.KeyAdded] = string(stored)
 		}
-		if disable {
+		if enable != nil {
 			type item struct {
 				ID      string `json:"id"`
 				Enabled bool   `json:"enabled"`
@@ -140,7 +141,7 @@ func (a *API) changeProvider(ctx context.Context, e providers.Entry, set map[str
 			list := []item{}
 			for _, s := range subsettings.Providers(get, a.cfg.SubtitleProviders) {
 				id := s.Provider.Info().ID
-				list = append(list, item{id, s.Enabled && id != e.ID})
+				list = append(list, item{id, id == e.ID && *enable || id != e.ID && s.Enabled})
 			}
 			stored, _ := json.Marshal(list)
 			more[subsettings.KeyProviders] = string(stored)
@@ -160,7 +161,12 @@ func (a *API) addProvider(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	on := true
-	if err := a.changeProvider(r.Context(), e, nil, nil, &on, false); err != nil {
+	// Adding an available subtitle provider also switches it on.
+	var enable *bool
+	if e.Kind == providers.KindSubtitles && (e.Available == nil || e.Available()) {
+		enable = &on
+	}
+	if err := a.changeProvider(r.Context(), e, nil, nil, &on, enable); err != nil {
 		a.internal(w, err)
 		return
 	}
@@ -181,7 +187,11 @@ func (a *API) removeProvider(w http.ResponseWriter, r *http.Request) {
 		clearKeys = append(clearKeys, f.Key(e.ID))
 	}
 	off := false
-	if err := a.changeProvider(r.Context(), e, nil, clearKeys, &off, e.Kind == providers.KindSubtitles); err != nil {
+	var disable *bool
+	if e.Kind == providers.KindSubtitles {
+		disable = &off
+	}
+	if err := a.changeProvider(r.Context(), e, nil, clearKeys, &off, disable); err != nil {
 		a.internal(w, err)
 		return
 	}
@@ -234,9 +244,13 @@ func (a *API) putProvider(w http.ResponseWriter, r *http.Request) {
 			set[f.Key(e.ID)] = v
 		}
 	}
-	if err := a.changeProvider(ctx, e, set, clearKeys, nil, false); err != nil {
+	if err := a.changeProvider(ctx, e, set, clearKeys, nil, nil); err != nil {
 		a.internal(w, err)
 		return
+	}
+	if e.ID == "tmdb" && len(set) > 0 { // a new key lets stalled re-fetches go on
+		a.ResumeRatingRefetch()
+		a.ResumeMetadataRefetch()
 	}
 	a.answerProvider(w, ctx, e)
 }

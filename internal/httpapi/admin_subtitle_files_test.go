@@ -40,9 +40,9 @@ func (e *env) addSubRow(fileID int64, kind, lang, status, corr string) int64 {
 func (e *env) subsOn() {
 	e.t.Helper()
 	e.api.cfg.SubtitleProviders = []subprovider.Provider{fakeProvider{id: "a", available: true}}
-	wantStatus(e.t, e.adminDo("PUT", "/subtitles/providers", map[string]any{
-		"enabled": map[string]bool{"a": true},
-		"fields":  map[string]map[string]string{"a": {"username": "u", "password": "p"}},
+	wantStatus(e.t, e.adminDo("POST", "/providers/a", nil), 200) // added and switched on
+	wantStatus(e.t, e.adminDo("PUT", "/providers/a", map[string]any{
+		"fields": map[string]string{"username": "u", "password": "p"},
 	}), 200)
 }
 

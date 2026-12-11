@@ -501,19 +501,18 @@ Base path `/admin/api/v1`.
 | `PUT /items/{id}/kids` | `{kidsOverride}`: `true` shows the movie or series to profiles that see only titles for children, `false` hides it from them, `null` lets its genres decide again | the item | `item_not_found`, `not_rateable`, `invalid_kids_override` |
 | `POST /items/{id}/subtitles/search` | | `202`: queues the played files of a movie, episode, season or series for a subtitle search (the back-off does not apply; the limits do) | `item_not_found`, `subtitles_off` |
 | `POST /items/{id}/subtitles/sync` | | `202`: queues a movie or episode for checking its subtitles again right away: every subtitle file next to the played file in a known language (any language, also one checked before; a corrected copy is replaced) and its downloads that are not checked yet; nothing is downloaded, so no provider needs to be active | `item_not_found`, `not_playable` (a series or season), `subtitles_off` (the server runs without the subtitle worker) |
-| `GET /subtitles/providers` | | `[{id, name, enabled, available, configured, quota, remaining, fields: [{name, secret, optional, max, value?, set}]}]`, in the order the providers are tried. `available`: the provider can work in this build; `configured`: every field that is not `optional` has a value; `quota`: the provider limits downloads per day; `remaining`: the last known quota, `null` while unknown (also once the provider's reset has passed) or without a quota. A field's `value` is only sent for a non-secret field; `set` says whether it has a value | |
-| `PUT /subtitles/providers` | `{order?, enabled?, fields?}`: `order` is provider ids (the others follow in their order), `enabled` is `{id: bool}`, `fields` is `{id: {name: value}}`. A field left out stays, `""` clears it; a value without spaces is trimmed. All or nothing | like `GET` | `unknown_provider`, `provider_unavailable` (switching on a provider that is not available), `invalid_provider_field` |
-| `POST /subtitles/providers/{id}/test` | `{fields?: {name: value}}`: the values typed in the dialog, used over the stored ones (checked like `PUT`); nothing is saved | `{remaining}`: logs in at the provider and reads today's remaining downloads (`null` = unknown or no quota) | `unknown_provider`, `provider_unavailable` (the provider is not available in this build), `invalid_provider_field` (also when a field of the provider is not set), `subtitles_off`, `subtitles_failed` |
+| `GET /subtitles/providers` | | `[{id, name, enabled, available, configured, quota, remaining}]`: only the added providers (see `GET /providers`), in the order they are tried. `available`: the provider can work in this build; `configured`: every field that is not `optional` has a value; `quota`: the provider limits downloads per day; `remaining`: the last known quota, `null` while unknown (also once the provider's reset has passed) or without a quota. The fields are on `/providers` | |
+| `PUT /subtitles/providers` | `{order?, enabled?}`: `order` is provider ids (the others follow in their order), `enabled` is `{id: bool}`. A `fields` key is ignored (use `PUT /providers/{id}`). All or nothing | like `GET` | `unknown_provider`, `provider_not_added` (an id that is not added), `provider_unavailable` (switching on a provider that is not available) |
 
 **Providers** (every kind: metadata, subtitles; the Providers page)
 
 | Request | Body | Answer | Errors |
 |---|---|---|---|
-| `GET /providers` | | `[{id, kind, name, added, available, configured, removable, testable, quota, remaining, keySource?, fields: [{name, secret, optional, max, value?, set}]}]`, ordered by `kind` (`metadata`, `subtitles`, `segments`), then as registered. `added`: the provider is on the page (a provider that cannot be removed is always added); `testable`: `POST .../test` works; `keySource` only for `tmdb`: `own`, `connect`, `builtin` or `""`. The other fields are as in `GET /subtitles/providers` | |
-| `POST /providers/{id}` | | the provider, now `added`; adding twice is fine. A subtitle provider is not switched on by this | `unknown_provider` |
+| `GET /providers` | | `[{id, kind, name, added, available, configured, removable, testable, quota, remaining, keySource?, fields: [{name, secret, optional, max, value?, set}]}]`, ordered by `kind` (`metadata`, `subtitles`, `segments`), then as registered. `added`: the provider is on the page (a provider that cannot be removed is always added); `testable`: `POST .../test` works; `keySource` only for `tmdb`: `own`, `connect`, `builtin` or `""`. `remaining` is the last known quota, `null` while unknown or without a quota; a field's `value` is only sent for a non-secret field, `set` says whether it has a value | |
+| `POST /providers/{id}` | | the provider, now `added`; adding twice is fine. A subtitle provider that is available is also switched on (`enabled`, last in the order if new). | `unknown_provider` |
 | `DELETE /providers/{id}` | | `204`: takes the provider off the page. A subtitle provider is also switched off and its fields are cleared | `unknown_provider`, `provider_not_removable` |
-| `PUT /providers/{id}` | `{fields: {name: value}}`: `""` clears a field, a field left out stays; a value without spaces is trimmed | the provider | `unknown_provider`, `provider_not_added`, `invalid_provider_field` |
-| `POST /providers/{id}/test` | `{fields?: {name: value}}`: the values typed in the dialog, used over the stored ones (checked like `PUT`); nothing is saved | `{remaining}`: as `POST /subtitles/providers/{id}/test` | `unknown_provider`, `provider_not_testable`, `invalid_provider_field`, `provider_unavailable`, `subtitles_off`, `subtitles_failed` |
+| `PUT /providers/{id}` | `{fields: {name: value}}`: `""` clears a field, a field left out stays; a value without spaces is trimmed; a TMDB key also lets stalled rating and metadata re-fetches go on | the provider | `unknown_provider`, `provider_not_added`, `invalid_provider_field` |
+| `POST /providers/{id}/test` | `{fields?: {name: value}}`: the values typed in the dialog, used over the stored ones (checked like `PUT`); nothing is saved | `{remaining}`: logs in at the provider and reads today's remaining downloads (`null` = unknown or no quota) | `unknown_provider`, `provider_not_testable`, `invalid_provider_field`, `provider_unavailable`, `subtitles_off`, `subtitles_failed` |
 | `GET /subtitles/status` | | `{enabled, downloadedToday, remaining, nextRun, running, queued}`: `enabled` is true when a provider is active; `downloadedToday` and `remaining` are summed over the active providers with a quota, `remaining` is `null` while any of them is unknown (also once its daily reset has passed), `nextRun` is Unix seconds (`0` = none planned), `queued` counts the movies and episodes waiting for a search or check asked for with `subtitles/search`, `subtitles/sync` or `reject`. Without an active provider `enabled` is false and only `running` and `queued` are set | `subtitles_off` (the server runs without the subtitle worker) |
 | `POST /subtitles/{id}/reject` | | `204`: rejects this subtitle (a downloaded or corrected file of the server is deleted, a sidecar is only marked rejected) and queues the next candidate. Works without an active provider too (then nothing is queued) | `subtitle_not_found` |
 
@@ -657,7 +656,7 @@ Base path `/admin/api/v1`.
 | Route | Body | Returns | Errors |
 |-------|------|---------|--------|
 | `GET /settings` | | the settings ([below](#settings)) | |
-| `PUT /settings` | any field you can set | like `GET` | `invalid_server_name`, `invalid_tmdb_key`, `invalid_custom_url`, `invalid_address_mode`, `invalid_hardware_mode`, `invalid_max_transcodes`, `invalid_upload_speed`, `invalid_rating_country`, `invalid_metadata_language`, `invalid_subtitle_languages`, `invalid_subtitle_times` |
+| `PUT /settings` | any field you can set | like `GET` | `invalid_server_name`, `invalid_custom_url`, `invalid_address_mode`, `invalid_hardware_mode`, `invalid_max_transcodes`, `invalid_upload_speed`, `invalid_rating_country`, `invalid_metadata_language`, `invalid_subtitle_languages`, `invalid_subtitle_times` |
 | `GET /internet` | | internet access ([below](#internet)) | |
 | `PUT /internet` | `{enabled, port}` | like `GET` | `internet_unavailable`, `invalid_internet_port` |
 | `PUT /internet/admin` | `{enabled}` | like `GET` | `internet_admin_unavailable` |
@@ -674,7 +673,6 @@ Fields marked **ro** can only be read; leave a field out of `PUT` to keep its va
 | Field | Values |
 |-------|--------|
 | `serverName` | 1–64 characters |
-| `tmdbKey` (write) / `hasOwnTmdbKey`, `tmdbKeySource` (ro) | the source is `own`, `connect`, `builtin` or `""` |
 | `customUrl` | the stored own address |
 | `customUrlEffective`, `customUrlSource`, `customUrlRejected` (ro) | the custom URL in use; where it comes from (`env` wins over `setting`); whether the stored one was rejected at startup |
 | `addressMode` | `unset` (http only, no Connect), `connect`, `custom` (needs a valid `customUrl`). Takes effect at once, but with `YOMI_CUSTOM_URL` set it is only stored |
@@ -880,7 +878,6 @@ that this table matches that file.
 | `invalid_subtitle_mode` | 400 | `subtitleMode` must be `off`, `always` or `foreign` |
 | `invalid_subtitle_times` | 400 | `subtitleTimes` must be 1–6 times like `03:00` |
 | `invalid_tmdb_id` | 400 | `tmdbId` is not a positive number |
-| `invalid_tmdb_key` | 400 | the TMDB key is too long or contains whitespace |
 | `invalid_track_index` | 400 | `audioIndex` or `subtitleIndex` is not a whole number or null (`subtitleIndex` may also be -1) |
 | `invalid_upload_speed` | 400 | `uploadMbps` must be 1–10000 (`0`/`null` clears it) |
 | `invalid_username` | 400 | 2–32 characters: `a-z`, `0-9`, `.`, `_`, `-` |
@@ -934,7 +931,7 @@ that this table matches that file.
 | `subtitle_conversion_failed` | 502 | converting the subtitle to WebVTT failed |
 | `subtitle_is_image` | 404 | an image subtitle (PGS, VobSub) can only be burned in |
 | `subtitle_not_found` | 404 | unknown file or subtitle track, or (rejecting) an unknown subtitle id |
-| `subtitles_failed` | 502 | the subtitle provider refused the login or could not be reached (`POST /subtitles/providers/{id}/test`); the message says why. Other failures are `500 internal` |
+| `subtitles_failed` | 502 | the subtitle provider refused the login or could not be reached (`POST /providers/{id}/test`); the message says why. Other failures are `500 internal` |
 | `subtitles_off` | 409 | subtitle downloads are not set up: no subtitle provider is active, or the server runs without the subtitle worker |
 | `title_scan_failed` | 500 | a title's folders could not be read, or the library looks unmounted; nothing was removed |
 | `tmdb_failed` | 502 | matching failed; TMDB may be unreachable |

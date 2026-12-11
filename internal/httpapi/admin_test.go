@@ -266,7 +266,9 @@ func TestSettingsAndTMDBKey(t *testing.T) {
 	if k := e.api.TMDBKey(); k != "from-connect" {
 		t.Fatalf("connect = %q", k)
 	}
-	w := e.adminDo("PUT", "/settings", map[string]any{"serverName": "Home", "language": "en-US", "tmdbKey": "own-key"})
+	w := e.adminDo("PUT", "/settings", map[string]any{"serverName": "Home", "language": "en-US"})
+	wantStatus(t, w, 200)
+	w = e.adminDo("PUT", "/providers/tmdb", map[string]any{"fields": map[string]string{"key": "own-key"}})
 	wantStatus(t, w, 200)
 	if strings.Contains(w.Body.String(), "own-key") {
 		t.Fatal("the TMDB key must not come back")
@@ -275,7 +277,7 @@ func TestSettingsAndTMDBKey(t *testing.T) {
 		t.Fatalf("own = %q", k)
 	}
 	s := decodeBody[settingsJSON](t, e.adminDo("GET", "/settings", nil))
-	if s.ServerName != "Home" || s.TMDBKeySource != "own" {
+	if s.ServerName != "Home" {
 		t.Fatalf("settings = %+v", s)
 	}
 	for _, c := range []struct {
@@ -284,14 +286,13 @@ func TestSettingsAndTMDBKey(t *testing.T) {
 	}{
 		{map[string]any{"customUrl": "http://insecure.example.com"}, "invalid_custom_url"},
 		{map[string]any{"serverName": " "}, "invalid_server_name"},
-		{map[string]any{"tmdbKey": "a b"}, "invalid_tmdb_key"},
 	} {
 		w = e.adminDo("PUT", "/settings", c.body)
 		wantStatus(t, w, http.StatusBadRequest)
 		wantError(t, w, c.code)
 	}
 	wantStatus(t, e.adminDo("PUT", "/settings", map[string]any{"customUrl": "https://media.example.com"}), 200)
-	wantStatus(t, e.adminDo("PUT", "/settings", map[string]any{"tmdbKey": ""}), 200)
+	wantStatus(t, e.adminDo("PUT", "/providers/tmdb", map[string]any{"fields": map[string]string{"key": ""}}), 200)
 	if k := e.api.TMDBKey(); k != "from-connect" {
 		t.Fatalf("after clearing = %q", k)
 	}

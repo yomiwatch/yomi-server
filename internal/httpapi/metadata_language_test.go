@@ -146,7 +146,7 @@ func TestMetadataRefetchResumes(t *testing.T) {
 	wantStatus(t, e.adminDo("POST", "/libraries/"+itoa(e.lib)+"/scan", map[string]string{}), http.StatusAccepted)
 	e.api.Wait()
 	// When a TMDB key is set.
-	wantStatus(t, e.adminDo("PUT", "/settings", map[string]any{"tmdbKey": "abc"}), http.StatusOK)
+	wantStatus(t, e.adminDo("PUT", "/providers/tmdb", map[string]any{"fields": map[string]string{"key": "abc"}}), http.StatusOK)
 	e.api.Wait()
 	e.matcher.mdRefetchHook = nil
 	e.api.ResumeMetadataRefetch()
