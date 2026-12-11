@@ -938,8 +938,8 @@ that this table matches that file.
 | `scan_busy` | 409 | a title scan or a hand-set episode number while a library is being scanned |
 | `scan_not_running` | 409 | the library is not being scanned |
 | `scan_unavailable` | 503 | scanning is not available |
-| `session_not_found` | 404 | unknown playback session, or a wrong key in the URL |
 | `segments_off` | 409 | the server runs without the segment worker (`GET /segments/status`) |
+| `session_not_found` | 404 | unknown playback session, or a wrong key in the URL |
 | `session_stopped` | 404 | the playback session has stopped |
 | `stream_file_not_found` | 404 | not a playlist or segment of this session |
 | `stream_file_not_ready` | 404 | the segment does not exist (yet) |
@@ -947,7 +947,7 @@ that this table matches that file.
 | `subtitle_conversion_failed` | 502 | converting the subtitle to WebVTT failed |
 | `subtitle_is_image` | 404 | an image subtitle (PGS, VobSub) can only be burned in |
 | `subtitle_not_found` | 404 | unknown file or subtitle track, or (rejecting) an unknown subtitle id |
-| `subtitles_failed` | 502 | the subtitle provider refused the login or could not be reached (`POST /providers/{id}/test`); the message says why. Other failures are `500 internal` |
+| `subtitles_failed` | 502 | the provider (a subtitle or segment provider) refused the login or could not be reached (`POST /providers/{id}/test`); the message says why. Other failures are `500 internal` |
 | `subtitles_off` | 409 | subtitle downloads are not set up: no subtitle provider is active, or the server runs without the subtitle worker |
 | `title_scan_failed` | 500 | a title's folders could not be read, or the library looks unmounted; nothing was removed |
 | `tmdb_failed` | 502 | matching failed; TMDB may be unreachable |
