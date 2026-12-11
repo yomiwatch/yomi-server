@@ -41,11 +41,6 @@ type adminItemResp struct {
 	Status       string `json:"status"`
 }
 
-type unratedResp struct {
-	Items []adminItemResp `json:"items"`
-	Total int             `json:"total"`
-}
-
 func TestUnratedList(t *testing.T) {
 	e := newEnv(t)
 	b, _ := e.movie("Bravo", probeH264, "")
@@ -56,33 +51,23 @@ func TestUnratedList(t *testing.T) {
 	e.db.Exec(`UPDATE items SET rating = 12 WHERE id = ?`, rated)
 	e.db.Exec(`UPDATE items SET rating_override = 9 WHERE id = ?`, manual)
 
-	w := e.adminDo("GET", "/items?unrated=true", nil)
-	wantStatus(t, w, http.StatusOK)
-	got := decodeBody[unratedResp](t, w)
-	if got.Total != 3 || len(got.Items) != 3 {
-		t.Fatalf("unrated = %s", w.Body)
+	// Neither TMDB's rating nor one of your own: in the Without age rating filter.
+	got := e.browse("kind=movie&filter=unrated&sort=title")
+	if ids := browseIDs(got); got.Total != 2 || len(ids) != 2 || ids[0] != a || ids[1] != b {
+		t.Fatalf("unrated movies = %v (total %d), want [%d %d]", ids, got.Total, a, b)
 	}
-	if got.Items[0].ID != a || got.Items[1].ID != b || got.Items[2].ID != s {
-		t.Fatalf("order = %s", w.Body)
+	if ids := browseIDs(e.browse("kind=series&filter=unrated")); len(ids) != 1 || ids[0] != s {
+		t.Fatalf("unrated series = %v, want [%d]", ids, s)
 	}
-	if it := got.Items[0]; it.Kind != "movie" || it.Title != "Alpha" || it.LibraryID != e.lib ||
-		it.Path != "/media/movies/Alpha.mkv" || it.Rating != nil || it.RatingSource != "" {
-		t.Fatalf("movie = %+v", it)
-	}
-	if it := got.Items[2]; it.Kind != "series" || it.Path != e.media+"/movies/Charlie" {
-		t.Fatalf("series = %+v", it)
+	page := e.browse("kind=movie&filter=unrated&sort=title&offset=1&limit=1")
+	if ids := browseIDs(page); page.Total != 2 || len(ids) != 1 || ids[0] != b {
+		t.Fatalf("page = %v (total %d)", ids, page.Total)
 	}
 
-	w = e.adminDo("GET", "/items?unrated=true&offset=1&limit=1", nil)
-	got = decodeBody[unratedResp](t, w)
-	if got.Total != 3 || len(got.Items) != 1 || got.Items[0].ID != b {
-		t.Fatalf("page = %s", w.Body)
-	}
-
-	w = e.adminDo("GET", "/items", nil)
+	w := e.adminDo("GET", "/items", nil)
 	wantStatus(t, w, http.StatusBadRequest)
 	wantError(t, w, "invalid_query")
-	w = e.adminDo("GET", "/items?unrated=true&limit=x", nil)
+	w = e.adminDo("GET", "/items?kind=movie&limit=x", nil)
 	wantStatus(t, w, http.StatusBadRequest)
 	wantError(t, w, "invalid_paging")
 }
@@ -148,15 +133,9 @@ func TestRatingOverride(t *testing.T) {
 	if it = decodeBody[adminItemResp](t, w); it.Rating != nil || it.RatingSource != "" || it.TMDBID != nil || it.Status != "unrecognized" {
 		t.Fatalf("unknown item = %s", w.Body)
 	}
-	w = e.adminDo("GET", "/unmatched", nil)
-	list := decodeBody[[]adminItemResp](t, w)
-	if len(list) != 1 || list[0].ID != u || list[0].Rating != nil {
-		t.Fatalf("unmatched = %s", w.Body)
-	}
 	e.adminDo("PUT", "/items/"+itoa(u)+"/rating", map[string]any{"rating": 12})
-	w = e.adminDo("GET", "/unmatched", nil)
-	list = decodeBody[[]adminItemResp](t, w)
-	if len(list) != 1 || list[0].Rating == nil || *list[0].Rating != 12 || list[0].RatingSource != "manual" {
+	w = e.adminDo("GET", "/items/"+itoa(u), nil)
+	if it = decodeBody[adminItemResp](t, w); it.Rating == nil || *it.Rating != 12 || it.RatingSource != "manual" || it.Status != "unrecognized" {
 		t.Fatalf("unmatched with override = %s", w.Body)
 	}
 }

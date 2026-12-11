@@ -489,14 +489,12 @@ Base path `/admin/api/v1`.
 | `POST /libraries/{id}/scan` | | `202 {status: "started"}`: scan, then TMDB matching | `library_not_found`, `library_scanning`, `scan_unavailable` |
 | `POST /libraries/{id}/scan/stop` | | `204` | `library_not_found`, `scan_not_running` |
 | `GET /folders?path=&q=` | | `{path, parent, folders: [{name, path, hasSubfolders, inUse}], videoFiles, subfolders, truncated}` | `path_outside_media`, `path_not_folder`, `folder_not_found`, `folder_not_readable` |
-| `GET /unmatched` | | `[{id, kind, title, year, libraryId, path, tmdbId, rating, ratingSource, kidsOverride, kidsByGenre, status, suggestedQuery, suggestedYear}]`: `kidsOverride` is whether the title is for children by hand (`null`: by its genres), `kidsByGenre` whether it has a TMDB genre for children (Animation, Family, Kids) | |
 | `POST /items/{id}/scan` | | `{added, updated, removed, problems, gone}`: scans only this movie's or series' folders ([title scan](#title-scan)); `gone` = no files left, the title was removed | `item_not_found`, `library_scanning`, `scan_busy`, `scan_unavailable`, `title_scan_failed` |
 | `PUT /episodes/{id}/number` | `{season, episode}` | `{seriesId, episodeId}`: sets the episode's number by hand ([episode numbers](#episode-numbers)); the series and episode that now hold its files | `invalid_episode_number`, `item_not_found`, `library_scanning`, `scan_busy`, `scan_unavailable` |
 | `DELETE /episodes/{id}/number` | | `{seriesId, episodeId}`: clears it, the files are placed by their names again | `item_not_found`, `library_scanning`, `scan_busy`, `scan_unavailable` |
 | `POST /items/{id}/assign` | `{tmdbId}` | `{itemId}`: matches the item by hand ([versions](#movie-versions)) | `invalid_tmdb_id`, `item_not_found`, `tmdb_id_not_found`, `tmdb_no_key`, `tmdb_unavailable`, `tmdb_failed` |
 | `GET /tmdb/search?kind=movie\|series&q=&year=&item=` | | up to 20 `[{tmdbId, title, year, overview, posterUrl, inLibrary?}]` ([versions](#movie-versions)) | `invalid_query`, `tmdb_no_key`, `tmdb_failed` |
 | `GET /tmdb/posters/{file}` | | the image: a search result's `posterUrl` points here, so the admin screen loads no image from TMDB itself | `image_not_found`, `tmdb_failed` |
-| `GET /items?unrated=true&offset=&limit=` | | `{items, total}`: movies and series without an age rating (limit 50, at most 200) | `invalid_query`, `invalid_paging` |
 | `GET /items?kind=movie\|series&q=&sort=recent\|title\|year&library=&filter=all\|unrecognized\|unrated\|nosubs&offset=&limit=` | | `{items, total, counts}`: the media browser list ([below](#media-browser)) | `invalid_query`, `invalid_paging` |
 | `GET /items/{id}` | | one movie or series, with text, artwork and files or seasons ([below](#media-browser)) | `item_not_found` |
 | `PUT /items/{id}/rating` | `{rating}` (`null` clears it) | the item | `item_not_found`, `not_rateable`, `invalid_rating` |
@@ -566,7 +564,6 @@ Base path `/admin/api/v1`.
   - `limit` defaults to 60 and is at most 200 (more is capped); `offset` defaults to 0. Anything
     that is not a non-negative number answers `400 invalid_paging`; a missing or unknown `kind`,
     an unknown `sort` or `filter`, or a `library` that is not a number answers `400 invalid_query`.
-    `unrated=true` keeps its own list (see above) and ignores these parameters.
   - `filter` is `all` (the default), `unrecognized` (no TMDB match yet), `unrated` (no age
     rating) or `nosubs` (no good subtitle in the first wanted subtitle language: for a movie its
     played file, for a series any episode's; see below). Another value answers
@@ -579,7 +576,7 @@ Base path `/admin/api/v1`.
     rejected or out of sync; a file whose tracks the server has not read yet (just after an
     upgrade) is not counted.
   - Each item has the fields of the other item routes (`id`, `kind`, `title`, `year`, `libraryId`,
-    `path`, `tmdbId`, `rating`, `ratingSource`, `kidsOverride`, `kidsByGenre`, `status`) plus `poster` (image URL, `""` for
+    `path`, `tmdbId`, `rating`, `ratingSource`, `kidsOverride`, `kidsByGenre`, `status`; `kidsOverride` is whether the title is for children by hand, `null`: by its genres; `kidsByGenre` whether it has a TMDB genre for children: Animation, Family, Kids) plus `poster` (image URL, `""` for
     none), `addedAt` (for a series, when its newest episode was added), `episodeCount` (episodes
     of a series, specials (season 0) left out, `0` for a movie), `seasonCount` (seasons with
     episodes of a series, specials left out, `0` for a movie), `durationS` (runtime of the played file, `0` for a series or a movie without a usable

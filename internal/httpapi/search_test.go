@@ -143,29 +143,25 @@ func TestUnmatchedSuggestions(t *testing.T) {
 	e.db.Exec(`UPDATE items SET status = 'unrecognized' WHERE id = ?`, plain)
 	e.db.Exec(`UPDATE files SET path = ? WHERE item_id = ?`, e.media+"/movies/Plain Film.mkv", plain)
 
-	w := e.adminDo("GET", "/unmatched", nil)
-	wantStatus(t, w, http.StatusOK)
-	var got []struct {
-		ID             int64  `json:"id"`
+	type suggestion struct {
 		SuggestedQuery string `json:"suggestedQuery"`
 		SuggestedYear  *int   `json:"suggestedYear"`
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
-		t.Fatal(err)
+	of := func(id int64) suggestion {
+		t.Helper()
+		w := e.adminDo("GET", "/items/"+itoa(id), nil)
+		wantStatus(t, w, http.StatusOK)
+		return decodeBody[suggestion](t, w)
 	}
-	by := map[int64]int{}
-	for i, g := range got {
-		by[g.ID] = i
-	}
-	g := got[by[item]]
+	g := of(item)
 	if g.SuggestedQuery != "Some Movie" || g.SuggestedYear == nil || *g.SuggestedYear != 2019 {
 		t.Fatalf("movie = %+v", g)
 	}
-	g = got[by[show]]
+	g = of(show)
 	if g.SuggestedQuery != "Foo Bar" || g.SuggestedYear == nil || *g.SuggestedYear != 2010 {
 		t.Fatalf("series = %+v", g)
 	}
-	g = got[by[plain]]
+	g = of(plain)
 	if g.SuggestedQuery != "Plain Film" || g.SuggestedYear != nil {
 		t.Fatalf("plain = %+v", g)
 	}
@@ -205,14 +201,18 @@ func TestAdminItemYearNullable(t *testing.T) {
 			t.Fatalf("%s: %d of 2 items: %v", what, seen, items)
 		}
 	}
-	w := e.adminDo("GET", "/unmatched", nil)
-	wantStatus(t, w, http.StatusOK)
-	check("/unmatched", decodeBody[[]map[string]any](t, w))
-	w = e.adminDo("GET", "/items?unrated=true", nil)
+	w := e.adminDo("GET", "/items?kind=movie&filter=unrecognized", nil)
 	wantStatus(t, w, http.StatusOK)
 	check("/items", decodeBody[struct {
 		Items []map[string]any `json:"items"`
 	}](t, w).Items)
+	var details []map[string]any
+	for _, id := range []int64{known, unknown} {
+		w = e.adminDo("GET", "/items/"+itoa(id), nil)
+		wantStatus(t, w, http.StatusOK)
+		details = append(details, decodeBody[map[string]any](t, w))
+	}
+	check("/items/{id}", details)
 	w = e.adminDo("GET", "/items/"+itoa(unknown), nil)
 	wantStatus(t, w, http.StatusOK)
 	check("/items/{id}", []map[string]any{decodeBody[map[string]any](t, w), {"id": float64(known), "year": float64(2019)}})

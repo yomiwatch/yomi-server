@@ -161,17 +161,15 @@ func TestUnmatchedAndAssign(t *testing.T) {
 	e := newEnv(t)
 	item, _ := e.movie("Unknown", probeH264, "")
 	e.db.Exec(`UPDATE items SET status = 'unrecognized' WHERE id = ?`, item)
-	w := e.adminDo("GET", "/unmatched", nil)
-	if !strings.Contains(w.Body.String(), `"title":"Unknown"`) || !strings.Contains(w.Body.String(), `"path":"/media/movies/Unknown.mkv"`) ||
-		!strings.Contains(w.Body.String(), `"kind":"movie"`) {
-		t.Fatalf("unrecognized = %s", w.Body)
+	if ids := browseIDs(e.browse("kind=movie&filter=unrecognized")); len(ids) != 1 || ids[0] != item {
+		t.Fatalf("unrecognized = %v, want %d", ids, item)
 	}
 	wantStatus(t, e.adminDo("POST", "/items/"+itoa(item)+"/assign", map[string]int{"tmdbId": 603}), http.StatusOK)
 	if len(e.matcher.assigned) != 1 || e.matcher.assigned[0] != [2]int64{item, 603} {
 		t.Fatalf("assign = %v", e.matcher.assigned)
 	}
 	e.matcher.err = &tmdb.APIError{Path: "/movie/1", Status: 404}
-	w = e.adminDo("POST", "/items/"+itoa(item)+"/assign", map[string]int{"tmdbId": 1})
+	w := e.adminDo("POST", "/items/"+itoa(item)+"/assign", map[string]int{"tmdbId": 1})
 	wantStatus(t, w, http.StatusNotFound)
 	wantError(t, w, "tmdb_id_not_found")
 }
@@ -385,23 +383,6 @@ func TestSettingsCustomURLRejected(t *testing.T) {
 	w := e.adminDo("GET", "/settings", nil)
 	if !strings.Contains(w.Body.String(), `"customUrlRejected":false`) {
 		t.Fatalf("missing customUrlRejected in %s", w.Body)
-	}
-}
-
-// A movie or series with a tmdb_id is matched, whatever its status says:
-// it is never listed as unmatched.
-func TestUnmatchedSkipsItemsWithTMDBID(t *testing.T) {
-	e := newEnv(t)
-	stuck, _ := e.movie("Stuck", probeH264, "")
-	open, _ := e.movie("Open", probeH264, "")
-	if _, err := e.db.Exec(`UPDATE items SET status = 'unrecognized', tmdb_id = CASE id WHEN ? THEN 42 END WHERE id IN (?, ?)`, stuck, stuck, open); err != nil {
-		t.Fatal(err)
-	}
-	list := decodeBody[[]struct {
-		ID int64 `json:"id"`
-	}](t, e.adminDo("GET", "/unmatched", nil))
-	if len(list) != 1 || list[0].ID != open {
-		t.Fatalf("unmatched = %+v, want only item %d", list, open)
 	}
 }
 

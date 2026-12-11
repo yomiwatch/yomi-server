@@ -807,14 +807,6 @@ func (a *API) queryAdminItems(ctx context.Context, where string, args ...any) ([
 	return out, rows.Err()
 }
 
-// unmatchedJSON is an unmatched item with a pre-filled search for the
-// "Match manually" dialog.
-type unmatchedJSON struct {
-	adminItemJSON
-	SuggestedQuery string `json:"suggestedQuery"`
-	SuggestedYear  *int   `json:"suggestedYear"`
-}
-
 // suggestSearch derives a TMDB search from the file name of a movie or from
 // the series folder (the first folder below the library).
 func suggestSearch(it adminItemJSON) (string, *int) {
@@ -847,21 +839,6 @@ func suggestSearch(it adminItemJSON) (string, *int) {
 		year = &p.Year
 	}
 	return p.Title, year
-}
-
-func (a *API) listUnmatched(w http.ResponseWriter, r *http.Request) {
-	items, err := a.queryAdminItems(r.Context(),
-		`WHERE i.status = 'unrecognized' AND i.tmdb_id IS NULL AND i.kind IN ('movie', 'series') ORDER BY i.sort_title, i.id`)
-	if err != nil {
-		a.internal(w, err)
-		return
-	}
-	out := make([]unmatchedJSON, 0, len(items))
-	for _, it := range items {
-		q, y := suggestSearch(it)
-		out = append(out, unmatchedJSON{adminItemJSON: it, SuggestedQuery: q, SuggestedYear: y})
-	}
-	writeJSON(w, http.StatusOK, out)
 }
 
 const (
@@ -990,7 +967,6 @@ func (a *API) markInLibrary(ctx context.Context, item int64, out []searchResultJ
 }
 
 const (
-	defaultAdminLimit  = 50
 	defaultBrowseLimit = 60
 	maxAdminLimit      = 200
 )
@@ -1176,9 +1152,8 @@ func (a *API) browseItems(w http.ResponseWriter, r *http.Request, off, lim int) 
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total, "counts": counts, "subtitleLanguages": langs})
 }
 
-// listAdminItems: GET /admin/api/v1/items?unrated=true&offset=&limit= lists
-// movies and series without an (effective) age rating, by title. Without
-// unrated=true it is the media browser list (see browseItems).
+// listAdminItems: GET /admin/api/v1/items?kind=movie|series&offset=&limit=…,
+// the media browser list (see browseItems).
 func (a *API) listAdminItems(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	num := func(k string) (int, bool) {
@@ -1195,29 +1170,10 @@ func (a *API) listAdminItems(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, apierr.CodeInvalidPaging, "offset and limit must be non-negative numbers")
 		return
 	}
-	if q.Get("unrated") != "true" {
-		if lim == 0 {
-			lim = defaultBrowseLimit
-		}
-		a.browseItems(w, r, off, min(lim, maxAdminLimit))
-		return
-	}
 	if lim == 0 {
-		lim = defaultAdminLimit
+		lim = defaultBrowseLimit
 	}
-	lim = min(lim, maxAdminLimit)
-	const where = `WHERE i.kind IN ('movie', 'series') AND i.rating_override IS NULL AND i.rating IS NULL`
-	var total int
-	if err := a.rd.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM items i `+where).Scan(&total); err != nil {
-		a.internal(w, err)
-		return
-	}
-	items, err := a.queryAdminItems(r.Context(), where+` ORDER BY i.sort_title, i.id LIMIT ? OFFSET ?`, lim, off)
-	if err != nil {
-		a.internal(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total})
+	a.browseItems(w, r, off, min(lim, maxAdminLimit))
 }
 
 // adminItem looks up movie or series id and writes a 404 if there is no

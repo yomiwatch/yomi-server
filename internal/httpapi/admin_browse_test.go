@@ -206,17 +206,6 @@ func TestBrowseBadParams(t *testing.T) {
 	}
 }
 
-func TestBrowseUnratedUnchanged(t *testing.T) {
-	e := newEnv(t)
-	id, _ := e.movie("Alpha", probeH264, "")
-	w := e.adminDo("GET", "/items?unrated=true", nil)
-	wantStatus(t, w, http.StatusOK)
-	got := decodeBody[unratedResp](t, w)
-	if got.Total != 1 || len(got.Items) != 1 || got.Items[0].ID != id || got.Items[0].Title != "Alpha" || got.Items[0].Kind != "movie" {
-		t.Fatalf("unrated = %s", w.Body)
-	}
-}
-
 func TestBrowseLargeLibrary(t *testing.T) {
 	e := newEnv(t)
 	tx, err := e.db.Begin()

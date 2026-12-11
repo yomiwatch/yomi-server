@@ -30,8 +30,8 @@ func TestReadsDoNotWaitForWriter(t *testing.T) {
 	}
 	for _, r := range []req{
 		{false, "/status"}, {false, "/libraries"}, {false, "/devices"}, {false, "/households"},
-		{false, "/profiles"}, {false, "/events"}, {false, "/settings"}, {false, "/items?unrated=true"},
-		{false, "/unmatched"}, {false, "/users"}, {false, "/invitations"},
+		{false, "/profiles"}, {false, "/events"}, {false, "/settings"}, {false, "/items?kind=movie&filter=unrated"},
+		{false, "/items?kind=movie&filter=unrecognized"}, {false, "/users"}, {false, "/invitations"},
 		{true, "/api/v1/home"}, {true, "/api/v1/items?kind=movie"},
 	} {
 		done := make(chan int, 1)
