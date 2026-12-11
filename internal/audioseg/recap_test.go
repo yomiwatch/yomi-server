@@ -157,6 +157,83 @@ func TestRecapSilenceIsNoRecap(t *testing.T) {
 	}
 }
 
+// With one partner only, a theme at the same position in both episodes is
+// still no recap.
+func TestRecapThemeOnePartnerDropped(t *testing.T) {
+	r := rand.New(rand.NewSource(50))
+	eps := withIntro(r, 1, -1, -1) // E1, E2; no before
+	theme := noise(r, at(200))     // too long for an intro
+	for i := range eps {
+		paste(r, eps[i].Print, 0, theme, 3)
+	}
+	eps[1].Intro = &Span{400, 490}
+	got := Analyse(eps, nil)
+	for _, id := range []int64{1, 2} {
+		if rc := recapOfFile(t, got, id); rc != nil {
+			t.Fatalf("episode %d: recap %+v from a theme, want none", id, rc)
+		}
+	}
+}
+
+// A clip that lies half in E1's recap and half in its intro is dropped,
+// though neither holds half of it alone.
+func TestRecapClipAcrossEarlierRecapAndIntro(t *testing.T) {
+	r := rand.New(rand.NewSource(51))
+	eps := withIntro(r, 1, 60, 60, 60)
+	copyClip(r, eps[1], 0, eps[0], 280, 30)
+	eps[0].Skip = []Span{{290, 300}, {302, 330}}
+	if rc := recapOfFile(t, Analyse(eps, nil), 2); rc != nil {
+		t.Fatalf("recap %+v from E1's recap and intro, want none", rc)
+	}
+}
+
+// Overlapping spans of E1 count once: 8 s of a 30 s clip is not half.
+func TestRecapEarlierSpansCountOnce(t *testing.T) {
+	r := rand.New(rand.NewSource(54))
+	eps := withIntro(r, 1, 60, 60, 60)
+	copyClip(r, eps[1], 0, eps[0], 280, 30)
+	eps[0].Skip = []Span{{283, 291}, {283, 291}}
+	wantRecap(t, recapOfFile(t, Analyse(eps, nil), 2), 0, 30, true)
+}
+
+// A stored intro bounds the recap before an unsure audio intro does.
+func TestRecapStoredIntroBeforeUnsure(t *testing.T) {
+	r := rand.New(rand.NewSource(55))
+	eps := withIntro(r, 1, 250, 200) // unsure audio intro, E2 at 200 s
+	previously(r, eps[1], 0, eps[0])
+	copyClip(r, eps[1], 100, eps[0], 1200, 20)
+	eps[1].Intro = &Span{45, 135}
+	got := Analyse(eps, nil)
+	if in := find(got[2], segments.KindIntro); in == nil || in.Certain || !within(in.StartS, 200, 1) {
+		t.Fatalf("intro %+v, the test needs an unsure one at 200 s", in)
+	}
+	wantRecap(t, recapOfFile(t, got, 2), 0, 45, true)
+}
+
+func TestRecapStoredIntroCertain(t *testing.T) {
+	r := rand.New(rand.NewSource(52))
+	eps := withIntro(r, 1, -1, -1)
+	previously(r, eps[1], 0, eps[0])
+	eps[1].Intro = &Span{60, 150}
+	got := Analyse(eps, nil)
+	if in := find(got[2], segments.KindIntro); in != nil {
+		t.Fatalf("audio intro %+v, the test needs none", in)
+	}
+	wantRecap(t, recapOfFile(t, got, 2), 0, 45, true)
+}
+
+// An unsure audio intro bounds the recap but does not make it certain.
+func TestRecapUnsureIntroNotKnown(t *testing.T) {
+	r := rand.New(rand.NewSource(53))
+	eps := withIntro(r, 1, 60, 45)
+	previously(r, eps[1], 0, eps[0])
+	got := Analyse(eps, nil)
+	if in := find(got[2], segments.KindIntro); in == nil || in.Certain {
+		t.Fatalf("intro %+v, the test needs an unsure one", in)
+	}
+	wantRecap(t, recapOfFile(t, got, 2), 0, 45, false)
+}
+
 func BenchmarkRecapClips(b *testing.B) {
 	r := rand.New(rand.NewSource(5))
 	stretch, whole := noise(r, at(windowMaxS)), noise(r, at(45*60))
