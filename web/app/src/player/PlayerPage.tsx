@@ -7,6 +7,7 @@ import { ApiError } from "@yomiwatch/sdk/api/errors";
 import { resumeAt } from "@yomiwatch/sdk/api/items";
 import type { Detail } from "@yomiwatch/sdk/api/types";
 import { createHlsEngine } from "@yomiwatch/sdk/player/hlsAdapter";
+import { createAutoSkip, nextCard, skippable } from "@yomiwatch/sdk/player/segments";
 import { createPlayback, type Playback, type PlaybackApi } from "@yomiwatch/sdk/player/session";
 import { playHref } from "../browse/load";
 import { trackChoice } from "../household/languages";
@@ -19,8 +20,6 @@ import { Controls } from "./Controls";
 import { TrackMenu } from "./TrackMenu";
 
 export const HIDE_CONTROLS_MS = 3000;
-/** "Next episode" shows from this many seconds before the end. */
-export const NEXT_EPISODE_S = 30;
 /** How long "Couldn't remember this choice" shows. */
 const NOTICE_MS = 4000;
 const SEEK_KEY_S = 10;
@@ -135,11 +134,17 @@ function Player(props: { itemId: number; makePlayback: NonNullable<PlayerPagePro
     }
     return at;
   }
+  const autoSkip = createAutoSkip();
   function sample(): void {
     const p = playback.position();
     setPos(p);
     setDur(playback.duration() || detail()?.durationS || 0);
     setBuffered(bufferedEnd(p));
+    const to = autoSkip.check(detail()?.segments, p, dur());
+    if (to !== undefined) {
+      seekTo(to);
+      showNotice(t("player.skipped.recap"));
+    }
   }
   const ticker = setInterval(sample, TICK_MS);
   onCleanup(() => clearInterval(ticker));
@@ -257,7 +262,12 @@ function Player(props: { itemId: number; makePlayback: NonNullable<PlayerPagePro
   };
   const showNext = createMemo(() => {
     const k = kind();
-    return !!nextItem() && dur() > 0 && pos() >= dur() - NEXT_EPISODE_S && (k === "playing" || k === "paused" || k === "ended");
+    return !!nextItem() && dur() > 0 && pos() >= nextCard(detail()?.segments, dur()).showAt && (k === "playing" || k === "paused" || k === "ended");
+  });
+  // A certain recap is skipped by itself; when the viewer goes back into it, it plays (no button).
+  const skip = createMemo(() => {
+    const s = skippable(detail()?.segments, pos(), dur());
+    return s?.kind === "recap" && s.auto ? undefined : s;
   });
   function playNext(): void {
     const n = nextItem();
@@ -265,6 +275,11 @@ function Player(props: { itemId: number; makePlayback: NonNullable<PlayerPagePro
     stopOnce();
     navigate(playHref(n, resumeAt(n.progress)), { replace: true });
   }
+  const skipProp = () => {
+    const s = skip();
+    if (!s || showNext()) return undefined;
+    return { kind: s.kind as "intro" | "recap", onSkip: () => seekTo(s.endS ?? dur()) };
+  };
   function exit(): void {
     stopOnce();
     leave();
@@ -410,6 +425,7 @@ function Player(props: { itemId: number; makePlayback: NonNullable<PlayerPagePro
             fullscreen={fullscreen()}
             menuOpen={menuOpen()}
             showNext={showNext()}
+            skip={skipProp()}
             onBack={exit}
             onPlayPause={() => playback.togglePause()}
             onSeekBy={seekBy}

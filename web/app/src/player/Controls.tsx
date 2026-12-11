@@ -30,6 +30,8 @@ export interface ControlsProps {
   fullscreen: boolean;
   menuOpen: boolean;
   showNext: boolean;
+  /** Skip intro / recap button while the position is in one. */
+  skip?: { kind: "intro" | "recap"; onSkip: () => void };
   onBack: () => void;
   onPlayPause: () => void;
   onSeekBy: (deltaS: number) => void;
@@ -116,6 +118,14 @@ export function Controls(props: ControlsProps): JSX.Element {
           </Show>
         </svg>
       </button>
+
+      <Show when={props.skip}>
+        {(skip) => (
+          <button type="button" class="pl-skip" onClick={() => skip().onSkip()}>
+            {t(skip().kind === "recap" ? "player.skip.recap" : "player.skip.intro")}
+          </button>
+        )}
+      </Show>
 
       <Show when={props.showNext}>
         <button type="button" class="pl-next" onClick={() => props.onNext()}>
