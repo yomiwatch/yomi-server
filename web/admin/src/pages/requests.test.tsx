@@ -92,7 +92,7 @@ const pages: [string, string, string[]][] = [
   ["Profiles", "/profiles", ["GET /households", "GET /profiles", "GET /rating-systems"]],
   ["Devices", "/devices", ["GET /devices", "GET /households", "GET /profiles"]],
   ["Settings: General", "/settings/general", ["GET /internet", "GET /rating-systems"]],
-  ["Settings: Metadata", "/settings/metadata", []],
+  ["Settings: Metadata", "/settings/metadata", ["GET /providers"]],
   ["Settings: Subtitles", "/settings/subtitles", ["GET /subtitles/providers", "GET /subtitles/status"]],
   ["Settings: Transcoding", "/settings/transcoding", []],
   ["Settings: Network", "/settings/network", ["GET /internet"]],

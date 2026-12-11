@@ -35,8 +35,6 @@ const baseInternet: Internet = {
 
 const settings: Settings = {
   serverName: "Home server",
-  hasOwnTmdbKey: false,
-  tmdbKeySource: "builtin",
   customUrl: "",
   customUrlEffective: "",
   customUrlSource: "",

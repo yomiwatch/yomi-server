@@ -2,14 +2,14 @@
 // off, in the order they are tried) and the times of day the server
 // searches, with today's downloads. One Save bar for the page: languages
 // and times go with PUT /settings, the providers' order and switches with
-// PUT /subtitles/providers. A provider's own fields are saved in its Set up
-// dialog.
+// PUT /subtitles/providers. Adding and setting up providers is done under
+// Settings → Providers (linked here).
+import { A } from "@solidjs/router";
 import { createSignal, createUniqueId, For, onMount, Show } from "solid-js";
 import { api, ApiError, toApiError } from "../../api/client";
-import type { Provider, SubtitleProvider, SubtitleStatus } from "../../api/types";
+import type { SubtitleProvider, SubtitleStatus } from "../../api/types";
 import Button from "../../components/Button";
 import ErrorText from "../../components/ErrorText";
-import ProviderDialog from "../../components/ProviderDialog";
 import ProviderList from "../../components/ProviderList";
 import Switch from "../../components/Switch";
 import { errorText, lang, t } from "../../i18n";
@@ -58,8 +58,6 @@ export default function Subtitles() {
   const [providersError, setProvidersError] = createSignal<ApiError>();
   const [order, setOrder] = createSignal<string[]>([]);
   const [enabled, setEnabled] = createSignal<Record<string, boolean>>({});
-  // The provider whose Set up dialog is open, with its fields (from GET /providers).
-  const [setUp, setSetUp] = createSignal<Provider>();
   const [status, setStatus] = createSignal<SubtitleStatus>();
   const focus = createPageFocus();
 
@@ -127,26 +125,6 @@ export default function Subtitles() {
     }
   }
 
-  /** Opens the Set up dialog of a provider (the list of this page has no fields). */
-  async function openSetUp(id: string) {
-    try {
-      const p = (await api<Provider[]>("GET", "/providers")).find((x) => x.id === id);
-      if (p) setSetUp(p);
-    } catch (e) {
-      setProvidersError(toApiError(e));
-    }
-  }
-
-  /** The rows as the server has them now; the page's order and switches stay. */
-  async function refreshProviders() {
-    try {
-      setProviders(await api<SubtitleProvider[]>("GET", "/subtitles/providers"));
-    } catch (e) {
-      setProvidersError(toApiError(e));
-    }
-    void loadStatus(); // a new login can change today's downloads
-  }
-
   async function loadStatus() {
     try {
       const st = await api<SubtitleStatus>("GET", "/subtitles/status");
@@ -208,24 +186,6 @@ export default function Subtitles() {
       form={form}
       focus={focus}
       barError={errors.bar()}
-      dialogs={
-        <Show when={setUp()}>
-          {(p) => (
-            <ProviderDialog
-              provider={p()}
-              onClose={() => setSetUp(undefined)}
-              onSaved={() => {
-                setSetUp(undefined);
-                void refreshProviders();
-              }}
-              onChanged={(updated) => {
-                setSetUp(updated);
-                void refreshProviders();
-              }}
-            />
-          )}
-        </Show>
-      }
     >
       {() => (
         <>
@@ -270,7 +230,6 @@ export default function Subtitles() {
 
           <section class="card" aria-labelledby="settings-sub-providers">
             <h2 id="settings-sub-providers">{t("settings.subProviders")}</h2>
-            <p class="settings-note">{t("settings.subProvidersIntro")}</p>
             <Show when={providersError()}>
               {(e) => (
                 <div class="form-actions">
@@ -282,14 +241,21 @@ export default function Subtitles() {
               )}
             </Show>
             <Show when={providers()}>
-              <ProviderList
-                order={order()}
-                provider={provider}
-                onToggle={(id, on) => setEnabled({ ...enabled(), [id]: on })}
-                onMove={move}
-                onSetUp={(p) => void openSetUp(p.id)}
-              />
+              {(list) => (
+                <Show when={list().length > 0} fallback={<p class="field-hint">{t("settings.subNoProviders")}</p>}>
+                  <p class="settings-note">{t("settings.subProvidersIntro")}</p>
+                  <ProviderList
+                    order={order()}
+                    provider={provider}
+                    onToggle={(id, on) => setEnabled({ ...enabled(), [id]: on })}
+                    onMove={move}
+                  />
+                </Show>
+              )}
             </Show>
+            <p class="settings-note">
+              <A href="/settings/providers">{t("providers.manage")}</A>
+            </p>
           </section>
 
           <section class="card" aria-labelledby="settings-sub-times">

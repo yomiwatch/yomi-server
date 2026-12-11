@@ -1,12 +1,10 @@
 // The subtitle providers of Settings → Subtitles, one row each in the order
 // they are tried: up/down buttons, the name and its state (not available,
-// not set up, downloads left), the on/off switch and "Set up". The order
-// and the switches are the page's input (saved with its Save bar); "Set up"
-// opens the provider's dialog.
+// not set up, downloads left) and the on/off switch. The order and the
+// switches are the page's input (saved with its Save bar).
 import { createUniqueId, For } from "solid-js";
 import type { Provider, SubtitleProvider } from "../api/types";
 import { t } from "../i18n";
-import Button from "./Button";
 import Switch from "./Switch";
 
 export interface ProviderListProps {
@@ -17,7 +15,6 @@ export interface ProviderListProps {
   onToggle: (id: string, on: boolean) => void;
   /** Moves a provider one place up (-1) or down (+1). */
   onMove: (id: string, by: -1 | 1) => void;
-  onSetUp: (p: SubtitleProvider) => void;
 }
 
 /** The state of a provider in its row. */
@@ -78,9 +75,6 @@ export default function ProviderList(props: ProviderListProps) {
                 disabled={!p().available}
                 onChange={(on) => props.onToggle(id, on)}
               />
-              <Button size="sm" aria-describedby={nameId} onClick={() => props.onSetUp(p())}>
-                {t("subprovider.setUp")}
-              </Button>
             </li>
           );
         }}

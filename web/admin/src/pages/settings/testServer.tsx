@@ -13,8 +13,6 @@ export type Reply = [number, unknown?];
 
 export const baseSettings: Settings = {
   serverName: "Home server",
-  hasOwnTmdbKey: false,
-  tmdbKeySource: "builtin",
   customUrl: "",
   customUrlEffective: "",
   customUrlSource: "",
@@ -116,12 +114,8 @@ export function fakeProviders() {
 
 /** What the server does with a PUT /settings body (roughly). */
 function applyChanges(b: Record<string, unknown>): Settings {
-  const { tmdbKey, maxTranscodes, uploadMbps, ...rest } = b;
+  const { maxTranscodes, uploadMbps, ...rest } = b;
   srv.settings = { ...srv.settings, ...(rest as Partial<Settings>) };
-  if (typeof tmdbKey === "string") {
-    srv.settings.hasOwnTmdbKey = tmdbKey !== "";
-    srv.settings.tmdbKeySource = tmdbKey !== "" ? "own" : "builtin";
-  }
   if (maxTranscodes === null) srv.settings = { ...srv.settings, maxTranscodes: 2, maxTranscodesSource: "default" };
   else if (typeof maxTranscodes === "number") srv.settings = { ...srv.settings, maxTranscodes, maxTranscodesSource: "setting" };
   if (uploadMbps === null) srv.settings = { ...srv.settings, uploadMbps: 0 };
