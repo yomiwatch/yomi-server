@@ -31,7 +31,6 @@
   "segments.credit": "Segment timestamps from",
   "segments.audio": "Audio analysis",
   "segments.audioHint": "Audio analysis finds intros, recaps and credits by comparing the episodes of a season. The first time it uses some CPU for a while.",
-  "segments.audioUnavailable": "Not available: this server's ffmpeg has no Chromaprint.",
   "segments.audioCounts": "Audio analysis: {n} of {total} episodes checked",
   "nav.settings.transcoding": "Transcoding",
   "nav.settings.network": "Network",

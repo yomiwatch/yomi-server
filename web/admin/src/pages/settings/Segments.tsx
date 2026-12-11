@@ -89,10 +89,11 @@ export default function Segments() {
 
   const audio = () => sources()?.find((s) => s.id === "audio");
 
-  /** A source in the shape of the provider list's rows, with the switch as typed. */
+  /** A source in the shape of the provider list's rows, with the switch as typed; a source that is not available shows off. */
   const provider = (id: string): SubtitleProvider => {
     const s = sources()!.find((x) => x.id === id)!;
-    return { id, name: sourceName(s), enabled: enabled()[id] ?? s.enabled, available: s.available !== false, configured: true, quota: false, remaining: null };
+    const available = s.available !== false;
+    return { id, name: sourceName(s), enabled: (enabled()[id] ?? s.enabled) && available, available, configured: true, quota: false, remaining: null };
   };
 
   function move(id: string, by: -1 | 1) {
@@ -156,14 +157,7 @@ export default function Segments() {
               )}
             </Show>
             <Show when={audio()}>
-              {(a) => (
-                <>
-                  <p class="field-hint">{t("segments.audioHint")}</p>
-                  <Show when={!a().available}>
-                    <p class="field-hint">{t("segments.audioUnavailable")}</p>
-                  </Show>
-                </>
-              )}
+              <p class="field-hint">{t("segments.audioHint")}</p>
             </Show>
             <p class="settings-note">
               <A href="/settings/providers">{t("providers.manage")}</A>

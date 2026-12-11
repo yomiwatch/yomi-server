@@ -31,7 +31,6 @@
   "segments.credit": "Tijden van segmenten komen van",
   "segments.audio": "Audio-analyse",
   "segments.audioHint": "Audio-analyse vindt intro's, voorstukjes en aftiteling door de afleveringen van een seizoen te vergelijken. De eerste keer kost dat een tijdje wat rekenkracht.",
-  "segments.audioUnavailable": "Niet beschikbaar: de ffmpeg van deze server heeft geen Chromaprint.",
   "segments.audioCounts": "Audio-analyse: {n} van {total} afleveringen bekeken",
   "nav.settings.transcoding": "Transcoding",
   "nav.settings.network": "Netwerk",

@@ -59,14 +59,16 @@ describe("Segments", () => {
     expect((screen.getAllByRole("switch")[2] as HTMLInputElement).disabled).toBe(false);
   });
 
-  it("disables audio analysis without Chromaprint and leaves its counts away", async () => {
-    sources[2] = { ...sources[2], enabled: false, available: false };
+  it("disables audio analysis without Chromaprint, shows it off and leaves its counts away", async () => {
+    sources[2] = { ...sources[2], enabled: true, available: false }; // switched on before ffmpeg lost Chromaprint
     status = { ...status, audioAvailable: false, audioChecked: 0, audioTotal: 0 };
     open("settings/segments");
-    await screen.findByText("Not available: this server's ffmpeg has no Chromaprint.");
-    expect(screen.getByText(/Audio analysis finds intros/)).toBeTruthy();
+    await screen.findByText(/Audio analysis finds intros/);
+    expect(screen.getByText("Not available in this build")).toBeTruthy();
+    expect(screen.queryByText(/ffmpeg has no Chromaprint/)).toBeNull(); // "not available" once
     const sw = screen.getAllByRole("switch")[2];
     expect(sw.hasAttribute("disabled") || sw.getAttribute("aria-disabled") === "true").toBe(true);
+    expect(sw.getAttribute("aria-checked") === "true" || (sw as HTMLInputElement).checked === true).toBe(false);
     expect(screen.queryByText(/episodes checked/)).toBeNull();
   });
 
