@@ -423,7 +423,7 @@ Base path `/admin/api/v1`.
 | `GET /session` | | `{setUp, onboardingDone, user}`. `user` is `{id, username, isAdmin, mustChangePassword}`, or `null` when not signed in (never `401`) | |
 | `GET /setup` | | `{setUp, onboardingDone, apiLevel}` | |
 | `POST /confirm-password` | `{password}` | `204`: the password counts as confirmed for 10 min | `invalid_credentials`, `rate_limited` |
-| `POST /setup` | `{serverName, username, password, language?, metadataLanguage?, ratingCountry?}` | `201 {user}` and the cookie | `409 already_set_up`, `username_taken`, `invalid_server_name`, `invalid_metadata_language`, `invalid_rating_country`, `invalid_username`, `password_too_short`, `password_too_long`, `rate_limited` |
+| `POST /setup` | `{serverName?, username, password, language?, metadataLanguage?, ratingCountry?}` | `201 {user}` and the cookie | `409 already_set_up`, `username_taken`, `invalid_server_name`, `invalid_metadata_language`, `invalid_rating_country`, `invalid_username`, `password_too_short`, `password_too_long`, `rate_limited` |
 | `GET /users` | | `{users: [user]}`, sorted by household and name | |
 | `PUT /users/{id}` | `{householdId, profileId, canManage}` | the user; their sessions end | `not_found`, `household_not_found`, `profile_not_found`, `invalid_binding` |
 | `PUT /users/{id}/admin` | `{isAdmin}` | the user | `not_found`, `invalid_binding`, `cannot_change_own_admin`, `last_admin` |

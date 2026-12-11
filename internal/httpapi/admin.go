@@ -321,6 +321,10 @@ func (a *API) setup(w http.ResponseWriter, r *http.Request) {
 		writeAlreadySetUp(w)
 		return
 	}
+	// Absent or empty: the default name (changed later in the settings).
+	if body.ServerName == "" {
+		body.ServerName = defaultServerName
+	}
 	name, ok := validServerName(body.ServerName)
 	if !ok {
 		writeError(w, http.StatusBadRequest, apierr.CodeInvalidServerName, "server name must have 1 to 64 characters")

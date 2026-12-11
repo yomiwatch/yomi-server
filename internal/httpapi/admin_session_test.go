@@ -242,3 +242,20 @@ func TestSetupWithoutHouseholdOne(t *testing.T) {
 	}
 	wantStatus(t, e.adminDo("GET", "/status", nil), http.StatusOK)
 }
+
+func TestSetupDefaultServerName(t *testing.T) {
+	e := newEnv(t)
+	w := e.do(e.h, "POST", "/admin/api/v1/setup", map[string]string{"username": "admin", "password": "secret-password"})
+	wantStatus(t, w, http.StatusCreated)
+	var name string
+	if err := e.db.QueryRow(`SELECT value FROM settings WHERE key = 'server_name'`).Scan(&name); err != nil || name != "Yomi" {
+		t.Fatalf("server name = %q, %v; want Yomi", name, err)
+	}
+}
+
+func TestSetupRefusesBlankServerName(t *testing.T) {
+	e := newEnv(t)
+	w := e.do(e.h, "POST", "/admin/api/v1/setup", map[string]string{"serverName": " ", "username": "admin", "password": "secret-password"})
+	wantStatus(t, w, http.StatusBadRequest)
+	wantError(t, w, "invalid_server_name")
+}
