@@ -44,7 +44,6 @@ function setup(o: Setup = {}) {
     me: vi.fn(o.me ?? (async () => meFor(8))),
     login: vi.fn(async () => ({ user: meFor(8).user })),
     logout: vi.fn(async () => undefined),
-    serverName: vi.fn(async () => ({ name: "Home" })),
   };
   // Every TV call records the profile token it would have sent.
   const sentTokens: (string | null)[] = [];

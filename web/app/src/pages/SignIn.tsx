@@ -1,4 +1,4 @@
-import { createResource, createSignal, Show, type JSX } from "solid-js";
+import { createSignal, type JSX } from "solid-js";
 import { t } from "../i18n";
 import { useSession } from "../state/session";
 import { Button } from "../ui/Button";
@@ -8,7 +8,6 @@ import logoUrl from "../brand/yomi-logo.svg";
 
 export default function SignIn(): JSX.Element {
   const session = useSession();
-  const [server] = createResource(() => session.web.serverName().then((s) => s.name, () => ""));
   const [username, setUsername] = createSignal("");
   const [password, setPassword] = createSignal("");
   const [stay, setStay] = createSignal(true);
@@ -33,17 +32,8 @@ export default function SignIn(): JSX.Element {
 
   return (
     <div class="page signin">
-      {/* The wordmark and, next to it behind a thin line, the server's name. */}
-      <div class="brand brand-row">
+      <div class="brand">
         <img class="logo logo-brand" src={logoUrl} alt="Yomi" />
-        <Show when={server()}>
-          {(name) => (
-            <>
-              <span class="brand-divider" aria-hidden="true" />
-              <span class="brand-server">{name()}</span>
-            </>
-          )}
-        </Show>
       </div>
       <main class="card">
         <header class="card-head">

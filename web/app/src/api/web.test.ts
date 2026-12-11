@@ -7,7 +7,6 @@ const W = "/api/v1/web";
 
 // [name, call, method, url, JSON body (undefined: none)]
 const table: [string, Call, string, string, unknown][] = [
-  ["serverName", (a) => a.serverName(), "GET", `${W}/server`, undefined],
   ["login", (a) => a.login("a", "b", true), "POST", `${W}/login`, { username: "a", password: "b", staySignedIn: true }],
   ["logout", (a) => a.logout(), "POST", `${W}/logout`, undefined],
   ["me", (a) => a.me(), "GET", `${W}/me`, undefined],

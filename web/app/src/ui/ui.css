@@ -423,21 +423,12 @@ input[role="switch"]:checked {
 .logo-topbar {
   height: 28px;
 }
-/* The wordmark with the server's name under it. */
+/* The wordmark above the card. */
 .brand {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 6px;
-}
-.brand-text {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-}
-.brand-server {
-  font-size: 14px;
-  color: var(--text-secondary);
 }
 
 .topbar {

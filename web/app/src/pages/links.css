@@ -1,23 +1,6 @@
 /* The pages before the shell: sign-in, new password, the invitation and password link
    pages, and "Who's watching?" with its PIN page (pages/*). They override ui.css here. */
 
-/* Sign-in and link pages: wordmark with the server's name beside it, behind a 1×28 line. */
-.brand-row {
-  flex-direction: row;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 16px;
-}
-.brand-divider {
-  width: 1px;
-  height: 28px;
-  background: var(--line);
-  flex: none;
-}
-.brand-row .brand-server {
-  font-size: 16px;
-}
-
 /* The backdrop of the design: a dimmed picture under a radial fade to the background.
    A signed-out visitor may not see the library's images and we ship no stock photos, so
    the picture is an abstract warm glow drawn in CSS. Desktop only: on a phone the card

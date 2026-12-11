@@ -30,11 +30,6 @@ export interface InvitationInfo {
   expiresAt: string;
 }
 
-/** GET /web/server: the server's name, for the sign-in page. */
-export interface WebServer {
-  name: string;
-}
-
 export interface WebDevice {
   id: number;
   name: string;

@@ -18,12 +18,10 @@ import type {
   ProfileBody,
   ProfileDependents,
   WebDevice,
-  WebServer,
   WebUser,
 } from "./types";
 
 export interface WebApi {
-  serverName(): Promise<WebServer>;
   login(username: string, password: string, staySignedIn: boolean): Promise<{ user: WebUser }>;
   logout(): Promise<void>;
   me(): Promise<Me>;
@@ -89,7 +87,6 @@ export function createWebApi(opts: { askPassword?: AskPassword } = {}): WebApi {
   };
 
   return {
-    serverName: () => get("/server"),
     login: (username, password, staySignedIn) => send("POST", "/login", { username, password, staySignedIn }),
     logout: () => send("POST", "/logout"),
     me: () => get("/me"),

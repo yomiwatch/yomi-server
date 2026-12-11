@@ -50,7 +50,6 @@ function stubServer(s: Server) {
     const path = String(input);
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     calls.push({ path, method: init?.method ?? "GET", body });
-    if (path === "/api/v1/web/server") return json(200, { name: "Home server" });
     if (path === "/api/v1/web/me") {
       if (!loggedIn) return json(401, { code: "unauthorized" });
       return json(200, s.signedInAs === "other" ? { ...newMe, user: { ...newMe.user, id: 1 }, profile: null } : newMe);

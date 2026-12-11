@@ -5,6 +5,10 @@ under [Unreleased]; a release moves them under its version (`docs/releasing.md`)
 
 ## [Unreleased]
 
+### Changes & Improvements
+
+- **The web app's sign-in page no longer shows the server's name.** Only the Yomi logo sits above the sign-in form.
+
 ### Bug Fixes
 
 - **Fixed the admin screen after changing the address on a VPS.** Saving another address in Admin → Settings → Network left you on a page that no longer worked; the admin screen now opens at the new address, where you sign in again.

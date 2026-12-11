@@ -40,7 +40,6 @@ function stubServer(s: Server) {
     const path = String(input);
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     calls.push({ path, body });
-    if (path === "/api/v1/web/server") return json(200, { name: "Home server" });
     if (path === "/api/v1/web/login") {
       if (body.password !== "secret12") return json(401, { code: "invalid_credentials" });
       loggedIn = true;
@@ -99,8 +98,6 @@ describe("sign-in, profiles and PIN", () => {
   it("logs in and shows the profiles", async () => {
     const calls = stubServer({ profiles: [anna, bob] });
     mount("/login");
-    // The server's name sits beside the wordmark.
-    expect((await screen.findByText("Home server")).closest(".brand-row")?.querySelector("img[alt=Yomi]")).not.toBeNull();
     await logIn(userEvent.setup());
     expect(await screen.findByRole("heading", { name: "Who's watching?" })).toBeTruthy();
     // The square mark at the top left, named for screen readers.
