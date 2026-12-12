@@ -60,9 +60,9 @@ describe("devices", () => {
     const rows = (await screen.findAllByRole("listitem")).filter((li) => li.closest(".device-list"));
     expect(rows).toHaveLength(3);
     expect(rows[0].textContent).toContain("Philips OLED living room");
-    expect(rows[0].textContent).toContain("TV · all profiles · last used today");
-    expect(rows[1].textContent).toContain("TV · locked to profile Bob · last used yesterday");
-    expect(rows[2].textContent).toContain("Browser · this device");
+    expect(rows[0].textContent).toContain("TV, all profiles, last used today");
+    expect(rows[1].textContent).toContain("TV, locked to profile Bob, last used yesterday");
+    expect(rows[2].textContent).toContain("Browser, this device");
   });
 
   it("unpairing asks first and sends DELETE", async () => {

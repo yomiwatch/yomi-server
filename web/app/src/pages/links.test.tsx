@@ -105,7 +105,8 @@ describe("invitation page", () => {
     expect(await screen.findByRole("heading", { name: "Sanne invited you to watch along" })).toBeTruthy();
     expect(screen.getByText(/the server Home server/)).toBeTruthy();
     expect(screen.getByText("Profile Kids")).toBeTruthy();
-    expect(screen.getByText(/Household Jansen · with PIN/)).toBeTruthy();
+    expect(screen.getByText("Household Jansen")).toBeTruthy();
+    expect(screen.getByText("With PIN").classList.contains("badge")).toBe(true);
   });
 
   it("shows the whole household without a PIN marker", async () => {
@@ -113,7 +114,7 @@ describe("invitation page", () => {
     mount("/invite/tok");
     expect(await screen.findByText("Whole household")).toBeTruthy();
     expect(screen.getByText(/with the household below/)).toBeTruthy();
-    expect(screen.queryByText(/with PIN/)).toBeNull();
+    expect(screen.queryByText(/with PIN/i)).toBeNull();
   });
 
   it("shows the wordmark, not a typed name", async () => {

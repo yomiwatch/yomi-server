@@ -1,10 +1,11 @@
 import { A } from "@solidjs/router";
-import { For, Show, type JSX } from "solid-js";
+import { Show, type JSX } from "solid-js";
 import { displayTitle, minutesLeft, resumeAt } from "@yomiwatch/sdk/api/items";
 import { imageUrl } from "@yomiwatch/sdk/api/images";
 import type { Item } from "@yomiwatch/sdk/api/types";
 import { t } from "../i18n";
 import { useSession } from "../state/session";
+import { Meta } from "../ui/Meta";
 import { playHref } from "./load";
 import { homeBackdropPath } from "./watched";
 
@@ -42,16 +43,7 @@ export function Banner(props: { item: Item; resuming: boolean }): JSX.Element {
           )}
         </Show>
         <p class="banner-meta">
-          <For each={meta()}>
-            {(part, i) => (
-              <>
-                <Show when={i() > 0}>
-                  <span aria-hidden="true">·</span>
-                </Show>
-                <span>{part}</span>
-              </>
-            )}
-          </For>
+          <Meta parts={meta()} />
         </p>
         <Show when={overview()}>{(o) => <p class="banner-overview">{o()}</p>}</Show>
         <div class="banner-actions">

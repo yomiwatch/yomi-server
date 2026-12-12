@@ -69,6 +69,11 @@ describe("subtitleRows", () => {
     ]);
   });
 
+  it("shows a forced embedded track as a flag, not in its detail", () => {
+    const [row] = subtitleRows(file({ subtitles: [{ ...embedded, forced: true }] }), ["nl"], true);
+    expect([row.detail, row.forced]).toEqual(["SRT", true]);
+  });
+
   it("explains a wanted language without subtitles from the last search", () => {
     const f = file({ subtitleJobs: [{ language: "nl", lastResult: "waiting_for_quota", nextTry: 0 }, { language: "en", lastResult: "found", nextTry: 0 }] });
     expect(subtitleRows(f, ["nl", "en"], true).map((r) => r.detail)).toEqual(["waiting for the daily limit"]);

@@ -158,14 +158,6 @@
 .banner-detail .banner-meta {
   font-size: 15px;
 }
-/* Quality and age badges in the meta line of the title page. */
-.meta-badge {
-  padding: 1px 7px;
-  border: 1px solid #6b7280;
-  border-radius: 5px;
-  font-size: 12px;
-  font-weight: 600;
-}
 .banner-overview {
   margin: 0;
   max-width: 60ch;
@@ -456,6 +448,9 @@
 .wide-line2 {
   font-size: 14px;
   color: var(--text-secondary);
+}
+.wide-line2 .meta-lead {
+  font-weight: 600;
 }
 
 /* Progress bar (a <progress>, so the width needs no inline style) */
@@ -907,7 +902,8 @@
   .banner-detail .banner-body {
     padding-top: 128px;
   }
-  .banner-meta {
+  .banner-meta,
+  .banner-meta .meta {
     justify-content: center;
   }
   .banner-actions {

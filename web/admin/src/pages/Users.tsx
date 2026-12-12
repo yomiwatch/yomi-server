@@ -5,7 +5,7 @@
 // "Manage household" and "Server admin" switches (only for a whole
 // household; your own server admin right can't be changed here), "Change",
 // "Password link" and "Delete". Open invitations sit in their household (a new
-// household gets a section of its own) with "Open · N days left", "Share
+// household gets a section of its own) with "Invitation open, N days left", "Share
 // link again" and "Withdraw". The links come from the server (address_not_set
 // without an address: a link to Settings).
 import { createSignal, For, onMount, Show } from "solid-js";
@@ -236,12 +236,14 @@ export default function Users() {
   }
 
   /** A household (or a household an invitation will make) with its rows. */
-  function Group(props: { id: string; title: string; note: string; users: User[]; invitations: Invitation[]; empty: string }) {
+  function Group(props: { id: string; title: string; note: string[]; users: User[]; invitations: Invitation[]; empty: string }) {
     return (
       <section class="household" aria-labelledby={props.id}>
         <div class="household-head">
           <h2 id={props.id}>{props.title}</h2>
-          <span class="household-counts">{props.note}</span>
+          <span class="household-counts">
+            <Meta parts={props.note} />
+          </span>
         </div>
         <Show when={props.users.length + props.invitations.length > 0} fallback={<p class="card-list profiles-empty">{props.empty}</p>}>
           <ul class="card-list">
@@ -297,7 +299,7 @@ export default function Users() {
                   <Group
                     id={`users-household-${id}`}
                     title={h().name}
-                    note={sees(h().libraryIds)}
+                    note={[sees(h().libraryIds)]}
                     users={users().filter((u) => u.householdId === id)}
                     invitations={invitations().filter((i) => i.householdId === id)}
                     empty={t("users.householdEmpty")}
@@ -311,7 +313,7 @@ export default function Users() {
               <Group
                 id={`users-invitation-${i.id}`}
                 title={i.newHouseholdName}
-                note={`${t("users.newHousehold")} · ${sees(i.libraryIds)}`}
+                note={[t("users.newHousehold"), sees(i.libraryIds)]}
                 users={[]}
                 invitations={[i]}
                 empty=""

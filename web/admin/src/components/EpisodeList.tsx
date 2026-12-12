@@ -1,5 +1,6 @@
 // The episodes of one season in one card. A row is a button (aria-expanded)
-// with a chevron, the still, "E1 · title" and "runtime · added", then the
+// with a chevron, the still, "E1" (dimmed) with the title, the runtime and
+// when it was added (Meta), then the
 // subtitle languages and the quality. An open row shows the file the TV
 // plays: its path, a "Plays on TV" chip and four facts, or the problem that
 // keeps it from playing. A number set by hand gets a small "set by hand" tag;
@@ -13,19 +14,36 @@ import type { TitleEpisode, TitleSeason } from "../api/types";
 import { serverNow } from "../clock";
 import { t } from "../i18n";
 import { addedText, qualityLabels, runtimeText } from "../mediaFormat";
-import { audioText, formatDuration, formatPicture, formatSize, languageShort, mainFile, subtitleText } from "../titleFormat";
+import { formatDuration, formatSize, languageShort, mainFile } from "../titleFormat";
 import type { SubtitleActions, SyncSubtitles } from "../subtitleActions";
 import type { SubtitleResult } from "../subtitleResult";
+import Badge from "./Badge";
 import FoldedLanguages, { MAX_CHIPS } from "./FoldedLanguages";
 import Icon from "./Icon";
 import MenuButton, { type MenuItem } from "./MenuButton";
+import Meta from "./Meta";
 import SubtitleList from "./SubtitleList";
 import SubtitleChip from "./SubtitleChip";
 import SubtitleResultLine from "./SubtitleResultLine";
 import Spinner from "./Spinner";
+import { AudioMeta, PictureMeta, SubtitleMeta } from "./TrackMeta";
 
-function episodeName(e: TitleEpisode): string {
-  return e.episode === null ? e.title : `E${e.episode} · ${e.title}`;
+/** "E1, Pilot": the episode as plain text, for labels. */
+function episodeLabel(e: TitleEpisode): string {
+  return e.episode === null ? e.title : `E${e.episode}, ${e.title}`;
+}
+
+/** "E1" dimmed, then the title; screen readers hear "E1, Pilot". */
+function EpisodeName(props: { episode: TitleEpisode }) {
+  return (
+    <span class="title-episode-name">
+      <Show when={props.episode.episode !== null}>
+        <span class="title-episode-code">E{props.episode.episode}</span>
+        <span class="sr-only">{t("common.listSeparator")}</span>
+      </Show>
+      {props.episode.title}
+    </span>
+  );
 }
 
 /** The distinct subtitle languages of the episode's file ("EN", "NL"). */
@@ -87,19 +105,47 @@ function EpisodePanel(props: SubProps & { episode: TitleEpisode; id: string }) {
               <dl class="title-facts-panel title-facts-small">
                 <div>
                   <dt>{t("title.facts.picture")}</dt>
-                  <dd>{formatPicture(file().video) || "–"}</dd>
+                  <dd>
+                    <PictureMeta video={file().video} />
+                  </dd>
                 </div>
                 <div>
                   <dt>{t("title.facts.durationSize")}</dt>
-                  <dd>{[file().durationS > 0 ? formatDuration(file().durationS) : "", formatSize(file().size)].filter(Boolean).join(" · ")}</dd>
+                  <dd>
+                    <Meta lead parts={[file().durationS > 0 && formatDuration(file().durationS), formatSize(file().size)]} />
+                  </dd>
                 </div>
                 <div>
                   <dt>{t("title.audio")}</dt>
-                  <dd>{file().audio.map(audioText).join(", ") || t("title.none")}</dd>
+                  <dd>
+                    <Show when={file().audio.length > 0} fallback={t("title.none")}>
+                      <ul class="title-facts-list">
+                        <For each={file().audio}>
+                          {(a) => (
+                            <li>
+                              <AudioMeta track={a} />
+                            </li>
+                          )}
+                        </For>
+                      </ul>
+                    </Show>
+                  </dd>
                 </div>
                 <div>
                   <dt>{t("title.subtitles")}</dt>
-                  <dd>{file().subtitles.map(subtitleText).join(", ") || t("title.none")}</dd>
+                  <dd>
+                    <Show when={file().subtitles.length > 0} fallback={t("title.none")}>
+                      <ul class="title-facts-list">
+                        <For each={file().subtitles}>
+                          {(s) => (
+                            <li>
+                              <SubtitleMeta track={s} />
+                            </li>
+                          )}
+                        </For>
+                      </ul>
+                    </Show>
+                  </dd>
                 </div>
               </dl>
               <SubtitleList file={file()} wanted={props.wanted} embedded={false} actions={props.actions} busy={props.busy} quiet />
@@ -118,8 +164,6 @@ function EpisodeRow(
   const activity = () => (props.activity && (props.activity.itemId === e().id || props.activity.itemId === props.seasonId) ? props.activity : undefined);
   const result = () => (props.result?.itemId === e().id ? props.result.result : undefined);
   const panelId = () => `title-episode-${e().id}`;
-  const sub = () =>
-    [e().durationS > 0 ? runtimeText(e().durationS) : "", addedText(e().addedAt, serverNow())].filter(Boolean).join(" · ");
   // Wanted languages come first and are never hidden; the other languages of the file fill what is left of MAX_CHIPS.
   const others = () => subtitleLanguages(e()).filter((l) => !props.wanted.some((w) => w.toUpperCase() === l));
   const room = () => Math.max(0, MAX_CHIPS - props.wanted.length);
@@ -147,12 +191,12 @@ function EpisodeRow(
           </Show>
           <span class="title-episode-text">
             <span class="title-episode-head">
-              <span class="title-episode-name">{episodeName(e())}</span>
+              <EpisodeName episode={e()} />
               <Show when={e().numberSet}>
                 <span class="title-episode-tag">{t("episodeNumber.setByHand")}</span>
               </Show>
             </span>
-            <span class="title-episode-sub">{sub()}</span>
+            <Meta class="title-episode-sub" parts={[e().durationS > 0 && runtimeText(e().durationS), addedText(e().addedAt, serverNow())]} />
           </span>
         </button>
         <span class="title-episode-subs">
@@ -160,7 +204,7 @@ function EpisodeRow(
           <FoldedLanguages languages={others()} room={room()} />
         </span>
         <span class="title-episode-quality">
-          <For each={quality()}>{(q) => <span class="media-badge">{q}</span>}</For>
+          <For each={quality()}>{(q) => <Badge>{q}</Badge>}</For>
         </span>
         <Show when={activity()}>
           {(a) => (
@@ -173,8 +217,8 @@ function EpisodeRow(
         <Show when={menuItems().length > 0}>
           <MenuButton
             class="title-episode-menu"
-            label={t("title.episodeOptions", { title: episodeName(e()) })}
-            ariaLabel={t("title.episodeOptions", { title: episodeName(e()) })}
+            label={t("title.episodeOptions", { title: episodeLabel(e()) })}
+            ariaLabel={t("title.episodeOptions", { title: episodeLabel(e()) })}
             icon="more"
             items={menuItems()}
           />

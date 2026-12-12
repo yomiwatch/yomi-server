@@ -12,6 +12,7 @@ under [Unreleased]; a release moves them under its version (`docs/releasing.md`)
 ### Changes & Improvements
 
 - **The web app's sign-in page no longer shows the server's name.** Only the Yomi logo sits above the sign-in form.
+- **Calmer detail lines in the web app and the admin screen.** Facts such as year, runtime and language now stand side by side with space instead of dots, flags such as New, Forced, 4K and HDR10 are labels, and notes read as sentences ("Link created. It works once, until …"); the season and episode code stays as it was (S4 · E7).
 - **Subtitles that shift a little further at every ad break are synced.** A subtitle made for a version with (or without) short pauses at the ad breaks now gets corrected, with up to 7 jumps, instead of being marked out of sync. Subtitle files marked out of sync before are checked again after updating.
 
 ### Bug Fixes

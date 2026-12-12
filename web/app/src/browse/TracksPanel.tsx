@@ -235,7 +235,7 @@ function TrackLists(props: TracksPanelProps & { ref?: (el: HTMLDivElement) => vo
   );
 }
 
-function Choice(props: { label: string; chosen: boolean; autofocus: boolean; onChoose: () => void }): JSX.Element {
+function Choice(props: { label: JSX.Element; chosen: boolean; autofocus: boolean; onChoose: () => void }): JSX.Element {
   return (
     <button
       type="button"

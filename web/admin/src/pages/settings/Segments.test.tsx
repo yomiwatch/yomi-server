@@ -81,7 +81,7 @@ describe("Segments", () => {
 
   it("shows the counts and the files waiting", async () => {
     open("settings/segments");
-    await screen.findByText(/1,234 of 1,800 episodes and movies have segments · 12 waiting/);
+    await screen.findByText("1,234 of 1,800 episodes and movies have segments, 12 still waiting");
     expect(screen.queryByText(/daily limit/)).toBeNull();
   });
 

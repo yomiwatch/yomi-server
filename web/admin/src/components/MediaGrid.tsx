@@ -22,6 +22,7 @@ import type { NavKey } from "./Nav";
 import ErrorText from "./ErrorText";
 import Icon from "./Icon";
 import MediaPosters from "./MediaPosters";
+import Meta from "./Meta";
 import MediaTable from "./MediaTable";
 import LoadError from "./LoadError";
 import PageLoading from "./PageLoading";
@@ -292,8 +293,13 @@ export default function MediaGrid(props: MediaGridProps) {
           <h1>{t(`nav.${nav}`)}</h1>
           <Show when={page() && librariesKnown()}>
             <p class="media-count">
-              {t(kind === "movie" ? "media.countMovies" : "media.countSeries", { count: page()!.counts.kindTotal })} ·{" "}
-              {t("media.libraryCount", { count: ofKind().length })}
+              <Meta
+                lead
+                parts={[
+                  t(kind === "movie" ? "media.countMovies" : "media.countSeries", { count: page()!.counts.kindTotal }),
+                  t("media.libraryCount", { count: ofKind().length }),
+                ]}
+              />
             </p>
           </Show>
         </div>

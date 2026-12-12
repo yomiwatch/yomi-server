@@ -10,7 +10,9 @@ import type { Detail, Item, VideoInfo } from "@yomiwatch/sdk/api/types";
 import { trackChoice } from "../household/languages";
 import { errorText, t } from "../i18n";
 import { useSession } from "../state/session";
+import { Badge } from "../ui/Badge";
 import { ErrorText, failureText } from "../ui/ErrorText";
+import { Meta } from "../ui/Meta";
 import { backFallback, canGoBack } from "./back";
 import { createLoad, playHref } from "./load";
 import { LoadError } from "./LoadError";
@@ -267,24 +269,13 @@ function Title(props: { data: Loaded; /** The quiet reload after a watched chang
             )}
           </Show>
           <p class="banner-meta">
-            <For each={meta()}>
-              {(part, i) => (
-                <>
-                  <Show when={i() > 0}>
-                    <span aria-hidden="true">·</span>
-                  </Show>
-                  <span>{part}</span>
-                </>
-              )}
-            </For>
-            <For each={badges()}>{(b) => <span class="meta-badge">{b}</span>}</For>
-            <Show when={ageBadge()}>
-              {(a) => (
-                <span class="meta-badge" aria-label={t("detail.ageBadge", { label: a() })}>
-                  {a()}
-                </span>
-              )}
-            </Show>
+            <Meta
+              parts={[
+                ...meta(),
+                ...badges().map((b) => <Badge>{b}</Badge>),
+                ageBadge() && <Badge aria-label={t("detail.ageBadge", { label: ageBadge()! })}>{ageBadge()}</Badge>,
+              ]}
+            />
           </p>
           <Show when={item().overview}>{(o) => <Overview text={o()} />}</Show>
           <div class="banner-actions">

@@ -24,7 +24,7 @@ describe("home", () => {
     mountApp("/", (c) =>
       c.path === "/api/v1/home" ? { continueWatching: [resume, item(6)], recentlyAdded: [item(7)] } : undefined,
     );
-    const link = await screen.findByRole("link", { name: "Continue · 24 min left" });
+    const link = await screen.findByRole("link", { name: "Continue (24 min left)" });
     expect(link.getAttribute("href")).toBe("/web/watch/5?t=600");
     expect(screen.getByRole("link", { name: "More info" }).getAttribute("href")).toBe("/web/title/5");
   });
@@ -166,7 +166,7 @@ describe("detail", () => {
         : undefined,
     );
     await screen.findByRole("link", { name: "Play" });
-    const badges = [...document.querySelectorAll(".meta-badge")].map((b) => b.textContent);
+    const badges = [...document.querySelectorAll(".banner-meta .badge")].map((b) => b.textContent);
     expect(badges).toEqual(["4K", "HDR10", "PG-13"]);
   });
 
@@ -221,8 +221,11 @@ describe("detail", () => {
 describe("poster card", () => {
   it("shows the kind and year under the poster", async () => {
     mountApp("/", (c) => (c.path === "/api/v1/home" ? { continueWatching: [], recentlyAdded: [item(5, { year: 2026 })] } : undefined));
-    const card = await screen.findByRole("link", { name: "Title 5 Movie · 2026" });
-    expect(card.querySelector(".poster-caption")?.textContent).toBe("Movie · 2026");
+    // A hidden comma keeps the caption's parts apart for screen readers.
+    const card = await screen.findByRole("link", { name: /^Title 5 Movie ?, 2026$/ });
+    const parts = [...card.querySelectorAll(".poster-caption .meta-part")];
+    expect(parts.map((p) => p.textContent)).toEqual(["Movie", "2026"]);
+    expect(parts[0].classList.contains("meta-lead")).toBe(true);
   });
 
   // The server keeps posters 248 and 500 wide; the browser picks by the card's size and the screen's density.
@@ -240,7 +243,7 @@ describe("poster card", () => {
     const withLogo = item(5, { year: 2026 });
     withLogo.images.logo = "/img/5/logo";
     mountApp("/", (c) => (c.path === "/api/v1/home" ? { continueWatching: [], recentlyAdded: [withLogo] } : undefined));
-    const card = await screen.findByRole("link", { name: "Title 5 Movie · 2026" });
+    const card = await screen.findByRole("link", { name: /^Title 5 Movie ?, 2026$/ });
     expect(card.querySelector(".poster-title")?.textContent).toBe("Title 5");
     expect(card.querySelector(".poster-logo")).toBeNull();
     expect(card.querySelectorAll("img")).toHaveLength(1);

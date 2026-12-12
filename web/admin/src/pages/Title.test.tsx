@@ -6,6 +6,10 @@ import type { TitleDetail, TitleEpisode, TitleFile } from "../api/types";
 import { forgetServerInfo } from "../auth";
 import { setLang, t } from "../i18n";
 import { forgetQueries } from "../queries";
+import { meta } from "../test-meta";
+
+/** The episode name in a row: "E1" (its own element) and the title, read as "E1, Ep 1". */
+const episodeName = (text: string) => (_: string, el: Element | null) => !!el && el.classList.contains("title-episode-name") && el.textContent === text;
 
 type Reply = [number, unknown?];
 
@@ -102,8 +106,8 @@ describe("Title", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Dune" })).toBeTruthy();
     expect(document.querySelector('img[src="/api/v1/images/b1?w=1280"]')).toBeTruthy();
     expect(document.querySelector('img[src="/api/v1/images/p1?w=300"]')).toBeTruthy();
-    expect(document.querySelector(".title-hero-meta")!.textContent).toBe("Movie·2021·2 h 31 min124KHDR10");
-    expect([...document.querySelectorAll(".title-hero .title-badge")].map((b) => b.textContent)).toEqual(["12", "4K", "HDR10"]);
+    expect(document.querySelector(".title-hero-meta")!.textContent).toBe("Movie, 2021, 2 h 31 min, 12, 4K, HDR10");
+    expect([...document.querySelectorAll(".title-hero .badge")].map((b) => b.textContent)).toEqual(["12", "4K", "HDR10"]);
     expect(document.querySelector<HTMLAnchorElement>(".title-back")!.getAttribute("href")).toBe("/admin/movies");
   });
 
@@ -115,7 +119,7 @@ describe("Title", () => {
     expect(screen.getByText("Plays on TV")).toBeTruthy();
     const open = screen.getByText("f2.mkv").closest("li")!;
     expect(within(open).getByText("/media/films/")).toBeTruthy();
-    expect(within(open).getByText("3840 × 2160 · HDR10")).toBeTruthy();
+    expect(within(open).getByText(meta("3840 × 2160", "HDR10"))).toBeTruthy();
     expect(within(open).getByText("HEVC")).toBeTruthy();
     expect(within(open).getByText("58.2 GB")).toBeTruthy();
     expect(within(open).getByText("E-AC-3 5.1")).toBeTruthy();
@@ -125,7 +129,8 @@ describe("Title", () => {
 
     const closed = screen.getByText("f1.mkv").closest("li")!;
     expect(within(closed).queryByText("E-AC-3 5.1")).toBeNull();
-    expect(within(closed).getByText(/58\.2 GB · English, Dutch$/)).toBeTruthy();
+    expect(within(closed).getByText("58.2 GB")).toBeTruthy();
+    expect(within(closed).getByText("English, Dutch")).toBeTruthy();
     const toggle = within(closed).getByRole("button", { name: "Show tracks" });
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     await userEvent.click(toggle);
@@ -146,9 +151,9 @@ describe("Title", () => {
     start();
     await screen.findByRole("heading", { level: 1, name: "Dune" });
     const details = document.querySelector(".title-details")!;
-    expect(within(details as HTMLElement).getByText("Dune (2021) ·", { exact: false })).toBeTruthy();
+    expect(within(details as HTMLElement).getByText(meta("Dune (2021)", "TMDB"))).toBeTruthy();
     expect(within(details as HTMLElement).getByRole("link", { name: "TMDB" }).getAttribute("href")).toBe("https://www.themoviedb.org/movie/1");
-    expect(within(details as HTMLElement).getByText("12 years · from TMDB")).toBeTruthy();
+    expect(within(details as HTMLElement).getByText(meta("12 years", "from TMDB"))).toBeTruthy();
     expect(within(details as HTMLElement).getByText("Films 4K")).toBeTruthy();
     expect(within(details as HTMLElement).getByText("January 15, 2027")).toBeTruthy();
   });
@@ -180,7 +185,7 @@ describe("Title", () => {
     series();
     start();
     await screen.findByRole("heading", { level: 1, name: "Dune" });
-    expect(document.querySelector(".title-hero-meta")!.textContent).toBe("Series·2021·2 seasons·3 episodes12");
+    expect(document.querySelector(".title-hero-meta")!.textContent).toBe("Series, 2021, 2 seasons, 3 episodes, 12");
     expect(document.querySelector(".title-back")!.getAttribute("href")).toBe("/admin/series");
   });
 
@@ -192,8 +197,8 @@ describe("Title", () => {
     expect(tabs.map((x) => x.textContent)).toEqual(["Season 1", "Season 2", "Specials"]);
     expect(tabs.map((x) => x.getAttribute("aria-selected"))).toEqual(["true", "false", "false"]);
     expect(screen.getByText("2 episodes")).toBeTruthy();
-    expect(screen.getByText("E1 · Ep 1")).toBeTruthy();
-    expect(screen.queryByText("E1 · Ep 3")).toBeNull();
+    expect(screen.getByText(episodeName("E1, Ep 1"))).toBeTruthy();
+    expect(screen.queryByText(episodeName("E1, Ep 3"))).toBeNull();
   });
 
   it("switches season with a click and keeps it in the URL", async () => {
@@ -202,7 +207,7 @@ describe("Title", () => {
     await screen.findByRole("heading", { level: 1, name: "Dune" });
     await userEvent.click(screen.getByRole("tab", { name: "Season 2" }));
     expect(screen.getByRole("tab", { name: "Season 2" }).getAttribute("aria-selected")).toBe("true");
-    expect(screen.getByText("E1 · Ep 3")).toBeTruthy();
+    expect(screen.getByText(episodeName("E1, Ep 3"))).toBeTruthy();
     expect(screen.getByText("1 episode")).toBeTruthy();
     expect(window.location.search).toBe("?season=2");
   });
@@ -231,16 +236,17 @@ describe("Title", () => {
   it("expands an episode row to its file", async () => {
     series();
     start();
-    const row = (await screen.findByRole("button", { name: /^E1 · Ep 1/ }));
+    const row = (await screen.findByRole("button", { name: /^E1 ?, Ep 1/ }));
     expect(row.getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByText("Plays on TV")).toBeNull();
     await userEvent.click(row);
     expect(row.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByText("/media/films/f10.mkv")).toBeTruthy();
     expect(screen.getByText("Plays on TV")).toBeTruthy();
-    expect(screen.getByText("3840 × 2160 · HDR10")).toBeTruthy();
+    expect(screen.getByText(meta("3840 × 2160", "HDR10"))).toBeTruthy();
     expect(screen.getByText("58.2 GB", { exact: false })).toBeTruthy();
-    expect(screen.getByText("English · E-AC-3 5.1, Dutch · AAC 2.0")).toBeTruthy();
+    expect(screen.getByText(meta("English", "E-AC-3 5.1"))).toBeTruthy();
+    expect(screen.getByText(meta("Dutch", "AAC 2.0"))).toBeTruthy();
     await userEvent.click(row);
     expect(row.getAttribute("aria-expanded")).toBe("false");
   });
@@ -248,7 +254,7 @@ describe("Title", () => {
   it("shows a problem episode file as its problem line", async () => {
     series({ seasons: [{ id: 1, season: 1, episodes: [ep(1, 1, [file(10, { problem: "no video stream", video: null })])] }] });
     start();
-    await userEvent.click(await screen.findByRole("button", { name: /^E1 · Ep 1/ }));
+    await userEvent.click(await screen.findByRole("button", { name: /^E1 ?, Ep 1/ }));
     expect(screen.getByText("File cannot be played: no video stream")).toBeTruthy();
   });
 
@@ -258,13 +264,13 @@ describe("Title", () => {
     expect(await screen.findByText("Ep 4")).toBeTruthy();
     expect(screen.queryByText(/^E\d/)).toBeNull();
     await userEvent.click(screen.getByRole("tab", { name: "Season 1" }));
-    const first = screen.getByRole("button", { name: /^E1 · Ep 1/ }).closest("li")!;
+    const first = screen.getByRole("button", { name: /^E1 ?, Ep 1/ }).closest("li")!;
     expect(within(first).getByText(/^1 h 0 min|^60 min|^1 h/)).toBeTruthy();
     expect(within(first).getByText("EN").className).toBe("media-lang");
     expect(within(first).getByText("NL").className).toBe("media-lang");
-    expect(within(first).getByText("4K").className).toBe("media-badge");
-    expect(within(first).getByText("HDR10").className).toBe("media-badge");
-    const second = screen.getByRole("button", { name: /^E2 · Ep 2/ }).closest("li")!;
+    expect(within(first).getByText("4K").className).toBe("badge");
+    expect(within(first).getByText("HDR10").className).toBe("badge");
+    const second = screen.getByRole("button", { name: /^E2 ?, Ep 2/ }).closest("li")!;
     expect(within(second).queryByText("EN")).toBeNull();
   });
 
@@ -409,7 +415,7 @@ describe("Title", () => {
     it("offers Set episode number without subtitles, and the file name only for a number set by hand", async () => {
       numbered();
       start();
-      await openMenu(/^Options for E1 · Ep 1$/);
+      await openMenu(/^Options for E1, Ep 1$/);
       expect(screen.getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Set episode number…", "Use number from file name"]);
       await userEvent.keyboard("{Escape}");
       await openMenu(/^Options for Ep 5$/);
@@ -419,7 +425,7 @@ describe("Title", () => {
     it("tags a number set by hand in its row", async () => {
       numbered();
       start();
-      const first = (await screen.findByRole("button", { name: /^E1 · Ep 1/ })).closest("li")!;
+      const first = (await screen.findByRole("button", { name: /^E1 ?, Ep 1/ })).closest("li")!;
       expect(within(first).getByText("set by hand").className).toBe("title-episode-tag");
       const other = screen.getByRole("button", { name: /^Ep 5/ }).closest("li")!;
       expect(within(other).queryByText("set by hand")).toBeNull();
@@ -493,7 +499,7 @@ describe("Title", () => {
       numbered();
       start();
       const reads = () => calls.filter((c) => c === "GET /items/7").length;
-      await openMenu(/^Options for E1 · Ep 1$/);
+      await openMenu(/^Options for E1, Ep 1$/);
       const before = reads();
       await userEvent.click(screen.getByRole("menuitem", { name: "Use number from file name" }));
       expect((await screen.findByRole("status")).textContent).toBe("Using the number from the file name again.");
@@ -505,7 +511,7 @@ describe("Title", () => {
       routes["DELETE /episodes/1/number"] = () => [409, { error: "busy", code: "scan_busy" }];
       numbered();
       start();
-      await openMenu(/^Options for E1 · Ep 1$/);
+      await openMenu(/^Options for E1, Ep 1$/);
       await userEvent.click(screen.getByRole("menuitem", { name: "Use number from file name" }));
       expect(await screen.findByText("Another library is being scanned. Try again when it's done.")).toBeTruthy();
     });

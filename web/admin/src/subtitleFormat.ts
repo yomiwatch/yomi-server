@@ -108,7 +108,7 @@ export function subtitleRows(f: TitleFile, wanted: string[], embedded: boolean):
   const rows: SubtitleRow[] = [];
   if (embedded) {
     for (const s of f.subtitles) {
-      rows.push({ key: `e${s.index}`, language: languageName(s.language), source: t("sub.source.embedded"), location: "", detail: subtitleDetail(s), tone: "plain", forced: false, default: s.default });
+      rows.push({ key: `e${s.index}`, language: languageName(s.language), source: t("sub.source.embedded"), location: "", detail: subtitleDetail(s), tone: "plain", forced: s.forced, default: s.default });
     }
   }
   const files = f.subtitleFiles ?? [];

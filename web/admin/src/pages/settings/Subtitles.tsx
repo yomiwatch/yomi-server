@@ -10,6 +10,7 @@ import { api, ApiError, toApiError } from "../../api/client";
 import type { SubtitleProvider, SubtitleStatus } from "../../api/types";
 import Button from "../../components/Button";
 import ErrorText from "../../components/ErrorText";
+import Meta from "../../components/Meta";
 import ProviderList from "../../components/ProviderList";
 import Switch from "../../components/Switch";
 import { errorText, lang, t } from "../../i18n";
@@ -302,10 +303,9 @@ export default function Subtitles() {
             <Show when={todayText()}>
               {(txt) => (
                 <p class="settings-note" role="status">
-                  {txt()}
-                  <Show when={status()?.nextRun}>
-                    {(at) => <> · {t("settings.subNextRun", { when: new Date(at() * 1000).toLocaleString(lang()) })}</>}
-                  </Show>
+                  <Meta
+                    parts={[txt(), !!status()?.nextRun && t("settings.subNextRun", { when: new Date(status()!.nextRun * 1000).toLocaleString(lang()) })]}
+                  />
                 </p>
               )}
             </Show>

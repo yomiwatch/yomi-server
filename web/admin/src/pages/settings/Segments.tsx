@@ -109,8 +109,9 @@ export default function Segments() {
   const countsText = () => {
     const st = status();
     if (!st) return undefined;
-    const counts = t("segments.counts", { n: number(st.withSegments), total: number(st.files) });
-    return st.queued > 0 ? `${counts} · ${t("segments.waiting", { n: number(st.queued) })}` : counts;
+    const n = number(st.withSegments);
+    const total = number(st.files);
+    return st.queued > 0 ? t("segments.countsWaiting", { n, total, queued: number(st.queued) }) : t("segments.counts", { n, total });
   };
   const audioCountsText = () => {
     const st = status();

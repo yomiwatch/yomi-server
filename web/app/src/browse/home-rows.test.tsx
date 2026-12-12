@@ -77,7 +77,8 @@ describe("home rows", () => {
     mountApp("/", homeOnly({ newEpisodes: [episode(23, 2, 3)] }));
     await screen.findByRole("heading", { name: "New episodes" });
     const row = rowNamed("New episodes");
-    const link = within(row).getByRole("link", { name: "Rings, Episode-3, S2 · E3 · New" });
+    const link = within(row).getByRole("link", { name: "Rings, Episode-3, S2 · E3, New" });
+    expect(within(link).getByText("New").classList.contains("badge-accent")).toBe(true);
     expect(link.getAttribute("href")).toBe("/web/watch/23?t=0");
     expect(link.classList.contains("wide")).toBe(true);
     expect(within(row).getByRole("button", { name: "Options for Rings, Episode-3" })).toBeTruthy();
@@ -96,7 +97,7 @@ describe("home rows", () => {
     );
     await screen.findByRole("heading", { name: "Continue watching" });
     const row = rowNamed("Continue watching");
-    expect(within(row).getByRole("link", { name: "Rings, Episode-3, S2 · E3 · 40 min left" })).toBeTruthy();
+    expect(within(row).getByRole("link", { name: "Rings, Episode-3, S2 · E3, 40 min left" })).toBeTruthy();
     expect(within(row).getByRole("link", { name: "Rings, Episode-4, S2 · E4" })).toBeTruthy();
     expect(within(row).getByRole("link", { name: "Rings, Episode-5, S2 · E5" })).toBeTruthy();
     expect(row.textContent).not.toMatch(/\b0 min left/);
@@ -145,7 +146,7 @@ describe("home rows", () => {
     const fav = within(rowNamed("Favorites")).getByRole("link", { name: "Fav Series" });
     expect(fav.getAttribute("href")).toBe("/web/title/4");
     expect(within(rowNamed("Favorites")).getByRole("button", { name: "Options for Fav" })).toBeTruthy();
-    const disc = within(rowNamed("Discover")).getByRole("link", { name: "New to you Movie · 2020" });
+    const disc = within(rowNamed("Discover")).getByRole("link", { name: /^New to you Movie ?, 2020$/ });
     expect(disc.getAttribute("href")).toBe("/web/title/5");
     expect(within(rowNamed("Discover")).getByRole("button", { name: "Options for New to you" })).toBeTruthy();
   });

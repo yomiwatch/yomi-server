@@ -8,9 +8,11 @@ import { t } from "../i18n";
 import type { InvitationInfo } from "../api/types";
 import { PROFILE_SESSION_KEY, useSession } from "../state/session";
 import { Avatar } from "../ui/Avatar";
+import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { ErrorText, failureText } from "../ui/ErrorText";
 import { Field } from "../ui/Field";
+import { Meta } from "../ui/Meta";
 import { appLink, showAppLinkHere } from "./openInApp";
 import logoUrl from "../brand/yomi-logo.svg";
 import { SkeletonRows } from "../ui/Skeletons";
@@ -119,10 +121,14 @@ export default function Invitation(): JSX.Element {
                     <span class="who-name">
                       {inv().profile ? t("invite.profile", { name: inv().profile!.name }) : t("invite.wholeHousehold")}
                     </span>
-                    <span class="who-sub">
-                      {t("invite.household", { name: inv().household?.name ?? inv().newHouseholdName })}
-                      {inv().profile?.hasPin ? t("invite.withPin") : ""}
-                    </span>
+                    <Meta
+                      class="who-sub"
+                      lead="none"
+                      parts={[
+                        t("invite.household", { name: inv().household?.name ?? inv().newHouseholdName }),
+                        inv().profile?.hasPin && <Badge>{t("invite.withPin")}</Badge>,
+                      ]}
+                    />
                   </div>
                 </div>
                 <Show when={showAppLinkHere()}>

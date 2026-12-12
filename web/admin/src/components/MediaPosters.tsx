@@ -4,18 +4,20 @@ import { A } from "@solidjs/router";
 import { For, Show } from "solid-js";
 import { t } from "../i18n";
 import { qualityLabels } from "../mediaFormat";
+import Badge from "./Badge";
 import Icon from "./Icon";
 import type { MediaViewProps } from "./mediaView";
 import { fileName, titleMenuItems } from "./mediaView";
 import MenuButton from "./MenuButton";
+import Meta, { type MetaPart } from "./Meta";
 
-/** "2021 · 4K · HDR10"; a series adds its episode count. */
-function subText(item: MediaViewProps["items"][number], kind: MediaViewProps["kind"]): string {
-  const parts: string[] = [];
-  if (item.year) parts.push(String(item.year));
-  parts.push(...qualityLabels(item.quality));
-  if (kind === "series") parts.push(t("media.episodes", { count: item.episodeCount, n: item.episodeCount }));
-  return parts.join(" · ");
+/** "2021" and the quality as badges ("4K", "HDR10"); a series has its episode count instead of the quality. */
+function subParts(item: MediaViewProps["items"][number], kind: MediaViewProps["kind"]): MetaPart[] {
+  return [
+    item.year && String(item.year),
+    kind === "series" && t("media.episodes", { count: item.episodeCount, n: item.episodeCount }),
+    ...qualityLabels(item.quality).map((q) => <Badge>{q}</Badge>),
+  ];
 }
 
 export default function MediaPosters(props: MediaViewProps) {
@@ -43,7 +45,7 @@ export default function MediaPosters(props: MediaViewProps) {
               </span>
               <span class="media-poster-text">
                 <span class="media-poster-title" title={item.title}>{item.title}</span>
-                <span class="media-poster-sub">{item.status === "unrecognized" ? t("media.unrecognized") : subText(item, props.kind)}</span>
+                <Meta class="media-poster-sub" parts={item.status === "unrecognized" ? [t("media.unrecognized")] : subParts(item, props.kind)} />
               </span>
             </A>
             <MenuButton

@@ -5,6 +5,7 @@
 // out for desktop or a phone (landscape).
 import { Show, type JSX } from "solid-js";
 import { t } from "../i18n";
+import { Meta } from "../ui/Meta";
 
 const pad = (n: number) => (n < 10 ? `0${n}` : String(n));
 
@@ -19,8 +20,8 @@ export function formatTime(seconds: number): string {
 export interface ControlsProps {
   visible: boolean;
   title: string;
-  /** "S2 · E3 · {episode title}" for an episode, else "". */
-  subtitle: string;
+  /** An episode's code ("S2 · E3") and title; none for a movie. */
+  subtitle?: { code: string; name: string };
   /** Title seconds. */
   position: number;
   buffered: number;
@@ -63,7 +64,7 @@ export function Controls(props: ControlsProps): JSX.Element {
         <div class="pl-titles">
           <span class="pl-title">{props.title}</span>
           <Show when={props.subtitle}>
-            <span class="pl-subtitle">{props.subtitle}</span>
+            {(s) => <Meta class="pl-subtitle" lead="last" parts={[s().code, s().name]} />}
           </Show>
         </div>
         {/* Shown on a phone only; disabled until casting exists. */}

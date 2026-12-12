@@ -153,7 +153,7 @@ describe("Users", () => {
   it("shows an open invitation with the days left and its own actions", async () => {
     start();
     const invite = await row("Grandma Lotte");
-    expect(within(invite).getByText("Invitation open · 5 days left")).toBeTruthy();
+    expect(within(invite).getByText("Invitation open, 5 days left")).toBeTruthy();
     expect(within(invite).getByText(/Profile Lotte/)).toBeTruthy();
     expect(within(invite).getByRole("button", { name: "Share link again for Grandma Lotte" })).toBeTruthy();
     expect(within(invite).getByRole("button", { name: "Withdraw invitation for Grandma Lotte" })).toBeTruthy();
@@ -295,7 +295,7 @@ describe("Users", () => {
     const dialog = await screen.findByRole("dialog", { name: "Share invitation" });
     expect((within(dialog).getByRole("textbox", { name: "Link" }) as HTMLInputElement).value).toBe("https://yomi.example/invite/again");
     // A reissued link keeps the invitation's expiry, not a fresh 7 days.
-    expect(within(dialog).getByText(`Link made · single use · valid until ${longDate(invitations[0].expiresAt)}`)).toBeTruthy();
+    expect(within(dialog).getByText(`Link made. It works once, until ${longDate(invitations[0].expiresAt)}.`)).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Share invitation" })).toBeNull());
 
@@ -391,7 +391,7 @@ describe("Share link", () => {
   it("says until when the link is valid, from the server", async () => {
     const dialog = await shareDialog();
     const until = longDate((routes["POST /users/1/password-link"]({}) as [number, { expiresAt: string }])[1].expiresAt);
-    expect(within(dialog).getByText(`Link made · single use · valid until ${until}`)).toBeTruthy();
+    expect(within(dialog).getByText(`Link made. It works once, until ${until}.`)).toBeTruthy();
   });
 
   it("copies the link", async () => {

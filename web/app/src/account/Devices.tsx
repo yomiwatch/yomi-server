@@ -5,6 +5,7 @@ import { t } from "../i18n";
 import { useSession } from "../state/session";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { ErrorText, failureText } from "../ui/ErrorText";
+import { Meta } from "../ui/Meta";
 import { Button } from "../ui/Button";
 import { PairCard } from "./PairCard";
 import { Scanner } from "./Scanner";
@@ -105,7 +106,7 @@ export default function Devices(): JSX.Element {
     void tick();
   }
 
-  function info(d: WebDevice): string {
+  function info(d: WebDevice): string[] {
     const parts: string[] = [d.kind === "tv" ? t("devices.tv") : t("devices.browser")];
     if (d.kind === "tv")
       parts.push(d.lockedProfileId === null ? t("devices.allProfiles") : t("devices.lockedTo", { name: d.lockedProfileName ?? "" }));
@@ -115,7 +116,7 @@ export default function Devices(): JSX.Element {
       const when = lastSeenText(d.lastSeen);
       if (when) parts.push(t("devices.lastUsed", { when }));
     }
-    return parts.join(" · ");
+    return parts;
   }
 
   async function unpair(d: WebDevice) {
@@ -181,7 +182,7 @@ export default function Devices(): JSX.Element {
                             <span class="device-paired">{t("devices.paired")}</span>
                           </Show>
                         </span>
-                        <span class="device-info">{info(d)}</span>
+                        <Meta class="device-info" parts={info(d)} />
                       </div>
                       <Show when={d.canLock && household.error}>
                         <ErrorText message={failureText(household.error)} />

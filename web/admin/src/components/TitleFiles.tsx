@@ -3,21 +3,16 @@
 // the facts (picture, codec, duration, size) and the audio and subtitle
 // tracks, or the problem that keeps it from playing. The other files are
 // collapsed to one line with a Show tracks / Hide tracks toggle.
-import { createSignal, createUniqueId, For, Show } from "solid-js";
+import { createSignal, createUniqueId, For, type JSX, Show } from "solid-js";
 import type { TitleFile } from "../api/types";
 import { t } from "../i18n";
-import {
-  audioDetail,
-  formatDuration,
-  formatPicture,
-  formatSize,
-  languageName,
-  mainFile,
-  videoCodecName,
-} from "../titleFormat";
+import { audioDetail, formatDuration, formatSize, languageName, mainFile, pictureParts, videoCodecName } from "../titleFormat";
 import type { SubtitleActions } from "../subtitleActions";
+import Badge from "./Badge";
 import Icon from "./Icon";
+import Meta from "./Meta";
 import SubtitleList from "./SubtitleList";
+import { PictureMeta } from "./TrackMeta";
 
 /** "/media/films/Dune.mkv" -> { name: "Dune.mkv", folder: "/media/films/" }. */
 export function splitPath(path: string): { name: string; folder: string } {
@@ -25,7 +20,7 @@ export function splitPath(path: string): { name: string; folder: string } {
   return { name: path.slice(i + 1), folder: path.slice(0, i + 1) };
 }
 
-function Facts(props: { items: [label: string, value: string][] }) {
+function Facts(props: { items: [label: string, value: JSX.Element][] }) {
   return (
     <dl class="title-facts-panel">
       <For each={props.items}>
@@ -49,12 +44,7 @@ function Tracks(props: { heading: string; rows: { name: string; detail: string; 
           <For each={props.rows}>
             {(r) => (
               <li>
-                <span class="title-track-name">
-                  {r.name}
-                  <Show when={r.default}>
-                    <span class="title-tag">{t("title.default")}</span>
-                  </Show>
-                </span>
+                <Meta class="title-track-name" parts={[r.name, r.default && <Badge>{t("title.default")}</Badge>]} />
                 <span class="title-track-detail">{r.detail}</span>
               </li>
             )}
@@ -71,10 +61,15 @@ function FileCard(props: { file: TitleFile; open: boolean; wanted: string[]; act
   const f = () => props.file;
   const path = () => splitPath(f().path);
   const audioLanguages = () => [...new Set(f().audio.map((a) => languageName(a.language)))].join(", ");
-  const summary = () =>
-    [formatPicture(f().video), videoCodecName(f().videoCodec), f().durationS > 0 ? formatDuration(f().durationS) : "", formatSize(f().size), audioLanguages()]
-      .filter(Boolean)
-      .join(" · ");
+  const picture = () => pictureParts(f().video);
+  const summary = () => [
+    picture()?.size,
+    picture()?.hdr && <Badge>{picture()!.hdr}</Badge>,
+    videoCodecName(f().videoCodec),
+    f().durationS > 0 && formatDuration(f().durationS),
+    formatSize(f().size),
+    audioLanguages(),
+  ];
   return (
     <li class="title-file" classList={{ "title-file-open": open() }}>
       <div class="title-file-head">
@@ -82,7 +77,7 @@ function FileCard(props: { file: TitleFile; open: boolean; wanted: string[]; act
           <span class="title-file-name">{path().name}</span>
           <span class="title-file-folder">{path().folder}</span>
           <Show when={!open()}>
-            <span class="title-file-summary">{summary()}</span>
+            <Meta class="title-file-summary" parts={summary()} />
           </Show>
         </div>
         <Show when={f().playable}>
@@ -106,7 +101,7 @@ function FileCard(props: { file: TitleFile; open: boolean; wanted: string[]; act
           >
             <Facts
               items={[
-                [t("title.facts.picture"), formatPicture(f().video) || "–"],
+                [t("title.facts.picture"), <PictureMeta video={f().video} />],
                 [t("title.facts.codec"), videoCodecName(f().videoCodec) || "–"],
                 [t("title.facts.duration"), f().durationS > 0 ? formatDuration(f().durationS) : "–"],
                 [t("title.facts.size"), formatSize(f().size)],

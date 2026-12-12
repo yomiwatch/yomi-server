@@ -114,12 +114,21 @@
   white-space: nowrap;
 }
 
+/* The episode's code, then its title; one line, the title cut off when long. */
 .pl-subtitle {
+  display: flex;
+  flex-wrap: nowrap;
   font-size: 14px;
-  color: #c9cdd5;
+  white-space: nowrap;
+}
+.pl-subtitle .meta-part {
+  flex-shrink: 0;
+}
+.pl-subtitle .meta-lead {
+  flex-shrink: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .pl-btn {

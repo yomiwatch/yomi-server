@@ -10,21 +10,22 @@ import type { ManagedHousehold, ManagedInvitation, ManagedProfile, ManagedUser }
 import { t } from "../i18n";
 import { useSession } from "../state/session";
 import { Avatar } from "../ui/Avatar";
+import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { Dialog } from "../ui/Dialog";
 import { ErrorText, failureText } from "../ui/ErrorText";
+import { Meta } from "../ui/Meta";
 import { InviteDialog } from "./InviteDialog";
 import { ProfileDialog } from "./ProfileDialog";
 import { ShareLink } from "./ShareLink";
 import { UserDialog } from "./UserDialog";
 import { SkeletonRows } from "../ui/Skeletons";
 
-function profileInfo(p: ManagedProfile): string {
-  if (p.hasPin && p.maxAge !== null) return t("hh.pinAge", { age: p.maxAge });
-  if (p.hasPin) return t("hh.pinOnly");
-  if (p.maxAge !== null) return t("hh.ageOnly", { age: p.maxAge });
-  return t("hh.pinNone");
+/** "PIN" and "Up to age 12", "No PIN": the facts of a profile row. */
+function profileInfo(p: ManagedProfile): string[] {
+  if (!p.hasPin && p.maxAge === null) return [t("hh.pinNone")];
+  return [p.hasPin ? t("hh.pinOnly") : "", p.maxAge !== null ? t("hh.ageOnly", { age: p.maxAge }) : ""];
 }
 
 export default function Household(): JSX.Element {
@@ -61,10 +62,10 @@ function HouseholdPage(): JSX.Element {
     void session.refreshProfiles();
   };
 
-  function userLine(u: ManagedUser, h: ManagedHousehold): string {
-    if (u.canManage) return u.self ? t("hh.bindYou") : t("hh.bindManager");
+  function userLine(u: ManagedUser, h: ManagedHousehold): string[] {
+    if (u.canManage) return [t("hh.bindHousehold"), u.self ? t("hh.you") : t("hh.manager")];
     const p = u.profileId === null ? undefined : h.profiles.find((x) => x.id === u.profileId);
-    return p ? t("hh.bindProfile", { name: p.name }) : t("hh.bindHousehold");
+    return [p ? t("hh.bindProfile", { name: p.name }) : t("hh.bindHousehold")];
   }
 
   function invitationLine(i: ManagedInvitation, h: ManagedHousehold): string {
@@ -131,7 +132,7 @@ function HouseholdPage(): JSX.Element {
                       <Avatar name={p.name} color={p.color} size="s" />
                       <div class="hh-text">
                         <span class="hh-name">{p.name}</span>
-                        <span class="hh-info">{profileInfo(p)}</span>
+                        <Meta class="hh-info" lead="none" parts={profileInfo(p)} />
                       </div>
                       <Button variant="quiet" class="hh-act" aria-label={t("hh.editNamed", { name: p.name })} onClick={() => setDialog({ kind: "profile", profile: p })}>
                         {t("hh.edit")}
@@ -156,13 +157,13 @@ function HouseholdPage(): JSX.Element {
                     <li class="hh-row">
                       <div class="hh-text">
                         <span class="hh-name">{u.username}</span>
-                        <span class="hh-info">{userLine(u, h())}</span>
+                        <Meta class="hh-info" lead="none" parts={userLine(u, h())} />
                       </div>
                       <Show when={u.canManage}>
-                        <span class="hh-badge hh-badge-manage">{t("hh.canManage")}</span>
+                        <Badge variant="accent">{t("hh.canManage")}</Badge>
                       </Show>
                       <Show when={u.isAdmin}>
-                        <span class="hh-badge">{t("hh.serverAdmin")}</span>
+                        <Badge>{t("hh.serverAdmin")}</Badge>
                       </Show>
                       <Show when={u.self}>
                         <A class="btn btn-quiet hh-act" href="/account/password">
@@ -185,7 +186,7 @@ function HouseholdPage(): JSX.Element {
                         <span class="hh-name">{i.label}</span>
                         <span class="hh-info">{invitationLine(i, h())}</span>
                       </div>
-                      <span class="hh-badge">{t("hh.invitationSentChip")}</span>
+                      <Badge>{t("hh.invitationSentChip")}</Badge>
                       <Button variant="quiet" class="hh-act" aria-label={t("hh.reshareNamed", { name: i.label })} onClick={() => void reshare(i)}>
                         {t("hh.reshare")}
                       </Button>

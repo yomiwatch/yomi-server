@@ -964,12 +964,13 @@
   color: var(--muted);
 }
 
-/* Meta: short facts in a line, set apart by space (no separator character). */
+/* Meta: short facts in a line, set apart by space (no separator character).
+   With .meta-lead the first part keeps the text colour, the rest is dimmed. */
 .meta {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: baseline;
-  column-gap: 14px;
+  column-gap: 0.75em;
   row-gap: 2px;
   min-width: 0;
 }
@@ -977,6 +978,14 @@
 .meta-item {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.meta-lead > .meta-item {
+  color: var(--muted);
+}
+
+.meta-lead > .meta-item:first-child {
+  color: var(--text);
 }
 
 .row-actions {
@@ -1063,15 +1072,26 @@
   font-weight: 600;
 }
 
-/* Amber pill, e.g. "You". */
+/* Badge: a small outlined label for an attribute or flag ("4K", "HDR10",
+   "Forced"); .badge-accent fills it, for something new. */
 .badge {
   display: inline-flex;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--accent);
-  color: var(--on-accent);
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid #6b7280;
+  border-radius: 6px;
+  color: var(--text);
   font-size: 12px;
   font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.badge-accent {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
 }
 
 .dot {
@@ -2796,7 +2816,7 @@
   color: var(--soft);
 }
 
-/* "Temporarily blocked", "Invitation open · 5 days left". */
+/* "Temporarily blocked", "Invitation open, 5 days left". */
 .status-badge {
   display: inline-flex;
   padding: 2px 8px;
@@ -2832,7 +2852,7 @@
   color: var(--muted);
 }
 
-/* "Link made · single use" and the like: an icon before the text. */
+/* "Link made. It works once, …" and the like: an icon before the text. */
 .share-made {
   display: inline-flex;
   align-items: center;
@@ -3311,14 +3331,6 @@
   color: var(--soft);
 }
 
-.title-badge {
-  border: 1px solid #6b7280;
-  border-radius: 5px;
-  padding: 1px 7px;
-  font-size: 12px;
-  font-weight: 600;
-}
-
 .title-hero-overview {
   margin: 0;
   font-size: 16px;
@@ -3603,6 +3615,16 @@
   font-weight: 600;
 }
 
+/* A fact with one line per track (the episode's audio and subtitles). */
+.title-facts-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
 .title-tracks-row {
   display: flex;
   flex-wrap: wrap;
@@ -3650,15 +3672,6 @@
   gap: 8px;
   font-size: 15px;
   font-weight: 600;
-}
-
-.title-tag {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--muted);
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  padding: 0 6px;
 }
 
 .title-track-detail {
@@ -3840,6 +3853,12 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* "E1" before the episode title: dimmed, set apart by space. */
+.title-episode-code {
+  margin-right: 0.75em;
+  color: var(--muted);
 }
 
 /* The name and, for a number set by hand, a quiet tag after it. */
@@ -4074,15 +4093,6 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-}
-
-.media-badge {
-  padding: 1px 7px;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--soft);
 }
 
 .media-lang {

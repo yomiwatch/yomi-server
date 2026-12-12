@@ -7,7 +7,9 @@ import type { TitleFile } from "../api/types";
 import { t } from "../i18n";
 import type { SubtitleActions } from "../subtitleActions";
 import { subtitleRows } from "../subtitleFormat";
+import Badge from "./Badge";
 import Button from "./Button";
+import Meta from "./Meta";
 
 /** More rows than this are folded behind a "Show all" button. */
 const FOLDED_ROWS = 3;
@@ -35,18 +37,15 @@ export default function SubtitleList(props: SubtitleListProps) {
         <For each={visible()}>
           {(r) => (
             <li class="title-sub" data-tone={r.tone}>
-              <span class="title-track-name">
-                {r.language}
-                <Show when={r.default}>
-                  <span class="title-tag">{t("title.default")}</span>
-                </Show>
-                <Show when={r.forced}>
-                  <span class="title-tag">{t("title.forced")}</span>
-                </Show>
-                <Show when={r.source}>
-                  <span class="title-sub-source">{r.source}</span>
-                </Show>
-              </span>
+              <Meta
+                class="title-track-name"
+                parts={[
+                  r.language,
+                  r.default && <Badge>{t("title.default")}</Badge>,
+                  r.forced && <Badge>{t("title.forced")}</Badge>,
+                  r.source && <span class="title-sub-source">{r.source}</span>,
+                ]}
+              />
               <span class="title-track-detail title-sub-status">{r.detail}</span>
               <Show when={r.location}>
                 <span class="title-sub-location">{r.location}</span>

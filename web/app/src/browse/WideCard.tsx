@@ -5,6 +5,8 @@ import { imageUrl } from "@yomiwatch/sdk/api/images";
 import type { Item } from "@yomiwatch/sdk/api/types";
 import { t } from "../i18n";
 import { useSession } from "../state/session";
+import { Badge } from "../ui/Badge";
+import { Meta } from "../ui/Meta";
 import { CardMenu } from "./CardMenu";
 import { playHref } from "./load";
 import { homeBackdropPath, isWatched } from "./watched";
@@ -24,22 +26,14 @@ export function WideCard(props: { item: Item; fresh?: boolean }): JSX.Element {
   const min = () => (started() ? minutesLeft(item().progress!) : 0);
   const isEpisode = () => item().kind === "episode";
   const line1 = () => (isEpisode() ? item().title || t("detail.episodeN", { n: item().episode ?? "" }) : item().title);
-  const line2 = () =>
-    props.fresh && isEpisode()
-      ? t("home.newEpisode", { season: item().season ?? "", episode: item().episode ?? "" })
-      : isEpisode()
-      ? started()
-        ? t("home.episodeLeft", {
-            season: item().season ?? "",
-            episode: item().episode ?? "",
-            min: min(),
-          })
-        : t("home.episodeNext", { season: item().season ?? "", episode: item().episode ?? "" })
-      : started()
-      ? t("home.movieLeft", { min: min() })
-      : t("home.movie");
+  // Line 2: the episode code (or "Movie") and the time left, or a "New" badge for a new episode.
+  const isNew = () => !!props.fresh && isEpisode();
+  const facts = () => [
+    isEpisode() ? t("home.episodeCode", { season: item().season ?? "", episode: item().episode ?? "" }) : t("home.movie"),
+    started() && !isNew() ? t("home.minLeft", { min: min() }) : "",
+  ];
   const name = () => (isEpisode() ? `${displayTitle(item())}, ${line1()}` : line1());
-  const label = () => `${name()}, ${line2()}`;
+  const label = () => [name(), ...facts(), isNew() ? t("home.new") : ""].filter(Boolean).join(", ");
   const [changed, setChanged] = createSignal<boolean>();
   const [menuOpen, setMenuOpen] = createSignal(false);
   return (
@@ -61,7 +55,7 @@ export function WideCard(props: { item: Item; fresh?: boolean }): JSX.Element {
         </span>
         <span class="wide-text">
           <span class="wide-line1">{line1()}</span>
-          <span class="wide-line2">{line2()}</span>
+          <Meta class="wide-line2" parts={[...facts(), isNew() && <Badge variant="accent">{t("home.new")}</Badge>]} />
         </span>
       </A>
       <CardMenu item={item()} title={name()} watched={changed() ?? isWatched(item())} onChanged={setChanged} onOpenChange={setMenuOpen} />

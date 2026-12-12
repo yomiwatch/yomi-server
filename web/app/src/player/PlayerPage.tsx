@@ -377,9 +377,10 @@ function Player(props: { itemId: number; makePlayback: NonNullable<PlayerPagePro
   };
   const subtitle = () => {
     const d = detail();
-    if (d?.kind !== "episode") return "";
+    if (d?.kind !== "episode") return undefined;
     const name = d.title || t("player.episode", { n: d.episode ?? "" });
-    return [d.season != null ? `S${d.season}` : "", d.episode != null ? `E${d.episode}` : "", name].filter(Boolean).join(" · ");
+    const code = [d.season != null ? `S${d.season}` : "", d.episode != null ? `E${d.episode}` : ""].filter(Boolean).join(" · ");
+    return { code, name };
   };
 
   return (

@@ -99,10 +99,10 @@ describe("subtitles on the movie page", () => {
     await userEvent.setup().click(await screen.findByRole("button", { name: "Show all 5 subtitles" }));
     const rows = [...document.querySelectorAll(".title-sub")].map((r) => r.textContent);
     expect(rows).toEqual([
-      expect.stringContaining("Englishembedded"),
-      expect.stringMatching(/Dutchdownloadedsynced, \+2\.4 sTry another/),
-      expect.stringMatching(/Englishseparate filenot checked/),
-      expect.stringMatching(/Germancorrectedsynced, 25→23\.976 and \+1\.2 sTry another/),
+      expect.stringContaining("English, embedded"),
+      expect.stringMatching(/Dutch, downloadedsynced, \+2\.4 sTry another/),
+      expect.stringMatching(/English, separate filenot checked/),
+      expect.stringMatching(/German, correctedsynced, 25→23\.976 and \+1\.2 sTry another/),
       expect.stringContaining("Frenchwaiting for the daily limit"),
     ]);
   });
@@ -248,7 +248,7 @@ describe("subtitles on the series page", () => {
     series();
     start();
     await screen.findByRole("heading", { level: 1, name: "Dune" });
-    const first = screen.getByRole("button", { name: /^E1 · Ep 1/ }).closest("li")!;
+    const first = screen.getByRole("button", { name: /^E1 ?, Ep 1/ }).closest("li")!;
     const chips = [...first.querySelectorAll(".media-lang")].map((c) => c.className);
     expect(chips).toEqual(["media-lang media-lang-pending", "media-lang media-lang-ok"]);
   });
@@ -260,7 +260,7 @@ describe("subtitles on the series page", () => {
     routes["POST /items/7/subtitles/search"] = () => [202];
     start();
     await screen.findByRole("heading", { level: 1, name: "Dune" });
-    const li = screen.getByRole("button", { name: /^E2 · Ep 2/ }).closest("li")!;
+    const li = screen.getByRole("button", { name: /^E2 ?, Ep 2/ }).closest("li")!;
     await userEvent.click(within(li).getByRole("button", { name: /Options for E2/ }));
     await userEvent.click(screen.getByRole("menuitem", { name: "Search subtitles" }));
     await waitFor(() => expect(calls).toContain("POST /items/2/subtitles/search"));
@@ -286,7 +286,7 @@ describe("subtitles on the series page", () => {
     routes["GET /subtitles/status"] = () => [200, { enabled: true, downloadedToday: 0, remaining: 1, nextRun: 0, running, queued: 0 }];
     start();
     await screen.findByRole("heading", { level: 1, name: "Dune" });
-    const row = (n: number) => screen.getByRole("button", { name: new RegExp(`^E${n} · Ep ${n}`) }).closest("li")!;
+    const row = (n: number) => screen.getByRole("button", { name: new RegExp(`^E${n} ?, Ep ${n}`) }).closest("li")!;
     await userEvent.click(within(row(2)).getByRole("button", { name: /Options for E2/ }));
     await userEvent.click(screen.getByRole("menuitem", { name: "Sync subtitles" }));
     const busy = await within(row(2)).findByText("Syncing…");
@@ -312,7 +312,7 @@ describe("subtitles on the series page", () => {
   it("lists the subtitle files of an open episode", async () => {
     series();
     start();
-    await userEvent.click(await screen.findByRole("button", { name: /^E1 · Ep 1/ }));
+    await userEvent.click(await screen.findByRole("button", { name: /^E1 ?, Ep 1/ }));
     expect(document.querySelector(".title-episode-panel .title-sub")!.textContent).toContain("separate filenot checked");
   });
 });
@@ -360,7 +360,7 @@ describe("syncing subtitles", () => {
     await userEvent.click(screen.getByRole("button", { name: "Options for this season" }));
     expect(screen.queryByRole("menuitem", { name: "Sync subtitles" })).toBeNull();
     await userEvent.keyboard("{Escape}");
-    const li = screen.getByRole("button", { name: /^E2 · Ep 2/ }).closest("li")!;
+    const li = screen.getByRole("button", { name: /^E2 ?, Ep 2/ }).closest("li")!;
     await userEvent.click(within(li).getByRole("button", { name: /Options for E2/ }));
     await userEvent.click(screen.getByRole("menuitem", { name: "Sync subtitles" }));
     await waitFor(() => expect(calls).toContain("POST /items/2/subtitles/sync"));

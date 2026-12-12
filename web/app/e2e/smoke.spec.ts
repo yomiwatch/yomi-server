@@ -230,7 +230,7 @@ test("a profile-only user pairs a TV from its QR link, locked to their profile, 
   const unpair = page.getByRole("button", { name: "Unpair Living room" });
   await expect(unpair).toBeVisible();
   const row = page.getByRole("listitem").filter({ has: unpair });
-  await expect(row).toContainText("TV · locked to profile Tom");
+  await expect(row).toContainText("TV, locked to profile Tom");
   await expect(page.getByRole("combobox")).toHaveCount(0);
 
   // Unpairing removes it; the TV's token stops working.

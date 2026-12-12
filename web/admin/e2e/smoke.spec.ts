@@ -146,7 +146,7 @@ test("first start, profiles, pairing and a second server admin", async ({ page, 
   await shareDialog.getByRole("button", { name: "Done" }).click();
   await expect(shareDialog).toBeHidden();
   const open = page.getByRole("listitem").filter({ hasText: "Family Bakker" });
-  await expect(open).toContainText("Invitation open · 7 days left");
+  await expect(open).toContainText("Invitation open, 7 days left");
 
   // The invited person accepts in the web version, in a browser of their own
   // (the link points at the custom URL; the same page on this server). Without

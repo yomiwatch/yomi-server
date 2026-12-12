@@ -6,6 +6,7 @@ import type { BrowseItem, Library } from "../api/types";
 import { forgetServerInfo } from "../auth";
 import { setLang } from "../i18n";
 import { forgetQueries } from "../queries";
+import { meta } from "../test-meta";
 import { browsePath, titleScanText } from "./MediaGrid";
 
 type Reply = [number, unknown?];
@@ -119,8 +120,8 @@ describe("MediaGrid", () => {
     routes["GET /items?kind=series&sort=recent&offset=0&limit=60"] = () => [200, { items: [item(9, { kind: "series", episodeCount: 1 }), item(10, { kind: "series", episodeCount: 12 })], total: 2, counts }];
     routes["GET /libraries"] = () => [200, [lib(3, "series", "/media/series")]];
     start("/admin/series");
-    expect(await screen.findByText(/· 1 episode$/)).toBeTruthy();
-    expect(screen.getByText(/· 12 episodes$/)).toBeTruthy();
+    expect(await screen.findByText("1 episode")).toBeTruthy();
+    expect(screen.getByText("12 episodes")).toBeTruthy();
   });
 
   it("searches after typing stops", async () => {
@@ -344,13 +345,13 @@ describe("MediaGrid page shell", () => {
     routes["GET /libraries"] = () => [200, [lib(3, "movies", "/media/films"), lib(4, "movies", "/media/kids"), lib(5, "series", "/media/tv")]];
     start();
     // The header counts the whole kind, whatever the search or filter (all: 3 here).
-    expect(await screen.findByText("412 movies · 2 libraries")).toBeTruthy();
+    expect(await screen.findByText(meta("412 movies", "2 libraries"))).toBeTruthy();
   });
 
   it("pluralises one library", async () => {
     routes["GET /libraries"] = () => [200, [lib(3, "movies", "/media/films")]];
     start();
-    expect(await screen.findByText("1 movie · 1 library")).toBeTruthy();
+    expect(await screen.findByText(meta("1 movie", "1 library"))).toBeTruthy();
   });
 
   it("searches with a placeholder per kind", async () => {
@@ -389,7 +390,7 @@ describe("MediaGrid page shell", () => {
   it("shows year and quality under a poster", async () => {
     routes[first] = () => [200, { items: [item(7, { year: 2021, quality: { width: 3840, height: 2160, hdr: "hdr10" } })], total: 1, counts }];
     start();
-    expect(await screen.findByText("2021 · 4K · HDR10")).toBeTruthy();
+    expect(await screen.findByText(meta("2021", "4K", "HDR10"))).toBeTruthy();
   });
 });
 

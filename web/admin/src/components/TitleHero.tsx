@@ -1,21 +1,23 @@
 // The hero of a title detail page (movie and series): backdrop with two
-// gradients, back link, poster, title, a meta line with outline badges, the
+// gradients, back link, poster, title, a meta line (Meta) ending in badges, the
 // overview (4 lines, then More) and the actions (Edit title, ⋯ menu).
 import { A } from "@solidjs/router";
-import { createEffect, createSignal, For, on, onCleanup, Show } from "solid-js";
+import { createEffect, createSignal, on, onCleanup, Show } from "solid-js";
 import type { TitleDetail } from "../api/types";
 import { t } from "../i18n";
+import Badge from "./Badge";
 import Icon from "./Icon";
 import type { SubtitleResult } from "../subtitleResult";
 import MenuButton, { type MenuItem } from "./MenuButton";
+import Meta from "./Meta";
 import Spinner from "./Spinner";
 import SubtitleResultLine from "./SubtitleResultLine";
 
 export interface TitleHeroProps {
   item: TitleDetail;
-  /** The meta line parts ("Movie", "2026", "2 h 31 min"), joined with "·". */
+  /** The meta line parts ("Movie", "2026", "2 h 31 min"), set apart by space. */
   meta: string[];
-  /** Outline badges after the meta line (age label, quality). */
+  /** Badges at the end of the meta line (age label, quality). */
   badges: string[];
   onEdit(): void;
   /** Searches subtitles for the movie or series; absent while subtitles are off. */
@@ -93,19 +95,7 @@ export default function TitleHero(props: TitleHeroProps) {
           </Show>
           <div class="title-hero-text">
             <h1>{props.item.title}</h1>
-            <div class="title-hero-meta">
-              <For each={props.meta}>
-                {(m, i) => (
-                  <>
-                    <Show when={i() > 0}>
-                      <span aria-hidden="true">·</span>
-                    </Show>
-                    <span>{m}</span>
-                  </>
-                )}
-              </For>
-              <For each={props.badges}>{(b) => <span class="title-badge">{b}</span>}</For>
-            </div>
+            <Meta class="title-hero-meta" parts={[...props.meta, ...props.badges.map((b) => <Badge>{b}</Badge>)]} />
             <Show when={props.item.overview}>
               <Overview text={props.item.overview} />
             </Show>

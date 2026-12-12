@@ -14,6 +14,7 @@ import EpisodeNumberDialog, { episodeCode } from "../dialogs/EpisodeNumberDialog
 import { createAction } from "../forms";
 import ErrorText from "../components/ErrorText";
 import LoadError from "../components/LoadError";
+import Meta from "../components/Meta";
 import { createTitleScanAction } from "../components/MediaGrid";
 import { titleMenuItems } from "../components/mediaView";
 import PageLoading from "../components/PageLoading";
@@ -137,11 +138,11 @@ function Details(props: { item: TitleDetail }) {
   const d = () => props.item;
   const system = useRatingSystem();
   const age = () => {
-    if (d().rating === null) return "–";
+    if (d().rating === null) return ["–"];
     // The same label as the hero badge (the nearest rating at or below), so a rating of 0 is no "0 years".
     const label = ratingLabel(system(), d().rating!);
     const text = label ? (label.age > 0 ? t("editTitle.rating.age", { age: label.age }) : label.label) : d().rating! > 0 ? t("editTitle.rating.age", { age: d().rating! }) : "–";
-    return d().ratingSource ? `${text} · ${t(`title.ageSource.${d().ratingSource}`)}` : text;
+    return [text, d().ratingSource && t(`title.ageSource.${d().ratingSource}`)];
   };
   const added = () => (d().addedAt > 0 ? longDate(new Date(d().addedAt * 1000).toISOString()) : "–");
   return (
@@ -152,14 +153,22 @@ function Details(props: { item: TitleDetail }) {
           <dt>{t("title.matchedAs")}</dt>
           <dd>
             <Show when={d().tmdbId !== null} fallback={t("title.notMatched")}>
-              {d().year ? `${d().title} (${d().year})` : d().title} ·{" "}
-              <a href={tmdbUrl(d())} target="_blank" rel="noreferrer">TMDB</a>
+              <Meta
+                parts={[
+                  d().year ? `${d().title} (${d().year})` : d().title,
+                  <a href={tmdbUrl(d())} target="_blank" rel="noreferrer">
+                    TMDB
+                  </a>,
+                ]}
+              />
             </Show>
           </dd>
         </div>
         <div>
           <dt>{t("title.age")}</dt>
-          <dd>{age()}</dd>
+          <dd>
+            <Meta lead parts={age()} />
+          </dd>
         </div>
         <div>
           <dt>{t("title.library")}</dt>

@@ -362,6 +362,42 @@ input[role="switch"]:checked {
   }
 }
 
+/* Meta line (Meta.tsx): facts side by side, no separator glyph; the lead part normal, the rest dimmed. */
+.meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 0.75em;
+  min-width: 0;
+}
+.meta-part {
+  color: var(--text-secondary);
+}
+.meta-lead {
+  color: var(--text);
+}
+
+/* Badge (Badge.tsx): a flag such as New, Forced or 4K. */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+.badge-outline {
+  border: 1px solid #6b7280;
+  color: var(--text);
+}
+.badge-accent {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
 /* Avatar */
 .avatar {
   display: inline-flex;

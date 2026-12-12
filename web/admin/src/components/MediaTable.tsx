@@ -11,30 +11,29 @@ import { addedText, qualityLabels, runtimeText } from "../mediaFormat";
 import { ratingLabel, useRatingSystem } from "../ratings";
 import { languageShort } from "../titleFormat";
 import FoldedLanguages, { MAX_CHIPS } from "./FoldedLanguages";
+import Badge from "./Badge";
 import Icon from "./Icon";
 import type { MediaViewProps } from "./mediaView";
 import { fileName, titleMenuItems } from "./mediaView";
 import MenuButton from "./MenuButton";
+import Meta from "./Meta";
 import SubtitleChip from "./SubtitleChip";
 
 export default function MediaTable(props: MediaViewProps) {
   const system = useRatingSystem();
   const movies = () => props.kind === "movie";
 
-  /** "2021 · 2 h 31 min" (movie) or "2021" (series). */
-  function sub(item: BrowseItem): string {
-    const parts: string[] = [];
-    if (item.year) parts.push(String(item.year));
-    if (movies() && item.durationS > 0) parts.push(runtimeText(item.durationS));
-    return parts.join(" · ");
-  }
+  /** "2021" and "2 h 31 min" (movie) or "2021" (series). */
+  const sub = (item: BrowseItem) => [item.year && String(item.year), movies() && item.durationS > 0 && runtimeText(item.durationS)];
 
   /** The embedded languages nobody asked for, after the wanted ones. */
   const languages = () => props.languages ?? [];
   const otherLanguages = (item: BrowseItem) => item.subtitleLanguages.filter((l) => !languages().includes(l));
 
-  const episodes = (item: BrowseItem) =>
-    [t("media.seasons", { count: item.seasonCount, n: item.seasonCount }), t("media.episodes", { count: item.episodeCount, n: item.episodeCount })].join(" · ");
+  const episodes = (item: BrowseItem) => [
+    t("media.seasons", { count: item.seasonCount, n: item.seasonCount }),
+    t("media.episodes", { count: item.episodeCount, n: item.episodeCount }),
+  ];
 
   return (
     <div class="media-table-card">
@@ -80,14 +79,17 @@ export default function MediaTable(props: MediaViewProps) {
                       </A>
                       <Show
                         when={item.status === "unrecognized"}
-                        fallback={<span class="media-row-sub">{sub(item)}</span>}
+                        fallback={<Meta class="media-row-sub" parts={sub(item)} />}
                       >
-                        <span class="media-row-sub">
-                          {t("media.unrecognized")} ·{" "}
-                          <button type="button" class="link-button media-row-link" onClick={() => props.onEdit(item)}>
-                            {t("media.matchYourself")}
-                          </button>
-                        </span>
+                        <Meta
+                          class="media-row-sub"
+                          parts={[
+                            t("media.unrecognized"),
+                            <button type="button" class="link-button media-row-link" onClick={() => props.onEdit(item)}>
+                              {t("media.matchYourself")}
+                            </button>,
+                          ]}
+                        />
                       </Show>
                     </div>
                   </div>
@@ -96,7 +98,9 @@ export default function MediaTable(props: MediaViewProps) {
                   when={movies()}
                   fallback={
                     <>
-                      <td class="media-td-plain">{episodes(item)}</td>
+                      <td class="media-td-plain">
+                        <Meta lead parts={episodes(item)} />
+                      </td>
                       <Show when={languages().length > 0}>
                         <td>
                           <span class="media-cell-list">
@@ -112,7 +116,7 @@ export default function MediaTable(props: MediaViewProps) {
                   <td>
                     <Show when={qualityLabels(item.quality).length > 0} fallback={<span class="media-none">–</span>}>
                       <span class="media-cell-list">
-                        <For each={qualityLabels(item.quality)}>{(q) => <span class="media-badge">{q}</span>}</For>
+                        <For each={qualityLabels(item.quality)}>{(q) => <Badge>{q}</Badge>}</For>
                       </span>
                     </Show>
                   </td>

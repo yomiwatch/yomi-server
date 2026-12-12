@@ -79,11 +79,11 @@ describe("household", () => {
     expect(screen.queryByText(/decided by the server's administrator|turns on the manage right/)).toBeNull();
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Household");
     expect((await rowOf("Grandma")).textContent).toContain("No PIN");
-    expect((await rowOf("Kees")).textContent).toContain("PIN · up to age 12");
+    expect((await rowOf("Kees")).textContent).toContain("PIN, Up to age 12");
     const self = await rowOf("family");
-    expect(self.textContent).toContain("Household · you");
+    expect(self.textContent).toContain("Household, You");
     expect(self.textContent).toContain("May manage");
-    expect((await rowOf("mom")).textContent).toContain("Household · manages the household");
+    expect((await rowOf("mom")).textContent).toContain("Household, Manages the household");
     expect((await rowOf("grandpa")).textContent).toContain("Profile Grandma");
     expect((await rowOf("aunt")).textContent).toContain("Household");
     // Open invitations sit in the users list, marked as sent.
@@ -372,7 +372,7 @@ describe("household", () => {
     await waitFor(() => expect(within(shared).getByRole("status").textContent).toBe("Copied"));
     // The button says "Copy" again after a moment.
     await waitFor(() => expect(within(shared).getByRole("status").textContent).toBe(""), { timeout: 3500 });
-    expect(within(shared).getByText(/valid until/)).toBeTruthy();
+    expect(within(shared).getByText(/It works once, until/)).toBeTruthy();
     expect(within(shared).queryByText(/7 days/)).toBeNull();
     await user.click(within(shared).getByRole("button", { name: "Show QR code" }));
     expect(shared.querySelector("svg.share-qr-code")).not.toBeNull();

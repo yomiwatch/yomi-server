@@ -20,6 +20,7 @@ import { createDiscardGuard } from "../components/DiscardGuard";
 import ErrorText from "../components/ErrorText";
 import Field from "../components/Field";
 import Icon from "../components/Icon";
+import Meta from "../components/Meta";
 import Spinner from "../components/Spinner";
 import { createAction } from "../forms";
 import { libraryNamer } from "../events";
@@ -220,11 +221,7 @@ export default function HouseholdDialog(props: HouseholdDialogProps) {
                 <Show when={userCount() !== undefined}>
                   <span class="household-member">
                     <Icon name="key" size={16} />
-                    <span>
-                      {t("householdDialog.users", { count: userCount()! })}
-                      {" · "}
-                      <A href="/users">{t("householdDialog.viewUsers")}</A>
-                    </span>
+                    <Meta parts={[t("householdDialog.users", { count: userCount()! }), <A href="/users">{t("householdDialog.viewUsers")}</A>]} />
                   </span>
                 </Show>
               </div>

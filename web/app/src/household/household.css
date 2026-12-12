@@ -95,19 +95,6 @@
   font-size: 14px;
   color: var(--text-secondary);
 }
-.hh-badge {
-  padding: 3px 10px;
-  border-radius: 999px;
-  background: #22262e;
-  color: var(--text-soft);
-  font-size: 12px;
-  font-weight: 600;
-}
-.hh-badge-manage {
-  background: var(--accent);
-  color: var(--on-accent);
-  font-weight: 700;
-}
 /* Edit, Password, Share again, Revoke: quiet text buttons in the rows. */
 .hh-row .btn.hh-act {
   min-height: 44px;

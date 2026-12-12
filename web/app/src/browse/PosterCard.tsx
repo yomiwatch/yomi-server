@@ -5,13 +5,13 @@ import { imageUrl } from "@yomiwatch/sdk/api/images";
 import type { Item } from "@yomiwatch/sdk/api/types";
 import { t } from "../i18n";
 import { useSession } from "../state/session";
+import { Meta } from "../ui/Meta";
 import { CardMenu } from "./CardMenu";
 import { isWatched } from "./watched";
 
-/** "Film · 2026": the kind and the year, under the poster. */
-export function posterCaption(item: Item): string {
-  const kind = item.kind === "series" ? t("home.series") : t("home.movie");
-  return item.year ? `${kind} · ${item.year}` : kind;
+/** The kind and the year under the poster ("Movie", "2026"); the year is left out when unknown. */
+export function posterCaption(item: Item): string[] {
+  return [item.kind === "series" ? t("home.series") : t("home.movie"), item.year ? String(item.year) : ""];
 }
 
 /**
@@ -65,7 +65,7 @@ export function PosterCard(props: { item: Item }): JSX.Element {
           <Show when={src()}>
             <span class="poster-title">{displayTitle(props.item)}</span>
           </Show>
-          <span class="poster-caption">{posterCaption(props.item)}</span>
+          <Meta class="poster-caption" parts={posterCaption(props.item)} />
           <Show when={watched()}>
             <span class="sr-only">, {t("detail.watched")}</span>
           </Show>

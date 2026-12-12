@@ -4,6 +4,8 @@
 import { For, Show, type JSX } from "solid-js";
 import type { AudioTrack, SubtitleTrack } from "@yomiwatch/sdk/api/types";
 import { lang, t } from "../i18n";
+import { Badge } from "../ui/Badge";
+import { Meta } from "../ui/Meta";
 
 type DisplayNamesCtor = new (l: string[], o: { type: "language" }) => { of(code: string): string | undefined };
 
@@ -31,10 +33,10 @@ function channels(n: number): string {
 /** "English 5.1". */
 export const audioLabel = (a: AudioTrack) => `${languageName(a.language)} ${channels(a.channels)}`;
 
-/** "Dutch", "Dutch · Forced" or "Dutch · {track title}". */
-export function subtitleLabel(s: SubtitleTrack): string {
-  const extra = s.title || (s.forced ? t("player.forced") : "");
-  return extra ? `${languageName(s.language)} · ${extra}` : languageName(s.language);
+/** "Dutch", "Dutch" with a "Forced" badge, or "Dutch" and the track's title. */
+export function subtitleLabel(s: SubtitleTrack): JSX.Element {
+  const extra = s.title || (s.forced && <Badge>{t("player.forced")}</Badge>);
+  return <Meta parts={[languageName(s.language), extra]} />;
 }
 
 export interface TrackMenuProps {
@@ -87,7 +89,7 @@ export function TrackMenu(props: TrackMenuProps): JSX.Element {
   );
 }
 
-function Option(props: { label: string; chosen: boolean; onChoose: () => void }): JSX.Element {
+function Option(props: { label: JSX.Element; chosen: boolean; onChoose: () => void }): JSX.Element {
   return (
     <button type="button" class="pl-option" classList={{ "pl-option-on": props.chosen }} aria-pressed={props.chosen} onClick={() => props.onChoose()}>
       <span class="pl-check">

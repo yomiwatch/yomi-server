@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from "@solidjs/testing-lib
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BrowseItem } from "../api/types";
 import { setLang } from "../i18n";
+import { meta } from "../test-meta";
 import MediaTable from "./MediaTable";
 
 afterEach(() => {
@@ -115,8 +116,8 @@ describe("MediaTable", () => {
   it("has the series columns and the season and episode counts", () => {
     show("series", [item(1, { kind: "series", seasonCount: 2, episodeCount: 16 }), item(2, { kind: "series", seasonCount: 1, episodeCount: 1 })]);
     expect(headers()).toEqual(["Title", "Episodes", "Age", "Added", "Options"]);
-    expect(screen.getByText("2 seasons · 16 episodes")).toBeTruthy();
-    expect(screen.getByText("1 season · 1 episode")).toBeTruthy();
+    expect(screen.getByText(meta("2 seasons", "16 episodes"))).toBeTruthy();
+    expect(screen.getByText(meta("1 season", "1 episode"))).toBeTruthy();
   });
 
   it("shows a movie row with quality, subtitles, age, added and a link", () => {
@@ -134,7 +135,7 @@ describe("MediaTable", () => {
     ]);
     const link = screen.getAllByRole("link", { name: /Dune/ })[0];
     expect(link.getAttribute("href")).toBe("/titles/7");
-    expect(screen.getByText("2021 · 2 h 31 min")).toBeTruthy();
+    expect(screen.getByText(meta("2021", "2 h 31 min"))).toBeTruthy();
     expect(screen.getByText("4K")).toBeTruthy();
     expect(screen.getByText("HDR10")).toBeTruthy();
     expect(screen.getByText("EN")).toBeTruthy();

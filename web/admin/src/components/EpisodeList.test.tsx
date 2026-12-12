@@ -55,8 +55,34 @@ describe("EpisodeList row", () => {
   });
 });
 
+describe("EpisodeList facts", () => {
+  it("shows the episode code apart from the title, without a separator character", () => {
+    render(() => <EpisodeList season={season([])} wanted={[]} />);
+    const name = document.querySelector(".title-episode-name")!;
+    expect(name.querySelector(".title-episode-code")!.textContent).toBe("E1");
+    // Screen readers hear "E1, Pilot".
+    expect(name.textContent).toBe("E1, Pilot");
+  });
+
+  it("lists the tracks of the open file one per line, a forced subtitle with a badge", () => {
+    const s = season(["en"]);
+    const f = s.episodes[0].files[0];
+    f.subtitles[0].forced = true;
+    f.audio = [{ index: 1, codec: "eac3", language: "eng", channels: 6, default: true }] as typeof f.audio;
+    render(() => <EpisodeList season={s} wanted={[]} />);
+    fireEvent.click(screen.getByRole("button", { name: /Pilot/ }));
+    const lines = [...document.querySelectorAll(".title-facts-list li")];
+    expect(lines.map((l) => [...l.querySelectorAll(".meta-item")].map((i) => i.firstChild?.textContent))).toEqual([
+      ["English", "E-AC-3 5.1"],
+      ["English", "SRT", "Forced"],
+    ]);
+    expect(lines[1].querySelector(".badge")!.textContent).toBe("Forced");
+    expect(screen.getByText("Duration and size")).toBeTruthy();
+  });
+});
+
 describe("EpisodeList menu", () => {
-  const menu = () => screen.queryByRole("button", { name: "Options for E1 · Pilot" });
+  const menu = () => screen.queryByRole("button", { name: "Options for E1, Pilot" });
 
   it("has no menu without subtitle or number actions", () => {
     render(() => <EpisodeList season={season([])} wanted={[]} />);
