@@ -341,7 +341,7 @@ id from another household gets a `404`.
 | `POST /web/login` `{username, password, staySignedIn, client?, deviceName?}` | – | `{user}` and the cookie. With `client: "ios"`: `{user, token}` and no cookie | `401 invalid_credentials`, `429 rate_limited` |
 | `POST /web/logout` | cookie | `204`, also without a valid session | |
 | `GET /web/me` | cookie | `{user, household: {id, name}, profile}` (`profile` is `null` for a whole-household user) | `401 user_unauthorized` |
-| `GET /web/server` | – | `{name}` for the sign-in page | |
+| `GET /web/server` | – | `{name}`: the server's name; the apps also use it to tell a Yomi server apart | |
 | `PUT /web/me/password` `{currentPassword, newPassword}` | cookie | `204`, and the user's other sessions end | `invalid_credentials`, `rate_limited`, `password_too_short`, `password_too_long`, `password_unchanged` |
 | `POST /web/me/confirm-password` `{password}` | cookie | `204`: the password counts as confirmed for 10 min | `invalid_credentials`, `rate_limited` |
 | `GET /web/invitations/{token}` | – | `{label, serverName, household, newHouseholdName, profile, invitedBy, expiresAt}` | `410 invitation_invalid`, `rate_limited` |

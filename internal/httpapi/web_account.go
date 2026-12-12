@@ -101,7 +101,7 @@ func (a *API) webConfirmPassword(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// webServer: GET /web/server → {name}, for the sign-in page.
+// webServer: GET /web/server → {name}, the server's name; the apps also use it to tell a Yomi server apart.
 func (a *API) webServer(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"name": a.ServerName(r.Context())})
 }
