@@ -366,8 +366,8 @@ export interface Settings {
   segmentMovies?: boolean;
   /** Whether segments are looked up for series; absent means on. */
   segmentSeries?: boolean;
-  /** Whether titles without a trailer file play TMDB's YouTube trailer; absent means on. */
-  youtubeTrailers?: boolean;
+  /** Whether titles play trailers (a trailer file or TMDB's YouTube trailer); absent means on. */
+  trailers?: boolean;
 }
 
 /** A field of a provider's settings (GET /providers). */

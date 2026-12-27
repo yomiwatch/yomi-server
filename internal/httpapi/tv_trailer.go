@@ -17,10 +17,10 @@ type trailerJSON struct {
 }
 
 // detailTrailer is the trailer of a title page: a trailer file first,
-// else TMDB's YouTube trailer (with the setting on, matched to TMDB and
-// not known to have none); nil for anything else.
+// else TMDB's YouTube trailer (matched to TMDB and not known to have
+// none); nil for anything else, and always with trailers off.
 func (a *API) detailTrailer(ctx context.Context, d catalog.Detail) (*trailerJSON, error) {
-	if d.Kind != "movie" && d.Kind != "series" {
+	if d.Kind != "movie" && d.Kind != "series" || !a.trailersOn(ctx) {
 		return nil, nil
 	}
 	if ok, err := a.catalog.HasTrailerFile(ctx, d.ID); err != nil || ok {
@@ -42,16 +42,17 @@ func (a *API) detailTrailer(ctx context.Context, d catalog.Detail) (*trailerJSON
 	return &trailerJSON{Source: "youtube"}, nil
 }
 
-// youTubeOn: YouTube trailers are available and switched on.
+// youTubeOn: YouTube trailers are available and trailers are on.
 func (a *API) youTubeOn(ctx context.Context) bool {
-	return a.cfg.Trailers != nil && a.youTubeTrailers(ctx)
+	return a.cfg.Trailers != nil && a.trailersOn(ctx)
 }
 
 // itemTrailer: GET /api/v1/items/{id}/trailer. A trailer file answers
 // {source: "local"} (the app plays it with POST /play {trailer: true});
 // a YouTube trailer {source: "youtube", playlistUrl}: the stream the
 // server relays, so the app plays it in its own player and never shows
-// YouTube's (no ads). 404 trailer_unavailable without either.
+// YouTube's (no ads). 404 trailer_unavailable without either, and with
+// trailers off.
 func (a *API) itemTrailer(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	id, ok := pathID(w, r, "id")
@@ -63,6 +64,10 @@ func (a *API) itemTrailer(w http.ResponseWriter, r *http.Request) {
 		return
 	} else if !ok {
 		writeError(w, http.StatusNotFound, apierr.CodeItemNotFound, "item not found")
+		return
+	}
+	if !a.trailersOn(ctx) {
+		writeError(w, http.StatusNotFound, apierr.CodeTrailerUnavailable, "trailers are switched off on this server")
 		return
 	}
 	if ok, err := a.catalog.HasTrailerFile(ctx, id); err != nil {

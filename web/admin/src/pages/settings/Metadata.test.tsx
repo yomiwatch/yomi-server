@@ -42,31 +42,29 @@ describe("Metadata", () => {
     expect(await screen.findByText("No key")).toBeTruthy();
   });
 
-  it("plays YouTube trailers by default, with the hint", async () => {
+  it("plays trailers by default", async () => {
     open("settings/metadata");
     await loaded();
     expect(screen.getByRole("region", { name: "Trailers" })).toBeTruthy();
-    const sw = screen.getByRole("switch", { name: "YouTube trailers" });
+    const sw = screen.getByRole("switch", { name: "Play trailers" });
     expect(sw.getAttribute("aria-checked")).toBe("true");
-    expect(sw.getAttribute("aria-describedby")).toBeTruthy();
-    expect(screen.getByText("Titles without a trailer file play their trailer from TMDB. Yomi plays it in its own player, without ads.")).toBeTruthy();
   });
 
-  it("saves YouTube trailers switched off", async () => {
+  it("saves trailers switched off", async () => {
     open("settings/metadata");
     await loaded();
-    fireEvent.click(screen.getByRole("switch", { name: "YouTube trailers" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Play trailers" }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(srv.calls).toContain("PUT /settings"));
-    expect(srv.bodies["PUT /settings"]).toEqual({ youtubeTrailers: false });
+    expect(srv.bodies["PUT /settings"]).toEqual({ trailers: false });
     await screen.findByText("Settings saved.");
-    expect(screen.getByRole("switch", { name: "YouTube trailers" }).getAttribute("aria-checked")).toBe("false");
+    expect(screen.getByRole("switch", { name: "Play trailers" }).getAttribute("aria-checked")).toBe("false");
   });
 
-  it("shows YouTube trailers stored off as off", async () => {
-    srv.settings = { ...srv.settings, youtubeTrailers: false };
+  it("shows trailers stored off as off", async () => {
+    srv.settings = { ...srv.settings, trailers: false };
     open("settings/metadata");
     await loaded();
-    expect(screen.getByRole("switch", { name: "YouTube trailers" }).getAttribute("aria-checked")).toBe("false");
+    expect(screen.getByRole("switch", { name: "Play trailers" }).getAttribute("aria-checked")).toBe("false");
   });
 });

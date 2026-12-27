@@ -176,7 +176,7 @@ func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 	var err error
 	if body.Trailer {
 		file, err = a.catalog.TrailerFile(ctx, body.ItemID)
-		if errors.Is(err, catalog.ErrNotFound) {
+		if errors.Is(err, catalog.ErrNotFound) || err == nil && !a.trailersOn(ctx) {
 			writeError(w, http.StatusNotFound, apierr.CodeTrailerUnavailable, "this title has no trailer file")
 			return
 		}

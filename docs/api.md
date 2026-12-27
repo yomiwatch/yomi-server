@@ -108,7 +108,7 @@ Base path `/api/v1`. **Auth:** `–` none · `device` device token, user cookie 
 | `GET /home` | session | `{continueWatching, newEpisodes, collections, favorites, discover, recentlyAdded}` ([Home](#home)) |
 | `GET /items?kind=movie\|series&filter=all\|unwatched&sort=recent\|title&offset=&limit=` | session | `{total, items}` |
 | `GET /items/{id}` | session | movie, series, season or episode ([below](#items)) |
-| `GET /items/{id}/trailer` | session | where a movie's or series' trailer is: `{source: "local"}` for a trailer file (play it with `POST /play {itemId, trailer: true}`), or `{source: "youtube", playlistUrl}`: TMDB's YouTube trailer as an HLS stream the server relays under `/api/v1/trailers/relay/<id>/` (the unguessable id is the access; H.264 variants up to 1080p, no subtitles), so the app plays it in its own player and never YouTube's. The YouTube key is looked up at TMDB the first time. `404 trailer_unavailable` without a trailer file and without a YouTube trailer (none at TMDB, YouTube does not give it, or `youtubeTrailers` off); `404 item_not_found` for a title the profile may not see |
+| `GET /items/{id}/trailer` | session | where a movie's or series' trailer is: `{source: "local"}` for a trailer file (play it with `POST /play {itemId, trailer: true}`), or `{source: "youtube", playlistUrl}`: TMDB's YouTube trailer as an HLS stream the server relays under `/api/v1/trailers/relay/<id>/` (the unguessable id is the access; H.264 variants up to 1080p, no subtitles), so the app plays it in its own player and never YouTube's. The YouTube key is looked up at TMDB the first time. `404 trailer_unavailable` without a trailer file and without a YouTube trailer (none at TMDB, or YouTube does not give it), and always with `trailers` off; `404 item_not_found` for a title the profile may not see |
 | `GET /items/{id}/related` | session | `{collection?: {id, name, items}, similar}`: the rows under a movie's detail page. `collection`: the other movies of its TMDB collection the profile may see, by year (unknown last) then title; left out when there are none. `similar` ("More like this"): up to 20 movies the profile may see that share at least one TMDB genre, without the movie and its collection; most shared genres first, then not watched before watched, then newest added. For any other kind `{similar: []}`. `404 item_not_found` as `GET /items/{id}` |
 | `GET /search?q=` | session | `{items}`, matched by title |
 | `GET /collections/{id}` | session | `{id, name, overview, images: {poster, backdrop}, items}`: a TMDB collection with the movies the profile may see, by year (unknown last) then title. `404 item_not_found` when it sees none |
@@ -117,7 +117,7 @@ Base path `/api/v1`. **Auth:** `–` none · `device` device token, user cookie 
 | `PUT /items/{id}/track-choice` `{audioLanguage, subtitleLanguage}`, `DELETE /items/{id}/track-choice` | session | `204`: stores or removes the profile's track choice for the item's title ([Items](#items)) |
 | `PUT /progress/{itemId}` `{positionS, durationS, sessionId?}` | session | saves progress; counts as watched from 90 %, or from the start of a certain credits segment of the played file ([Items](#items)). With `sessionId` it also works as a keepalive |
 | `PUT /watched/{itemId}` `{watched: true|false}` | session | marks a movie, episode, season or series (every playable episode the profile may see, specials included) watched or not for this profile; answers 204. `true` keeps a known duration, puts the position at its end and sets watched, so the item leaves continue watching and next-episode skips it; `false` deletes the progress (not started). A hidden or unknown item is 404 `item_not_found`; a missing `watched` is 400 `invalid_json` |
-| `POST /play` `{itemId, startSeconds, audioIndex?, subtitleIndex?, bandwidthKbps?, trailer?}` (`trailer: true`: the title's trailer file, with its default audio and no subtitles; `404 trailer_unavailable` without one; `/failed` on its session answers `409 no_heavier_step` and is not remembered) | session | `{sessionId, playlistUrl, startSeconds, actualStartSeconds, durationS, decision, subtitles}` ([Playback](#playback)) |
+| `POST /play` `{itemId, startSeconds, audioIndex?, subtitleIndex?, bandwidthKbps?, trailer?}` (`trailer: true`: the title's trailer file, with its default audio and no subtitles; `404 trailer_unavailable` without one or with `trailers` off; `/failed` on its session answers `409 no_heavier_step` and is not remembered) | session | `{sessionId, playlistUrl, startSeconds, actualStartSeconds, durationS, decision, subtitles}` ([Playback](#playback)) |
 | `POST /play/{session}/failed` `{stage?: "video"\|"audio"}` | session | `204`, or `409 no_heavier_step` |
 | `POST /play/{session}/keepalive` | session | `204`, or `404` once the session has stopped |
 | `DELETE /play/{session}` | session | stops the session |
@@ -196,7 +196,7 @@ matched before this feature get theirs once, in the background after the upgrade
     `profile` (the profile's `audioLanguage` and subtitle setting). `audioIndex` is `-1` only for
     a file without audio; a language the file lacks falls back to its default audio track.
   - `trailer` `{source}` for a movie or series with a trailer: `local` (a trailer file next to it
-    or in a `trailers` folder) or `youtube` (TMDB's YouTube trailer, with `youtubeTrailers` on;
+    or in a `trailers` folder) or `youtube` (TMDB's YouTube trailer;
     until it was looked up this is a promise, so `GET /items/{id}/trailer` can still answer
     `404 trailer_unavailable`). Absent otherwise.
 - Opening a movie or episode whose played file TheIntroDB was not asked about yet queues it for
@@ -711,7 +711,7 @@ Fields marked **ro** can only be read; leave a field out of `PUT` to keep its va
 | `metadataLanguage` | `xx-YY`, e.g. `nl-NL` (default `en-US`). Changing it fetches all titles again in the background |
 | `updateCheck` | `false` = never contact the update server (default `true`) |
 | `adminConfirmPassword` | `true` = changes in the admin screen need a confirmed password (see above; default `false`) |
-| `youtubeTrailers` | `false` = titles without a trailer file play no YouTube trailer (default `true`) |
+| `trailers` | `false` = titles play no trailers at all: no trailer file and no YouTube trailer; `GET /items/{id}` leaves `trailer` out (default `true`) |
 | `announceLan` | `false` = do not announce on the local network (Bonjour, for the iPhone app; default `true`) |
 | `subtitleLanguages` | up to 6 ISO 639-1 codes like `["nl", "en"]`, lower-cased and without duplicates. Default: the language of `metadataLanguage` (`nl-NL` gives `nl`); `[]` = none |
 | `subtitleAudioSync` | `false` = never check subtitles against the audio (default `true`); only videos without an embedded text subtitle are checked that way, which reads the audio once per video |

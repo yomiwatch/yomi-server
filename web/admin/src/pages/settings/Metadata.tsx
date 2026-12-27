@@ -1,6 +1,6 @@
 // Settings → Metadata: where the TMDB key for covers and descriptions comes
 // from (read-only; the key itself is set up under Providers), and whether
-// titles without a trailer file play TMDB's YouTube trailer (PUT /settings).
+// titles play trailers at all (PUT /settings {trailers}).
 import { createSignal, createUniqueId, onMount, Show } from "solid-js";
 import { A } from "@solidjs/router";
 import { api, ApiError, toApiError } from "../../api/client";
@@ -14,24 +14,23 @@ import SettingsPage, { createPageFocus, createSaveErrors } from "./SettingsPage"
 
 /** The PUT /settings body of this page: only the fields that changed. */
 interface MetadataChanges {
-  youtubeTrailers?: boolean;
+  trailers?: boolean;
 }
 
 export default function Metadata() {
   const [tmdb, setTmdb] = createSignal<Provider>();
   const [providersError, setProvidersError] = createSignal<ApiError>();
-  const [youtube, setYoutube] = createSignal(true);
-  const youtubeId = createUniqueId();
-  const youtubeHintId = createUniqueId();
+  const [trailers, setTrailers] = createSignal(true);
+  const trailersId = createUniqueId();
   const focus = createPageFocus();
 
   const form = createSettingsForm<MetadataChanges>({
     fill(s) {
-      setYoutube(s.youtubeTrailers !== false);
+      setTrailers(s.trailers !== false);
     },
     changes(s) {
       const c: MetadataChanges = {};
-      if (youtube() !== (s.youtubeTrailers !== false)) c.youtubeTrailers = youtube();
+      if (trailers() !== (s.trailers !== false)) c.trailers = trailers();
       return c;
     },
     focusAfterDiscard: focus.afterDiscard,
@@ -78,12 +77,9 @@ export default function Metadata() {
           <section class="card" aria-labelledby="settings-trailers">
             <h2 id="settings-trailers">{t("settings.trailers")}</h2>
             <div class="settings-row">
-              <Switch id={youtubeId} labelledBy={`${youtubeId}-text`} describedBy={youtubeHintId} checked={youtube()} onChange={setYoutube} />
-              <span id={`${youtubeId}-text`}>{t("settings.youtubeTrailers")}</span>
+              <Switch id={trailersId} labelledBy={`${trailersId}-text`} checked={trailers()} onChange={setTrailers} />
+              <span id={`${trailersId}-text`}>{t("settings.playTrailers")}</span>
             </div>
-            <p class="settings-note" id={youtubeHintId}>
-              {t("settings.youtubeTrailersHint")}
-            </p>
           </section>
         </>
       )}

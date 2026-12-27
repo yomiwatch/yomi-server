@@ -125,17 +125,25 @@ func TestTrailerSources(t *testing.T) {
 	}
 }
 
-func TestYouTubeTrailersOff(t *testing.T) {
+// Trailers off: no trailer at all, neither from YouTube nor a file.
+func TestTrailersOff(t *testing.T) {
 	f := &fakeTrailers{keys: map[int64]string{11: "trailerKey1"}}
 	e := newTrailerEnv(t, f)
 	_, tok, _ := e.tvSession()
 	yt, _ := e.movie("YouTube", probeH264, "")
 	e.setTMDB(yt, 11)
-	wantStatus(t, e.adminDo("PUT", "/settings", map[string]any{"youtubeTrailers": false}), 200)
-	if got := detailTrailerSource(t, e, tok, yt); got != "" {
-		t.Errorf("detail trailer %q with YouTube trailers off", got)
+	local, _ := e.movie("Local", probeH264, "")
+	e.trailerFile(local, probeH264)
+	wantStatus(t, e.adminDo("PUT", "/settings", map[string]any{"trailers": false}), 200)
+	for _, item := range []int64{yt, local} {
+		if got := detailTrailerSource(t, e, tok, item); got != "" {
+			t.Errorf("item %d: detail trailer %q with trailers off", item, got)
+		}
+		w := e.do(e.h, "GET", "/api/v1/items/"+itoa(item)+"/trailer", nil, withBearer(tok))
+		wantError(t, w, apierr.CodeTrailerUnavailable)
 	}
-	w := e.do(e.h, "GET", "/api/v1/items/"+itoa(yt)+"/trailer", nil, withBearer(tok))
+	w := e.do(e.h, "POST", "/api/v1/play", map[string]any{"itemId": local, "trailer": true}, withBearer(tok))
+	wantStatus(t, w, 404)
 	wantError(t, w, apierr.CodeTrailerUnavailable)
 	if f.lookups != 0 || f.streams != 0 {
 		t.Errorf("asked TMDB %d and YouTube %d times while off", f.lookups, f.streams)

@@ -817,9 +817,10 @@ type settingsJSON struct {
 	// AnnounceLAN: the server announces itself on the local network
 	// (Bonjour) so the phone app can find it (default on).
 	AnnounceLAN bool `json:"announceLan"`
-	// YouTubeTrailers: titles without a trailer file play TMDB's YouTube
-	// trailer, relayed through the server (default on).
-	YouTubeTrailers bool `json:"youtubeTrailers"`
+	// Trailers: titles play their trailer, a trailer file or TMDB's
+	// YouTube trailer relayed through the server (default on); off: no
+	// trailers at all.
+	Trailers bool `json:"trailers"`
 
 	// The subtitle languages are ISO 639-1 codes, the times HH:MM (server
 	// local time) at which the worker searches. The providers have their
@@ -860,9 +861,9 @@ const (
 	// settingAnnounceLAN is "off" when the Bonjour announcement is
 	// disabled; unset or anything else: on.
 	settingAnnounceLAN = "announce_lan"
-	// settingYouTubeTrailers is "off" when titles play no YouTube trailer;
-	// unset or anything else: on.
-	settingYouTubeTrailers = "youtube_trailers"
+	// settingTrailers is "off" when titles play no trailers at all; unset
+	// or anything else: on.
+	settingTrailers = "trailers"
 	// settingAdminConfirm is "on" when admin changes need a confirmed
 	// password; unset or anything else: off.
 	settingAdminConfirm  = "admin_confirm"
@@ -891,10 +892,9 @@ func (a *API) effectiveMaxTranscodes(ctx context.Context) (int, string) {
 	return defaultMaxTranscodes, "default"
 }
 
-// youTubeTrailers reports whether titles without a trailer file play
-// TMDB's YouTube trailer (default true).
-func (a *API) youTubeTrailers(ctx context.Context) bool {
-	return a.setting(ctx, settingYouTubeTrailers) != "off"
+// trailersOn reports whether titles play trailers (default true).
+func (a *API) trailersOn(ctx context.Context) bool {
+	return a.setting(ctx, settingTrailers) != "off"
 }
 
 // transcodeVideo reports whether video may be transcoded (default true).
@@ -933,7 +933,7 @@ func (a *API) currentSettings(r *http.Request) settingsJSON {
 	s.MetadataLanguage = a.metadataLanguage(ctx)
 	s.UpdateCheck = a.setting(ctx, settingUpdateCheck) != "off"
 	s.AnnounceLAN = a.AnnounceOnLAN(ctx)
-	s.YouTubeTrailers = a.youTubeTrailers(ctx)
+	s.Trailers = a.trailersOn(ctx)
 	s.SubtitleLanguages = a.SubtitleLanguages(ctx)
 	s.SubtitleTimes = a.SubtitleTimes(ctx)
 	s.SubtitleAudioSync = subsettings.AudioSync(a.subGetter(ctx))
@@ -986,7 +986,7 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 		MetadataLanguage *string `json:"metadataLanguage"`
 		UpdateCheck      *bool   `json:"updateCheck"`
 		AnnounceLAN      *bool   `json:"announceLan"`
-		YouTubeTrailers  *bool   `json:"youtubeTrailers"`
+		Trailers         *bool   `json:"trailers"`
 
 		// Languages and times replace the list.
 		SubtitleLanguages   *[]string `json:"subtitleLanguages"`
@@ -1123,11 +1123,11 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 			set[settingAnnounceLAN] = "off"
 		}
 	}
-	if b.YouTubeTrailers != nil {
-		if *b.YouTubeTrailers {
-			clearKeys = append(clearKeys, settingYouTubeTrailers)
+	if b.Trailers != nil {
+		if *b.Trailers {
+			clearKeys = append(clearKeys, settingTrailers)
 		} else {
-			set[settingYouTubeTrailers] = "off"
+			set[settingTrailers] = "off"
 		}
 	}
 	if b.UploadMbps != nil {
