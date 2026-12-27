@@ -94,6 +94,7 @@ func (a *API) apiHandler() http.Handler {
 	mux.Handle("DELETE /api/v1/items/{id}/track-choice", ses(a.deleteTrackChoice))
 	mux.Handle("PUT /api/v1/progress/{itemId}", ses(a.putProgress))
 	mux.Handle("PUT /api/v1/watched/{itemId}", ses(a.putWatched))
+	mux.Handle("DELETE /api/v1/continue/{itemId}", ses(a.deleteContinue))
 
 	mux.Handle("POST /api/v1/play", ses(a.startPlay))
 	mux.Handle("POST /api/v1/play/{session}/failed", ses(a.playFailed))
@@ -256,6 +257,7 @@ func (a *API) serverInfo(w http.ResponseWriter, r *http.Request) {
 		"lockedProfileId": locked,
 		"apiLevel":        compat.APILevel,
 		"notice":          a.serverNotice(),
+		"features":        []string{"continueRemove"},
 	})
 }
 

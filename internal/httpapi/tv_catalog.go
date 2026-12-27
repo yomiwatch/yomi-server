@@ -299,3 +299,18 @@ func (a *API) putWatched(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
+
+// deleteContinue: DELETE /api/v1/continue/{itemId} takes a title out of the
+// profile's Continue watching row. The place is kept; playing it again
+// brings it back. Hiding twice is fine.
+func (a *API) deleteContinue(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "itemId")
+	if !ok {
+		return
+	}
+	if err := a.catalog.HideFromContinue(r.Context(), profileID(r), id); err != nil {
+		a.catalogError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
