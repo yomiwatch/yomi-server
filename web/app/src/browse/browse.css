@@ -636,6 +636,53 @@
 .banner-detail .banner-bg {
   z-index: 0;
 }
+/* The trailer (BannerTrailer.tsx): over the picture exactly like .banner-bg (the script sets the
+   same object-position), invisible until it really plays, and faded back at its end. */
+.banner-trailer {
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 60% top;
+  opacity: 0;
+  transition: opacity 0.6s ease;
+  pointer-events: none;
+}
+.banner-trailer-on {
+  opacity: 1;
+}
+/* Sound on/off while the trailer plays: round, at the right edge, level with Back. */
+.banner-sound {
+  position: absolute;
+  z-index: 5;
+  top: 84px;
+  right: max(var(--pad), env(safe-area-inset-right));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  border-radius: 50%;
+  background: rgba(11, 13, 16, 0.6);
+  color: #fff;
+  cursor: pointer;
+}
+.banner-sound:active {
+  background: rgba(255, 255, 255, 0.2);
+}
+.banner-sound:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .banner-trailer {
+    transition: none;
+  }
+}
 .detail-tracks {
   position: relative;
 }
@@ -930,7 +977,8 @@
   .banner-detail {
     min-height: 420px;
   }
-  .detail-back {
+  .detail-back,
+  .banner-sound {
     top: 72px;
   }
   .banner-body,
@@ -998,7 +1046,8 @@
   .btn-glass:hover:not(:disabled) {
     background: rgba(255, 255, 255, 0.28);
   }
-  .detail-back:hover {
+  .detail-back:hover,
+  .banner-sound:hover {
     background: rgba(11, 13, 16, 0.85);
   }
   .chip:hover:not([aria-pressed="true"]),

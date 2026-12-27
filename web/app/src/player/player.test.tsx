@@ -755,6 +755,18 @@ describe("player", () => {
       expect(localStorage.getItem("yomi.autoplay")).toBe("on");
     });
 
+    it("Play trailers automatically is a switch, on by default, stored per browser", async () => {
+      const { user } = await open();
+      const panel = await settings(user);
+      const sw = within(panel).getByRole("switch", { name: "Play trailers automatically" });
+      expect(sw.getAttribute("aria-checked")).toBe("true");
+      await user.click(sw);
+      expect(sw.getAttribute("aria-checked")).toBe("false");
+      expect(localStorage.getItem("yomi.trailerAutoplay")).toBe("off");
+      await user.click(sw);
+      expect(localStorage.getItem("yomi.trailerAutoplay")).toBe("on");
+    });
+
     it("shows the playback info", async () => {
       const { user } = await open();
       const panel = await settings(user);

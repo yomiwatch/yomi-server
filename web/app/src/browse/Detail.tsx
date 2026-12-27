@@ -24,6 +24,7 @@ import { CheckIcon } from "./PosterCard";
 import { createWatchedAction, isWatched } from "./watched";
 import { bannerPosition } from "./focus";
 import { SkeletonDetail, SkeletonEpisodes } from "../ui/Skeletons";
+import { createBannerTrailer } from "./BannerTrailer";
 
 interface Loaded {
   item: Detail;
@@ -147,6 +148,8 @@ function Title(props: { data: Loaded; /** The quiet reload after a watched chang
   const backdrop = () => imageUrl(tv, backdropPath(item()), 1920);
   const position = () => bannerPosition(item().images, backdropPath(item()));
   const logo = () => imageUrl(tv, item().images.logo, 640);
+  // The trailer over the picture (a movie or series with one); `first`, like the page's id.
+  const trailer = first.trailer ? createBannerTrailer({ tv, itemId: first.id, position }) : undefined;
 
   const meta = () => {
     const parts = [isSeries ? t("home.series") : t("home.movie")];
@@ -262,6 +265,7 @@ function Title(props: { data: Loaded; /** The quiet reload after a watched chang
           {t("detail.back")}
         </button>
         <Show when={backdrop()}>{(s) => <img class="banner-bg" src={s()} alt="" fetchpriority="high" decoding="async" style={{ "object-position": position() }} />}</Show>
+        {trailer?.view()}
         <div class="banner-shade" />
         <div class="banner-body">
           <Show when={logo()} fallback={<h1 class="banner-title">{title}</h1>}>
@@ -315,6 +319,13 @@ function Title(props: { data: Loaded; /** The quiet reload after a watched chang
                   </>
                 )}
               </Show>
+            </Show>
+            <Show when={trailer}>
+              {(tr) => (
+                <button type="button" class="btn btn-glass" onClick={() => tr().playWithSound()}>
+                  {t("detail.trailer")}
+                </button>
+              )}
             </Show>
             <Show when={isSeries ? next()?.id : first.audio?.length || first.subtitles?.length ? first.id : undefined}>
               {(id) => <TracksButton itemId={id()} detail={isSeries ? undefined : first} />}

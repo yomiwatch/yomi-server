@@ -27,6 +27,7 @@ export const apiCodes: string[] = [
   "not_playable",
   "not_favoritable",
   "image_not_found",
+  "trailer_unavailable",
   "invalid_start_position",
   "invalid_track_index",
   "age_restricted",

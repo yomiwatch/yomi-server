@@ -23,6 +23,7 @@ import { AUDIO_PANEL_ID, AudioPanel } from "./AudioPanel";
 import { Controls } from "./Controls";
 import { AUTOPLAY_COUNTDOWN_S, readPlayerSettings, savePlayerSetting, type SubtitleBackground, type SubtitleSize } from "@yomiwatch/sdk/player/settings";
 import { NextEpisode, type NextFill } from "./NextEpisode";
+import { readTrailerAutoplay, saveTrailerAutoplay } from "@yomiwatch/sdk/player/trailer";
 import { SETTINGS_PANEL_ID, SettingsPanel } from "./SettingsPanel";
 
 export const HIDE_CONTROLS_MS = 3000;
@@ -117,6 +118,7 @@ function Player(props: { itemId: number; makePlayback: NonNullable<PlayerPagePro
   const [subtitleSize, setSubtitleSize] = createSignal<SubtitleSize>(stored.subtitleSize);
   const [subtitleBackground, setSubtitleBackground] = createSignal<SubtitleBackground>(stored.subtitleBackground);
   const [autoplay, setAutoplay] = createSignal(stored.autoplay);
+  const [trailerAuto, setTrailerAuto] = createSignal(readTrailerAutoplay(storage));
   const [speed, setSpeed] = createSignal(1);
 
   let root: HTMLDivElement | undefined;
@@ -633,6 +635,7 @@ function Player(props: { itemId: number; makePlayback: NonNullable<PlayerPagePro
                 subtitleBackground={subtitleBackground()}
                 speed={speed()}
                 autoplay={autoplay()}
+                trailerAutoplay={trailerAuto()}
                 onSubtitleSize={(v) => {
                   setSubtitleSize(v);
                   savePlayerSetting(storage, "subtitleSize", v);
@@ -649,6 +652,10 @@ function Player(props: { itemId: number; makePlayback: NonNullable<PlayerPagePro
                 onAutoplay={(v) => {
                   setAutoplay(v);
                   savePlayerSetting(storage, "autoplay", v);
+                }}
+                onTrailerAutoplay={(v) => {
+                  setTrailerAuto(v);
+                  saveTrailerAutoplay(storage, v);
                 }}
               />
             </Show>

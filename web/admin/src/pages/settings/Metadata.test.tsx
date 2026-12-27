@@ -1,4 +1,4 @@
-import { screen } from "@solidjs/testing-library";
+import { fireEvent, screen, waitFor } from "@solidjs/testing-library";
 import { beforeEach, describe, expect, it } from "vitest";
 import { fakeProviders, open, srv, useFakeServer } from "./testServer";
 
@@ -40,5 +40,33 @@ describe("Metadata", () => {
     srv.providers[0].keySource = "";
     open("settings/metadata");
     expect(await screen.findByText("No key")).toBeTruthy();
+  });
+
+  it("plays YouTube trailers by default, with the hint", async () => {
+    open("settings/metadata");
+    await loaded();
+    expect(screen.getByRole("region", { name: "Trailers" })).toBeTruthy();
+    const sw = screen.getByRole("switch", { name: "YouTube trailers" });
+    expect(sw.getAttribute("aria-checked")).toBe("true");
+    expect(sw.getAttribute("aria-describedby")).toBeTruthy();
+    expect(screen.getByText("Titles without a trailer file play their trailer from TMDB. Yomi plays it in its own player, without ads.")).toBeTruthy();
+  });
+
+  it("saves YouTube trailers switched off", async () => {
+    open("settings/metadata");
+    await loaded();
+    fireEvent.click(screen.getByRole("switch", { name: "YouTube trailers" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(srv.calls).toContain("PUT /settings"));
+    expect(srv.bodies["PUT /settings"]).toEqual({ youtubeTrailers: false });
+    await screen.findByText("Settings saved.");
+    expect(screen.getByRole("switch", { name: "YouTube trailers" }).getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("shows YouTube trailers stored off as off", async () => {
+    srv.settings = { ...srv.settings, youtubeTrailers: false };
+    open("settings/metadata");
+    await loaded();
+    expect(screen.getByRole("switch", { name: "YouTube trailers" }).getAttribute("aria-checked")).toBe("false");
   });
 });

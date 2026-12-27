@@ -1,6 +1,6 @@
 // The "Settings" panel, like the TV's: Quality (read-only), Subtitle size,
-// Subtitle background, Playback speed, Autoplay (a switch), then the playback
-// info. Each row is a button that shows its value; a click (or Enter/Space)
+// Subtitle background, Playback speed, Autoplay and Play trailers automatically
+// (switches), then the playback info. Each row is a button that shows its value; a click (or Enter/Space)
 // moves to the next value, as OK does on the TV.
 import { Show, type JSX } from "solid-js";
 import type { Decision } from "@yomiwatch/sdk/api/types";
@@ -17,10 +17,13 @@ export interface SettingsPanelProps {
   subtitleBackground: SubtitleBackground;
   speed: number;
   autoplay: boolean;
+  /** "Play trailers automatically" on the title page (per browser). */
+  trailerAutoplay: boolean;
   onSubtitleSize: (s: SubtitleSize) => void;
   onSubtitleBackground: (b: SubtitleBackground) => void;
   onSpeed: (r: number) => void;
   onAutoplay: (on: boolean) => void;
+  onTrailerAutoplay: (on: boolean) => void;
 }
 
 export function SettingsPanel(props: SettingsPanelProps): JSX.Element {
@@ -49,18 +52,8 @@ export function SettingsPanel(props: SettingsPanelProps): JSX.Element {
           onStep={() => props.onSubtitleBackground(cycle(SUBTITLE_BACKGROUNDS, props.subtitleBackground))}
         />
         <Row label={t("player.speed")} value={speedLabel(props.speed)} onStep={() => props.onSpeed(cycle(SPEEDS, props.speed))} />
-        <button
-          type="button"
-          role="switch"
-          class="pl-setting"
-          aria-checked={props.autoplay}
-          onClick={() => props.onAutoplay(!props.autoplay)}
-        >
-          <span class="pl-setting-label">{t("player.autoplay")}</span>
-          <span class="pl-switch" classList={{ "pl-switch-on": props.autoplay }} aria-hidden="true">
-            <span class="pl-switch-knob" />
-          </span>
-        </button>
+        <Toggle label={t("player.autoplay")} on={props.autoplay} onChange={props.onAutoplay} />
+        <Toggle label={t("player.trailerAutoplay")} on={props.trailerAutoplay} onChange={props.onTrailerAutoplay} />
       </div>
       <Show when={info()}>
         {(i) => (
@@ -80,6 +73,18 @@ export function SettingsPanel(props: SettingsPanelProps): JSX.Element {
         )}
       </Show>
     </section>
+  );
+}
+
+/** A setting that is on or off. */
+function Toggle(props: { label: string; on: boolean; onChange: (on: boolean) => void }): JSX.Element {
+  return (
+    <button type="button" role="switch" class="pl-setting" aria-checked={props.on} onClick={() => props.onChange(!props.on)}>
+      <span class="pl-setting-label">{props.label}</span>
+      <span class="pl-switch" classList={{ "pl-switch-on": props.on }} aria-hidden="true">
+        <span class="pl-switch-knob" />
+      </span>
+    </button>
   );
 }
 
