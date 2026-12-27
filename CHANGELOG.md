@@ -11,6 +11,7 @@ under [Unreleased]; a release moves them under its version (`docs/releasing.md`)
 
 ### Changes & Improvements
 
+- **The iPhone app plays over the home network at home.** With internet access on, the iPhone app now uses the server's home network name when it answers, as the TV already did, so at home video no longer goes through the router's internet address, and the app also works at home with a router without NAT loopback. Away from home it connects as before, without waiting. Needs the updated iPhone app.
 - **The log says why internet access is not active yet.** When Yomi Connect cannot reach the server from the internet, the log now says so once, with the reason (for example nothing answered on the port) and what to check, such as the port forwarding rule on your router.
 
 ## [0.16.0] - 2026-12-17

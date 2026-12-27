@@ -57,17 +57,19 @@ func (a *API) apiCORS(next http.Handler) http.Handler {
 // bearer-token TV API answers on any name, so a TV paired with a manually
 // entered address works without that name being known.
 //
-// The Connect LAN name (lan.<id>.yomi.direct) is for the TVs only: every
+// The Connect LAN name (lan.<id>.yomi.direct) is for the apps only: every
 // browser path (browserPath: the admin screen, the web app and the web
 // API) answers 403 wrong_address there, so no cookie and no browser
-// origin is ever that of the LAN name.
+// origin is ever that of the LAN name. The one exception is the web API
+// called by an app (appWebRequest: a bearer token, no cookie, not the
+// password login), so the iPhone app plays over the home network too.
 func (a *API) hostCheck(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if browserRequest(r) && !a.knownHost(r.Host) {
 			writeError(w, http.StatusForbidden, apierr.CodeHostNotAllowed, "unknown address for this server; use the server's own address")
 			return
 		}
-		if a.lanName(r.Host) && browserPath(r.URL.Path) {
+		if a.lanName(r.Host) && browserPath(r.URL.Path) && !appWebRequest(r) {
 			writeError(w, http.StatusForbidden, apierr.CodeWrongAddress, "this address is for the TVs only; open Yomi on the server's web address")
 			return
 		}
@@ -191,6 +193,20 @@ func (a *API) lanName(hostport string) bool {
 	}
 	lan := a.cfg.Connect.LANHostname()
 	return lan != "" && hostName(lan) == hostName(hostport)
+}
+
+// appWebRequest reports whether r is a call of the web API by an app (the
+// iPhone app): signed in with a bearer token, without a user cookie, and
+// not the password login, which a browser could use to get a cookie.
+func appWebRequest(r *http.Request) bool {
+	if !under(r.URL.Path, "/api/v1/web") || hasSessionCookie(r) {
+		return false
+	}
+	if r.Method == http.MethodPost && path.Clean(r.URL.Path) == "/api/v1/web/login" {
+		return false
+	}
+	scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
+	return ok && strings.EqualFold(scheme, "Bearer") && token != ""
 }
 
 // adminPath reports whether p is the admin screen or its API.

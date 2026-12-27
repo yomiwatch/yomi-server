@@ -3,6 +3,8 @@ package httpapi
 import (
 	"crypto/tls"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/yomiwatch/yomi-server/internal/apierr"
@@ -268,5 +270,29 @@ func TestGateErrorsOnAPICarryCORS(t *testing.T) {
 	wantStatus(t, w, http.StatusNoContent)
 	if w.Header().Get("Access-Control-Allow-Private-Network") != "true" {
 		t.Errorf("preflight lost PNA header: %v", w.Header())
+	}
+}
+
+// The iPhone app calls the web API on the LAN name with its bearer token,
+// so it plays over the home network; a browser still cannot: no cookie,
+// no password login, no call without a token.
+func TestAppWebAPIOnLANName(t *testing.T) {
+	e := newGuardEnv(t)
+	e.newUser("sanne", e.household("Home"), 0, false)
+	tok := e.appToken("sanne", userPassword)
+	lan := withHost(guardLAN)
+	wantStatus(t, e.do(e.h, "GET", "/api/v1/web/me", nil, withBearer(tok), lan, withTLS), http.StatusOK)
+
+	for name, w := range map[string]*httptest.ResponseRecorder{
+		"no token": e.do(e.h, "GET", "/api/v1/web/me", nil, lan, withTLS),
+		"login": e.do(e.h, "POST", "/api/v1/web/login", map[string]any{"username": "sanne", "password": userPassword, "client": "ios"},
+			withBearer(tok), lan, withTLS),
+		"with a cookie": e.do(e.h, "GET", "/api/v1/web/me", nil, withBearer(tok), lan, withTLS,
+			withCookie(&http.Cookie{Name: auth.SecureUserCookie, Value: "x"})),
+		"web app page": e.do(e.h, "GET", "/web/", nil, withBearer(tok), lan, withTLS),
+	} {
+		if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), apierr.CodeWrongAddress) {
+			t.Errorf("%s: %d %s, want 403 wrong_address", name, w.Code, w.Body)
+		}
 	}
 }
