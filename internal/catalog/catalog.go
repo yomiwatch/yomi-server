@@ -639,6 +639,7 @@ func (c *Catalog) continueWatching(ctx context.Context, profileID int64, skip ma
 	var entries []entry
 	movies, err := c.query(ctx, profileID,
 		`WHERE i.kind = 'movie' AND p.position_s > 0 AND p.position_s < p.duration_s AND `+playableCond+`
+		 AND NOT EXISTS (SELECT 1 FROM continue_hidden h WHERE h.profile_id = @pid AND h.item_id = i.id AND h.hidden_at >= p.updated_at)
 		 ORDER BY p.updated_at DESC, i.id DESC LIMIT ?`, rowLimit)
 	if err != nil {
 		return nil, err
@@ -646,13 +647,15 @@ func (c *Catalog) continueWatching(ctx context.Context, profileID int64, skip ma
 	for _, f := range movies {
 		entries = append(entries, entry{f.Progress.updatedAt, f})
 	}
-	// The age filter comes before the LIMIT, so hidden series cannot crowd
-	// allowed ones out.
+	// The age filter and the hidden series come before the LIMIT, so they
+	// cannot crowd allowed ones out.
 	rows, err := c.rd.QueryContext(ctx, `SELECT s.parent_id, MAX(p.updated_at) FROM progress p
 		JOIN items e ON e.id = p.item_id AND e.kind = 'episode'
 		JOIN items s ON s.id = e.parent_id
 		WHERE p.profile_id = @pid AND s.parent_id IS NOT NULL AND `+ageOK("e")+`
-		GROUP BY s.parent_id ORDER BY 2 DESC LIMIT @lim`, sql.Named("pid", profileID), sql.Named("lim", rowLimit+len(skip)))
+		GROUP BY s.parent_id
+		HAVING MAX(p.updated_at) > COALESCE((SELECT h.hidden_at FROM continue_hidden h WHERE h.profile_id = @pid AND h.item_id = s.parent_id), -1)
+		ORDER BY 2 DESC LIMIT @lim`, sql.Named("pid", profileID), sql.Named("lim", rowLimit+len(skip)))
 	if err != nil {
 		return nil, fmt.Errorf("series with progress: %w", err)
 	}
@@ -886,6 +889,41 @@ func (c *Catalog) SetWatched(ctx context.Context, profileID, itemID int64, watch
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("mark watched: %w", err)
+	}
+	return nil
+}
+
+// HideFromContinue removes a movie or series from the profile's continue
+// watching row until it is played again (progress newer than the removal
+// brings it back). An episode or season hides its series. The progress
+// itself stays. An unknown or hidden item is ErrNotFound, and so is a kind
+// that has no place in the row (a collection). Idempotent.
+func (c *Catalog) HideFromContinue(ctx context.Context, profileID, itemID int64) error {
+	kind, err := c.allowedKind(ctx, profileID, itemID)
+	if err != nil {
+		return err
+	}
+	target := itemID
+	switch kind {
+	case "movie", "series":
+	case "season":
+		err = c.rd.QueryRowContext(ctx, `SELECT parent_id FROM items WHERE id = ?`, itemID).Scan(&target)
+	case "episode":
+		err = c.rd.QueryRowContext(ctx, `SELECT s.parent_id FROM items e JOIN items s ON s.id = e.parent_id
+			WHERE e.id = ?`, itemID).Scan(&target)
+	default:
+		return ErrNotFound
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("look up series: %w", err)
+	}
+	if _, err := c.db.ExecContext(ctx, `INSERT INTO continue_hidden(profile_id, item_id, hidden_at) VALUES(?, ?, ?)
+		ON CONFLICT(profile_id, item_id) DO UPDATE SET hidden_at = excluded.hidden_at`,
+		profileID, target, c.now().Unix()); err != nil {
+		return fmt.Errorf("hide from continue watching: %w", err)
 	}
 	return nil
 }

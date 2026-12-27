@@ -191,6 +191,11 @@ func mergeInto(ctx context.Context, tx *sql.Tx, keep int64, others []int64) (Mer
 			`UPDATE favorites SET added_at = MIN(favorites.added_at, o.added_at)
 				FROM (SELECT * FROM favorites WHERE item_id = ?2) AS o
 				WHERE favorites.item_id = ?1 AND favorites.profile_id = o.profile_id`,
+			`INSERT OR IGNORE INTO continue_hidden(profile_id, item_id, hidden_at)
+				SELECT profile_id, ?1, hidden_at FROM continue_hidden WHERE item_id = ?2`,
+			`UPDATE continue_hidden SET hidden_at = MAX(continue_hidden.hidden_at, o.hidden_at)
+				FROM (SELECT * FROM continue_hidden WHERE item_id = ?2) AS o
+				WHERE continue_hidden.item_id = ?1 AND continue_hidden.profile_id = o.profile_id`,
 			// track choices: the other's moves over unless the survivor
 			// has a choice for that profile that is at least as new.
 			`INSERT OR REPLACE INTO track_choices(profile_id, title_id, audio_language, subtitle_language, updated_at)

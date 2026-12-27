@@ -268,3 +268,25 @@ func TestMergeKeepsTrackChoices(t *testing.T) {
 		t.Fatalf("rows = %d", n)
 	}
 }
+
+func TestMergeKeepsContinueHidden(t *testing.T) {
+	d := testDB(t)
+	a := movie(t, d, 1, 10, "ok", 200, "/a/Big Buck Bunny (2008)/Big Buck Bunny (2008) 1080p.mkv")
+	b := movie(t, d, 1, 10, "ok", 100, "/a/Big Buck Bunny 2008 2160p/bbb.mkv")
+	for _, q := range []struct {
+		profile, item, at int64
+	}{{1, b, 50}, {2, a, 30}, {2, b, 40}} {
+		if _, err := d.Exec(`INSERT INTO continue_hidden(profile_id, item_id, hidden_at) VALUES(?, ?, ?)`, q.profile, q.item, q.at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := MergeMovieVersions(context.Background(), d, 0); err != nil {
+		t.Fatal(err)
+	}
+	for profile, want := range map[int64]int{1: 50, 2: 40} {
+		var at int
+		if err := d.QueryRow(`SELECT hidden_at FROM continue_hidden WHERE profile_id = ? AND item_id = ?`, profile, a).Scan(&at); err != nil || at != want {
+			t.Fatalf("profile %d: hidden_at = %d, %v; want %d", profile, at, err, want)
+		}
+	}
+}
