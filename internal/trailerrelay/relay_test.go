@@ -454,3 +454,26 @@ func mustURL(s string) *url.URL {
 	}
 	return u
 }
+
+// With H.264 variants the master keeps only those: not every TV and iPhone
+// plays VP9 or AV1. Without any, the others stay.
+func TestMasterOnlyH264(t *testing.T) {
+	const m = `#EXTM3U
+#EXT-X-STREAM-INF:BANDWIDTH=1000000,CODECS="avc1.4d401f,mp4a.40.2",RESOLUTION=1280x720
+avc/720.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=900000,CODECS="vp09.00.31.08,mp4a.40.2",RESOLUTION=1280x720
+vp9/720.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=800000,CODECS="av01.0.05M.08,mp4a.40.2",RESOLUTION=1280x720
+av1/720.m3u8
+`
+	const noAVC = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=900000,CODECS=\"vp09.00.31.08\",RESOLUTION=1280x720\nvp9/720.m3u8\n"
+	up := newUpstream(t, map[string]string{"/m/master.m3u8": m, "/n/master.m3u8": noAVC})
+	r, _ := newRelay(up)
+	body := get(r, r.Start(up.URL+"/m/master.m3u8")).Body.String()
+	if !strings.Contains(body, "avc1") || strings.Contains(body, "vp09") || strings.Contains(body, "av01") {
+		t.Errorf("master:\n%s", body)
+	}
+	if body := get(r, r.Start(up.URL+"/n/master.m3u8")).Body.String(); !strings.Contains(body, "vp09") {
+		t.Errorf("without H.264 the VP9 variant must stay:\n%s", body)
+	}
+}

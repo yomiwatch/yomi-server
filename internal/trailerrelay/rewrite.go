@@ -17,6 +17,7 @@ func rewrite(text string, base *url.URL, reg register) ([]byte, error) {
 	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
 	master := isMaster(lines)
 	keepTall := master && !anyVariantFits(lines)
+	onlyH264 := master && anyH264(lines)
 
 	var out strings.Builder
 	out.Grow(len(text) + len(text)/4)
@@ -28,7 +29,7 @@ func rewrite(text string, base *url.URL, reg register) ([]byte, error) {
 			out.WriteString(line)
 		case strings.HasPrefix(trim, "#"):
 			tag, attrs, hasAttrs := splitTag(trim)
-			if master && (dropTag(tag, attrs, keepTall) ||
+			if master && (dropTag(tag, attrs, keepTall, onlyH264) ||
 				tag == "#EXT-X-STREAM-INF" && strings.Contains(nextURI(lines[i+1:]), "hls_timedtext")) {
 				skipURI = tag == "#EXT-X-STREAM-INF"
 				continue
@@ -113,9 +114,27 @@ func anyVariantFits(lines []string) bool {
 	return false
 }
 
-// dropTag says whether a master playlist tag goes: subtitles, timed text and
-// variants above 1080p.
-func dropTag(tag, attrs string, keepTall bool) bool {
+// anyH264 reports whether an H.264 variant is listed; then the others (VP9,
+// AV1) go: not every TV and iPhone plays them.
+func anyH264(lines []string) bool {
+	for _, l := range lines {
+		tag, attrs, ok := splitTag(strings.TrimSpace(l))
+		if ok && tag == "#EXT-X-STREAM-INF" && h264(parseAttrs(attrs)) {
+			return true
+		}
+	}
+	return false
+}
+
+// h264 reports a variant whose CODECS name H.264 video (avc1/avc3).
+func h264(list attrList) bool {
+	c := strings.ToLower(list.get("CODECS"))
+	return strings.Contains(c, "avc1") || strings.Contains(c, "avc3")
+}
+
+// dropTag says whether a master playlist tag goes: subtitles, timed text,
+// variants above 1080p and, when there are H.264 variants, the others.
+func dropTag(tag, attrs string, keepTall, onlyH264 bool) bool {
 	switch tag {
 	case "#EXT-X-MEDIA":
 		list := parseAttrs(attrs)
@@ -123,7 +142,8 @@ func dropTag(tag, attrs string, keepTall bool) bool {
 		return t == "SUBTITLES" || strings.Contains(list.get("URI"), "hls_timedtext")
 	case "#EXT-X-STREAM-INF", "#EXT-X-I-FRAME-STREAM-INF":
 		list := parseAttrs(attrs)
-		return strings.Contains(list.get("URI"), "hls_timedtext") || (!keepTall && tooTall(list))
+		return strings.Contains(list.get("URI"), "hls_timedtext") || (!keepTall && tooTall(list)) ||
+			(onlyH264 && list.get("CODECS") != "" && !h264(list))
 	}
 	return false
 }

@@ -365,3 +365,11 @@ func serveError(port int, err error) error {
 	}
 	return fmt.Errorf("server on :%d: %w", port, err)
 }
+
+// relayTransport fetches a YouTube trailer's playlists and segments: a
+// stalled answer ends, a long segment download does not (no total timeout).
+func relayTransport() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.ResponseHeaderTimeout = 20 * time.Second
+	return t
+}

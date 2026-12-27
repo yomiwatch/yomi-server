@@ -40,6 +40,7 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/subs"
 	"github.com/yomiwatch/yomi-server/internal/tmdb"
 	"github.com/yomiwatch/yomi-server/internal/trackpref"
+	"github.com/yomiwatch/yomi-server/internal/trailerrelay"
 	"github.com/yomiwatch/yomi-server/internal/updates"
 	"github.com/yomiwatch/yomi-server/internal/users"
 )
@@ -168,6 +169,18 @@ type Searcher interface {
 	ImageURL(size, path string) string
 }
 
+// Trailers are what YouTube trailers need: the trailer's key from TMDB,
+// YouTube's stream for it and the relay that passes it on.
+type Trailers struct {
+	// Key returns the YouTube key of a movie's ("movie") or series'
+	// ("series") best trailer, "" for none (tmdb.Client.TrailerKey).
+	Key func(ctx context.Context, kind string, tmdbID int64) (string, error)
+	// HLS returns YouTube's HLS master playlist URL (youtube.Reader).
+	HLS func(ctx context.Context, key string) (string, error)
+	// Relay passes the stream on under /api/v1/trailers/relay/.
+	Relay *trailerrelay.Relay
+}
+
 // ImageStore serves stored images (images.Store).
 type ImageStore interface {
 	Path(key string) (string, bool)
@@ -206,7 +219,10 @@ type Config struct {
 	Scanner            Scanner
 	Matcher            Matcher
 	Search             Searcher // nil: title search answers tmdb_no_key
-	Images             ImageStore
+	// Trailers plays TMDB's YouTube trailers through the server; nil: only
+	// trailer files.
+	Trailers *Trailers
+	Images   ImageStore
 	// StartProbe finds where a remuxed stream really starts (for
 	// actualStartSeconds). nil: POST /play reports the requested start.
 	StartProbe StartProbe

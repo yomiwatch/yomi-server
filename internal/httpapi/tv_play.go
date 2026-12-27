@@ -52,6 +52,9 @@ type playRecord struct {
 	// also without an upload setting, so setting one counts it at once.
 	remote bool
 	kbps   int
+	// trailer: the title's trailer file (fileID is a trailers row): no
+	// subtitles, and a failure says nothing about the device.
+	trailer bool
 }
 
 // notReadyError: the session started but ffmpeg exited with an error
@@ -160,6 +163,7 @@ func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 		AudioIndex    json.RawMessage `json:"audioIndex"`    // absent: the server resolves; null: the file's default
 		SubtitleIndex json.RawMessage `json:"subtitleIndex"` // absent: the server resolves; null or -1: none
 		BandwidthKbps *int            `json:"bandwidthKbps"` // the viewer's measured speed; only used outside the home
+		Trailer       bool            `json:"trailer"`       // the title's trailer file instead of the title
 	}
 	if !decode(w, r, &body) {
 		return
@@ -168,7 +172,17 @@ func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, apierr.CodeInvalidStartPosition, "invalid start position")
 		return
 	}
-	file, err := a.catalog.PlayableFile(ctx, body.ItemID)
+	var file catalog.File
+	var err error
+	if body.Trailer {
+		file, err = a.catalog.TrailerFile(ctx, body.ItemID)
+		if errors.Is(err, catalog.ErrNotFound) {
+			writeError(w, http.StatusNotFound, apierr.CodeTrailerUnavailable, "this title has no trailer file")
+			return
+		}
+	} else {
+		file, err = a.catalog.PlayableFile(ctx, body.ItemID)
+	}
 	if errors.Is(err, catalog.ErrNotFound) {
 		writeError(w, http.StatusNotFound, apierr.CodeItemNotFound, "item not found or has no playable file")
 		return
@@ -190,10 +204,12 @@ func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 	}
 
 	req := play.Request{AudioIndex: -1, SubtitleIndex: -1}
-	external, err := a.externalTracks(ctx, file)
-	if err != nil {
-		a.internal(w, err)
-		return
+	var external []catalog.ExternalTrack
+	if !body.Trailer { // a trailer plays its own default audio, without subtitles
+		if external, err = a.externalTracks(ctx, file); err != nil {
+			a.internal(w, err)
+			return
+		}
 	}
 	for _, x := range external {
 		req.ExternalSubtitles = append(req.ExternalSubtitles, x.Track.Index)
@@ -209,7 +225,7 @@ func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Left out: what the title detail shows as "tracks" for this profile.
-	if body.AudioIndex == nil || body.SubtitleIndex == nil {
+	if !body.Trailer && (body.AudioIndex == nil || body.SubtitleIndex == nil) {
 		audio, embedded := catalog.Tracks(file.Info)
 		for _, x := range external {
 			embedded = append(embedded, x.Track)
@@ -316,7 +332,9 @@ func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 				}
 				if err == nil {
 					d = d2
-					if rerr := a.recordFailure(ctx, dev.ID, sig, true); rerr != nil {
+					if body.Trailer {
+						// A trailer says nothing about the device: not remembered.
+					} else if rerr := a.recordFailure(ctx, dev.ID, sig, true); rerr != nil {
 						a.log.Warn("storing playback failure failed", "err", rerr)
 					}
 				} else if errors.As(err, &nr) {
@@ -354,7 +372,7 @@ func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rec := &playRecord{sessionID: s.SessionID(), key: key, deviceID: dev.ID, profileID: prof.ID, itemID: body.ItemID,
-		fileID: file.ID, decision: d, info: file.Info, started: a.now(), remote: remote}
+		fileID: file.ID, decision: d, info: file.Info, started: a.now(), remote: remote, trailer: body.Trailer}
 	if remote {
 		rec.kbps = play.EstimatedKbps(d, file.Info)
 	}
@@ -381,7 +399,7 @@ func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if d.Subtitle == "vtt" {
+	if d.Subtitle == "vtt" && !body.Trailer {
 		src, idx, _ := subtitleSource(file, external, d.SubtitleIndex)
 		a.startSubtitle(file.ID, d.SubtitleIndex, src, idx, rec.sessionID)
 	}
@@ -389,7 +407,7 @@ func (a *API) startPlay(w http.ResponseWriter, r *http.Request) {
 	base := "/api/v1/stream/" + rec.key + "/" + rec.sessionID + "/"
 	subs := []subtitleJSON{}
 	for _, st := range file.Info.Subtitles {
-		if !isTextTrack(st) {
+		if !isTextTrack(st) || body.Trailer {
 			continue
 		}
 		subs = append(subs, subtitleJSON{Index: st.Index, Language: st.Language, Title: st.Title,
@@ -638,6 +656,11 @@ func (a *API) recordFailure(ctx context.Context, deviceID int64, sig string, ser
 func (a *API) playFailed(w http.ResponseWriter, r *http.Request) {
 	rec := a.ownRecord(w, r)
 	if rec == nil {
+		return
+	}
+	if rec.trailer {
+		// A trailer's failure says nothing about the device's playback.
+		writeError(w, http.StatusConflict, apierr.CodeNoHeavierStep, "no heavier playback step available")
 		return
 	}
 	var body struct {

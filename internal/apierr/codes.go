@@ -68,6 +68,8 @@ const (
 	CodeNotFavoritable = "not_favoritable"
 	// CodeImageNotFound (404): unknown image key.
 	CodeImageNotFound = "image_not_found"
+	// CodeTrailerUnavailable (404): the movie or series has no trailer that can be played (no trailer file, and no YouTube trailer or YouTube does not give it).
+	CodeTrailerUnavailable = "trailer_unavailable"
 
 	// --- TV API: playback ---
 

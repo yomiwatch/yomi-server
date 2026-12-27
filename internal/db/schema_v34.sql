@@ -1,6 +1,5 @@
 -- Version 34: trailers, the trailer files the scanner found next to a movie
 -- or in a trailers folder, per movie or series; and items.trailer_key.
--- trailers: trailer files found by the scanner, per movie or series.
 CREATE TABLE trailers (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     item_id    INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,

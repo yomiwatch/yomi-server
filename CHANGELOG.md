@@ -7,12 +7,17 @@ under [Unreleased]; a release moves them under its version (`docs/releasing.md`)
 
 ### New Features
 
+- **Trailers on the title page.** A movie or series page now plays its trailer by itself after a moment, muted, in place of the big picture, with a button for the sound and a Trailer button to watch it with sound. A trailer file next to the movie (`Movie (2021)-trailer.mkv`, `trailer.mkv` or a `trailers` folder) comes first; otherwise Yomi plays the trailer from TMDB, which it gets from YouTube and plays in its own player, so without ads. Turn the YouTube trailers off under Admin → Settings → Metadata, and playing by itself per device in the app's settings; it never starts by itself when the device asks for less motion.
 - **Faces stay in view on narrow screens.** Yomi now finds the faces in each backdrop in the background, and the web app and the iPhone app crop the big picture at the top of Home, a title's page and a collection around them, so on a phone or a narrow window the people are no longer cut off. A backdrop without a face is cropped as before; the TV shows the whole picture anyway. The iPhone app needs an update for this.
 
 ### Changes & Improvements
 
 - **The iPhone app plays over the home network at home.** With internet access on, the iPhone app now uses the server's home network name when it answers, as the TV already did, so at home video no longer goes through the router's internet address, and the app also works at home with a router without NAT loopback. Away from home it connects as before, without waiting. Needs the updated iPhone app.
 - **The log says why internet access is not active yet.** When Yomi Connect cannot reach the server from the internet, the log now says so once, with the reason (for example nothing answered on the port) and what to check, such as the port forwarding rule on your router.
+
+### Bug Fixes
+
+- **Fixed: trailer files showed up as movies.** A trailer file next to a movie (`Movie (2021)-trailer.mkv`) or in a `trailers` folder was added as a movie of its own or as a version of the movie; the next scan now keeps it as that title's trailer.
 
 ## [0.16.0] - 2026-12-17
 

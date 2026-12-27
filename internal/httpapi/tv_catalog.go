@@ -106,11 +106,17 @@ func (a *API) itemDetail(w http.ResponseWriter, r *http.Request) {
 		a.catalogError(w, err)
 		return
 	}
+	trailer, err := a.detailTrailer(r.Context(), d)
+	if err != nil {
+		a.catalogError(w, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, struct {
 		catalog.Detail
 		RatingLabel string          `json:"ratingLabel,omitempty"`
 		Tracks      *resolvedTracks `json:"tracks,omitempty"`
-	}{d, label, tracks})
+		Trailer     *trailerJSON    `json:"trailer,omitempty"`
+	}{d, label, tracks, trailer})
 }
 
 func (a *API) search(w http.ResponseWriter, r *http.Request) {

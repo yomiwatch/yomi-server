@@ -46,9 +46,11 @@ import (
 	"github.com/yomiwatch/yomi-server/internal/subworker"
 	"github.com/yomiwatch/yomi-server/internal/theintrodb"
 	"github.com/yomiwatch/yomi-server/internal/tmdb"
+	"github.com/yomiwatch/yomi-server/internal/trailerrelay"
 	"github.com/yomiwatch/yomi-server/internal/updates"
 	"github.com/yomiwatch/yomi-server/internal/upgrade"
 	"github.com/yomiwatch/yomi-server/internal/watch"
+	"github.com/yomiwatch/yomi-server/internal/youtube"
 )
 
 // Set at build time with -ldflags "-X main.version=... -X main.builtinTMDBKey=...
@@ -373,6 +375,13 @@ func run(cfg config.Config, log *slog.Logger) error {
 		Updates:            checker, Install: cfg.Install, Deprecated: deprecated,
 		DB: database, ReadDB: readDB, Auth: authSvc, Player: httpapi.NewManagerPlayer(mgr), Connect: addr,
 		Scanner: scanner, Matcher: matcher, Search: tmdbClient, Images: imgStore, Events: eventLog,
+		// YouTube trailers play in Yomi's own players: the server reads the
+		// stream and passes it on, so no YouTube player and no ads.
+		Trailers: &httpapi.Trailers{
+			Key:   tmdbClient.TrailerKey,
+			HLS:   (&youtube.Reader{Client: &http.Client{Timeout: 20 * time.Second}}).HLS,
+			Relay: &trailerrelay.Relay{Client: &http.Client{Transport: relayTransport()}, Prefix: "/api/v1/trailers/relay/"},
+		},
 		StartProbe: probe.Starts{FFprobe: cfg.FFprobe}, Hardware: storedHW, HardwarePending: true, TranscodeDir: cfg.TranscodeDir,
 		MaxTranscodesEnv: envMaxTranscodes(cfg.MaxTranscodes),
 		RetestHardware: func(ctx context.Context) hw.Hardware {

@@ -84,6 +84,7 @@ func (a *API) apiHandler() http.Handler {
 	mux.Handle("GET /api/v1/items", ses(a.listItems))
 	mux.Handle("GET /api/v1/items/{id}", ses(a.itemDetail))
 	mux.Handle("GET /api/v1/items/{id}/related", ses(a.itemRelated))
+	mux.Handle("GET /api/v1/items/{id}/trailer", ses(a.itemTrailer))
 	mux.Handle("GET /api/v1/search", ses(a.search))
 	mux.Handle("GET /api/v1/collections/{id}", ses(a.collection))
 	mux.Handle("GET /api/v1/favorites", ses(a.favorites))
@@ -102,6 +103,11 @@ func (a *API) apiHandler() http.Handler {
 	mux.HandleFunc("GET /api/v1/stream/{token}/{session}/{file}", a.stream)
 	mux.HandleFunc("GET /api/v1/stream/{token}/{session}/subtitles/{name}", a.subtitles)
 	mux.HandleFunc("GET /api/v1/images/{key}", a.image)
+	// A YouTube trailer's stream; the unguessable id in the URL is the access
+	// (HLS players send no headers), as for the streams above.
+	if a.cfg.Trailers != nil && a.cfg.Trailers.Relay != nil {
+		mux.Handle("/api/v1/trailers/relay/", a.cfg.Trailers.Relay)
+	}
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, apierr.CodeNotFound, "not found")
