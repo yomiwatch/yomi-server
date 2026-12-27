@@ -115,6 +115,7 @@ type foundFile struct {
 	path, rel   string
 	size, mtime int64
 	sidecars    []subs.Sidecar // subtitle files next to the video, from the walk
+	trailer     bool           // a trailer (IsTrailerPath), not a movie or episode
 }
 
 type knownFile struct {
@@ -154,7 +155,7 @@ func (s *Scanner) ScanLibrary(ctx context.Context, libraryID int64) (Result, err
 		return res, fmt.Errorf("library folder %s is empty; is it not mounted?", root)
 	}
 	s.setProgress(libraryID, Progress{Phase: PhaseProbing, Total: len(found)})
-	err = s.apply(ctx, libraryID, kind, root, found, known, func(done int) {
+	err = s.apply(ctx, libraryID, kind, root, found, known, true, func(done int) {
 		s.setProgress(libraryID, Progress{Phase: PhaseProbing, Done: done, Total: len(found)})
 	}, &res)
 	return res, err
@@ -163,8 +164,11 @@ func (s *Scanner) ScanLibrary(ctx context.Context, libraryID int64) (Result, err
 // apply brings the database in line with found: it probes new and changed
 // files (and files with a problem), records their subtitle files, and
 // removes the known files that were not found, with the items left empty.
-// known holds the files the scan is about; apply empties it.
-func (s *Scanner) apply(ctx context.Context, libraryID int64, kind, root string, found []foundFile, known map[string]knownFile, onFile func(done int), res *Result) error {
+// known holds the files the scan is about; apply empties it. Trailer files
+// are no movies or episodes (a known file that is one now is removed as
+// such): they are stored after the rest (syncTrailers), and with full the
+// stored trailers of the library that were not found are removed.
+func (s *Scanner) apply(ctx context.Context, libraryID int64, kind, root string, found []foundFile, known map[string]knownFile, full bool, onFile func(done int), res *Result) error {
 	s.seriesKeys = map[string]string{}
 	s.numbers = nil
 	if kind != "movies" {
@@ -173,8 +177,16 @@ func (s *Scanner) apply(ctx context.Context, libraryID int64, kind, root string,
 			return err
 		}
 	}
+	var videos, trailers []foundFile
+	for _, f := range found {
+		if f.trailer {
+			trailers = append(trailers, f)
+		} else {
+			videos = append(videos, f)
+		}
+	}
 	now := s.now()
-	for i, f := range found {
+	for i, f := range videos {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -233,7 +245,10 @@ func (s *Scanner) apply(ctx context.Context, libraryID int64, kind, root string,
 			return err
 		}
 	}
-	return s.pruneItems(ctx, libraryID)
+	if err := s.pruneItems(ctx, libraryID); err != nil {
+		return err
+	}
+	return s.syncTrailers(ctx, libraryID, kind, root, trailers, full, func(done int) { onFile(len(videos) + done) })
 }
 
 // loadNumbers reads the episode numbers set by hand for the files below
@@ -362,7 +377,8 @@ func walkIn(root, dir, mediaDir string, recursive bool, onFile func(n int)) ([]f
 		if err != nil {
 			return err
 		}
-		out = append(out, foundFile{path: filepath.Join(root, rel), rel: filepath.ToSlash(rel), size: info.Size(), mtime: info.ModTime().Unix()})
+		out = append(out, foundFile{path: filepath.Join(root, rel), rel: filepath.ToSlash(rel), size: info.Size(), mtime: info.ModTime().Unix(),
+			trailer: IsTrailerPath(filepath.ToSlash(rel))})
 		onFile(len(out))
 		return nil
 	})
@@ -963,7 +979,7 @@ func (s *Scanner) ScanTitle(ctx context.Context, itemID int64) (Result, error) {
 			found = append(found, f)
 		}
 	}
-	err = s.apply(ctx, lib, libKind, root, found, known, func(int) {}, &res)
+	err = s.apply(ctx, lib, libKind, root, found, known, false, func(int) {}, &res)
 	return res, err
 }
 

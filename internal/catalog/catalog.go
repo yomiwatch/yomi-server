@@ -1095,6 +1095,43 @@ func (c *Catalog) ItemFiles(ctx context.Context, itemID int64) ([]File, error) {
 	return out, rows.Err()
 }
 
+// TrailerFile returns the local trailer of a movie or series (the
+// trailers the scanner found): the first by path that plays (no problem,
+// readable probe data with a video stream). ID is the trailer's id in the
+// trailers table, not a file id. ErrNotFound when the item has none or is
+// not a movie or series.
+func (c *Catalog) TrailerFile(ctx context.Context, itemID int64) (File, error) {
+	rows, err := c.rd.QueryContext(ctx, `SELECT t.id, t.path, t.size, t.probe_json, t.problem FROM trailers t
+		JOIN items i ON i.id = t.item_id WHERE t.item_id = ? AND i.kind IN ('movie', 'series') AND t.problem = '' ORDER BY t.path`, itemID)
+	if err != nil {
+		return File{}, fmt.Errorf("query trailers: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		f := File{ItemID: itemID}
+		var pj string
+		if err := rows.Scan(&f.ID, &f.Path, &f.Size, &pj, &f.Problem); err != nil {
+			return File{}, err
+		}
+		if fillInfo(&f, pj); f.Problem == "" {
+			return f, nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return File{}, err
+	}
+	return File{}, ErrNotFound
+}
+
+// HasTrailerFile reports whether TrailerFile finds a trailer for the item.
+func (c *Catalog) HasTrailerFile(ctx context.Context, itemID int64) (bool, error) {
+	_, err := c.TrailerFile(ctx, itemID)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // filesOfChunk keeps FilesOf well below SQLite's bound-variable limit.
 const filesOfChunk = 500
 

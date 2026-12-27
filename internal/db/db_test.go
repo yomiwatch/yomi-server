@@ -1822,3 +1822,44 @@ func TestMigrationV32FinishedAtTheEnd(t *testing.T) {
 		}
 	}
 }
+
+func TestMigrationV34Trailers(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "yomi.db")
+	old := openAt(t, path, 33)
+	for _, s := range []string{
+		`INSERT INTO libraries(id, kind, path) VALUES(1, 'movies', '/m')`,
+		`INSERT INTO items(id, kind, library_id, title) VALUES(1, 'movie', 1, 'A')`,
+	} {
+		if _, err := old.Exec(s); err != nil {
+			t.Fatalf("%s: %v", s, err)
+		}
+	}
+	old.Close()
+	d, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	var key sql.NullString
+	if err := d.QueryRow(`SELECT trailer_key FROM items WHERE id = 1`).Scan(&key); err != nil || key.Valid {
+		t.Fatalf("trailer_key = %v, %v; want NULL", key, err)
+	}
+	if _, err := d.Exec(`INSERT INTO trailers(item_id, path) VALUES(1, '/m/A/trailer.mkv')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`INSERT INTO trailers(item_id, path) VALUES(1, '/m/A/trailer.mkv')`); err == nil {
+		t.Fatal("duplicate path accepted")
+	}
+	var size, mtime int64
+	var probe, problem string
+	if err := d.QueryRow(`SELECT size, mtime, probe_json, problem FROM trailers WHERE item_id = 1`).Scan(&size, &mtime, &probe, &problem); err != nil || size != 0 || mtime != 0 || probe != "" || problem != "" {
+		t.Fatalf("defaults %d %d %q %q, %v", size, mtime, probe, problem, err)
+	}
+	if _, err := d.Exec(`DELETE FROM items WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := d.QueryRow(`SELECT count(*) FROM trailers`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("trailers after item delete: %d, %v", n, err)
+	}
+}
