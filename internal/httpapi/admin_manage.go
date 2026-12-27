@@ -817,10 +817,11 @@ type settingsJSON struct {
 	// AnnounceLAN: the server announces itself on the local network
 	// (Bonjour) so the phone app can find it (default on).
 	AnnounceLAN bool `json:"announceLan"`
-	// Trailers: titles play their trailer, a trailer file or TMDB's
-	// YouTube trailer relayed through the server (default on); off: no
-	// trailers at all.
-	Trailers bool `json:"trailers"`
+	// Trailers: whether titles play their trailer (a trailer file or
+	// TMDB's YouTube trailer relayed through the server): "auto" (by
+	// itself on the title page, and with the Trailer button; the default),
+	// "button" (only with the Trailer button) or "off" (none at all).
+	Trailers string `json:"trailers"`
 
 	// The subtitle languages are ISO 639-1 codes, the times HH:MM (server
 	// local time) at which the worker searches. The providers have their
@@ -861,8 +862,8 @@ const (
 	// settingAnnounceLAN is "off" when the Bonjour announcement is
 	// disabled; unset or anything else: on.
 	settingAnnounceLAN = "announce_lan"
-	// settingTrailers is "off" when titles play no trailers at all; unset
-	// or anything else: on.
+	// settingTrailers is "button" (trailers only with the Trailer button)
+	// or "off" (none at all); unset or anything else: "auto".
 	settingTrailers = "trailers"
 	// settingAdminConfirm is "on" when admin changes need a confirmed
 	// password; unset or anything else: off.
@@ -892,9 +893,26 @@ func (a *API) effectiveMaxTranscodes(ctx context.Context) (int, string) {
 	return defaultMaxTranscodes, "default"
 }
 
-// trailersOn reports whether titles play trailers (default true).
+// Values of the trailers setting.
+const (
+	trailersAuto   = "auto"
+	trailersButton = "button"
+	trailersOff    = "off"
+)
+
+// trailersMode is the trailers setting: trailersAuto, trailersButton or
+// trailersOff.
+func (a *API) trailersMode(ctx context.Context) string {
+	switch v := a.setting(ctx, settingTrailers); v {
+	case trailersButton, trailersOff:
+		return v
+	}
+	return trailersAuto
+}
+
+// trailersOn reports whether titles play trailers at all.
 func (a *API) trailersOn(ctx context.Context) bool {
-	return a.setting(ctx, settingTrailers) != "off"
+	return a.trailersMode(ctx) != trailersOff
 }
 
 // transcodeVideo reports whether video may be transcoded (default true).
@@ -933,7 +951,7 @@ func (a *API) currentSettings(r *http.Request) settingsJSON {
 	s.MetadataLanguage = a.metadataLanguage(ctx)
 	s.UpdateCheck = a.setting(ctx, settingUpdateCheck) != "off"
 	s.AnnounceLAN = a.AnnounceOnLAN(ctx)
-	s.Trailers = a.trailersOn(ctx)
+	s.Trailers = a.trailersMode(ctx)
 	s.SubtitleLanguages = a.SubtitleLanguages(ctx)
 	s.SubtitleTimes = a.SubtitleTimes(ctx)
 	s.SubtitleAudioSync = subsettings.AudioSync(a.subGetter(ctx))
@@ -986,7 +1004,7 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 		MetadataLanguage *string `json:"metadataLanguage"`
 		UpdateCheck      *bool   `json:"updateCheck"`
 		AnnounceLAN      *bool   `json:"announceLan"`
-		Trailers         *bool   `json:"trailers"`
+		Trailers         *string `json:"trailers"`
 
 		// Languages and times replace the list.
 		SubtitleLanguages   *[]string `json:"subtitleLanguages"`
@@ -1124,10 +1142,14 @@ func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if b.Trailers != nil {
-		if *b.Trailers {
+		switch *b.Trailers {
+		case trailersAuto:
 			clearKeys = append(clearKeys, settingTrailers)
-		} else {
-			set[settingTrailers] = "off"
+		case trailersButton, trailersOff:
+			set[settingTrailers] = *b.Trailers
+		default:
+			writeError(w, http.StatusBadRequest, apierr.CodeInvalidTrailers, "trailers must be auto, button or off")
+			return
 		}
 	}
 	if b.UploadMbps != nil {

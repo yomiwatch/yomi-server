@@ -96,6 +96,16 @@ describe("trailer on the title page", () => {
     expect(loads).toHaveLength(0);
   });
 
+  it("does not start by itself when the server plays trailers only with the button", async () => {
+    reducedMotion(false);
+    const calls = mountApp("/title/5", server(movie({ trailer: { source: "youtube", autoplay: false } })), { stored: anna });
+    await screen.findByRole("heading", { name: "Dune" });
+    await vi.advanceTimersByTimeAsync(TRAILER_DELAY_MS * 2);
+    expect(trailerCalls(calls)).toHaveLength(0);
+    expect(loads).toHaveLength(0);
+    expect(screen.getByRole("button", { name: "Trailer" })).toBeTruthy();
+  });
+
   it("does not start by itself with the setting off, but the Trailer button plays it with sound", async () => {
     reducedMotion(false);
     localStorage.setItem("yomi.trailerAutoplay", "off");

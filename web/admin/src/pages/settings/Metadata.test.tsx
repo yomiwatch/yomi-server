@@ -42,29 +42,29 @@ describe("Metadata", () => {
     expect(await screen.findByText("No key")).toBeTruthy();
   });
 
-  it("plays trailers by default", async () => {
+  it("plays trailers automatically by default", async () => {
     open("settings/metadata");
     await loaded();
     expect(screen.getByRole("region", { name: "Trailers" })).toBeTruthy();
-    const sw = screen.getByRole("switch", { name: "Play trailers" });
-    expect(sw.getAttribute("aria-checked")).toBe("true");
+    const select = screen.getByRole("combobox", { name: "Play trailers" }) as HTMLSelectElement;
+    expect(select.value).toBe("auto");
+    expect([...select.options].map((o) => o.text)).toEqual(["Automatically", "Only with the Trailer button", "Off"]);
   });
 
-  it("saves trailers switched off", async () => {
+  it("saves trailers only with the button", async () => {
     open("settings/metadata");
     await loaded();
-    fireEvent.click(screen.getByRole("switch", { name: "Play trailers" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Play trailers" }), { target: { value: "button" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(srv.calls).toContain("PUT /settings"));
-    expect(srv.bodies["PUT /settings"]).toEqual({ trailers: false });
+    expect(srv.bodies["PUT /settings"]).toEqual({ trailers: "button" });
     await screen.findByText("Settings saved.");
-    expect(screen.getByRole("switch", { name: "Play trailers" }).getAttribute("aria-checked")).toBe("false");
   });
 
-  it("shows trailers stored off as off", async () => {
-    srv.settings = { ...srv.settings, trailers: false };
+  it("shows the stored mode", async () => {
+    srv.settings = { ...srv.settings, trailers: "off" };
     open("settings/metadata");
     await loaded();
-    expect(screen.getByRole("switch", { name: "Play trailers" }).getAttribute("aria-checked")).toBe("false");
+    expect((screen.getByRole("combobox", { name: "Play trailers" }) as HTMLSelectElement).value).toBe("off");
   });
 });

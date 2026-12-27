@@ -4,33 +4,33 @@
 import { createSignal, createUniqueId, onMount, Show } from "solid-js";
 import { A } from "@solidjs/router";
 import { api, ApiError, toApiError } from "../../api/client";
-import type { Provider } from "../../api/types";
+import type { Provider, TrailersMode } from "../../api/types";
 import Button from "../../components/Button";
 import ErrorText from "../../components/ErrorText";
-import Switch from "../../components/Switch";
+import Select from "../../components/Select";
 import { errorText, t } from "../../i18n";
 import { createSettingsForm } from "../../settingsForm";
 import SettingsPage, { createPageFocus, createSaveErrors } from "./SettingsPage";
 
 /** The PUT /settings body of this page: only the fields that changed. */
 interface MetadataChanges {
-  trailers?: boolean;
+  trailers?: TrailersMode;
 }
 
 export default function Metadata() {
   const [tmdb, setTmdb] = createSignal<Provider>();
   const [providersError, setProvidersError] = createSignal<ApiError>();
-  const [trailers, setTrailers] = createSignal(true);
+  const [trailers, setTrailers] = createSignal<TrailersMode>("auto");
   const trailersId = createUniqueId();
   const focus = createPageFocus();
 
   const form = createSettingsForm<MetadataChanges>({
     fill(s) {
-      setTrailers(s.trailers !== false);
+      setTrailers(s.trailers ?? "auto");
     },
     changes(s) {
       const c: MetadataChanges = {};
-      if (trailers() !== (s.trailers !== false)) c.trailers = trailers();
+      if (trailers() !== (s.trailers ?? "auto")) c.trailers = trailers();
       return c;
     },
     focusAfterDiscard: focus.afterDiscard,
@@ -76,10 +76,17 @@ export default function Metadata() {
 
           <section class="card" aria-labelledby="settings-trailers">
             <h2 id="settings-trailers">{t("settings.trailers")}</h2>
-            <div class="settings-row">
-              <Switch id={trailersId} labelledBy={`${trailersId}-text`} checked={trailers()} onChange={setTrailers} />
-              <span id={`${trailersId}-text`}>{t("settings.playTrailers")}</span>
-            </div>
+            <Select
+              id={trailersId}
+              label={t("settings.playTrailers")}
+              value={trailers()}
+              options={[
+                { value: "auto", label: t("settings.trailersAuto") },
+                { value: "button", label: t("settings.trailersButton") },
+                { value: "off", label: t("settings.trailersOff") },
+              ]}
+              onChange={(v) => setTrailers(v as TrailersMode)}
+            />
           </section>
         </>
       )}

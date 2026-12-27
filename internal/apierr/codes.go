@@ -292,6 +292,8 @@ const (
 	CodeVPSFixed = "vps_fixed"
 	// CodeInvalidInternetPort (400): the external port must be 1 to 65535.
 	CodeInvalidInternetPort = "invalid_internet_port"
+	// CodeInvalidTrailers (400): trailers must be auto, button or off.
+	CodeInvalidTrailers = "invalid_trailers"
 	// CodeInvalidHardwareMode (400): hardwareMode must be auto or cpu.
 	CodeInvalidHardwareMode = "invalid_hardware_mode"
 	// CodeInvalidMaxTranscodes (400): maxTranscodes must be a whole number from 1 to 8 (or null).

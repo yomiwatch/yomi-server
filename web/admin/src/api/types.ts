@@ -310,6 +310,9 @@ export type HardwareKind = "vaapi" | "qsv" | "nvenc" | "cpu";
  */
 export type AddressMode = "unset" | "connect" | "custom";
 
+/** The trailers setting: by itself on the title page ("auto"), only with the Trailer button, or none. */
+export type TrailersMode = "auto" | "button" | "off";
+
 /** GET /settings; PUT /settings. */
 export interface Settings {
   serverName: string;
@@ -366,8 +369,8 @@ export interface Settings {
   segmentMovies?: boolean;
   /** Whether segments are looked up for series; absent means on. */
   segmentSeries?: boolean;
-  /** Whether titles play trailers (a trailer file or TMDB's YouTube trailer); absent means on. */
-  trailers?: boolean;
+  /** Whether titles play trailers (a trailer file or TMDB's YouTube trailer): by themselves on the title page and with the Trailer button, only with the button, or not at all. Absent means auto. */
+  trailers?: TrailersMode;
 }
 
 /** A field of a provider's settings (GET /providers). */

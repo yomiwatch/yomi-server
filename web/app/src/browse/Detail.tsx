@@ -149,7 +149,7 @@ function Title(props: { data: Loaded; /** The quiet reload after a watched chang
   const position = () => bannerPosition(item().images, backdropPath(item()));
   const logo = () => imageUrl(tv, item().images.logo, 640);
   // The trailer over the picture (a movie or series with one); `first`, like the page's id.
-  const trailer = first.trailer ? createBannerTrailer({ tv, itemId: first.id, position }) : undefined;
+  const trailer = first.trailer ? createBannerTrailer({ tv, itemId: first.id, position, autoplay: first.trailer.autoplay }) : undefined;
 
   const meta = () => {
     const parts = [isSeries ? t("home.series") : t("home.movie")];

@@ -12,11 +12,11 @@ import { loadTrailerVideo } from "./trailerVideo";
 /** How long the fade between picture and trailer takes (matches .banner-trailer in browse.css). */
 const FADE_MS = 600;
 
-/** Whether this browser allows a trailer to start by itself now. */
-export function mayAutoplayTrailer(): boolean {
+/** Whether a trailer may start by itself now: the server allows it (Detail.trailer.autoplay) and so does this browser. */
+export function mayAutoplayTrailer(server = true): boolean {
   const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ?? false;
   const saveData = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData;
-  return trailerAutoplay({ setting: readTrailerAutoplay(storage), reducedMotion, saveData });
+  return trailerAutoplay({ setting: readTrailerAutoplay(storage), server, reducedMotion, saveData });
 }
 
 export interface BannerTrailer {
@@ -26,7 +26,13 @@ export interface BannerTrailer {
   playWithSound: () => void;
 }
 
-export function createBannerTrailer(opts: { tv: TvApi; itemId: number; position: () => string | undefined }): BannerTrailer {
+export function createBannerTrailer(opts: {
+  tv: TvApi;
+  itemId: number;
+  position: () => string | undefined;
+  /** The server lets it start by itself (Detail.trailer.autoplay; absent: yes). */
+  autoplay?: boolean;
+}): BannerTrailer {
   const [playing, setPlaying] = createSignal(false);
   const [muted, setMuted] = createSignal(true);
   let video: HTMLVideoElement | undefined;
@@ -123,7 +129,7 @@ export function createBannerTrailer(opts: { tv: TvApi; itemId: number; position:
   };
   onMount(() => {
     document.addEventListener("visibilitychange", onVisibility);
-    if (mayAutoplayTrailer()) {
+    if (mayAutoplayTrailer(opts.autoplay !== false)) {
       delay = setTimeout(() => {
         if (!document.hidden && !started) void start(false);
       }, TRAILER_DELAY_MS);

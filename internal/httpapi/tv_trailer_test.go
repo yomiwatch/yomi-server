@@ -63,11 +63,36 @@ func (e *env) trailerFile(item int64, probe string) {
 
 func detailTrailerSource(t *testing.T, e *env, tok string, item int64) string {
 	t.Helper()
+	s, _ := detailTrailer(t, e, tok, item)
+	return s
+}
+
+// detailTrailer is Detail.trailer's source and autoplay ("" without one).
+func detailTrailer(t *testing.T, e *env, tok string, item int64) (string, bool) {
+	t.Helper()
 	w := e.do(e.h, "GET", "/api/v1/items/"+itoa(item), nil, withBearer(tok))
 	wantStatus(t, w, 200)
 	tr, _ := decodeBody[map[string]any](t, w)["trailer"].(map[string]any)
 	s, _ := tr["source"].(string)
-	return s
+	a, _ := tr["autoplay"].(bool)
+	return s, a
+}
+
+// "button": the trailer stays, but the title page may not start it by itself.
+func TestTrailersOnlyWithTheButton(t *testing.T) {
+	e := newEnv(t)
+	_, tok, _ := e.tvSession()
+	item, _ := e.movie("Local", probeH264, "")
+	e.trailerFile(item, probeH264)
+	if s, auto := detailTrailer(t, e, tok, item); s != "local" || !auto {
+		t.Fatalf("auto: %q autoplay %v", s, auto)
+	}
+	wantStatus(t, e.adminDo("PUT", "/settings", map[string]any{"trailers": "button"}), 200)
+	if s, auto := detailTrailer(t, e, tok, item); s != "local" || auto {
+		t.Fatalf("button: %q autoplay %v", s, auto)
+	}
+	w := e.do(e.h, "GET", "/api/v1/items/"+itoa(item)+"/trailer", nil, withBearer(tok))
+	wantStatus(t, w, 200)
 }
 
 func TestTrailerSources(t *testing.T) {
@@ -134,7 +159,7 @@ func TestTrailersOff(t *testing.T) {
 	e.setTMDB(yt, 11)
 	local, _ := e.movie("Local", probeH264, "")
 	e.trailerFile(local, probeH264)
-	wantStatus(t, e.adminDo("PUT", "/settings", map[string]any{"trailers": false}), 200)
+	wantStatus(t, e.adminDo("PUT", "/settings", map[string]any{"trailers": "off"}), 200)
 	for _, item := range []int64{yt, local} {
 		if got := detailTrailerSource(t, e, tok, item); got != "" {
 			t.Errorf("item %d: detail trailer %q with trailers off", item, got)

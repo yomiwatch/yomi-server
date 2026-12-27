@@ -14,18 +14,23 @@ import (
 // from. "youtube" is a promise: YouTube can still turn out not to give it.
 type trailerJSON struct {
 	Source string `json:"source"` // local or youtube
+	// Autoplay: the title page may start it by itself (the trailers
+	// setting "auto"); false: only with the Trailer button.
+	Autoplay bool `json:"autoplay"`
 }
 
 // detailTrailer is the trailer of a title page: a trailer file first,
 // else TMDB's YouTube trailer (matched to TMDB and not known to have
 // none); nil for anything else, and always with trailers off.
 func (a *API) detailTrailer(ctx context.Context, d catalog.Detail) (*trailerJSON, error) {
-	if d.Kind != "movie" && d.Kind != "series" || !a.trailersOn(ctx) {
+	mode := a.trailersMode(ctx)
+	if d.Kind != "movie" && d.Kind != "series" || mode == trailersOff {
 		return nil, nil
 	}
+	autoplay := mode == trailersAuto
 	if ok, err := a.catalog.HasTrailerFile(ctx, d.ID); err != nil || ok {
 		if ok {
-			return &trailerJSON{Source: "local"}, nil
+			return &trailerJSON{Source: "local", Autoplay: autoplay}, nil
 		}
 		return nil, err
 	}
@@ -39,7 +44,7 @@ func (a *API) detailTrailer(ctx context.Context, d catalog.Detail) (*trailerJSON
 	if t.TMDBID == 0 || t.LookedUp && t.Key == "" {
 		return nil, nil
 	}
-	return &trailerJSON{Source: "youtube"}, nil
+	return &trailerJSON{Source: "youtube", Autoplay: autoplay}, nil
 }
 
 // youTubeOn: YouTube trailers are available and trailers are on.

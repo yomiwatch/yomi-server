@@ -195,7 +195,8 @@ matched before this feature get theirs once, in the background after the upgrade
     `null` for no subtitles. `source` is `title` (the profile's track choice for this title) or
     `profile` (the profile's `audioLanguage` and subtitle setting). `audioIndex` is `-1` only for
     a file without audio; a language the file lacks falls back to its default audio track.
-  - `trailer` `{source}` for a movie or series with a trailer: `local` (a trailer file next to it
+  - `trailer` `{source, autoplay}` for a movie or series with a trailer (`autoplay`: the page may
+    start it by itself; false with the `trailers` setting `button`): `local` (a trailer file next to it
     or in a `trailers` folder) or `youtube` (TMDB's YouTube trailer;
     until it was looked up this is a promise, so `GET /items/{id}/trailer` can still answer
     `404 trailer_unavailable`). Absent otherwise.
@@ -711,7 +712,7 @@ Fields marked **ro** can only be read; leave a field out of `PUT` to keep its va
 | `metadataLanguage` | `xx-YY`, e.g. `nl-NL` (default `en-US`). Changing it fetches all titles again in the background |
 | `updateCheck` | `false` = never contact the update server (default `true`) |
 | `adminConfirmPassword` | `true` = changes in the admin screen need a confirmed password (see above; default `false`) |
-| `trailers` | `false` = titles play no trailers at all: no trailer file and no YouTube trailer; `GET /items/{id}` leaves `trailer` out (default `true`) |
+| `trailers` | `auto` (default): the title page plays the trailer by itself and with the Trailer button; `button`: only with the Trailer button (`trailer.autoplay` false); `off`: no trailers at all, `GET /items/{id}` leaves `trailer` out. Anything else is `400 invalid_trailers` |
 | `announceLan` | `false` = do not announce on the local network (Bonjour, for the iPhone app; default `true`) |
 | `subtitleLanguages` | up to 6 ISO 639-1 codes like `["nl", "en"]`, lower-cased and without duplicates. Default: the language of `metadataLanguage` (`nl-NL` gives `nl`); `[]` = none |
 | `subtitleAudioSync` | `false` = never check subtitles against the audio (default `true`); only videos without an embedded text subtitle are checked that way, which reads the audio once per video |
@@ -882,6 +883,7 @@ that this table matches that file.
 | `invalid_custom_url` | 400 | the custom URL is not acceptable (the message says why) |
 | `invalid_device_name` | 400 | a device name must have 1–60 characters |
 | `invalid_episode_number` | 400 | `season` (0–9999) or `episode` (1–9999) is missing or out of range |
+| `invalid_trailers` | 400 | `trailers` must be `auto`, `button` or `off` |
 | `invalid_hardware_mode` | 400 | `hardwareMode` must be `auto` or `cpu` |
 | `invalid_household_name` | 400 | a household name must have 1–40 characters |
 | `invalid_internet_port` | 400 | the port must be 1–65535 |

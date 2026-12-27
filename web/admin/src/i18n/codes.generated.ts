@@ -123,6 +123,7 @@ export const apiCodes: string[] = [
   "internet_admin_unavailable",
   "vps_fixed",
   "invalid_internet_port",
+  "invalid_trailers",
   "invalid_hardware_mode",
   "invalid_max_transcodes",
   "invalid_upload_speed",
