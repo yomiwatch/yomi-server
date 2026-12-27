@@ -39,6 +39,8 @@ type Store struct {
 	Client *http.Client
 	// Resizer makes the resized versions (MakeVariants); nil: none are made.
 	Resizer Resizer
+	// Focuser finds the focus of backdrops; nil: none is found.
+	Focuser Focuser
 }
 
 // New returns a Store that keeps images in dir.

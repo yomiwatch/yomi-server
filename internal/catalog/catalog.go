@@ -97,6 +97,24 @@ type Images struct {
 	Backdrop string `json:"backdrop"`
 	Logo     string `json:"logo"`
 	Still    string `json:"still"`
+	// BackdropFocus is the point of the backdrop that stays in view when
+	// a screen shows only part of it; nil until it is found.
+	BackdropFocus *Focus `json:"backdropFocus,omitempty"`
+}
+
+// Focus is a point of a picture as fractions of its width and height
+// (0..1), for use as the CSS object-position (images.Focus).
+type Focus struct {
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
+}
+
+// focusOf is the focus read from image_focus, nil when there is none.
+func focusOf(x, y sql.NullFloat64) *Focus {
+	if !x.Valid || !y.Valid {
+		return nil
+	}
+	return &Focus{X: x.Float64, Y: y.Float64}
 }
 
 // Progress is a profile's progress in a movie or episode.
@@ -309,12 +327,14 @@ var baseSelect = `SELECT i.id, i.kind, i.title, COALESCE(i.year, 0), i.overview,
 		AND EXISTS (SELECT 1 FROM items e WHERE e.parent_id = c.id AND e.kind = 'episode' AND ` + playableEp + `)) ELSE 0 END,
 	CASE WHEN i.kind IN ('series', 'season') THEN (SELECT COUNT(*) ` + episodesOf + `) ELSE 0 END,
 	CASE WHEN i.kind IN ('series', 'season') THEN (SELECT COUNT(*) ` + episodesOf + `
-		AND EXISTS (SELECT 1 FROM progress pw WHERE pw.item_id = e.id AND pw.profile_id = @pid AND pw.watched = 1)) ELSE 0 END
+		AND EXISTS (SELECT 1 FROM progress pw WHERE pw.item_id = e.id AND pw.profile_id = @pid AND pw.watched = 1)) ELSE 0 END,
+	bf.x, bf.y
 	FROM items i
 	LEFT JOIN items par ON par.id = i.parent_id
 	LEFT JOIN items sr ON sr.id = CASE i.kind WHEN 'episode' THEN par.parent_id WHEN 'season' THEN i.parent_id END
 	LEFT JOIN progress p ON p.item_id = i.id AND p.profile_id = @pid
-	LEFT JOIN favorites fav ON fav.item_id = i.id AND fav.profile_id = @pid `
+	LEFT JOIN favorites fav ON fav.item_id = i.id AND fav.profile_id = @pid
+	LEFT JOIN image_focus bf ON bf.key = CASE WHEN i.backdrop != '' THEN i.backdrop ELSE COALESCE(sr.backdrop, '') END `
 
 // episodeOrder: special episodes (season 0) last.
 const episodeOrder = ` ORDER BY CASE WHEN i.season = 0 THEN 1 ELSE 0 END, i.season, i.episode, i.id`
@@ -336,11 +356,12 @@ func (c *Catalog) query(ctx context.Context, profileID int64, rest string, args 
 		var pos, dur sql.NullFloat64
 		var watched sql.NullBool
 		var updated int64
+		var fx, fy sql.NullFloat64
 		if err := rows.Scan(&it.ID, &it.Kind, &it.Title, &it.Year, &it.Overview, &season, &episode,
 			&it.ParentID, &it.AddedAt, &poster, &backdrop, &logo, &still,
 			&it.SeriesID, &it.SeriesTitle, &srPoster, &srBackdrop, &srLogo,
 			&pos, &dur, &watched, &updated, &it.Favorite,
-			&it.SeasonCount, &it.EpisodeCount, &it.WatchedCount); err != nil {
+			&it.SeasonCount, &it.EpisodeCount, &it.WatchedCount, &fx, &fy); err != nil {
 			return nil, fmt.Errorf("read item: %w", err)
 		}
 		if season.Valid {
@@ -359,6 +380,9 @@ func (c *Catalog) query(ctx context.Context, profileID int64, rest string, args 
 			Backdrop: c.url(first(backdrop, srBackdrop)),
 			Logo:     c.url(first(logo, srLogo)),
 			Still:    c.url(still),
+		}
+		if it.Images.Backdrop != "" {
+			it.Images.BackdropFocus = focusOf(fx, fy)
 		}
 		out = append(out, it)
 	}

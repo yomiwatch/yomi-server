@@ -5,6 +5,10 @@ under [Unreleased]; a release moves them under its version (`docs/releasing.md`)
 
 ## [Unreleased]
 
+### New Features
+
+- **Faces stay in view on narrow screens.** Yomi now finds the faces in each backdrop in the background, and the web app and the iPhone app crop the big picture at the top of Home, a title's page and a collection around them, so on a phone or a narrow window the people are no longer cut off. A backdrop without a face is cropped as before; the TV shows the whole picture anyway. The iPhone app needs an update for this.
+
 ### Changes & Improvements
 
 - **The log says why internet access is not active yet.** When Yomi Connect cannot reach the server from the internet, the log now says so once, with the reason (for example nothing answered on the port) and what to check, such as the port forwarding rule on your router.

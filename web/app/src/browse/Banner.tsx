@@ -8,6 +8,7 @@ import { useSession } from "../state/session";
 import { Meta } from "../ui/Meta";
 import { playHref } from "./load";
 import { ResumeProgress } from "./ResumeProgress";
+import { bannerPosition } from "./focus";
 import { homeBackdropPath } from "./watched";
 
 const PLAY_ICON = "M7 4.5v15l12-7.5z";
@@ -17,6 +18,8 @@ export function Banner(props: { item: Item; resuming: boolean }): JSX.Element {
   const session = useSession();
   const item = () => props.item;
   const backdrop = () => imageUrl(session.tv, homeBackdropPath(item()), 1920);
+  // Around the faces on narrow screens, where the banner shows only part of the picture.
+  const position = () => bannerPosition(item().images, homeBackdropPath(item()));
   // Also with "hide spoilers" on: Home shows everything (as on the TV).
   const overview = () => item().overview;
   const logo = () => imageUrl(session.tv, item().images.logo, 640);
@@ -33,7 +36,7 @@ export function Banner(props: { item: Item; resuming: boolean }): JSX.Element {
   const detailId = () => (item().kind === "episode" ? (item().seriesId ?? item().id) : item().id);
   return (
     <section class="banner" aria-label={title()}>
-      <Show when={backdrop()}>{(s) => <img class="banner-bg" src={s()} alt="" fetchpriority="high" decoding="async" />}</Show>
+      <Show when={backdrop()}>{(s) => <img class="banner-bg" src={s()} alt="" fetchpriority="high" decoding="async" style={{ "object-position": position() }} />}</Show>
       <div class="banner-shade" />
       <div class="banner-body">
         <Show when={logo()} fallback={<h1 class="banner-title">{title()}</h1>}>

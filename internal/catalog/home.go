@@ -13,8 +13,9 @@ import (
 
 // CollectionImages are the image URLs of a collection ("" when none).
 type CollectionImages struct {
-	Poster   string `json:"poster"`
-	Backdrop string `json:"backdrop"`
+	Poster        string `json:"poster"`
+	Backdrop      string `json:"backdrop"`
+	BackdropFocus *Focus `json:"backdropFocus,omitempty"`
 }
 
 // CollectionCard is a TMDB collection on the home screen. Count is the
@@ -104,8 +105,9 @@ func (c *Catalog) newEpisodes(ctx context.Context, profileID int64) ([]Item, err
 // collectionCards: the collections with at least two movies the profile may
 // see, the one with the most recently added such movie first.
 func (c *Catalog) collectionCards(ctx context.Context, profileID int64) ([]CollectionCard, error) {
-	rows, err := c.rd.QueryContext(ctx, `SELECT col.id, col.name, col.poster, col.backdrop, COUNT(*) FROM collections col
+	rows, err := c.rd.QueryContext(ctx, `SELECT col.id, col.name, col.poster, col.backdrop, COUNT(*), bf.x, bf.y FROM collections col
 		JOIN items i ON i.collection_id = col.id
+		LEFT JOIN image_focus bf ON bf.key = col.backdrop
 		WHERE i.kind = 'movie' AND `+visibleCond+`
 		GROUP BY col.id HAVING COUNT(*) >= 2
 		ORDER BY MAX(i.added_at) DESC, col.id DESC LIMIT @lim`,
@@ -118,10 +120,14 @@ func (c *Catalog) collectionCards(ctx context.Context, profileID int64) ([]Colle
 	for rows.Next() {
 		var cc CollectionCard
 		var poster, backdrop string
-		if err := rows.Scan(&cc.ID, &cc.Name, &poster, &backdrop, &cc.Count); err != nil {
+		var fx, fy sql.NullFloat64
+		if err := rows.Scan(&cc.ID, &cc.Name, &poster, &backdrop, &cc.Count, &fx, &fy); err != nil {
 			return nil, fmt.Errorf("read collection: %w", err)
 		}
 		cc.Images = CollectionImages{Poster: c.url(poster), Backdrop: c.url(backdrop)}
+		if backdrop != "" {
+			cc.Images.BackdropFocus = focusOf(fx, fy)
+		}
 		out = append(out, cc)
 	}
 	return out, rows.Err()
@@ -141,8 +147,10 @@ func (c *Catalog) Collection(ctx context.Context, profileID, id int64) (Collecti
 	}
 	col := Collection{ID: id, Items: items}
 	var poster, backdrop string
-	err = c.rd.QueryRowContext(ctx, `SELECT name, overview, poster, backdrop FROM collections WHERE id = ?`, id).
-		Scan(&col.Name, &col.Overview, &poster, &backdrop)
+	var fx, fy sql.NullFloat64
+	err = c.rd.QueryRowContext(ctx, `SELECT col.name, col.overview, col.poster, col.backdrop, bf.x, bf.y FROM collections col
+		LEFT JOIN image_focus bf ON bf.key = col.backdrop WHERE col.id = ?`, id).
+		Scan(&col.Name, &col.Overview, &poster, &backdrop, &fx, &fy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Collection{}, ErrNotFound
 	}
@@ -150,6 +158,9 @@ func (c *Catalog) Collection(ctx context.Context, profileID, id int64) (Collecti
 		return Collection{}, fmt.Errorf("look up collection: %w", err)
 	}
 	col.Images = CollectionImages{Poster: c.url(poster), Backdrop: c.url(backdrop)}
+	if backdrop != "" {
+		col.Images.BackdropFocus = focusOf(fx, fy)
+	}
 	return col, nil
 }
 

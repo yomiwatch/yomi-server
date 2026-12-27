@@ -22,6 +22,7 @@ import { TracksPanel } from "./TracksPanel";
 import { CardMenu } from "./CardMenu";
 import { CheckIcon } from "./PosterCard";
 import { createWatchedAction, isWatched } from "./watched";
+import { bannerPosition } from "./focus";
 import { SkeletonDetail, SkeletonEpisodes } from "../ui/Skeletons";
 
 interface Loaded {
@@ -144,6 +145,7 @@ function Title(props: { data: Loaded; /** The quiet reload after a watched chang
   const title = displayTitle(first);
 
   const backdrop = () => imageUrl(tv, backdropPath(item()), 1920);
+  const position = () => bannerPosition(item().images, backdropPath(item()));
   const logo = () => imageUrl(tv, item().images.logo, 640);
 
   const meta = () => {
@@ -259,7 +261,7 @@ function Title(props: { data: Loaded; /** The quiet reload after a watched chang
           </svg>
           {t("detail.back")}
         </button>
-        <Show when={backdrop()}>{(s) => <img class="banner-bg" src={s()} alt="" fetchpriority="high" decoding="async" />}</Show>
+        <Show when={backdrop()}>{(s) => <img class="banner-bg" src={s()} alt="" fetchpriority="high" decoding="async" style={{ "object-position": position() }} />}</Show>
         <div class="banner-shade" />
         <div class="banner-body">
           <Show when={logo()} fallback={<h1 class="banner-title">{title}</h1>}>

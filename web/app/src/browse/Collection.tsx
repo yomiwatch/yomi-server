@@ -13,6 +13,7 @@ import { backFallback, canGoBack } from "./back";
 import { createLoad } from "./load";
 import { LoadError } from "./LoadError";
 import { PosterCard } from "./PosterCard";
+import { bannerPosition } from "./focus";
 import { SkeletonGrid } from "../ui/Skeletons";
 
 /** Codes that mean the collection is not there for this profile: a message, not an error. */
@@ -71,6 +72,7 @@ function CollectionView(props: { collection: Collection; /** The quiet reload af
   const navigate = useNavigate();
   const c = () => props.collection;
   const backdrop = () => imageUrl(session.tv, c().images.backdrop, 1920);
+  const position = () => bannerPosition(c().images, c().images.backdrop);
 
   function goBack() {
     if (canGoBack()) window.history.back();
@@ -86,7 +88,7 @@ function CollectionView(props: { collection: Collection; /** The quiet reload af
           </svg>
           {t("detail.back")}
         </button>
-        <Show when={backdrop()}>{(s) => <img class="banner-bg" src={s()} alt="" fetchpriority="high" decoding="async" />}</Show>
+        <Show when={backdrop()}>{(s) => <img class="banner-bg" src={s()} alt="" fetchpriority="high" decoding="async" style={{ "object-position": position() }} />}</Show>
         <div class="banner-shade" />
         <div class="banner-body">
           <h1 class="banner-title">{c().name}</h1>

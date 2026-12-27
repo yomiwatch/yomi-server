@@ -271,6 +271,7 @@ func run(cfg config.Config, log *slog.Logger) error {
 	imgStore := images.New(filepath.Join(cfg.ConfigDir, "images"))
 	// The TV gets resized WebP versions of the images; variantWorker makes them.
 	imgStore.Resizer = images.FFmpeg{Path: cfg.FFmpeg}
+	imgStore.Focuser = images.FFmpeg{Path: cfg.FFmpeg}
 	var api *httpapi.API // the key function is only called after New
 	tmdbClient := tmdb.New(func() string { return api.TMDBKey() }, "", "")
 	matcher := tmdb.NewMatcher(database, tmdbClient, imgStore)

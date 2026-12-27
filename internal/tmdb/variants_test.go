@@ -3,6 +3,7 @@ package tmdb
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/yomiwatch/yomi-server/internal/images"
 )
 
 // copyResizer "resizes" by copying, so tests can see which variants exist.
@@ -382,5 +385,104 @@ func TestVariantSweepCollections(t *testing.T) {
 	}
 	if got := fmt.Sprint(e.variants(backdrop)); got != "[w1920.webp w960.webp]" {
 		t.Errorf("backdrop variants = %s", got)
+	}
+}
+
+// fakeFocuser gives every image the same focus, or fails.
+type fakeFocuser struct {
+	n      int
+	fail   bool
+	noFace bool
+}
+
+func (f *fakeFocuser) Focus(context.Context, string) (images.Focus, bool, error) {
+	f.n++
+	if f.fail {
+		return images.Focus{}, false, errors.New("no picture")
+	}
+	if f.noFace {
+		return images.Focus{}, false, nil
+	}
+	return images.Focus{X: 0.8, Y: 0.25}, true, nil
+}
+
+// focusOf reads the stored focus of key: row is false without a row, ok
+// false for a row without a point.
+func (e *menv) focusOf(key string) (f images.Focus, ok bool) {
+	e.t.Helper()
+	var x, y sql.NullFloat64
+	if err := e.db.QueryRow(`SELECT x, y FROM image_focus WHERE key = ?`, key).Scan(&x, &y); err != nil {
+		return f, false
+	}
+	return images.Focus{X: x.Float64, Y: y.Float64}, x.Valid
+}
+
+// A backdrop without a face is looked at once: stored without a point.
+func TestVariantSweepFocusNoFace(t *testing.T) {
+	e := newMenv(t)
+	fo := &fakeFocuser{noFace: true}
+	e.store.Focuser = fo
+	a := e.insert("movie", nil, "A", nil, nil, nil, "ok")
+	key := e.storedImage("bb", ".jpg")
+	e.setImages(a, "", key, "", "")
+	w, _ := newWorker(e)
+	w.Sweep(context.Background())
+	w.Sweep(context.Background())
+	var n int
+	if err := e.db.QueryRow(`SELECT COUNT(*) FROM image_focus WHERE key = ? AND x IS NULL`, key).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("rows without a point %d, %v", n, err)
+	}
+	if fo.n != 1 {
+		t.Errorf("looked at %d times", fo.n)
+	}
+}
+
+// Backdrops of items and collections get a focus once, also without
+// WebP; one no item uses any more loses it.
+func TestVariantSweepFocus(t *testing.T) {
+	e := newMenv(t)
+	fo := &fakeFocuser{}
+	e.store.Resizer = &countingResizer{unavailable: true}
+	e.store.Focuser = fo
+	backdrop, cbackdrop := e.storedImage("bb", ".jpg"), e.storedImage("cbb", ".jpg")
+	a := e.insert("movie", nil, "A", nil, nil, nil, "ok")
+	e.setImages(a, e.storedImage("p", ".jpg"), backdrop, "", "")
+	if _, err := e.db.Exec(`INSERT INTO collections(tmdb_id, name, poster, backdrop) VALUES(1, 'C', '', ?)`, cbackdrop); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := newWorker(e)
+	if n := w.Sweep(context.Background()); n != 2 || fo.n != 2 {
+		t.Fatalf("made %d, focus runs %d", n, fo.n)
+	}
+	for _, k := range []string{backdrop, cbackdrop} {
+		if f, ok := e.focusOf(k); !ok || f != (images.Focus{X: 0.8, Y: 0.25}) {
+			t.Errorf("focus of %s: %+v %v", k, f, ok)
+		}
+	}
+	if n := w.Sweep(context.Background()); n != 0 || fo.n != 2 {
+		t.Fatalf("second sweep made %d, focus runs %d", n, fo.n)
+	}
+	e.setImages(a, "", e.storedImage("new", ".jpg"), "", "")
+	w.Sweep(context.Background())
+	if _, ok := e.focusOf(backdrop); ok {
+		t.Error("the focus of the replaced backdrop stayed")
+	}
+	if fo.n != 3 {
+		t.Errorf("focus runs %d, want 3", fo.n)
+	}
+}
+
+// A backdrop whose focus fails is tried once per start and logged.
+func TestVariantSweepFocusFails(t *testing.T) {
+	e := newMenv(t)
+	fo := &fakeFocuser{fail: true}
+	e.store.Focuser = fo
+	a := e.insert("movie", nil, "A", nil, nil, nil, "ok")
+	e.setImages(a, "", e.storedImage("bb", ".jpg"), "", "")
+	w, log := newWorker(e)
+	w.Sweep(context.Background())
+	w.Sweep(context.Background())
+	if fo.n != 1 || !strings.Contains(log.String(), "finding the focus of a backdrop failed") {
+		t.Fatalf("focus runs %d, log %s", fo.n, log)
 	}
 }

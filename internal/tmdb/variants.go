@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/yomiwatch/yomi-server/internal/images"
@@ -15,13 +17,15 @@ import (
 const variantBatch = 100
 
 // VariantWorker makes the resized WebP versions of images (images.Widths)
-// in the background, apart from matching: one sweep after the startup
-// delay and one after every Nudge. A sweep goes over all items with
-// images and resizes the ones whose versions are missing (cheap checks
-// for the rest), one image at a time with a short pause; the encoder runs
-// at the lowest priority. Without WebP support a sweep does nothing (logged
-// once). An image that fails is not tried again until the next start.
-// Until an image has its versions, the original is served.
+// and finds the focus of backdrops (images.Focus) in the background, apart
+// from matching: one sweep after the startup delay and one after every
+// Nudge. A sweep goes over all items with images and does the ones whose
+// versions or focus are missing (cheap checks for the rest), one image at a
+// time with a short pause; ffmpeg runs at the lowest priority. Without WebP
+// support no versions are made (logged once). An image that fails is not
+// tried again until the next start. Until an image has its versions, the
+// original is served; until a backdrop has its focus, the clients crop it
+// as before.
 type VariantWorker struct {
 	db    *sql.DB
 	img   *images.Store
@@ -31,6 +35,7 @@ type VariantWorker struct {
 
 	// Only used by the goroutine that sweeps.
 	failed       map[string]bool
+	focusFailed  map[string]bool
 	warnedNoWebP bool
 	webpOK       bool // Available succeeded once: it stays so for this process
 }
@@ -38,7 +43,7 @@ type VariantWorker struct {
 // NewVariantWorker creates a VariantWorker for the images of the items in db.
 func NewVariantWorker(db *sql.DB, img *images.Store, log *slog.Logger) *VariantWorker {
 	return &VariantWorker{db: db, img: img, log: log, nudge: make(chan struct{}, 1),
-		pause: 50 * time.Millisecond, failed: map[string]bool{}}
+		pause: 50 * time.Millisecond, failed: map[string]bool{}, focusFailed: map[string]bool{}}
 }
 
 // Nudge asks for a sweep (soon after the current one, if one is running).
@@ -64,7 +69,7 @@ func (w *VariantWorker) Run(ctx context.Context, delay time.Duration) {
 		}
 		sctx, meter := proccost.Start(ctx)
 		if n := w.Sweep(sctx); n > 0 {
-			w.log.Info("resized versions of images made", append([]any{"images", n}, meter.Total().Attrs()...)...)
+			w.log.Info("resized versions and focus of images made", append([]any{"images", n}, meter.Total().Attrs()...)...)
 		}
 		select {
 		case <-ctx.Done():
@@ -75,30 +80,89 @@ func (w *VariantWorker) Run(ctx context.Context, delay time.Duration) {
 }
 
 // Sweep resizes the images of all items and collections whose versions are
-// missing and returns how many images it did.
+// missing and finds the focus of their backdrops that have none; it returns
+// how many images it did.
 func (w *VariantWorker) Sweep(ctx context.Context) int {
-	if w.img.Resizer == nil {
-		return 0
-	}
-	if !w.webpOK {
+	resize := w.img.Resizer != nil
+	if resize && !w.webpOK {
 		if err := w.img.Resizer.Available(ctx); err != nil {
 			if !w.warnedNoWebP && ctx.Err() == nil {
 				w.warnedNoWebP = true
 				w.log.Info("no resized images: ffmpeg has no libwebp encoder; the originals are served", "err", err)
 			}
+			resize = false
+		} else {
+			w.webpOK = true
+		}
+	}
+	var focused map[string]bool
+	if w.img.Focuser != nil {
+		var err error
+		if focused, err = w.focusedKeys(ctx); err != nil {
+			if ctx.Err() == nil {
+				w.log.Warn("looking up the focus of images failed", "err", err)
+			}
 			return 0
 		}
-		w.webpOK = true
+	}
+	if !resize && focused == nil {
+		return 0
 	}
 	made := 0
 	for _, src := range imageSources {
-		n, done := w.sweep(ctx, src)
+		n, done := w.sweep(ctx, src, resize, focused)
 		made += n
 		if done {
 			return made
 		}
 	}
 	return made
+}
+
+// focusedKeys are the image keys with a focus; the focus of keys no item
+// or collection uses any more is removed first.
+func (w *VariantWorker) focusedKeys(ctx context.Context) (map[string]bool, error) {
+	if _, err := w.db.ExecContext(ctx, `DELETE FROM image_focus WHERE key NOT IN
+		(SELECT backdrop FROM items WHERE backdrop != '' UNION SELECT backdrop FROM collections WHERE backdrop != '')`); err != nil {
+		return nil, fmt.Errorf("remove unused focus: %w", err)
+	}
+	rows, err := w.db.QueryContext(ctx, `SELECT key FROM image_focus`)
+	if err != nil {
+		return nil, fmt.Errorf("look up focus: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var k string
+		if err := rows.Scan(&k); err != nil {
+			return nil, err
+		}
+		out[k] = true
+	}
+	return out, rows.Err()
+}
+
+// focus finds and stores the focus of backdrop key (no face: stored
+// without a point, so it is not looked at again); done is false when there
+// was nothing to do.
+func (w *VariantWorker) focus(ctx context.Context, key string) (done bool, err error) {
+	src, ok := w.img.Path(key)
+	if !ok || strings.EqualFold(filepath.Ext(src), ".svg") {
+		return false, nil
+	}
+	f, ok, err := w.img.Focuser.Focus(ctx, src)
+	if err != nil {
+		return false, err
+	}
+	var x, y any // NULL: no face, cropped as before
+	if ok {
+		x, y = f.X, f.Y
+	}
+	if _, err := w.db.ExecContext(ctx, `INSERT INTO image_focus(key, x, y) VALUES(?, ?, ?)
+		ON CONFLICT(key) DO UPDATE SET x = excluded.x, y = excluded.y`, key, x, y); err != nil {
+		return false, fmt.Errorf("store focus: %w", err)
+	}
+	return true, nil
 }
 
 // imageSource is a table with images: the query for a batch after an id
@@ -117,7 +181,7 @@ var imageSources = []imageSource{
 
 // sweep resizes the missing versions of the images of src; stop is true
 // when the sweep must end (ctx done or a lookup failed).
-func (w *VariantWorker) sweep(ctx context.Context, src imageSource) (made int, stop bool) {
+func (w *VariantWorker) sweep(ctx context.Context, src imageSource, resize bool, focused map[string]bool) (made int, stop bool) {
 	var after int64
 	for {
 		ids, imgs, err := w.batch(ctx, src.query, after)
@@ -131,9 +195,27 @@ func (w *VariantWorker) sweep(ctx context.Context, src imageSource) (made int, s
 			return made, false
 		}
 		for i, row := range imgs {
+			if key := row["backdrop"]; focused != nil && key != "" && !focused[key] && !w.focusFailed[key] {
+				did, err := w.focus(ctx, key)
+				if ctx.Err() != nil {
+					return made, true
+				}
+				if err != nil {
+					w.focusFailed[key] = true
+					w.log.Warn("finding the focus of a backdrop failed; it is cropped as before",
+						src.label, ids[i], "key", key, "err", err)
+				}
+				focused[key] = true // once per sweep, also when there was nothing to do
+				if did && !w.pauseDone(ctx) {
+					return made, true
+				}
+				if did {
+					made++
+				}
+			}
 			for _, kind := range []string{"poster", "backdrop", "logo", "still"} {
 				key := row[kind]
-				if key == "" || w.failed[key] || w.img.HasVariants(key, kind) {
+				if !resize || key == "" || w.failed[key] || w.img.HasVariants(key, kind) {
 					continue
 				}
 				if _, ok := w.img.Path(key); !ok {
@@ -152,16 +234,25 @@ func (w *VariantWorker) sweep(ctx context.Context, src imageSource) (made int, s
 				} else {
 					made++
 				}
-				if w.pause > 0 {
-					select {
-					case <-ctx.Done():
-						return made, true
-					case <-time.After(w.pause):
-					}
+				if !w.pauseDone(ctx) {
+					return made, true
 				}
 			}
 		}
 		after = ids[len(ids)-1]
+	}
+}
+
+// pauseDone waits the pause after an image; false when ctx ended.
+func (w *VariantWorker) pauseDone(ctx context.Context) bool {
+	if w.pause <= 0 {
+		return ctx.Err() == nil
+	}
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(w.pause):
+		return true
 	}
 }
 
