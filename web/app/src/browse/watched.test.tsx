@@ -287,6 +287,18 @@ describe("card menu", () => {
       await waitFor(() => expect(document.activeElement?.getAttribute("aria-label")).toBe("Options for Title 1"));
     });
 
+    it("the row's only card: focus goes to the next row's first card", async () => {
+      mountContinue([1]);
+      const { user, menu } = await openMenu("Options for Title 1");
+      await user.click(within(menu).getByRole("menuitem", { name: removeEntry }));
+      await waitFor(() => expect(screen.queryByRole("heading", { name: "Continue watching" })).toBeNull());
+      await waitFor(() => {
+        const active = document.activeElement as HTMLElement;
+        expect(active.isConnected).toBe(true);
+        expect(active.getAttribute("aria-label")).toBe("Options for Title 7");
+      });
+    });
+
     it("a failed call shows the message and keeps the card", async () => {
       const calls = mountContinue([1], true);
       const { user, menu } = await openMenu("Options for Title 1");

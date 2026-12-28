@@ -36,6 +36,27 @@ function claimFocus(id: number, button: HTMLButtonElement | undefined) {
   if (!at || at === document.body || !at.isConnected) button?.focus();
 }
 
+/**
+ * Where the focus goes when the card holding `root` leaves its row. The other cards and rows stay
+ * through the reload (it merges by id), so it is found now: the next card's "⋯", else the
+ * previous one's; for the row's only card the first "⋯" of the next row with one, else of the
+ * previous rows; else the banner's first button (its play button).
+ */
+function removalFocus(root: Element | undefined): HTMLElement | null {
+  const more = (el: Element | null | undefined) => el?.querySelector<HTMLElement>(".card-more") ?? null;
+  const tile = root?.closest("li");
+  const card = more(tile?.nextElementSibling) ?? more(tile?.previousElementSibling);
+  if (card) return card;
+  const row = tile?.closest(".row");
+  for (const step of ["nextElementSibling", "previousElementSibling"] as const) {
+    for (let r = row?.[step]; r; r = r[step]) {
+      const found = more(r);
+      if (found) return found;
+    }
+  }
+  return document.querySelector<HTMLElement>(".banner a");
+}
+
 export function CardMenu(props: {
   item: Item;
   /** The card's title, for the button's name. */
@@ -122,10 +143,7 @@ export function CardMenu(props: {
   }
 
   async function removeFromContinue(remove: () => Promise<void>) {
-    // The neighbouring cards stay through the reload (it merges by id): find their "⋯" now.
-    const tile = root?.closest("li");
-    const near = (li: Element | null | undefined) => li?.querySelector<HTMLButtonElement>(".card-more") ?? null;
-    const neighbour = near(tile?.nextElementSibling) ?? near(tile?.previousElementSibling);
+    const neighbour = removalFocus(root);
     settle();
     if (!(await action.run(props.item.id, remove, setError))) return;
     if (neighbour?.isConnected) {
