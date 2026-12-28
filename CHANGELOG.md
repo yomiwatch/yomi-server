@@ -5,6 +5,8 @@ under [Unreleased]; a release moves them under its version (`docs/releasing.md`)
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-28
+
 ### New Features
 
 - **Remove from Continue watching.** Hold a card in Continue watching (or use its ⋯ menu in the web app) to take a film or series out of the row; your place is kept and it comes back when you play it again. In the web app, and after updating them, on the TV and in the iPhone app.
