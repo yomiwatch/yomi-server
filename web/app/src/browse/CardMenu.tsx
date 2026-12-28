@@ -1,5 +1,6 @@
 // The "⋯" button on a poster, wide or episode card and its menu: mark the title
-// or episode watched or not. Keyboard: the button opens it with focus on the first entry, arrows
+// or episode watched or not; on a Continue watching card also remove it from
+// that row. Keyboard: the button opens it with focus on the first entry, arrows
 // move, Escape closes and returns to the button, Tab or a click outside closes.
 // After a change the list reloads with new cards; the new card of the same
 // title takes the focus back (see claimFocus).
@@ -46,6 +47,12 @@ export function CardMenu(props: {
   onOpenChange?: (open: boolean) => void;
   /** The page's action, so its other watched controls wait for this one (and the other way round). */
   action?: ReturnType<typeof createWatchedAction>;
+  /**
+   * Only on a Continue watching card: a second entry that removes the title from the row (the
+   * call also has the page reload). Afterwards the focus goes to the next card's "⋯", else the
+   * previous one's.
+   */
+  onRemoveFromContinue?: () => Promise<void>;
 }): JSX.Element {
   const [open, setOpen] = createSignal(false);
   const [error, setError] = createSignal("");
@@ -114,6 +121,19 @@ export function CardMenu(props: {
     props.onChanged(next);
   }
 
+  async function removeFromContinue(remove: () => Promise<void>) {
+    // The neighbouring cards stay through the reload (it merges by id): find their "⋯" now.
+    const tile = root?.closest("li");
+    const near = (li: Element | null | undefined) => li?.querySelector<HTMLButtonElement>(".card-more") ?? null;
+    const neighbour = near(tile?.nextElementSibling) ?? near(tile?.previousElementSibling);
+    settle();
+    if (!(await action.run(props.item.id, remove, setError))) return;
+    if (neighbour?.isConnected) {
+      setOpen(false);
+      neighbour.focus();
+    } else close(true);
+  }
+
   return (
     <div class="card-menu" classList={{ open: open() }} ref={root} onKeyDown={onKeyDown}>
       <button
@@ -137,6 +157,13 @@ export function CardMenu(props: {
           <button type="button" role="menuitem" tabindex="-1" aria-disabled={action.busy() !== null} onClick={() => void toggleWatched()}>
             {props.watched ? t("browse.markUnwatched") : t("browse.markWatched")}
           </button>
+          <Show when={props.onRemoveFromContinue}>
+            {(remove) => (
+              <button type="button" role="menuitem" tabindex="-1" aria-disabled={action.busy() !== null} onClick={() => void removeFromContinue(remove())}>
+                {t("browse.removeFromContinue")}
+              </button>
+            )}
+          </Show>
         </div>
         <Show when={error()}>
           <p class="error-text card-error" role="alert">

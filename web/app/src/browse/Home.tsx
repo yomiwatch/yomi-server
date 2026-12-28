@@ -9,6 +9,7 @@ import { createLoad } from "./load";
 import { LoadError } from "./LoadError";
 import { PosterCard } from "./PosterCard";
 import { Row } from "./Row";
+import { removeFromContinue } from "./watched";
 import { WideCard } from "./WideCard";
 import { SkeletonHome } from "../ui/Skeletons";
 
@@ -29,15 +30,23 @@ function PosterRow(props: { title: string; items: Item[] }): JSX.Element {
   );
 }
 
-/** A row of wide cards (continue watching, new episodes), left out when it has none. */
-function WideRow(props: { title: string; items: Item[]; fresh?: boolean }): JSX.Element {
+/**
+ * A row of wide cards (continue watching, new episodes), left out when it has none. `removable`:
+ * the cards' menus can remove a title from the row (Continue watching).
+ */
+function WideRow(props: { title: string; items: Item[]; fresh?: boolean; removable?: boolean }): JSX.Element {
+  const session = useSession();
   return (
     <Show when={props.items.length > 0}>
       <Row title={props.title} wide>
         <For each={props.items}>
           {(it) => (
             <li>
-              <WideCard item={it} fresh={props.fresh} />
+              <WideCard
+                item={it}
+                fresh={props.fresh}
+                onRemoveFromContinue={props.removable ? () => removeFromContinue(session.tv, it.id) : undefined}
+              />
             </li>
           )}
         </For>
@@ -82,7 +91,7 @@ export default function Home(): JSX.Element {
                 {(first) => <Banner item={first()} resuming={home().continueWatching.length > 0} />}
               </Show>
               <div class="rows">
-                <WideRow title={t("home.continueWatching")} items={home().continueWatching} />
+                <WideRow title={t("home.continueWatching")} items={home().continueWatching} removable />
                 <WideRow title={t("home.newEpisodes")} items={home().newEpisodes} fresh />
                 <Show when={home().collections.length > 0}>
                   <Row title={t("home.collections")}>

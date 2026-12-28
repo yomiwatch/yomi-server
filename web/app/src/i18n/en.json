@@ -173,6 +173,7 @@
   "browse.cardOptions": "Options for {title}",
   "browse.markWatched": "Mark as watched",
   "browse.markUnwatched": "Mark as unwatched",
+  "browse.removeFromContinue": "Remove from Continue watching",
   "favorites.title": "Favorites",
   "favorites.all": "All",
   "favorites.movies": "Movies",

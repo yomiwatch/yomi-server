@@ -228,6 +228,78 @@ describe("card menu", () => {
     await waitFor(() => expect(screen.queryByRole("heading", { name: "Continue watching" })).toBeNull());
   });
 
+  describe("remove from Continue watching", () => {
+    /** Home with continue items `ids` (minus the removed ones) and one Recently added title; DELETE /continue/{id} removes. */
+    function mountContinue(ids: number[], fail = false) {
+      const gone = new Set<number>();
+      const calls = mountApp("/", (c) => {
+        if (c.path === "/api/v1/home")
+          return {
+            continueWatching: ids.filter((id) => !gone.has(id)).map((id) => item(id, { progress: started })),
+            recentlyAdded: [item(7)],
+          };
+        const m = /^\/api\/v1\/continue\/(\d+)$/.exec(c.path);
+        if (m && c.method === "DELETE") {
+          if (fail) return json(500, { code: "internal_error" });
+          gone.add(Number(m[1]));
+          return json(204, null);
+        }
+        return undefined;
+      });
+      return calls;
+    }
+    const removeEntry = "Remove from Continue watching";
+
+    it("a continue card's menu offers it after the watched entry", async () => {
+      mountContinue([1]);
+      const { menu } = await openMenu("Options for Title 1");
+      expect(within(menu).getAllByRole("menuitem").map((e) => e.textContent)).toEqual(["Mark as watched", removeEntry]);
+    });
+
+    it("cards in other rows do not offer it", async () => {
+      mountContinue([1]);
+      const { menu } = await openMenu("Options for Title 7");
+      expect(within(menu).getAllByRole("menuitem").map((e) => e.textContent)).toEqual(["Mark as watched"]);
+    });
+
+    it("removes the title, reloads home, and the card is gone", async () => {
+      const calls = mountContinue([1, 2]);
+      const { user, menu } = await openMenu("Options for Title 1");
+      await user.click(within(menu).getByRole("menuitem", { name: removeEntry }));
+      await waitFor(() => expect(calls.filter((c) => c.path === "/api/v1/home")).toHaveLength(2));
+      const del = calls.find((c) => c.path === "/api/v1/continue/1");
+      expect(del?.method).toBe("DELETE");
+      expect(del?.authorization).toBe("Bearer ys_1");
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Options for Title 1" })).toBeNull());
+      expect(screen.getByRole("button", { name: "Options for Title 2" })).toBeTruthy();
+    });
+
+    it("focus goes to the next card's button, else the previous one", async () => {
+      mountContinue([1, 2, 3]);
+      let { user, menu } = await openMenu("Options for Title 2");
+      await user.click(within(menu).getByRole("menuitem", { name: removeEntry }));
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Options for Title 2" })).toBeNull());
+      await waitFor(() => expect(document.activeElement?.getAttribute("aria-label")).toBe("Options for Title 3"));
+
+      ({ user, menu } = await openMenu("Options for Title 3"));
+      await user.click(within(menu).getByRole("menuitem", { name: removeEntry }));
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Options for Title 3" })).toBeNull());
+      await waitFor(() => expect(document.activeElement?.getAttribute("aria-label")).toBe("Options for Title 1"));
+    });
+
+    it("a failed call shows the message and keeps the card", async () => {
+      const calls = mountContinue([1], true);
+      const { user, menu } = await openMenu("Options for Title 1");
+      await user.click(within(menu).getByRole("menuitem", { name: removeEntry }));
+      const alert = await screen.findByRole("alert");
+      expect(alert.textContent).not.toBe("");
+      expect(menu.contains(alert)).toBe(false);
+      expect(alert.closest(".tile")).toBe(menu.closest(".tile"));
+      expect(screen.getByRole("button", { name: "Options for Title 1" })).toBeTruthy();
+      expect(calls.filter((c) => c.path === "/api/v1/home")).toHaveLength(1);
+    });
+  });
+
   it("Unwatched grid: a change starts the list over, without duplicates or a skipped title", async () => {
     const user = userEvent.setup();
     const all = Array.from({ length: 62 }, (_, i) => item(i + 1));

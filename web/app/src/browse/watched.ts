@@ -56,21 +56,31 @@ export async function markWatched(tv: TvApi, id: number, watched: boolean): Prom
   setVersion((v) => v + 1);
 }
 
+/** Takes `id` off Continue watching (an episode takes its series off), then has the pages reload. */
+export async function removeFromContinue(tv: TvApi, id: number): Promise<void> {
+  await tv.removeFromContinue(id);
+  setVersion((v) => v + 1);
+}
+
 /**
  * One (un)watched request at a time. `set` resolves true on success; a failure
  * goes to the session first (sign-out, profile choice), else to `fail` (or the
  * call's own `onFail`, for a page with messages in more than one place) as a short text.
+ * `run` does the same for another change of `id` (removing it from Continue watching).
  */
 export function createWatchedAction(fail: (message: string) => void) {
   const session = useSession();
   const [busy, setBusy] = createSignal<number | null>(null);
-  async function set(id: number, watched: boolean, onFail: (message: string) => void = fail): Promise<boolean> {
+  function set(id: number, watched: boolean, onFail: (message: string) => void = fail): Promise<boolean> {
+    return run(id, () => markWatched(session.tv, id, watched), onFail);
+  }
+  async function run(id: number, change: () => Promise<void>, onFail: (message: string) => void = fail): Promise<boolean> {
     if (busy() !== null) return false;
     setBusy(id);
     fail("");
     if (onFail !== fail) onFail("");
     try {
-      await markWatched(session.tv, id, watched);
+      await change();
       return true;
     } catch (e) {
       if (!session.handleAuthError(e)) onFail(failureText(e));
@@ -79,7 +89,7 @@ export function createWatchedAction(fail: (message: string) => void) {
       setBusy(null);
     }
   }
-  return { busy, set };
+  return { busy, set, run };
 }
 
 /**

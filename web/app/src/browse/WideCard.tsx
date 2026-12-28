@@ -13,10 +13,10 @@ import { homeBackdropPath, isWatched } from "./watched";
 
 /**
  * A "continue watching" card: backdrop, logo, progress; opens the player where it stopped. The
- * "⋯" menu marks it (un)watched. Its still shows also with "hide spoilers" on, as on the TV.
+ * "⋯" menu marks it (un)watched and, with `onRemoveFromContinue` (the Continue watching row), removes it. Its still shows also with "hide spoilers" on, as on the TV.
  * `fresh`: a new episode (the "New episodes" row), labelled new instead of with the time left.
  */
-export function WideCard(props: { item: Item; fresh?: boolean }): JSX.Element {
+export function WideCard(props: { item: Item; fresh?: boolean; onRemoveFromContinue?: () => Promise<void> }): JSX.Element {
   const session = useSession();
   const item = () => props.item;
   const backdrop = () => imageUrl(session.tv, homeBackdropPath(item()), 960);
@@ -58,7 +58,14 @@ export function WideCard(props: { item: Item; fresh?: boolean }): JSX.Element {
           <Meta class="wide-line2" parts={[...facts(), isNew() && <Badge variant="accent">{t("home.new")}</Badge>]} />
         </span>
       </A>
-      <CardMenu item={item()} title={name()} watched={changed() ?? isWatched(item())} onChanged={setChanged} onOpenChange={setMenuOpen} />
+      <CardMenu
+        item={item()}
+        title={name()}
+        watched={changed() ?? isWatched(item())}
+        onChanged={setChanged}
+        onOpenChange={setMenuOpen}
+        onRemoveFromContinue={props.onRemoveFromContinue}
+      />
     </div>
   );
 }
