@@ -126,7 +126,7 @@ describe("home rows", () => {
     mountApp("/", homeOnly({ collections: [card(4, { name: "Middle-earth", count: 3 })] }));
     await screen.findByRole("heading", { name: "Collections" });
     const row = rowNamed("Collections");
-    const link = within(row).getByRole("link", { name: "Middle-earth 3 films" });
+    const link = within(row).getByRole("link", { name: /^Middle-earth ?3 films$/ });
     expect(link.getAttribute("href")).toBe("/web/collection/4");
     expect(link.querySelector('img[src*="/img/c4/poster"]')).not.toBeNull();
     expect(within(row).queryByRole("button")).toBeNull();
@@ -135,7 +135,7 @@ describe("home rows", () => {
   it("a collection without a poster shows its name in the picture's place", async () => {
     mountApp("/", homeOnly({ collections: [card(4, { name: "Middle-earth", images: { poster: "", backdrop: "" } })] }));
     await screen.findByRole("heading", { name: "Collections" });
-    const link = within(rowNamed("Collections")).getByRole("link", { name: "Middle-earth 3 films" });
+    const link = within(rowNamed("Collections")).getByRole("link", { name: /^Middle-earth ?3 films$/ });
     expect(link.querySelector("img")).toBeNull();
     expect(link.querySelector(".poster-fallback")?.textContent).toBe("Middle-earth");
   });
@@ -143,10 +143,10 @@ describe("home rows", () => {
   it("favorites and discover are poster cards with the card menu", async () => {
     mountApp("/", homeOnly({ favorites: [item(4, { kind: "series", title: "Fav", favorite: true })], discover: [item(5, { title: "New to you", year: 2020 })] }));
     await screen.findByRole("heading", { name: "Discover" });
-    const fav = within(rowNamed("Favorites")).getByRole("link", { name: "Fav Series" });
+    const fav = within(rowNamed("Favorites")).getByRole("link", { name: /^Fav ?Series$/ });
     expect(fav.getAttribute("href")).toBe("/web/title/4");
     expect(within(rowNamed("Favorites")).getByRole("button", { name: "Options for Fav" })).toBeTruthy();
-    const disc = within(rowNamed("Discover")).getByRole("link", { name: /^New to you Movie ?, 2020$/ });
+    const disc = within(rowNamed("Discover")).getByRole("link", { name: /^New to you ?Movie ?, ?2020$/ });
     expect(disc.getAttribute("href")).toBe("/web/title/5");
     expect(within(rowNamed("Discover")).getByRole("button", { name: "Options for New to you" })).toBeTruthy();
   });
@@ -251,7 +251,7 @@ describe("collection page", () => {
     const user = userEvent.setup();
     const back = vi.spyOn(window.history, "back").mockImplementation(() => {});
     mountApp("/", routes((c) => (c.path === "/api/v1/home" ? { ...empty, collections: [card(4, { name: "Middle-earth" })] } : undefined)));
-    await user.click(await screen.findByRole("link", { name: "Middle-earth 3 films" }));
+    await user.click(await screen.findByRole("link", { name: /^Middle-earth ?3 films$/ }));
     await user.click(await screen.findByRole("button", { name: "Back" }));
     expect(back).toHaveBeenCalledTimes(1);
     expect(window.location.pathname).toBe("/web/collection/4");

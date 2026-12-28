@@ -234,7 +234,7 @@ describe("Title", () => {
   it("expands an episode row to its file", async () => {
     series();
     start();
-    const row = (await screen.findByRole("button", { name: /^E1 ?, Ep 1/ }));
+    const row = (await screen.findByRole("button", { name: /^E1 ?, ?Ep 1/ }));
     expect(row.getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByText("Plays on TV")).toBeNull();
     await userEvent.click(row);
@@ -252,7 +252,7 @@ describe("Title", () => {
   it("shows a problem episode file as its problem line", async () => {
     series({ seasons: [{ id: 1, season: 1, episodes: [ep(1, 1, [file(10, { problem: "no video stream", video: null })])] }] });
     start();
-    await userEvent.click(await screen.findByRole("button", { name: /^E1 ?, Ep 1/ }));
+    await userEvent.click(await screen.findByRole("button", { name: /^E1 ?, ?Ep 1/ }));
     expect(screen.getByText("File cannot be played: no video stream")).toBeTruthy();
   });
 
@@ -262,13 +262,13 @@ describe("Title", () => {
     expect(await screen.findByText("Ep 4")).toBeTruthy();
     expect(screen.queryByText(/^E\d/)).toBeNull();
     await userEvent.click(screen.getByRole("tab", { name: "Season 1" }));
-    const first = screen.getByRole("button", { name: /^E1 ?, Ep 1/ }).closest("li")!;
+    const first = screen.getByRole("button", { name: /^E1 ?, ?Ep 1/ }).closest("li")!;
     expect(within(first).getByText(/^1 h 0 min|^60 min|^1 h/)).toBeTruthy();
     expect(within(first).getByText("EN").className).toBe("media-lang");
     expect(within(first).getByText("NL").className).toBe("media-lang");
     expect(within(first).getByText("4K").className).toBe("badge");
     expect(within(first).getByText("HDR10").className).toBe("badge");
-    const second = screen.getByRole("button", { name: /^E2 ?, Ep 2/ }).closest("li")!;
+    const second = screen.getByRole("button", { name: /^E2 ?, ?Ep 2/ }).closest("li")!;
     expect(within(second).queryByText("EN")).toBeNull();
   });
 
@@ -423,7 +423,7 @@ describe("Title", () => {
     it("tags a number set by hand in its row", async () => {
       numbered();
       start();
-      const first = (await screen.findByRole("button", { name: /^E1 ?, Ep 1/ })).closest("li")!;
+      const first = (await screen.findByRole("button", { name: /^E1 ?, ?Ep 1/ })).closest("li")!;
       expect(within(first).getByText("set by hand").className).toBe("title-episode-tag");
       const other = screen.getByRole("button", { name: /^Ep 5/ }).closest("li")!;
       expect(within(other).queryByText("set by hand")).toBeNull();

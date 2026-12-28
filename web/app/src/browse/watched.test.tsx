@@ -110,7 +110,7 @@ describe("card menu", () => {
     expect(put?.body).toEqual({ watched: true });
     expect(put?.authorization).toBe("Bearer ys_1");
     expect(screen.queryByRole("menu")).toBeNull();
-    const card = await screen.findByRole("link", { name: /^Title 1 .*Watched/ });
+    const card = await screen.findByRole("link", { name: /^Title 1 ?Movie\b.*, ?Watched$/ });
     expect(card).toBeTruthy();
     // The reloaded row has new cards: focus is back on this title's "⋯", not on the page.
     await waitFor(() => {
@@ -328,17 +328,17 @@ describe("card menu", () => {
       const offset = Number(q.get("offset"));
       return { total: list.length, items: list.slice(offset, offset + Number(q.get("limit"))) };
     });
-    await screen.findByRole("link", { name: /^Title 1 / });
+    await screen.findByRole("link", { name: /^Title 1 ?Movie\b/ });
     await user.selectOptions(screen.getByRole("combobox", { name: "Show" }), "unwatched");
-    await screen.findByRole("link", { name: /^Title 1 / });
+    await screen.findByRole("link", { name: /^Title 1 ?Movie\b/ });
     await user.click(await screen.findByRole("button", { name: "Load more" }));
-    await screen.findByRole("link", { name: /^Title 61 / });
+    await screen.findByRole("link", { name: /^Title 61 ?Movie\b/ });
     await user.click(screen.getByRole("button", { name: "Options for Title 61" }));
     await user.click(await screen.findByRole("menuitem", { name: "Mark as watched" }));
-    await waitFor(() => expect(screen.queryByRole("link", { name: /^Title 61 / })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("link", { name: /^Title 61 ?Movie\b/ })).toBeNull());
     await user.click(await screen.findByRole("button", { name: "Load more" }));
-    await screen.findByRole("link", { name: /^Title 62 / });
-    const names = screen.getAllByRole("link", { name: /^Title \d+ / }).map((a) => a.querySelector(".poster-title")?.textContent);
+    await screen.findByRole("link", { name: /^Title 62 ?Movie\b/ });
+    const names = screen.getAllByRole("link", { name: /^Title \d+ ?Movie\b/ }).map((a) => a.querySelector(".poster-title")?.textContent);
     expect(names).toHaveLength(61);
     expect(new Set(names).size).toBe(61);
     expect(names).not.toContain("Title 61");
@@ -356,14 +356,14 @@ describe("card menu", () => {
       const offset = Number(q.get("offset"));
       return { total: all.length, items: all.slice(offset, offset + Number(q.get("limit"))) };
     });
-    await screen.findByRole("link", { name: /^Title 1 / });
+    await screen.findByRole("link", { name: /^Title 1 ?Movie\b/ });
     await user.click(await screen.findByRole("button", { name: "Load more" }));
-    await screen.findByRole("link", { name: /^Title 61 / });
+    await screen.findByRole("link", { name: /^Title 61 ?Movie\b/ });
     await user.click(screen.getByRole("button", { name: "Options for Title 61" }));
     await user.click(await screen.findByRole("menuitem", { name: "Mark as watched" }));
     await waitFor(() => expect(calls.filter((c) => c.path.includes("offset=0"))).toHaveLength(2));
-    expect(await screen.findByRole("link", { name: /^Title 61 .*Watched/ })).toBeTruthy();
-    expect(screen.getByRole("link", { name: /^Title 62 / })).toBeTruthy();
+    expect(await screen.findByRole("link", { name: /^Title 61 ?Movie\b.*, ?Watched$/ })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /^Title 62 ?Movie\b/ })).toBeTruthy();
     expect(calls.filter((c) => c.path.includes("offset=60"))).toHaveLength(1);
   });
 

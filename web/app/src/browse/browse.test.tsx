@@ -26,7 +26,7 @@ function resumeShown(banner: HTMLElement): { fraction: number; text: string } | 
 describe("home", () => {
   it("sends the profile token", async () => {
     const calls = mountApp("/", (c) => (c.path === "/api/v1/home" ? { continueWatching: [], recentlyAdded: [item(1)] } : undefined));
-    await screen.findByRole("link", { name: /^Title 1 / });
+    await screen.findByRole("link", { name: /^Title 1 ?Movie\b/ });
     expect(calls.find((c) => c.path === "/api/v1/home")?.authorization).toBe("Bearer ys_1");
   });
 
@@ -65,7 +65,7 @@ describe("home", () => {
 describe("films", () => {
   it("asks for the first 60 recent movies", async () => {
     const calls = mountApp("/movies", (c) => (c.path.startsWith("/api/v1/items?") ? { total: 1, items: [item(3)] } : undefined));
-    await screen.findByRole("link", { name: /^Title 3 / });
+    await screen.findByRole("link", { name: /^Title 3 ?Movie\b/ });
     expect(calls.some((c) => c.path === "/api/v1/items?kind=movie&filter=all&sort=recent&offset=0&limit=60")).toBe(true);
   });
 });
@@ -123,7 +123,7 @@ describe("detail", () => {
       "/",
       server((c) => (c.path === "/api/v1/home" ? { continueWatching: [], recentlyAdded: [series] } : undefined)),
     );
-    await user.click(await screen.findByRole("link", { name: /^Rings / }));
+    await user.click(await screen.findByRole("link", { name: /^Rings ?Series\b/ }));
     await user.click(await screen.findByRole("button", { name: "Back" }));
     expect(back).toHaveBeenCalledTimes(1);
     expect(window.location.pathname).toBe("/web/title/9");
@@ -269,8 +269,9 @@ describe("detail", () => {
 describe("poster card", () => {
   it("shows the kind and year under the poster", async () => {
     mountApp("/", (c) => (c.path === "/api/v1/home" ? { continueWatching: [], recentlyAdded: [item(5, { year: 2026 })] } : undefined));
-    // A hidden comma keeps the caption's parts apart for screen readers.
-    const card = await screen.findByRole("link", { name: /^Title 5 Movie ?, 2026$/ });
+    // A hidden comma keeps the caption's parts apart for screen readers. In a browser the title and the
+    // caption are blocks (flex items) and get a space between them; jsdom has no CSS, so the spaces are optional.
+    const card = await screen.findByRole("link", { name: /^Title 5 ?Movie ?, ?2026$/ });
     const parts = [...card.querySelectorAll(".poster-caption .meta-part")];
     expect(parts.map((p) => p.textContent)).toEqual(["Movie", "2026"]);
     expect(parts[0].classList.contains("meta-lead")).toBe(true);
@@ -291,7 +292,7 @@ describe("poster card", () => {
     const withLogo = item(5, { year: 2026 });
     withLogo.images.logo = "/img/5/logo";
     mountApp("/", (c) => (c.path === "/api/v1/home" ? { continueWatching: [], recentlyAdded: [withLogo] } : undefined));
-    const card = await screen.findByRole("link", { name: /^Title 5 Movie ?, 2026$/ });
+    const card = await screen.findByRole("link", { name: /^Title 5 ?Movie ?, ?2026$/ });
     expect(card.querySelector(".poster-title")?.textContent).toBe("Title 5");
     expect(card.querySelector(".poster-logo")).toBeNull();
     expect(card.querySelectorAll("img")).toHaveLength(1);
