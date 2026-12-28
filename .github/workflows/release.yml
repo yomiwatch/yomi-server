@@ -18,6 +18,9 @@ name: Release
 # update" and install.sh) in the protected environment release-signing.
 # The announce job then sends a server-released event to yomiwatch/website
 # (it updates versions.json) when the image tags and the signature are done.
+# For a release that is not a prerelease the docs job then merges main of
+# yomiwatch/docs into the docs branch of its major version (0.x), which
+# deploys that documentation to yomi.watch.
 #
 # A release published with an empty description gets its notes from
 # CHANGELOG.md (scripts/changelog.sh: the version's section, else
@@ -33,6 +36,8 @@ name: Release
 #                              ed25519 key that signs SHA256SUMS
 #   secret WEBSITE_DISPATCH_TOKEN  fine-grained PAT, "Contents" read and write
 #                              on yomiwatch/website (for the announce job)
+#   secret DOCS_PUSH_TOKEN     fine-grained PAT, "Contents" read and write on
+#                              yomiwatch/docs (for the docs job)
 
 on:
   release:
@@ -376,3 +381,42 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.WEBSITE_DISPATCH_TOKEN }}
         run: gh api repos/yomiwatch/website/dispatches -f event_type=server-released -f "client_payload[tag]=$TAG"
+
+  # Publishes the documentation of a release that is not a prerelease: merges
+  # main of yomiwatch/docs (what is new) into the branch of the release's major
+  # version (0.x, what yomi.watch shows) and pushes; that push deploys the site.
+  # Only when the image tags and the signature both succeeded, like announce.
+  # The token is a PAT (a push with it starts the docs repo's own workflows), so
+  # the job itself needs no permissions. A conflict, or a major version without
+  # its docs branch yet, stops the job: see docs/releasing.md.
+  docs:
+    needs: [merge, sign]
+    if: ${{ !cancelled() && !github.event.release.prerelease && needs.merge.result == 'success' && needs.sign.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Merge main into the docs branch
+        env:
+          DOCS_TOKEN: ${{ secrets.DOCS_PUSH_TOKEN }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          branch="${version%%.*}.x"
+          git clone --quiet "https://x-access-token:${DOCS_TOKEN}@github.com/yomiwatch/docs.git" docs
+          cd docs
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+            echo "::error::yomiwatch/docs has no branch $branch: the first release of a new major version gets its docs branch by hand (docs/releasing.md)"
+            exit 1
+          fi
+          git checkout --quiet "$branch"
+          if git merge-base --is-ancestor origin/main HEAD; then
+            echo "$branch already has everything on main"
+            exit 0
+          fi
+          if ! git merge --no-ff --no-edit -m "Merge main into $branch: server $version" origin/main; then
+            echo "::error::main does not merge cleanly into $branch of yomiwatch/docs: merge it by hand (docs/releasing.md)"
+            exit 1
+          fi
+          git push --quiet origin "$branch"

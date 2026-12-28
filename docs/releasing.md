@@ -6,12 +6,12 @@
    (e.g. `v0.2.0`, `v0.3.0-rc.1`). Leave the description empty: the notes come from `CHANGELOG.md`.
 2. Approve the `sign` job (environment `release-signing`).
 3. The image, the tarballs, the signature and `versions.json` on the website all follow
-   automatically.
-4. For a release that is not a prerelease: publish its documentation. In the docs repo
-   (`yomiwatch/docs`), merge `main` into `0.x` and push: commit `Merge main into 0.x: server
-   X.Y.Z`. `main` holds the docs of what is new; the push to `0.x` deploys them to yomi.watch.
-   The first release of a new major version gets its own docs branch (`1.x`) and an entry in the
-   website's docs `versions.json` instead.
+   automatically. So does the documentation of a release that is not a prerelease: the `docs` job
+   merges `main` of the docs repo (`yomiwatch/docs`, the docs of what is new) into `0.x` (commit
+   `Merge main into 0.x: server X.Y.Z`), and that push deploys it to yomi.watch.
+4. The first release of a new major version: first create its docs branch (`1.x`, from `main` of
+   the docs repo) and add it to the website's docs `versions.json`; the `docs` job then merges
+   into that branch.
 
 Unraid users get the update through *Check for updates* → *Apply update*. A prerelease is only
 available under its own tag.
@@ -28,6 +28,7 @@ The workflow is `.github/workflows/release.yml`.
 | `sign` | signs the `SHA256SUMS` that `checksums` computed over the built tarballs into `SHA256SUMS.sig` (ed25519, base64), after checking the release's assets match it. Waits for approval |
 | `notes` | fills an empty description from `CHANGELOG.md` (see [Release notes](#release-notes)); then, for a release that is not a prerelease, commits `Changelog: vX.Y.Z` to main |
 | `announce` | sends `server-released` to `yomiwatch/website`, which updates `versions.json` |
+| `docs` | for a release that is not a prerelease, merges `main` of `yomiwatch/docs` into the branch of the major version (`0.x`) and pushes, which deploys the documentation |
 
 ## When something fails
 
@@ -35,6 +36,9 @@ The workflow is `.github/workflows/release.yml`.
 |---------|-----|
 | Red run with "arm64 image missing" | *Re-run failed jobs*. The tags already point to amd64, so Unraid keeps working |
 | `announce` failed | fix the cause, then *Re-run failed jobs*. The release itself is fine |
+| `docs` failed: "does not merge cleanly" | in the docs repo, merge `main` into `0.x` by hand (keep the text that is true for this release), commit `Merge main into 0.x: server X.Y.Z` and push. The release itself is fine |
+| `docs` failed: "has no branch" | the first release of a new major version: create the branch (step 4), then *Re-run failed jobs* |
+| `docs` failed on authentication | the secret `DOCS_PUSH_TOKEN` is missing or expired: renew it, then *Re-run failed jobs* |
 | `notes` fails on the first release without a `-suffix` | there is no earlier release to start from, so write the notes yourself: `scripts/release-notes.sh --from v0.1.0-rc.2 --tag v0.1.0` |
 | Tarballs not attached | GitHub's *immutable releases* setting must stay **off** (Settings → General) |
 | Unraid cannot pull the image | the package must be **public** (package settings → Danger Zone) |
@@ -72,6 +76,7 @@ npm install @yomiwatch/sdk@github:yomiwatch/yomi-sdk-typescript#vX.Y.Z
 | Secret | |
 |--------|-|
 | `WEBSITE_DISPATCH_TOKEN` | required for `announce`: a fine-grained token with `Contents: read and write` on `yomiwatch/website` |
+| `DOCS_PUSH_TOKEN` | required for `docs`: a fine-grained token with `Contents: read and write` on `yomiwatch/docs` |
 | `YOMI_TMDB_KEY` | optional: the built-in TMDB key. CI uses it too |
 | `YOMI_OPENSUBTITLES_KEY` | required for a release: the built-in OpenSubtitles API key |
 
