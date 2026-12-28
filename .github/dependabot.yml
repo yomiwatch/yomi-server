@@ -26,3 +26,6 @@ updates:
       # Solid 2 is a migration of its own (vite-plugin-solid needs Solid 1).
       - dependency-name: "solid-js"
         update-types: ["version-update:semver-major"]
+      # Router 2 needs Solid 2 (part of that migration).
+      - dependency-name: "@solidjs/router"
+        update-types: ["version-update:semver-major"]
